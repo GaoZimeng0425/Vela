@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <!--
   原型,用完即弃。它回答一个问题:Vela 手机端的结构、流程与动效该是什么样。
-  三种首页结构(?variant=A|B|C)+ 九条流程,灰度线稿;动效用 Compose 同一组弹簧参数算出来。
+  三种首页结构(?variant=A|B|C)+ 十条流程,灰度线稿;动效用 Compose 同一组弹簧参数算出来。
   需求见同目录的 mobile-prd.md。定稿后结论写进 ADR 与 docs/design/,这个文件随之删掉。
 -->
 <head>
@@ -144,6 +144,22 @@ table.mo td:last-child { color: var(--mid); width: 128px; padding-right: 0; }
 .cut { position: absolute; left: 12px; right: 12px; bottom: 18px; z-index: 11; display: none; align-items: center; gap: 12px; border: 1.5px dashed var(--mid); border-radius: 28px; background: var(--paper); padding: 6px 6px 6px 18px; }
 .cut span { flex: 1; } .cut small { display: block; font-size: 12px; color: var(--mid); } .cut .b { height: 48px; padding: 0 24px; }
 .back0 { position: absolute; left: 8px; top: 40px; }
+.gear { height: 40px; border-radius: 20px; background: var(--fill); padding: 0 11px; margin: 0 10px 0 4px; display: flex; align-items: center; gap: 5px; flex: none; font-size: 14px !important; }
+.gear.auto { background: var(--ink); color: #fff; }
+.go { display: none; width: 40px; height: 40px; border-radius: 99px; background: var(--ink); color: #fff; font-size: 18px !important; margin: 0 4px 0 6px; }
+.comp.open { flex-wrap: wrap; align-content: space-between; padding: 0 4px 8px; }
+.comp.open .ph-t { flex: 0 0 100%; order: -1; color: var(--ink); padding: 14px 12px 0; }
+.comp.open .gear { margin-right: auto; } .comp.open .mic { width: 40px; height: 40px; background: var(--fill2); color: var(--ink); } .comp.open .go { display: block; }
+.kb { display: none; position: absolute; left: 0; right: 0; bottom: 0; height: 276px; background: var(--fill2); z-index: 9; }
+.pop { position: absolute; z-index: 16; width: 262px; background: var(--paper); border: 1.5px solid var(--ink); border-radius: 24px; padding: 8px; opacity: 0; pointer-events: none; }
+.pop h4 { font-size: 12px; font-weight: 500; color: var(--mid); margin: 6px 10px 4px; }
+.pop button { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border-radius: 16px; padding: 9px 12px; }
+.pop button > div { flex: 1; } .pop button.on { background: var(--fill); } .pop i { font-style: normal; }
+.pop small { display: block; color: var(--mid); font-size: 12px; } .pop hr { border: 0; border-top: 1px solid var(--fill2); margin: 6px 10px; }
+.modes { left: 12px; bottom: 82px; transform-origin: 40px 100%; }
+.menu { right: 12px; top: 90px; transform-origin: calc(100% - 26px) 0; }
+.lv { display: flex; gap: 4px; padding: 2px 8px 6px; } .lv span { flex: 1; text-align: center; padding: 6px 0; border-radius: 12px; font-size: 14px; } .lv .on { background: var(--fill); font-weight: 600; }
+.page { z-index: 18; display: none; } .page .bd { position: absolute; top: 96px; left: 16px; right: 16px; } .page h4 { font-size: 12px; font-weight: 500; color: var(--mid); margin: 14px 2px 6px; }
 .pair { z-index: 30; display: none; text-align: center; }
 .pair h1 { font-size: 24px; margin-top: 96px; }
 .pair p { color: var(--mid); padding: 0 44px; margin-top: 6px; }
@@ -198,6 +214,8 @@ table.mo td:last-child { color: var(--mid); width: 128px; padding-right: 0; }
   #menu { display: block; position: fixed; right: 10px; top: 40px; z-index: 90; background: var(--ink); color: #fff; border-radius: 99px; padding: 5px 13px; opacity: .75; }
   #flows { display: none; position: fixed; inset: 0; background: var(--paper); z-index: 80; padding-top: 50px; } #flows.open { display: block; }
 }
+/* 小屏上「流程」挪到状态栏中间,别盖住手机画面右上角的「⋯」 */
+@media (max-width: 720px) { #menu { top: 4px; left: 50%; right: auto; bottom: auto; transform: translateX(-50%); } }
 </style>
 </head>
 <body>
@@ -248,7 +266,7 @@ const TPL = `<div class="ph">
   <div class="sb"><span class="clock">10:42</span><span>▲ ▮</span></div>
   <div class="lay home">
     <div class="list"></div>
-    <div class="hdr"><i class="sail"></i><div style="flex:1"><b>书房的 Mac</b><small><i class="dot"></i><span class="st">在线</span></small></div><button class="ic" data-go="mode:0" aria-label="更多">⋯</button></div>
+    <div class="hdr"><i class="sail"></i><div style="flex:1;cursor:pointer" data-go="cut:0"><b>书房的 Mac</b><small><i class="dot"></i><span class="st">在线</span></small></div><button class="ic" data-go="menu:0" aria-label="菜单">⋯</button></div>
     <div class="lay va">
       <h4>等你</h4><button class="row you" data-go="nod:0"><i class="dot you"></i><div>清一圈缓存<small>要删掉 3 个旧目录</small></div>›</button>
       <h4>在做</h4><button class="row" data-go="look:2"><i class="spin"></i><div>写周报<small>终端 导出这周的数据</small></div>7 步</button>
@@ -259,9 +277,10 @@ const TPL = `<div class="ph">
     <div class="dock">
       <button class="cap" data-go="look:1"><i class="spin"></i><div class="win"><span>写周报 · 终端 导出这周的数据</span></div><em>2</em></button>
       <div class="deck"></div>
-      <div class="comp"><button class="ic" data-go="mode:0" aria-label="加">+</button><span class="ph-t">说点什么…</span><button class="mic" data-mic aria-label="按住说"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-        <div class="vo"><div class="txt"></div><div class="wave">${'<i></i>'.repeat(24)}</div><div class="hint"><span>松开发出</span><span>上滑取消</span></div></div></div>
+      <div class="comp"><button class="gear" data-go="mode:0" aria-label="权限档"><span>标准</span><svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5 5 6.5 8 3.5"/></svg></button><span class="ph-t">说点什么…</span><button class="mic" data-mic aria-label="按住说"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+        <button class="go" aria-label="发送">↑</button><div class="vo"><div class="txt"></div><div class="wave">${'<i></i>'.repeat(24)}</div><div class="hint"><span>松开发出</span><span>上滑取消</span></div></div></div>
     </div>
+    <div class="kb"></div>
     <div class="cut"><span>已断开<small>不收审批,也不收结果</small></span><button class="b k" data-go="cut:2">连上</button></div>
     <div class="vc"><div class="tabs"><button class="on" data-tab="0">对话</button><button data-tab="1">任务 · 1 件等你</button></div></div>
   </div>
@@ -271,10 +290,11 @@ const TPL = `<div class="ph">
     <h4>在做 2</h4><button class="row r-week" data-go="look:2"><i class="spin"></i><div>写周报<small>终端 导出这周的数据</small></div>7 步</button>
     <button class="row"><i class="spin"></i><div>整理下载目录<small>看图片 认截图里的日期</small></div>3 步</button>
     <h4>刚做完</h4><button class="row"><span>✓</span><div>订周四的会议室<small>订到了 14:00,3 楼小间</small></div></button></div>
-  <div class="panel more"><div class="grab"></div><h2>这台 Mac 上的 Vela</h2>
-    <h4>权限档</h4><button class="row m0"><div>只读规划<small>只给办法,不动手</small></div></button><button class="row m1" style="border-color:var(--ink)"><div>标准<small>要确认的动作先等你点头</small></div>✓</button><button class="row m2" data-go="mode:1"><div>自动放行<small>不逐个问,做完汇报</small></div></button>
-    <h4>对话</h4><button class="row"><div>重新开始对话</div></button><button class="row" data-go="mode:2"><div>切回一段旧对话</div>›</button>
-    <h4>连接</h4><button class="row" data-go="cut:0"><i class="dot"></i><div>书房的 Mac<small>在线 · 断开、解除配对、诊断</small></div>›</button></div>
+  <div class="pop modes"><h4>权限档</h4>
+    <button><div>只读规划<small>只给办法,不动手</small></div></button><button class="on"><div>标准<small>要确认的动作先等你点头</small></div><i>✓</i></button><button data-go="mode:1"><div>自动放行<small>不逐个问,做完汇报</small></div></button>
+    <h4>思考强度</h4><div class="lv"><span class="on">低</span><span>高</span><span>最大</span></div></div>
+  <div class="pop menu"><button data-go="menu:1"><div>会话<small>切回以前的一段</small></div>›</button><button data-go="cut:0"><div>连接设备<small>书房的 Mac · 在线</small></div>›</button><hr><button><div>重新开始对话</div></button></div>
+  <div class="lay page"><div class="hdr"><button class="ic" data-back aria-label="返回">←</button><b style="flex:1"></b></div><div class="bd"></div></div>
   <div class="lay detail"><div class="hdr"><button class="ic" data-go="look:1" aria-label="返回">←</button><b style="flex:1">任务</b></div>
     <h1>写周报</h1><div class="did">在做 · 第 7 步 · 5 分钟</div>
     <div class="nowbox"><div class="did">现在</div><b>终端</b><div>导出这周完成的事项</div><div class="segs"><i></i><i></i><i class="f"></i><i></i><i></i><i></i><i class="c"></i></div></div>
@@ -355,6 +375,22 @@ class Phone {
     this.$('.scrim').style.pointerEvents = open ? 'auto' : 'none'
     return this.mv(p, open ? down : up, open ? up : down, 'slow')
   }
+  /** 从按钮那儿长出来的菜单;背后不压暗,点别处收起 */
+  pop(sel, open = true) {
+    const m = this.$(sel), up = { opacity: 1, transform: 'none' }, down = { opacity: 0, transform: 'scale(.86)' }
+    this.$('.scrim').style.pointerEvents = open ? 'auto' : 'none'; m.style.pointerEvents = open ? 'auto' : 'none'
+    return this.mv(m, open ? down : up, open ? up : down, open ? 'spatial' : 'fast')
+  }
+  /** 从右边推进来的一页;对话那一页往左让一点 */
+  page(title, html, from = 'right') {
+    const g = this.$('.page'), h = this.$('.home'); g.style.display = 'block'; g.querySelector('.hdr b').textContent = title; g.querySelector('.bd').innerHTML = html
+    if (this.$('.menu').style.opacity === '1') this.pop('.menu', false); this.mv(h, { transform: 'none' }, { transform: 'translateX(-80px)' }, 'slow')
+    return this.mv(g, { transform: 'translateX(100%)' }, { transform: 'none' }, 'slow')
+  }
+  async pageOff() {
+    const g = this.$('.page'); this.mv(this.$('.home'), { transform: 'translateX(-80px)' }, { transform: 'none' }, 'slow')
+    await this.mv(g, { transform: 'none' }, { transform: 'translateX(100%)' }, 'slow'); g.style.display = 'none'
+  }
   toast(t) { const e = this.$('.toast'); e.textContent = t; this.mv(e, { opacity: 0, translate: '0 -12px' }, { opacity: 1, translate: '0 0' }, 'fast'); if (this.live) setTimeout(() => this.mv(e, { opacity: 1 }, { opacity: 0 }, 'fade'), 1500 / G.speed) }
   status(t, off) { this.$('.st').textContent = t; this.$('.hdr .dot').classList.toggle('off', !!off) }
 
@@ -387,6 +423,8 @@ class Phone {
 }
 </script>
 <script>
+/** 「连接设备」那一页;sure = 解除配对那一行展开了 */
+const DEVICE = sure => `<div class="nowbox"><b>书房的 Mac</b><div class="did">在线 · 今天 09:12 连上</div></div><button class="row" data-go="cut:1"><div>断开<small>配对留着,想用时点一下就连回来</small></div></button>${sure ? '<div class="row sure" style="border-color:var(--ink);display:block"><b>解除配对?</b><p class="why">这台手机上存的对话会删掉,Mac 上的一条都不少。Mac 也会忘掉这台手机。</p><div class="btns"><button class="b" data-go="cut:0">不解除</button><button class="b k" data-go="cut:4">真的解除</button></div></div>' : '<button class="row" data-go="cut:3"><div>解除配对<small>两边都忘掉对方,再用要重新扫码</small></div></button>'}<button class="row"><div>诊断<small>地址、版本、最近几次断线</small></div>›</button><h4>换一台</h4><button class="row" data-go="pair:1"><div>扫码连接另一台 Mac<small>一次只连一台,连上就换过去</small></div>›</button>`
 // 八条流程。每一步:t 标题 d 说明 now 现在 next 改后 mo 动效 hap 触感 q 牵涉的决定 run 怎么动
 const slide = 'translateY(120%)', at0 = 'translateY(0%)'
 const LIST = p => [...p.$('.list').children]
@@ -434,17 +472,22 @@ const FLOWS = [
     { t: '说清楚再要通知权限', d: '先讲用来干什么,再弹系统的框。', now: '一进对话页就弹系统框,没有解释。', next: '知道为什么要,才会给。', mo: [['卡升起', 'spatial']], q: [], run: p => { p.mv(p.$('.pcard'), { transform: 'translateY(300px)' }, { transform: 'translateY(0px)' }) } },
     { t: '直接能说话', d: '空的时候给三句能直接点的话,不是一行灰字。', now: '「还没有消息。在 Mac 上说一句,或在这里说一句,就开始了。」', next: '第一次就知道能让它干什么。', mo: [['换页', 'slow'], ['三句依次浮现', 'spatial']], q: [], run: async p => { p.say(['现在 Mac 上开着什么?', '把下载目录整理一下', '每天早上九点给我念今天的安排'].map(t => `<div class="tcard">${t}</div>`)); p.$('.cap').style.display = 'none'; const l = p.$('.pair'); LIST(p).forEach((e, i) => p.mv(e, { opacity: 0, transform: 'translateY(24px)' }, { opacity: 1, transform: 'none' }, 'spatial', 160 + i * 50)); await p.mv(l, { opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.94)' }, 'slow'); l.style.display = 'none' } },
   ] },
-  { id: 'cut', name: '断开 / 解除配对', steps: [
-    { t: '在「更多」里找得到', d: '「更多」最底下是这台 Mac,点进去写着三件事:断开、解除配对、诊断。', now: '点标题进连接页,右上角一个没有字的小图标才是「解除配对」。没有「断开」。', next: '有字、有说明,两件事分开。', mo: [['往左推一层', 'slow']], q: ['D12'], run: p => { const m = p.$('.more'); m.style.transform = 'none'; p.$('.scrim').style.opacity = .28; m.innerHTML = '<div class="grab"></div><h2>书房的 Mac</h2><div class="did">在线 · 今天 09:12 连上</div><h4>先不用</h4><button class="row" data-go="cut:1"><div>断开<small>配对留着,想用时点一下就连回来</small></div></button><h4>以后都不用</h4><button class="row" data-go="cut:3"><div>解除配对<small>两边都忘掉对方,再用要重新扫码</small></div></button><h4>出了问题</h4><button class="row"><div>诊断<small>地址、版本、最近几次断线</small></div>›</button>'; [...m.children].forEach(e => p.mv(e, { transform: 'translateX(60px)', opacity: 0 }, { transform: 'none', opacity: 1 }, 'slow')) } },
-    { t: '断开', d: '马上断,不再自动重连,后台那条通知也撤掉。输入框的位置换成一句「已断开」和一粒「连上」。以前的对话照样能看。', now: '做不到。只要配过对就一直连着,想停只能解除配对或强行停掉 App。', next: '一下就停,也不会偷偷连回去。重开 App 还是断着的,直到你点「连上」。', mo: [['面板收下', 'slow'], ['输入框换成「连上」', 'spatial']], hap: '断开时一下轻震', q: ['D12'], run: async p => { buzz(12); p.panel('.more', false); p.status('已断开', 1); p.$('.comp').style.display = 'none'; p.$('.cap').style.display = 'none'; const c = p.$('.cut'); c.style.display = 'flex'; await p.mv(c, { transform: 'translateY(40px)', opacity: 0 }, { transform: 'none', opacity: 1 }) } },
-    { t: '连回来', d: '点「连上」就接回去,补上这段时间错过的;还在等你的审批照常弹出来。', now: '—', next: '不用扫码。', mo: [['输入框换回来', 'spatial'], ['新内容长出来', 'spatial']], q: [], run: async p => { const g = p.gen; p.status('正在连…', 1); await p.wait(500); if (g !== p.gen) return; p.status('在线'); p.$('.cut').style.display = 'none'; const c = p.$('.comp'); c.style.display = 'flex'; p.mv(c, { opacity: 0 }, { opacity: 1 }, 'fade'); p.add(MSG.did('断开的时候')); p.add(MSG.task('整理下载目录', '归好 41 个文件,7 个拿不准的没动')) } },
-    { t: '解除配对,要点两下', d: '按钮就地变成「真的解除」,下面写清会发生什么。不弹对话框。', now: '页头下面问一句,点「解除配对」。只清掉手机这边:Mac 不知道,那把钥匙还有效。', next: '两边一起清:手机删掉存着的对话和钥匙,Mac 把这台手机从名单里去掉。连不上 Mac 时先清手机,并告诉你去 Mac 上移除。', mo: [['按钮展开', 'spatial']], hap: '解除时一下重震', q: ['D12'], run: p => { const m = p.$('.more'); m.style.transform = 'none'; p.$('.scrim').style.opacity = .28; m.innerHTML = '<div class="grab"></div><h2>解除配对</h2><p class="why">这台手机上存的对话会删掉,Mac 上的一条都不少。Mac 也会忘掉这台手机。</p><div class="btns"><button class="b" data-go="cut:0">不解除</button><button class="b k" data-go="cut:4">真的解除</button></div>'; p.mv(m.querySelector('.btns'), { transform: 'scaleX(.8)', opacity: 0 }, { transform: 'none', opacity: 1 }) } },
-    { t: '回到第一屏', d: '停在说明页,不开相机。想换一台 Mac,也是从这里扫。', now: '回到介绍页,一样。', next: '和第一次打开是同一屏。', mo: [['换页', 'slow']], q: [], run: p => { buzz(25); p.panel('.more', false); const h = p.$('.hello'); h.style.display = 'block'; p.mv(h, { opacity: 0, transform: 'scale(1.04)' }, { opacity: 1, transform: 'none' }, 'slow') } },
+  { id: 'mode', name: '换挡(输入框上)', steps: [
+    { t: '档位就在输入框上', d: '输入框左边一直写着现在是哪一档。点它,菜单从胶囊那儿往上长出来:三档,下面是思考强度。', now: '平时只有一个「+」,点进输入框才看得到档位;点开是一整块从底部升起的面板。', next: '不点也知道现在是哪一档,换挡就在拇指旁边。和 Mac 一样是下拉单。', mo: [['菜单长出来', 'spatial']], q: [], run: p => { p.pop('.modes') } },
+    { t: '选了就收', d: '点一档,菜单收回胶囊里,胶囊上的字跟着换。不用再点关闭。', now: '开、选、关三下;勾要等 Mac 推回来才动。', next: '两下。没换成会把字换回来,并说一句。', mo: [['菜单收回去', 'fast'], ['胶囊换字', 'spatial']], hap: '「选中」触感', q: [], run: p => { buzz(8); p.pop('.modes', false); const g = p.$('.gear span'); g.textContent = '自动放行'; p.mv(g, { transform: 'translateY(12px)', opacity: 0 }, { transform: 'none', opacity: 1 }); p.$('.gear').classList.add('auto') } },
+    { t: '打字时也在', d: '点进输入框,长成两层:上面是字,下面左边是档位,右边是麦克风和发送。档位始终在左边。', now: '展开后才出现档位胶囊。', next: '收起和展开都看得到,位置不跳。', mo: [['输入框长高', 'spatial'], ['发送键长出来', 'fast']], q: [], run: p => { const c = p.$('.comp'), d = p.$('.dock'); p.$('.kb').style.display = 'block'; p.mv(p.$('.kb'), { transform: 'translateY(280px)' }, { transform: 'none' }); c.classList.add('open'); p.$('.ph-t').textContent = '周报写完先别发,'; p.mv(c, { height: '56px' }, { height: '112px' }); p.mv(d, { bottom: '18px' }, { bottom: '288px' }); p.$('.list').style.paddingBottom = '490px'; p.mv(p.$('.go'), { transform: 'scale(.4)', opacity: 0 }, { transform: 'none', opacity: 1 }, 'fast') } },
   ] },
-  { id: 'mode', name: '换档 / 旧对话', steps: [
-    { t: '一个面板装下', d: '「+」和右上角「⋯」都开它:权限档、重新开始、切回旧对话。这台 Mac 的设置和诊断在最底下。', now: '「+」只有权限与强度;旧对话要手打「/resume」,至少四步。', next: '不用记命令。打「/」照样能用。', mo: [['面板升起', 'slow']], q: [], run: p => { p.panel('.more') } },
-    { t: '选了就收', d: '选中即生效,面板收下去,一句话告诉你换成了什么。', now: '开、选、关三下;勾要等 Mac 推回来才动。', next: '少一下。', mo: [['面板收下', 'slow'], ['提示浮现', 'fast']], hap: '「选中」触感', q: [], run: p => { p.panel('.more', false); buzz(8); p.toast('换成自动放行') } },
-    { t: '切回旧对话', d: '按日子排,每段写最后说到哪。点一下切过去。', now: '列在命令弹窗里,一屏四条。', next: '看得到、找得到。', mo: [['往左推一层', 'slow']], q: [], run: p => { const m = p.$('.more'); m.style.transform = 'none'; p.$('.scrim').style.opacity = .28; p.$('.toast').style.opacity = 0; m.innerHTML = '<div class="grab"></div><h2>旧对话</h2>' + [['昨天', '手机端的审批卡', '最后说到:改成一次一张'], ['周一', '整理发票', '最后说到:还差三张没找到'], ['12 月 18 日', '会议室与周报', '最后说到:以后周四都订小间']].map(r => `<h4>${r[0]}</h4><button class="row"><div>${r[1]}<small>${r[2]}</small></div>›</button>`).join(''); [...m.children].forEach(e => p.mv(e, { transform: 'translateX(60px)', opacity: 0 }, { transform: 'none', opacity: 1 }, 'slow')) } },
+  { id: 'menu', name: '右上角菜单 / 会话', steps: [
+    { t: '点右上角,往下拉出几项', d: '会话、连接设备,各进各的一页;重新开始对话直接就做。菜单从按钮那儿长出来。', now: '右上角是任务看板;旧对话要手打「/resume」,连接状态要点标题才进得去。', next: '都看得见、有字。任务归输入框上面那条「现在」管,不占这里。', mo: [['菜单长出来', 'spatial']], q: [], run: p => { p.pop('.menu') } },
+    { t: '会话', d: '整页列出来,按日子排,每段写最后说到哪。现在这段在最上面。', now: '列在命令弹窗里,一屏四条,只有第一句话和条数。', next: '看得到、找得到。打「/resume」照样能用。', mo: [['从右边推进来', 'slow'], ['返回手势跟手', 'slow']], q: [], run: p => p.page('会话', [['现在', [['写周报,数据用看板上的', '最后说到:开始写了,写完给你过目', 1]]], ['昨天', [['手机端的审批卡', '最后说到:改成一次一张']]], ['周一', [['整理发票', '最后说到:还差三张没找到']]], ['12 月 18 日', [['会议室与周报', '最后说到:以后周四都订小间']]]].map(([d, l]) => `<h4>${d}</h4>` + l.map(([t, s, on]) => `<button class="row"${on ? ' style="border-color:var(--ink)"' : ' data-go="menu:2"'}><div>${t}<small>${s}</small></div>${on ? '✓' : '›'}</button>`).join('')).join('')) },
+    { t: '点一段,切过去', d: '页面退回去,对话已经换成那一段,停在最后一句。原来那段还在列表里。', now: '切过去后整表替换,停在哪不一定。', next: '知道自己切到了哪段。', mo: [['退回对话', 'slow'], ['内容浮现', 'fade']], hap: '「选中」触感', q: [], run: async p => { buzz(8); p.say([MSG.me('这几张发票按月份归一下'), MSG.task('整理发票', '归好 23 张,还差三张没找到'), MSG.it('还差 9 月的两张和 11 月的一张,找到了发我。')]); p.$('.cap').style.display = 'none'; await p.pageOff(); p.toast('切到了「整理发票」') } },
+  ] },
+  { id: 'cut', name: '连接设备', steps: [
+    { t: '从菜单进来', d: '现在连着哪台、什么时候连上的,下面是断开、解除配对、诊断。最底下能扫码换一台 Mac,点了才开相机。点顶栏上的 Mac 名字也能到这里。', now: '点标题进连接页,右上角一个没有字的小图标才是「解除配对」。没有「断开」。', next: '有字、有说明,两件事分开。', mo: [['从右边推进来', 'slow']], q: ['D12'], run: p => p.page('连接设备', DEVICE()) },
+    { t: '断开', d: '马上断,不再自动重连,后台那条通知也撤掉。输入框的位置换成一句「已断开」和一粒「连上」。以前的对话照样能看。', now: '做不到。只要配过对就一直连着,想停只能解除配对或强行停掉 App。', next: '一下就停,也不会偷偷连回去。重开 App 还是断着的,直到你点「连上」。', mo: [['退回对话', 'slow'], ['输入框换成「连上」', 'spatial']], hap: '断开时一下轻震', q: ['D12'], run: async p => { buzz(12); p.pageOff(); p.status('已断开', 1); p.$('.comp').style.display = 'none'; p.$('.cap').style.display = 'none'; const c = p.$('.cut'); c.style.display = 'flex'; await p.mv(c, { transform: 'translateY(40px)', opacity: 0 }, { transform: 'none', opacity: 1 }) } },
+    { t: '连回来', d: '点「连上」就接回去,补上这段时间错过的;还在等你的审批照常弹出来。', now: '—', next: '不用扫码。', mo: [['输入框换回来', 'spatial'], ['新内容长出来', 'spatial']], q: [], run: async p => { const g = p.gen; p.status('正在连…', 1); await p.wait(500); if (g !== p.gen) return; p.status('在线'); p.$('.cut').style.display = 'none'; const c = p.$('.comp'); c.style.display = 'flex'; p.mv(c, { opacity: 0 }, { opacity: 1 }, 'fade'); p.add(MSG.did('断开的时候')); p.add(MSG.task('整理下载目录', '归好 41 个文件,7 个拿不准的没动')) } },
+    { t: '解除配对,要点两下', d: '那一行就地展开,写清会发生什么,再点「真的解除」。不弹对话框。', now: '页头下面问一句,点「解除配对」。只清掉手机这边:Mac 不知道,那把钥匙还有效。', next: '两边一起清:手机删掉存着的对话和钥匙,Mac 把这台手机从名单里去掉。连不上 Mac 时先清手机,并告诉你去 Mac 上移除。', mo: [['那一行展开', 'spatial']], hap: '解除时一下重震', q: ['D12'], run: p => { p.page('连接设备', DEVICE(true)); p.mv(p.$('.sure'), { opacity: 0, transform: 'translateY(-10px)' }, { opacity: 1, transform: 'none' }) } },
+    { t: '回到第一屏', d: '停在说明页,不开相机。', now: '回到介绍页,一样。', next: '和第一次打开是同一屏。', mo: [['换页', 'slow']], q: [], run: p => { buzz(25); const h = p.$('.hello'); h.style.display = 'block'; p.mv(h, { opacity: 0, transform: 'scale(1.04)' }, { opacity: 1, transform: 'none' }, 'slow') } },
   ] },
 ]
 </script>
@@ -510,9 +553,10 @@ function drawAsk() {
   $('#ask').innerHTML = '<div class="in">' + ASK.map(q => `<div class="q" id="${q.id}"><h3>${q.id} ${q.t}</h3><p>${q.d}</p>${q.o.map(([t, d, r], i) => `<label><input type="radio" name="${q.id}" value="${i}" ${(pick[q.id] ?? q.o.findIndex(o => o[2])) === i ? 'checked' : ''}><span>${t}${r ? '<span class="rec">推荐</span>' : ''}<small>${d}</small></span></label>`).join('')}</div>`).join('') + '<button id="copy">复制我的选择</button></div>'
 }
 addEventListener('click', e => {
-  const b = e.target.closest('[data-go],[data-mode],[data-motion],[data-speed],[data-ask],[data-shot],[data-tab],#prev,#next,#again,#copy,#menu,.scrim'); if (!b) return
+  const b = e.target.closest('[data-back],[data-go],[data-mode],[data-motion],[data-speed],[data-ask],[data-shot],[data-tab],#prev,#next,#again,#copy,#menu,.scrim'); if (!b) return
   if (b.dataset.shot) { mode('play'); return go(b.dataset.shot) }
   if (b.closest('.ph') && !b.closest('#phone')) return
+  if ('back' in b.dataset) return phone.pageOff()
   if (b.dataset.go) { $('#flows').classList.remove('open'); return go(b.dataset.go) }
   if (b.dataset.mode) return mode(b.dataset.mode)
   if (b.dataset.ask) { mode('ask'); return $('#' + b.dataset.ask).scrollIntoView({ block: 'center' }) }
@@ -522,7 +566,7 @@ addEventListener('click', e => {
   if (b.id === 'next') return go(`${flow.id}:${step + 1}`)
   if (b.id === 'again') return go(`${flow.id}:${step}`)
   if (b.id === 'menu') return $('#flows').classList.toggle('open')
-  if (b.className === 'scrim') return go(flow.id === 'mode' ? 'mode:1' : 'look:0')
+  if (b.className === 'scrim') { if (['mode', 'menu'].includes(flow.id)) return phone.pop(flow.id === 'mode' ? '.modes' : '.menu', false); return go('look:0') }
   if (b.id === 'copy') { const t = ASK.map(q => `${q.id} ${q.t}:${q.o[+$(`[name=${q.id}]:checked`).value][0]}`).join('\n'); navigator.clipboard.writeText(t).then(() => { b.textContent = '已复制,贴回给我就行' }, () => { b.textContent = '没复制成,直接告诉我编号也行' }) }
 })
 addEventListener('change', e => { if (e.target.type === 'radio') pick[e.target.name] = +e.target.value })

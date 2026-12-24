@@ -132,6 +132,22 @@ table.mo td:last-child { color: var(--mid); width: 128px; padding-right: 0; }
 .cut { position: absolute; left: 12px; right: 12px; bottom: 18px; z-index: 11; display: none; align-items: center; gap: 12px; border: 1.5px dashed var(--mid); border-radius: 28px; background: var(--paper); padding: 6px 6px 6px 18px; }
 .cut span { flex: 1; } .cut small { display: block; font-size: 12px; color: var(--mid); } .cut .b { height: 48px; padding: 0 24px; }
 .back0 { position: absolute; left: 8px; top: 40px; }
+.gear { height: 40px; border-radius: 20px; background: var(--fill); padding: 0 11px; margin: 0 10px 0 4px; display: flex; align-items: center; gap: 5px; flex: none; font-size: 14px !important; }
+.gear.auto { background: var(--ink); color: #fff; }
+.go { display: none; width: 40px; height: 40px; border-radius: 99px; background: var(--ink); color: #fff; font-size: 18px !important; margin: 0 4px 0 6px; }
+.comp.open { flex-wrap: wrap; align-content: space-between; padding: 0 4px 8px; }
+.comp.open .ph-t { flex: 0 0 100%; order: -1; color: var(--ink); padding: 14px 12px 0; }
+.comp.open .gear { margin-right: auto; } .comp.open .mic { width: 40px; height: 40px; background: var(--fill2); color: var(--ink); } .comp.open .go { display: block; }
+.kb { display: none; position: absolute; left: 0; right: 0; bottom: 0; height: 276px; background: var(--fill2); z-index: 9; }
+.pop { position: absolute; z-index: 16; width: 262px; background: var(--paper); border: 1.5px solid var(--ink); border-radius: 24px; padding: 8px; opacity: 0; pointer-events: none; }
+.pop h4 { font-size: 12px; font-weight: 500; color: var(--mid); margin: 6px 10px 4px; }
+.pop button { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border-radius: 16px; padding: 9px 12px; }
+.pop button > div { flex: 1; } .pop button.on { background: var(--fill); } .pop i { font-style: normal; }
+.pop small { display: block; color: var(--mid); font-size: 12px; } .pop hr { border: 0; border-top: 1px solid var(--fill2); margin: 6px 10px; }
+.modes { left: 12px; bottom: 82px; transform-origin: 40px 100%; }
+.menu { right: 12px; top: 90px; transform-origin: calc(100% - 26px) 0; }
+.lv { display: flex; gap: 4px; padding: 2px 8px 6px; } .lv span { flex: 1; text-align: center; padding: 6px 0; border-radius: 12px; font-size: 14px; } .lv .on { background: var(--fill); font-weight: 600; }
+.page { z-index: 18; display: none; } .page .bd { position: absolute; top: 96px; left: 16px; right: 16px; } .page h4 { font-size: 12px; font-weight: 500; color: var(--mid); margin: 14px 2px 6px; }
 .pair { z-index: 30; display: none; text-align: center; }
 .pair h1 { font-size: 24px; margin-top: 96px; }
 .pair p { color: var(--mid); padding: 0 44px; margin-top: 6px; }
@@ -186,3 +202,5 @@ table.mo td:last-child { color: var(--mid); width: 128px; padding-right: 0; }
   #menu { display: block; position: fixed; right: 10px; top: 40px; z-index: 90; background: var(--ink); color: #fff; border-radius: 99px; padding: 5px 13px; opacity: .75; }
   #flows { display: none; position: fixed; inset: 0; background: var(--paper); z-index: 80; padding-top: 50px; } #flows.open { display: block; }
 }
+/* 小屏上「流程」挪到状态栏中间,别盖住手机画面右上角的「⋯」 */
+@media (max-width: 720px) { #menu { top: 4px; left: 50%; right: auto; bottom: auto; transform: translateX(-50%); } }

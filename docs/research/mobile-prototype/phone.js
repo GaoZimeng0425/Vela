@@ -23,7 +23,7 @@ const TPL = `<div class="ph">
   <div class="sb"><span class="clock">10:42</span><span>▲ ▮</span></div>
   <div class="lay home">
     <div class="list"></div>
-    <div class="hdr"><i class="sail"></i><div style="flex:1"><b>书房的 Mac</b><small><i class="dot"></i><span class="st">在线</span></small></div><button class="ic" data-go="mode:0" aria-label="更多">⋯</button></div>
+    <div class="hdr"><i class="sail"></i><div style="flex:1;cursor:pointer" data-go="cut:0"><b>书房的 Mac</b><small><i class="dot"></i><span class="st">在线</span></small></div><button class="ic" data-go="menu:0" aria-label="菜单">⋯</button></div>
     <div class="lay va">
       <h4>等你</h4><button class="row you" data-go="nod:0"><i class="dot you"></i><div>清一圈缓存<small>要删掉 3 个旧目录</small></div>›</button>
       <h4>在做</h4><button class="row" data-go="look:2"><i class="spin"></i><div>写周报<small>终端 导出这周的数据</small></div>7 步</button>
@@ -34,9 +34,10 @@ const TPL = `<div class="ph">
     <div class="dock">
       <button class="cap" data-go="look:1"><i class="spin"></i><div class="win"><span>写周报 · 终端 导出这周的数据</span></div><em>2</em></button>
       <div class="deck"></div>
-      <div class="comp"><button class="ic" data-go="mode:0" aria-label="加">+</button><span class="ph-t">说点什么…</span><button class="mic" data-mic aria-label="按住说"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-        <div class="vo"><div class="txt"></div><div class="wave">${'<i></i>'.repeat(24)}</div><div class="hint"><span>松开发出</span><span>上滑取消</span></div></div></div>
+      <div class="comp"><button class="gear" data-go="mode:0" aria-label="权限档"><span>标准</span><svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5 5 6.5 8 3.5"/></svg></button><span class="ph-t">说点什么…</span><button class="mic" data-mic aria-label="按住说"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+        <button class="go" aria-label="发送">↑</button><div class="vo"><div class="txt"></div><div class="wave">${'<i></i>'.repeat(24)}</div><div class="hint"><span>松开发出</span><span>上滑取消</span></div></div></div>
     </div>
+    <div class="kb"></div>
     <div class="cut"><span>已断开<small>不收审批,也不收结果</small></span><button class="b k" data-go="cut:2">连上</button></div>
     <div class="vc"><div class="tabs"><button class="on" data-tab="0">对话</button><button data-tab="1">任务 · 1 件等你</button></div></div>
   </div>
@@ -46,10 +47,11 @@ const TPL = `<div class="ph">
     <h4>在做 2</h4><button class="row r-week" data-go="look:2"><i class="spin"></i><div>写周报<small>终端 导出这周的数据</small></div>7 步</button>
     <button class="row"><i class="spin"></i><div>整理下载目录<small>看图片 认截图里的日期</small></div>3 步</button>
     <h4>刚做完</h4><button class="row"><span>✓</span><div>订周四的会议室<small>订到了 14:00,3 楼小间</small></div></button></div>
-  <div class="panel more"><div class="grab"></div><h2>这台 Mac 上的 Vela</h2>
-    <h4>权限档</h4><button class="row m0"><div>只读规划<small>只给办法,不动手</small></div></button><button class="row m1" style="border-color:var(--ink)"><div>标准<small>要确认的动作先等你点头</small></div>✓</button><button class="row m2" data-go="mode:1"><div>自动放行<small>不逐个问,做完汇报</small></div></button>
-    <h4>对话</h4><button class="row"><div>重新开始对话</div></button><button class="row" data-go="mode:2"><div>切回一段旧对话</div>›</button>
-    <h4>连接</h4><button class="row" data-go="cut:0"><i class="dot"></i><div>书房的 Mac<small>在线 · 断开、解除配对、诊断</small></div>›</button></div>
+  <div class="pop modes"><h4>权限档</h4>
+    <button><div>只读规划<small>只给办法,不动手</small></div></button><button class="on"><div>标准<small>要确认的动作先等你点头</small></div><i>✓</i></button><button data-go="mode:1"><div>自动放行<small>不逐个问,做完汇报</small></div></button>
+    <h4>思考强度</h4><div class="lv"><span class="on">低</span><span>高</span><span>最大</span></div></div>
+  <div class="pop menu"><button data-go="menu:1"><div>会话<small>切回以前的一段</small></div>›</button><button data-go="cut:0"><div>连接设备<small>书房的 Mac · 在线</small></div>›</button><hr><button><div>重新开始对话</div></button></div>
+  <div class="lay page"><div class="hdr"><button class="ic" data-back aria-label="返回">←</button><b style="flex:1"></b></div><div class="bd"></div></div>
   <div class="lay detail"><div class="hdr"><button class="ic" data-go="look:1" aria-label="返回">←</button><b style="flex:1">任务</b></div>
     <h1>写周报</h1><div class="did">在做 · 第 7 步 · 5 分钟</div>
     <div class="nowbox"><div class="did">现在</div><b>终端</b><div>导出这周完成的事项</div><div class="segs"><i></i><i></i><i class="f"></i><i></i><i></i><i></i><i class="c"></i></div></div>
@@ -129,6 +131,22 @@ class Phone {
     this.mv(this.$('.scrim'), { opacity: open ? 0 : .28 }, { opacity: open ? .28 : 0 }, 'fade')
     this.$('.scrim').style.pointerEvents = open ? 'auto' : 'none'
     return this.mv(p, open ? down : up, open ? up : down, 'slow')
+  }
+  /** 从按钮那儿长出来的菜单;背后不压暗,点别处收起 */
+  pop(sel, open = true) {
+    const m = this.$(sel), up = { opacity: 1, transform: 'none' }, down = { opacity: 0, transform: 'scale(.86)' }
+    this.$('.scrim').style.pointerEvents = open ? 'auto' : 'none'; m.style.pointerEvents = open ? 'auto' : 'none'
+    return this.mv(m, open ? down : up, open ? up : down, open ? 'spatial' : 'fast')
+  }
+  /** 从右边推进来的一页;对话那一页往左让一点 */
+  page(title, html, from = 'right') {
+    const g = this.$('.page'), h = this.$('.home'); g.style.display = 'block'; g.querySelector('.hdr b').textContent = title; g.querySelector('.bd').innerHTML = html
+    if (this.$('.menu').style.opacity === '1') this.pop('.menu', false); this.mv(h, { transform: 'none' }, { transform: 'translateX(-80px)' }, 'slow')
+    return this.mv(g, { transform: 'translateX(100%)' }, { transform: 'none' }, 'slow')
+  }
+  async pageOff() {
+    const g = this.$('.page'); this.mv(this.$('.home'), { transform: 'translateX(-80px)' }, { transform: 'none' }, 'slow')
+    await this.mv(g, { transform: 'none' }, { transform: 'translateX(100%)' }, 'slow'); g.style.display = 'none'
   }
   toast(t) { const e = this.$('.toast'); e.textContent = t; this.mv(e, { opacity: 0, translate: '0 -12px' }, { opacity: 1, translate: '0 0' }, 'fast'); if (this.live) setTimeout(() => this.mv(e, { opacity: 1 }, { opacity: 0 }, 'fade'), 1500 / G.speed) }
   status(t, off) { this.$('.st').textContent = t; this.$('.hdr .dot').classList.toggle('off', !!off) }

@@ -59,9 +59,10 @@ function drawAsk() {
   $('#ask').innerHTML = '<div class="in">' + ASK.map(q => `<div class="q" id="${q.id}"><h3>${q.id} ${q.t}</h3><p>${q.d}</p>${q.o.map(([t, d, r], i) => `<label><input type="radio" name="${q.id}" value="${i}" ${(pick[q.id] ?? q.o.findIndex(o => o[2])) === i ? 'checked' : ''}><span>${t}${r ? '<span class="rec">推荐</span>' : ''}<small>${d}</small></span></label>`).join('')}</div>`).join('') + '<button id="copy">复制我的选择</button></div>'
 }
 addEventListener('click', e => {
-  const b = e.target.closest('[data-go],[data-mode],[data-motion],[data-speed],[data-ask],[data-shot],[data-tab],#prev,#next,#again,#copy,#menu,.scrim'); if (!b) return
+  const b = e.target.closest('[data-back],[data-go],[data-mode],[data-motion],[data-speed],[data-ask],[data-shot],[data-tab],#prev,#next,#again,#copy,#menu,.scrim'); if (!b) return
   if (b.dataset.shot) { mode('play'); return go(b.dataset.shot) }
   if (b.closest('.ph') && !b.closest('#phone')) return
+  if ('back' in b.dataset) return phone.pageOff()
   if (b.dataset.go) { $('#flows').classList.remove('open'); return go(b.dataset.go) }
   if (b.dataset.mode) return mode(b.dataset.mode)
   if (b.dataset.ask) { mode('ask'); return $('#' + b.dataset.ask).scrollIntoView({ block: 'center' }) }
@@ -71,7 +72,7 @@ addEventListener('click', e => {
   if (b.id === 'next') return go(`${flow.id}:${step + 1}`)
   if (b.id === 'again') return go(`${flow.id}:${step}`)
   if (b.id === 'menu') return $('#flows').classList.toggle('open')
-  if (b.className === 'scrim') return go(flow.id === 'mode' ? 'mode:1' : 'look:0')
+  if (b.className === 'scrim') { if (['mode', 'menu'].includes(flow.id)) return phone.pop(flow.id === 'mode' ? '.modes' : '.menu', false); return go('look:0') }
   if (b.id === 'copy') { const t = ASK.map(q => `${q.id} ${q.t}:${q.o[+$(`[name=${q.id}]:checked`).value][0]}`).join('\n'); navigator.clipboard.writeText(t).then(() => { b.textContent = '已复制,贴回给我就行' }, () => { b.textContent = '没复制成,直接告诉我编号也行' }) }
 })
 addEventListener('change', e => { if (e.target.type === 'radio') pick[e.target.name] = +e.target.value })
