@@ -44,11 +44,12 @@ internal fun TaskLeftover(
     kinship: TaskKinship,
     onStop: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    stopping: Boolean = false,
 ) {
     val line = kinship.leftoverLine ?: return
     Column(modifier, verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp)) {
         TaskKinshipLine(line)
-        if (onStop != null) CapsuleButton(text = kinship.stopLeftoverTitle, onClick = onStop)
+        if (onStop != null) CapsuleButton(text = kinship.stopLeftoverTitle, onClick = onStop, enabled = !stopping)
     }
 }
 

@@ -109,6 +109,24 @@ class TaskBoardModelTest {
             assertEquals("重试一次为止", 2, mac.stopTasks.get())
         }
 
+    /** 回应回来之前连点只发一次;回应回来(没停成)之后能再点 */
+    @Test
+    fun aStopInFlightIsNotSentTwice() =
+        runBlocking {
+            mac.stopAnswer = FakeTaskMac.StopAnswer.Hold
+
+            model.stop("t1")
+            model.stop("t1")
+
+            assertEquals(setOf("t1"), model.stopping.value)
+            awaitUntil { model.stopping.value.isEmpty() }
+            assertEquals("一次点击加它的一次重试", 2, mac.stopTasks.get())
+
+            mac.stopAnswer = FakeTaskMac.StopAnswer.Ok
+            model.stop("t1")
+            awaitUntil { mac.stopTasks.get() == 3 && model.stopping.value.isEmpty() }
+        }
+
     /** 没有这个任务号、任务本来就结束了:都照实提示(手机不像 Mac 静默不做) */
     @Test
     fun stoppingAnUnknownOrFinishedTaskReportsIt() =

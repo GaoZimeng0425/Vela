@@ -172,6 +172,7 @@ fun TaskCardView(
     onAnswerApproval: ((ApprovalDecision) -> Unit)? = null,
     kinship: TaskKinship = TaskKinship.None,
     onStopLeftover: (() -> Unit)? = null,
+    stopping: Boolean = false,
 ) {
     PressTarget(onClick = onOpen, modifier = modifier.fillMaxWidth()) {
         GlassCard(Modifier.fillMaxWidth()) {
@@ -197,9 +198,9 @@ fun TaskCardView(
                 if (onStop != null) {
                     IconAction(
                         icon = MaterialSymbols.StopCircle,
-                        contentDescription = "停止这件任务",
+                        contentDescription = kinship.stopHint,
                         onClick = onStop,
-                        tint = VelaColors.textSecondary,
+                        enabled = !stopping,
                     )
                 }
             }
@@ -228,7 +229,7 @@ fun TaskCardView(
             }
             if (kinship.leftoverLine != null) {
                 Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
-                TaskLeftover(kinship, onStopLeftover)
+                TaskLeftover(kinship, onStopLeftover, stopping = stopping)
             }
             if (card.hasUsage()) {
                 Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
@@ -274,6 +275,7 @@ fun TaskColumnSection(
     pendings: List<ApprovalRequest> = emptyList(),
     onAnswer: ((ApprovalRequest, ApprovalDecision) -> Unit)? = null,
     lineage: TaskLineage = TaskLineage(group.cards),
+    stopping: Set<String> = emptySet(),
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
@@ -293,6 +295,7 @@ fun TaskColumnSection(
                 },
                 kinship = lineage.kinship(card),
                 onStopLeftover = { onStopTask(card.taskId) },
+                stopping = card.taskId in stopping,
                 pendingApproval = pending,
                 onAnswerApproval = if (pending != null && onAnswer != null) {
                     val request = pending

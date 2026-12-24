@@ -80,12 +80,13 @@ fun IconAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     tint: Color = VelaColors.textSecondary,
+    enabled: Boolean = true,
 ) {
-    PressTarget(onClick = onClick, modifier = modifier) {
+    PressTarget(onClick = onClick, modifier = modifier, enabled = enabled) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = tint,
+            tint = if (enabled) tint else VelaColors.textTertiary,
             modifier = Modifier.size(iconSize(DesignTokens.Typography.iconMd)),
         )
     }

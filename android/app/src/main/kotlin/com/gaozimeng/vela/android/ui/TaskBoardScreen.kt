@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,6 +69,7 @@ fun TaskBoardScreen(
 ) {
     val state by model.tasks.collectAsStateWithLifecycle()
     val notice by model.notice.collectAsStateWithLifecycle()
+    val stopping by model.stopping.collectAsStateWithLifecycle()
 
     // 在等的放行卡与回答的入口:多卡的新写法优先,没给就退回单卡的旧参数
     val pendings = if (pendingApprovals.isNotEmpty()) pendingApprovals else listOfNotNull(pendingApproval)
@@ -97,6 +99,7 @@ fun TaskBoardScreen(
                         selected = taskId
                     },
                     onStopTask = model::stop,
+                    stopping = stopping,
                     onLoadOlder = model::loadOlderFinished,
                     modifier = Modifier.weight(1f),
                 )
@@ -164,6 +167,7 @@ private fun BoardList(
     onStopTask: (String) -> Unit,
     onLoadOlder: () -> Unit,
     modifier: Modifier = Modifier,
+    stopping: Set<String> = emptySet(),
 ) {
     val lineage = remember(state.cards, state.olderFinished) { TaskLineage(state) }
     LazyColumn(
@@ -187,6 +191,7 @@ private fun BoardList(
                     pendings = pendings,
                     onAnswer = onAnswer,
                     lineage = lineage,
+                    stopping = stopping,
                 )
             }
         }
@@ -204,6 +209,7 @@ private fun BoardList(
                     onOpen = { onOpenTask(card.taskId) },
                     kinship = lineage.kinship(card),
                     onStopLeftover = { onStopTask(card.taskId) },
+                    stopping = card.taskId in stopping,
                 )
             }
             if (state.canPageFinished) {
@@ -238,6 +244,7 @@ fun TaskDetailScreen(
     val misses by model.detailMisses.collectAsStateWithLifecycle()
     val stepDetail by model.stepDetail.collectAsStateWithLifecycle()
     val notice by model.notice.collectAsStateWithLifecycle()
+    val stopping by model.stopping.collectAsStateWithLifecycle()
 
     val loadFailed = taskId in misses
     val streamCard = state.cards.firstOrNull { it.taskId == taskId } ?: state.olderFinished.firstOrNull { it.taskId == taskId }
@@ -258,19 +265,23 @@ fun TaskDetailScreen(
                     modifier = Modifier.padding(DesignTokens.Spacing.xl.dp),
                 )
             } else {
-                TaskDetailList(
-                    card = card,
-                    now = now,
-                    loadedFull = details.containsKey(taskId),
-                    loadFailed = loadFailed,
-                    pendingApproval = pendingApproval,
-                    onAnswerApproval = onAnswerApproval,
-                    onStop = { model.stop(taskId) },
-                    onOpenStep = { callId -> model.openStep(taskId, callId) },
-                    modifier = Modifier.weight(1f),
-                    kinship = lineage.kinship(card),
-                    onOpenTask = onOpenTask,
-                )
+                // 换一件就是一张新页:滚动位置不沿用上一件的
+                key(taskId) {
+                    TaskDetailList(
+                        card = card,
+                        now = now,
+                        loadedFull = details.containsKey(taskId),
+                        loadFailed = loadFailed,
+                        pendingApproval = pendingApproval,
+                        onAnswerApproval = onAnswerApproval,
+                        onStop = { model.stop(taskId) },
+                        onOpenStep = { callId -> model.openStep(taskId, callId) },
+                        modifier = Modifier.weight(1f),
+                        kinship = lineage.kinship(card),
+                        onOpenTask = onOpenTask,
+                        stopping = taskId in stopping,
+                    )
+                }
             }
         }
 
@@ -306,6 +317,7 @@ internal fun TaskDetailList(
     modifier: Modifier = Modifier,
     kinship: TaskKinship = TaskKinship.None,
     onOpenTask: (String) -> Unit = {},
+    stopping: Boolean = false,
 ) {
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
@@ -336,7 +348,7 @@ internal fun TaskDetailList(
                     val parent = kinship.dispatcherId
                     TaskKinshipLine(
                         text = line,
-                        color = if (parent == null) VelaColors.textSecondary else VelaColors.blue,
+                        color = if (parent == null) VelaColors.textSecondary else VelaColors.primary,
                         onClick = parent?.let { { onOpenTask(it) } },
                     )
                 }
@@ -346,7 +358,7 @@ internal fun TaskDetailList(
                 }
                 if (kinship.leftoverLine != null) {
                     Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
-                    TaskLeftover(kinship, onStop)
+                    TaskLeftover(kinship, onStop, stopping = stopping)
                 }
                 if (card.hasUsage()) {
                     Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
@@ -355,7 +367,7 @@ internal fun TaskDetailList(
                 if (isUnfinished(card.column) && onStop != null) {
                     Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-                        CapsuleButton(text = "停止这件任务", onClick = onStop, icon = MaterialSymbols.StopCircle)
+                        CapsuleButton(text = "停止这件任务", onClick = onStop, enabled = !stopping, icon = MaterialSymbols.StopCircle)
                     }
                 }
                 if (pendingApproval != null && onAnswerApproval != null && pendingApproval.taskId == card.taskId) {
