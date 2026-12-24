@@ -68,6 +68,10 @@ struct ResumeConversationTests {
         let feed = ChatFeed()
         let model = LedgerScriptedModel([AssistantMessage(text: "好")])
         let flow = try await twoBooks(sessions, feed: feed, model: model)
+        // 旧的一场停在三天前:切回时要往它里面记一笔,提示里仍得是三天前,不是现在
+        let oldID = try #require(await flow.resumableConversations().first).id
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-3 * 86400)],
+                                              ofItemAtPath: root.appendingPathComponent("\(oldID).jsonl").path)
         let target = try #require(await flow.resumableConversations().first)
         #expect(await flow.resume(target.id) == .done)
         let resumed = try #require(flow.session)
