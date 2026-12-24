@@ -820,7 +820,7 @@ public struct AgentLoop: Sendable {
                         var executed = false
                         var milliseconds: Int64?
                         do {
-                            let result = try await perform(call, step: number, at: index, executed: &executed,
+                            let result = try await perform(call, step: number, at: index, hasSteer: hasSteer, executed: &executed,
                                                            session: session, turn: turn, milliseconds: &milliseconds)
                             try await take(call, result: result, delivered: executed, step: number, milliseconds: milliseconds)
                             if executed { lastToolOK = result.ok }
@@ -1032,9 +1032,9 @@ extension AgentLoop {
     /// 挂钩拦下的交回拦下的结果(没有送进执行器,日志里也没有这次调用)。其余的错原样抛,由调用处补配对。
     /// 送进执行器之前记一条 `tool/call`、过一个检查点(排不出去就不执行)。
     /// 同一步里同时跑的几个调用各调各的(ADR-0026 第 7 节):不碰历史,只往日志追加与播报
-    func perform(_ call: ToolCall, step number: Int, at index: Int, executed: inout Bool,
+    func perform(_ call: ToolCall, step number: Int, at index: Int, hasSteer: Bool = false, executed: inout Bool,
                  session: SessionLog, turn: Int, milliseconds: inout Int64?) async throws -> ToolResult {
-        let verdict = try await events.emit(CallWillExecute(step: number, index: index, call: call))
+        let verdict = try await events.emit(CallWillExecute(step: number, index: index, call: call, hasSteer: hasSteer))
         if let refused = verdict.result { return refused }
         try Task.checkCancellation() // 执行前打断:本调用与同批余下都要配对(工单 13)
         try await events.emit(Executing(step: number, call: call))

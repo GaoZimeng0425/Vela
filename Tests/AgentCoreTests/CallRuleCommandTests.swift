@@ -9,7 +9,8 @@ import TestWaits
 @Suite("循环:一步里的普通命令", .timeLimit(.minutes(1)))
 struct CallRuleCommandTests {
     private static let afterScreenAction = ToolResult(effect: .refused, detail: "未执行:一步只做一个会改屏幕的动作")
-    private static let afterCommand = ToolResult(effect: .refused, detail: "未执行:同一步里前面跑过命令,屏幕可能变了——看过最新屏幕再做这个动作")
+    private static let afterCommand = ToolResult(effect: .refused, detail: "未执行:同一步里前面排了命令,屏幕可能变了——看过最新屏幕再做这个动作")
+    private static let afterSteer = ToolResult(effect: .refused, detail: "未执行:刚收到新的话,先看过再决定要不要跑这条命令")
 
     private func script(_ id: String, _ command: String) -> ToolCall {
         ToolCall(id: id, name: "run_script", args: ["command": command])
@@ -79,5 +80,65 @@ struct CallRuleCommandTests {
         #expect(tools.finishedOrder == ["a", "b", "c"])
         #expect(session.toolResults.map(\.id) == ["a", "b", "c"])
         #expect(model.requests.count == 2)
+    }
+
+    @Test("排着的命令还没跑完时用户插了话:在跑的那条跑完,剩下的不执行,下一步读到插话")
+    func steerHoldsRemainingCommands() async throws {
+        let world = try makeWorld()
+        let tools = LoopBatchTests.HoldTools(fresh: ["run_script"])
+        let calls = [script("a", "git status"), script("b", "ls"), script("c", "pwd")]
+        let model = ScriptedLoopModel([ScriptedBeat(reply: AssistantMessage(text: "", calls: calls)), .say("好")])
+        let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: "sys", inbox: world.inbox)
+        async let done = loop.run(world.session, opening: [OpeningInput(id: nil, text: "任务")]) // 子任务:测试到时限被取消时循环跟着取消
+        #expect(await tools.waitStarted(["a"]))
+        try world.inbox.steer("先别跑了", id: "s")
+        tools.release("a")
+        let outcome = try await done
+        #expect(outcome.finalText == "好")
+        #expect(tools.finishedOrder == ["a"])
+        let results = world.session.toolResults
+        #expect(results.map(\.id) == ["a", "b", "c"])
+        #expect(results[1].result == Self.afterSteer && results[2].result == Self.afterSteer)
+        #expect(model.requests.last?.items.contains(.user("先别跑了")) == true)
+    }
+
+    @Test("一步里几条命令都失败只算失败一次:模型看得到报错、还能换做法;连着三步都失败才收口")
+    func failuresInOneStepCountOnce() async throws {
+        let step = { (n: Int) in ScriptedBeat(reply: AssistantMessage(text: "", calls: (1...3).map { script("\(n)-\($0)", "du \(n)\($0)") })) }
+        let tools = ScriptedTools(specs: ["run_script"], behavior: ["run_script": .failed("超时")])
+        let once = AgentLoop(model: ScriptedLoopModel([step(1), .say("改用后台跑")]), tools: tools, sensors: nil, system: "sys")
+        let recovered = try await once.run(try makeSession(), opening: [OpeningInput(id: nil, text: "任务")])
+        #expect(!recovered.stuck && recovered.finalText == "改用后台跑")
+
+        let model = ScriptedLoopModel([step(1), step(2), step(3), .say("不该到这里")])
+        let stuck = try await AgentLoop(model: model, tools: tools, sensors: nil, system: "sys")
+            .run(try makeSession(), opening: [OpeningInput(id: nil, text: "任务")])
+        #expect(stuck.stuck && stuck.stuckReason == .repeatedFailure)
+        #expect(model.requests.count == 3)
+    }
+
+    @Test("排着的命令里一条放行被拒:前面的真结果留着,它和后面的各补一条,后面的没有执行")
+    func deniedCommandStopsTheRest() async throws {
+        /// 第二条命令放行被拒,其余成功
+        final class DenySecond: ToolExecuting, @unchecked Sendable {
+            let specs = [ToolSpec(name: "run_script", description: "跑命令", parameters: [])]
+            let ran = LoopEventsTests.Trail()
+            func execute(_ call: ToolCall) async throws -> ToolResult {
+                if call.id == "b" { throw GateDenied(reason: "执行命令?") }
+                ran.note(call.id)
+                return .success("\(call.id) 完成")
+            }
+        }
+        let tools = DenySecond()
+        let calls = [script("a", "git status"), script("b", "rm x"), script("c", "pwd")]
+        let session = try makeSession()
+        let loop = AgentLoop(model: ScriptedLoopModel([ScriptedBeat(reply: AssistantMessage(text: "", calls: calls))]), tools: tools,
+                             sensors: nil, system: "sys")
+        await #expect(throws: LoopAborted.self) { try await loop.run(session, opening: [OpeningInput(id: nil, text: "任务")]) }
+        #expect(tools.ran.all == ["a"])
+        let results = session.toolResults
+        #expect(results.map(\.id) == ["a", "b", "c"])
+        #expect(results[0].result == .success("a 完成"))
+        #expect(!results[1].result.ok && !results[2].result.ok)
     }
 }
