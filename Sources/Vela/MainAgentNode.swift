@@ -120,7 +120,10 @@ final class MainAgentPort {
             let source: ChatFeed.Source = body["via"] == InputEntries.phoneVia ? .phone : .text
             return .person(id: id, source: source, transcript: text, skillNote: await skillNote(for: text))
         case "task.completed", "task.failed", "task.undelivered":
-            guard let (title, text) = Self.result(event, body) else { return nil }
+            // 写了收件任务的是干活 Agent 派的活,不归主 Agent(ADR-0044)
+            guard ResultAddress(event.body) == nil,
+                  let (title, text) = Self.result(type: event.type, subject: event.subject, summary: event.summary, body)
+            else { return nil }
             let speaks = event.rootSeq == event.seq ? false : await typeOfEvent(event.rootSeq) == "input.utterance"
             return .event(id: id, source: .task, title: title, body: text, speaks: speaks)
         case "task.\(TaskEventType.mainKind).notice":
@@ -145,16 +148,16 @@ final class MainAgentPort {
 
     /// 结果三类的标签标题与正文。原因是「已停止」的:主 Agent 自己用停止任务停的返回 nil(它已经知道);
     /// 用户在任务卡 / 任务面板上点停止的(带 `stoppedBy: user`)照常转述——那是主 Agent 不知道的事(4.4 第 6 条)
-    static func result(_ event: SubscriberEvent, _ body: [String: String]) -> (String, String)? {
+    static func result(type: String, subject: String?, summary: String, _ body: [String: String]) -> (String, String)? {
         // 第二轮起写明是第几轮
         let round = body["round"].map { " 第 \($0) 轮" } ?? ""
-        let task = "任务 \(event.subject ?? "?")" + round
+        let task = "任务 \(subject ?? "?")" + round
         let notices = body["noticesUnread"].flatMap(Double.init).map { unread in
             "捎话:读到 \(body["noticesRead"] ?? "0") 条,没读 \(Int(unread)) 条"
         }
-        switch event.type {
+        switch type {
         case "task.completed":
-            let lines = ["结论:\(body["conclusion"] ?? event.summary)", notices].compactMap { $0 }
+            let lines = ["结论:\(body["conclusion"] ?? summary)", notices].compactMap { $0 }
             return ("\(task) 完成", lines.joined(separator: "\n"))
         case "task.failed":
             let reason = body["reason"] ?? "error"

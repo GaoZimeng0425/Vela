@@ -1,5 +1,6 @@
 import AgentCore
 import Foundation
+import SessionCore
 
 /// 派给干活 Agent 的一件任务(ADR-0024 4.2)的一轮:一条 task.<kind> 事件开第一轮;结束后收到捎话接着做,开下一轮
 public struct WorkerTask: Sendable, Equatable {
@@ -78,7 +79,12 @@ public struct WorkerTaskResult: Sendable, Equatable {
     /// 这次运行账上各条回复的用量合计(ADR-0026 第 3 节,任务卡上那一行用它);没数据为 nil
     public let usage: AgentCore.TokenUsage?
 
-    public init(outcome: Outcome, journalID: String?, noticesRead: Int, noticesUnread: Int, usage: AgentCore.TokenUsage? = nil) {
+    /// 放进了插队格、到收尾都没读到的(派过活的任务要接着读,见 ADR-0044)
+    public let unread: [UserMessage]
+
+    public init(outcome: Outcome, journalID: String?, noticesRead: Int, noticesUnread: Int, usage: AgentCore.TokenUsage? = nil,
+                unread: [UserMessage] = []) {
+        self.unread = unread
         self.outcome = outcome
         self.journalID = journalID
         self.noticesRead = noticesRead

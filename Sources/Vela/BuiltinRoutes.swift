@@ -43,6 +43,9 @@ enum BuiltinRoutes {
         let mainNotice = "task.\(TaskEventType.mainKind).notice"
         // 干活 Agent 之间、干活 Agent 给主 Agent 的捎话
         let peerNotices = workers.map { "task.\($0).notice" } + [mainNotice]
+        // 干活 Agent 也派活、停任务(ADR-0044):捎话那几类已在 peerNotices 里
+        let dispatches = workers.flatMap { ["task.\($0)", "task.\($0).stop"] }
+        let results = TaskRouteRules.resultTypes
         var nodes: [String: NodeDeclaration] = [
             voiceEntry: NodeDeclaration(produces: ["input.utterance"]),
             keyboardEntry: NodeDeclaration(produces: ["input.typed"]),
@@ -62,10 +65,12 @@ enum BuiltinRoutes {
             Route(from: mainNotice, to: TaskRouteRules.mainNodeID),
         ]
         for kind in workers {
-            nodes[kind] = NodeDeclaration(consumes: TaskRouteRules.taskTypes(of: kind),
-                                          produces: TaskRouteRules.workerProduces + peerNotices)
+            nodes[kind] = NodeDeclaration(consumes: TaskRouteRules.taskTypes(of: kind) + results,
+                                          produces: TaskRouteRules.workerProduces + peerNotices + dispatches)
             // 干活 Agent 接活、捎话、停止
             routes += TaskRouteRules.taskTypes(of: kind).map { Route(from: $0, to: kind) }
+            // 结果三类每个干活 Agent 都收得到,按收件的任务认领(ADR-0044)
+            routes += results.map { Route(from: $0, to: kind) }
         }
         routes += [
             // 看板收全部任务事件(通配跨段):建卡、走列、添经手

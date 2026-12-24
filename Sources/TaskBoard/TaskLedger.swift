@@ -149,6 +149,10 @@ struct TaskCardMismatch: Error, CustomStringConvertible {
 
 /// 一条事件把一张卡推成什么样(纯函数:同样的卡 + 同样的事件,结果永远相同)
 enum TaskCardTransition {
+    private struct Forwarded: Decodable {
+        let forwarded: Bool?
+    }
+
     static func next(_ card: TaskCard?, for event: TaskBoardEvent, appSource: String) throws -> TaskCard {
         guard let type = TaskEventType(event.type) else {
             throw TaskCardMismatch("「\(event.type)」不是看板认得的任务事件")
@@ -156,6 +160,8 @@ enum TaskCardTransition {
         guard let taskID = event.subject, !taskID.isEmpty else {
             throw TaskCardMismatch("「\(event.type)」没有任务号(subject)")
         }
+        // 往上转交的那份副本(ADR-0044):原件已经记过账
+        if let card, (try? TaskEventBody.decode(Forwarded.self, from: event.body))?.forwarded == true { return card }
         switch type {
         case .dispatch(let kind):
             guard card == nil else { throw TaskCardMismatch("任务号 \(taskID) 已经有卡,重复的派活") }

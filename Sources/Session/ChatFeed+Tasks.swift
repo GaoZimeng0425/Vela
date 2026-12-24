@@ -200,7 +200,7 @@ public enum EventInputLabel {
         if scalar.properties.isWhitespace || scalar.properties.isVariationSelector { return true }
         if blankLetters.contains(scalar.value) { return true }
         switch scalar.properties.generalCategory {
-        case .format, .nonspacingMark, .enclosingMark, .privateUse: return true
+        case .format, .nonspacingMark, .enclosingMark, .privateUse, .control: return true
         default: return false
         }
     }

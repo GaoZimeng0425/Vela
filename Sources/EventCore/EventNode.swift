@@ -49,6 +49,11 @@ public struct EmitHandle: Sendable {
         return routes.declares(node: nodeID, produces: type) == true && routes.targets(forType: type, source: nodeID).contains(target)
     }
 
+    /// `source` 发的这类事件会不会投到 `target`(问的是别人的产出能不能回到自己这里)
+    public func delivers(type: String, from source: String, to target: String) async -> Bool {
+        await hub.routes.targets(forType: type, source: source).contains(target)
+    }
+
     /// 交回一条产出事件;被拒(声明外类型)、重复或没能落盘返回 nil
     @discardableResult
     public func emit(_ produced: SourceEvent) async -> SubscriberEvent? {

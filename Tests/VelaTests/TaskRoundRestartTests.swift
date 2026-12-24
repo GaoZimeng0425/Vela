@@ -32,6 +32,13 @@ struct TaskRoundRestartTests {
         #expect(UnfinishedTasks.find(in: try whole.events(ofType: "task.*")).isEmpty)
     }
 
+    @Test("往上转交的上一轮结果落在新一轮之后:新一轮仍算没跑完")
+    func forwardedIsNotAResult() async throws {
+        let copy = ("task.completed", "t1", ["conclusion": JSON.string("好了"), "forwarded": JSON.bool(true)], "desktop")
+        let store = try await store([dispatch, done, restart, copy])
+        #expect(UnfinishedTasks.find(in: try store.events(ofType: "task.*")).map(\.taskID) == ["t1"])
+    }
+
     @Test("补发的说明写得出是 Vela 退出时没做完;主 Agent 提示词要它先问用户、不自己叫醒")
     func restartWording() {
         guard case .object(let body) = TaskBoardStartup.restartFailure("t1", round: 2).body else {

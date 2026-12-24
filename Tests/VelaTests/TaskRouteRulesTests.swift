@@ -43,9 +43,11 @@ struct TaskRouteRulesTests {
         #expect(table.targets(forType: "task.desktop.notice", source: "main") == ["desktop", "board"])
         #expect(table.targets(forType: "task.desktop.stop", source: "main") == ["desktop", "board"])
         #expect(table.targets(forType: "task.progress", source: "desktop") == ["board"])
-        #expect(Set(table.targets(forType: "task.completed", source: "desktop")) == ["board", "main"])
-        #expect(Set(table.targets(forType: "task.failed", source: "app")) == ["board", "main"])
-        #expect(Set(table.targets(forType: "task.undelivered", source: "desktop")) == ["board", "main"])
+        // 结果三类干活 Agent 节点也收得到,按收件的任务认领(ADR-0044)
+        let readers = Set(["board", "main"] + BuiltinRoutes.workerKinds)
+        #expect(Set(table.targets(forType: "task.completed", source: "desktop")) == readers)
+        #expect(Set(table.targets(forType: "task.failed", source: "app")) == readers)
+        #expect(Set(table.targets(forType: "task.undelivered", source: "desktop")) == readers)
     }
 
     @Test("能派的类型:app 认得的干活 Agent 里逐字声明 task.<自己的 id> 的;看板吃 task.* 不算,保留后缀不算")

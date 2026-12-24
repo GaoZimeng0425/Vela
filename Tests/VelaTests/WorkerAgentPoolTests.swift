@@ -455,7 +455,7 @@ struct WorkerAgentPoolTests {
         try await rig.until { model.requests.count == 1 && rig.pool.waitingTaskIDs == ["t2"] }
         model.release(1)
         try await rig.until { column(rig, "t2") == .completed }
-        #expect(model.requests[1].tools.map(\.name) == ["type_text", "dispatch_task"])
+        #expect(model.requests[1].tools.map(\.name) == ["type_text", "dispatch_task", "stop_task"])
     }
 
     @Test("上次进程留下的待取投递:不起运行,记「出错:进程重启时丢弃」")

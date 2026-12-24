@@ -78,6 +78,9 @@ final class MainAgentTools: ToolExecuting {
     /// 能派的活(测试与摘要用)
     var kindIDs: [String] { kinds.map(\.id) }
 
+    /// 能派的活连同说明:干活 Agent 派活用同一份(ADR-0044)
+    var dispatchableKinds: [(id: String, summary: String)] { kinds }
+
     /// 组装根接好主 Agent 的口之后再交进来(工具与口互相引用,先建工具后建口)
     func attach(_ port: MainAgentPort) { self.port = port }
 

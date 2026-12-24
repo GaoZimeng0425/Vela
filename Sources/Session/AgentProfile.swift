@@ -85,7 +85,7 @@ extension AgentProfile {
         id: "rewrite",
         summary: "改写用户选中的那段文字并原地替换:任务说明里写明选中的原文和怎么改",
         systemPrompt: WorkerPrompts.rewrite,
-        toolNames: ["type_text", MainAgentToolName.dispatchTask],
+        toolNames: ["type_text", MainAgentToolName.dispatchTask, MainAgentToolName.stopTask],
         observesScreen: false)
 }
 

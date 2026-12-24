@@ -100,6 +100,9 @@ public final class WorkerAgentRunner {
     private var open: [String: SessionCore.AgentInbox] = [:]
 
     /// 捎话进插队格时的写法(id 用捎话事件的 id,日志据此把读走的那条对上事件)
+    /// 子任务结果那条消息的 id 前缀
+    public nonisolated static let resultMessagePrefix = "result:"
+
     public static func noticeMessage(id: String, text: String, from sender: String = AgentProfile.mainID) -> UserMessage {
         // 别的任务捎来的是资料(ADR-0017 第 6 条):标明出处、行首的〔转义,冒充不了主 Agent、用户或系统的话
         let labelled = sender == AgentProfile.mainID
@@ -213,7 +216,7 @@ public final class WorkerAgentRunner {
             DebugLog.write("任务 \(task.taskID) 结束时插队格没清掉:\(error)")
         }
         let result = WorkerTaskResult(outcome: outcome.result, journalID: session.id,
-                                      noticesRead: counter.read, noticesUnread: unread.count, usage: outcome.usage)
+                                      noticesRead: counter.read, noticesUnread: unread.count, usage: outcome.usage, unread: unread)
         note(.taskRunEnd, Self.runEnd(result, unread: unread), in: session)
         await testGate?(.beforeRetire, task.taskID)
         await sessions.retire(session)
@@ -242,7 +245,8 @@ public final class WorkerAgentRunner {
         let counter = NoticeCounter()
         // 捎话读进入账(任务说明不是从收件口来的,不计)
         events.on("干活 Agent 运行器") { [counter] (event: InputDidArrive) -> AddedEntries in
-            if event.id != nil { counter.noteRead() }
+            // 子任务的结果也走插队格,不算「捎话读到几条」
+            if let id = event.id, !id.hasPrefix(WorkerAgentRunner.resultMessagePrefix) { counter.noteRead() }
             return .noOpinion
         }
         WorkerStepReport(redact: sessions.redacted, isRejected: { [weak session] callID in
