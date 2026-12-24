@@ -90,6 +90,25 @@ enum SettingsWindow {
     }
 }
 
+/// 设置窗口的两栏:左边的分页、右边那一页。只管摆法,不碰应用切前台那些(SettingsView 管)
+struct SettingsColumns<Detail: View>: View {
+    @Binding var page: SettingsPage?
+    @ViewBuilder let detail: (SettingsPage) -> Detail
+
+    var body: some View {
+        NavigationSplitView {
+            List(SettingsPage.allCases, selection: $page) { page in
+                Label(page.title, systemImage: page.symbol).tag(page)
+            }
+            // 最窄也放得下最长的名字「Webhook 与定时」:系统的边栏图标大小选小、中、大时各要 144、162、178(macOS 27.3 实测)
+            .navigationSplitViewColumnWidth(min: 180, ideal: 180, max: 240)
+        } detail: {
+            // 边栏加宽不从内容区里挤:最窄 460,连边栏正好是窗口默认的 640
+            detail(page ?? .hotkeys).frame(minWidth: 460)
+        }
+    }
+}
+
 /// 设置窗口外壳:侧栏分页 + 详情(NemoNotch 同构的精简版)。
 struct SettingsView: View {
     @AppStorage(SettingsWindow.pageKey) private var pageRaw = SettingsPage.hotkeys.rawValue
@@ -102,13 +121,7 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            List(SettingsPage.allCases, selection: page) { page in
-                Label(page.title, systemImage: page.symbol).tag(page)
-            }
-            .navigationSplitViewColumnWidth(min: 140, ideal: 160, max: 200)
-        } detail: {
-            let current = page.wrappedValue ?? .hotkeys
+        SettingsColumns(page: page) { current in
             detail(for: current)
                 // 标题栏底下与对话窗口的顶栏同一种过渡;系统自带的会在下沿画一道线,藏掉
                 .modifier(BarFade())
