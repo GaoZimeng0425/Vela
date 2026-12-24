@@ -46,7 +46,7 @@ DECLARATION = re.compile(
 STATEMENT = re.compile(r"\s*(?:\}\s*)?(?:else\s+)?(?:guard|if|while|for|switch|case|catch|return)\b")
 HIDDEN = re.compile(r"\b(?:file)?private\s+(?:@?\w+(?:\([^)]*\))?\s+)*$")  # 紧挨着声明关键字的修饰词里有;private(set) 不算
 STRING = re.compile(r'"(?:\\.|[^"\\])*"')
-CONTINUED = ("->", "where ", "{", "async", "throws", "rethrows")  # 签名换行接着写的开头
+CONTINUED = ("->", "where", "{", "async", "throws", "rethrows")  # 签名换行接着写的开头
 IMPORT = re.compile(r"\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|private|fileprivate)\s+)?"
                     r"import\s+(?:(?:struct|class|enum|protocol|func|var|let|typealias)\s+)?(\w+)")
 XCTEST_CLASS = re.compile(r"class\s+(\w+)\s*:\s*XCTestCase")
@@ -145,16 +145,20 @@ def declarations(rows):
 
 def signature(rows):
     """从声明那一行起、到函数体的 { 为止(括号里、字符串里的不算):(签名的字面, 占几行)"""
-    depth, text, count = 0, [], 0
-    for count, row in enumerate(rows[:80], 1):
+    depth, text, count, rows = 0, [], 0, rows[:80]
+    in_string = string_lines(rows)
+    for count, row in enumerate(rows, 1):
+        if count in in_string:  # 默认值是多行字符串:里面的括号不算,只看收尾的引号后面
+            row = "_" * (row.rfind('"""') + 3) + row[row.rfind('"""') + 3:] if '"""' in row else ""
         bare = STRING.sub(lambda found: "_" * len(found.group()), row).split("//")[0]
         for column, character in enumerate(bare):
             depth += (character in "([") - (character in ")]")
             if character == "{" and depth <= 0:
                 return " ".join(text + [row[:column].strip()]), count
         text.append(row[:len(bare)].strip())
-        following = rows[count].strip() if count < len(rows) else ""
-        if depth <= 0 and not following.startswith(CONTINUED) and not text[-1].endswith((",", "<", "=", ":", "&")):
+        following = next((each.strip() for each in rows[count:] if not is_quiet(each)), "")
+        open_ended = text[-1].endswith((",", "<", "=", ":", "&", "->", "where"))
+        if depth <= 0 and not is_quiet(row) and count not in in_string and not following.startswith(CONTINUED) and not open_ended:
             break
     return " ".join(text), count
 
@@ -228,7 +232,7 @@ def seeds_of(graph, root, path, change):
         first = graph.before(path, lines[0]) if lines else 0
         if first and first <= lines[0] < first + signature(rows[first - 1:])[1] - only_removed and (fresh or not all(map(is_quiet, removed))):
             for each in declarations([rows[first - 1]]):
-                if first < lines[0] + only_removed and each.keyword in ("func", ""):
+                if (first < lines[0] + only_removed or len(lines) > 1) and each.keyword in ("func", ""):
                     seeds |= graph.replaced(each.name, path, each.hidden, owners)
         # 删掉的声明。比前一个定义缩进得深的,是那个函数里的局部变量,不算,直到退回来为止
         inside = first and graph.innermost_is_type(path, first)

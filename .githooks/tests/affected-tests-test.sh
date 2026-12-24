@@ -345,6 +345,14 @@ public func pack(_ item: Any) -> Int {
 public func run(_ value: Any) -> Int {
     2
 }
+
+public func cram(_ item: Any) -> Int {
+    2
+}
+
+public func quote(_ item: Any) -> Int {
+    2
+}
 EOF
 cat >Sources/Lib/InnerScore.swift <<'EOF'
 extension Outer.Inner {
@@ -384,6 +392,20 @@ public func pack(
 }
 
 public func run(_ value: Int, then: () -> Void = {}, extra: Int = 0) -> Int {
+    1
+}
+
+public func cram(_ item: Int,
+                 extra: Int = 0) -> Int
+{
+    1
+}
+
+public func quote(_ item: Int, text: String = """
+) {
+""",
+    // 约束
+    spare: Int = 0) -> Int {
     1
 }
 EOF
@@ -512,6 +534,8 @@ enum Prepared {
     @Test func grades() { #expect(grade(3) == 1) }
     @Test func packs() { #expect(pack(3) == 1) }
     @Test func runs() { #expect(run(3) == 1) }
+    @Test func crams() { #expect(cram(3) == 1) }
+    @Test func quotes() { #expect(quote(3) == 1) }
     @Test func rates() { #expect(3.rate(2) == 1) }
 }
 
@@ -664,6 +688,12 @@ change Sources/Lib/Overloads.swift '    extra: Int = 0
 expect "签名写成好几行,改的不是头一行" "OverloadTests/packs"
 change Sources/Lib/Overloads.swift '= {}, extra: Int = 0' '= {}, extra: Int'
 expect "默认值是闭包,改的在它后面" "OverloadTests/runs"
+change Sources/Lib/Overloads.swift 'cram(_ item: Int,
+                 extra: Int = 0)' 'cram(_ item: Int, // 说明
+                 extra: Int)'
+expect "头一行只加了注释,下一行改了参数" "OverloadTests/crams"
+change Sources/Lib/Overloads.swift 'spare: Int = 0' 'spare: Int'
+expect "默认值是多行字符串,改的在它后面" "OverloadTests/quotes"
 change Sources/Lib/Rates.swift '
 extension Int {
     public func rate(_ by: Int) -> Int {
