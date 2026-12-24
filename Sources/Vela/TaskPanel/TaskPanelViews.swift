@@ -73,13 +73,14 @@ struct TaskListPanel: View {
 
     var body: some View {
         let groups = TaskPanelLayout.list(Array(feed.tasks.values))
+        let lineage = TaskLineage(feed.tasks)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 8) {
                 if groups.active.isEmpty && groups.finished.isEmpty { TaskPanelEmpty() }
-                ForEach(groups.active, id: \.taskID) { card($0) }
+                ForEach(groups.active, id: \.taskID) { card($0, lineage) }
                 if !groups.finished.isEmpty {
                     Text("已结束").font(DesignTokens.Typography.label).foregroundStyle(SurfaceColors.secondaryText).padding(.top, 6)
-                    ForEach(groups.finished, id: \.taskID) { card($0) }
+                    ForEach(groups.finished, id: \.taskID) { card($0, lineage) }
                 }
             }
             .padding(.horizontal, TaskPanelMetrics.listInset)
@@ -88,8 +89,8 @@ struct TaskListPanel: View {
         .frame(minWidth: 300, minHeight: 200)
     }
 
-    private func card(_ entry: ChatFeed.TaskEntry) -> some View {
-        TaskCardRow(taskID: entry.taskID, entry: entry, actions: actions)
+    private func card(_ entry: ChatFeed.TaskEntry, _ lineage: TaskLineage) -> some View {
+        TaskCardRow(taskID: entry.taskID, entry: entry, actions: actions, kinship: TaskKinship(entry.taskID, in: lineage))
     }
 }
 
@@ -100,6 +101,7 @@ struct TaskColumnsPanel: View {
 
     var body: some View {
         let columns = TaskPanelLayout.columns(Array(feed.tasks.values))
+        let lineage = TaskLineage(feed.tasks)
         ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: 10) {
                 ForEach(columns, id: \.stage) { column in
@@ -109,7 +111,8 @@ struct TaskColumnsPanel: View {
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 6) {
                                 ForEach(column.tasks, id: \.taskID) { entry in
-                                    TaskCardRow(taskID: entry.taskID, entry: entry, actions: actions)
+                                    TaskCardRow(taskID: entry.taskID, entry: entry, actions: actions,
+                                                kinship: TaskKinship(entry.taskID, in: lineage))
                                 }
                             }
                         }
@@ -161,29 +164,32 @@ struct TaskFloatingPanel: View {
 
     var body: some View {
         let entry = feed.tasks[taskID]
+        let kinship = TaskKinship(taskID, in: TaskLineage(feed.tasks))
         VStack(spacing: TaskPanelMetrics.floatingSpacing) {
             HStack(spacing: 0) {
                 StageBadge(stage: entry?.stage)
                 RoundMark(label: entry?.roundLabel).padding(.leading, ActivityMetrics.iconGap)
                 Spacer(minLength: 0)
-                TaskStopButton(taskID: taskID, entry: entry, stop: actions.stop)
+                TaskStopButton(taskID: taskID, entry: entry, stop: actions.stop, hint: kinship.stopHint)
             }
             .frame(height: ActivityMetrics.minHitHeight)
             .padding(.horizontal, TaskPanelMetrics.floatingInset)
-            steps(entry)
+            steps(entry, kinship)
         }
         .frame(minWidth: 260, minHeight: ActivityMetrics.minHitHeight)
         .task(id: entry?.journalID) { actions.backfill(taskID) }
     }
 
-    private func steps(_ entry: ChatFeed.TaskEntry?) -> some View {
+    private func steps(_ entry: ChatFeed.TaskEntry?, _ kinship: TaskKinship) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: TaskPanelMetrics.floatingSpacing) {
                         TaskCardDetails(taskID: taskID, entry: entry, actions: actions,
                                         showsInstruction: titleIsCut || entry.map(TaskPanelLayout.titleSaysAll) == false, stepsLast: true,
-                                        onExpansionChange: stepToggled)
+                                        kinship: kinship, onExpansionChange: stepToggled)
+                        TaskWaitingLine(kinship: kinship)
+                        TaskLeftoverLine(kinship: kinship, stop: actions.stop.map { stop in { stop(taskID) } })
                         // 排在最新一步之下:窗口停在底,放在上面会滚出去看不见
                         if let approvals = actions.approvals {
                             ApprovalBar(taskID: taskID, approvals: approvals, indent: 0)

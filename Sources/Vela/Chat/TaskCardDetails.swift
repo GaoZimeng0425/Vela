@@ -12,6 +12,7 @@ struct TaskCardDetails: View {
     var showsInstruction = true
     /// 任务小窗停在最新一步,说明与用量写在步骤上面;卡上步骤紧接在统计下面,说明与用量写在步骤下面
     var stepsLast = false
+    var kinship = TaskKinship.none
     /// 点开、收起某一处的时候说一声(见 TaskStepList)
     var onExpansionChange: (String, Bool) -> Void = { _, _ in }
 
@@ -19,13 +20,15 @@ struct TaskCardDetails: View {
         VStack(alignment: .leading, spacing: ActivityMetrics.rowSpacing) {
             if stepsLast {
                 about
+                origin
+                TaskSpawnedList(kinship: kinship)
                 steps
                 outcome
             } else {
                 // 卡上:步骤是统计那一行的子行,左边有线;其余的与步骤的左缘对齐
                 let hasSteps = entry?.steps.isEmpty == false
                 if hasSteps { steps.modifier(ActivityRail()) }
-                Group(subviews: Group { about; outcome }) { rest in
+                Group(subviews: Group { about; TaskSpawnedList(kinship: kinship); outcome }) { rest in
                     if !rest.isEmpty {
                         VStack(alignment: .leading, spacing: ActivityMetrics.rowSpacing) { rest }
                             .padding(.leading, ActivityMetrics.childInset)
@@ -34,6 +37,13 @@ struct TaskCardDetails: View {
                 }
             }
         }
+    }
+
+    /// 浮窗没有卡上那几行小字,写在步骤上面
+    @ViewBuilder
+    private var origin: some View {
+        if let line = kinship.dispatcherLine { Text(line).help(kinship.dispatcher?.fullName ?? line).modifier(OriginText()) }
+        if let line = kinship.longChainLine { Text(line).modifier(OriginText()) }
     }
 
     private var steps: some View {
@@ -73,6 +83,12 @@ struct TaskCardDetails: View {
     }
 }
 
+private struct OriginText: ViewModifier {
+    func body(content: Content) -> some View {
+        content.font(DesignTokens.Typography.caption).foregroundStyle(SurfaceColors.secondaryText).lineLimit(1).truncationMode(.tail)
+    }
+}
+
 /// 一行字,放不下就截断,并说一声截没截断。排版不会说自己截没截断,拿不受宽度限制的同一行字量一遍来比
 struct CutText: View {
     let text: String
@@ -98,6 +114,8 @@ struct TaskStopButton: View {
     let taskID: String
     let entry: ChatFeed.TaskEntry?
     let stop: (@MainActor (String) -> Void)?
+    /// 悬停看的话:派出去的还有没做完的,说明会一起停几件
+    var hint = TaskKinship.none.stopHint
 
     var body: some View {
         if let stop, let entry, !entry.stage.isFinished {
@@ -109,7 +127,7 @@ struct TaskStopButton: View {
             }
             .buttonStyle(CapsuleButtonStyle())
             .foregroundStyle(SurfaceColors.secondaryText)
-            .help("停止这件任务")
+            .help(hint)
             .accessibilityLabel("停止任务 \(taskID)")
         }
     }

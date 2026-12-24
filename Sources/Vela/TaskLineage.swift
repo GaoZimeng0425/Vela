@@ -17,6 +17,8 @@ struct TaskLineage {
         }
     }
 
+    func entry(_ taskID: String) -> ChatFeed.TaskEntry? { entries[taskID] }
+
     func parent(of taskID: String) -> ChatFeed.TaskEntry? {
         entries[taskID]?.dispatchedBy.flatMap { $0 == taskID ? nil : entries[$0] }
     }

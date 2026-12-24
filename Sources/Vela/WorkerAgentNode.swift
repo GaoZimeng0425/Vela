@@ -110,7 +110,7 @@ final class WorkerAgentPool {
 
     var makeTaskID: @MainActor () -> String = MainAgentTools.randomTaskID
     /// 同一条链派到 `chainReminderCount` 件时提醒用户一次
-    var onLongChain: (@MainActor (Int) -> Void)?
+    var onLongChain: (@MainActor (_ count: Int, _ topTaskID: String) -> Void)?
     /// 测试用:派活事件刚交出、还没送到
     var afterDispatch: (@MainActor (String) -> Void)?
     /// 每件任务连续被别的任务的捎话叫起来几次(ADR-0043)
@@ -225,10 +225,12 @@ final class WorkerAgentPool {
 
     /// 任务卡、任务面板上的停止按钮(手动操作,不经事件,4.2 第 8 条):在跑的取消、排队中的拿掉并发「已停止」;已结束的什么都不做。
     /// 这样停下的,「已停止」结果里记上 `stoppedBy: user`:事件日志里留得下是用户按的,主 Agent 收到后转述(4.4 第 6 条)
-    func stopFromCard(taskID: String) {
+    /// spawned:看板认得的、它派出去还没结束的几件——重启后叫起来的任务不在池子的家谱里,照这份名单一起停
+    func stopFromCard(taskID: String, spawned: [String] = []) {
         // 主 Agent 的停止已经到了、还在收尾:这次停止算它的,不记成用户停的
         if running[taskID]?.late.contains(where: { $0.of == .stop }) == false { running[taskID]?.stoppedByUser = true }
         stop(taskID, handle: nil)
+        for id in spawned where !delegations.isDescendant(id, of: taskID) { stop(id, handle: nil, cascaded: true) }
     }
 
     /// handle:那条停止事件的句柄(卡上点的为 nil);cascaded:上级被停、连带停它。停一件连它派出的整棵一起停

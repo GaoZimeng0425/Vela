@@ -158,6 +158,36 @@ struct AgentDispatchStopTests {
         #expect(after.rig.board.rejections.isEmpty, "\(after.rig.board.rejections)")
         before.rig.pool.stopFromCard(taskID: "t1")
     }
+
+    @Test("重启后叫起来的下级:卡上停上级时照看板认得的名单一起停")
+    func stopRevivedAfterRestart() async throws {
+        let database = TestTempRoot.url.appendingPathComponent("agent-dispatch-\(UUID().uuidString).sqlite")
+        let first = TaskScriptModel()
+        first.script("t1", [send("rewrite"), say("等它"), say("收口")])
+        first.script("c1", [say("第一版")])
+        let root = TestTempRoot.url.appendingPathComponent("agent-dispatch-\(UUID().uuidString)")
+        let before = try await DispatchRig.make(first, store: try EventStore(url: database), sessions: try DispatchRig.freshSessions(root))
+        await before.dispatch("t1")
+        try await before.done("t1")
+        await before.rig.pool.drainEmits()
+
+        let store = try EventStore(url: database)
+        let second = TaskScriptModel()
+        second.script("t1", [DispatchRig.call("dispatch_task", ["task_id": "c1", "notice": "再改改"]), say("不该到")], holding: [2])
+        second.script("c1", [say("不该到")], holding: [1])
+        let after = try await DispatchRig.make(second, store: store, boundary: store.startupBoundary,
+                                               sessions: try DispatchRig.freshSessions(root))
+        await after.rig.hub.receive(SourceEvent(id: "m", type: "task.desktop.notice", subject: "t1",
+                                                body: .object(["text": .string("接着做")])), from: "main")
+        try await after.until { second.requests("t1").count == 2 && second.requests("c1").count == 1 }
+        let board = after.rig.board
+        let spawned = TaskLineage(Dictionary(uniqueKeysWithValues: board.allCards.map { ($0.taskID, TaskFeedBridge.entry($0)) }))
+            .unfinishedDescendants(of: "t1").map(\.taskID)
+        #expect(spawned == ["c1"])
+        after.rig.pool.stopFromCard(taskID: "t1", spawned: spawned)
+        try await after.until { after.column("t1") == .stopped && after.column("c1") == .stopped }
+        #expect(board.rejections.isEmpty, "\(board.rejections)")
+    }
 }
 
 extension TaskScriptModel {

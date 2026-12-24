@@ -289,7 +289,7 @@ extension WorkerAgentPool {
         delegations.unarrived.remove(taskID)
         delegations.unarrivedKinds[taskID] = nil
         delegations.chains[rootSeq, default: 0] += 1
-        if delegations.chains[rootSeq] == Self.chainReminderCount { onLongChain?(Self.chainReminderCount) }
+        if delegations.chains[rootSeq] == Self.chainReminderCount { onLongChain?(Self.chainReminderCount, delegations.topmost(of: taskID)) }
         return delegations.marks[taskID]?.stoppedBeforeArrival
     }
 

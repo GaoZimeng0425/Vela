@@ -50,13 +50,16 @@ struct TaskCardRow: View {
     let onExpansionChange: ((String, Bool) -> Void)?
     /// 卡上的用量一行从这里读(会话层的 `TaskEntry` 没有用量;桥转交看板的卡时另记一份)
     @ObservedObject var usageFeed: TaskUsageFeed
+    /// 谁派的它、它派了谁(ADR-0044);由摆卡的一方从全部任务里现推
+    let kinship: TaskKinship
 
     @State private var expanded = false
     /// 标题放不下、写不全:展开时多写一遍全文
     @State private var titleIsCut = false
 
     init(taskID: String, entry: ChatFeed.TaskEntry?, actions: ChatTaskActions, usageFeed: TaskUsageFeed = .shared,
-         offersApproval: Bool = true, onExpansionChange: ((String, Bool) -> Void)? = nil) {
+         offersApproval: Bool = true, kinship: TaskKinship = .none, onExpansionChange: ((String, Bool) -> Void)? = nil) {
+        self.kinship = kinship
         self.taskID = taskID
         self.entry = entry
         self.actions = actions
@@ -74,14 +77,22 @@ struct TaskCardRow: View {
                     onExpansionChange?(historyKey, opens)
                 } label: { titleLine }
                     .accessibilityLabel(spokenSummary)
-                TaskStopButton(taskID: taskID, entry: entry, stop: actions.stop)
+                TaskStopButton(taskID: taskID, entry: entry, stop: actions.stop, hint: kinship.stopHint)
             }
-            if let summary = TaskCardSummary(entry: entry, expanded: expanded) { TaskCardSummaryLine(summary: summary) }
+            if !expanded, kinship.waitingLine != nil {
+                TaskWaitingLine(kinship: kinship)
+            } else if let summary = TaskCardSummary(entry: entry, expanded: expanded) {
+                TaskCardSummaryLine(summary: summary)
+            }
+            TaskLeftoverLine(kinship: kinship, stop: actions.stop.map { stop in { stop(taskID) } })
+            TaskKinshipCaption(text: kinship.dispatcherLine, hint: kinship.dispatcher?.fullName)
+            TaskKinshipCaption(text: kinship.longChainLine)
             if offersApproval, let approvals = actions.approvals {
                 ApprovalBar(taskID: taskID, approvals: approvals)
             }
             if expanded {
-                TaskCardDetails(taskID: taskID, entry: entry, actions: actions, usageFeed: usageFeed, showsInstruction: titleIsCut) { key, open in
+                TaskCardDetails(taskID: taskID, entry: entry, actions: actions, usageFeed: usageFeed, showsInstruction: titleIsCut,
+                                kinship: kinship) { key, open in
                     onExpansionChange?("\(historyKey)/\(key)", open)
                 }
                 .transition(.opacity)
@@ -100,8 +111,10 @@ struct TaskCardRow: View {
 
     /// 标题那一行读屏念的一句:说明、状态、当前这一步、展开没有
     var spokenSummary: String {
-        ["任务", entry?.instruction ?? taskID, entry?.roundLabel ?? "", entry?.stage.title ?? "状态未知",
-         entry?.currentStep.map { "当前:\(ActivityText(step: $0).line)" } ?? "", expanded ? "已展开" : "已收起"]
+        // 在等时当前这一步就是等待记录,家谱那几句里已经说了
+        let step = kinship.awaited == nil ? entry?.currentStep.map { "当前:\(ActivityText(step: $0).line)" } ?? "" : ""
+        let head = ["任务", entry?.instruction ?? taskID, entry?.roundLabel ?? "", entry?.stage.title ?? "状态未知", step]
+        return (head + kinship.spoken + [expanded ? "已展开" : "已收起"])
             .filter { !$0.isEmpty }.joined(separator: ",")
     }
 
@@ -134,7 +147,9 @@ enum TaskCardSummary: Equatable {
         if !expanded, let step = entry.currentStep {
             self = .step(ActivityText(step: step))
         } else {
-            self = .stats(ActivityStats(entry.steps.map(ActivityText.init(step:)), running: !entry.stage.isFinished))
+            let stats = ActivityStats(entry.steps.map(ActivityText.init(step:)), running: !entry.stage.isFinished)
+            guard !stats.text.isEmpty else { return nil } // 只有等待记录:没有可数的操作
+            self = .stats(stats)
         }
     }
 }

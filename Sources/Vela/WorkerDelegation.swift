@@ -36,6 +36,13 @@ struct WorkerDelegations {
         if let parent = parents.removeValue(forKey: child) { children[parent]?.removeAll { $0 == child } }
     }
 
+    /// 沿派活链最上面那件(主 Agent 派的)
+    func topmost(of taskID: String) -> String {
+        var current = taskID
+        while let next = parents[current] { current = next }
+        return current
+    }
+
     func isDescendant(_ taskID: String, of ancestor: String) -> Bool {
         var current = parents[taskID]
         while let next = current {

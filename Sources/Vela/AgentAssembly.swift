@@ -215,8 +215,9 @@ final class AgentAssembly {
         }
         // 干活 Agent 能派的种类与主 Agent 是同一份(/reload 换了也跟着换)
         pool.dispatchKinds = { [tools] in tools.dispatchableKinds }
-        pool.onLongChain = { [feed] count in
-            feed.addNotice("这件事已经接连派出了 \(count) 件任务,还在继续;不想让它再派,在任务卡上点停止")
+        pool.onLongChain = { [feed, board] count, top in
+            let subject = board.card(taskID: top).map { "「\(TaskKinship.name(TaskFeedBridge.entry($0)))」" } ?? ""
+            feed.addNotice("\(subject)这件事已经接连派出 \(count) 件,还在继续。不想让它再派,在它的卡上停掉。")
         }
         self.pool = pool
         // 逐个接时中途可能有 /reload 换了一批(接节点要等 hub):接之前核对它还在,去掉的不再接回来
@@ -251,18 +252,22 @@ final class AgentAssembly {
 
     /// 任务卡上的手动操作(放行、停止、读步骤全文)
     var taskActions: ChatTaskActions {
-        ChatTaskActions(approvals: approvals, stop: { [weak self] taskID in self?.pool?.stopFromCard(taskID: taskID) },
-                        stepDetail: { [sessions] journalID, callID in
-                            // 读文件放到后台,不卡界面
-                            await sessions.taskStepResult(sessionID: journalID, callID: callID)
-                        },
-                        stepUsage: { [sessions] journalID, callID in
-                            await sessions.stepUsage(sessionID: journalID, callID: callID).map(TaskTokenUsage.init)
-                        },
-                        backfill: { [weak self] taskID in
-                            guard let self, let card = board.card(taskID: taskID) else { return }
-                            backfill.request(card)
-                        })
+        ChatTaskActions(approvals: approvals, stop: { [weak self] taskID in
+            guard let self else { return }
+            let spawned = TaskLineage(self.feed.tasks).unfinishedDescendants(of: taskID).map(\.taskID)
+            self.pool?.stopFromCard(taskID: taskID, spawned: spawned)
+        },
+        stepDetail: { [sessions] journalID, callID in
+            // 读文件放到后台,不卡界面
+            await sessions.taskStepResult(sessionID: journalID, callID: callID)
+        },
+        stepUsage: { [sessions] journalID, callID in
+            await sessions.stepUsage(sessionID: journalID, callID: callID).map(TaskTokenUsage.init)
+        },
+        backfill: { [weak self] taskID in
+            guard let self, let card = board.card(taskID: taskID) else { return }
+            backfill.request(card)
+        })
     }
 }
 
