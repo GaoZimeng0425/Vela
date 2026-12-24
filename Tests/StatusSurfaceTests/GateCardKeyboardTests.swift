@@ -27,7 +27,7 @@ struct GateCardKeyboardTests {
         controller.announce = { _ in }
         var decisions: [Bool] = []
         controller.onGateDecision = { decisions.append($0) }
-        controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
+        controller.show(.awaitingApproval(.one(reason: "执行命令?\nls")))
         let panel = try #require(factory.panel)
         defer { panel.orderOut(nil) }
         // 快捷键要等 SwiftUI 摆好按钮才登记上;转二十拍,每拍 10 毫秒
