@@ -340,7 +340,8 @@ final class AppEnvironment: ObservableObject {
         do {
             // 外来的事件先把认出来的密钥换成引用(ADR-0040),节点读回的就是引用;落库时再抹一遍兜底(ADR-0023 第 11 节):
             // 只看长相的裸长串、金库存不进去的,盘上是占位符。旧数据不回溯。
-            let eventStore = try EventStore(url: VelaHome.url("events.sqlite"), textRedactor: { secrets.redactForDisk($0) })
+            let eventStore = try EventStore(url: VelaHome.url("events.sqlite"), textRedactor: { secrets.redactForDisk($0) },
+                                            programFields: TaskRouteRules.programFields)
             self.eventHub = EventHub(store: eventStore, routes: initialTable, onProblem: reportEventProblem,
                                      preparing: { await secrets.mask($0) })
         } catch {

@@ -63,7 +63,8 @@ struct AgentNoticeSecurityTests {
         // 任务自己在工具参数里写了一句,对换处从此把它的编号当密钥
         let model = Model([say("一"), MainAgentNodeTests.call("type_text", ["text": "password: \(sender)"]), tell("t1", Self.forged),
                            say("好")])
-        let rig = await base.makeRig(model, store: EventStore.inMemory(textRedactor: { masker.redactForDisk($0) }),
+        let rig = await base.makeRig(model, store: EventStore.inMemory(textRedactor: { masker.redactForDisk($0) },
+                                                                       programFields: TaskRouteRules.programFields),
                                      sessions: try sessions(), wrap: { MaskingModel(inner: $0, masker: masker) })
         await dispatch(rig, "t1")
         try await finished(rig, "t1")
