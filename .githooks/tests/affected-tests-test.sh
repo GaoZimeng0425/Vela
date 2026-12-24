@@ -388,10 +388,20 @@ whole "动了 Package.swift:全部跑" "动了 Package.swift"
 
 cases=$((cases + 1))
 change Sources/Lib/Animals.swift '"woof"' '""'
+change Tests/LibTests/LibTests.swift '#expect(!announce(Dog()).isEmpty) }' '#expect(!announce(Dog()).isEmpty); for line in 1...100 { print("噪声", line) } }'
 if sh "$SRC/feat-test.sh" --worktree "$PWD" --base "$(git rev-parse HEAD)" >out 2>&1; then
   echo "FAIL 测试没过时应返回失败"; fails=$((fails + 1))
-elif grep -q 'LibTests 没过' out && grep -q 'announce(Dog())' out; then echo "ok   测试没过:返回失败,说出是哪条"
+elif grep -A 1 'LibTests 没过' out | grep -q 'dog().*announce(Dog())' && grep -q '噪声 1$' .build/feat-test-LibTests.log; then echo "ok   测试没过:返回失败,说出是哪条"
 else echo "FAIL 测试没过时没说清"; tail -n 8 out | sed 's/^/   | /'; fails=$((fails + 1)); fi
+git checkout -q -- .
+
+cases=$((cases + 1))
+change Sources/Lib/Animals.swift '"woof"' '""'
+change Tests/LibTests/LibTests.swift '#expect(!announce(Dog()).isEmpty) }' 'for turn in 1...30 { #expect(announce(Dog()) == "\(turn)") }; for line in 1...100 { print("噪声", line) }; fatalError("崩在这") }'
+if sh "$SRC/feat-test.sh" --worktree "$PWD" --base "$(git rev-parse HEAD)" >out 2>&1; then
+  echo "FAIL 崩溃时应返回失败"; fails=$((fails + 1))
+elif grep -q 'dog().*announce(Dog())' out && grep -q '共 30 处' out && grep -q 'Fatal error: 崩在这' out; then echo "ok   断言失败后又崩溃:两样都说,列不下时说共几处"
+else echo "FAIL 断言失败后又崩溃时没说清"; tail -n 8 out | sed 's/^/   | /'; fails=$((fails + 1)); fi
 git checkout -q -- .
 
 cases=$((cases + 1))

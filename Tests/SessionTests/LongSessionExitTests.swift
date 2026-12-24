@@ -120,6 +120,7 @@ struct LongSessionExitTests {
         let idle = Self.makeFlow(LedgerScriptedModel([AssistantMessage(text: "好")]), sessions: idleRoot)
         await idle.recover()
         #expect(idle.session?.id == old.id)
+        await abandonProcess(idle, sessions: idleRoot) // 不放开的话它还占着旧的一场,也可能晚一步写它
 
         await flow.run(typed: "新的事")
         let first = try #require(model.requests.last)
