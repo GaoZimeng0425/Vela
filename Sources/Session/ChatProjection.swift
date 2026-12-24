@@ -12,7 +12,9 @@ import SessionCore
 //
 // 工具行的一句话是「这一步的说明」(`ToolActivity.detail`:先抹密钥、再并成一行截短),不是参数值拼起来的一串。
 //
-// 键名 "chat",stateVersion 2(2026-12-23 工具行的一句话换了取法,旧缓存作废、从日志重折)。带视图(进投影缓存与变更通知),不进摘要(ADR-0033 第 11.9 节)。
+// 没跑就被拦下的调用,结果以「未执行」开头:循环拦的自己这么写,挂钩拦的、放行规则拒的在这里补上,界面靠它与失败分开。
+//
+// 键名 "chat",stateVersion 4(2026-12-23 工具行的一句话换了取法,2026-12-24 被拦下的结果补「未执行」、行记下时刻;旧缓存作废、从日志重折)。带视图(进投影缓存与变更通知),不进摘要(ADR-0033 第 11.9 节)。
 
 /// 消息列表里的一行
 public struct ChatRow: Sendable, Equatable, Codable {
@@ -23,12 +25,15 @@ public struct ChatRow: Sendable, Equatable, Codable {
     public var inputID: String?
     /// 这一行来自哪条事件
     public var seq: Int?
+    /// 那条事件的时刻(Unix 毫秒):用户的话是收下时,回复是写完时;读不到为 nil
+    public var time: Int64?
 
-    public init(id: Int, kind: ChatFeed.Kind, inputID: String? = nil, seq: Int? = nil) {
+    public init(id: Int, kind: ChatFeed.Kind, inputID: String? = nil, seq: Int? = nil, time: Int64? = nil) {
         self.id = id
         self.kind = kind
         self.inputID = inputID
         self.seq = seq
+        self.time = time
     }
 }
 
@@ -41,6 +46,8 @@ public struct ChatState: Sendable, Equatable, Codable {
     var recordedInputs: Set<String> = []
     /// 调用 id → 工具行的行号
     var toolRow: [String: Int] = [:]
+    /// 放行规则当场拒掉的调用
+    var rejectedCalls: Set<String> = []
     /// 面上节点的事件序号 → 行号(压缩的分隔行要插在被盖住的最后一条原话之后)
     var rowOfSeq: [Int: Int] = [:]
     /// 最近一条带用量的回复的用量(ADR-0026 第 3 节,标题栏那一截的数据)。一轮开没开不在这里:轮界投影有
@@ -80,7 +87,7 @@ public struct ChatView: Sendable, Equatable, Codable {
 /// `chat` 投影:把消息事件与收件口的改动折成消息列表的行
 public struct ChatProjection: SessionProjectionWiring {
     public static let key = "chat"
-    public static let stateVersion = 2
+    public static let stateVersion = 4
     /// 消息列表不进会话摘要
     public static let summary = false
     public typealias State = ChatState
@@ -106,7 +113,7 @@ public struct ChatProjection: SessionProjectionWiring {
             guard !splice.inserted.isEmpty else { return state }
             var next = state
             for message in splice.inserted where next.inputRow[message.id] == nil {
-                next.append(Self.kind(for: SessionRequestAssembly.text(of: message.content)), inputID: message.id, seq: event.seq.value)
+                next.append(Self.kind(for: SessionRequestAssembly.text(of: message.content)), inputID: message.id, from: event)
             }
             return next
         case .userMessage(let message):
@@ -115,7 +122,7 @@ public struct ChatProjection: SessionProjectionWiring {
                 guard event.surfaceOp == .append else { return state }
                 if case .runtimeContext = message.source { return state }
                 var next = state
-                next.append(Self.kind(for: SessionRequestAssembly.text(of: message.content)), seq: event.seq.value)
+                next.append(Self.kind(for: SessionRequestAssembly.text(of: message.content)), from: event)
                 return next
             }
             // 读走之后入账的那句:行在收下时已经出了,这里只记下「已入账」
@@ -126,7 +133,7 @@ public struct ChatProjection: SessionProjectionWiring {
         case .toolResult(let data):
             // 瘦身的短版是替换进来的:列表里照旧留原文
             let callID = data.message.toolCallId
-            let result = ToolResult(ok: data.message.isError != true, detail: SessionRequestAssembly.text(of: data.message.content))
+            let result = ToolResult(recorded: data)
             if event.surfaceOp == .append {
                 var next = state
                 return next.settle(result, callID: callID) ? next : state
@@ -140,10 +147,10 @@ public struct ChatProjection: SessionProjectionWiring {
             var next = state
             let reply = SessionRequestAssembly.reply(from: data.message.content)
             let text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { next.append(.assistant(text), seq: event.seq.value) }
+            if !text.isEmpty { next.append(.assistant(text), from: event) }
             for call in reply.calls {
                 let detail = ToolActivity.line(redact(ToolActivity.detail(of: call)))
-                next.append(.tool(callID: call.id, name: call.name, summary: detail, status: .running), seq: event.seq.value)
+                next.append(.tool(callID: call.id, name: call.name, summary: detail, status: .running), from: event)
                 next.toolRow[call.id] = next.rows[next.rows.count - 1].id
             }
             if let usage = data.usage { next.latestUsage = SessionRequestAssembly.usage(usage) }
@@ -155,6 +162,11 @@ public struct ChatProjection: SessionProjectionWiring {
             next.rows.insert(ChatRow(id: next.nextID, kind: .notice(ChatFeed.compactedDivider)),
                              at: next.position(afterRow: last))
             next.nextID += 1
+            return next
+        case .plugin:
+            guard let callID = GateRecording.rejectedCall(in: event.data) else { return state }
+            var next = state
+            next.rejectedCalls.insert(callID)
             return next
         default:
             return state
@@ -185,14 +197,14 @@ extension ChatState {
         rows.firstIndex { $0.id == id }.map { $0 + 1 } ?? rows.count
     }
 
-    /// 接在末尾,记下它来自哪条事件;返回行号
+    /// 接在末尾,记下它来自哪条事件、那条事件的时刻(不是正数的当读不到,不记);返回行号
     @discardableResult
-    mutating func append(_ kind: ChatFeed.Kind, inputID: String? = nil, seq: Int? = nil) -> Int {
-        let row = ChatRow(id: nextID, kind: kind, inputID: inputID, seq: seq)
+    mutating func append(_ kind: ChatFeed.Kind, inputID: String? = nil, from event: SessionEvent) -> Int {
+        let row = ChatRow(id: nextID, kind: kind, inputID: inputID, seq: event.seq.value, time: event.time > 0 ? event.time : nil)
         nextID += 1
         rows.append(row)
         if let inputID { inputRow[inputID] = row.id }
-        if let seq { rowOfSeq[seq] = row.id }
+        rowOfSeq[event.seq.value] = row.id
         return row.id
     }
 
@@ -220,6 +232,13 @@ extension ChatState {
     mutating func setToolResult(_ result: ToolResult, callID: String, at index: Int) {
         guard case .tool(_, let name, let summary, _) = rows[index].kind else { return }
         rows[index].kind = .tool(callID: callID, name: name, summary: summary,
-                                 status: result.ok ? .ok(result.detail) : .failed(result.detail))
+                                 status: result.ok ? .ok(result.detail) : .failed(reason(of: result, callID: callID)))
+    }
+
+    /// 没成的原因:没跑就被拦下的以「未执行」开头
+    private func reason(of result: ToolResult, callID: String) -> String {
+        let blocked = result.effect == .refused || rejectedCalls.contains(callID)
+        guard blocked, ToolActivity.phase(ok: false, note: result.detail) != .refused else { return result.detail }
+        return "\(ToolActivity.refused):\(result.detail)"
     }
 }

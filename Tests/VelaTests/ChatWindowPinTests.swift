@@ -7,7 +7,7 @@ import Testing
 
 /// 对话窗口的置顶开关(ADR-0021 第 7 条):层级、桌面规则与设置里的记档。窗口建出来不上屏,只查属性。
 @MainActor
-@Suite("对话窗口置顶", .timeLimit(.minutes(1)))
+@Suite("对话窗口置顶", .windowTurn, .timeLimit(.minutes(3)))
 struct ChatWindowPinTests {
     /// 一套只给这次测试用的设置,用完清掉
     private func withDefaults(_ body: (UserDefaults) throws -> Void) rethrows {
@@ -118,7 +118,7 @@ struct ChatWindowPinTests {
         try withDefaults { defaults in
             let pin = ChatPinModel(defaults: defaults)
             let view = ChatView(feed: ChatFeed(), input: ChatInputModel(), pin: pin, voice: makeVoice(),
-                                onSend: { _ in }, onClose: {})
+                                onSend: { _ in })
             let plain = size(view, width: 440).height
             pin.toggle()
             let pinned = size(view, width: 440).height

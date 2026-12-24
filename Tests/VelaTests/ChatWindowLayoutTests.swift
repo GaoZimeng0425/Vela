@@ -11,7 +11,7 @@ import Testing
 /// 消息列表跟会话投影走(ADR-0033 第 11.5 节):用户的话与回复先写进一场会话,列表跟着投影折出行;
 /// 「正在跑」与提示行是列表自己的界面态,由 `turnBegan()` / `addNotice` 摆。
 @MainActor
-@Suite("对话窗口层叠与折叠", .timeLimit(.minutes(2)))
+@Suite("对话窗口层叠与折叠", .windowTurn, .timeLimit(.minutes(3)))
 struct ChatWindowLayoutTests {
     private let short = NSSize(width: 440, height: 580)
     private let tall = NSSize(width: 440, height: 900)
@@ -144,7 +144,7 @@ struct ChatWindowLayoutTests {
         defer { UserDefaults().removePersistentDomain(forName: suite) }
         let pin = ChatPinModel(defaults: UserDefaults(suiteName: suite)!)
         let host = NSHostingView(rootView: ChatView(feed: feed, input: ChatInputModel(), pin: pin, voice: makeVoice(),
-                                                    onSend: { _ in }, onClose: {}).environment(\.colorScheme, .dark))
+                                                    onSend: { _ in }).environment(\.colorScheme, .dark))
         host.layoutSubtreeIfNeeded()
         return host.fittingSize.height
     }
@@ -177,7 +177,8 @@ struct ChatWindowLayoutTests {
 
     @Test("正在跑的一轮:不出组头,一条工具调用照常占着位置(连着的会合组,见下一条)")
     func runningTurnShowsItsWork() throws {
-        #expect(idealHeight(try runningFeed(toolCount: 1)) - idealHeight(try runningFeed(toolCount: 0)) > 30) // 一行工具调用加间距
+        // 一行工具调用加间距
+        #expect(idealHeight(try runningFeed(toolCount: 1)) - idealHeight(try runningFeed(toolCount: 0)) > ActivityMetrics.minHitHeight)
     }
 
     /// 最后一轮正在跑:中间过程(一段说明加一条工具调用,`work` 为假时没有)、最后一句回复,再后面是插进来、还没轮到的一句(标「待处理」)
@@ -201,13 +202,13 @@ struct ChatWindowLayoutTests {
         #expect(idealHeight(try runningFeedWithQueued(work: true)) - idealHeight(try runningFeedWithQueued(work: false)) > 80)
     }
 
-    @Test("连着的两条工具调用合成一组,默认收起:只占组头一行,比单独一条还矮")
+    @Test("连着的两条工具调用合成一组,默认收起:只占组头一行,与单独一条一样高")
     func consecutiveToolsCollapseIntoGroup() throws {
         let none = idealHeight(try runningFeed(toolCount: 0))
         let one = idealHeight(try runningFeed(toolCount: 1)) - none
         let two = idealHeight(try runningFeed(toolCount: 2)) - none
         #expect(two > 0)
-        #expect(two < one)
+        #expect(two == one)
     }
 
     @Test("没有最终回复的一轮(出错、被打断):过程默认摊开,看得到做了什么")

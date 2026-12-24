@@ -48,6 +48,10 @@ struct DesignTokensTests {
         #expect(!text.contains("glassCard"))
         #expect(!text.contains("backdrop"))
         #expect(!text.contains("mobile"))
+        // 只给 Mac 的颜色(colors.mac.*)自成一组
+        #expect(text.contains("public enum Mac {"))
+        #expect(text.contains("public static let glassVeilDark = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.6)"))
+        #expect(text.contains("public static let amberLight = Color(.sRGB, red: 125 / 255, green: 80 / 255, blue: 0 / 255, opacity: 1.0)"))
     }
 
     @Test("生成器撞上不认识的写法就报出是哪个令牌,不悄悄跳过")
@@ -96,6 +100,10 @@ struct DesignTokensTests {
             ("手机多一档字号", DesignDoc(entries: font("body") + font("mobile-body") + font("mobile-lead"))),
             ("圆角没有手机专用的档", DesignDoc(entries: [.init(key: "rounded.mobile-sm", value: "8px")])),
             ("顶层的 mobile- 颜色", DesignDoc(entries: [.init(key: "colors.mobile-page", value: "#000000")])),
+            ("顶层的 mac- 颜色", DesignDoc(entries: [.init(key: "colors.mac-glass", value: "#000000")])),
+            ("圆角没有 Mac 专用的档", DesignDoc(entries: [.init(key: "rounded.mac-sm", value: "8px")])),
+            ("动效没有 Mac 专用的档", DesignDoc(entries: [.init(key: "motion.mac-pop.duration", value: "200ms"),
+                                                  .init(key: "motion.mac-pop.timingFunction", value: "ease-in")])),
         ]
         for (reason, doc) in rejected {
             #expect(throws: DesignTokensGenerator.Unsupported.self, "\(reason)") { try DesignTokensGenerator.render(doc) }
@@ -107,6 +115,13 @@ struct DesignTokensTests {
         #expect(try DesignTokensGenerator.render(mobileClash)
             .contains("public static let amber = Color(.sRGB, red: 255 / 255, green: 179 / 255, blue: 64 / 255, opacity: 1.0)"))
         #expect(throws: DesignTokensGenerator.Unsupported.self) { try DesignTokensKotlinGenerator.render(mobileClash) }
+        // 只给 Mac 的颜色:Swift 那份收成一组,Kotlin 那份当它不存在,连同名也不算撞
+        let macOnly = DesignDoc(entries: [.init(key: "colors.amber", value: "#FFB340"), .init(key: "colors.mac.amber", value: "#7D5000")])
+        let macSwift = try DesignTokensGenerator.render(macOnly)
+        #expect(macSwift.contains("        public enum Mac {\n            /// colors.mac.amber · #7D5000\n"))
+        let macKotlin = try DesignTokensKotlinGenerator.render(macOnly)
+        #expect(macKotlin.contains("const val amber: Long = 0xFFFFB340L"))
+        #expect(!macKotlin.contains("7D5000") && !macKotlin.contains("object Mac"))
         // 一档对一档就收:Mac 那份只出 body,Kotlin 那份的 body 取手机的值
         let paired = DesignDoc(entries: font("body") + [.init(key: "typography.mobile-body.fontSize", value: "16px"),
                                                         .init(key: "typography.mobile-body.fontWeight", value: "400")])
@@ -137,6 +152,7 @@ struct DesignTokensTests {
         #expect(text.contains("val title = FontSpec(size = 20f, weight = 600, monospace = false, followsFontScale = true)"))
         #expect(text.contains("val iconLg = FontSpec(size = 21f, weight = 500, monospace = false, followsFontScale = false)"))
         #expect(!text.contains("mobileBody"))
+        #expect(!text.contains("colors.mac."))
         #expect(text.contains("val stateChange = MotionSpec(durationMillis = 200, x1 = 0.42f, y1 = 0f, x2 = 0.58f, y2 = 1f)"))
         #expect(text.contains("val surfaceFade = MotionSpec(durationMillis = 350, x1 = 0.42f, y1 = 0f, x2 = 1f, y2 = 1f)"))
         #expect(!text.contains("glassCard"))

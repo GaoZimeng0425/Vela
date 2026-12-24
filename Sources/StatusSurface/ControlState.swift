@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - 自绘控件的状态(悬停、按下)
 
-/// 自绘控件的状态(DESIGN.md「控件的状态」):悬停时在原来的底上再叠一层白,按下时整颗变淡,点不了的不响应。
+/// 自绘控件的状态(DESIGN.md「控件的状态」):悬停时在原来的底上再叠一层填充,按下时整颗变淡,点不了的不响应。
 /// 放行卡的按钮、对话窗口的权限档选择器与语音按钮、发送按钮、置顶与关闭共用这一份画法。
 /// 胶囊按钮一律自绘,不用系统的 `.tint` 加 `.borderedProminent`(实测不生效)
 enum ControlState {
@@ -11,7 +11,7 @@ enum ControlState {
     static let pressedOpacity: Double = 0.65
 
     /// 悬停时叠上去的那一层
-    static let hoverFill = DesignTokens.Colors.fillHover
+    static let hoverFill = SurfaceColors.fillHover
 }
 
 /// 把状态画在标签外面的一层:平素的底、悬停与「正选中着」时叠上的那一层、按下时的变淡。
@@ -59,17 +59,17 @@ public struct CapsuleButtonStyle: ButtonStyle {
     }
 }
 
-/// 没有底的整行按钮的悬停(DESIGN.md「控件的状态」):指针在上面时字亮一档。
+/// 没有底的整行按钮的悬停(DESIGN.md「控件的状态」):指针在上面时字从说明文字提到主色。
 /// 轮的组头、任务卡的收起行、步骤行用它;字色由它定,标签里不要再设。
 /// 工具组的组头自己留悬停状态,画同一个视觉(见 ChatView 的 ToolGroup)
 public struct HoverBrightenedText: ViewModifier {
     /// 平时的字色与悬停时的字色
-    public var rest: HierarchicalShapeStyle = .secondary
-    public var hover: HierarchicalShapeStyle = .primary
+    public var rest: Color = SurfaceColors.secondaryText
+    public var hover: Color = SurfaceColors.text
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovering = false
 
-    public init(rest: HierarchicalShapeStyle = .secondary, hover: HierarchicalShapeStyle = .primary) {
+    public init(rest: Color = SurfaceColors.secondaryText, hover: Color = SurfaceColors.text) {
         self.rest = rest
         self.hover = hover
     }

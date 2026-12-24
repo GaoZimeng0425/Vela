@@ -14,14 +14,14 @@ struct ComposerMenuList: View {
             ForEach(state.sections, id: \.kind) { section in
                 Text(section.title)
                     .font(DesignTokens.Typography.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ComposerPopup.detailColor)
                     .padding(.horizontal, ComposerPopup.rowSideInset)
                     .padding(.top, 6)
                     .padding(.bottom, 2)
                 if let hint = section.hint {
                     Text(hint)
                         .font(DesignTokens.Typography.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(ComposerPopup.detailColor)
                         .padding(.horizontal, ComposerPopup.rowSideInset)
                         .padding(.vertical, 6)
                 }
@@ -52,7 +52,7 @@ struct ComposerMenuList: View {
             if item.isCurrent {
                 Image(systemName: "checkmark")
                     .font(DesignTokens.Typography.iconSm)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SurfaceColors.secondaryTextOnGlass)
                     .accessibilityLabel("当前")
             }
         }

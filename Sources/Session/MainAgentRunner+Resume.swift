@@ -93,10 +93,5 @@ extension MainAgentRunner {
     }
 
     /// 「已切回 12月15日 14:30 的对话」里的时刻(本地时区)
-    public nonisolated static func resumeTime(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "M月d日 HH:mm"
-        return formatter.string(from: date)
-    }
+    public nonisolated static func resumeTime(_ date: Date) -> String { MessageTime.stamp(date) }
 }

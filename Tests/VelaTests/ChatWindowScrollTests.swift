@@ -8,9 +8,10 @@ import TestWaits
 
 /// 对话窗口的消息列表往哪儿滚(判定的纯逻辑在 ChatScrollFollowTests):发出的话贴到可视范围顶部,该在的位置保持住。
 /// 比的是消息列表那一块的画面(见 ChatWindowFixture.list)——同一台机器上离屏渲染是确定的,位置一样像素就一样。不断言具体颜色。
-/// 消息列表跟会话投影走(同 ChatWindowLayoutTests 的做法):行从会话折出来
+/// 消息列表跟会话投影走(同 ChatWindowLayoutTests 的做法):行从会话折出来。
+/// 每条消息下面写着它的时刻:拿来比的两幅画面要出自同一场会话,或者同一刻记下的话,不然跨过整分就不一样
 @MainActor
-@Suite("对话窗口滚动位置", .timeLimit(.minutes(3)))
+@Suite("对话窗口滚动位置", .windowTurn, .timeLimit(.minutes(3)))
 struct ChatWindowScrollTests {
     private let size = NSSize(width: 440, height: 580)
 
@@ -107,26 +108,20 @@ struct ChatWindowScrollTests {
         defer { stage.close() }
         let before = try await stage.shot()
         let count = feed.messages.count
-        try script.queue("sent-1", "新的一句")
+        // 对照一:空对话里只有这一句——它就是对话的第一句。对照二:一打开就是「这一句加两段回复」的对话。与正主同时记
+        let fresh = try Script(), filled = try Script()
+        for each in [script, fresh, filled] { try each.queue("sent-1", "新的一句") }
         #expect(await TestWaits.untilOnMain { feed.messages.count == count + 1 })
         let atTop = try await stage.shot()
-        try script.reply("好的。")
+        for each in [script, filled] { try each.reply("好的。") }
         #expect(await TestWaits.untilOnMain { feed.messages.count == count + 2 })
         let afterShortReply = try await stage.shot()
         // 回复写满一屏:这一轮高出可视范围,列表跟着底走
-        try script.reply(Self.fullReply)
+        for each in [script, filled] { try each.reply(Self.fullReply) }
         #expect(await TestWaits.untilOnMain { feed.messages.count == count + 3 })
         let afterLongReply = try await stage.shot()
 
-        // 对照一:空对话里只有这一句——它就是对话的第一句
-        let fresh = try Script()
-        try fresh.queue("sent-1", "新的一句")
         let firstEver = try await withStage(feed: followed(fresh)) { try await $0.shot() }
-        // 对照二:一打开就是「这一句加两段回复」的对话,停在底
-        let filled = try Script()
-        try filled.queue("sent-1", "新的一句")
-        try filled.reply("好的。")
-        try filled.reply(Self.fullReply)
         let atEnd = try await withStage(feed: followed(filled)) { try await $0.shot() }
 
         // 发出的话(气泡加「待处理」)占可视范围顶上五十来点;短回复的气泡从 152 上下起,不进前一条比的那一带
@@ -141,14 +136,15 @@ struct ChatWindowScrollTests {
 
     @Test("跟到底:在输入框里打了多行字,输入卡片长高,列表内容的末尾还在卡片上方")
     func listStaysAtEndWhenComposerGrows() async throws {
-        let typed = try Stage(feed: followed(longConversation(turns: 4)))
+        let script = try longConversation(turns: 4)
+        let typed = try Stage(feed: followed(script))
         defer { typed.close() }
         let flat = try await typed.shot()
         typed.controller.input.draft = "第一行\n第二行\n第三行"
         let grown = try await typed.shot()
 
         // 对照:一打开输入框里就有这三行,列表停在底
-        let reference = try await withStage(feed: followed(longConversation(turns: 4)), draft: "第一行\n第二行\n第三行") { try await $0.shot() }
+        let reference = try await withStage(feed: followed(script), draft: "第一行\n第二行\n第三行") { try await $0.shot() }
 
         // 三行字把卡片顶边抬高三十多点;卡片上方留出十来点的余量,只比更上面的内容
         #expect(grown.differs(from: reference, rows: belowHeader..<(composerTop - 60)) == 0)
@@ -158,7 +154,8 @@ struct ChatWindowScrollTests {
 
     @Test("跟到底:窗口拉高、再拉回,列表内容的末尾还在输入卡片上方(与没拉过、与一打开就这么高的一模一样)")
     func listStaysAtEndWhenWindowResizes() async throws {
-        let resized = try Stage(feed: followed(longConversation(turns: 4)))
+        let script = try longConversation(turns: 4)
+        let resized = try Stage(feed: followed(script))
         defer { resized.close() }
         let flat = try await resized.shot()
         resized.window.setContentSize(NSSize(width: 440, height: 700))
@@ -167,7 +164,7 @@ struct ChatWindowScrollTests {
         let back = try await resized.shot()
 
         // 对照:一打开窗高就是 700 的对话窗口,列表停在底
-        let reference = try await withStage(feed: followed(longConversation(turns: 4)), height: 700) { try await $0.shot() }
+        let reference = try await withStage(feed: followed(script), height: 700) { try await $0.shot() }
 
         // 窗高 700 时输入卡片占 596–688
         #expect(taller.differs(from: reference, rows: belowHeader..<(596 - 14)) == 0)

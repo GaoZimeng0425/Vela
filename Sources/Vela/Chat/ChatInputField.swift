@@ -18,9 +18,10 @@ struct ChatInputField: NSViewRepresentable {
     let focusToken: Int
     let onSubmit: () -> Void
     @Binding var height: CGFloat
-    /// 「/ 与 $ 命令弹窗」:上报光标前的文字与失焦,弹窗开着时把上下键、回车、Tab、Esc 交给它(nil = 不接)
+    /// 「/ 与 $ 命令弹窗」:上报光标前的文字与失焦,弹窗开着时把上下键、回车、Tab、Esc 交给它(nil = 不接);没开时 Tab 移焦点
     var menu: ComposerMenuModel?
-    /// 被审批卡盖着(ApprovalCover):不收键盘,文字、光标、撤销都留着;揭开后把焦点还给它(盖上之前有焦点才还)
+    /// 被审批卡盖着(ApprovalCover):不收键盘,文字、光标、撤销都留着;揭开后把焦点还给它(盖上之前有焦点才还)。
+    /// 整张卡停用(界面预览里的样例)时也一样不收键盘、不抢焦点
     var isCovered = false
 
     static let font = NSFont.systemFont(ofSize: DesignTokens.Typography.bodySize)
@@ -59,6 +60,7 @@ struct ChatInputField: NSViewRepresentable {
             if let menu, menu.state.isOpen { DispatchQueue.main.async { menu.close() } }
             DispatchQueue.main.async { coordinator.recalculateHeight() } // 不在视图更新中改高度状态
         }
+        let isCovered = isCovered || !context.environment.isEnabled
         if coordinator.isCovered != isCovered {
             DispatchQueue.main.async { coordinator.setCovered(isCovered) } // 不在视图更新中改焦点
         }
@@ -129,12 +131,23 @@ struct ChatInputField: NSViewRepresentable {
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
             if textView.hasMarkedText() { return false } // 输入法还在组字:交给输入法
             if parent.menu?.handle(selector) == true { return true } // 命令弹窗开着:上下键、回车、Tab、Esc 归它
+            if parent.menu?.state.isOpen != true, moveFocus(selector, from: textView) { return true }
             guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
             if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
                 textView.insertNewlineIgnoringFieldEditor(nil) // ⇧回车:在光标处换行
                 return true
             }
             parent.onSubmit()
+            return true
+        }
+
+        /// Tab 移到后一个控件,⇧Tab 移到前一个:多行输入框默认把 Tab 打成制表符,只用键盘的人就出不去了
+        private func moveFocus(_ selector: Selector, from textView: NSTextView) -> Bool {
+            switch selector {
+            case #selector(NSResponder.insertTab(_:)): textView.window?.selectKeyView(following: textView)
+            case #selector(NSResponder.insertBacktab(_:)): textView.window?.selectKeyView(preceding: textView)
+            default: return false
+            }
             return true
         }
 

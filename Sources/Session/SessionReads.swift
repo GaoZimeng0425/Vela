@@ -158,33 +158,6 @@ public enum SegmentState: Sendable, Equatable {
 extension AgentSessions {
     // MARK: - 任务
 
-    /// 干活 Agent 某一步的全文(ADR-0024 4.6 第 8 条:步骤明细以会话记录为准,卡上只留一句话):先是真实命令(或参数),
-    /// 空一行再是工具结果。按调用 id 对;只取原样追加的那条(瘦身短版是替换进来的,不算)。密钥抹过(在跑的会话,内存里是原文)。
-    /// id 不是会话 id 的写法、读不出、没有这个调用时为 nil
-    public func taskStepResult(sessionID: String, callID: String) async -> ToolResult? {
-        guard let events = try? await events(of: sessionID), let step = Self.stepDetail(in: events, callID: callID) else { return nil }
-        return ToolResult(ok: step.ok, detail: redacted(step.detail))
-    }
-
-    static func stepDetail(in events: [SessionEvent], callID: String) -> ToolResult? {
-        var input: String?
-        var called = false
-        for event in events where event.surfaceOp == .append {
-            switch event.data {
-            case .assistantMessage(let data):
-                guard let call = SessionRequestAssembly.reply(from: data.message.content).calls.first(where: { $0.id == callID }) else { continue }
-                called = true
-                input = ToolActivity.input(of: call)
-            case .toolResult(let data) where data.message.toolCallId == callID:
-                let result = SessionRequestAssembly.text(of: data.message.content)
-                return ToolResult(ok: data.message.isError != true, detail: [input, result].compactMap { $0 }.joined(separator: "\n\n"))
-            default: continue
-            }
-        }
-        // 还在跑、或没跑完就停了:看得到要跑的是什么
-        return called ? ToolResult(ok: true, detail: [input, "(还没有结果)"].compactMap { $0 }.joined(separator: "\n\n")) : nil
-    }
-
     /// 某一步那条回复的用量(ADR-0026 第 3 节):用量记在模型回复上,找带着这个调用 id 的那条回复(只认原样追加的)。
     /// 读不出(旧任务、接口没回报)为 nil
     public func stepUsage(sessionID: String, callID: String) async -> AgentCore.TokenUsage? {

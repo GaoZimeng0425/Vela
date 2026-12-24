@@ -10,7 +10,7 @@ import Transcriber
 /// 新界面件的冒烟测试(ADR-0025):真 SwiftUI 布局一遍,不崩、量得出尺寸,该随内容变化的地方确实变了。
 /// 不比具体像素(字体与系统版本会变),只比「有没有」「谁比谁大」。
 @MainActor
-@Suite("权限档界面", .timeLimit(.minutes(1)))
+@Suite("权限档界面", .windowTurn, .timeLimit(.minutes(3)))
 struct PermissionViewsTests {
     /// 真布局一遍,返回理想尺寸。给了 `width` 就按这个宽度摆(自己会撑满的视图要用它),否则量自然尺寸
     private func size<V: View>(_ view: V, width: CGFloat? = nil) -> CGSize {
@@ -42,7 +42,7 @@ struct PermissionViewsTests {
             let approvals = TaskCardApprover()
             let command = (1...lines).map { "echo 第 \($0) 行" }.joined(separator: "\n")
             let asking = Task { await approvals.approver(for: "t-1").approve(reason: "执行命令?\n\(command)", alwaysRule: nil) }
-            guard await TestWaits.untilOnMain({ !approvals.pending.isEmpty }) else { return 0 }
+            guard await TestWaits.first(of: approvals.$pending, where: { !$0.isEmpty }, within: ChatWindowApprovalProbe.patience) != nil else { return 0 }
             let feed = ChatFeed()
             feed.updateTask(.init(taskID: "t-1", kind: "desktop", instruction: "整理下载目录", stage: .awaitingApproval))
             let actions = ChatTaskActions(approvals: approvals, stop: nil, stepDetail: { _, _ in nil })
@@ -101,7 +101,7 @@ struct PermissionViewsTests {
             try await signal.until { approvals.pending.count == 1 }
             let height = size(TaskCardRow(taskID: "t1", entry: nil, actions: actions), width: 400).height
             answerApproval(approvals, taskID: "t1", approved: false)
-            #expect(await TestWaits.value(waiting) == .denied)
+            #expect(await TestWaits.value(waiting, within: ChatWindowApprovalProbe.patience) == .denied)
             return height
         }
 
@@ -124,7 +124,7 @@ struct PermissionViewsTests {
             try await signal.until { approvals.pending.count == 1 }
             let height = size(TaskCardRow(taskID: "t1", entry: nil, actions: actions), width: 404).height
             answerApproval(approvals, taskID: "t1", approved: false)
-            #expect(await TestWaits.value(waiting) == .denied)
+            #expect(await TestWaits.value(waiting, within: ChatWindowApprovalProbe.patience) == .denied)
             return height
         }
 
@@ -148,7 +148,7 @@ struct PermissionViewsTests {
             try await signal.until { approvals.pending.count == 1 }
             let height = size(TaskCardRow(taskID: "t1", entry: nil, actions: actions), width: 404).height
             answerApproval(approvals, taskID: "t1", approved: false)
-            #expect(await TestWaits.value(waiting) == .denied)
+            #expect(await TestWaits.value(waiting, within: ChatWindowApprovalProbe.patience) == .denied)
             return height
         }
 

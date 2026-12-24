@@ -1,4 +1,5 @@
 import AgentCore
+import StatusSurface
 import SwiftUI
 
 /// 添加或编辑一条钩子规则的弹窗里的草稿:文字照填的留着,落成规则时才收拾(`rule`)。
@@ -154,7 +155,7 @@ struct HookRuleEditor: View {
                 if serverNames.isEmpty {
                     LabeledContent("MCP server") {
                         Text("还没有,先在上面添加")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(SurfaceColors.secondaryText)
                     }
                 } else {
                     Picker("MCP server", selection: $draft.server) {

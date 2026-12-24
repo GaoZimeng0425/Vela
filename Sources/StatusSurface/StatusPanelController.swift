@@ -25,6 +25,9 @@ public final class StatusPanelController: StatusPresenting {
     /// 与锚定屏的可用区域。浮窗隐藏时不报。指点工具栏靠它把自己摆在卡旁(ADR-0019 决策 2)
     public var onCardLayout: (@MainActor (_ card: NSRect, _ visible: NSRect) -> Void)?
 
+    /// 让读屏念一句(测试换掉)
+    var announce: @MainActor (String) -> Void = { ScreenReader.announce($0) }
+
     /// 浮窗内容模型(模块内可见:测试经它触发放行/拒绝按钮回调)
     let model = CaptionModel()
     private var panel: SurfacePaneling?
@@ -102,6 +105,7 @@ public final class StatusPanelController: StatusPresenting {
 
         // 内容先行(同形态 partial 更新也要刷新字幕)
         apply(phase, previous: previous)
+        announceError(phase, after: previous)
 
         if plan.presentPanel {
             presentPanel(newSession: Self.startsSession(previous, phase))
@@ -112,6 +116,17 @@ public final class StatusPanelController: StatusPresenting {
         if let fadeAfter = plan.fadeAfter {
             scheduleFade(after: fadeAfter)
         }
+    }
+
+    /// 进入出错时让读屏念一次;同一条重放不重念。待放行不在这里念,由放行中心那边按请求编号念(ApprovalAnnouncer)
+    private func announceError(_ phase: SessionPhase, after previous: SessionPhase) {
+        guard case .error(let message) = phase, phase != previous else { return }
+        announceError(message)
+    }
+
+    /// 出错念的那一句只在这里写:上浮窗的(上面)与不上浮窗的(对话窗口里打字的那一轮)都走它
+    public func announceError(_ message: String) {
+        announce("出错:\(message)")
     }
 
     public func showHeard(_ text: String?) {
@@ -132,62 +147,13 @@ public final class StatusPanelController: StatusPresenting {
 
     private func apply(_ phase: SessionPhase, previous: SessionPhase) {
         switch phase {
-        case .dictating(let partial):
-            if Self.startsSession(previous, phase) {
-                // idle→dictating 视为新会话:清上一轮残留,宽度重新积累
-                model.beginSession(text: partial)
-            } else {
-                // 同形态 partial 流式 / 续听:不重置宽度
-                model.text = partial
-            }
-            model.form = .dictation
-            model.showGateButtons = false
-        case .thinking(let detail):
-            let text = detail.isEmpty ? "思考中…" : detail
-            if Self.startsSession(previous, phase) { model.beginSession(text: text) }
-            model.form = .thinking
-            model.text = text
-            model.showGateButtons = false
-        case .executing(let label, let awaitingApproval):
-            model.form = .executing
-            model.text = label
-            model.showGateButtons = awaitingApproval
-            if awaitingApproval {
-                model.approveAction = { [weak self] in self?.gateDecided(true) }
-                model.denyAction = { [weak self] in self?.gateDecided(false) }
-                // 范围说明与回调一起给浮窗:卡上写了范围就一定有按钮
-                if let option = onGateAlways {
-                    model.alwaysOption = GateAlwaysOption(scope: option.scope) { [weak self] in
-                        self?.gateSettled()
-                        option.choose()
-                    }
-                } else {
-                    model.alwaysOption = nil
-                }
-            } else {
-                // 工具滚动列表滚入当前条(最近 3 条;工单 07 拍板 #3)
-                model.pushToolLine(label)
-                model.approveAction = nil
-                model.denyAction = nil
-                model.alwaysOption = nil
-            }
-        case .speaking(let text):
-            model.form = .speaking
-            model.text = text
-            model.showGateButtons = false
-        case .error(let message):
-            model.form = .error
-            model.text = message
-            model.showGateButtons = false
-        case .idle:
-            // 淡出期间保留最后文案,给用户看终稿/错误信息;放行按钮撤掉(没人在等了,按了也无效)
-            if model.showGateButtons {
-                model.showGateButtons = false
-                model.approveAction = nil
-                model.denyAction = nil
-                model.alwaysOption = nil
-            }
+        case .dictating, .thinking:
+            // 新会话:清上一轮残留,宽度重新积累;同一场里的流式更新、续听不重置宽度
+            if Self.startsSession(previous, phase) { model.beginSession() }
+        case .idle, .awaitingApproval, .speaking, .error: break
         }
+        model.show(phase)
+        if case .awaitingApproval(.one) = phase { openGate() } else { model.gateOpen = false }
         // 放行按钮需要鼠标;其余形态鼠标穿透(面板绝不抢键盘焦点)。
         // 首帧时面板还没建(panel 为 nil),由 ensurePanel 建好后按当前模型补设
         syncMousePassThrough()
@@ -195,7 +161,7 @@ public final class StatusPanelController: StatusPresenting {
 
     /// 穿透跟着放行按钮走:无按钮穿透、停掉定时读指针;有按钮先整块可点,之后每拍按指针是否在卡片里细分
     private func syncMousePassThrough() {
-        guard model.showGateButtons else {
+        guard model.gateOpen else {
             pointerPoller.stop()
             pointerInsideCard = nil
             panel?.setIgnoresMouseEvents(true)
@@ -207,7 +173,7 @@ public final class StatusPanelController: StatusPresenting {
 
     /// 指针在卡片里才拦点击;卡片位置不知道(刚换形状还没量到、没上窗口)按可点处理。值变了才动窗口
     private func trackPointer() {
-        guard model.showGateButtons else { return }
+        guard model.gateOpen else { return }
         let point = pointerLocation()
         let inside = (cardHit.map { $0(point) } ?? container?.cardContains(screenPoint: point)) ?? true
         guard inside != pointerInsideCard else { return }
@@ -215,16 +181,22 @@ public final class StatusPanelController: StatusPresenting {
         panel?.setIgnoresMouseEvents(!inside)
     }
 
-    /// 放行/拒绝:先撤按钮恢复穿透,再回调放行中心。
-    private func gateDecided(_ approved: Bool) {
-        gateSettled()
-        onGateDecision?(approved)
+    /// 放行卡上的按钮接上放行中心。范围说明与回调一起给浮窗:卡上写了范围就一定有按钮
+    private func openGate() {
+        model.approveAction = { [weak self] in self?.answerGate { self?.onGateDecision?(true) } }
+        model.denyAction = { [weak self] in self?.answerGate { self?.onGateDecision?(false) } }
+        model.alwaysOption = onGateAlways.map { option in
+            GateAlwaysOption(scope: option.scope) { [weak self] in self?.answerGate(option.choose) }
+        }
+        model.gateOpen = true
     }
 
-    /// 放行卡上的按钮按过:先撤按钮恢复穿透(不回调放行中心的是「始终允许」,它有自己的回调)
-    private func gateSettled() {
-        model.showGateButtons = false
+    /// 答一次:先让按钮失效、恢复穿透,再告诉放行中心。答过了的(连点、正在淡出)不再作数
+    private func answerGate(_ answer: @MainActor () -> Void) {
+        guard model.gateOpen else { return }
+        model.gateOpen = false
         syncMousePassThrough()
+        answer()
     }
 
     // MARK: 面板
@@ -235,6 +207,7 @@ public final class StatusPanelController: StatusPresenting {
         let panel = ensurePanel()
         // 新会话开场才换屏:会话进行中鼠标移到别的屏也不跟着跳(放行按钮不挪位)
         if newSession { anchor(to: targetFrame()) }
+        model.isOnScreen = true
         panel.show()
         // 换屏的立即布局发生在隐藏中(防旧屏闪一帧),走不到「可见才报」的转发:
         // show 之后直接补报一次,这一场的卡位置现在就在手上
@@ -282,8 +255,6 @@ public final class StatusPanelController: StatusPresenting {
 
         let hosting = SelfSizingHostingView(
             rootView: CaptionSurfaceView(model: model)
-                // 墨玻璃口径:固定深色 scheme,材质不随系统外观漂
-                .environment(\.colorScheme, .dark)
         )
         hosting.sizingOptions = [.intrinsicContentSize]
         container.embed(hosting)
@@ -326,6 +297,7 @@ public final class StatusPanelController: StatusPresenting {
         panel.fadeOut(duration: timing.fadeAnimationDuration) { [weak self] in
             guard let self, generation == self.fadeGeneration else { return } // 已被新形态打断
             self.panel?.orderOut()
+            self.model.isOnScreen = false
             self.model.endSession()
         }
     }

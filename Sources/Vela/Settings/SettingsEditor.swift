@@ -21,15 +21,13 @@ struct EditorFrame<Fields: View>: View {
                 if sectioned { fields() } else { Section { fields() } }
                 if let nextStep {
                     Section {
-                        Text(nextStep).font(DesignTokens.Typography.caption).foregroundStyle(.secondary)
+                        Text(nextStep).font(DesignTokens.Typography.caption).foregroundStyle(SurfaceColors.secondaryText)
                     }
                 }
                 if !problems.isEmpty {
                     Section {
                         ForEach(problems, id: \.self) { problem in
-                            Text(problem)
-                                .font(DesignTokens.Typography.caption)
-                                .foregroundStyle(DesignTokens.Colors.red)
+                            Warning(problem)
                         }
                     } header: {
                         Text("还不能保存")
@@ -48,6 +46,19 @@ struct EditorFrame<Fields: View>: View {
     }
 }
 
+/// 表单里一节下面的说明。系统给这个位置的颜色在浅色下不够 4.5 比 1,换成说明文字的颜色
+struct SectionFooter: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text).foregroundStyle(SurfaceColors.secondaryText)
+    }
+}
+
 /// 格子下面带一句说明(同模型页的数字项)
 struct Hinted<Control: View>: View {
     let hint: String
@@ -58,7 +69,7 @@ struct Hinted<Control: View>: View {
             control()
             Text(hint)
                 .font(DesignTokens.Typography.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SurfaceColors.secondaryText)
         }
     }
 }
@@ -78,7 +89,7 @@ struct LongField: View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
             Text(name)
                 .font(DesignTokens.Typography.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SurfaceColors.secondaryText)
             // 名字只当格子里的占位:表单会给带名字的格子排一个左边的名字,这里把它藏掉
             TextField(name, text: $text, axis: .vertical)
                 .labelsHidden()
@@ -87,7 +98,7 @@ struct LongField: View {
                 .font(monospaced ? DesignTokens.Typography.mono : nil)
             Text(hint)
                 .font(DesignTokens.Typography.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SurfaceColors.secondaryText)
         }
     }
 }
@@ -137,12 +148,12 @@ struct SettingsRow<Extra: View>: View {
                 Text(title)
                 Text(detail)
                     .font(DesignTokens.Typography.monoCaption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SurfaceColors.secondaryText)
                     .textSelection(.enabled)
                 if let note, !note.isEmpty {
                     Text(note)
                         .font(DesignTokens.Typography.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SurfaceColors.secondaryText)
                         .lineLimit(3)
                 }
             }
@@ -170,7 +181,7 @@ struct PlaintextSecretsRow: View {
                     Text("\(file) 里有 \(count) 处密钥是明文")
                     Text("存进去之后,文件里只留记号 \(ConfigSecrets.mark)。")
                         .font(DesignTokens.Typography.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SurfaceColors.secondaryText)
                 }
             }
         }

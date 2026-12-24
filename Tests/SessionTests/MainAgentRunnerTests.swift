@@ -77,48 +77,34 @@ struct MainAgentRunnerTests {
         #expect(!feed.messages.contains { $0.mark != nil })
     }
 
-    @Test("状态浮窗执行中那一行写动作名与说明,不露工具的内部名;有描述的写描述,多行的并成一行")
-    func executingLineIsReadable() async {
+    @Test("语音那一轮调工具:浮窗还是思考中,那一行写动作名与说明,没有步数、不露工具的内部名;有描述的写描述,多行的并成一行,太长的截断")
+    func toolLineStaysInThinking() async {
         let model = ControlledModel([ControlledModel.call("click", ["target": "e12"]),
-                                     ControlledModel.call("run_script", ["command": "ls ~/Desktop", "description": "列出\n桌面"]),
-                                     ControlledModel.say("好了")])
+                                     ControlledModel.call("type_text", ["text": String(repeating: "长", count: 300)]),
+                                     ControlledModel.call("run_script", ["command": "ls ~/Desktop", "description": "列出\n桌面"])])
         let panel = Panel()
         let main = MainAgentRunner(model: model, tools: FakeWorkerTools(), status: panel, tts: Speech(), sessions: AgentSessions(),
                                    modelName: "m", feed: ChatFeed())
         main.receive(.person(id: "event:1", source: .voice, transcript: "看看桌面"))
         await main.settle()
-        let labels = panel.shown.compactMap { if case .executing(let label, _) = $0 { label } else { nil } }
-        #expect(labels.map { $0.drop { $0 != " " } } == [" 点击", " 终端 列出 桌面"])
-        #expect(labels.first?.hasPrefix("[1] ") == true)
+        // 整轮只有思考中这一种样子;跑脚本没人放行,这一轮停在那一步,浮窗收起
+        let shown = panel.shown.filter { $0 != .thinking(detail: "") }
+        #expect(shown == [.thinking(detail: "点击"), .thinking(detail: "打字 " + String(repeating: "长", count: 76) + "…"),
+                          .thinking(detail: "终端 列出 桌面"), .idle])
     }
 
-    @Test("默认不设步数上限:60 步各不相同的调用走完,正常收尾,浮窗只写第几步")
+    @Test("默认不设步数上限:60 步各不相同的调用走完,正常收尾")
     func noStepLimit() async throws {
         let calls = (1...60).map { ControlledModel.call("click", ["ref": "e\($0)"], id: "c\($0)") }
         let model = ControlledModel(calls + [ControlledModel.say("都点完了")])
-        let panel = Panel()
         let speech = Speech()
         let tools = FakeWorkerTools()
-        let main = MainAgentRunner(model: model, tools: tools, status: panel, tts: speech, sessions: AgentSessions(),
+        let main = MainAgentRunner(model: model, tools: tools, status: Panel(), tts: speech, sessions: AgentSessions(),
                                    modelName: "m", feed: ChatFeed())
         main.receive(.person(id: "event:1", source: .voice, transcript: "点一遍"))
         await main.settle()
         #expect(tools.executed.count == 60)
         #expect(speech.spoken == ["都点完了"])
-        let labels = panel.shown.compactMap { if case .executing(let label, _) = $0 { label } else { nil } }
-        #expect(labels.last?.hasPrefix("[60] ") == true)
-    }
-
-    @Test("传了步数上限:浮窗写第几步与上限")
-    func limitedStepLabel() async {
-        let model = ControlledModel([ControlledModel.call("click"), ControlledModel.say("好了")])
-        let panel = Panel()
-        let main = MainAgentRunner(model: model, tools: FakeWorkerTools(), status: panel, tts: Speech(), sessions: AgentSessions(),
-                                   modelName: "m", feed: ChatFeed(), maxSteps: 3)
-        main.receive(.person(id: "event:1", source: .voice, transcript: "点一下"))
-        await main.settle()
-        let labels = panel.shown.compactMap { if case .executing(let label, _) = $0 { label } else { nil } }
-        #expect(labels.first?.hasPrefix("[1/3] ") == true)
     }
 
     @Test("系统插话(MCP 出了问题这类事实):在跑的进插队格,下一步读到;空闲时收不进")

@@ -8,7 +8,7 @@ import Testing
 /// 全程用假窗与假屏清单——测试进程跑在用户正在用的机器上,不建真窗盖屏。
 /// `.serialized`:「对点击不存在的窗口」登记表是进程里共用的一份,几条测试同时开关覆盖窗会互相覆盖
 @MainActor
-@Suite("PointingOverlay", .serialized, .timeLimit(.minutes(1)))
+@Suite("PointingOverlay", .serialized, .windowTurn, .timeLimit(.minutes(3)))
 struct PointingOverlayTests {
     // MARK: - 假件
 
@@ -326,6 +326,7 @@ struct PointingOverlayTests {
         _ = NSApplication.shared
         let panel = try #require(PointingOverlay.makeWindow(frame: Self.primaryFrame) as? NSPanel)
         #expect(panel.styleMask == [.borderless, .nonactivatingPanel])
+        #expect(panel.accessibilityTitle() == "Vela 指点") // 没有标题栏,名字只给读屏与窗口列表
         #expect(panel.canBecomeKey == false && panel.canBecomeMain == false)
         #expect(panel.level.rawValue == NSWindow.Level.floating.rawValue - 1)
         #expect(panel.isOpaque == false && panel.backgroundColor == .clear)

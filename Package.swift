@@ -59,6 +59,8 @@ let package = Package(
             "Provider", "CommonTools", "ComputerUse", "ScreenContext", "AgentCore", "EventCore", "TaskBoard", "Memory", "SecretVault",
             "MCPServer", "RemoteBridge", "ProcessRunner",
             .product(name: "MarkdownUI", package: "swift-markdown-ui"),
+            // 菜单的键位列显示录下的热键(AppMenu)
+            .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
         ]),
         .target(name: "HotkeyCenter", dependencies: ["KeyboardShortcuts"]),
         .target(name: "AudioIn"),
@@ -165,6 +167,7 @@ let package = Package(
         .testTarget(name: "VelaTests", dependencies: [
             "Vela", "EventCore", "TaskBoard", "Memory", "SecretVault", "Provider", "MCPServer", "TestWaits", "TestTempRoot", "CommonTools",
             .product(name: "GRDB", package: "GRDB.swift"),
+            .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
             .product(name: "SwiftSyntax", package: "swift-syntax"),
             .product(name: "SwiftParser", package: "swift-syntax"),
             .product(name: "SwiftParserDiagnostics", package: "swift-syntax"),

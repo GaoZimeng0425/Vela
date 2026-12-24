@@ -86,7 +86,7 @@ struct ProviderEditor: View {
                         .disabled(draft.manualName.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(SurfaceColors.secondaryText)
         }
     }
 
@@ -102,7 +102,7 @@ struct ProviderEditor: View {
 }
 
 /// 清单里的一个模型;勾上后露出能看图、测试和两个数
-private struct ModelChoiceRow: View {
+struct ModelChoiceRow: View {
     let draft: ProviderDraft
     let entry: ModelEntry
     @State private var showsLimits = false
@@ -118,21 +118,27 @@ private struct ModelChoiceRow: View {
                     Toggle("能看图", isOn: binding(\.seesImages)).toggleStyle(.checkbox)
                     Button("测试") { draft.startTest(entry.id) }
                         .disabled(draft.tests[entry.id] == .running)
-                    Button { showsLimits.toggle() } label: {
-                        Image(systemName: showsLimits ? "chevron.down" : "chevron.right")
+                    DisclosureButton { showsLimits.toggle() } label: {
+                        DisclosureChevron(open: showsLimits)
+                            .frame(width: ActivityMetrics.minHitHeight, height: ActivityMetrics.minHitHeight) // 光箭头太小,点不准
+                            .contentShape(Rectangle())
+                            .modifier(HoverBrightenedText())
                     }
-                    .buttonStyle(.borderless)
                     .help("上下文窗口与单次输出上限")
+                    .accessibilityLabel("上下文窗口与单次输出上限,\(showsLimits ? "已展开" : "已收起")")
                 }
             }
             .controlSize(.small)
             if checked {
                 testResult
                 if showsLimits {
-                    NumberField(title: "上下文窗口", value: binding(\.contextWindow),
-                                range: ModelPreferences.contextWindowRange, help: "单位 token;用到 80% 时自动压缩对话")
-                    NumberField(title: "单次输出上限", value: binding(\.maxOutputTokens),
-                                range: ModelPreferences.maxOutputTokensRange, help: "单位 token;超过模型本身的上限,接口会拒绝")
+                    Group {
+                        NumberField(title: "上下文窗口", value: binding(\.contextWindow),
+                                    range: ModelPreferences.contextWindowRange, help: "单位 token;用到 80% 时自动压缩对话")
+                        NumberField(title: "单次输出上限", value: binding(\.maxOutputTokens),
+                                    range: ModelPreferences.maxOutputTokensRange, help: "单位 token;超过模型本身的上限,接口会拒绝")
+                    }
+                    .transition(.opacity)
                 }
             }
         }
@@ -143,9 +149,7 @@ private struct ModelChoiceRow: View {
         case nil: EmptyView()
         case .running: Caption("正在测…")
         case .passed(let seconds):
-            Text(String(format: "通了,%.1f 秒", seconds))
-                .font(DesignTokens.Typography.caption)
-                .foregroundStyle(DesignTokens.Colors.green)
+            StatusCaption(String(format: "通了,%.1f 秒", seconds), symbol: "checkmark.circle.fill", tint: SurfaceColors.green)
         case .failed(let why): Warning(why)
         }
     }
@@ -194,19 +198,40 @@ struct Caption: View {
     init(_ text: String) { self.text = text }
 
     var body: some View {
-        Text(text).font(DesignTokens.Typography.caption).foregroundStyle(.secondary)
+        Text(text).font(DesignTokens.Typography.caption).foregroundStyle(SurfaceColors.secondaryText)
     }
 }
 
-/// 一行红色小字
+/// 一行小字,前面一个带状态色的图标:颜色只给图标,字用主色(染了色的字在浅色底上读不清)
+struct StatusCaption: View {
+    let text: String
+    let symbol: String
+    let tint: Color
+    let font: Font
+
+    init(_ text: String, symbol: String, tint: Color, font: Font = DesignTokens.Typography.caption) {
+        self.text = text
+        self.symbol = symbol
+        self.tint = tint
+        self.font = font
+    }
+
+    var body: some View {
+        Label {
+            Text(text).foregroundStyle(.primary).textSelection(.enabled)
+        } icon: {
+            Image(systemName: symbol).foregroundStyle(tint)
+        }
+        .font(font)
+    }
+}
+
+/// 一行出错说明:红色图标加主色的字
 struct Warning: View {
     let text: String
     init(_ text: String) { self.text = text }
 
     var body: some View {
-        Text(text)
-            .font(DesignTokens.Typography.caption)
-            .foregroundStyle(DesignTokens.Colors.red)
-            .textSelection(.enabled)
+        StatusCaption(text, symbol: "exclamationmark.triangle.fill", tint: SurfaceColors.red)
     }
 }

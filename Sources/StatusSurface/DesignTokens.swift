@@ -73,6 +73,66 @@ public enum DesignTokens {
             public static let edge = Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 0.1)
 
         }
+
+        public enum Mac {
+            /// colors.mac.glass-veil-light · rgba(255, 255, 255, 0.50)
+            public static let glassVeilLight = Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 0.5)
+
+            /// colors.mac.glass-veil-dark · rgba(0, 0, 0, 0.60)
+            public static let glassVeilDark = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.6)
+
+            /// colors.mac.glass-raised-veil-dark · rgba(0, 0, 0, 0.10)
+            public static let glassRaisedVeilDark = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.1)
+
+            /// colors.mac.amber-light · #7D5000
+            public static let amberLight = Color(.sRGB, red: 125 / 255, green: 80 / 255, blue: 0 / 255, opacity: 1.0)
+
+            /// colors.mac.amber-light-contrast · #5C3A00
+            public static let amberLightContrast = Color(.sRGB, red: 92 / 255, green: 58 / 255, blue: 0 / 255, opacity: 1.0)
+
+            /// colors.mac.amber-dark-contrast · #FFC870
+            public static let amberDarkContrast = Color(.sRGB, red: 255 / 255, green: 200 / 255, blue: 112 / 255, opacity: 1.0)
+
+            /// colors.mac.amber-raised-dark · #FFC870
+            public static let amberRaisedDark = Color(.sRGB, red: 255 / 255, green: 200 / 255, blue: 112 / 255, opacity: 1.0)
+
+            /// colors.mac.amber-tint-dark · rgba(255, 179, 64, 0.18)
+            public static let amberTintDark = Color(.sRGB, red: 255 / 255, green: 179 / 255, blue: 64 / 255, opacity: 0.18)
+
+            /// colors.mac.green-tint-dark · rgba(48, 209, 89, 0.20)
+            public static let greenTintDark = Color(.sRGB, red: 48 / 255, green: 209 / 255, blue: 89 / 255, opacity: 0.2)
+
+            /// colors.mac.green-light · #136429
+            public static let greenLight = Color(.sRGB, red: 19 / 255, green: 100 / 255, blue: 41 / 255, opacity: 1.0)
+
+            /// colors.mac.green-light-contrast · #0B4A1C
+            public static let greenLightContrast = Color(.sRGB, red: 11 / 255, green: 74 / 255, blue: 28 / 255, opacity: 1.0)
+
+            /// colors.mac.red-light · #B3131B
+            public static let redLight = Color(.sRGB, red: 179 / 255, green: 19 / 255, blue: 27 / 255, opacity: 1.0)
+
+            /// colors.mac.red-light-contrast · #8A0E14
+            public static let redLightContrast = Color(.sRGB, red: 138 / 255, green: 14 / 255, blue: 20 / 255, opacity: 1.0)
+
+            /// colors.mac.red-dark · #FF5C5C
+            public static let redDark = Color(.sRGB, red: 255 / 255, green: 92 / 255, blue: 92 / 255, opacity: 1.0)
+
+            /// colors.mac.red-dark-contrast · #FF8A8A
+            public static let redDarkContrast = Color(.sRGB, red: 255 / 255, green: 138 / 255, blue: 138 / 255, opacity: 1.0)
+
+            /// colors.mac.orange-light · #9A3D00
+            public static let orangeLight = Color(.sRGB, red: 154 / 255, green: 61 / 255, blue: 0 / 255, opacity: 1.0)
+
+            /// colors.mac.orange-light-contrast · #6E2B00
+            public static let orangeLightContrast = Color(.sRGB, red: 110 / 255, green: 43 / 255, blue: 0 / 255, opacity: 1.0)
+
+            /// colors.mac.blue-light · #0A54B8
+            public static let blueLight = Color(.sRGB, red: 10 / 255, green: 84 / 255, blue: 184 / 255, opacity: 1.0)
+
+            /// colors.mac.blue-light-contrast · #063A82
+            public static let blueLightContrast = Color(.sRGB, red: 6 / 255, green: 58 / 255, blue: 130 / 255, opacity: 1.0)
+
+        }
     }
 
     public enum Radius {

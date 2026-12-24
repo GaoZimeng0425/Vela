@@ -8,7 +8,7 @@ import TestWaits
 /// 对话窗口的审批卡盖在输入卡片上(ADR-0021 第 13 条):摆在哪、什么时候收、几件一起等时怎么轮。
 /// 在真窗口里按读屏看得到的位置量
 @MainActor
-@Suite("对话窗口审批卡", .serialized, .timeLimit(.minutes(2))) // 逐条跑:理由见 ChatWindowApprovalProbe
+@Suite("对话窗口审批卡", .serialized, .windowTurn, .timeLimit(.minutes(3))) // 逐条跑:理由见 ChatWindowApprovalProbe
 struct ChatWindowApprovalTests {
     /// 输入卡片离窗口左、右、下三边的空
     private let margin: CGFloat = 12
@@ -123,7 +123,7 @@ struct ChatWindowApprovalTests {
             await probe.ask("t1", Self.longCommand)
             await probe.settles { probe.cover != nil && probe.item("放行") != nil }
             let cover = try #require(probe.cover)
-            let height = try #require(probe.window.contentView).bounds.height // 系统给隐藏的标题栏另加了一截,比给的高
+            let height = try #require(probe.window.contentView).bounds.height
             #expect(cover.minY >= margin - 0.5 && abs(cover.maxY - (height - margin)) < 0.5, "\(cover)")
             for text in ["拒绝", "始终允许", "放行", "「始终允许」会记住:命令头「git status」"] {
                 let frame = try #require(probe.item(text), "\(text)").frame

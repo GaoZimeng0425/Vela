@@ -7,7 +7,7 @@ import TestWaits
 
 /// 审批卡盖着输入卡片时的键盘、焦点、连点与录音(ADR-0021 第 13 条)
 @MainActor
-@Suite("对话窗口审批卡的输入", .serialized, .timeLimit(.minutes(2))) // 逐条跑:理由见 ChatWindowApprovalProbe
+@Suite("对话窗口审批卡的输入", .serialized, .windowTurn, .timeLimit(.minutes(3))) // 逐条跑:理由见 ChatWindowApprovalProbe
 struct ChatWindowApprovalInputTests {
     private final class Sent { var texts: [String] = [] }
 

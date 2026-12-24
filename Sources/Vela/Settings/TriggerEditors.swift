@@ -40,6 +40,7 @@ struct ListenerEditor: View {
             LabeledContent("现在的地址") {
                 Text("127.0.0.1:\(candidate.port)")
                     .font(DesignTokens.Typography.mono)
+                    .foregroundStyle(SurfaceColors.secondaryText)
             }
         }
         .onChange(of: draft) { _, _ in failure = [] }
@@ -106,6 +107,7 @@ struct WebhookEditor: View {
                 LabeledContent("地址") {
                     Text(WebhookTrigger(name: trimmedName, title: nil, instruction: "", secret: "").url(port: candidate.port))
                         .font(DesignTokens.Typography.mono)
+                        .foregroundStyle(SurfaceColors.secondaryText)
                         .textSelection(.enabled)
                 }
             }
@@ -197,7 +199,7 @@ struct ScheduleEditor: View {
                     }
                     Text("都不选 = 每天")
                         .font(DesignTokens.Typography.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SurfaceColors.secondaryText)
                 }
             } else {
                 LabeledContent("每隔") {
@@ -216,7 +218,7 @@ struct ScheduleEditor: View {
                 Hinted(hint: "最少 5 分钟,最多 24 小时。") { EmptyView() }
             }
             LabeledContent("时间表") {
-                Text(draft.spec?.summary ?? "还没填好")
+                Text(draft.spec?.summary ?? "还没填好").foregroundStyle(SurfaceColors.secondaryText)
             }
         }
         .onChange(of: draft) { _, _ in failure = [] }

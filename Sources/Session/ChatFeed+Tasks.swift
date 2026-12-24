@@ -47,10 +47,12 @@ extension ChatFeed {
 
             /// 动作名(人话)
             public var action: String { ToolActivity.action(of: tool) }
-            /// 这一步在做什么。旧记录没有说明,拿那句结果当说明(「退出码 0」说明不了什么,不算);都没有才用工具名
+            /// 走到哪了:比 `state` 细,分得出没跑就被拦下的与没找到东西的
+            public var phase: ToolPhase { state == .running ? .running : ToolActivity.phase(ok: state == .ok, note: note) }
+            /// 这一步在做什么。旧记录没有说明,拿那句结果当说明(「退出码 0」「无结果」说明不了什么,不算);都没有才用工具名
             public var explanation: String {
                 if let detail, !detail.isEmpty { return detail }
-                if state == .ok, !note.isEmpty, ScriptExit.code(in: note) == nil { return note }
+                if phase == .done, !note.isEmpty, ScriptExit.code(in: note) == nil { return note }
                 return ToolActivity.fallback(toolName: tool)
             }
 

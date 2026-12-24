@@ -102,8 +102,6 @@ private struct ApprovalCover: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             if let scope = current.alwaysScope {
                 GateScopeText(scope)
-                    // 零件里写的是二级色,在这张玻璃上读不清:把二级换成一级的白。两级不能给同一个值,给了系统当成只有一级,二级照旧变淡
-                    .foregroundStyle(.primary, ComposerPopup.detailColor)
                     .fixedSize(horizontal: false, vertical: true)
             }
             ApprovalButtons(pending: current, approvals: approvals)

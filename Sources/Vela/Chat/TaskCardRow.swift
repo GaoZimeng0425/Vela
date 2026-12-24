@@ -11,27 +11,32 @@ struct ChatTaskActions {
     let approvals: TaskCardApprover?
     /// 卡上的停止按钮
     let stop: (@MainActor (String) -> Void)?
-    /// 读某次运行某一步的工具结果全文(会话记录 id、调用 id);在后台读,读不出为 nil
-    let stepDetail: @Sendable (String, String) async -> String?
+    /// 读某次运行某一步的全文(会话记录 id、调用 id);在后台读,读不出为 nil
+    let stepDetail: @Sendable (String, String) async -> TaskStepRecord?
     /// 读某一步那条回复的用量(会话 id、调用 id,ADR-0026 第 3 节);在后台读,读不出为 nil。
     /// 读法在会话核心(`AgentSessions.stepUsage`),由组装根接进来;不接就读不出
     let stepUsage: @Sendable (String, String) async -> TaskTokenUsage?
+    /// 这件任务的卡露出来了:旧任务的步骤没有说明的,去会话记录里补(`TaskStepBackfill`;任务号)
+    let backfill: @MainActor (String) -> Void
 
     init(approvals: TaskCardApprover?, stop: (@MainActor (String) -> Void)?,
-         stepDetail: @escaping @Sendable (String, String) async -> String?,
-         stepUsage: @escaping @Sendable (String, String) async -> TaskTokenUsage? = { _, _ in nil }) {
+         stepDetail: @escaping @Sendable (String, String) async -> TaskStepRecord?,
+         stepUsage: @escaping @Sendable (String, String) async -> TaskTokenUsage? = { _, _ in nil },
+         backfill: @escaping @MainActor (String) -> Void = { _ in }) {
         self.approvals = approvals
         self.stop = stop
         self.stepDetail = stepDetail
         self.stepUsage = stepUsage
+        self.backfill = backfill
     }
 
     @MainActor static let inert = ChatTaskActions(approvals: nil, stop: nil, stepDetail: { _, _ in nil },
                                                   stepUsage: { _, _ in nil })
 }
 
-/// 消息列表里的一张任务卡:默认收成一行(类型、一句话说明、在哪一列、谁在做),在跑时底下多一行小字写当前这一步;
-/// 点开是步骤列表(一步一行,开始就出现),再点某一步读出它的真实命令与输出。等放行时任务面板里的卡上出放行 / 拒绝;没结束时收起的那一行上就有停止。
+/// 消息列表里的一张任务卡。标题那一行(类型、一句话说明、在哪一列、谁在做)是唯一的开关;它正下方固定一行:
+/// 收着时在跑写当前这一步、结束写统计,展开写统计,不是按钮。展开后是一步一行,再点某一步看它的真实命令与输出。
+/// 等放行时任务面板里的卡上出放行 / 拒绝;没结束时标题那一行上就有停止。
 /// 用量一行在展开区(ADR-0026 第 3 节),收起时不出(任务卡的界面说明 docs/design/task-card.md)。
 /// 任务面板的浮窗不用这张卡:那里标题已经写了任务说明,见 TaskFloatingPanel
 struct TaskCardRow: View {
@@ -40,16 +45,18 @@ struct TaskCardRow: View {
     let actions: ChatTaskActions
     /// 等放行时卡上出不出按钮。对话窗口的列表里不出:要答的都在盖住输入卡片的审批卡上(ApprovalCover),卡上只留徽标
     let offersApproval: Bool
-    /// 点开、收起这张卡的时候说一声(参数是点开没有)。对话窗口借它让列表停住——点开是看历史,列表要是接着跟,
-    /// 展开的这一片会把列表拽到底(见 ChatScrollFollow.historyOpened);任务面板的列表与分列不传
-    let onExpansionChange: ((Bool) -> Void)?
+    /// 点开、收起这张卡或卡里某一步的时候说一声(这一处的记号、点开没有;卡里的记号在卡的后面加「/」)。对话窗口借它让列表停住——
+    /// 点开是看历史,列表要是接着跟,展开的这一片会把列表拽到底(见 ChatScrollFollow.historyOpened);任务面板的列表与分列不传
+    let onExpansionChange: ((String, Bool) -> Void)?
     /// 卡上的用量一行从这里读(会话层的 `TaskEntry` 没有用量;桥转交看板的卡时另记一份)
     @ObservedObject var usageFeed: TaskUsageFeed
 
     @State private var expanded = false
+    /// 标题放不下、写不全:展开时多写一遍全文
+    @State private var titleIsCut = false
 
     init(taskID: String, entry: ChatFeed.TaskEntry?, actions: ChatTaskActions, usageFeed: TaskUsageFeed = .shared,
-         offersApproval: Bool = true, onExpansionChange: ((Bool) -> Void)? = nil) {
+         offersApproval: Bool = true, onExpansionChange: ((String, Bool) -> Void)? = nil) {
         self.taskID = taskID
         self.entry = entry
         self.actions = actions
@@ -59,62 +66,50 @@ struct TaskCardRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: ActivityMetrics.rowSpacing) {
             HStack(spacing: 6) {
-                Button {
-                    expanded.toggle()
-                    onExpansionChange?(expanded)
-                } label: { summaryLine }
-                    .buttonStyle(.plain)
+                DisclosureButton {
+                    let opens = !expanded
+                    expanded = opens
+                    onExpansionChange?(historyKey, opens)
+                } label: { titleLine }
                     .accessibilityLabel(spokenSummary)
                 TaskStopButton(taskID: taskID, entry: entry, stop: actions.stop)
             }
+            if let summary = TaskCardSummary(entry: entry, expanded: expanded) { TaskCardSummaryLine(summary: summary) }
             if offersApproval, let approvals = actions.approvals {
                 ApprovalBar(taskID: taskID, approvals: approvals)
             }
-            if expanded { TaskCardDetails(taskID: taskID, entry: entry, actions: actions, usageFeed: usageFeed).padding(.leading, 20) }
+            if expanded {
+                TaskCardDetails(taskID: taskID, entry: entry, actions: actions, usageFeed: usageFeed, showsInstruction: titleIsCut) { key, open in
+                    onExpansionChange?("\(historyKey)/\(key)", open)
+                }
+                .transition(.opacity)
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous).fill(DesignTokens.Colors.fill))
+        .background(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous).fill(SurfaceColors.fill))
+        // 开合的途中,正在淡出的步骤不画到卡外面去
+        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous))
         .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: entry?.journalID) { actions.backfill(taskID) }
     }
 
-    /// 收起行读屏念的一句:说明、状态、当前这一步、展开没有
+    private var historyKey: String { "task-\(taskID)" }
+
+    /// 标题那一行读屏念的一句:说明、状态、当前这一步、展开没有
     var spokenSummary: String {
         ["任务", entry?.instruction ?? taskID, entry?.stage.title ?? "状态未知",
-         entry?.currentStep.map { "当前:\($0.line)" } ?? "", expanded ? "已展开" : "已收起"]
+         entry?.currentStep.map { "当前:\(ActivityText(step: $0).line)" } ?? "", expanded ? "已展开" : "已收起"]
             .filter { !$0.isEmpty }.joined(separator: ",")
     }
 
-    private var summaryLine: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            titleLine
-            // 展开时步骤就在下面,不重复写
-            if !expanded, let step = entry?.currentStep {
-                Text(step.line)
-                    .font(DesignTokens.Typography.caption)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.leading, 20)
-                    .help(step.line)
-            }
-        }
-        .modifier(HoverBrightenedText()) // 悬停时字亮一档(DESIGN.md「控件的状态」)
-        .frame(minHeight: ActivityMetrics.minHitHeight)
-        .contentShape(Rectangle())
-    }
-
     private var titleLine: some View {
-        HStack(spacing: 8) {
-            Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                .font(DesignTokens.Typography.iconXs)
-                .frame(width: 12)
+        HStack(spacing: ActivityMetrics.iconGap) {
+            DisclosureChevron(open: expanded)
             Text(entry?.kind ?? "任务").font(DesignTokens.Typography.monoCaption).lineLimit(1).fixedSize()
-            Text(entry?.instruction ?? taskID)
-                .font(DesignTokens.Typography.body)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            CutText(text: entry?.instruction ?? taskID, font: DesignTokens.Typography.body) { titleIsCut = $0 }
             Spacer(minLength: 6)
             // 谁在做:多半与类型同名,同名的不重复写,位置留给说明
             if let worker = entry?.worker, worker != entry?.kind, entry?.stage.isFinished == false {
@@ -122,10 +117,50 @@ struct TaskCardRow: View {
             }
             StageBadge(stage: entry?.stage).fixedSize() // 卡窄的时候徽标不许折成两行
         }
+        .modifier(HoverBrightenedText()) // 悬停时字提到主色(DESIGN.md「控件的状态」)
+        .frame(minHeight: ActivityMetrics.minHitHeight)
+        .contentShape(Rectangle())
     }
 }
 
-/// 状态徽标:一粒胶囊里的一个词;前五种状态用色,底是与字同色的淡色(DESIGN.md「任务卡的六种状态徽标」),「已停止」不用色
+/// 标题正下方那一行写什么。收着、在跑:当前这一步;别的时候是统计。一步都还没有的不出
+enum TaskCardSummary: Equatable {
+    case step(ActivityText)
+    case stats(ActivityStats)
+
+    init?(entry: ChatFeed.TaskEntry?, expanded: Bool) {
+        guard let entry, !entry.steps.isEmpty else { return nil }
+        if !expanded, let step = entry.currentStep {
+            self = .step(ActivityText(step: step))
+        } else {
+            self = .stats(ActivityStats(entry.steps.map(ActivityText.init(step:)), running: !entry.stage.isFinished))
+        }
+    }
+}
+
+/// 标题正下方那一行:只是写着,点不动、没有箭头
+private struct TaskCardSummaryLine: View {
+    let summary: TaskCardSummary
+
+    var body: some View {
+        switch summary {
+        case .step(let text):
+            ActivityLine(text: text)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(text.spoken(expanded: nil))
+                .transition(.opacity)
+        case .stats(let stats):
+            ActivityRow(symbol: stats.symbol) { Text(stats.text).fontWeight(.medium).truncationMode(.tail) }
+                .font(DesignTokens.Typography.body)
+                .foregroundStyle(SurfaceColors.secondaryText)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(stats.text)
+                .transition(.opacity)
+        }
+    }
+}
+
+/// 状态徽标:一粒胶囊里的一个词。字是主色,状态的颜色只在淡底上(DESIGN.md「任务卡的六种状态徽标」);「已停止」没有底,字用说明文字的灰
 struct StageBadge: View {
     let stage: ChatFeed.TaskEntry.Stage?
 
@@ -134,40 +169,29 @@ struct StageBadge: View {
             .font(DesignTokens.Typography.label)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .background(Capsule().fill(tint))
-            .foregroundStyle(color ?? Color.secondary)
+            .background(Capsule().fill(tint ?? .clear))
+            .foregroundStyle(tint == nil ? SurfaceColors.secondaryText : SurfaceColors.text)
     }
 
-    /// 字色:「已停止」与状态未知没有色,用说明文字的灰
-    private var color: Color? {
+    /// 状态的淡底;「已停止」与状态未知没有色,不铺底
+    private var tint: Color? {
         switch stage {
-        case .awaitingApproval: DesignTokens.Colors.amber
-        case .running, .dispatched: DesignTokens.Colors.blue
-        case .completed: DesignTokens.Colors.green
-        case .failed: DesignTokens.Colors.red
+        case .awaitingApproval: SurfaceColors.amberTint
+        case .running, .dispatched: SurfaceColors.blueTint
+        case .completed: SurfaceColors.greenTint
+        case .failed: SurfaceColors.redTint
         case .stopped, nil: nil
-        }
-    }
-
-    /// 底色:与字同色的淡色;没有色时不铺底
-    private var tint: Color {
-        switch stage {
-        case .awaitingApproval: DesignTokens.Colors.amberTint
-        case .running, .dispatched: DesignTokens.Colors.blueTint
-        case .completed: DesignTokens.Colors.greenTint
-        case .failed: DesignTokens.Colors.redTint
-        case .stopped, nil: .clear
         }
     }
 }
 
 /// 等放行:问的话与命令块、范围说明、一排按钮(只在这件任务正在等时出现;说得清范围的规则才有「始终允许」,ADR-0025)。
 /// 与状态浮窗上的放行卡是同一套零件(StatusSurface 的 GateCardParts),小一号:命令完整显示,不截断。
-/// 只出在任务面板里:卡上在收起行之下、缩进到文字那儿,小窗里在最新一步之下、不缩进;对话窗口里的在审批卡上(ApprovalCover)
+/// 只出在任务面板里:卡上在标题与它下面那一行之下、缩进到文字那儿,小窗里在最新一步之下、不缩进;对话窗口里的在审批卡上(ApprovalCover)
 struct ApprovalBar: View {
     let taskID: String
     @ObservedObject var approvals: TaskCardApprover
-    var indent: CGFloat = 20
+    var indent: CGFloat = ActivityMetrics.childInset
 
     var body: some View {
         if let pending = approvals.pending.first(where: { $0.taskID == taskID }) {

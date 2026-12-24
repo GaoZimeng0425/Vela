@@ -20,6 +20,14 @@ struct TaskStepEndToEndTests {
         func execute(_ call: ToolCall) async throws -> ToolResult { results[call.id] ?? .failure("没有剧本") }
     }
 
+    /// 读会话记录的账:读了哪一份、在不在主线程
+    private final class ReadLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [(id: String, onMain: Bool)] = []
+        var all: [(id: String, onMain: Bool)] { lock.withLock { entries } }
+        func add(_ id: String, onMain: Bool) { lock.withLock { entries.append((id, onMain)) } }
+    }
+
     private struct World {
         let rig: WorkerAgentPoolTests.Rig
         let sessions: AgentSessions
@@ -89,6 +97,59 @@ struct TaskStepEndToEndTests {
         await TaskBoardStartup.run(hub: EventHub(store: try EventStore(url: world.database), routes: BuiltinRoutes.table), board: replayed,
                                    onProblem: { _ in })
         #expect(replayed.card(taskID: "t1")?.steps == world.card?.steps)
+    }
+
+    @Test("旧任务(进度事件里没有说明):每一步从会话记录里补出脚本,没跑的、没找到的也分得出;密钥抹掉、跨在截断处也不漏;手机上同一份。反复要只读一次,不在主线程读")
+    func oldTaskShowsItsScripts() async throws {
+        let secret = "Hunter22abc"
+        let straddling = String(repeating: "x", count: ToolActivity.detailLimit - 16) + " password=\(secret)"
+        let world = try await world(
+            [call("c1", "ls ~/Desktop"), call("c2", straddling), call("c3", "rg 没有这个词 ~/Notes"), WorkerAgentPoolTests.say("好了")],
+            ["c1": .success("退出码 0\n截图.png"), "c2": .success("退出码 0\n(无输出)"), "c3": .success("退出码 1\n(无输出)")])
+        for step in 1...3 { _ = try await approve(world, step: step) }
+        try await world.rig.until { world.card?.column == .completed }
+        let journalID = try #require(world.card?.journalID)
+
+        // 同一场会话,进度事件换成 2026-12-23 以前的写法:只有工具名与一句结果
+        let board = TaskLedger()
+        func apply(_ seq: Int, _ type: String, _ body: String) throws {
+            try board.apply(TaskBoardEvent(seq: seq, type: type, subject: "old", source: seq == 1 ? "main" : "desktop", recordedAt: Double(seq),
+                                           body: Data(body.utf8)))
+        }
+        try apply(1, "task.desktop", #"{"instruction":"看看桌面"}"#)
+        try apply(2, "task.progress", #"{"phase":"start","journalID":"\#(journalID)"}"#)
+        for (index, code) in [0, 0, 1].enumerated() {
+            try apply(3 + index, "task.progress", #"{"phase":"step","tool":"run_script","note":"退出码 \#(code)","callID":"c\#(index + 1)"}"#)
+        }
+        try apply(6, "task.completed", #"{"conclusion":"看完了","journalID":"\#(journalID)","noticesRead":0,"noticesUnread":0}"#)
+
+        let reads = ReadLog()
+        let backfill = TaskStepBackfill { [sessions = world.sessions] id in
+            reads.add(id, onMain: pthread_main_np() != 0)
+            return await sessions.taskStepFills(sessionID: id)
+        }
+        let feed = ChatFeed()
+        let signal = ChangeSignal()
+        signal.watch(feed.objectWillChange)
+        let bridge = TaskFeedBridge(feed: feed, backfill: backfill)
+        bridge.start(board: board)
+        defer { bridge.stop() }
+        #expect(feed.tasks["old"]?.steps.map { ActivityText(step: $0).line } == ["已执行", "已执行", "执行失败"]) // 补之前:只剩动作
+        let card = try #require(board.card(taskID: "old"))
+        for _ in 1...3 { backfill.request(card) }
+        try await signal.until { feed.tasks["old"]?.steps.first?.detail != nil }
+
+        let steps = try #require(feed.tasks["old"]?.steps)
+        #expect(steps[0].detail == "ls ~/Desktop" && steps[2].detail == "rg 没有这个词 ~/Notes")
+        #expect(steps.map { ActivityText(step: $0).phase } == [.done, .done, .noMatch])
+        #expect(steps[1].detail?.count == ToolActivity.detailLimit && steps[1].detail?.hasPrefix("xxx") == true)
+        let phone = PhoneTaskSource.contractCard(card, fills: backfill.fills(for: card))
+        #expect(phone.steps.map(\.detail) == steps.map(\.explanation) && phone.version == Int64(card.lastEventSeq) + 1)
+        let bytes: [UInt8] = try phone.serializedBytes()
+        for text in [String(describing: steps), String(decoding: bytes, as: UTF8.self)] { #expect(!text.contains("Hunter") && !text.contains("password=Hun")) }
+        backfill.request(card)
+        #expect(reads.all.map(\.id) == [journalID] && reads.all.allSatisfy { !$0.onMain })
+        #expect(board.card(taskID: "old") == card) // 只在显示时补,看板上的卡没动
     }
 
     @Test("命令、描述、输出里带密钥:事件库的文件里、卡上、点开的全文、发手机的字节里都没有原文")

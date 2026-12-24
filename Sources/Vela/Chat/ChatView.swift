@@ -5,7 +5,7 @@ import StatusSurface
 import SwiftUI
 import Transcriber
 
-/// 对话窗口内容(ADR-0021):墨玻璃圆角卡片(全应用同一张玻璃方子,见 GlassCard)。消息列表铺满整张卡片,按轮排——
+/// 对话窗口内容(ADR-0021):玻璃圆角卡片(全应用同一张玻璃方子,见 GlassCard)。消息列表铺满整张卡片,按轮排——
 /// 过程收在组头下,只留最终回复(第 8、9 条);顶栏与输入卡片浮在列表上,消息滚过时从两者底下穿过:
 /// 滚到顶栏底下的一路变淡、糊开(BarFade);输入卡片是浮起来的一张系统玻璃(RaisedGlassCard),压在底下的消息糊着透上来。
 /// 回车发送、⇧回车换行。窗口本身透明无边框外观,玻璃底与圆角由 GlassCard 画,阴影系统跟着卡片轮廓画。
@@ -16,7 +16,6 @@ struct ChatView: View {
     @ObservedObject var pin: ChatPinModel
     let voice: ChatVoiceInput
     let onSend: (String) -> Void
-    let onClose: () -> Void
     /// 审批卡上的放行、任务卡上的停止与读步骤全文(组装根接线;默认不出按钮)
     var taskActions: ChatTaskActions = .inert
     /// 输入框下方的权限档菜单(ADR-0025;组装根接线,不给就不出)
@@ -26,11 +25,11 @@ struct ChatView: View {
     /// 各轮计时的共享对象(组装根接线):窗口与远程适配器读同一份,组头才对得上(ADR-0036)
     var clocks: TurnClockMonitor = TurnClockMonitor()
 
-    @State private var inputHeight: CGFloat = 26
     /// 各轮的过程展开还是收起:只记用户点过的;没点过的按默认——跑完的收起,还在跑或没有最终回复的摊开
     @State private var historyOverrides: [Int: Bool] = [:]
-    /// 展开着的工具组(按组里第一条消息的号)
+    /// 展开着的工具组(按组里第一条消息的号)、点开着的工具行(按那条消息的号)
     @State private var openGroups: Set<Int> = []
+    @State private var openTools: Set<Int> = []
     /// 列表往哪儿滚(发出的话贴顶、该在的位置保持住;逻辑在 ChatScrollFollow)。视图的代码只读得到「贴顶的是哪一句」:
     /// 用户滚动时每一拍都在变的那些(这一回从哪儿开始、谁刚动过列表……)不进视图状态,放 ScrollScratch
     @State private var sentTurnID: Int?
@@ -57,7 +56,6 @@ struct ChatView: View {
             .modifier(GlassCard(radius: DesignTokens.Radius.window, castsShadow: false))
             // GlassCard 只画底:滚过的消息内容自己裁进圆角
             .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.window, style: .continuous))
-            .environment(\.colorScheme, .dark)
             .frame(minWidth: 360, minHeight: 360)
             .ignoresSafeArea() // 内容铺进隐藏的标题栏区域,卡片顶边贴窗口顶边
             // 计时归共享对象(TurnClockMonitor)管:它订阅列表自己 track,这里只读;窗口不开也照常量
@@ -82,39 +80,29 @@ struct ChatView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            // 头像:帆形 logo 染白(应用自己的标记,DESIGN.md「对话窗口顶栏」)
+            // 头像:帆形 logo 染成正文的颜色(应用自己的标记,docs/design/chat-window.md「顶栏」)
             Image(nsImage: MenuBarSail.image)
                 .renderingMode(.template)
                 .resizable()
                 .scaledToFit()
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
                 .frame(height: Self.avatarHeight)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Vela").font(DesignTokens.Typography.title).foregroundStyle(.primary)
                 HStack(spacing: 6) {
-                    Circle().fill(feed.isRunning ? DesignTokens.Colors.orange : DesignTokens.Colors.green)
+                    Circle().fill(feed.isRunning ? SurfaceColors.orange : SurfaceColors.green)
                         .frame(width: Self.statusDotSize, height: Self.statusDotSize)
                     Text(feed.isRunning ? "正在处理…" : "在线")
                         .font(DesignTokens.Typography.body)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SurfaceColors.secondaryText)
                 }
             }
             Spacer()
-            HStack(spacing: 2) {
-                pinButton
-                Button(action: onClose) {
-                    Image(systemName: "xmark").font(DesignTokens.Typography.iconSm)
-                        .frame(width: Self.iconButtonHit, height: Self.iconButtonHit)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(CapsuleButtonStyle())
-                .foregroundStyle(.secondary)
-                .help("关闭")
-                .accessibilityLabel("关闭对话窗口")
-            }
+            pinButton
         }
-        .padding(.horizontal, 20)
+        .padding(.leading, CardWindowKeys.contentLeading) // 左上角是系统的关闭键
+        .padding(.trailing, 20)
         .padding(.top, 18)
         .padding(.bottom, 8)
         // 整条顶栏连空白处一起接住点击与拖动:底下压着可选中文字的气泡,别让点击穿过去;空白处拖动照旧能挪窗口
@@ -129,7 +117,7 @@ struct ChatView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(CapsuleButtonStyle())
-        .foregroundStyle(pin.isPinned ? Color.primary : Color.secondary)
+        .foregroundStyle(pin.isPinned ? Color.primary : SurfaceColors.secondaryText)
         .help(pin.isPinned ? "取消置顶" : "置顶:浮在其他窗口前面")
         .accessibilityLabel(pin.isPinned ? "取消置顶" : "置顶对话窗口")
     }
@@ -141,20 +129,22 @@ struct ChatView: View {
         return ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 0) {
-                    LazyVStack(alignment: .leading, spacing: Self.listSpacing) {
+                    // 间距长在每一块自己的顶上,不交给 LazyVStack:一步跳过一大段没排过的行时,它会多算一份 spacing,
+                    // 列表凭空高出一截、底下的行跟着错位(2026-12-24 量过:16 轮的对话真高 2510,算成 2522)
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         if feed.messages.isEmpty {
                             Text("在下面打字,或按住 Agent 热键说话。\n语音和文字在同一条对话里。")
                                 .font(DesignTokens.Typography.body)
                                 .multilineTextAlignment(.center)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(SurfaceColors.secondaryText)
                                 .frame(maxWidth: .infinity)
-                                .padding(.top, 40)
+                                .padding(.top, 40 + Self.listSpacing)
                         }
                         // 按轮排(照 ZCode):一句输入开一轮,过程收在组头下,只留最终回复露在外面
                         ForEach(blocks, id: \.id) { block in
                             switch block {
                             case .loose(let messages):
-                                ForEach(messages) { message in row(message) }
+                                ForEach(messages) { message in row(message).padding(.top, Self.listSpacing) }
                             case .turn(let turn):
                                 if let room = room(underSentTurn: turn, in: blocks) {
                                     // 发出的那句话的这一轮:底下留出可视范围剩下的高,它才贴得到顶上。列表始终对齐到最末,
@@ -165,13 +155,15 @@ struct ChatView: View {
                                         if feed.isRunning { runningIndicator.padding(.top, Self.listSpacing) }
                                     }
                                     .frame(minHeight: room, alignment: .top)
+                                    .padding(.top, Self.listSpacing)
                                 } else {
-                                    turnBody(turn)
+                                    turnBody(turn).padding(.top, Self.listSpacing)
                                 }
                             }
                         }
-                        if feed.isRunning, !sentTurnIsLast(in: blocks) { runningIndicator }
+                        if feed.isRunning, !sentTurnIsLast(in: blocks) { runningIndicator.padding(.top, Self.listSpacing) }
                     }
+                    .padding(.top, -Self.listSpacing) // 第一块顶上不留
                     .padding(.horizontal, 18)
                     .padding(.bottom, Self.listBottomInset + coverOverhang) // 滚到底时,最后一条消息与输入卡片(盖着时是审批卡)之间留一道空
                     // 列表的最末:跟底时滚到它,底部那道空才留在可视范围里。它包在按需排版的列表外面、总在,不用等哪个块排出来
@@ -190,6 +182,7 @@ struct ChatView: View {
                 if scrollScratch.follow.messagesChanged(from: old, to: new) {
                     historyOverrides = [:] // 换了一场对话:行号从头排,上一场里点开着的那几轮在这儿是别的轮
                     openGroups = []
+                    openTools = []
                 }
                 syncSentTurn()
                 scrollToTarget(proxy)
@@ -210,11 +203,19 @@ struct ChatView: View {
     private func row(_ message: ChatFeed.Message) -> some View {
         if case .task(let taskID) = message.kind {
             TaskCardRow(taskID: taskID, entry: feed.tasks[taskID], actions: taskActions, offersApproval: false,
-                        onExpansionChange: { open in toggleHistory("task-\(taskID)", open: open) })
+                        onExpansionChange: { key, open in toggleHistory(key, open: open) })
                 .id(message.id)
+        } else if let text = ActivityText(tool: message.kind) {
+            toolRow(message, text).id(message.id)
         } else {
-            ChatRow(kind: message.kind, mark: message.mark, isDraft: message.id == feed.draftID).id(message.id)
+            ChatRow(kind: message.kind, mark: message.mark, time: message.time, isDraft: message.id == feed.draftID).id(message.id)
         }
+    }
+
+    /// 主 Agent 自己的一次工具调用:与任务卡的步骤同一套行,点开从这场对话的记录里读
+    private func toolRow(_ message: ChatFeed.Message, _ text: ActivityText) -> some View {
+        TaskStepLine(text: text, journalID: feed.conversationID, callID: message.toolCallID, actions: taskActions,
+                     open: openTools.contains(message.id)) { toggleTool(message.id) }
     }
 
     /// 一轮:输入、任务卡、提示行与最终回复露在外面,过程(工具调用、最终回复之前的文字)收在组头下。
@@ -254,13 +255,14 @@ struct ChatView: View {
 
     /// 一轮的过程从摊开变成收起(跑完自动收起,或用户点的):里面点开的工具组跟着看不见了,替它们报收起。
     /// 不报的话它们的记号一直在,「全收起来」永远等不到,列表就一直不跟着走(见 ChatScrollFollow.historyClosed)。
-    /// 工具组自己的开合记号(openGroups)不动:再点开这一轮时它们照旧是开着的
+    /// 工具组与工具行自己的开合记号(openGroups、openTools)不动:再点开这一轮时它们照旧是开着的
     private func historyClosed(of turn: ChatTurns.Turn) {
         toggleHistory("turn-\(turn.firstID)", open: false)
         for case .history(let messages) in turn.items {
             for case .group(let group, _, _) in ChatToolGroups.items(in: messages) where openGroups.contains(group[0].id) {
                 toggleHistory("group-\(group[0].id)", open: false)
             }
+            for message in messages where openTools.contains(message.id) { toggleHistory("tool-\(message.id)", open: false) }
         }
     }
 
@@ -272,9 +274,10 @@ struct ChatView: View {
                 switch item {
                 case .row(let message):
                     row(message)
-                case .group(let messages, let categories, let closed):
-                    ToolGroup(messages: messages, categories: categories, closed: closed,
-                              open: openGroups.contains(messages[0].id)) { toggleGroup(messages[0].id) }
+                case .group(let messages, _, let closed):
+                    ToolGroup(messages: messages, closed: closed, open: openGroups.contains(messages[0].id)) {
+                        toggleGroup(messages[0].id)
+                    } row: { message in row(message) }
                 }
             }
         }
@@ -283,12 +286,17 @@ struct ChatView: View {
     /// 点开一轮的过程、一个工具组、一张任务卡是用户在看历史:列表停住,展开出来的内容才出现在组头的下面;
     /// 全收起来之后接着追(见 ChatScrollFollow.historyOpened)。`key` 是这一处的记号
     private func toggleHistory(_ key: String, open: Bool) {
-        if open { scrollScratch.follow.historyOpened(key) } else { scrollScratch.follow.historyClosed(key) }
+        if open { scrollScratch.follow.historyOpened(key) } else { scrollScratch.follow.historyClosed(key, foldingUntil: Disclosure.end) }
     }
 
     private func toggleGroup(_ firstID: Int) {
         toggleHistory("group-\(firstID)", open: !openGroups.contains(firstID))
-        if !openGroups.insert(firstID).inserted { openGroups.remove(firstID) }
+        openGroups = openGroups.symmetricDifference([firstID])
+    }
+
+    private func toggleTool(_ id: Int) {
+        toggleHistory("tool-\(id)", open: !openTools.contains(id))
+        openTools = openTools.symmetricDifference([id])
     }
 
     /// 权限档的下拉单:盖在整个窗口内容之上,摆法同命令弹窗(ComposerPopupLayer);底下垫一层透明的,接住「点别处」
@@ -311,7 +319,7 @@ struct ChatView: View {
     private static let avatarHeight: CGFloat = 28
     /// 顶栏状态点的直径(DESIGN.md「状态点」:7pt,没有令牌)
     private static let statusDotSize: CGFloat = 7
-    /// 图标按钮(置顶、关闭)的点击区(DESIGN.md「图标按钮」:28pt)
+    /// 图标按钮(置顶)的点击区(DESIGN.md「图标按钮」:28pt)
     private static let iconButtonHit: CGFloat = 28
 
     /// 列表里行与块的间距
@@ -341,6 +349,7 @@ struct ChatView: View {
     /// 不追时、用户的手还搭在列表上时什么都不做(见 ChatScrollFollow.handIsOn)。不加动画:流式每个增量都滚,动画会抖
     private func scrollToTarget(_ proxy: ScrollViewProxy) {
         guard scrollScratch.follow.follows, !scrollScratch.follow.handIsOn(now: .now) else { return }
+        guard !scrollScratch.follow.isFolding(now: .now) else { return correctWhenSettled(proxy) }
         scrollScratch.follow.noteScrollRequested() // 接下来那一拍是它自己滚过去的结果,别当成用户挪的
         proxy.scrollTo(Self.listEndID, anchor: .bottom)
     }
@@ -357,6 +366,8 @@ struct ChatView: View {
         case .realign(againLater: true):
             scrollToTarget(proxy)
             correctWhenSettled(proxy)
+        case .afterFold:
+            correctWhenSettled(proxy)
         }
     }
 
@@ -367,7 +378,8 @@ struct ChatView: View {
         guard !scrollScratch.settleCheckPending else { return }
         scrollScratch.settleCheckPending = true
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(150))
+            // 点开的一处还在收的,等到它收完
+            repeat { try? await Task.sleep(for: .milliseconds(150)) } while scrollScratch.follow.isFolding(now: .now) && !Task.isCancelled
             scrollScratch.settleCheckPending = false
             let follow = scrollScratch.follow
             guard follow.follows, !follow.handIsOn(now: .now), !scrollScratch.atEnd else { return }
@@ -386,6 +398,28 @@ struct ChatView: View {
     }
 
     private func inputCard(isCovered: Bool) -> some View {
+        ComposerCard(input: input, voice: voice, permissions: permissions, composerMenu: composerMenu,
+                     permissionMenuOpen: $permissionMenu.isOpen, approvals: taskActions.approvals,
+                     isRunning: feed.isRunning, isCovered: isCovered, onSend: onSend)
+    }
+}
+
+/// 输入卡片:输入框,底下一排语音输入、权限档、发送。对话窗口与设置里的「界面预览」画的是同一张
+struct ComposerCard: View {
+    @ObservedObject var input: ChatInputModel
+    let voice: ChatVoiceInput
+    let permissions: PermissionOptions?
+    var composerMenu: ComposerMenuModel?
+    @Binding var permissionMenuOpen: Bool
+    var approvals: TaskCardApprover?
+    /// 这一轮还在跑(发送按钮的悬停提示不一样)
+    let isRunning: Bool
+    /// 审批卡盖着
+    let isCovered: Bool
+    let onSend: (String) -> Void
+    @State private var inputHeight: CGFloat = 26
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ChatInputField(text: $input.draft, focusToken: input.focusToken, onSubmit: send, height: $inputHeight, menu: composerMenu,
                            isCovered: isCovered)
@@ -394,7 +428,7 @@ struct ChatView: View {
                     if input.draft.isEmpty {
                         Text("给 Vela 留言…")
                             .font(DesignTokens.Typography.body) // 与输入框同一个字号(ChatInputField.font)
-                            .foregroundStyle(.secondary) // 玻璃浅了,三级色在亮的身后读不清
+                            .foregroundStyle(SurfaceColors.secondaryTextOnGlass)
                             .padding(.leading, 5)
                             .padding(.top, 4)
                             .allowsHitTesting(false)
@@ -402,7 +436,7 @@ struct ChatView: View {
                 }
             HStack(spacing: 14) {
                 VoiceInputButton(voice: voice, meter: .microphone)
-                if let permissions { PermissionOptionsMenu(options: permissions, isOpen: $permissionMenu.isOpen) }
+                if let permissions { PermissionOptionsMenu(options: permissions, isOpen: $permissionMenuOpen) }
                 Spacer()
                 sendButton
             }
@@ -424,7 +458,7 @@ struct ChatView: View {
     }
 
     private var sendButton: some View {
-        ChatSendButton(enabled: canSend, hint: feed.isRunning ? "发送后插进当前这一轮,下一步就处理" : "发送", action: send)
+        ChatSendButton(enabled: canSend, hint: isRunning ? "发送后插进当前这一轮,下一步就处理" : "发送", action: send)
     }
 
     private var canSend: Bool {
@@ -435,7 +469,7 @@ struct ChatView: View {
         let text = input.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         // 有审批在等就不发。输入框盖着时本来收不到回车,这里管的是审批刚来、界面还没换过来的那一拍
-        guard taskActions.approvals?.pending.isEmpty != false else { return }
+        guard approvals?.pending.isEmpty != false else { return }
         input.draft = ""
         onSend(text)
     }
@@ -452,7 +486,7 @@ private final class ScrollScratch {
     var settleCheckPending = false
 }
 
-/// 卡片样式常量:只剩没有令牌对应的(气泡内边距、对面留的空当、控件的高);圆角、字号、白阶、细线都从 `DesignTokens` 取
+/// 卡片样式常量:只剩没有令牌对应的(气泡内边距、对面留的空当、控件的高);圆角、字号从 `DesignTokens` 取,颜色从 `SurfaceColors` 取
 enum ChatStyle {
     /// 输入卡片那一排控件的高:语音按钮、权限档选择器、发送按钮等高(DESIGN.md「浮层」)
     static let controlHeight: CGFloat = 30
@@ -469,7 +503,7 @@ enum ChatStyle {
     static let composerBottomInset: CGFloat = 12
 
     /// 助手回复的 markdown 主题:版式沿用 GitHub 主题(标题、列表、代码块、表格),只换掉它写死的配色——
-    /// 那套配色是给白底网页设计的:正文带整块底色,代码块、表格行是近黑色,勾选框是浅灰,放到深色玻璃卡片上不是一块黑就是发白。
+    /// 那套配色是给白底网页设计的:正文带整块底色,代码块、表格行是近黑色,勾选框是浅灰,放到玻璃卡片上不是一块黑就是发白。
     /// 正文样式直接长在主题上。别改回 `markdownTextStyle(\.text)` 覆盖:`Markdown` 读的是环境里的 `theme.text`,
     /// 写在 `markdownTheme` 外层的覆盖会被它整份盖掉(2026-12-14 之前就这样静默失效,回复一直是黑底 16pt)。
     /// 每种块样式各写成一个视图(下面的 Reply 开头几个),不在这个初始化表达式里直接调库的辅助修饰符
@@ -483,11 +517,15 @@ enum ChatStyle {
         .code {
             FontFamilyVariant(.monospaced)
             FontSize(DesignTokens.Typography.monoSize)
-            BackgroundColor(DesignTokens.Colors.fillHover)
+            BackgroundColor(SurfaceColors.fillHover)
+        }
+        .link { // 主题写死的链接蓝压在气泡上不到 4.5 比 1:字用主色,靠下划线认(DESIGN.md「字不染色」)
+            ForegroundColor(SurfaceColors.text)
+            UnderlineStyle(.single)
         }
         .heading1 { ReplyHeading(label: $0.label, size: .em(2)) }
         .heading2 { ReplyHeading(label: $0.label, size: .em(1.5)) }
-        .heading6 { ReplyHeading(label: $0.label, size: .em(0.85), tint: .secondary, ruled: false) }
+        .heading6 { ReplyHeading(label: $0.label, size: .em(0.85), tint: SurfaceColors.secondaryText, ruled: false) }
         .blockquote { ReplyQuote(label: $0.label) }
         .codeBlock { ReplyCodeBlock(label: $0.label) }
         .table { ReplyTable(label: $0.label) }
@@ -515,7 +553,7 @@ private struct ReplyHeading: View {
                     FontSize(size)
                     ForegroundColor(tint)
                 }
-            if ruled { Divider().overlay(DesignTokens.Colors.Glass.edge) }
+            if ruled { Divider().overlay(SurfaceColors.edge) }
         }
     }
 }
@@ -527,7 +565,7 @@ private struct ReplyTaskMarker: View {
     var body: some View {
         Image(systemName: isCompleted ? "checkmark.square.fill" : "square")
             .symbolRenderingMode(.hierarchical)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(SurfaceColors.secondaryText)
             .imageScale(.small)
             .relativeFrame(minWidth: .em(1.5), alignment: .trailing)
     }
@@ -540,10 +578,10 @@ private struct ReplyQuote: View {
     var body: some View {
         HStack(spacing: 0) {
             Capsule()
-                .fill(DesignTokens.Colors.fillEmphasis)
+                .fill(SurfaceColors.fillEmphasis)
                 .relativeFrame(width: .em(0.2))
             label
-                .markdownTextStyle { ForegroundColor(.secondary) }
+                .markdownTextStyle { ForegroundColor(SurfaceColors.secondaryText) }
                 .relativePadding(.horizontal, length: .em(1))
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -565,7 +603,7 @@ private struct ReplyCodeBlock: View {
                 }
                 .padding(12)
         }
-        .background(DesignTokens.Colors.fillHover) // 比气泡底(fill,6%)再亮一档,才看得出是独立的一块
+        .background(SurfaceColors.fillHover) // 比气泡底(fill)再实一档,才看得出是独立的一块
         .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous))
         .markdownMargin(top: 0, bottom: 16)
     }
@@ -578,9 +616,9 @@ private struct ReplyTable: View {
     var body: some View {
         label
             .fixedSize(horizontal: false, vertical: true)
-            .markdownTableBorderStyle(.init(color: DesignTokens.Colors.Glass.edge))
-            // 隔行同色:隔行的两档收成一档(6%),行与行靠边框分;这个接口只有「隔行」一种写法
-            .markdownTableBackgroundStyle(.alternatingRows(DesignTokens.Colors.fill, DesignTokens.Colors.fill))
+            .markdownTableBorderStyle(.init(color: SurfaceColors.edge))
+            // 隔行同色:隔行的两档收成一档,行与行靠边框分;这个接口只有「隔行」一种写法
+            .markdownTableBackgroundStyle(.alternatingRows(SurfaceColors.fill, SurfaceColors.fill))
             .markdownMargin(top: 0, bottom: 16)
     }
 }
@@ -589,12 +627,12 @@ private struct ReplyTable: View {
 private struct ReplyRule: View {
     var body: some View {
         Divider()
-            .overlay(DesignTokens.Colors.Glass.edge)
+            .overlay(SurfaceColors.edge)
             .markdownMargin(top: 24, bottom: 24)
     }
 }
 
-/// 消息气泡的底:白阶填充的圆角块加一圈玻璃细边(叠在玻璃卡片上,像又叠了一层玻璃)。
+/// 消息气泡的底:填充的圆角块加一圈细边(叠在玻璃卡片上,像又叠了一层玻璃)。
 private struct ChatBubble: View {
     let fill: Color
 
@@ -602,12 +640,12 @@ private struct ChatBubble: View {
         RoundedRectangle(cornerRadius: DesignTokens.Radius.lg, style: .continuous)
             .fill(fill)
             .overlay(RoundedRectangle(cornerRadius: DesignTokens.Radius.lg, style: .continuous)
-                .strokeBorder(DesignTokens.Colors.Glass.edge, lineWidth: 1))
+                .strokeBorder(SurfaceColors.edge, lineWidth: 1))
     }
 }
 
 /// 发送按钮(DESIGN.md「发送按钮」):与同一排的语音按钮、权限档选择器等高。
-/// 有字可发时白阶提到最高;没字时底退回一档、字变灰、点不了
+/// 有字可发时底提到最实的一档;没字时退回、字变灰、点不了
 struct ChatSendButton: View {
     let enabled: Bool
     /// 悬停提示
@@ -622,39 +660,12 @@ struct ChatSendButton: View {
             }
             .padding(.horizontal, 14)
             .frame(height: ChatStyle.controlHeight)
-            .foregroundStyle(enabled ? Color.primary : DesignTokens.Colors.textSecondary)
+            .foregroundStyle(enabled ? SurfaceColors.text : SurfaceColors.disabledText)
         }
-        .buttonStyle(CapsuleButtonStyle(fill: enabled ? DesignTokens.Colors.fillEmphasis : DesignTokens.Colors.fillHover))
+        .buttonStyle(CapsuleButtonStyle(fill: enabled ? SurfaceColors.fillEmphasis : SurfaceColors.fillHover))
         .disabled(!enabled)
         .help(hint)
         .accessibilityLabel("发送")
-    }
-}
-
-/// 轮的组头(照 ZCode):一行字加一个箭头,下面一道细线;点一下展开或收起这一轮的过程
-private struct HistoryHeader: View {
-    let label: String
-    let open: Bool
-    let toggle: () -> Void
-
-    var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: 6) {
-                Text(label)
-                Image(systemName: "chevron.right")
-                    .font(DesignTokens.Typography.iconXs)
-                    .rotationEffect(.degrees(open ? 90 : 0))
-            }
-            .font(DesignTokens.Typography.body)
-            .modifier(HoverBrightenedText()) // 悬停时字亮一档(DESIGN.md「控件的状态」)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.bottom, 8)
-        .overlay(alignment: .bottom) { Rectangle().fill(DesignTokens.Colors.Glass.edge).frame(height: 1) }
-        .stateChangeAnimation(value: open)
-        .accessibilityLabel("\(label),\(open ? "收起" : "展开")这一轮的过程")
     }
 }
 
@@ -662,6 +673,8 @@ private struct HistoryHeader: View {
 private struct TypingIndicator: View {
     // 系统开了「减少动态效果」:三个点不跳,静态地亮着(DESIGN.md「动效」)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 亮着的那个点多久换一个
+    private static let beat: TimeInterval = 0.3
 
     var body: some View {
         HStack(spacing: 0) {
@@ -669,11 +682,12 @@ private struct TypingIndicator: View {
                 if reduceMotion {
                     dots(lit: [0, 1, 2])
                 } else {
-                    TimelineView(.animation(minimumInterval: 0.15)) { context in
-                        dots(lit: [Int(context.date.timeIntervalSinceReferenceDate / 0.3) % 3])
+                    OnScreenTimeline(interval: Self.beat) { date in
+                        dots(lit: [Int((date.timeIntervalSinceReferenceDate / Self.beat).rounded()) % 3])
                     }
                 }
             }
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel("进行中")
             Spacer(minLength: ChatStyle.sideGap)
         }
@@ -683,25 +697,28 @@ private struct TypingIndicator: View {
     private func dots(lit: [Int]) -> some View {
         HStack(spacing: 5) {
             ForEach(0..<3, id: \.self) { index in
-                // 三个点的两档明暗:动画的相位,静态时三个都取亮的那档;不在白阶刻度里(DESIGN.md 没给这处令牌)
+                // 三个点的两档明暗:动画的相位,静态时三个都取实的那档;不在填充的刻度里(DESIGN.md 没给这处令牌)
                 Circle()
-                    .fill(Color.white.opacity(lit.contains(index) ? 0.75 : 0.30))
+                    .fill(SurfaceColors.text.opacity(lit.contains(index) ? 0.75 : 0.30))
                     .frame(width: 6, height: 6)
             }
         }
         .padding(.horizontal, ChatStyle.bubbleInset)
         .padding(.vertical, 11)
-        .background(ChatBubble(fill: DesignTokens.Colors.fill))
+        .background(ChatBubble(fill: SurfaceColors.fill))
     }
 }
 
 /// 一条消息的排版:两边都是气泡——用户的话靠右(气泡里的字逐行靠左),助手回复靠左;工具调用是卡片,提示弱化。
-private struct ChatRow: View {
+struct ChatRow: View {
     let kind: ChatFeed.Kind
     /// 插队标记(ADR-0024 4.7 第 2 条):待处理 / 未处理;启动期入口攒着的:待发送
     var mark: ChatFeed.InputMark?
+    /// 写在下面的时刻;不写的为 nil
+    var time: Date?
     /// 正在流式写入:先用纯文本(每个增量都重新解析 markdown 太重),完整回复到来再渲染
     var isDraft = false
+    var days: DayClock = .shared
 
     var body: some View {
         switch kind {
@@ -715,24 +732,18 @@ private struct ChatRow: View {
                         .textSelection(.enabled)
                         .padding(.horizontal, ChatStyle.bubbleInset)
                         .padding(.vertical, ChatStyle.bubbleVerticalInset)
-                        .background(ChatBubble(fill: DesignTokens.Colors.fillActive))
-                    if source == .voice {
-                        Label("语音", systemImage: "mic.fill")
-                            .font(DesignTokens.Typography.caption)
-                            .foregroundStyle(.tertiary)
-                    }
-                    if let mark {
-                        Label(mark.labelName, systemImage: mark == .unprocessed ? "exclamationmark.circle" : "clock")
-                            .font(DesignTokens.Typography.caption)
-                            .foregroundStyle(.tertiary)
+                        .background(ChatBubble(fill: SurfaceColors.fillActive))
+                    if source == .voice || mark != nil || time != nil {
+                        MessageFootnote(mark: mark, isVoice: source == .voice, time: time, days: days)
                     }
                 }
             }
+            .accessibilityElement(children: .combine) // 话与下面那一行念成一项
         case .assistant(let text) where isDraft:
             assistantBubble(
                 Text(text)
                     .font(DesignTokens.Typography.body)
-                    .foregroundStyle(.secondary))
+                    .foregroundStyle(SurfaceColors.secondaryText))
         case .assistant(let text):
             assistantBubble(
                 Markdown(text)
@@ -741,28 +752,31 @@ private struct ChatRow: View {
                     .markdownImageProvider(NoImageProvider())
                     .markdownInlineImageProvider(NoInlineImageProvider())
                     .textSelection(.enabled))
-        case .tool:
-            ToolLine(kind: kind)
-        case .task:
-            EmptyView() // 任务卡在列表那一层直接画(见 messageList)
+        case .tool, .task:
+            EmptyView() // 工具行与任务卡在列表那一层直接画(见 row(_:))
         case .eventLabel(let title, let source):
-            HStack(spacing: 8) {
+            HStack(alignment: .lastTextBaseline, spacing: 0) {
                 Label("\(source.labelName) · \(title)", systemImage: Self.icon(for: source))
                     .font(DesignTokens.Typography.label)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(SurfaceColors.secondaryText)
                     .lineLimit(2)
+                // 时间接在标题后面,「未处理」再接在时间后面:它出现时前面的不挪
+                if let time {
+                    FootnoteDot().footnoteStyle()
+                    Text(days.label(time)).footnoteStyle()
+                }
                 if let mark, mark == .unprocessed {
-                    Label(mark.labelName, systemImage: "exclamationmark.circle")
-                        .font(DesignTokens.Typography.caption)
-                        .foregroundStyle(.tertiary)
+                    FootnoteDot().footnoteStyle()
+                    MessageMark(mark: mark).footnoteStyle()
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 2)
+            .accessibilityElement(children: .combine)
         case .notice(let text):
             Text(text)
                 .font(DesignTokens.Typography.bodyStrong)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(SurfaceColors.secondaryText)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
         }
@@ -779,15 +793,23 @@ private struct ChatRow: View {
         }
     }
 
-    /// 助手一侧的气泡:靠左,内容短就贴着内容,长了最宽到给对侧留出空当为止
+    /// 助手一侧的气泡:靠左,内容短就贴着内容,长了最宽到给对侧留出空当为止;时间在下面靠左,没写完先占着位置
     private func assistantBubble(_ content: some View) -> some View {
         HStack(alignment: .top, spacing: 0) {
-            content
-                .padding(.horizontal, ChatStyle.bubbleInset)
-                .padding(.vertical, ChatStyle.bubbleVerticalInset)
-                .background(ChatBubble(fill: DesignTokens.Colors.fill))
+            VStack(alignment: .leading, spacing: 4) {
+                content
+                    .padding(.horizontal, ChatStyle.bubbleInset)
+                    .padding(.vertical, ChatStyle.bubbleVerticalInset)
+                    .background(ChatBubble(fill: SurfaceColors.fill))
+                if isDraft {
+                    MessageFootnote.placeholder
+                } else if time != nil {
+                    MessageFootnote(time: time, days: days)
+                }
+            }
             Spacer(minLength: ChatStyle.sideGap)
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
