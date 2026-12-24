@@ -130,6 +130,51 @@ public func last() -> Int {
     5
 }
 EOF
+cat >Sources/Lib/Scales.swift <<'EOF'
+public func base() -> Int {
+    6
+}
+
+extension Int {
+    // 整数单独一种
+    public func scaled(_ by: Int) -> Int {
+        by
+    }
+}
+
+extension Int {
+    public func scaled(_ by: Any) -> Int {
+        8
+    }
+}
+EOF
+cat >Sources/Lib/Nested.swift <<'EOF'
+public struct Nested {
+    public init() {}
+
+    public func other() -> Int {
+        9
+    }
+
+    #if DEBUG
+        // 整数单独一种
+        public func pick(_ value: Int) -> Int {
+            1
+        }
+    #endif
+
+    public func pick(_ value: Any) -> Int {
+        2
+    }
+}
+EOF
+cat >Sources/Lib/Sizes.swift <<'EOF'
+extension Array where Element == Int {
+    public var size: Int {
+        count
+    }
+}
+EOF
 cat >Sources/Lib/Point.swift <<'EOF'
 public struct Point: Equatable {
     public var x: Int
@@ -176,6 +221,14 @@ import Testing
     @Test func gates() { #expect(gated() == 4) }
     @Test func ends() { #expect(last() == 5) }
     @Test(.disabled("平时跳过")) func skipped() { #expect(last() == 0) }
+}
+
+@Suite struct RemovalTests {
+    @Test func bases() { #expect(base() == 6) }
+    @Test func scales() { #expect(3.scaled(2) > 0) }
+    @Test func others() { #expect(Nested().other() == 9) }
+    @Test func picks() { #expect(Nested().pick(3) > 0) }
+    @Test func sizes() { #expect([1, 2].size == 2) }
 }
 
 @Suite struct TableTests {
@@ -286,6 +339,18 @@ public func gated() -> Int {
 }
 '
 expect "只删条件编译:整份文件" "ExtraTests/ends ExtraTests/gates ExtraTests/skipped ExtraTests/tags ExtraTests/weighs"
+change Sources/Lib/Scales.swift '    public func scaled(_ by: Int) -> Int {
+        by
+    }
+' ''
+expect "把系统类型的扩展删空,前面是顶层函数" "RemovalTests/bases RemovalTests/scales"
+change Sources/Lib/Nested.swift '        public func pick(_ value: Int) -> Int {
+            1
+        }
+' ''
+expect "删条件编译里多缩进一层的成员" "RemovalTests/others RemovalTests/picks"
+change Sources/Lib/Sizes.swift 'Element == Int' 'Element: Comparable'
+expect "只改系统类型扩展的头一行" "RemovalTests/sizes"
 change Tests/LibTests/LibTests.swift '("b", 1)' '("bb", 2)'
 expect "改多行参数表中间的一行:这条自己要跑(顺带前一条)" "TableTests/before TableTests/table"
 change Tests/LibTests/LibTests.swift '        #expect(Bool(true))' '        #expect(!Bool(false))'

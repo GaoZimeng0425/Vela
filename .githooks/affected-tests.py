@@ -338,15 +338,18 @@ def seeds_of(graph, root, path, change, by_name):
             # 写在声明上面的标注(@MainActor、多行的 @Test 参数表):从 @ 开头那一行起,都算到下一个声明上
             if any(each.strip().startswith("@") for each in rows[previous:line]):
                 found = found | graph.after(path, line)
-            seeds |= whole_file if is_conditional(row) or not found else found  # 条件编译、说不清在哪:整份文件
+            # 条件编译、说不清在哪(包括系统类型的扩展那一行,那个类型不是这里定义的):整份文件
+            seeds |= whole_file if is_conditional(row) or not found & graph.defined_in.keys() else found
         if any(map(is_conditional, removed)):
             seeds |= whole_file
         if only_removed and any(row.strip().startswith("@") for row in removed):  # 删掉了声明上面的标注
             seeds |= graph.after(path, lines[0])
-        # 删掉的声明。缩进比前一个定义深的是函数里的局部变量,不算
+        # 删掉的声明。比前一个定义缩进得深、中间也没有退回来过的,是函数里的局部变量,不算
         previous = graph.before(path, lines[0]) if lines else 0
         inside = previous and graph.innermost_is_type(path, previous)
         depth = indent(rows[previous - 1]) if previous and not inside else None
+        if depth is not None and any(row.strip() and indent(row) <= depth for row in rows[previous:lines[0]]):
+            depth = None
         kept = [] if only_removed else declarations(rows[line - 1] for line in lines if 0 < line <= len(rows))
         for name, keyword, row in declarations(removed):
             if depth is not None and indent(row) > depth:
