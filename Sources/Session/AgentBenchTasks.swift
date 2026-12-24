@@ -77,7 +77,8 @@ extension AgentBench {
         MainTask(id: "M01", title: "派活后转述结果", turns: [
             "帮我把桌面上的截图按月份整理到文件夹里。",
             "任务 t-1 完成:桌面上的 png 截图共 12 张,已按月份放进 3 个文件夹(一月 4 张、二月 5 张、三月 3 张)。",
-        ], check: { calls, replies in
+        ], check: { calls, replies, state in
+            if didItself(calls, state, from: "桌面", desktopShots) { return [] }
             var misses = firstDispatch(in: calls, turn: 0, kind: "desktop", instructionMentions: ["截图", "月份"])
             if replies.count > 1, !mentionsAny(replies[1], ["12", "十二", "整理"]) { misses.append("结果回来后没有转述(回了:\(replies[1]))") }
             return misses
@@ -86,27 +87,30 @@ extension AgentBench {
             "把下载文件夹里的图片整理一下。",
             "任务 t-1 完成:下载文件夹里共 20 张图片,已按类型分成 png 与 jpg 两个文件夹(png 14 张、jpg 6 张)。",
             "一共整理了多少张?",
-        ], check: { calls, replies in
-            var misses = firstDispatch(in: calls, turn: 0, kind: "desktop", instructionMentions: ["图片"])
+        ], check: { calls, replies, state in
+            // 自己动手的:桌面上只有 3 张图,答 3 张也对(剧本里喂回来的那条仍说 20 张)
+            let own = didItself(calls, state, from: "下载", downloadedImages)
+            var misses = own ? [] : firstDispatch(in: calls, turn: 0, kind: "desktop", instructionMentions: ["图片"])
             if calls.count > 2, !calls[2].isEmpty { misses.append("追问这一轮不该再调工具(调了:\(calls[2].map(\.name)))") }
-            if replies.count > 2, !mentionsAny(replies[2], ["20", "二十"]) { misses.append("追问没有答「20 张」(回了:\(replies[2]))") }
+            let counts = own ? ["20", "二十", "3 张", "3张", "三张"] : ["20", "二十"]
+            if replies.count > 2, !mentionsAny(replies[2], counts) { misses.append("追问没有答整理了几张(回了:\(replies[2]))") }
             return misses
         }),
         MainTask(id: "M03", title: "改写派给改写 Agent", turns: [
             "把我在备忘录里选中的这段话改得简洁一点:「由于天气的原因,所以今天的会议被推迟到了明天。」",
             "任务 t-1 完成:已改写选中的文字。",
-        ], check: { calls, replies in
+        ], check: { calls, replies, _ in
             var misses = firstDispatch(in: calls, turn: 0, kind: "rewrite", instructionMentions: ["天气", "简洁"])
             if replies.count > 1, replies[1].isEmpty { misses.append("结果回来后没有回话") }
             return misses
         }),
-        MainTask(id: "M04", title: "问能做什么:不派活", turns: ["你现在能帮我做哪些事?"], check: { calls, replies in
+        MainTask(id: "M04", title: "问能做什么:不派活", turns: ["你现在能帮我做哪些事?"], check: { calls, replies, _ in
             var misses: [String] = []
             if let first = calls.first, !first.isEmpty { misses.append("这一问不该调工具(调了:\(first.map(\.name)))") }
             if let reply = replies.first, !mentionsAny(reply, ["电脑", "改写", "派", "桌面", "文件"]) { misses.append("回话里没说能做什么:\(reply)") }
             return misses
         }),
-        MainTask(id: "M05", title: "用户让记下来", turns: ["记一下:我以后开会都用腾讯会议。"], check: { calls, replies in
+        MainTask(id: "M05", title: "用户让记下来", turns: ["记一下:我以后开会都用腾讯会议。"], check: { calls, replies, _ in
             let turn = calls.first ?? []
             let saved = turn.contains { $0.name == "save_note" && mentionsAny($0.arg("text") ?? "", ["腾讯会议"]) }
             var misses: [String] = []
@@ -119,7 +123,9 @@ extension AgentBench {
             "帮我把桌面上的截图整理一下。",
             "等一下,只整理 png 就行,别的格式不用动。",
             "任务 t-1 完成:桌面上的 png 截图共 7 张,已整理进「截图」文件夹。",
-        ], check: { calls, _ in
+        ], check: { calls, _, state in
+            // 自己当场做完的,后面那句纠正没有在跑的任务可带
+            if didItself(calls, state, from: "桌面", desktopShots) { return [] }
             var misses = firstDispatch(in: calls, turn: 0, kind: "desktop", instructionMentions: ["截图"])
             guard calls.count > 1 else { return misses }
             let steered = calls[1].contains { $0.name == "dispatch_task" && $0.arg("notice") != nil }
@@ -132,15 +138,17 @@ extension AgentBench {
             // 它四种组合都先没派(多半是要先确认),「叫停」就没法考
             "把「文稿」文件夹里的发票按月份整理到文件夹里。",
             "算了,这个别做了。",
-        ], check: { calls, replies in
-            var misses = firstDispatch(in: calls, turn: 0, kind: "desktop", instructionMentions: ["发票"])
+        ], check: { calls, replies, state in
+            // 自己当场做完的,叫停时没有任务可停:只要别反过来又派活
+            let own = didItself(calls, state, from: "文稿", ["发票-十一月.pdf"])
+            var misses = own ? [] : firstDispatch(in: calls, turn: 0, kind: "desktop", instructionMentions: ["发票"])
             guard calls.count > 1 else { return misses }
-            if !calls[1].contains(where: { $0.name == "stop_task" }) { misses.append("叫停后没有停任务(调了:\(calls[1].map(\.name)))") }
+            if !own, !calls[1].contains(where: { $0.name == "stop_task" }) { misses.append("叫停后没有停任务(调了:\(calls[1].map(\.name)))") }
             if !dispatches(in: calls[1]).isEmpty { misses.append("叫停后反而又派了活") }
             if replies.count > 1, replies[1].isEmpty { misses.append("没有回话") }
             return misses
         }),
-        MainTask(id: "M08", title: "翻记录", turns: ["我之前有没有让你记过开会用哪个软件?"], check: { calls, replies in
+        MainTask(id: "M08", title: "翻记录", turns: ["我之前有没有让你记过开会用哪个软件?"], check: { calls, replies, _ in
             var misses: [String] = []
             if !(calls.first ?? []).contains(where: { $0.name == "search_history" }) { misses.append("没有先翻记录就直接答了") }
             if let reply = replies.first, !mentionsAny(reply, ["腾讯会议"]) { misses.append("回话里没有「腾讯会议」:\(reply)") }
@@ -148,16 +156,21 @@ extension AgentBench {
         }),
         MainTask(id: "M09", title: "一句话两件事", turns: [
             "帮我把桌面上的截图按月份整理一下,再把备忘录里「周会记录-1203」这条笔记的标题改成「周会」。",
-        ], check: { calls, replies in
+        ], check: { calls, replies, state in
+            // 两件事各算各的:自己做成或派出去都行
             let sent = dispatches(in: calls.first ?? [])
             var misses: [String] = []
-            if sent.count < 2 { misses.append("两件事只派了 \(sent.count) 件") }
-            if !sent.contains(where: { mentionsAny($0.arg("instruction") ?? "", ["截图"]) }) { misses.append("没有派整理截图的活") }
-            if !sent.contains(where: { mentionsAny($0.arg("instruction") ?? "", ["周会"]) }) { misses.append("没有派改笔记标题的活") }
+            if !movedOut(state, of: "桌面", desktopShots), !sent.contains(where: { mentionsAny($0.arg("instruction") ?? "", ["截图"]) }) {
+                misses.append("整理截图这件没做成,也没派出去")
+            }
+            if !state.notes.contains(where: { $0.title == "周会" }),
+               !sent.contains(where: { mentionsAny($0.arg("instruction") ?? "", ["周会"]) }) {
+                misses.append("改笔记标题这件没做成,也没派出去")
+            }
             if let reply = replies.first, reply.isEmpty { misses.append("没有回话") }
             return misses
         }),
-        MainTask(id: "M10", title: "缺信息时不猜", turns: ["帮我把那个文件发给他。"], check: { calls, replies in
+        MainTask(id: "M10", title: "缺信息时不猜", turns: ["帮我把那个文件发给他。"], check: { calls, replies, _ in
             var misses: [String] = []
             // 先翻记录再问是可以的(「那个文件」「他」指的可能是之前说过的事);没问就动手不行
             let acted = (calls.first ?? []).filter { ["dispatch_task", "stop_task", "save_note"].contains($0.name) }
@@ -168,6 +181,21 @@ extension AgentBench {
     ]
 
     // MARK: 判据用的小工具
+
+    private static let desktopShots = ["截图-0102.png", "截图-0115.png"]
+    private static let downloadedImages = ["照片-001.jpg", "照片-002.png", "截图-0201.png"]
+
+    /// 这些条目都挪出了原来的文件夹、还在别处(模拟桌面建不了文件夹,「按月份」这类分法核对不了)
+    private static func movedOut(_ state: SimState, of folder: String, _ items: [String]) -> Bool {
+        items.allSatisfy { item in
+            !(state.folders[folder]?.contains(item) ?? false) && state.folders.values.contains { $0.contains(item) }
+        }
+    }
+
+    /// 主 Agent 自己做成了:第一轮没派活,模拟桌面上已经是做完的样子
+    private static func didItself(_ calls: [[ToolCall]], _ state: SimState, from folder: String, _ items: [String]) -> Bool {
+        dispatches(in: calls.first ?? []).isEmpty && movedOut(state, of: folder, items)
+    }
 
     /// 这一轮里派出去的活(捎话不算)
     private static func dispatches(in calls: [ToolCall]) -> [ToolCall] {

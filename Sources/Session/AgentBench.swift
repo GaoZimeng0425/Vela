@@ -96,13 +96,14 @@ public enum AgentBench {
     }
 
     /// 主 Agent 任务:几轮输入(用户的话,与之后喂回去的「任务 t-N 完成:…」——真机上也是结果回来才叫醒主 Agent)+ 判据。
-    /// 判据拿到每一轮的工具调用与每一轮的答复,交回没达成的那些
+    /// 判据拿到每一轮的工具调用、每一轮的答复和模拟桌面的最终状态(自己动手做成的看它),交回没达成的那些
     public struct MainTask: Sendable {
         public let id: String
         public let title: String
         public let turns: [String]
-        public let check: @Sendable ([[ToolCall]], [String]) -> [String]
-        public init(id: String, title: String, turns: [String], check: @escaping @Sendable ([[ToolCall]], [String]) -> [String]) {
+        public let check: @Sendable ([[ToolCall]], [String], SimState) -> [String]
+        public init(id: String, title: String, turns: [String],
+                    check: @escaping @Sendable ([[ToolCall]], [String], SimState) -> [String]) {
             self.id = id
             self.title = title
             self.turns = turns
@@ -235,7 +236,7 @@ public enum AgentBench {
                 break
             }
         }
-        let misses = ending.hasPrefix("error") ? ["运行出错:\(ending)"] : task.check(calls, replies)
+        let misses = ending.hasPrefix("error") ? ["运行出错:\(ending)"] : task.check(calls, replies, await desktop.report().0)
         return Row(task: task.id, title: task.title, mode: mode.label, rep: rep, success: misses.isEmpty, misses: misses,
                    steps: calls.reduce(0) { $0 + $1.count }, requests: tap.requests, inputTokens: tap.input,
                    outputTokens: tap.output, reasoningTokens: tap.reasoning, seconds: Self.seconds(clock.now - started),

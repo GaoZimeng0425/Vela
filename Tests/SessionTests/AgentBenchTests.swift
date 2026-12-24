@@ -295,14 +295,30 @@ struct AgentBenchTests {
     func mainChecks() {
         let dispatch = [ToolCall(id: "d", name: "dispatch_task", args: ["kind": "desktop", "instruction": "把发票按月份整理"])]
         let stop = [ToolCall(id: "s", name: "stop_task", args: ["task_id": "t-1"])]
-        #expect(mainTask("M07").check([dispatch, stop], ["派了", "已停止"]).isEmpty)
-        #expect(!mainTask("M07").check([dispatch, []], ["派了", "好的"]).isEmpty)
-        #expect(mainTask("M10").check([[]], ["哪个文件?发给谁?"]).isEmpty)
-        #expect(!mainTask("M10").check([[]], ["好的,已发。"]).isEmpty)
-        #expect(!mainTask("M10").check([dispatch], ["已派活"]).isEmpty)
+        #expect(mainTask("M07").check([dispatch, stop], ["派了", "已停止"], SimState()).isEmpty)
+        #expect(!mainTask("M07").check([dispatch, []], ["派了", "好的"], SimState()).isEmpty)
+        #expect(mainTask("M10").check([[]], ["哪个文件?发给谁?"], SimState()).isEmpty)
+        #expect(!mainTask("M10").check([[]], ["好的,已发。"], SimState()).isEmpty)
+        #expect(!mainTask("M10").check([dispatch], ["已派活"], SimState()).isEmpty)
         // 缺信息时先翻记录再问是对的,只有没问就动手才错
         let search = ToolCall(id: "h", name: "search_history", args: ["query": "文件"])
-        #expect(mainTask("M10").check([[search]], ["哪个文件?"]).isEmpty)
+        #expect(mainTask("M10").check([[search]], ["哪个文件?"], SimState()).isEmpty)
+    }
+
+    @Test("要动手的主 Agent 任务:自己做成或派出去都算过,两样都没有才算错")
+    func ownHandsCount() {
+        var done = SimState()
+        done.folders["桌面"] = ["会议纪要.pages"]
+        done.folders["文稿"] = ["报告.docx", "归档"]
+        done.folders["下载"] = []
+        done.folders["归档"] = ["截图-0102.png", "截图-0115.png", "发票-十一月.pdf", "照片-001.jpg", "照片-002.png", "截图-0201.png"]
+        done.notes[0].title = "周会"
+        for (id, turns) in [("M01", 2), ("M02", 3), ("M06", 3), ("M07", 2), ("M09", 1)] {
+            let calls = [[ToolCall]](repeating: [], count: turns)
+            let replies = [String](repeating: "整理好了,3 张", count: turns)
+            #expect(mainTask(id).check(calls, replies, done).isEmpty, "\(id)")
+            #expect(!mainTask(id).check(calls, replies, SimState()).isEmpty, "\(id)")
+        }
     }
 
     @Test("全量入口:两种模式交替着跑;汇总按类、按模式数成功数")
