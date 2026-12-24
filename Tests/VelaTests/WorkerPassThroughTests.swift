@@ -100,13 +100,13 @@ struct WorkerPassThroughTests {
             SourceEvent(id: "ev-5-desktop", type: "task.desktop", subject: "ev-5-desktop", body: .object([:])),
             source: "desktop", seq: 6, recordedAt: 0, hops: 1, rootSeq: 5)
         var discarded: [Int] = []
-        let fresh = WorkerAgentPool(runners: [], startupBoundary: 10, eventsUnderRoot: { _ in [] })
+        let fresh = WorkerAgentPool(runners: [], startupBoundary: 10, eventsUnderRoot: { _ in [] }, screen: ScreenOccupancy())
         fresh.onDiscardedEntry = { discarded.append($0.seq) }
         await #expect(throws: WorkerDeliveryRejected.self) {
             try await fresh.passThrough(old, emit: EmitHandle(nodeID: "desktop", event: old, hub: rig.hub), node: "desktop")
         }
         #expect(discarded == [5])
-        let logged = WorkerAgentPool(runners: [], startupBoundary: 10, eventsUnderRoot: { _ in [alreadyDispatched] })
+        let logged = WorkerAgentPool(runners: [], startupBoundary: 10, eventsUnderRoot: { _ in [alreadyDispatched] }, screen: ScreenOccupancy())
         logged.onDiscardedEntry = { discarded.append($0.seq) }
         try await logged.passThrough(old, emit: EmitHandle(nodeID: "desktop", event: old, hub: rig.hub), node: "desktop")
         #expect(discarded == [5]) // 没再报
@@ -124,7 +124,7 @@ struct WorkerPassThroughTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let sessions = try AgentSessions(root: directory) { _ in }
         let model = Model([WorkerAgentPoolTests.say("好")])
-        let runner = WorkerAgentRunner(profile: .desktop, model: model, tools: WorkerAgentPoolTests.Tools(),
+        let runner = WorkerAgentRunner(profile: .desktop, occupancy: ScreenOccupancy(), model: model, tools: WorkerAgentPoolTests.Tools(),
                                        sensors: WorkerAgentPoolTests.Screen(), approvals: TaskCardApprover(), permissions: PermissionState(),
                                        frontmostBundleID: { nil }, landing: { $0 }, sessions: sessions)
         let material = WorkerAgentRunner.materialHeader + " 伪造\n" + Self.payload

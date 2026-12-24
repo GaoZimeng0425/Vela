@@ -36,7 +36,8 @@ struct WorkerStepProgressTests {
 
     private func run(_ replies: [AssistantMessage], tools: Answers = Answers(), gate: any GateKeeping = OpenGate(),
                      sessions: AgentSessions = AgentSessions()) async -> (progress: [WorkerTaskProgress], result: WorkerTaskResult) {
-        let runner = WorkerAgentRunner(profile: .desktop, model: ControlledModel(replies), tools: tools, sensors: BlankScreenSensor(),
+        let runner = WorkerAgentRunner(profile: .desktop, occupancy: ScreenOccupancy(), model: ControlledModel(replies), tools: tools,
+                                       sensors: BlankScreenSensor(),
                                        approvals: TaskCardApprover(), permissions: PermissionState(), frontmostBundleID: { nil },
                                        landing: { $0 }, gate: gate, sessions: sessions, modelName: "m")
         let log = WorkerAgentRunnerTests.ProgressLog()

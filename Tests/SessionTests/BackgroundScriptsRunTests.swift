@@ -62,7 +62,7 @@ struct BackgroundScriptsRunTests {
 
     private func runner(probe: Probe, model: ControlledModel, factory: Factory?, maxSteps: Int = 30) -> WorkerAgentRunner {
         WorkerAgentRunner(
-            profile: .desktop, model: model, tools: probe,
+            profile: .desktop, occupancy: ScreenOccupancy(), model: model, tools: probe,
             sensors: ScreenSensor(snapshot: { AXSnapshot(appName: "访达", pid: 1) }),
             approvals: TaskCardApprover(), permissions: PermissionState(), frontmostBundleID: { nil }, landing: { $0 },
             maxSteps: maxSteps, backgroundScripts: factory?.make)

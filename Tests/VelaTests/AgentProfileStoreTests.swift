@@ -49,7 +49,7 @@ struct AgentProfileStoreTests {
             AgentProfileFile.toolsMessage,
             "skills 要是名字的数组,每个是\(SkillLibrary.nameRule)",
             "mcp 要是名字的数组,每个是1–32 个小写字母、数字、- 或 _,以字母或数字开头,不含连续下划线",
-            "observesScreen 要是 true 或 false",
+            "observesScreen 要是 true、false 或 \"onDemand\"",
             "maxConcurrent 要是 1–8 之间的整数",
         ])
         #expect(!AgentProfileFile.parse(Data("not json".utf8)).isSuccess)
@@ -143,7 +143,7 @@ struct AgentProfileStoreTests {
                   named: "main.json", in: dir)
         var loaded = AgentProfileStore.load(from: dir)
         #expect(loaded.main == AgentProfile(id: "main", summary: builtin.summary, systemPrompt: "自己能做的自己做",
-                                            toolNames: ["dispatch_task", "mcp__pulse__*"], observesScreen: false, usesScreen: false,
+                                            toolNames: ["dispatch_task", "mcp__pulse__*"], observesScreen: .onDemand, usesScreen: false,
                                             skillNames: ["unslop"], mcpServers: ["pulse"]))
         #expect(loaded.overridden == ["main"])
         #expect(!loaded.profiles.contains { $0.id == "main" })
@@ -153,7 +153,7 @@ struct AgentProfileStoreTests {
         try write(#"{"mcp": ["pulse"]}"#, named: "main.json", in: dir)
         loaded = AgentProfileStore.load(from: dir)
         #expect(loaded.main == AgentProfile(id: "main", summary: builtin.summary, systemPrompt: builtin.systemPrompt,
-                                            observesScreen: false, usesScreen: false, mcpServers: ["pulse"]))
+                                            observesScreen: .onDemand, usesScreen: false, mcpServers: ["pulse"]))
 
         // 坏的:不采用,内建的原样,问题带文件名
         try write(#"{"mcp": ["Bad Name"]}"#, named: "main.json", in: dir)
@@ -166,7 +166,18 @@ struct AgentProfileStoreTests {
         try write(#"{"mcp": ["pulse"], "observesScreen": true, "maxConcurrent": 2}"#, named: "main.json", in: dir)
         loaded = AgentProfileStore.load(from: dir)
         #expect(loaded.main == builtin)
-        #expect(loaded.problems == ["main.json:主 Agent 不看屏幕、不动键鼠、一次只跑一轮,observesScreen、maxConcurrent 用不上,写了不采用"])
+        #expect(loaded.problems == ["main.json:主 Agent 一次只跑一轮,maxConcurrent 用不上,写了不采用"])
+
+        // 看屏幕与占屏幕两项照常认:与干活 Agent 同一套配置
+        try write(#"{"observesScreen": true, "usesScreen": true}"#, named: "main.json", in: dir)
+        loaded = AgentProfileStore.load(from: dir)
+        #expect(loaded.problems.isEmpty)
+        #expect(loaded.main.observesScreen == .everyStep && loaded.main.usesScreen)
+
+        // 第三种写法 "onDemand":读得进,写回去读得回来
+        let onDemand = try AgentProfileFile.parse(Data(#"{"observesScreen": "onDemand"}"#.utf8)).get()
+        #expect(onDemand.observesScreen == .onDemand)
+        #expect(try AgentProfileFile.parse(AgentProfileFile.fileData(onDemand)) == .success(onDemand))
     }
 
     @Test("路由表认用户定义的 agent:默认表给它节点与三条路由,校验规则认它,主 Agent 能派的活里有它的一句话说明")

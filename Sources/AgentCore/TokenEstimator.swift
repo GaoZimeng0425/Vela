@@ -29,10 +29,13 @@ public struct TokenEstimator: Sendable, Equatable {
     /// 不是历史里现有的那条。所以把历史里的观察换成一份余量:文本按最近一次观察的长度,
     /// 截图不论最近一次带没带都按 `imageTokens` 留(传感器下一步可能带图,宁可早触发)。
     /// 还没有观察时只留截图那份。强制压缩时(新观察已入账)同样以它为准,不重复计。
-    /// 不观察的运行(`RequestEnvelope.observes` 为 false,如主 Agent)不留余量:估算 = 历史以外的部分 + 历史。
+    /// 这一步不观察(`RequestEnvelope.observes` 为 false,如没动屏幕的主 Agent 轮)不留余量,也不会有新观察来顶替:
+    /// 估算 = 历史以外的部分 + 历史(本轮里已有的观察照计)。
     public func nextRequestTokens(_ history: SessionHistory, envelope: RequestEnvelope) -> Int {
         let reserve = envelope.observes ? observationReserve(history) : 0
-        return history.items.reduce(tokens(of: envelope) + reserve) { $0 + ($1.isObservation ? 0 : tokens(of: $1)) }
+        return history.items.reduce(tokens(of: envelope) + reserve) {
+            $0 + (envelope.observes && $1.isObservation ? 0 : tokens(of: $1))
+        }
     }
 
     /// 新观察的余量:最近一次观察的文本 + 一张截图 + 结构开销。

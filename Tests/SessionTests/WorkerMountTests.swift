@@ -61,7 +61,7 @@ struct WorkerMountTests {
     private func runner(_ model: ControlledModel, tools: any ToolExecuting, profile: AgentProfile,
                         skills: SkillCounter, permissions: PermissionState = PermissionState(),
                         gate: any GateKeeping = PassThroughGate()) -> WorkerAgentRunner {
-        WorkerAgentRunner(profile: profile, model: model, tools: tools, sensors: BlankScreenSensor(),
+        WorkerAgentRunner(profile: profile, occupancy: ScreenOccupancy(), model: model, tools: tools, sensors: BlankScreenSensor(),
                           approvals: TaskCardApprover(), permissions: permissions, frontmostBundleID: { nil },
                           landing: { $0 }, gate: gate, modelName: "m",
                           skillText: { await skills.render($0) })
@@ -118,9 +118,8 @@ struct WorkerMountTests {
         let tools = LateTools()
         let permissions = PermissionState()
         permissions.setMode(.readOnly)
-        // 只读规划档只管当面来的任务(ADR-0025),所以按「当面」起这次运行
         let result = await runner(model, tools: tools, profile: .desktop, skills: SkillCounter(), permissions: permissions)
-            .run(task, origin: .person) { _ in }
+            .run(task) { _ in }
         #expect(result.outcome == .completed(conclusion: "做不了"))
         #expect(tools.executed.isEmpty)
         #expect(model.requests.first?.tools.map(\.name) == [])

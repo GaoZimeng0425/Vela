@@ -29,20 +29,6 @@ public struct WorkerTask: Sendable, Equatable {
     }
 }
 
-/// 这件任务是谁起的(ADR-0025):决定对话窗口上的权限档与「始终允许」清单管不管它。
-/// 按事件链根事件的类型认:打字、语音 → 当面;其余(Webhook、定时,以及认不出的)→ 无人值守。
-/// 认不出的从严:查不到根事件就按无人值守,宁可多问,不替用户放宽。
-public enum TaskOrigin: Sendable, Equatable {
-    /// 当面:用户说的话、打的字
-    case person
-    /// 无人值守:Webhook、定时
-    case unattended
-
-    public init(rootEventType: String?) {
-        self = ["input.typed", "input.utterance"].contains(rootEventType ?? "") ? .person : .unattended
-    }
-}
-
 /// 运行中的进度(节点适配器把它发成 task.progress,4.5 第 4 条)
 public enum WorkerTaskProgress: Sendable, Equatable {
     /// 开工;带这次运行的会话 id(运行中与崩溃后都能按它点开步骤)
@@ -105,26 +91,17 @@ public final class WorkerAgentRunner {
     public let profile: AgentProfile
     private let model: any LanguageModel
     private let tools: any ToolExecuting
-    private let sensors: (any Sensing)?
+    /// 用电脑的那一套(观察、状态块、落点、屏幕占用),与主 Agent 同一种
+    private let desktop: DesktopAccess
     private let gate: any GateKeeping
     private let approvals: TaskCardApprover
-    /// 权限档与「始终允许」清单(ADR-0025):只套在当面来的任务上
+    /// 权限档与「始终允许」清单(ADR-0025):每件任务都套,不看谁起的头
     private let permissions: PermissionState
     /// 会话核心:一次运行一场会话,收件口与投影登记处都从这里来
     private let sessions: AgentSessions
     /// 会话记录里的模型名;设置里换了模型,下一件任务就是新名字
     private var modelName: String? { modelNameSource() }
     private let modelNameSource: @Sendable () -> String?
-    private let frontmostBundleID: @Sendable () async -> String?
-    /// Vela 以外的系统真实前台(状态块的前台轨迹;前台被抢走的线索)
-    private let frontmostName: @Sendable () -> String?
-    /// 这件任务要操作的应用(状态块里单列,动作前会切过去)
-    private let targetName: @Sendable () -> String?
-    /// 落点解析(真机 = ScreenContext 的 LandingExecutor):包在门控外,每次工具调用算一次落点应用,
-    /// 门控与前台守卫读同一个结果。必须传(防漏接);不需要的装配显式传 `{ $0 }`
-    private let landing: @Sendable (any ToolExecuting) -> any ToolExecuting
-    /// 状态块(只给看屏幕的 profile;与工具注册表共用同一份,每次运行开头清掉任务态)
-    private let context: ContextState?
     /// 步边界上的压缩(4.8 第 3 条):运行没有步数上限,长任务会到摘要,组装根给的与主 Agent 是同一个(瘦身 + 摘要)
     private let compactor: any Compacting
     /// 一次运行最多走多少步;nil = 不设(默认,真机就是这样)。卡住的由空转识别收口(`SpinDetection`)与手动停止兜
@@ -142,8 +119,10 @@ public final class WorkerAgentRunner {
     /// 不给 = 这次运行的 run_script 放不了后台
     private let backgroundScripts: (@Sendable () -> any BackgroundScripting)?
 
+    /// occupancy 没有默认值:漏传的装配会各占各的屏幕,编译器得拦住
     public init(
         profile: AgentProfile,
+        occupancy: ScreenOccupancy,
         model: any LanguageModel,
         tools: any ToolExecuting,
         sensors: (any Sensing)?,
@@ -163,22 +142,21 @@ public final class WorkerAgentRunner {
         retryPolicy: RetryPolicy = RetryPolicy(),
         status: (any StatusPresenting)? = nil,
         mountHooks: (@Sendable (LoopEvents) async -> Void)? = nil,
-        backgroundScripts: (@Sendable () -> any BackgroundScripting)? = nil
+        backgroundScripts: (@Sendable () -> any BackgroundScripting)? = nil,
+        drivesScreen: @escaping @Sendable (ToolCall) -> Bool = { _ in false }
     ) {
         self.profile = profile
         self.model = model
         self.tools = profile.toolNames.map { AllowlistedTools(inner: tools, names: $0) } ?? tools
-        self.sensors = profile.observesScreen ? sensors : nil
+        // `landing` 必须传(防漏接);不需要的装配显式传 `{ $0 }`
+        desktop = DesktopAccess(sensors: sensors, context: context, frontmostBundleID: frontmostBundleID,
+                                frontmostName: frontmostName, targetName: targetName, landing: landing,
+                                drivesScreen: drivesScreen, occupancy: occupancy)
         self.gate = gate
         self.approvals = approvals
         self.permissions = permissions
         self.sessions = sessions
         self.modelNameSource = modelName
-        self.frontmostBundleID = frontmostBundleID
-        self.frontmostName = frontmostName
-        self.targetName = targetName
-        self.landing = landing
-        self.context = profile.observesScreen ? context : nil
         self.compactor = compactor
         self.maxSteps = maxSteps
         self.skillText = skillText
@@ -209,11 +187,10 @@ public final class WorkerAgentRunner {
     }
 
     /// 跑一次。排队时附上的捎话(`notices`)开工前放进这次运行的插队格;返回前读出没读的条数、作废剩下的,
-    /// 记进收尾记录。origin:这件任务是谁起的(ADR-0025)——只有当面来的才按对话窗口上的权限档、才套「始终允许」清单;
-    /// 默认按无人值守(从严):调用方不说来源的,不替用户放宽。
-    public func run(_ task: WorkerTask, notices: [UserMessage] = [], origin: TaskOrigin = .unattended,
+    /// 记进收尾记录。
+    public func run(_ task: WorkerTask, notices: [UserMessage] = [],
                     progress: @escaping @MainActor (WorkerTaskProgress) -> Void) async -> WorkerTaskResult {
-        let frontApp = await frontmostBundleID()
+        let frontApp = await desktop.frontmostBundleID()
         guard let session = try? sessions.create(
             kind: AgentSessions.taskKind, model: modelName, frontApp: frontApp,
             taskRun: TaskRunHeader(taskID: task.taskID, profile: profile.id, triggerSeq: task.triggerSeq, rootSeq: task.rootSeq)) else {
@@ -234,27 +211,35 @@ public final class WorkerAgentRunner {
         // 工具目录到开工才定得下来:挂了 MCP 的,这时按需拉起 server、取工具清单(ADR-0018 第 2 条)。
         // 之后的执行器链照这份目录建,这次运行中途不变
         await tools.prepare()
-        await context?.beginNewConversation() // 任务态从零开始,已知应用保留(机器事实)
+        // 会动屏幕的,任务池已经替它占上了;这里占上的(没经任务池)收尾时放
+        let screen = ScreenSession(
+            holder: .init(id: task.taskID, label: Self.screenLabel(task)), occupancy: desktop.occupancy,
+            observation: profile.observesScreen, context: desktop.context)
+        await screen.begin(claiming: profile.usesScreen)
+        defer { screen.end() }
 
-        let (events, counter) = makeEvents(session: session, progress: progress)
+        let (events, counter) = makeEvents(session: session, screen: screen, progress: progress)
         // 别的来源的挂钩排在内建之后(注册的先后就是收到的先后);每件任务开工时挂,随实例销毁
         await mountHooks?(events)
 
         // 日志第一条是任务说明,由循环入账(ADR-0028 第 1 节第 11 条)
         let instruction = Self.render(task)
-        let memory = ApprovalMemory() // 放行记忆的隔离单位是这次运行(4.2 第 1 条)
         // 引用的 skill 这时现读,接在系统提示词后面(ADR-0016 第 3 条)
         let skills = profile.skillNames.isEmpty ? "" : await skillText(profile.skillNames)
         let prompt = WorkerPrompts.fitting(profile.systemPrompt, toolNames: tools.specs.map(\.name))
+        let approver = approvals.approver(for: task.taskID, onPending: { progress(.approvalPending) },
+                                          onSettled: { _ in progress(.approvalSettled) })
+        let chain = agentExecutorChain(
+            tools: tools, desktop: desktop, screen: screen, observesScreen: profile.observesScreen != .never,
+            gate: gate, approver: approver, permissions: permissions, session: session)
+        let watching = profile.observesScreen == .never ? nil : desktop.sensors.map { OnDemandSensor(inner: $0, screen: screen) }
         let loop = AgentLoop(
-            model: model, tools: executorChain(task, memory: memory, origin: origin, session: session, progress: progress),
-            sensors: sensors, system: prompt + skills, maxSteps: maxSteps, inbox: inbox,
+            model: model, tools: chain,
+            sensors: watching, system: prompt + skills, maxSteps: maxSteps, inbox: inbox,
             compactor: compactor, modelName: modelName, checkpointPolicy: sessions.checkpointPolicy,
             images: sessions.images, events: events)
-        let outcome = await withTaskTarget {
-            await withBackgroundScripts {
-                await drive(loop, session, opening: [OpeningInput(id: nil, text: instruction)], taskID: task.taskID)
-            }
+        let outcome = await withRunScope(observesScreen: profile.observesScreen != .never, backgroundScripts: backgroundScripts) {
+            await drive(loop, session, opening: [OpeningInput(id: nil, text: instruction)], taskID: task.taskID)
         }
         // 没读的捎话:先读出条数,再作废剩下的(ADR-0033 第 11.4 节)
         let unread = (try? inbox.nextStep) ?? []
@@ -286,7 +271,7 @@ public final class WorkerAgentRunner {
     /// 注册的先后就是收到的先后(ADR-0028 第 4 节),与主 Agent 同一个顺序:先是运行器自己关心的两种播报;
     /// 再是挂在点上的(请求尾部的状态块、重试策略、收尾一问、空转识别、一步多调用的规则)
     /// `session`:这次运行的会话,步骤进度从里面认哪些调用是放行规则当场拒的
-    func makeEvents(session: SessionLog? = nil,
+    func makeEvents(session: SessionLog? = nil, screen: ScreenSession? = nil,
                     progress: @escaping @MainActor (WorkerTaskProgress) -> Void) -> (events: LoopEvents, counter: NoticeCounter) {
         let events = LoopEvents()
         let counter = NoticeCounter()
@@ -298,7 +283,9 @@ public final class WorkerAgentRunner {
         WorkerStepReport(redact: sessions.redacted, isRejected: { [weak session] callID in
             session.map { GateRecording.rejectedCalls(in: $0.snapshotEvents()).contains(callID) } ?? false
         }).mount(on: events, hook: "干活 Agent 运行器", progress: progress)
-        if let context { TailHook("状态块", keeping: .perStep, context, on: events) }
+        if profile.observesScreen != .never, let context = desktop.context {
+            TailHook("状态块", keeping: .perStep, ScreenStateContext(inner: context, screen: { screen }), on: events)
+        }
         // 重试策略(ADR-0026 4.1)与收尾一问(第 6 节),记端用这次运行的;排在空转识别与调用规则之前(注册的先后就是收到的先后)
         ModelRetryHook(policy: retryPolicy,
                        report: { [weak self] attempt in await self?.showRetry(attempt) },
@@ -318,43 +305,6 @@ public final class WorkerAgentRunner {
 
     private func clearRetry() {
         status?.show(.idle)
-    }
-
-    /// 看屏幕的 profile:这次运行记自己的目标(目标为空时的那次观察、open_app 成功时更新;
-    /// 观察、find_control、门控、前台守卫、状态块经 ActionTarget 以它为准);
-    /// 不看屏幕的(rewrite 等)不记,一律退回 Vela 以外最近在前台的应用
-    private func withTaskTarget<R>(_ body: () async -> R) async -> R {
-        guard profile.observesScreen else { return await body() }
-        return await TaskTarget.$current.withValue(TaskTarget()) { await body() }
-    }
-
-    /// 后台命令按运行隔离(ADR-0039,与 `withTaskTarget` 同一个做法):每次运行新建一份登记处,包进这次运行的任务树,
-    /// 工具里读得到;运行结束——完成、失败、被停都一样——把它起的后台命令全部终止(半路停下的命令不知道做到了哪一步)。
-    /// 装配没给工厂的运行不包,工具里读到 nil:run_script 那时放不了后台
-    private func withBackgroundScripts<R>(_ body: () async -> R) async -> R {
-        guard let backgroundScripts else { return await body() }
-        let scripts = backgroundScripts()
-        let result = await BackgroundScripts.$current.withValue(scripts) { await body() }
-        await scripts.terminateAll()
-        return result
-    }
-
-    /// 执行器链:只读规划档(挡下的不到门控)→ 预算(拦连环 look)→ 前台轨迹(看屏幕的才有)→ 落点解析 → 目录核对(编出来的名字不到门控)→ 门控(放行挂任务卡)→ 工具
-    private func executorChain(_ task: WorkerTask, memory: ApprovalMemory, origin: TaskOrigin, session: SessionLog,
-                               progress: @escaping @MainActor (WorkerTaskProgress) -> Void) -> any ToolExecuting {
-        let approver = approvals.approver(for: task.taskID, onPending: { progress(.approvalPending) },
-                                          onSettled: { _ in progress(.approvalSettled) })
-        // Webhook、定时起头的任务一律按「标准」、不套「始终允许」清单(ADR-0025):面板上的档位是用户当面选的,管不到后台
-        let live = origin == .person ? permissions : nil
-        let gated = GatedExecutor(inner: tools, gate: gate, approver: approver, frontmostBundleID: frontmostBundleID,
-                                  memory: memory, permissions: live,
-                                  onDecision: { GateRecording.append($0, to: session) }) // 门控裁决记进这场会话(ADR-0033 第 11.3 节)
-        let listed = KnownTools(inner: gated)
-        let landed = landing(listed) // 门控按这次的落点应用判(带 ref 按元素属主)
-        let tracked: any ToolExecuting = context.map {
-            ContextTrackingExecutor(inner: landed, state: $0, frontmostName: frontmostName, targetName: targetName)
-        } ?? landed
-        return PlanningLimitedTools(inner: StreakBudgetExecutor(inner: tracked, budgets: ["look": 2]), permissions: live)
     }
 
     /// 一次运行的结局(内部;`truncatedEnding` 的结论直接单测,端到端走真循环的那条在 `LoopWiringTests` 末尾)
@@ -449,6 +399,12 @@ public final class WorkerAgentRunner {
         })
     }
 
+    /// 占着屏幕时给别的 Agent 看的说法
+    public nonisolated static func screenLabel(_ task: WorkerTask) -> String {
+        let brief = task.instruction.split(whereSeparator: \.isNewline).joined(separator: " ")
+        return "任务 \(task.taskID)(\(task.kind):\(brief.prefix(40)))"
+    }
+
     /// 账上第一条:任务说明(作为这次运行的指令)。有资料段时,首行多一个「有资料段」标志,
     /// 说明之后空一行、以 `materialHeader` 一行起头接上资料段;没有资料段的写法与以前完全相同
     static func render(_ task: WorkerTask) -> String {
@@ -537,12 +493,11 @@ struct AllowlistedTools: ToolExecuting {
 
 /// 只读规划档(ADR-0025):目录只留 `keeps` 认可的工具,别的调用以失败回喂;其余档位原样透传。
 /// 包在门控外面:被它挡下的调用到不了门控,不会为一个做不了的动作弹审批。
-/// 干活 Agent 留的是只看不动的几个;主 Agent 留的是它自己的工具,挂上来的 MCP 工具这一档都不能调(ADR-0037 第 6 条)
+/// 两类 Agent 同一份:只看不动的几个,加主 Agent 自己那几个;挂上来的 MCP 工具这一档都不能调(ADR-0037 第 6 条)
 struct PlanningLimitedTools: ToolExecuting {
     let inner: any ToolExecuting
     let permissions: PermissionState?
-    var keeps: @Sendable (String) -> Bool = { AgentProfile.planningTools.contains($0) }
-    var refusal: String = "只能看屏幕、读图、查控件、查应用、打开应用"
+    var keeps: @Sendable (String) -> Bool = { AgentProfile.planningTools.contains($0) || MainAgentToolName.all.contains($0) }
 
     var specs: [ToolSpec] {
         limiting ? inner.specs.filter { keeps($0.name) } : inner.specs
@@ -550,7 +505,8 @@ struct PlanningLimitedTools: ToolExecuting {
 
     func execute(_ call: ToolCall) async throws -> ToolResult {
         guard limiting, !keeps(call.name) else { return try await inner.execute(call) }
-        return .failure("现在是只读规划档,做不了 \(call.name):\(refusal)")
+        let allowed = MCPToolName.isMCP(call.name) ? "挂着的 MCP 工具这一档都不能调" : "只能看屏幕、读图、查控件、查应用、打开应用"
+        return .failure("现在是只读规划档,做不了 \(call.name):\(allowed)")
     }
 
     private var limiting: Bool { permissions?.mode == .readOnly }

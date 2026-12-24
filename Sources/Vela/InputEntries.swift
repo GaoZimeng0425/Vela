@@ -60,7 +60,7 @@ final class InputEntries {
 
     /// 对话窗口打的字 → input.typed;`via` 是发话方自报的来路(ADR-0036 第 3.4 节):`phone` = 手机来的。
     /// 它只决定来源标签与「待发送」行的来源显示,不参与信任与路由判断(来源章照旧是打字入口,
-    /// hub 按章认「当面」;ADR-0023 第 7、8 条)。不带 `via` 的(窗口自己发的)行为不变
+    /// hub 按章认它是用户的话;ADR-0023 第 7、8 条)。不带 `via` 的(窗口自己发的)行为不变
     func typed(_ text: String, via: String? = nil) {
         var body: [String: JSON] = ["text": .string(text)]
         if let via { body["via"] = .string(via) }

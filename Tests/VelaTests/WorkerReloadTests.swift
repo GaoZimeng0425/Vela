@@ -65,7 +65,7 @@ struct WorkerReloadTests {
         }
 
         func runner(_ profile: AgentProfile, _ model: Model) -> WorkerAgentRunner {
-            WorkerAgentRunner(profile: profile, model: model, tools: WorkerAgentPoolTests.Tools(),
+            WorkerAgentRunner(profile: profile, occupancy: ScreenOccupancy(), model: model, tools: WorkerAgentPoolTests.Tools(),
                               sensors: WorkerAgentPoolTests.Screen(), approvals: approvals, permissions: PermissionState(),
                               frontmostBundleID: { nil }, landing: { $0 })
         }
@@ -244,7 +244,7 @@ struct ConfigReloaderTests {
             reloadMCP: { .init(configured: 2, disconnected: 1, problems: []) },
             reloadHooks: { .init(rules: 0, problems: []) },
             makeWorker: { profile in
-                WorkerAgentRunner(profile: profile, model: WorkerAgentPoolTests.Model([]), tools: WorkerAgentPoolTests.Tools(),
+                WorkerAgentRunner(profile: profile, occupancy: ScreenOccupancy(), model: WorkerAgentPoolTests.Model([]), tools: WorkerAgentPoolTests.Tools(),
                                   sensors: nil, approvals: approvals, permissions: PermissionState(),
                                   frontmostBundleID: { nil }, landing: { $0 })
             },
@@ -259,7 +259,7 @@ struct ConfigReloaderTests {
         let text = await reloader.reload()
         #expect(received == ["desktop", "notes", "rewrite"])
         #expect(mainReceived == AgentProfile(id: "main", summary: AgentProfile.main.summary, systemPrompt: AgentProfile.main.systemPrompt,
-                                             observesScreen: false, usesScreen: false, mcpServers: ["pulse"]))
+                                             observesScreen: .onDemand, usesScreen: false, mcpServers: ["pulse"]))
         #expect(text == "已重新加载:MCP 2 个 server,已断开 1 个,用到时按新配置重连;钩子规则 0 条;skill 1 个;"
             + "Agent 配置 3 份(主 Agent 的配置已换,下一轮生效;新增 notes;1 处问题,相应文件没采用:research.json:新 agent 要有 systemPrompt(整份系统提示词))")
     }
@@ -302,7 +302,7 @@ struct ConfigReloaderTests {
             reloadMCP: { .init(configured: 0, disconnected: 0, problems: []) },
             reloadHooks: { .init(rules: 0, problems: []) },
             makeWorker: { profile in
-                WorkerAgentRunner(profile: profile, model: WorkerAgentPoolTests.Model([]), tools: WorkerAgentPoolTests.Tools(),
+                WorkerAgentRunner(profile: profile, occupancy: ScreenOccupancy(), model: WorkerAgentPoolTests.Model([]), tools: WorkerAgentPoolTests.Tools(),
                                   sensors: nil, approvals: approvals, permissions: PermissionState(),
                                   frontmostBundleID: { nil }, landing: { $0 })
             },

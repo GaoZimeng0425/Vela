@@ -19,7 +19,7 @@ struct ChatFeedTasksTests {
 
     private func worker(model: ControlledModel, sessions: AgentSessions,
                         tools: FakeWorkerTools = FakeWorkerTools(names: ["click", "press_key", "type_text"])) -> WorkerAgentRunner {
-        WorkerAgentRunner(profile: .desktop, model: model, tools: tools, sensors: BlankScreenSensor(),
+        WorkerAgentRunner(profile: .desktop, occupancy: ScreenOccupancy(), model: model, tools: tools, sensors: BlankScreenSensor(),
                           approvals: TaskCardApprover(), permissions: PermissionState(), frontmostBundleID: { nil },
                           landing: { $0 }, sessions: sessions)
     }

@@ -29,9 +29,10 @@ struct TaskTargetRunTests {
     private func run(profile: AgentProfile, kind: String, call: String) async -> TargetProbe {
         let probe = TargetProbe()
         let sensor = ScreenSensor(snapshot: { AXSnapshot(appName: "备忘录", pid: 55) })
-        let runner = WorkerAgentRunner(profile: profile, model: ControlledModel([ControlledModel.call(call), ControlledModel.say("好了")]),
-                                       tools: probe, sensors: sensor, approvals: TaskCardApprover(), permissions: PermissionState(), frontmostBundleID: { nil },
-                                       landing: { $0 })
+        let model = ControlledModel([ControlledModel.call(call), ControlledModel.say("好了")])
+        let runner = WorkerAgentRunner(profile: profile, occupancy: ScreenOccupancy(), model: model,
+                                       tools: probe, sensors: sensor, approvals: TaskCardApprover(),
+                                       permissions: PermissionState(), frontmostBundleID: { nil }, landing: { $0 })
         let task = WorkerTask(taskID: "t-\(kind)", kind: kind, instruction: "做事", triggerSeq: 1, rootSeq: 1)
         _ = await runner.run(task) { _ in }
         return probe
@@ -83,7 +84,7 @@ struct TaskTargetRunTests {
         let probe = SwitchingProbe(scene: scene)
         let sensor = ScreenSensor(snapshot: { scene.snapshot() })
         let model = ControlledModel([ControlledModel.call("click"), ControlledModel.call("click"), ControlledModel.say("好了")])
-        let runner = WorkerAgentRunner(profile: .desktop, model: model, tools: probe, sensors: sensor,
+        let runner = WorkerAgentRunner(profile: .desktop, occupancy: ScreenOccupancy(), model: model, tools: probe, sensors: sensor,
                                        approvals: TaskCardApprover(), permissions: PermissionState(), frontmostBundleID: { nil }, landing: { $0 })
         _ = await runner.run(WorkerTask(taskID: "t-h1", kind: "desktop", instruction: "做事", triggerSeq: 1, rootSeq: 1)) { _ in }
         let memo = TaskTarget.App(pid: 55, name: "备忘录")
@@ -108,7 +109,7 @@ struct TaskTargetRunTests {
         })
         let approvals = TaskCardApprover()
         let model = ControlledModel([ControlledModel.call("press_key", ["key": "enter"], id: "k1"), ControlledModel.say("好了")])
-        let runner = WorkerAgentRunner(profile: .desktop, model: model, tools: TargetProbe(), sensors: sensor,
+        let runner = WorkerAgentRunner(profile: .desktop, occupancy: ScreenOccupancy(), model: model, tools: TargetProbe(), sensors: sensor,
                                        approvals: approvals, permissions: PermissionState(), frontmostBundleID: { scene.actionTarget.bundleID },
                                        landing: { $0 })
         let run = Task {
@@ -150,7 +151,7 @@ struct TaskTargetRunTests {
         ])
         // 与真机同一种装配:门控按 actionTarget.bundleID 判,落点解析经 landing 包在门控外
         let runner = WorkerAgentRunner(
-            profile: .desktop, model: model, tools: probe,
+            profile: .desktop, occupancy: ScreenOccupancy(), model: model, tools: probe,
             sensors: ScreenSensor(snapshot: { AXSnapshot(appName: "备忘录", bundleID: "com.apple.Notes", pid: 55) }),
             approvals: approvals, permissions: PermissionState(), frontmostBundleID: { actionTarget.bundleID },
             landing: { LandingExecutor(inner: $0, target: actionTarget, elements: fields) })

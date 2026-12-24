@@ -170,6 +170,11 @@ final class AgentAssembly {
         power?.releaseForExit()
     }
 
+    /// 主 Agent 在本机的工具目录:它自己那几个 + 与干活 Agent 同一套执行工具(MCP 的由组装根接在后面)
+    static func mainLocalTools(own: MainAgentTools, execution: any ToolExecuting) -> any ToolExecuting {
+        CombinedTools([own, execution])
+    }
+
     /// 主 Agent 的工具(能派的活取自路由表里的干活 Agent,4.5 第 7 条)。
     /// `profiles`:app 认得的全部干活 Agent,内建的加用户定义的(ADR-0016 第 1 条)——能派的类型按它对路由表,
     /// 一句话说明也从它取;默认只有内建的
@@ -199,7 +204,7 @@ final class AgentAssembly {
         let hub = self.hub
         let pool = WorkerAgentPool(runners: workers, startupBoundary: outcome.logBoundary, eventsUnderRoot: { root in
             (try? await hub.store?.events(rootSeq: root).events) ?? []
-        }, mcp: mcp)
+        }, screen: main.screenOccupancy, mcp: mcp)
         // 上次进程留下、没来得及跑的 Webhook / 定时直通事件:不自动跑,消息列表出来源标签标「未处理」
         pool.onDiscardedEntry = { [feed] event in
             feed.addUnprocessedInput(text: EntryEventText.title(event), source: EntryEventText.source(of: event.type) ?? .webhook,

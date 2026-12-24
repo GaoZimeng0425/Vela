@@ -61,9 +61,9 @@ struct AgentConfigStoreTests {
         #expect(fresh == AgentProfileFile.Draft(summary: "管 Git 仓库", systemPrompt: "你是……", tools: .only(["run_script"]),
                                                 skills: ["unslop"], observesScreen: false, usesScreen: false))
 
-        // 主 Agent 不看屏幕、不动键鼠、一次只跑一轮:这三个字段永远不写;文字留空的也不写
+        // 主 Agent 一次只跑一轮:maxConcurrent 永远不写;与内建一样的、文字留空的也不写
         let main = AgentProfileFile.Draft(summary: AgentProfile.main.summary, systemPrompt: "", tools: .all, skills: [],
-                                          mcp: ["pulse"], observesScreen: false, usesScreen: false, maxConcurrent: 4, base: AgentProfile.main)
+                                          mcp: ["pulse"], observesScreen: .onDemand, usesScreen: false, maxConcurrent: 4, base: AgentProfile.main)
         #expect(main == AgentProfileFile.Draft(tools: .all, mcp: ["pulse"]))
 
         // 写出来读得回来:工具名排好序,`all` 是一个字符串
@@ -95,7 +95,7 @@ struct AgentConfigStoreTests {
         #expect(AgentProfileStore.fileProblems(id: reserved, draft: blank) == [AgentProfileStore.reservedMessage(reserved)])
         let busy = AgentProfileFile.Draft(summary: "s", systemPrompt: "p", maxConcurrent: 2)
         #expect(AgentProfileStore.fileProblems(id: AgentProfile.mainID, draft: busy)
-            == ["主 Agent 不看屏幕、不动键鼠、一次只跑一轮,maxConcurrent 用不上,写了不采用"])
+            == ["主 Agent 一次只跑一轮,maxConcurrent 用不上,写了不采用"])
         let badTool = AgentProfileFile.Draft(summary: "s", systemPrompt: "p", tools: .only(["bad name!"]))
         #expect(AgentProfileStore.fileProblems(id: "git", draft: badTool) == [AgentProfileFile.toolsMessage])
         #expect(throws: ConfigFileSaveError.refused([AgentProfileFile.toolsMessage])) { try store.saveAgent(id: "git", draft: badTool) }
@@ -155,7 +155,7 @@ struct AgentConfigStoreTests {
 
         var form = AgentProfileDraft(id: "desktop", profile: desktop, base: AgentProfile.desktop)
         #expect(form.tools == .inherit && form.skills == ["unslop"] && form.servers == ["pulse"])
-        #expect(form.observesScreen && form.usesScreen && form.maxConcurrent == "1")
+        #expect(form.observesScreen == .everyStep && form.usesScreen && form.maxConcurrent == "1")
         let again = form.delta(skillCatalog: ["unslop"], serverCatalog: ["pulse", "files"], base: AgentProfile.desktop)
         #expect(again == AgentProfileFile.Draft(skills: ["unslop"], mcp: ["pulse"]))
         #expect(AgentProfileStore.fileProblems(id: "desktop", draft: again).isEmpty)

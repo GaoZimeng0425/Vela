@@ -116,6 +116,7 @@ struct WorkerAgentPoolTests {
     func makeRig(_ model: Model, routes: RouteTable = BuiltinRoutes.table, store given: EventStore? = nil,
                  approvalTimeout: Duration = .seconds(60), boundary: Int? = nil,
                  profiles: [AgentProfile]? = nil, mcp: MCPMounting? = nil,
+                 screen: ScreenOccupancy = ScreenOccupancy(),
                  tools: any ToolExecuting = Tools(), sessions: AgentSessions = AgentSessions(),
                  before: (EventHub) async -> Void = { _ in },
                  afterRunReturned: (@MainActor (String) async -> Void)? = nil) async -> Rig {
@@ -130,12 +131,13 @@ struct WorkerAgentPoolTests {
         let approvals = TaskCardApprover(timeout: approvalTimeout)
         signal.watch(approvals.$pending)
         let runners = (profiles ?? AgentProfile.builtinWorkers).map { profile in
-            WorkerAgentRunner(profile: profile, model: model, tools: tools, sensors: Screen(), approvals: approvals, permissions: PermissionState(),
+            WorkerAgentRunner(profile: profile, occupancy: screen, model: model, tools: tools,
+                              sensors: Screen(), approvals: approvals, permissions: PermissionState(),
                               frontmostBundleID: { nil }, landing: { $0 }, sessions: sessions)
         }
         let pool = WorkerAgentPool(runners: runners, startupBoundary: boundary ?? 0, eventsUnderRoot: { root in
             (try? store.events(rootSeq: root).events) ?? []
-        }, mcp: mcp, afterRunReturned: afterRunReturned)
+        }, screen: screen, mcp: mcp, afterRunReturned: afterRunReturned)
         var nodes: [String: SignallingNode] = [:]
         for kind in BuiltinRoutes.workerKinds {
             let node = SignallingNode(WorkerAgentNode(id: kind, pool: pool), signal: signal)

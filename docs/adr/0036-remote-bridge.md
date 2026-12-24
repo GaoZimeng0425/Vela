@@ -9,6 +9,7 @@ herdr-chat-bridge 下文简称 herdr,路径相对它的仓库根;Vela 的路径�
 1. **解禁手机遥控,走「搬通用层、契约重写」**。没选「把 Vela 当成 herdr 里的又一种 Agent」(herdr 的整套模型以 Herdr 终端为键,Vela 不是终端,两个产品会耦在一起)和「维持不做」。路线图第 6 节删去这一项。
 2. **同仓,新增两个目录**:根目录的 `Package.swift`、`Sources/`、`Tests/` 不动,新增 `android/`(客户端)与 `proto/`(两端共用的契约)。proto 与两端代码同一个提交改。没选「全面重排成 herdr 那样的子目录布局」(Vela 只有一个 Swift 包,重排只换来路径大迁移)和「Android 单独一个仓库」(契约要跨仓同步)。
 3. **手机上发的话算当面打字**:和对话窗口打字走同一条路进主 Agent 的插队格,受权限档管,能直接让 Agent 派活动手;来源标签记「手机」。没选「算资料(同 Webhook)」。
+   - 修订(2026-12-24,**用户定**):「受权限档管」不再是与 Webhook 的区别——权限档对哪种来源都算;区别只剩手机发的话是指令、Webhook 正文是资料。
 4. **人不在 Mac 前也照常执行,放行卡推到手机**:不加新门控,要放行的照现有规则(ADR-0008、ADR-0025)在手机上点。代价:执行时 Mac 前台会被切走,可能动到用户留在屏幕上的东西。没选「先做无人值守三级制(ADR-0017)再开放」和「手机来的任务只许不碰前台」(那是按来源另裁一套工具,等于新门控)。
 5. **第一版全量对齐对话窗口**:消息列表、发送与停止、放行卡、任务卡与看板、命令(范围见第 4 节)。
 6. **名字**:Mac 端新模块 `RemoteBridge`(与 `ShortcutsBridge` 同一种「X + Bridge」构词);决策记录 `0036-remote-bridge`(用户定时说的是 0035,同日 0035 已被「入口的设置界面」占用,顺延,名字不变);Android 应用桌面上叫「Vela」,包名 `com.gaozimeng.vela.android`。
@@ -33,6 +34,7 @@ herdr-chat-bridge 下文简称 herdr,路径相对它的仓库根;Vela 的路径�
 - **消息列表**是 `ChatFeed`(`Sources/Session/ChatFeed.swift`)的 `messages`:行有用户的话(带来源)、主 Agent 回复(markdown)、工具调用、提示行、来源标签行、任务卡占位六种,输入另带「待发送 / 待处理 / 未处理」标记;还有正在流式写的草稿。投影行来自会话日志(`ChatProjection`),但草稿、各种提示行、「待发送」是 `ChatFeed` 自己的本地行(负数编号),标记要合 chat 与 inbox 两个投影再加运行器推来的「没回上」才算得出——只订阅投影会漏。对外是整表替换(`@Published`),没有增量。思考内容不上屏;标题栏的用量字串算好了(`ChatFeed.statusLine`)但窗口没显示。
 - **按轮分组**在 `Sources/Vela/Chat/ChatTurns.swift`,纯视图逻辑:哪些行露在外面、组头写「已工作 N 秒 / 已处理」、工具按类别合组。
 - **输入**:打字经 `InputEntries.typed` 发 `input.typed` 事件进事件总线,`MainAgentNode` 转成人说的话进插队格。权限档只管当面来的任务,当面与否看根事件是不是 `input.typed` / `input.utterance`(`Sources/Session/WorkerAgentRunner.swift` 的 `TaskOrigin`)。来源只有语音、打字、Webhook、定时、任务结果五种。
+  - 修订(2026-12-24,**用户定**):权限档对哪种来源都算,不再认当面与否(`TaskOrigin` 已删,ADR-0025 第 5 节)。
 - **放行**:`TaskCardApprover`(`Sources/Session/TaskCardApprover.swift`)挂 `pending`,同一任务一次只挂一张,30 分钟超时按拒绝,运行被停按拒绝;**全程按任务号认,没有每次请求自己的编号**;状态浮窗恰好一件在等时也出按钮,本机两处先到者生效,后到的被静默忽略。
 - **任务**:`TaskLedger`(`Sources/TaskBoard/`)有 `cardChanges()` 流,卡上有列、步进、经手记录、用量;对话窗口用的 `ChatFeed.TaskEntry` 是它的子集。停止任务走 `WorkerAgentPool.stopFromCard`。
 - **命令**(`Sources/Vela/Chat/ComposerCommands.swift`):`/new` `/resume` `/stop` `/compact` `/settings` `/permission` `/model` `/effort` `/mcp` `/skills` `/tasks` `/pin` `/reload`;`$名字` 点名 skill 在服务端解析原文,客户端只要发原文。`/new` `/resume` `/compact` 在主 Agent 运行中答「正在进行」。
@@ -67,6 +69,7 @@ herdr-chat-bridge 下文简称 herdr,路径相对它的仓库根;Vela 的路径�
 ### 3.4 手机来的输入
 
 - 手机来的话由适配器调打字入口(`InputEntries`,入口节点 `keyboard`)发出,仍是 `input.typed`,事件体加一个 `via: "phone"`;事件总线照常盖打字入口的来源章,ADR-0023 第 7、8 条(可信与否看总线盖的来源、只有语音与打字两个入口节点能产出 `input.*`)不变。这样所有按事件类型判「当面」的地方(`TaskOrigin`、权限档、插队格)不用改,风险从结构上消掉,而不是在每个判断点补一个新类型。`RemoteBridge` 的适配器不自己当一个入口节点(路由表加载会拒绝)。
+  - 修订(2026-12-24,**用户定**):权限档不再按来源分,`TaskOrigin` 已删;事件类型与来源章照旧用于插队格、念不念与资料 / 指令之分。
 - `via` 写在事件体里,是自报的:它只决定来源标签与「待发送」行的来源显示,不参与信任与路由判断。打字入口里「待发送」行的来源现在写死为打字(`Sources/Vela/InputEntries.swift`),要按 `via` 显示;启动期先攒着的那段逻辑手机输入同样经过。
 - 来源加第六种「手机」:`MainAgentNode` 按 `via` 记来源,入账文本写〔手机 · event:N〕,消息列表与会话日志的来源标签显示「手机」;从日志重建输入时要能把〔手机 · …〕解析回这一种来源(`ChatFeed.Source` 是 `Codable`,`MainAgentRunner` 里按标签反解)。主 Agent 的回应不在 Mac 上念,手机起的任务结果回来也不念(只有语音来的才念,ADR-0021 第 4 条)。
 - 手机上的语音按钮照 Mac 对话窗口的做法:用手机系统的语音识别往输入框里听写,发送才发出;发出去是文字,来源仍是「手机」。
@@ -130,8 +133,10 @@ herdr-chat-bridge 下文简称 herdr,路径相对它的仓库根;Vela 的路径�
 
 - 路线图第 6 节删去「手机遥控」;第 3 节「还开着的」加一行。
 - Vela 第一次开放从网络来、却按当面算的入口。Webhook 只绑 `127.0.0.1`,经隧道从外网来的也只算资料、按无人值守管(权限档固定「标准」);手机来的受权限档管,选「自动放行」时连放行都不问。安全面靠令牌、网段准入与默认不监听,局域网与飞连两路明文。
+  - 修订(2026-12-24,**用户定**):「按无人值守管(权限档固定「标准」)」作废。Webhook 起头的与手机、打字一样按权限档与清单;它的正文仍只算资料。代价:选「自动放行」时,Webhook 正文引出的命令也不问。
 - 构建变重:新增 grpc 与 NIO 全家,首编估约 15 分钟(2026-12-20 实测:10 核的机器上冷编约 2.5 分钟,见实施记录第 7 条),`scripts/build-app.sh` 每次合并部署都会变慢。
 - `TaskCardApprover` 的接口与 Mac 端两处放行按钮跟着改成按请求编号;来源多一种「手机」。`CONTEXT.md` 里写死「语音、打字」的词条随实施更新:「来源标签」(手机归指令一侧)、「权限档」与「始终允许」(只管当面来的任务);`Sources/AgentCore/PermissionState.swift` 文件头的注释同改。
+  - 修订(2026-12-24,**用户定**):「只管当面来的任务」作废,权限档与「始终允许」对哪种来源都算(ADR-0025 第 5 节)。
 - 仓库多一条 gradle 构建链,门禁按路径分流,Android 的改动不再触发 Mac 的构建部署。
 - herdr 里搬来的代码从此在两处各自演进,不建共享包(两边的业务契约不同,共享的只有约 1200 行通用层,不值得为它跨仓)。
 

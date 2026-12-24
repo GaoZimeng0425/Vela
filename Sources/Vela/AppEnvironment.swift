@@ -93,7 +93,7 @@ final class AppEnvironment: ObservableObject {
     let frontmostTracker: FrontmostTracker
     /// AX 快照器(观察 / 工具 / 指点共用一张 ref 表;指点入口按屏幕点查元素用)
     let snapshotter: AXSnapshotter
-    /// 主 Agent(ADR-0024 4.3):全机一份长期会话,只派活、转述
+    /// 主 Agent(ADR-0024 4.3):全机一份长期会话,用户唯一对话的那个;能自己动手,重活派出去
     let main: MainAgentRunner
     /// 两类 Agent 的组装:干活 Agent 池、放行中心、入口、看板到消息列表的转交
     let agents: AgentAssembly
@@ -375,8 +375,8 @@ final class AppEnvironment: ObservableObject {
                 await sessions.prune(ensureArchived: ensureArchived)
             }
         }
-        // 两类 Agent(ADR-0024 第 6 节第 6 步):干活 Agent 一次性、执行类工具在它们手里;主 Agent 是全机一份的长期会话,
-        // 用什么工具由它那份配置定(ADR-0037)——默认只派活、转述,不挂 MCP。
+        // 两类 Agent(ADR-0024 第 6 节第 6 步):干活 Agent 一次性;主 Agent 是全机一份的长期会话,两类都能动手,
+        // 用什么工具由各自的配置定(ADR-0037)——主 Agent 默认全给,不挂 MCP。
         // 启动顺序(4.6 第 6 条):看板重放完 → 干活 Agent 的适配器 → 主 Agent 的适配器 → 入口收新事件(AgentAssembly.start)
         let chatFeed = ChatFeed(contextWindow: models.contextWindow) // 标题栏「上下文 …/窗口」的分母(ADR-0026 第 3 节)
         self.chatFeed = chatFeed
@@ -411,21 +411,30 @@ final class AppEnvironment: ObservableObject {
             inner: ScreenSensor(snapshot: { await snapshotter.capture() },
                                 screenshot: { [pointingScreenshots] in await pointingScreenshots.take() }),
             masker: secrets) // 入账之前就换,会话记录里也没有真值
+        // 用电脑的那一套:主 Agent 与干活 Agent 同一份接线(ADR-0037)。屏幕占用登记全机只有这一个
+        let desktop = DesktopAccess(
+            sensors: workerSensors, context: contextState,
+            // 门控按这次调用的落点应用判(终端回车等;带 ref 按元素属主,与前台守卫同一个结果)
+            frontmostBundleID: { actionTarget.bundleID ?? "" },
+            frontmostName: { frontmostTracker.effectiveFrontmost()?.localizedName }, // 前台轨迹:系统真实前台(排除 Vela)
+            targetName: { actionTarget.name }, // 状态块另列动作目标
+            landing: { LandingExecutor(inner: $0, target: actionTarget, elements: snapshotter) },
+            drivesScreen: { ScreenTools.drivesScreen($0) })
+        // 后台命令(ADR-0039):每件任务、主 Agent 的每一轮各一份登记处,run_script 放后台的命令记在这里,结束时全部终止
+        let makeScripts: @Sendable () -> any BackgroundScripting = {
+            ScriptJobs(runner: SecretScripts(masker: secrets, shell: ShellScriptRunner(announce: scriptSandboxAnnounce)))
+        }
         // 内建的加用户定义的(ADR-0016 第 1 条)。挂了 MCP server 的,工具目录后面接上它的 MCP 工具;
         // 引用了 skill 的,开工时把那几篇拼进系统提示词
         // 一份 profile 建一个干活 Agent:启动时建一批,/reload 时按新配置再建(ConfigReloader)
         let makeWorker: @MainActor (AgentProfile) -> WorkerAgentRunner = { profile in
             WorkerAgentRunner(
-                profile: profile, model: brainModel,
+                profile: profile, occupancy: desktop.occupancy, model: brainModel,
                 tools: mcp.tools(for: profile, local: workerTools),
-                sensors: workerSensors, approvals: approvals, permissions: permissionState,
-                // 门控按这次调用的落点应用判(终端回车等;带 ref 按元素属主,与前台守卫同一个结果)
-                frontmostBundleID: { actionTarget.bundleID ?? "" },
-                landing: { LandingExecutor(inner: $0, target: actionTarget, elements: snapshotter) },
+                sensors: desktop.sensors, approvals: approvals, permissions: permissionState,
+                frontmostBundleID: desktop.frontmostBundleID, landing: desktop.landing,
                 gate: RuleTableGateKeeper(), sessions: sessions, modelName: models.decisionModelName,
-                frontmostName: { frontmostTracker.effectiveFrontmost()?.localizedName }, // 前台轨迹:系统真实前台(排除 Vela)
-                targetName: { actionTarget.name }, // 状态块另列动作目标
-                context: contextState,
+                frontmostName: desktop.frontmostName, targetName: desktop.targetName, context: desktop.context,
                 // 干活 Agent 也做摘要(运行不设步数上限,长任务会到那一步),开头的任务说明原样留着
                 compactor: models.runtime.compactor(for: .worker),
                 // 引用的 skill 开工时现读,拼在系统提示词后面(ADR-0016 第 3 条)
@@ -434,18 +443,20 @@ final class AppEnvironment: ObservableObject {
                 status: statusArbiter.presenter(for: .workerRetry),
                 // MCP 的钩子(ADR-0028 第 12 节):这件任务开工时挂在内建挂钩后面
                 mountHooks: { events in await hooks.mount(events) },
-                // 后台命令(ADR-0039):每件任务一份登记处,run_script 放后台的命令记在这里,任务结束全部终止
-                backgroundScripts: { ScriptJobs(runner: SecretScripts(masker: secrets, shell: ShellScriptRunner(announce: scriptSandboxAnnounce))) })
+                backgroundScripts: makeScripts,
+                drivesScreen: desktop.drivesScreen)
         }
         let workers = workerProfiles.map(makeWorker)
         // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)
         let mainTools = AgentAssembly.mainTools(routes: initialTable, board: taskBoard, skills: skills.mainAgent,
                                                 memory: MemoryAccess(store: memory, sessions: sessions), profiles: workerProfiles)
+        // 主 Agent 与电脑操作干活 Agent 同一套执行工具(带填密钥真值、按有没有视觉模型过滤),外加它自己那几个;
+        // 它自己那几个不填真值:派活说明里留着引用,干活 Agent 动手时才换
+        let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools)
         let main = MainAgentRunner(
             profile: mainProfile,
             // 与干活 Agent 同一个接法:配置里挂了 MCP server 的,工具目录后面接上它的 MCP 工具,每轮开头按需拉起
-            // 它自己的工具(派活、记笔记)不填真值:派活说明里留着引用,干活 Agent 动手时才换
-            model: brainModel, tools: mcp.tools(for: mainProfile, local: mainTools), status: statusArbiter.presenter(for: .mainAgent), sound: sound,
+            model: brainModel, tools: mcp.tools(for: mainProfile, local: mainLocal), status: statusArbiter.presenter(for: .mainAgent), sound: sound,
             tts: AVSpeechSynthesizerAdapter(),
             sessions: sessions, // 会话核心;重启后从这里接回上一场对话(ADR-0033 第 11.6 节)
             modelName: models.decisionModelName, feed: chatFeed,
@@ -455,10 +466,11 @@ final class AppEnvironment: ObservableObject {
             compactor: models.runtime.compactor(for: .main),
             // 配置里整篇引用的 skill 开头现读,接在系统提示词后面(ADR-0016 第 3 条)
             skillText: { names in await skills.prompt(named: names) },
-            // 调 MCP 工具的放行与干活 Agent 同一个放行中心(挂在主 Agent 名下,ADR-0037);权限档只管回应用户的话的那一轮
+            // 调 MCP 工具的放行与干活 Agent 同一个放行中心(挂在主 Agent 名下,ADR-0037);权限档每一轮都套
             approvals: approvals, permissions: permissionState,
             // MCP 的钩子(ADR-0028 第 12 节):每轮开头挂;规则表换了版就摘掉重挂
-            mountHooks: { events in await hooks.mount(events) })
+            mountHooks: { events in await hooks.mount(events) },
+            desktop: desktop, backgroundScripts: makeScripts)
         self.main = main
         // 设置页存下就换上:下一次请求用新的客户端,在途的用旧的跑完
         modelSettings = models.settings(announce: { notice.announce(.error($0, area: .node)) },
@@ -516,8 +528,8 @@ final class AppEnvironment: ObservableObject {
         self.commands = commands
         // 运行中重新加载(/reload,ADR-0031):MCP 重连、skill 重扫、干活 Agent 换 profile 与路由、主 Agent 换配置(下一轮生效)
         // 建在手机遥控的接线之前:手机来的 /reload 也走它
-        let configReloader = ConfigReloader.live(mcp: mcp, hooks: hooks, makeWorker: makeWorker, agents: agents, triggers: triggers,
-                                                 routes: routeLoader)
+        let configReloader = ConfigReloader.live(mcp: mcp, hooks: hooks, makeWorker: makeWorker, agents: agents,
+                                                 mainLocal: mainLocal, triggers: triggers, routes: routeLoader)
         self.configReloader = configReloader
         // 手机遥控(ADR-0036):令牌落在这里,第一次打开「手机」页的开关才生成;上次退出时开着,启动就把监听打开。
         // 对话服务经 extraServices 注册:发话走打字入口(带 via,ADR-0036 第 3.4 节),停止走上面那条 Esc 路

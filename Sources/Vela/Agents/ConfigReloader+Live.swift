@@ -1,3 +1,4 @@
+import AgentCore
 import EventCore
 import Foundation
 import Session
@@ -7,7 +8,8 @@ extension ConfigReloader {
     /// 主 Agent 的配置也换(下一轮生效),挂了 MCP 的按新配置重新接工具目录
     static func live(mcp: MCPMounting, hooks: HookMounting,
                      makeWorker: @escaping @MainActor (AgentProfile) -> WorkerAgentRunner,
-                     agents: AgentAssembly, triggers: TriggerSources, routes: RouteTableLoader) -> ConfigReloader {
+                     agents: AgentAssembly, mainLocal: any ToolExecuting, triggers: TriggerSources,
+                     routes: RouteTableLoader) -> ConfigReloader {
         ConfigReloader(.init(
             agentsDirectory: VelaHome.url("agents"), skillsDirectory: VelaHome.url("skills"),
             reloadMCP: { await mcp.reload() },
@@ -25,6 +27,6 @@ extension ConfigReloader {
                 }
                 return (swap, routeProblem)
             },
-            replaceMain: { profile in agents.main.replace(profile) { mcp.tools(for: $0, local: agents.tools) } }))
+            replaceMain: { profile in agents.main.replace(profile) { mcp.tools(for: $0, local: mainLocal) } }))
     }
 }

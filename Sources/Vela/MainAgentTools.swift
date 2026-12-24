@@ -5,15 +5,16 @@ import Session
 import TaskBoard
 
 /// 主 Agent 自己的工具(ADR-0024 4.1 第 3 条):派活(含捎话)、停止任务、翻记录、记下来;接了 skill 库时另有取 skill 正文
-/// (ADR-0030,只读)。这里没有执行类工具;主 Agent 能用哪些由它那份配置定(ADR-0037):配置里写了工具名单的只给名单里的,
+/// (ADR-0030,只读)。这里只有它自己的这几个;执行类工具是与干活 Agent 同一套,组装根拼在一起(`AgentAssembly.mainLocalTools`)。
+/// 主 Agent 能用哪些由它那份配置定(ADR-0037):配置里写了工具名单的只给名单里的,
 /// 挂了 MCP server 的,组装根把那些工具接在后面、调用要放行。
 /// 翻记录与记下来的实现在 `MainAgentTools+Memory.swift`。
 /// 派活与停止都是发事件:用当前这一轮输入的产出句柄发,hub 按它推深度与根序号;发不出去(路由表不收)当场返回失败。
 @MainActor
 final class MainAgentTools: ToolExecuting {
-    nonisolated static let stopToolName = "stop_task"
-    nonisolated static let searchToolName = "search_history"
-    nonisolated static let saveToolName = "save_note"
+    nonisolated static let stopToolName = MainAgentToolName.stopTask
+    nonisolated static let searchToolName = MainAgentToolName.searchHistory
+    nonisolated static let saveToolName = MainAgentToolName.saveNote
     /// 与运行器里的名字是同一个来源(skill 目录跟着这个工具走,ADR-0037 第 10 条)
     nonisolated static let loadSkillToolName = MainAgentToolName.loadSkill
 
@@ -172,7 +173,8 @@ final class MainAgentTools: ToolExecuting {
         let list = kinds.map { "\($0.id):\($0.summary)" }.joined(separator: ";")
         return [
             ToolSpec(name: TaskDispatchReceipt.toolName, description: """
-            派活:把一件要动手的事交给干活 Agent,返回任务号;结果回来会叫醒你。能派的活(kind):\(list)。\
+            派活:把一件重活(步数多、要跑很久)、能同时进行的活、或有对口专门 agent 的活交给干活 Agent(几步能做完的小事自己做),\
+            返回任务号;结果回来会叫醒你。能派的活(kind):\(list)。\
             给正在做的任务捎话(补充或纠正):只填 task_id 与 notice,不填 kind / instruction。
             """, parameters: [
                 ToolParam(type: "string", name: "kind", description: "活的类型:\(kinds.map(\.id).joined(separator: " / "))", required: false),
@@ -235,8 +237,8 @@ struct InFlightTasksContext: RuntimeContextProviding {
     }
 }
 
-/// 在途任务表后面再带一句权限档(ADR-0025):主 Agent 自己没有执行类工具,但要知道现在的档——
-/// 只读规划时别派执行类的活(派了也做不了),先跟用户说清楚、出方案;自动放行时不必让用户「准备确认」。
+/// 在途任务表后面再带一句权限档(ADR-0025):主 Agent 要知道现在的档——
+/// 只读规划时别动手、也别派执行类的活(做不了),先跟用户说清楚、出方案;自动放行时不必让用户「准备确认」。
 /// 标准档什么都不带(请求尾部与以前逐字相同);每次请求现画,切档下一步就生效
 struct PermissionAwareContext: RuntimeContextProviding {
     let base: any RuntimeContextProviding
@@ -257,7 +259,7 @@ struct PermissionAwareContext: RuntimeContextProviding {
             "权限档是「自动放行」:要确认的动作不问用户,直接做。"
         case .readOnly:
             "权限档是「只读规划」:现在只能看、不能动手——点击、打字、按键、跑脚本、跑快捷指令、退出应用都做不了,"
-                + "干活 Agent 手里只有看屏幕、查控件、查应用、打开应用。要动手的事不要派执行类的活;直接告诉用户现在是只读规划,"
+                + "你和干活 Agent 手里都只有看屏幕、查控件、查应用、打开应用。要动手的事不要做、也不要派执行类的活;直接告诉用户现在是只读规划,"
                 + "可以先出方案。用户要动手,请他把对话窗口的权限档切回「标准」或「自动放行」。"
         }
     }

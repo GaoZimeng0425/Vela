@@ -251,8 +251,8 @@ struct GatedPermissionsTests {
         #expect(log.all.map(\.always) == [false, false, false])
     }
 
-    @Test("不套权限设置的运行(Webhook、定时起头的任务):档位与清单都不管用,照旧问;也不给「始终允许」")
-    func unattendedIgnoresSettings() async throws {
+    @Test("没接权限设置的装配:档位与清单都不管用,照旧问;也不给「始终允许」")
+    func withoutSettingsAlwaysAsks() async throws {
         let inner = Inner()
         let approver = Approver(.allowed)
         let log = DecisionLog()

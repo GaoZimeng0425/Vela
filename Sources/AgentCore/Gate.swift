@@ -371,7 +371,7 @@ public struct GateDecision: Sendable, Equatable, Codable {
 /// 门控中间件:规则表裁决 → 需要时请求放行 → 交给内层执行。
 /// 默认自带新记忆 = 独立会话(ADR-0008 原语义);编排层注入共享记忆即跨运行保留放行。
 /// `permissions`(ADR-0025):权限档与「始终允许」清单,每次裁决现读;nil = 不按档位、不套清单
-/// (Webhook、定时起头的任务,与没接权限设置的装配)。
+/// (没接权限设置的装配)。
 public actor GatedExecutor: ToolExecuting {
     public nonisolated let specs: [ToolSpec]
     private let inner: any ToolExecuting

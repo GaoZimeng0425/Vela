@@ -3,7 +3,13 @@ import SessionCore
 
 /// 传感器:每轮决策前产出一次新鲜观察(工具执行后屏幕已变,ADR-0010)。
 public protocol Sensing: Sendable {
+    /// 这一步要不要采:按需看屏幕的在第一次用到屏幕之前答 false(这一步不追加观察)
+    func isDue() async -> Bool
     func observe() async -> Observation
+}
+
+extension Sensing {
+    public func isDue() async -> Bool { true }
 }
 
 /// 一次循环的结局。
@@ -91,7 +97,7 @@ public struct LoopAborted: Error {
 public struct AgentLoop: Sendable {
     private let model: any LanguageModel
     private let tools: any ToolExecuting
-    /// 每步发请求前的屏幕观察;nil = 不观察(主 Agent 只派活、不看屏幕,ADR-0024 第 6 节),这一步不追加观察
+    /// 每步发请求前的屏幕观察;nil = 不观察(profile 不看屏幕),这一步不追加观察。按需看的在 `Sensing.isDue` 里答
     private let sensors: (any Sensing)?
     private let system: String
     /// 原地打转的门槛(ADR-0024 4.4 第 8 条):连着这么多步调用都没有执行就提前收口,结局 `stuck`。
@@ -680,8 +686,10 @@ public struct AgentLoop: Sendable {
             try await recordAdded(boundary.added)
             let tail = StepTail(boundary.tail.merging(wrapUp ?? .noOpinion))
             let specs = wrapping ? [] : tools.specs
+            // 这一步看不看屏幕,一步只问一次
+            let due: (any Sensing)? = if let sensors, await sensors.isDue() { sensors } else { nil }
             let envelope = RequestEnvelope(system: system, tools: specs, runtimeContext: tail.text,
-                                           runFirstSeq: runFirstSeq, observes: sensors != nil)
+                                           runFirstSeq: runFirstSeq, observes: due != nil)
 
             /// 一次尝试。重试不再问步边界:收口、追加条目、尾部加话一步只算一次,空转识别也不会把上一步重数一遍
             func attempt(_ tryNumber: Int) async throws -> StepEnd {
@@ -693,10 +701,10 @@ public struct AgentLoop: Sendable {
                 // 「思考中」照旧在取观察之前发:界面一进这一步就知道在想了。ADR 第 3 节的示意把它画在取观察之后,
                 // 那会让界面晚一拍(等截完屏);这里不改顺序
                 try await events.emit(Thinking(step: number))
-                if let sensors {
+                if let due {
                     // 传感器负责取,「取观察之后」的挂钩负责改
                     let startedAt = Date()
-                    let taken = ObservationWillRecord(step: number, observation: await sensors.observe())
+                    let taken = ObservationWillRecord(step: number, observation: await due.observe())
                     let observation = taken.amended(by: try await events.emit(taken)).observation
                     try recordObservation(observation, milliseconds: Int64(Date().timeIntervalSince(startedAt) * 1000))
                 }

@@ -1,5 +1,17 @@
 import Foundation
 
+/// 看不看屏幕(每一步发请求前采不采观察,连同状态块、前台轨迹)。配置文件里写 true / false / "onDemand"
+public enum ScreenObservation: Sendable, Equatable, ExpressibleByBooleanLiteral {
+    /// 不看
+    case never
+    /// 按需:这次运行第一次用到屏幕(点击、打字、look、open_app……)之后的步才看——主 Agent 是长期对话,闲聊的轮不采屏
+    case onDemand
+    /// 每一步都看
+    case everyStep
+
+    public init(booleanLiteral value: Bool) { self = value ? .everyStep : .never }
+}
+
 /// 一个 agent 的定义(ADR-0016 的 AgentProfile;ADR-0024 4.1 第 2 条):系统提示词、能用哪些工具、看不看屏幕、
 /// 同时能跑几个。它吃哪些事件不写在这里,写在路由表里——干活 Agent 的 `id` 就是路由表里的节点 id 与任务类型
 /// (`task.<id>`)。内建的几份写在这里;用户在 `~/.vela/agents/<id>.json` 里定义新的一种,或同名覆盖内建的
@@ -17,15 +29,16 @@ public struct AgentProfile: Sendable, Equatable {
     /// 挂载的 MCP server(ADR-0018),按 `mcp.json` 里的名字:这些 server 的工具进这件 agent 的工具目录,
     /// 由 `toolNames` 与内建工具同一份白名单过滤。空 = 不挂
     public let mcpServers: [String]
-    /// 每一步发请求前要不要采一次屏幕观察(连同状态块、前台轨迹)
-    public let observesScreen: Bool
-    /// 会动键鼠、抢前台:这类活全机同一时刻只跑一件——两个 agent 同时对同一块屏幕点击打字会互相干扰(4.2 第 5 条)
+    /// 看不看屏幕、什么时候看
+    public let observesScreen: ScreenObservation
+    /// 会动键鼠、抢前台:开工就占住屏幕,全机同一时刻只跑一件——两个 agent 同时对同一块屏幕点击打字会互相干扰(4.2 第 5 条)。
+    /// false = 开工不占,第一次动屏幕时才占(主 Agent)
     public let usesScreen: Bool
     /// 这种活同时最多跑几件(4.2 第 5 条;默认 1)。usesScreen 的另受全机一件的限制
     public let maxConcurrent: Int
 
     public init(id: String, summary: String, systemPrompt: String, toolNames: Set<String>? = nil,
-                observesScreen: Bool = true, usesScreen: Bool = true, maxConcurrent: Int = 1,
+                observesScreen: ScreenObservation = .everyStep, usesScreen: Bool = true, maxConcurrent: Int = 1,
                 skillNames: [String] = [], mcpServers: [String] = []) {
         self.id = id
         self.summary = summary
@@ -47,14 +60,14 @@ extension AgentProfile {
     public static let mainID = "main"
 
     /// 内建的主 Agent(ADR-0024 4.1 第 2 条、ADR-0037):与干活 Agent 同一种配置,`~/.vela/agents/main.json` 同名覆盖——
-    /// 写了的字段换掉,没写的沿用这里。工具是组装根给它那几个(派活、停止任务、翻记录、记下来、取 skill 正文),
-    /// `toolNames` 为 nil = 都给;不看屏幕、不动键鼠。默认不整篇引用 skill、不挂 MCP server:要用就在配置里写上。
-    /// 不写配置文件时,发给模型的请求与以前逐字相同
+    /// 写了的字段换掉,没写的沿用这里。工具是组装根给它的那一套:与电脑操作干活 Agent 同一套执行工具,外加派活、停止任务、
+    /// 翻记录、记下来、取 skill 正文;`toolNames` 为 nil = 都给。屏幕按需看、第一次动它时才占(长期对话里大多数轮用不着屏幕)。
+    /// 默认不整篇引用 skill、不挂 MCP server:要用就在配置里写上
     public static let main = AgentProfile(
         id: mainID,
-        summary: "主 Agent:接用户的话与事件,派活、转述、记下来",
+        summary: "主 Agent:接用户的话与事件,自己动手,重活派出去,记下来",
         systemPrompt: MainAgentPrompt.text,
-        observesScreen: false, usesScreen: false)
+        observesScreen: .onDemand, usesScreen: false)
 
     /// 按任务类型找内建的干活 Agent
     public static func worker(_ kind: String) -> AgentProfile? {
