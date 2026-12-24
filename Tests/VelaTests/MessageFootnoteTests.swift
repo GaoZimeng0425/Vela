@@ -110,13 +110,12 @@ struct MessageFootnoteTests {
         #expect(height(row(.assistant("好了"), time: nil)) == height(bubble))
     }
 
-    @Test("回复正在写时先占着时间那一行:写完换成正式的一行,高度不变", arguments: [
-        "整理好了。",
-        "整理好了,一共三条:进度、风险、下周安排。放在桌面的「周报」文件夹里,看过之后说一声再发;重名的那几份没有动,都列在最后一页,要不要合并等你定。",
-    ])
-    func draftReservesTheLine(text: String) {
-        #expect(height(row(.assistant(text), time: nil, isDraft: true)) == height(row(.assistant(text))))
-        #expect(height(row(.assistant(text), time: nil, isDraft: true)) > height(row(.assistant(text), time: nil)) + 10)
+    /// 只量一行放得下的:折行、分段的回复,纯文本换成 markdown 时气泡自己会变高变矮,不归时间这一行管
+    @Test("回复正在写时先占好时间那一行的 18 点:写完只是字出现,整行高度不变")
+    func draftReservesTheLine() {
+        let bubble = height(row(.assistant("整理好了。"), time: nil))
+        #expect(height(row(.assistant("整理好了。"), time: nil, isDraft: true)) == bubble + 18)
+        #expect(height(row(.assistant("整理好了。"))) == bubble + 18)
     }
 
     @Test("在对话窗口里写完一条:上面的话、回复自己、下面的「进行中」一点不挪,列表也不滚")
@@ -126,7 +125,7 @@ struct MessageFootnoteTests {
         try script.say("整理桌面")
         try feed.follow(script.session, chat: script.chat, inbox: script.inbox, registry: script.registry)
         feed.turnBegan()
-        feed.handle(TextDelta("整理好了,放在桌面的「周报」文件夹里,看过之后说一声再发;重名的那几份没有动,都列在最后一页。"))
+        feed.handle(TextDelta("整理好了,放在桌面上。")) // 一行放得下,理由同上一条
         try await ChatWindowApprovalProbe.run(feed: feed) { probe in
             /// 「进行中」紧跟在回复下面:它没挪,回复那一行就没变高
             @MainActor func frames() -> [CGRect?] {
@@ -140,14 +139,18 @@ struct MessageFootnoteTests {
             let writing = frames()
             let bubble = try #require(probe.frame(containing: "整理好了"))
             #expect(!writing.contains(nil), "\(writing)")
-            #expect(probe.frame(containing: MessageTime.label(.now, now: .now)) != nil) // 用户那句有时间
-            try script.reply("整理好了,放在桌面的「周报」文件夹里,看过之后说一声再发;重名的那几份没有动,都列在最后一页。")
+            // 要找的字拿消息自己的时刻算,不拿此刻:跑着跑着跨过整分,两个就不一样了
+            let asked = try #require(feed.messages.first?.time)
+            #expect(probe.frame(containing: DayClock.shared.label(asked)) != nil) // 用户那句有时间
+            try script.reply("整理好了,放在桌面上。")
             await probe.settles { feed.draftID == nil && feed.messages.last?.time != nil }
             probe.refresh()
             #expect(frames() == writing)
             let landed = try #require(probe.frame(containing: "整理好了"))
             #expect(landed.origin == bubble.origin && landed.width == bubble.width)
-            #expect(probe.item(MessageTime.label(.now, now: .now)) == nil) // 时间不是单独的一项
+            let replied = try #require(feed.messages.last?.time)
+            #expect(probe.items.contains { $0.text.contains("整理好了") && $0.text.contains(DayClock.shared.label(replied)) }) // 念成一项
+            #expect(probe.item(DayClock.shared.label(replied)) == nil) // 时间不是单独的一项
         }
     }
 

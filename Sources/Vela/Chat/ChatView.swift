@@ -490,8 +490,6 @@ private final class ScrollScratch {
 enum ChatStyle {
     /// 输入卡片那一排控件的高:语音按钮、权限档选择器、发送按钮等高(DESIGN.md「浮层」)
     static let controlHeight: CGFloat = 30
-    /// 回复正文的行距,同 GitHub 主题的段落(0.25 倍字号,库里取整):正在写的纯文本照它排
-    static let replyLineSpacing = (DesignTokens.Typography.bodySize * 0.25).rounded()
     /// 消息气泡的内边距
     static let bubbleInset: CGFloat = 12
     static let bubbleVerticalInset: CGFloat = 8
@@ -741,7 +739,6 @@ struct ChatRow: View {
             assistantBubble(
                 Text(text)
                     .font(DesignTokens.Typography.body)
-                    .lineSpacing(ChatStyle.replyLineSpacing) // 与写完后的 markdown 一样高,换过去时下面的不动
                     .foregroundStyle(SurfaceColors.secondaryText))
         case .assistant(let text):
             assistantBubble(
