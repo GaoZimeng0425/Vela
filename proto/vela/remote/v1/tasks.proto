@@ -27,7 +27,7 @@ service TaskService {
 
   // 停止一件任务(同任务卡上的停止按钮,记作用户停的):在跑的取消、排队中的拿掉。返回 = 已发出,卡随后经流进「已停止」。
   // 没有这个任务号 → NOT_FOUND(no_such_task);已结束 → FAILED_PRECONDITION(task_finished)——Mac 的按钮这时静默不做,
-  // 手机要知道没停成。
+  // 手机要知道没停成。例外:它自己结束了、它派出的整棵里还有没结束的,照样放行(停的是下面那些,同 Mac 的「停掉这 N 件」)。
   rpc StopTask(StopTaskRequest) returns (StopTaskReply);
 
   // 一步的全文:按任务号与这一步的调用号,从干活 Agent 的会话记录里读工具结果全文与那条回复的用量
@@ -113,6 +113,10 @@ message TaskCard {
   repeated TaskHandling handlings = 18; // 经手记录,按 seq 升序;流上「走了一步」只带最近 20 笔,GetTask 带全部
   // 第几轮:结束后接着做一次加一;第一轮不给。已结束的卡接着做时回到没结束的列,手里在「更早的已结束」那一批的要挪出来
   optional int32 round = 19;
+  // 派它的任务号(ADR-0044);缺省 = 主 Agent 派的,或旧的 Mac。「它派出的」几件由客户端拿手里的卡按这一项现算
+  optional string dispatched_by = 20;
+  // 说完了、在等它派出去的回来;列仍是「进行中」。缺省 = 不在等,或旧的 Mac
+  optional bool waiting = 21;
 }
 
 // 看板的列:已派 → 进行中 ⇄ 等放行 → 完成 / 失败 / 已停止(名字随卡下发:column_label)

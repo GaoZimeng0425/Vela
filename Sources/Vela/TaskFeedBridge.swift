@@ -60,6 +60,18 @@ final class TaskFeedBridge {
             roundStepStart: card.steps.count - card.roundSteps.count, dispatchedBy: card.dispatchedBy)
     }
 
+    /// 等待记录:说完了、在等派出去的回来时记的那一步
+    nonisolated static func isWait(_ step: TaskStep) -> Bool {
+        step.tool == TaskDispatchReceipt.toolName && step.callID?.hasPrefix(ToolActivity.waitCallPrefix) == true
+    }
+
+    /// 与 `ChatFeed.TaskEntry.isWaiting` 同一个判定,不用为它整张卡折一遍
+    nonisolated static func isWaiting(_ card: TaskCard) -> Bool {
+        guard card.column == .running, let step = card.roundSteps.last(where: { $0.state == .running }) ?? card.roundSteps.last
+        else { return false }
+        return isWait(step)
+    }
+
     /// 卡上的一步。手机那边也从这里折,两端的动作名与说明是同一份。
     /// 没有说明的旧步骤:说明用补来的;走完了的,结果也按现在的规矩重认(分得出「未执行」与「无结果」)
     nonisolated static func step(_ step: TaskStep, fills: TaskStepBackfill.Fills = [:]) -> ChatFeed.TaskEntry.Step {
@@ -69,7 +81,7 @@ final class TaskFeedBridge {
         case .failed: .failed
         }
         // 等待记录:写「在等 N 件」,没有可点开的内容
-        if step.tool == TaskDispatchReceipt.toolName, step.callID?.hasPrefix(ToolActivity.waitCallPrefix) == true {
+        if isWait(step) {
             let count = step.note.hasPrefix(ToolActivity.action(of: ToolActivity.waitStep))
                 ? step.note.dropFirst(2).trimmingCharacters(in: .whitespaces) : step.note
             return .init(tool: ToolActivity.waitStep, note: step.note, callID: nil, detail: count, state: state)

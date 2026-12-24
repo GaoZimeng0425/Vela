@@ -43,9 +43,13 @@ public final class TaskLedger: @unchecked Sendable {
         lock.withLock { order.compactMap { cardsByID[$0] } }
     }
 
-    /// 这件派出的直接下级(派活事件里的 `by`),按建卡先后
-    public func spawned(by taskID: String) -> [String] {
-        lock.withLock { order.filter { cardsByID[$0]?.dispatchedBy == taskID } }
+    /// 谁派出了哪几件(派活事件里的 `by`):上级 → 直接下级,按建卡先后;整份看板只扫一遍
+    public func spawnedByParent() -> [String: [String]] {
+        lock.withLock {
+            order.reduce(into: [:]) { children, taskID in
+                if let parent = cardsByID[taskID]?.dispatchedBy { children[parent, default: []].append(taskID) }
+            }
+        }
     }
 
     /// 套不上而被跳过的事件(按处理先后)
@@ -193,7 +197,9 @@ enum TaskCardTransition {
             guard current.column.isFinished else {
                 throw TaskCardMismatch("任务 \(taskID) 还没结束(\(current.column.rawValue)),「没送到」套不上")
             }
-            current.handlings.append(handling(event, .undelivered))
+            var handled = handling(event, .undelivered)
+            handled.stoppedBelow = (try? TaskEventBody.decode(TaskEventBody.Undelivered.self, from: event.body))?.stoppedBelow ?? 0
+            current.handlings.append(handled)
             return current
         case .progress:
             let body = try decode(TaskEventBody.Progress.self, event)
@@ -218,9 +224,8 @@ enum TaskCardTransition {
             current.noticesRead = body.noticesRead
             current.noticesUnread = body.noticesUnread
             current.usage = body.usage ?? current.usage // 排队中就停掉的轮没有用量,原来的留着
-            // 组装根补发的「进程重启」失败(来源是组装根、原因是进程重启)不是干活 Agent 推的,不改「谁在做」
-            let reissued = event.source == appSource && reason == .processRestart
-            let worker = reissued ? current.worker : event.source
+            // 组装根补发的失败(进程重启、派活没到干活 Agent)不是干活 Agent 推的,不改「谁在做」
+            let worker = event.source == appSource ? current.worker : event.source
             return finish(current, reason == .stopped ? .stopped : .failed, event, worker: worker)
         }
     }

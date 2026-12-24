@@ -6,6 +6,9 @@ import Memory
 import Session
 import TaskBoard
 
+/// 组装根给任务池与主 Agent 工具的补发口:产出方自己交不了时,以 app 的名义在 `parent` 后面补一条任务失败
+typealias AppFailureReissue = @Sendable (_ event: SourceEvent, _ parent: SubscriberEvent) async -> SubscriberEvent?
+
 /// 两类 Agent 的组装(ADR-0024 第 6 节第 6 步):主 Agent、干活 Agent 池、放行中心、看板到消息列表的转交、两个入口。
 /// 接线按 4.6 第 6 条的启动顺序:看板重放完 → 干活 Agent 的适配器接上 → 主 Agent 的适配器接上 → 入口开始收新事件。
 @MainActor
@@ -207,7 +210,7 @@ final class AgentAssembly {
         }, screen: main.screenOccupancy, mcp: mcp, history: { [board] taskID in
             // 重启前结束的任务接着做:从看板上认它的种类、会话与轮次
             board.card(taskID: taskID).flatMap(WorkerAgentPool.Ended.init)
-        }, recordedChildren: { [board] in board.spawned(by: $0) })
+        }, recordedChildren: { [board] in board.spawnedByParent() })
         // 上次进程留下、没来得及跑的 Webhook / 定时直通事件:不自动跑,消息列表出来源标签标「未处理」
         pool.onDiscardedEntry = { [feed] event in
             feed.addUnprocessedInput(text: EntryEventText.title(event), source: EntryEventText.source(of: event.type) ?? .webhook,
@@ -220,6 +223,9 @@ final class AgentAssembly {
             feed.addNotice("\(subject)这件事已经接连派出 \(count) 件,还在继续。不想让它再派,在它的卡上停掉。")
         }
         self.pool = pool
+        let reissue = Self.appFailureReissue(hub: hub)
+        pool.reissueFailure = reissue
+        tools.reissueFailure = reissue
         // 逐个接时中途可能有 /reload 换了一批(接节点要等 hub):接之前核对它还在,去掉的不再接回来
         for id in workers.map(\.profile.id) where workers.contains(where: { $0.profile.id == id }) {
             await hub.connect(WorkerAgentNode(id: id, pool: pool))
@@ -242,6 +248,14 @@ final class AgentAssembly {
         entries.open()
         // 重启前收下、还没读的输入接着处理(ADR-0033 第 1 节第 8 条)
         main.beginServing()
+    }
+
+    /// 来源写死 app、只收 task.failed:别的类型在这里拒掉,不靠路由表(用户的表没写 app 节点时 hub 不拦)
+    static func appFailureReissue(hub: EventHub) -> AppFailureReissue {
+        { event, parent in
+            guard event.type == "task.failed" else { return nil }
+            return await hub.receive(event, from: BuiltinRoutes.appSource, after: parent)
+        }
     }
 
     /// 应用退出前:等记忆的后台写做完,最多等 `timeout`(没接记忆直接返回)

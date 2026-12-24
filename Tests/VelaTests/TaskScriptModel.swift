@@ -26,6 +26,9 @@ final class TaskScriptModel: LanguageModel, @unchecked Sendable {
         }
     }
 
+    /// 全部任务一共问了几次
+    var count: Int { lock.withLock { seen.values.reduce(0) { $0 + $1.count } } }
+
     func requests(_ task: String) -> [ModelRequest] { lock.withLock { seen[task] ?? [] } }
 
     /// 第 n 次请求里读得到的全部 user 条目

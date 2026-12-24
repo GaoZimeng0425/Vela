@@ -110,11 +110,11 @@ struct TaskKinship: Equatable {
         var head = entry
         head.instruction = String(String.UnicodeScalarView(entry.instruction.unicodeScalars.prefix(sourceLimit)))
         let folded = visible(TaskPanelLayout.title(head)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return folded.isEmpty ? entry.kind ?? "任务" : folded
+        return folded.unicodeScalars.allSatisfy(EventInputLabel.isInvisible) ? entry.kind ?? "任务" : folded
     }
 
     /// 去掉看不见的码点(零宽、标签、私用区、改书写方向的记号,判法同 `EventInputLabel.isInvisible`),空白与控制字符当空格;
-    /// 附加符号与变体选择符是字的一部分,留着,但连着的最多 `markLimit` 个
+    /// 附加符号、变体选择符与连接符 U+200C / U+200D(表情合字靠它)是字的一部分,留着,但连着的最多 `markLimit` 个
     private static func visible(_ text: String) -> String {
         var kept = String.UnicodeScalarView()
         var marks = 0
@@ -123,7 +123,8 @@ struct TaskKinship: Equatable {
             if properties.isWhitespace || properties.generalCategory == .control {
                 kept.append(" ")
                 marks = 0
-            } else if properties.generalCategory == .nonspacingMark || properties.generalCategory == .enclosingMark {
+            } else if properties.generalCategory == .nonspacingMark || properties.generalCategory == .enclosingMark
+                || scalar == "\u{200C}" || scalar == "\u{200D}" {
                 marks += 1
                 if marks <= markLimit { kept.append(scalar) }
             } else if !EventInputLabel.isInvisible(scalar) {

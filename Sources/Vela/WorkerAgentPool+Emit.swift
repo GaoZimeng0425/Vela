@@ -38,6 +38,10 @@ extension WorkerAgentPool {
     /// 停止的来源写进「已停止」结果的写法(主 Agent 的节点按它认用户手动停的)
     static let stoppedByUserValue = "user"
 
+    /// 派活事件记下了、路由表刚换过没投给干活 Agent:给那张卡补的结果
+    static let unroutedResult = WorkerTaskResult(outcome: .failed(.stopped, detail: "路由表刚换过,没派到"), journalID: nil,
+                                                 noticesRead: 0, noticesUnread: 0)
+
     func emitResult(_ task: WorkerTask, handle: EmitHandle, result: WorkerTaskResult, stoppedByUser: Bool = false) {
         progressCounts[task.taskID] = nil
         let event = Self.resultEvent(task.taskID, result: result, stoppedByUser: stoppedByUser, round: task.round)
@@ -46,10 +50,14 @@ extension WorkerAgentPool {
 
     /// reason:捎话接不上的原因;不给就是「任务已经结束」
     /// by:没送到的那句是谁发的;不给就看句柄上那条事件
+    /// 停止到的时候这件自己结束了、但停掉了它下面的几件:照实说,不写成没送到
     func emitUndelivered(_ taskID: String, handle: EmitHandle, of what: Undelivered, reason: String? = nil, by: String? = nil) {
-        let summary = (what == .stop ? "停止没送到:" : "捎话没送到:") + (reason ?? "任务已经结束")
+        let stoppedBelow = what == .stop ? delegations.stoppedBelow.removeValue(forKey: handle.event.seq) ?? 0 : 0
+        let summary = stoppedBelow > 0 ? "任务早已结束,停掉了它派出的 \(stoppedBelow) 件"
+            : (what == .stop ? "停止没送到:" : "捎话没送到:") + (reason ?? "任务已经结束")
         var body: [String: JSON] = ["of": .string(what.rawValue), "triggerSeq": .number(Double(handle.event.seq))]
         if let reason { body["reason"] = .string(reason) }
+        if stoppedBelow > 0 { body["stoppedBelow"] = .number(Double(stoppedBelow)) }
         let sender = by ?? AgentNotice.sender(of: handle.event)
         if sender != AgentProfile.mainID { body["by"] = .string(sender) }
         let event = SourceEvent(id: "\(taskID):undelivered:\(handle.event.seq)", type: "task.undelivered", subject: taskID,
@@ -58,12 +66,16 @@ extension WorkerAgentPool {
     }
 
     /// 同一件任务的事件排在上一条之后交回(交回是异步的,不排队就可能乱序,看板会套不上)
-    func emitInOrder(_ taskID: String, handle: EmitHandle, _ event: SourceEvent) {
+    func emitInOrder(_ taskID: String, handle: EmitHandle, _ event: SourceEvent, asAppIfRefused: Bool = false) {
         let previous = emitTails[taskID]?.task
         let token = UUID()
         let tail = Task { @MainActor [weak self] in
             await previous?.value
-            let sent = await handle.emit(event) != nil
+            await self?.routeProbe?(event.type, false)
+            let outcome = await handle.submit(event)
+            var sent = outcome.recorded
+            if asAppIfRefused, case .refused = outcome { sent = await self?.reissueFailure?(event, handle.event) }
+            await self?.routeProbe?(event.type, true)
             await self?.checkTransit(event, sent: sent, handle: handle)
             // 自己是这件任务最后排的一条才清掉队尾:后面又排了新的就留着
             if self?.emitTails[taskID]?.token == token { self?.emitTails[taskID] = nil }

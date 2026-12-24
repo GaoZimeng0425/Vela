@@ -42,10 +42,22 @@ extension AgentAssembly {
         let table = await installRoutes(all.map(\.profile.id))
         tools.replaceKinds(dispatchable(in: table, kinds: newKinds))
         if pool != nil {
-            for kind in removed.sorted() { await hub.disconnect(kind) }
+            for kind in removed.sorted() {
+                await takeRemaining(kind, store: store)
+                await hub.disconnect(kind)
+            }
         }
         return WorkerSwap(kinds: allKinds.sorted(), added: allKinds.subtracting(oldKinds).sorted(), removed: removed.sorted(),
                           kept: kept.sorted())
+    }
+
+    /// 装新表前刚记下、投给去掉那种的派活,节点可能还没取:断开前让它取完(取到会回「没有这种 Agent」),
+    /// 不然那张卡停在「已派」。最多等 2 秒,到点照样断开(剩下的下次启动按没跑完补失败)
+    private func takeRemaining(_ kind: String, store: EventStore?) async {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while ContinuousClock.now < deadline, (try? store?.hasPendingDelivery(for: kind)) == true {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     /// 这种活还有没有没结束的任务:池子里排队或在跑的;看板上没结束的卡;投给它、还待取的事件

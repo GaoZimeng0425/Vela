@@ -70,6 +70,15 @@ struct TaskKinshipTests {
         #expect(spent < .seconds(1))
     }
 
+    @Test("名字:表情合字与波斯文的连接符留着,连着的限个数;只剩看不见的写类型")
+    func joiners() {
+        #expect(TaskKinship.name(entry("a", "给👨\u{200D}👩\u{200D}👧订票")) == "给👨\u{200D}👩\u{200D}👧订票")
+        #expect(TaskKinship.name(entry("a", "می\u{200C}روم")) == "می\u{200C}روم")
+        let stacked = TaskKinship.name(entry("a", "a" + String(repeating: "\u{200D}\u{200C}", count: 200) + "b"))
+        #expect(stacked.unicodeScalars.count == 6 && stacked.hasSuffix("b"))
+        #expect(TaskKinship.name(entry("a", "\u{200D}\u{200D}")) == "desktop")
+    }
+
     @Test("展开那一节最多 8 件;接连派出满提醒线的最上面那件写件数,做完了的不写")
     func manyChildren() {
         let many = [entry("p", "整理", .completed)] + (1...23).map { entry("c\($0)", "第 \($0) 件", by: "p", at: Double($0)) }

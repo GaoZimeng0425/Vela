@@ -68,6 +68,8 @@ struct MainAgentNodeTests {
         }
         let tools = MainAgentTools(kinds: kinds, board: board, port: nil, skills: skills,
                                    makeTaskID: { counter += 1; return "t-\(counter)" })
+        tools.reissueFailure = AgentAssembly.appFailureReissue(hub: hub)
+        pool.reissueFailure = tools.reissueFailure
         let feed = ChatFeed()
         signal.watch(feed.objectWillChange)
         // 给了放行中心的:主 Agent 另有一个要放行的执行工具

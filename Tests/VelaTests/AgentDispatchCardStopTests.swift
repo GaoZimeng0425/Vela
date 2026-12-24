@@ -68,8 +68,7 @@ struct AgentDispatchCardStopTests {
     }
 
     private func settle(_ rig: DispatchRig) async throws {
-        try await Task.sleep(for: .milliseconds(100))
-        await rig.rig.pool.drainEmits()
+        try await quiesce(rig.rig.pool, rig.rig.store, requests: { rig.model.count })
     }
 
     @Test("根出错结束、下级还在跑:停根之后,下级的话(已在路上,或停完才发出)叫不起它", arguments: [true, false])
@@ -133,7 +132,8 @@ struct AgentDispatchCardStopTests {
         try await rig.until { rig.board.card(taskID: "t1")?.column.isFinished == true }
         // 整棵已经静下来、还没数到那一次:现在点
         var seen = -1
-        while clicked == nil, seen != model.count {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while clicked == nil, seen != model.count, ContinuousClock.now < deadline {
             seen = model.count
             try await Task.sleep(for: .milliseconds(50))
         }
@@ -141,9 +141,8 @@ struct AgentDispatchCardStopTests {
             clicked = rounds(pool)
             pool.stopFromCard(taskID: "t1")
         }
-        try await Task.sleep(for: .milliseconds(200))
-        await pool.drainEmits()
         let label = "并发 \(concurrent)、根结束后第 \(afterRequests) 次请求"
+        try await quiesce(pool, rig.store, requests: { model.count }, label)
         #expect(pool.running.isEmpty && pool.waiting.isEmpty && pool.suspended.isEmpty && pool.reviving.isEmpty, "\(label)")
         let before = try #require(clicked)
         let reopened = rounds(pool).filter { $0.value > before[$0.key, default: 1] }
@@ -249,7 +248,7 @@ struct AgentDispatchCardStopTests {
         await rig.rig.hub.receive(SourceEvent(id: "d", type: "task.rewrite", subject: "t1",
                                               body: .object(["instruction": .string("甲"), "by": .string("t1")])), from: "main")
         try await rig.until { model.requests("t1").count == 1 }
-        #expect(rig.rig.board.spawned(by: "t1") == ["t1"])
+        #expect(rig.rig.board.spawnedByParent() == ["t1": ["t1"]])
         rig.rig.pool.stopFromCard(taskID: "t1")
         try await rig.until { rig.column("t1") == .stopped }
     }

@@ -48,7 +48,7 @@ enum TaskPanelLayout {
         return found
     }
 
-    /// 分列:看板的六列依次排开;每列里新的在上,已结束的三列合起来最多 `finishedLimit` 张
+    /// 分列:看板的六列依次排开;每列里新的在上,已结束的三列收哪些同 `list`
     static func columns(_ tasks: [ChatFeed.TaskEntry]) -> [(stage: ChatFeed.TaskEntry.Stage, tasks: [ChatFeed.TaskEntry])] {
         let (active, finished) = list(tasks)
         let shown = active + finished

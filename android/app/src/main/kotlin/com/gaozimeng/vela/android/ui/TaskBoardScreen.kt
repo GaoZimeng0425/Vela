@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -31,6 +32,8 @@ import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import com.gaozimeng.vela.android.proto.TaskCard
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
+import com.gaozimeng.vela.android.tasks.TaskKinship
+import com.gaozimeng.vela.android.tasks.TaskLineage
 import com.gaozimeng.vela.android.tasks.TaskState
 import com.gaozimeng.vela.android.tasks.boardGroups
 import com.gaozimeng.vela.android.tasks.taskMetaLine
@@ -66,6 +69,7 @@ fun TaskBoardScreen(
 ) {
     val state by model.tasks.collectAsStateWithLifecycle()
     val notice by model.notice.collectAsStateWithLifecycle()
+    val stopping by model.stopping.collectAsStateWithLifecycle()
 
     // 在等的放行卡与回答的入口:多卡的新写法优先,没给就退回单卡的旧参数
     val pendings = if (pendingApprovals.isNotEmpty()) pendingApprovals else listOfNotNull(pendingApproval)
@@ -95,6 +99,7 @@ fun TaskBoardScreen(
                         selected = taskId
                     },
                     onStopTask = model::stop,
+                    stopping = stopping,
                     onLoadOlder = model::loadOlderFinished,
                     modifier = Modifier.weight(1f),
                 )
@@ -127,6 +132,7 @@ fun TaskBoardScreen(
                         request?.let { req -> { decision: ApprovalDecision -> onAnswer(req, decision) } }
                     },
                     modifier = Modifier.fillMaxSize().background(VelaColors.backdrop),
+                    onOpenTask = { selected = it },
                 )
             }
         }
@@ -161,7 +167,9 @@ private fun BoardList(
     onStopTask: (String) -> Unit,
     onLoadOlder: () -> Unit,
     modifier: Modifier = Modifier,
+    stopping: Set<String> = emptySet(),
 ) {
+    val lineage = remember(state.cards, state.olderFinished) { TaskLineage(state) }
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
         contentPadding =
@@ -182,6 +190,8 @@ private fun BoardList(
                     onStopTask = onStopTask,
                     pendings = pendings,
                     onAnswer = onAnswer,
+                    lineage = lineage,
+                    stopping = stopping,
                 )
             }
         }
@@ -197,6 +207,9 @@ private fun BoardList(
                     card = card,
                     now = now,
                     onOpen = { onOpenTask(card.taskId) },
+                    kinship = lineage.kinship(card),
+                    onStopLeftover = { onStopTask(card.taskId) },
+                    stopping = card.taskId in stopping,
                 )
             }
             if (state.canPageFinished) {
@@ -222,6 +235,8 @@ fun TaskDetailScreen(
     onBack: (() -> Unit)? = null,
     pendingApproval: ApprovalRequest? = null,
     onAnswerApproval: ((ApprovalDecision) -> Unit)? = null,
+    /** 点「由…派出」与「它派出的」那几行:进那件的详情 */
+    onOpenTask: (String) -> Unit = {},
 ) {
     LaunchedEffect(taskId) { model.openTask(taskId) }
     val state by model.tasks.collectAsStateWithLifecycle()
@@ -229,10 +244,12 @@ fun TaskDetailScreen(
     val misses by model.detailMisses.collectAsStateWithLifecycle()
     val stepDetail by model.stepDetail.collectAsStateWithLifecycle()
     val notice by model.notice.collectAsStateWithLifecycle()
+    val stopping by model.stopping.collectAsStateWithLifecycle()
 
     val loadFailed = taskId in misses
     val streamCard = state.cards.firstOrNull { it.taskId == taskId } ?: state.olderFinished.firstOrNull { it.taskId == taskId }
     val card = details[taskId] ?: streamCard
+    val lineage = remember(state.cards, state.olderFinished) { TaskLineage(state) }
 
     Box(modifier.fillMaxSize().background(VelaColors.backdrop)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -248,17 +265,23 @@ fun TaskDetailScreen(
                     modifier = Modifier.padding(DesignTokens.Spacing.xl.dp),
                 )
             } else {
-                TaskDetailList(
-                    card = card,
-                    now = now,
-                    loadedFull = details.containsKey(taskId),
-                    loadFailed = loadFailed,
-                    pendingApproval = pendingApproval,
-                    onAnswerApproval = onAnswerApproval,
-                    onStop = { model.stop(taskId) },
-                    onOpenStep = { callId -> model.openStep(taskId, callId) },
-                    modifier = Modifier.weight(1f),
-                )
+                // 换一件就是一张新页:滚动位置不沿用上一件的
+                key(taskId) {
+                    TaskDetailList(
+                        card = card,
+                        now = now,
+                        loadedFull = details.containsKey(taskId),
+                        loadFailed = loadFailed,
+                        pendingApproval = pendingApproval,
+                        onAnswerApproval = onAnswerApproval,
+                        onStop = { model.stop(taskId) },
+                        onOpenStep = { callId -> model.openStep(taskId, callId) },
+                        modifier = Modifier.weight(1f),
+                        kinship = lineage.kinship(card),
+                        onOpenTask = onOpenTask,
+                        stopping = taskId in stopping,
+                    )
+                }
             }
         }
 
@@ -292,6 +315,9 @@ internal fun TaskDetailList(
     onStop: (() -> Unit)?,
     onOpenStep: (String) -> Unit,
     modifier: Modifier = Modifier,
+    kinship: TaskKinship = TaskKinship.None,
+    onOpenTask: (String) -> Unit = {},
+    stopping: Boolean = false,
 ) {
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
@@ -317,6 +343,23 @@ internal fun TaskDetailList(
                     style = VelaType.caption,
                     color = VelaColors.textSecondary,
                 )
+                kinship.dispatcherLine?.let { line ->
+                    Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
+                    val parent = kinship.dispatcherId
+                    TaskKinshipLine(
+                        text = line,
+                        color = if (parent == null) VelaColors.textSecondary else VelaColors.primary,
+                        onClick = parent?.let { { onOpenTask(it) } },
+                    )
+                }
+                kinship.waitingLine?.let {
+                    Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
+                    TaskKinshipLine(it)
+                }
+                if (kinship.leftoverLine != null) {
+                    Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
+                    TaskLeftover(kinship, onStop, stopping = stopping)
+                }
                 if (card.hasUsage()) {
                     Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
                     Text(text = taskUsageLine(card.usage), style = VelaType.caption, color = VelaColors.textTertiary)
@@ -324,7 +367,7 @@ internal fun TaskDetailList(
                 if (isUnfinished(card.column) && onStop != null) {
                     Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-                        CapsuleButton(text = "停止这件任务", onClick = onStop, icon = MaterialSymbols.StopCircle)
+                        CapsuleButton(text = "停止这件任务", onClick = onStop, enabled = !stopping, icon = MaterialSymbols.StopCircle)
                     }
                 }
                 if (pendingApproval != null && onAnswerApproval != null && pendingApproval.taskId == card.taskId) {
@@ -341,6 +384,19 @@ internal fun TaskDetailList(
                     style = VelaType.caption,
                     color = VelaColors.textTertiary,
                 )
+            }
+        }
+        kinship.sectionTitle?.let { title ->
+            item(key = "children-header") {
+                Text(text = title, style = VelaType.label, color = VelaColors.textSecondary)
+            }
+            items(kinship.listed, key = { "c-${it.taskId}" }) { child ->
+                TaskChildRow(child = child, onOpen = { onOpenTask(child.taskId) })
+            }
+            kinship.moreLine?.let { more ->
+                item(key = "children-more") {
+                    Text(text = more, style = VelaType.caption, color = VelaColors.textTertiary)
+                }
             }
         }
         item(key = "steps-header") {

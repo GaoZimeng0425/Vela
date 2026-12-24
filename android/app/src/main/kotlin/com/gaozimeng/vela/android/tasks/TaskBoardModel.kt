@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -164,18 +166,28 @@ class TaskBoardModel(
         synchronized(detailsLock) { _stepDetail.value = null }
     }
 
+    private val _stopping = MutableStateFlow<Set<String>>(emptySet())
+
+    /** 停止发出去了、回应还没回来的任务号;这期间它的停止键点不了 */
+    val stopping: StateFlow<Set<String>> = _stopping.asStateFlow()
+
     /** 卡上的停止:停成了没有提示(卡自己经流进「已停止」),没停成给一句 */
     fun stop(taskId: String) {
+        if (taskId in _stopping.getAndUpdate { it + taskId }) return
         _notice.value = null
         scope.launch {
-            when (stream.stopTask(taskId)) {
-                TaskStream.StopOutcome.Stopped -> Unit
+            try {
+                when (stream.stopTask(taskId)) {
+                    TaskStream.StopOutcome.Stopped -> Unit
 
-                TaskStream.StopOutcome.NoSuchTask -> _notice.value = TaskNotice.StopNoSuchTask
+                    TaskStream.StopOutcome.NoSuchTask -> _notice.value = TaskNotice.StopNoSuchTask
 
-                TaskStream.StopOutcome.TaskFinished -> _notice.value = TaskNotice.StopTaskFinished
+                    TaskStream.StopOutcome.TaskFinished -> _notice.value = TaskNotice.StopTaskFinished
 
-                TaskStream.StopOutcome.Failed -> _notice.value = TaskNotice.StopFailed
+                    TaskStream.StopOutcome.Failed -> _notice.value = TaskNotice.StopFailed
+                }
+            } finally {
+                _stopping.update { it - taskId }
             }
         }
     }

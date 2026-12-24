@@ -141,8 +141,9 @@ struct WorkerAgentPoolTests {
         let pool = WorkerAgentPool(runners: runners, startupBoundary: boundary ?? 0, eventsUnderRoot: { root in
             (try? store.events(rootSeq: root).events) ?? []
         }, screen: screen, mcp: mcp, history: { board.card(taskID: $0).flatMap(WorkerAgentPool.Ended.init) },
-        recordedChildren: { board.spawned(by: $0) },
+        recordedChildren: { board.spawnedByParent() },
         afterRunReturned: afterRunReturned)
+        pool.reissueFailure = AgentAssembly.appFailureReissue(hub: hub)
         var nodes: [String: SignallingNode] = [:]
         for kind in BuiltinRoutes.workerKinds {
             let node = SignallingNode(WorkerAgentNode(id: kind, pool: pool), signal: signal)

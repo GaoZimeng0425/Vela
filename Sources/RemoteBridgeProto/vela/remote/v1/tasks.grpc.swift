@@ -189,7 +189,7 @@ extension Vela_Remote_V1_TaskService {
         /// >
         /// > 停止一件任务(同任务卡上的停止按钮,记作用户停的):在跑的取消、排队中的拿掉。返回 = 已发出,卡随后经流进「已停止」。
         /// > 没有这个任务号 → NOT_FOUND(no_such_task);已结束 → FAILED_PRECONDITION(task_finished)——Mac 的按钮这时静默不做,
-        /// > 手机要知道没停成。
+        /// > 手机要知道没停成。例外:它自己结束了、它派出的整棵里还有没结束的,照样放行(停的是下面那些,同 Mac 的「停掉这 N 件」)。
         ///
         /// - Parameters:
         ///   - request: A streaming request of `Vela_Remote_V1_StopTaskRequest` messages.
@@ -300,7 +300,7 @@ extension Vela_Remote_V1_TaskService {
         /// >
         /// > 停止一件任务(同任务卡上的停止按钮,记作用户停的):在跑的取消、排队中的拿掉。返回 = 已发出,卡随后经流进「已停止」。
         /// > 没有这个任务号 → NOT_FOUND(no_such_task);已结束 → FAILED_PRECONDITION(task_finished)——Mac 的按钮这时静默不做,
-        /// > 手机要知道没停成。
+        /// > 手机要知道没停成。例外:它自己结束了、它派出的整棵里还有没结束的,照样放行(停的是下面那些,同 Mac 的「停掉这 N 件」)。
         ///
         /// - Parameters:
         ///   - request: A request containing a single `Vela_Remote_V1_StopTaskRequest` message.
@@ -410,7 +410,7 @@ extension Vela_Remote_V1_TaskService {
         /// >
         /// > 停止一件任务(同任务卡上的停止按钮,记作用户停的):在跑的取消、排队中的拿掉。返回 = 已发出,卡随后经流进「已停止」。
         /// > 没有这个任务号 → NOT_FOUND(no_such_task);已结束 → FAILED_PRECONDITION(task_finished)——Mac 的按钮这时静默不做,
-        /// > 手机要知道没停成。
+        /// > 手机要知道没停成。例外:它自己结束了、它派出的整棵里还有没结束的,照样放行(停的是下面那些,同 Mac 的「停掉这 N 件」)。
         ///
         /// - Parameters:
         ///   - request: A `Vela_Remote_V1_StopTaskRequest` message.
@@ -732,7 +732,7 @@ extension Vela_Remote_V1_TaskService {
         /// >
         /// > 停止一件任务(同任务卡上的停止按钮,记作用户停的):在跑的取消、排队中的拿掉。返回 = 已发出,卡随后经流进「已停止」。
         /// > 没有这个任务号 → NOT_FOUND(no_such_task);已结束 → FAILED_PRECONDITION(task_finished)——Mac 的按钮这时静默不做,
-        /// > 手机要知道没停成。
+        /// > 手机要知道没停成。例外:它自己结束了、它派出的整棵里还有没结束的,照样放行(停的是下面那些,同 Mac 的「停掉这 N 件」)。
         ///
         /// - Parameters:
         ///   - request: A request containing a single `Vela_Remote_V1_StopTaskRequest` message.
@@ -907,7 +907,7 @@ extension Vela_Remote_V1_TaskService {
         /// >
         /// > 停止一件任务(同任务卡上的停止按钮,记作用户停的):在跑的取消、排队中的拿掉。返回 = 已发出,卡随后经流进「已停止」。
         /// > 没有这个任务号 → NOT_FOUND(no_such_task);已结束 → FAILED_PRECONDITION(task_finished)——Mac 的按钮这时静默不做,
-        /// > 手机要知道没停成。
+        /// > 手机要知道没停成。例外:它自己结束了、它派出的整棵里还有没结束的,照样放行(停的是下面那些,同 Mac 的「停掉这 N 件」)。
         ///
         /// - Parameters:
         ///   - request: A request containing a single `Vela_Remote_V1_StopTaskRequest` message.
@@ -1077,7 +1077,7 @@ extension Vela_Remote_V1_TaskService.ClientProtocol {
     /// >
     /// > 停止一件任务(同任务卡上的停止按钮,记作用户停的):在跑的取消、排队中的拿掉。返回 = 已发出,卡随后经流进「已停止」。
     /// > 没有这个任务号 → NOT_FOUND(no_such_task);已结束 → FAILED_PRECONDITION(task_finished)——Mac 的按钮这时静默不做,
-    /// > 手机要知道没停成。
+    /// > 手机要知道没停成。例外:它自己结束了、它派出的整棵里还有没结束的,照样放行(停的是下面那些,同 Mac 的「停掉这 N 件」)。
     ///
     /// - Parameters:
     ///   - request: A request containing a single `Vela_Remote_V1_StopTaskRequest` message.
@@ -1248,7 +1248,7 @@ extension Vela_Remote_V1_TaskService.ClientProtocol {
     /// >
     /// > 停止一件任务(同任务卡上的停止按钮,记作用户停的):在跑的取消、排队中的拿掉。返回 = 已发出,卡随后经流进「已停止」。
     /// > 没有这个任务号 → NOT_FOUND(no_such_task);已结束 → FAILED_PRECONDITION(task_finished)——Mac 的按钮这时静默不做,
-    /// > 手机要知道没停成。
+    /// > 手机要知道没停成。例外:它自己结束了、它派出的整棵里还有没结束的,照样放行(停的是下面那些,同 Mac 的「停掉这 N 件」)。
     ///
     /// - Parameters:
     ///   - message: request message to send.

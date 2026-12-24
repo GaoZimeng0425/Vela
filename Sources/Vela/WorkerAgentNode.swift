@@ -116,8 +116,14 @@ final class WorkerAgentPool {
     /// 每件任务连续被别的任务的捎话叫起来几次(ADR-0043)
     var peerStreaks: [String: Int] = [:]
     let history: @MainActor (String) -> Ended?
-    /// 看板重放认得的直接下级:重启以后池子自己的家谱是空的,停止时靠它找到下级
-    let recordedChildren: @MainActor (String) -> [String]
+    /// 看板重放认得的家谱(上级 → 直接下级):重启以后池子自己的是空的,停止时靠它找到下级。停一次问一次
+    var recordedChildren: @MainActor () -> [String: [String]]
+    /// 本节点交不出去的失败由组装根代发(`AgentAssembly.appFailureReissue`);没接时不补
+    var reissueFailure: AppFailureReissue?
+    /// 测试用:捎话查过路由、事件还没交出
+    var beforeNoticeEmit: (@MainActor () async -> Void)?
+    /// 测试用闸门:任务池派活、停任务、交结果时,事件交给 hub 之前与之后各调一次(换路由表用)
+    var routeProbe: (@MainActor (_ type: String, _ sent: Bool) async -> Void)?
     /// 每件任务交事件的队尾(同一件任务的事件按先后交回 hub)
     var emitTails: [String: (token: UUID, task: Task<Void, Never>)] = [:]
     /// 每件任务已发的进度条数(进度事件的 id = 任务号:序号)
@@ -137,7 +143,7 @@ final class WorkerAgentPool {
          eventsUnderRoot: @escaping @Sendable (Int) async -> [SubscriberEvent],
          screen: ScreenOccupancy, mcp: MCPMounting? = nil,
          history: @escaping @MainActor (String) -> Ended? = { _ in nil },
-         recordedChildren: @escaping @MainActor (String) -> [String] = { _ in [] },
+         recordedChildren: @escaping @MainActor () -> [String: [String]] = { [:] },
          afterRunReturned: (@MainActor (String) async -> Void)? = nil) {
         self.history = history
         self.recordedChildren = recordedChildren
@@ -186,7 +192,7 @@ final class WorkerAgentPool {
             }
             // 套不上的派活:任务号已知,交一条失败,卡不会停在「已派」
             guard runners[kind] != nil else {
-                return try refuse(taskID, handle: emit, detail: "任务说明读不出:没有 \(kind) 这种干活 Agent")
+                return try refuse(taskID, handle: emit, detail: "任务说明读不出:没有 \(kind) 这种干活 Agent", agentGone: true)
             }
             guard case .object(let body) = event.body, case .string(let instruction)? = body["instruction"] else {
                 return try refuse(taskID, handle: emit, detail: "任务说明读不出:正文没有 instruction")
@@ -218,12 +224,14 @@ final class WorkerAgentPool {
         }
     }
 
-    /// 套不上的派活:交「出错」的失败,再把这条投递记「出错」
-    private func refuse(_ taskID: String, handle: EmitHandle, detail: String) throws {
+    /// 套不上的派活:交「出错」的失败,再把这条投递记「出错」。
+    /// agentGone:重新加载刚去掉这种 Agent,新表里没有本节点的声明,失败交不出去时以 app 名义补
+    private func refuse(_ taskID: String, handle: EmitHandle, detail: String, agentGone: Bool = false) throws {
         progressCounts[taskID] = nil
         let result = WorkerTaskResult(outcome: .failed(.error, detail: detail), journalID: nil, noticesRead: 0, noticesUnread: 0)
         _ = noteArrival(taskID, rootSeq: handle.event.rootSeq)
-        emitInOrder(taskID, handle: handle, addressed(Self.resultEvent(taskID, result: result), to: resultRecipient(of: taskID)))
+        emitInOrder(taskID, handle: handle, addressed(Self.resultEvent(taskID, result: result), to: resultRecipient(of: taskID)),
+                    asAppIfRefused: agentGone)
         throw WorkerDeliveryRejected(description: detail)
     }
 
@@ -386,7 +394,12 @@ final class WorkerAgentPool {
                     stopped: Bool, stoppedFromOutside: Bool) {
         let revives = !stopped && !stoppedFromOutside && !late.contains { $0.of == .stop }
         var messages: [(EmitHandle, UserMessage)] = []
-        for item in late where !(item.of == .stop && stopped) {
+        for item in late {
+            // 停下了:那条停止不用回话,记的件数不留
+            if item.of == .stop, stopped {
+                delegations.stoppedBelow[item.handle.event.seq] = nil
+                continue
+            }
             if revives, let message = item.message {
                 messages.append((item.handle, message))
             } else {

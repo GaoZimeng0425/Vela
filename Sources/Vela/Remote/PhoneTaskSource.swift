@@ -1,3 +1,4 @@
+import AgentCore
 import Foundation
 import GRPCCore
 import RemoteBridge
@@ -56,12 +57,25 @@ final class PhoneTaskSource: RemoteTaskSource {
         }
     }
 
-    /// 停止:卡不在 → 没有这个任务号;已结束(完成、失败、已停止)→ 停不了;
-    /// 其余照 Mac 的按钮把停止发出去(`stopFromCard` 对已结束的本就静默不做)
+    /// 停止:卡不在 → 没有这个任务号;自己和派出的整棵都已结束(完成、失败、已停止)→ 停不了;
+    /// 其余照 Mac 的按钮把停止发出去(`stopFromCard`:自己结束了的停它下面那些)
     func stop(taskID: String) -> RemoteTaskStopOutcome {
         guard let card = ledger.card(taskID: taskID) else { return .noSuchTask }
-        guard !card.column.isFinished else { return .finished }
+        guard !card.column.isFinished || hasUnfinishedBelow(taskID) else { return .finished }
         return stopTask(taskID) ? .issued : .notReady
+    }
+
+    /// 它派出的整棵里还有没结束的;看板的记号成环走到见过的为止
+    private func hasUnfinishedBelow(_ taskID: String) -> Bool {
+        let children = ledger.spawnedByParent()
+        var seen: Set<String> = [taskID]
+        var frontier = children[taskID] ?? []
+        while let next = frontier.popLast() {
+            guard seen.insert(next).inserted else { continue }
+            if ledger.card(taskID: next)?.column.isFinished == false { return true }
+            frontier += children[next] ?? []
+        }
+        return false
     }
 
     /// 一步的全文:会话记录 id 与这一步的调用号都在卡上,按它们读;哪一段缺了都取不到
@@ -114,7 +128,10 @@ final class PhoneTaskSource: RemoteTaskSource {
             $0.startedAtMs = ms(card.startedAt)
             $0.endedAtMs = ms(card.endedAt)
             $0.steps = card.steps.map { step($0, fills: fills) }
-            $0.stepCount = Int32(card.steps.count)
+            // 等待那一步只是展示,不算一步(同 Mac 的统计)
+            $0.stepCount = Int32(card.steps.count { !TaskFeedBridge.isWait($0) })
+            if let by = card.dispatchedBy { $0.dispatchedBy = by }
+            if TaskFeedBridge.isWaiting(card) { $0.waiting = true }
             if card.round > 1 { $0.round = Int32(card.round) }
             $0.conclusion = card.conclusion ?? ""
             if let reason = card.failureReason {
@@ -144,7 +161,8 @@ final class PhoneTaskSource: RemoteTaskSource {
                         $0.text = "要求停止"
                     case .undelivered:
                         $0.action = .undelivered
-                        $0.text = "捎话或停止没送到"
+                        $0.text = handling.stoppedBelow > 0
+                            ? "它早已结束,停掉了它派出的 \(handling.stoppedBelow) 件" : "捎话或停止没送到"
                     }
                 }
             }
