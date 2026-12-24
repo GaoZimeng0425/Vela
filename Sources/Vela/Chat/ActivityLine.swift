@@ -148,8 +148,8 @@ struct SweepingText: View {
     var body: some View {
         if isOn, !reduceMotion {
             Text(text).overlay {
-                TimelineView(.animation(minimumInterval: Self.frame)) { context in
-                    let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.period) / Self.period
+                OnScreenTimeline(interval: Self.frame) { date in
+                    let turn = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.period) / Self.period
                     // 亮带从左边之外走到右边之外
                     let center = turn * 2 - 0.5
                     LinearGradient(colors: [.clear, SurfaceColors.text, .clear],

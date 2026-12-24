@@ -665,6 +665,8 @@ struct ChatSendButton: View {
 private struct TypingIndicator: View {
     // 系统开了「减少动态效果」:三个点不跳,静态地亮着(DESIGN.md「动效」)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 亮着的那个点多久换一个
+    private static let beat: TimeInterval = 0.3
 
     var body: some View {
         HStack(spacing: 0) {
@@ -672,11 +674,12 @@ private struct TypingIndicator: View {
                 if reduceMotion {
                     dots(lit: [0, 1, 2])
                 } else {
-                    TimelineView(.animation(minimumInterval: 0.15)) { context in
-                        dots(lit: [Int(context.date.timeIntervalSinceReferenceDate / 0.3) % 3])
+                    OnScreenTimeline(interval: Self.beat) { date in
+                        dots(lit: [Int((date.timeIntervalSinceReferenceDate / Self.beat).rounded()) % 3])
                     }
                 }
             }
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel("进行中")
             Spacer(minLength: ChatStyle.sideGap)
         }

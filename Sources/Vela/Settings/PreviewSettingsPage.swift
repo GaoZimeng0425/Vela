@@ -126,41 +126,6 @@ struct PreviewSection<Sample: View>: View {
     }
 }
 
-/// 报告这一页此刻看不看得见:窗口关掉、收起、被别的窗口完全盖住都算看不见(系统的「遮挡状态」管这三样)。
-/// 循环动画据此停下——看不见的窗口里它照样每帧重排
-private struct WindowVisibilityReader: NSViewRepresentable {
-    let onChange: @MainActor (Bool) -> Void
-
-    func makeNSView(context: Context) -> WindowVisibilityView { WindowVisibilityView(onChange: onChange) }
-    func updateNSView(_ view: WindowVisibilityView, context: Context) {}
-}
-
-final class WindowVisibilityView: NSView {
-    private let onChange: @MainActor (Bool) -> Void
-
-    init(onChange: @escaping @MainActor (Bool) -> Void) {
-        self.onChange = onChange
-        super.init(frame: .zero)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
-        if let window {
-            NotificationCenter.default.addObserver(self, selector: #selector(report), name: NSWindow.didChangeOcclusionStateNotification,
-                                                   object: window)
-        }
-        Task { @MainActor [weak self] in self?.report() } // 不在视图更新中改状态
-    }
-
-    @objc private func report() {
-        onChange(window?.occlusionState.contains(.visible) == true)
-    }
-}
-
 /// 预览底板:桌面壁纸质感的渐变 + 两团柔光,让玻璃的「透」看得出来。浅色、深色外观各配一张桌面。
 struct DeskBackdrop<Content: View>: View {
     let scheme: ColorScheme
