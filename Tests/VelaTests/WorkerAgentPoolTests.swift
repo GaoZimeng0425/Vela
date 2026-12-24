@@ -119,7 +119,8 @@ struct WorkerAgentPoolTests {
                  screen: ScreenOccupancy = ScreenOccupancy(),
                  tools: any ToolExecuting = Tools(), sessions: AgentSessions = AgentSessions(),
                  before: (EventHub) async -> Void = { _ in },
-                 afterRunReturned: (@MainActor (String) async -> Void)? = nil) async -> Rig {
+                 afterRunReturned: (@MainActor (String) async -> Void)? = nil,
+                 gate: (@MainActor (WorkerAgentRunner.GatePoint, String) async -> Void)? = nil) async -> Rig {
         let store = given ?? EventStore.inMemory()
         let hub = EventHub(store: store, routes: routes)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
@@ -135,9 +136,11 @@ struct WorkerAgentPoolTests {
                               sensors: Screen(), approvals: approvals, permissions: PermissionState(),
                               frontmostBundleID: { nil }, landing: { $0 }, sessions: sessions)
         }
+        for runner in runners { runner.testGate = gate }
         let pool = WorkerAgentPool(runners: runners, startupBoundary: boundary ?? 0, eventsUnderRoot: { root in
             (try? store.events(rootSeq: root).events) ?? []
-        }, screen: screen, mcp: mcp, afterRunReturned: afterRunReturned)
+        }, screen: screen, mcp: mcp, history: { board.card(taskID: $0).flatMap(WorkerAgentPool.Ended.init) },
+        afterRunReturned: afterRunReturned)
         var nodes: [String: SignallingNode] = [:]
         for kind in BuiltinRoutes.workerKinds {
             let node = SignallingNode(WorkerAgentNode(id: kind, pool: pool), signal: signal)

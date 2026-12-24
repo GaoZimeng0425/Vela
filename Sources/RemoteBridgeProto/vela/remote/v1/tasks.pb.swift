@@ -588,6 +588,16 @@ public nonisolated struct Vela_Remote_V1_TaskCard: @unchecked Sendable {
     set {_uniqueStorage()._handlings = newValue}
   }
 
+  /// 第几轮:结束后接着做一次加一;第一轮不给。已结束的卡接着做时回到没结束的列,手里在「更早的已结束」那一批的要挪出来
+  public var round: Int32 {
+    get {_storage._round ?? 0}
+    set {_uniqueStorage()._round = newValue}
+  }
+  /// Returns true if `round` has been explicitly set.
+  public var hasRound: Bool {_storage._round != nil}
+  /// Clears the value of `round`. Subsequent reads from it will return its default value.
+  public mutating func clearRound() {_uniqueStorage()._round = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -1135,7 +1145,7 @@ nonisolated extension Vela_Remote_V1_StepDetailReply: SwiftProtobuf.Message, Swi
 
 nonisolated extension Vela_Remote_V1_TaskCard: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".TaskCard"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}task_id\0\u{1}version\0\u{1}kind\0\u{1}instruction\0\u{1}column\0\u{3}column_label\0\u{1}worker\0\u{3}dispatched_at_ms\0\u{3}started_at_ms\0\u{3}ended_at_ms\0\u{1}steps\0\u{3}step_count\0\u{1}conclusion\0\u{1}failure\0\u{1}usage\0\u{3}notices_read\0\u{3}notices_unread\0\u{1}handlings\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}task_id\0\u{1}version\0\u{1}kind\0\u{1}instruction\0\u{1}column\0\u{3}column_label\0\u{1}worker\0\u{3}dispatched_at_ms\0\u{3}started_at_ms\0\u{3}ended_at_ms\0\u{1}steps\0\u{3}step_count\0\u{1}conclusion\0\u{1}failure\0\u{1}usage\0\u{3}notices_read\0\u{3}notices_unread\0\u{1}handlings\0\u{1}round\0")
 
   fileprivate class _StorageClass {
     var _taskID: String = String()
@@ -1156,6 +1166,7 @@ nonisolated extension Vela_Remote_V1_TaskCard: SwiftProtobuf.Message, SwiftProto
     var _noticesRead: Int32? = nil
     var _noticesUnread: Int32? = nil
     var _handlings: [Vela_Remote_V1_TaskHandling] = []
+    var _round: Int32? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1184,6 +1195,7 @@ nonisolated extension Vela_Remote_V1_TaskCard: SwiftProtobuf.Message, SwiftProto
       _noticesRead = source._noticesRead
       _noticesUnread = source._noticesUnread
       _handlings = source._handlings
+      _round = source._round
     }
   }
 
@@ -1220,6 +1232,7 @@ nonisolated extension Vela_Remote_V1_TaskCard: SwiftProtobuf.Message, SwiftProto
         case 16: try { try decoder.decodeSingularInt32Field(value: &_storage._noticesRead) }()
         case 17: try { try decoder.decodeSingularInt32Field(value: &_storage._noticesUnread) }()
         case 18: try { try decoder.decodeRepeatedMessageField(value: &_storage._handlings) }()
+        case 19: try { try decoder.decodeSingularInt32Field(value: &_storage._round) }()
         default: break
         }
       }
@@ -1286,6 +1299,9 @@ nonisolated extension Vela_Remote_V1_TaskCard: SwiftProtobuf.Message, SwiftProto
       if !_storage._handlings.isEmpty {
         try visitor.visitRepeatedMessageField(value: _storage._handlings, fieldNumber: 18)
       }
+      try { if let v = _storage._round {
+        try visitor.visitSingularInt32Field(value: v, fieldNumber: 19)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -1313,6 +1329,7 @@ nonisolated extension Vela_Remote_V1_TaskCard: SwiftProtobuf.Message, SwiftProto
         if _storage._noticesRead != rhs_storage._noticesRead {return false}
         if _storage._noticesUnread != rhs_storage._noticesUnread {return false}
         if _storage._handlings != rhs_storage._handlings {return false}
+        if _storage._round != rhs_storage._round {return false}
         return true
       }
       if !storagesAreEqual {return false}

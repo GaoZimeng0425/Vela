@@ -616,6 +616,10 @@ struct RemoteTaskServiceTests {
 
         // 空列表的第一页与边界不在已结束的卡里
         #expect(RemoteTaskService.finishedPage([], afterBoundary: nil, limit: 50)?.cards.isEmpty == true)
-        #expect(RemoteTaskService.finishedPage(few, afterBoundary: "u-1", limit: 50) == nil)
+        #expect(RemoteTaskService.finishedPage(few, afterBoundary: "nope", limit: 50) == nil)
+        // 游标指着的那件接着做、又没结束了:照样从它的位置往前翻
+        let resumed = [Self.card("f-1", version: 1, column: .completed), Self.card("f-2", version: 2, column: .running),
+                       Self.card("f-3", version: 1, column: .completed)]
+        #expect(RemoteTaskService.finishedPage(resumed, afterBoundary: "f-2", limit: 50)?.cards.map(\.taskID) == ["f-1"])
     }
 }

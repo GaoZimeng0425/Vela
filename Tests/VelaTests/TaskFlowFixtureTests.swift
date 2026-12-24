@@ -126,7 +126,9 @@ struct TaskFlowFixtureTests {
 
         /// 翻页的一页:更早的一批(旧 → 新)插到最前,游标换成回复里的
         mutating func applyFinishedPage(_ reply: Vela_Remote_V1_ListFinishedTasksReply) {
-            olderFinished = Array(reply.cards) + olderFinished
+            // 看板上已经有的以看板那份为准,不在「更早的已结束」里再出一张
+            let onBoard = Set(cards.map(\.taskID))
+            olderFinished = reply.cards.filter { !onBoard.contains($0.taskID) } + olderFinished
             olderMore = reply.more
             if !reply.nextCursor.isEmpty { cursor = reply.nextCursor }
         }

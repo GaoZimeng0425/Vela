@@ -77,10 +77,17 @@ extension ChatFeed {
         /// 派出与结束的时刻(看板上卡的时刻,取自事件;任务面板按它排先后)
         public var dispatchedAt: TimeInterval?
         public var endedAt: TimeInterval?
+        /// 第几轮(结束后接着做一次加一)
+        public var round: Int
+        /// 本轮的步骤从 `steps` 的第几个起
+        public var roundStepStart: Int
 
         public init(taskID: String, kind: String?, instruction: String, stage: Stage, worker: String? = nil,
                     steps: [Step] = [], conclusion: String? = nil, failure: String? = nil, journalID: String? = nil,
-                    dispatchedAt: TimeInterval? = nil, endedAt: TimeInterval? = nil) {
+                    dispatchedAt: TimeInterval? = nil, endedAt: TimeInterval? = nil, round: Int = 1,
+                    roundStepStart: Int = 0) {
+            self.round = round
+            self.roundStepStart = roundStepStart
             self.taskID = taskID
             self.kind = kind
             self.instruction = instruction
@@ -94,9 +101,14 @@ extension ChatFeed {
             self.endedAt = endedAt
         }
 
-        /// 当前这一步:在跑的那一步,两步之间(模型在想)是刚走完的那一步;任务结束了就没有
+        /// 卡上标的轮次;第一轮不标
+        public var roundLabel: String? { round > 1 ? "第 \(round) 轮" : nil }
+
+        /// 当前这一步:本轮在跑的那一步,两步之间(模型在想)是刚走完的那一步;任务结束了、这一轮还没走第一步就没有
         public var currentStep: Step? {
-            stage.isFinished ? nil : steps.last { $0.state == .running } ?? steps.last
+            guard !stage.isFinished else { return nil }
+            let thisRound = steps.dropFirst(roundStepStart)
+            return thisRound.last { $0.state == .running } ?? thisRound.last
         }
     }
 

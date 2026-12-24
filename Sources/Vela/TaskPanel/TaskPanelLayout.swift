@@ -41,6 +41,11 @@ enum TaskPanelLayout {
 
     static let columnOrder: [ChatFeed.TaskEntry.Stage] = [.dispatched, .running, .awaitingApproval, .completed, .failed, .stopped]
 
+    /// 关掉过、而且还是关时那一轮的
+    static func stillDismissed(_ dismissed: [String: Int], tasks: [String: ChatFeed.TaskEntry]) -> Set<String> {
+        Set(dismissed.filter { tasks[$0.key]?.round == $0.value }.keys)
+    }
+
     /// 浮窗:该开着的任务——没结束、用户也没关掉它那扇的;已经开着的结束了也留着(让人看到结局),直到用户关掉
     static func floatingIDs(_ tasks: [ChatFeed.TaskEntry], open: Set<String>, dismissed: Set<String>) -> Set<String> {
         var ids = Set(tasks.filter { !$0.stage.isFinished }.map(\.taskID)).subtracting(dismissed)

@@ -164,6 +164,7 @@ struct TaskFloatingPanel: View {
         VStack(spacing: TaskPanelMetrics.floatingSpacing) {
             HStack(spacing: 0) {
                 StageBadge(stage: entry?.stage)
+                RoundMark(label: entry?.roundLabel).padding(.leading, ActivityMetrics.iconGap)
                 Spacer(minLength: 0)
                 TaskStopButton(taskID: taskID, entry: entry, stop: actions.stop)
             }

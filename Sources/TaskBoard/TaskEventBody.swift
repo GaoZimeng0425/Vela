@@ -10,7 +10,7 @@ enum TaskEventBody {
     }
 
     /// task.progress:{"phase": 见 ProgressPhase, "tool": 工具名, "callID": 调用 id, "detail": 这一步的说明(stepStart、step),
-    /// "note": 一句话结果, "ok": 成没成(step), "journalID": 会话记录 id(start)}。
+    /// "note": 一句话结果, "ok": 成没成(step), "journalID": 会话记录 id(start), "round": 第几轮(restart)}。
     /// `detail`、`ok` 与 stepStart 是 2026-12-23 加的,早先的事件没有
     struct Progress: Decodable {
         let phase: ProgressPhase
@@ -20,6 +20,8 @@ enum TaskEventBody {
         let journalID: String?
         let detail: String?
         let ok: Bool?
+        /// restart:开的是第几轮
+        let round: Int?
     }
 
     enum ProgressPhase: String, Decodable {
@@ -33,6 +35,8 @@ enum TaskEventBody {
         case stepStart
         /// 走完一步:开始时添的那一行改状态;没有那一行(早先的事件、被循环拦下的调用)就添一行。不换列
         case step
+        /// 结束的任务接着做:完成、失败、已停止 → 已派,开下一轮
+        case restart
     }
 
     /// 两种结果事件的正文共用的键

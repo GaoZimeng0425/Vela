@@ -111,6 +111,8 @@ message TaskCard {
   optional int32 notices_read = 16;    // 捎话读到几条(结果事件里报的)
   optional int32 notices_unread = 17;  // 捎话没读几条
   repeated TaskHandling handlings = 18; // 经手记录,按 seq 升序;流上「走了一步」只带最近 20 笔,GetTask 带全部
+  // 第几轮:结束后接着做一次加一;第一轮不给。已结束的卡接着做时回到没结束的列,手里在「更早的已结束」那一批的要挪出来
+  optional int32 round = 19;
 }
 
 // 看板的列:已派 → 进行中 ⇄ 等放行 → 完成 / 失败 / 已停止(名字随卡下发:column_label)

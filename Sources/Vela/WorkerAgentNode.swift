@@ -32,11 +32,12 @@ struct WorkerDeliveryRejected: Error, CustomStringConvertible {
 
 /// 全部干活 Agent 的运行与排队(ADR-0024 4.2 第 5、8、9 条):
 /// - 任务事件:有空位就起一次运行,没空位排队(先来后到);空位 = 这种活没到并发上限,且会动键鼠的活要屏幕没人占着(全机同一时刻只归一个 Agent);
-/// - 捎话:在跑的放进那次运行的插队格;排队中的附在任务上,开工后第一个步边界读到;已经结束的回一条 task.undelivered;
+/// - 捎话:在跑的放进那次运行的插队格;排队中的附在任务上,开工后第一个步边界读到;已经结束的打开它原来的会话再开一轮
+///   (先发一条「重新开始」进度让卡回到「已派」,之后与新任务同一套排队),开不了的回一条带原因的 task.undelivered;
 /// - 停止:在跑的取消那次运行(交「已停止」的失败);排队中的拿掉、自己发同样的失败,不起运行;已经结束的回「没送到」;
 /// - 运行中的进度与结果都经那条任务事件的产出句柄交回(深度、根序号由 hub 推算),同一件任务的事件按先后交。
 /// 放话、停止与运行结束都在主线程上依次发生,不会两头同时发生;运行收尾时插队格已关、结果还没发出的那一小段里到的
-/// 捎话与停止,等结果发出之后再回「没送到」——看板要求「没送到」落在已结束的卡上。
+/// 捎话与停止,等结果发出之后再处理:捎话接着开下一轮(这次是被停下的除外),停止回「没送到」——看板要求「没送到」落在已结束的卡上。
 @MainActor
 final class WorkerAgentPool {
     private struct Waiting {
@@ -56,9 +57,32 @@ final class WorkerAgentPool {
         var steeredProblems: Set<String> = []
         var run: Task<Void, Never>?
         /// 收尾时才到、等结果发出后再回「没送到」的捎话与停止
-        var late: [(handle: EmitHandle, of: Undelivered)] = []
+        var late: [(handle: EmitHandle, of: Undelivered, message: UserMessage?)] = []
+        /// 会话打开、插队格可用了没有(收到过 .started)
+        var started = false
+        /// 会话打开之前到的捎话:打开时按先后放进插队格
+        var unstarted: [(handle: EmitHandle, message: UserMessage)] = []
         /// 用户在任务卡 / 任务面板上点了停止:「已停止」的结果带上来源,主 Agent 据此转述
         var stoppedByUser = false
+    }
+
+    /// 正在核对旧会话、还没排进队的那件:这当口又到的捎话与停止记在这里
+    private struct Revival {
+        var notices: [(handle: EmitHandle, message: UserMessage)] = []
+        /// 卡上点过停止
+        var stoppedByUser = false
+        /// 主 Agent 的停止:取消得了重开就算送到,本来就接不上的回「没送到」
+        var stops: [EmitHandle] = []
+        var stopped: Bool { stoppedByUser || !stops.isEmpty }
+    }
+
+    /// 结束了的任务接着做要用的几样
+    struct Ended: Sendable, Equatable {
+        let kind: String
+        /// 原来那场会话;没开工过为 nil
+        let sessionID: String?
+        let round: Int
+        let instruction: String
     }
 
     /// 没送到的是什么
@@ -66,13 +90,17 @@ final class WorkerAgentPool {
         case notice, stop
     }
 
-    private var runners: [String: WorkerAgentRunner]
+    private(set) var runners: [String: WorkerAgentRunner]
     /// 本次打开日志库时的启动界线:不大于它的投递是上次进程留下的
-    private let startupBoundary: Int
+    let startupBoundary: Int
     /// 屏幕占用登记,与各运行器同一份:会动屏幕的任务从开工占到结束;主 Agent 占着时排队
     private let screen: ScreenOccupancy
     private var waiting: [Waiting] = []
     private var running: [String: Running] = [:]
+    /// 本进程里结束的任务;重启前结束的问 `history`(看板)
+    private var ended: [String: Ended] = [:]
+    private var reviving: [String: Revival] = [:]
+    private let history: @MainActor (String) -> Ended?
     /// 每件任务交事件的队尾(同一件任务的事件按先后交回 hub)
     private var emitTails: [String: (token: UUID, task: Task<Void, Never>)] = [:]
     /// 每件任务已发的进度条数(进度事件的 id = 任务号:序号)
@@ -85,12 +113,15 @@ final class WorkerAgentPool {
     /// 由组装根接到消息列表;没接时只是不显示(投递照样记出错)
     var onDiscardedEntry: (@MainActor (SubscriberEvent) -> Void)?
     /// 按根序号查日志里的事件(直通前查这条入口是否已套出过任务)
-    private let eventsUnderRoot: @Sendable (Int) async -> [SubscriberEvent]
+    let eventsUnderRoot: @Sendable (Int) async -> [SubscriberEvent]
 
     /// eventsUnderRoot:组装根传 `{ (try? await hub.store?.events(rootSeq: $0).events) ?? [] }`
     init(runners: [WorkerAgentRunner], startupBoundary: Int,
          eventsUnderRoot: @escaping @Sendable (Int) async -> [SubscriberEvent],
-         screen: ScreenOccupancy, mcp: MCPMounting? = nil, afterRunReturned: (@MainActor (String) async -> Void)? = nil) {
+         screen: ScreenOccupancy, mcp: MCPMounting? = nil,
+         history: @escaping @MainActor (String) -> Ended? = { _ in nil },
+         afterRunReturned: (@MainActor (String) async -> Void)? = nil) {
+        self.history = history
         self.runners = Dictionary(uniqueKeysWithValues: runners.map { ($0.profile.id, $0) })
         self.startupBoundary = startupBoundary
         self.eventsUnderRoot = eventsUnderRoot
@@ -152,55 +183,11 @@ final class WorkerAgentPool {
         }
     }
 
-    // MARK: - 直通
-
-    /// 直通任务事件里资料段的字段名(看板不读它)。
-    /// 不变式:写入方必须先用 EventInputLabel.escape 转义(EntryEventText.passThroughMaterial 已做),
-    /// 否则外来正文能在干活 Agent 的开场里伪造出〔…〕标签行与资料段起头行
-    static let materialField = "material"
-
-    /// 直通任务的任务号:入口事件的序号 + 干活 Agent 类型——同一条入口直通给几种干活 Agent 就是几件任务,
-    /// 各自建卡、各自结果、重启时各自补失败;同一条入口对同一种干活 Agent 只套出一件(重交时 hub 按 id 去重)
-    static func passThroughTaskID(_ entry: SubscriberEvent, kind: String) -> String {
-        "ev-\(entry.seq)-\(kind)"
-    }
-
-    /// 直通(ADR-0024 4.10):用户表把 webhook.* / schedule.* 直接路由给这种干活 Agent 时,套成一条 task.<kind>
-    /// 经本节点的产出句柄交回——说明取自配置(看板卡上显示它),外来正文只进资料段;之后看板建卡、本节点接活,
-    /// 与主 Agent 派的活走同一条路(路由规则 8 保证这条 task.<kind> 能回到本节点与看板)。
-    /// 等 hub 收下(或说重复)再返回:返回之后这条入口投递才记「已处理」。
-    /// 先查日志:这条入口已经套出过这件任务(上次交进了日志、投递却没来得及记完)就不再交,也不报「未处理」。
-    /// 已知限制:查日志出错时 eventsUnderRoot 返回空,重启时这条会多报一行「未处理」(不影响任务本身)
-    /// 上次进程留下、还待取的:不自动跑,交给 onDiscardedEntry 上屏「未处理」,投递记出错
-    func passThrough(_ event: SubscriberEvent, emit: EmitHandle, node: String) async throws {
-        let taskID = Self.passThroughTaskID(event, kind: node)
-        let logged = await eventsUnderRoot(event.rootSeq)
-        if logged.contains(where: { $0.type == "task.\(node)" && $0.subject == taskID }) { return }
-        guard event.seq > startupBoundary else {
-            onDiscardedEntry?(event)
-            throw WorkerDeliveryRejected.discardedOnRestart
-        }
-        guard runners[node] != nil else { throw WorkerDeliveryRejected(description: "没有 \(node) 这种干活 Agent,直通不了") }
-        guard let instruction = EntryEventText.instruction(event) else {
-            throw WorkerDeliveryRejected(description: "「\(event.type)」的正文没有 instruction,直通不了")
-        }
-        guard TaskDispatchReceipt.isWellFormedTaskID(taskID) else {
-            throw WorkerDeliveryRejected(description: "直通任务号 \(taskID) 写法不合格,直通不了")
-        }
-        let dispatch = SourceEvent(
-            id: taskID, type: "task.\(node)", subject: taskID, summary: EntryEventText.title(event),
-            body: .object(["instruction": .string(instruction),
-                           Self.materialField: .string(EntryEventText.passThroughMaterial(event))]))
-        // 重复 = 早就交进去了,按成功
-        guard await emit.submit(dispatch) != .refused else {
-            throw WorkerDeliveryRejected(description: "直通的 task.\(node) 没交进事件日志(路由表没声明 \(node) 产出它,或日志库写不进)")
-        }
-    }
-
     /// 套不上的派活:交「出错」的失败,再把这条投递记「出错」
     private func refuse(_ taskID: String, handle: EmitHandle, detail: String) throws {
-        emitResult(taskID, handle: handle, result: WorkerTaskResult(outcome: .failed(.error, detail: detail), journalID: nil,
-                                                                    noticesRead: 0, noticesUnread: 0))
+        progressCounts[taskID] = nil
+        let result = WorkerTaskResult(outcome: .failed(.error, detail: detail), journalID: nil, noticesRead: 0, noticesUnread: 0)
+        emitInOrder(taskID, handle: handle, Self.resultEvent(taskID, result: result))
         throw WorkerDeliveryRejected(description: detail)
     }
 
@@ -215,25 +202,100 @@ final class WorkerAgentPool {
     // MARK: - 捎话与停止
 
     private func notice(_ taskID: String, _ message: UserMessage, handle: EmitHandle) {
-        if let index = waiting.firstIndex(where: { $0.task.taskID == taskID }) {
-            waiting[index].notices.append(message)
-        } else if let run = running[taskID] {
-            // 插队格是那次运行的会话长住的:经运行器往里放;放不进(收尾中、插队格已不再读)记下等结果发出后回「没送到」
-            if runners[run.task.kind]?.steer(taskID: taskID, message) != true { running[taskID]?.late.append((handle, .notice)) }
-        } else {
-            emitUndelivered(taskID, handle: handle, of: .notice)
+        if deliver(taskID, message, handle: handle) { return }
+        if reviving[taskID] != nil {
+            reviving[taskID]?.notices.append((handle, message))
+            return
+        }
+        guard let past = ended[taskID] ?? history(taskID) else {
+            return emitUndelivered(taskID, handle: handle, of: .notice, reason: "没有这件任务的记录")
+        }
+        guard let runner = runners[past.kind] else {
+            return emitUndelivered(taskID, handle: handle, of: .notice, reason: "已经没有 \(past.kind) 这种干活 Agent")
+        }
+        guard let sessionID = past.sessionID else {
+            return emitUndelivered(taskID, handle: handle, of: .notice, reason: "它没开工过,没有可接的对话")
+        }
+        // 读会话要等:放到节点外面做,这当口主 Agent 的停止照样收得到(事件一到就收下、立即返回)
+        reviving[taskID] = Revival()
+        Task { @MainActor [weak self] in
+            let readable = await runner.canResume(sessionID, taskID: taskID)
+            self?.revive(taskID, first: (handle, message), readable: readable)
         }
     }
 
-    private func stop(_ taskID: String, handle: EmitHandle?) {
+    /// 旧会话核对完:排下一轮。核对期间来了停止、或会话接不上的,这当口收的话都回「没送到」
+    private func revive(_ taskID: String, first: (handle: EmitHandle, message: UserMessage), readable: Bool) {
+        let revival = reviving.removeValue(forKey: taskID) ?? Revival()
+        let notices = [first] + revival.notices
+        // 重读一遍:轮次以现在记的为准
+        let past = ended[taskID] ?? history(taskID)
+        let failure: String? = if !readable || past?.sessionID == nil {
+            "原来的会话记录读不出(可能已过 \(AgentSessions.retentionDays) 天保留期被清掉)"
+        } else if past.flatMap({ runners[$0.kind] }) == nil {
+            "已经没有这种干活 Agent"
+        } else {
+            nil
+        }
+        guard failure == nil, !revival.stopped, let past, let sessionID = past.sessionID else {
+            for item in notices { emitUndelivered(taskID, handle: item.handle, of: .notice, reason: failure ?? "已被停止") }
+            // 本来就接不上:那条停止什么都没停下
+            if failure != nil { revival.stops.forEach { emitUndelivered(taskID, handle: $0, of: .stop) } }
+            return
+        }
+        let task = WorkerTask(taskID: taskID, kind: past.kind, instruction: past.instruction, triggerSeq: first.handle.event.seq,
+                              rootSeq: first.handle.event.rootSeq, round: past.round + 1, resumes: sessionID)
+        waiting.append(Waiting(task: task, dispatch: first.handle, notices: notices.map(\.message)))
+        emitRestart(task, handle: first.handle)
+        pump()
+    }
+
+    /// 排队中、在跑的:捎话给它并返回 true;否则 false
+    private func deliver(_ taskID: String, _ message: UserMessage, handle: EmitHandle) -> Bool {
         if let index = waiting.firstIndex(where: { $0.task.taskID == taskID }) {
+            waiting[index].notices.append(message)
+            return true
+        }
+        guard let run = running[taskID] else { return false }
+        if run.started {
+            steer(taskID, message, handle: handle)
+        } else {
+            running[taskID]?.unstarted.append((handle, message))
+        }
+        return true
+    }
+
+    /// 插队格是那次运行的会话长住的:经运行器往里放;放不进(收尾中、插队格已不再读)记下等结果发出后再处理
+    private func steer(_ taskID: String, _ message: UserMessage, handle: EmitHandle) {
+        guard let run = running[taskID] else { return }
+        if runners[run.task.kind]?.steer(taskID: taskID, message) != true { running[taskID]?.late.append((handle, .notice, message)) }
+    }
+
+    /// 会话打开了:开工前攒下的话按先后放进插队格
+    private func flushUnstarted(_ taskID: String) {
+        guard let items = running[taskID]?.unstarted else { return }
+        running[taskID]?.started = true
+        running[taskID]?.unstarted = []
+        for item in items { steer(taskID, item.message, handle: item.handle) }
+    }
+
+    private func stop(_ taskID: String, handle: EmitHandle?) {
+        // 正在核对旧会话:取消这次重开
+        if reviving[taskID] != nil {
+            if let handle {
+                reviving[taskID]?.stops.append(handle)
+            } else {
+                reviving[taskID]?.stoppedByUser = true
+            }
+        } else if let index = waiting.firstIndex(where: { $0.task.taskID == taskID }) {
             let removed = waiting.remove(at: index)
-            emitResult(removed.task.taskID, handle: removed.dispatch,
-                       result: WorkerTaskResult(outcome: .failed(.stopped, detail: "还没开工就被停止"), journalID: nil,
+            remember(removed.task, sessionID: removed.task.resumes)
+            emitResult(removed.task, handle: removed.dispatch,
+                       result: WorkerTaskResult(outcome: .failed(.stopped, detail: "还没开工就被停止"), journalID: removed.task.resumes,
                                                 noticesRead: 0, noticesUnread: removed.notices.count),
                        stoppedByUser: handle == nil)
         } else if running[taskID] != nil {
-            if let handle { running[taskID]?.late.append((handle, .stop)) }
+            if let handle { running[taskID]?.late.append((handle, .stop, nil)) }
             running[taskID]?.run?.cancel()
         } else if let handle {
             emitUndelivered(taskID, handle: handle, of: .stop)
@@ -296,7 +358,8 @@ final class WorkerAgentPool {
         running[taskID]?.run = Task { @MainActor [weak self] in
             // 排队时附上的话由运行器在开工时放进这次运行的插队格:开工后第一个步边界读到
             let result = await runner.run(item.task, notices: item.notices) { progress in
-                self?.emitProgress(taskID, progress, handle: item.dispatch)
+                self?.emitProgress(item.task, progress, handle: item.dispatch)
+                if case .started = progress { self?.flushUnstarted(taskID) }
             }
             await self?.afterRunReturned?(taskID)
             self?.finish(taskID, result)
@@ -311,17 +374,47 @@ final class WorkerAgentPool {
         let settled = Self.withMCPFacts(result, facts: facts)
         // 停止到的时候已经在收尾、结果不是「已停止」:那次停止没送到;收尾时才到的捎话同样
         let stopped = if case .failed(.stopped, _) = settled.outcome { true } else { false }
-        emitResult(taskID, handle: run.dispatch, result: settled, stoppedByUser: stopped && run.stoppedByUser)
-        for late in run.late where !(late.of == .stop && stopped) {
-            emitUndelivered(taskID, handle: late.handle, of: late.of)
-        }
+        remember(run.task, sessionID: settled.journalID ?? run.task.resumes)
+        emitResult(run.task, handle: run.dispatch, result: settled, stoppedByUser: stopped && run.stoppedByUser)
         screen.release(id: taskID)
+        // 会话没打开就收了场:开工前攒下的话没人读
+        for item in run.unstarted { emitUndelivered(taskID, handle: item.handle, of: .notice, reason: "这一轮的会话打不开") }
+        handleLate(taskID, run.late, stopped: stopped, stoppedByUser: run.stoppedByUser)
         pump()
+    }
+
+    /// 收尾时才到的:捎话接着开下一轮;停止要赢——这次是被停下的、用户在卡上点过停止、或后面还跟着停止的,不再叫起来。
+    /// 停止没赶上的回「没送到」
+    private func handleLate(_ taskID: String, _ late: [(handle: EmitHandle, of: Undelivered, message: UserMessage?)],
+                            stopped: Bool, stoppedByUser: Bool) {
+        let revives = !stopped && !stoppedByUser && !late.contains { $0.of == .stop }
+        var messages: [(EmitHandle, UserMessage)] = []
+        for item in late where !(item.of == .stop && stopped) {
+            if revives, let message = item.message {
+                messages.append((item.handle, message))
+            } else {
+                emitUndelivered(taskID, handle: item.handle, of: item.of, reason: item.of == .notice && !revives ? "已被停止" : nil)
+            }
+        }
+        for (handle, message) in messages { notice(taskID, message, handle: handle) }
+    }
+
+    private func remember(_ task: WorkerTask, sessionID: String?) {
+        ended[task.taskID] = Ended(kind: task.kind, sessionID: sessionID, round: task.round, instruction: task.instruction)
     }
 
     // MARK: - 交事件
 
-    private func emitProgress(_ taskID: String, _ progress: WorkerTaskProgress, handle: EmitHandle) {
+    /// 结束的任务接着做:让卡从已结束回到「已派」
+    private func emitRestart(_ task: WorkerTask, handle: EmitHandle) {
+        let prefix = Self.eventIDPrefix(task.taskID, round: task.round)
+        emitInOrder(task.taskID, handle: handle, SourceEvent(
+            id: "\(prefix):restart", type: "task.progress", subject: task.taskID, summary: "接着做,第 \(task.round) 轮",
+            body: .object(["phase": .string("restart"), "round": .number(Double(task.round))])))
+    }
+
+    private func emitProgress(_ task: WorkerTask, _ progress: WorkerTaskProgress, handle: EmitHandle) {
+        let taskID = task.taskID
         let count = (progressCounts[taskID] ?? 0) + 1
         progressCounts[taskID] = count
         let (phase, summary, extra): (String, String, [String: JSON]) = switch progress {
@@ -336,77 +429,27 @@ final class WorkerAgentPool {
         }
         var body = extra
         body["phase"] = .string(phase)
-        emitInOrder(taskID, handle: handle, SourceEvent(id: "\(taskID):\(count)", type: "task.progress", subject: taskID,
+        emitInOrder(taskID, handle: handle, SourceEvent(id: "\(Self.eventIDPrefix(taskID, round: task.round)):\(count)", type: "task.progress", subject: taskID,
                                                         summary: summary, body: .object(body)))
-    }
-
-    /// 用量合计写进结果事件的正文(ADR-0026 第 3 节):看板按 `TaskTokenUsage` 读,键名一样;没回报的可选项不写
-    static func usageJSON(_ usage: AgentCore.TokenUsage) -> JSON {
-        var object: [String: JSON] = [
-            "input": .number(Double(usage.input)),
-            "output": .number(Double(usage.output)),
-            "total": .number(Double(usage.total)),
-        ]
-        if let cached = usage.cachedInput { object["cachedInput"] = .number(Double(cached)) }
-        if let reasoning = usage.reasoningOutput { object["reasoningOutput"] = .number(Double(reasoning)) }
-        return .object(object)
     }
 
     /// 停止的来源写进「已停止」结果的写法(主 Agent 的节点按它认用户手动停的)
     static let stoppedByUserValue = "user"
 
-    private func emitResult(_ taskID: String, handle: EmitHandle, result: WorkerTaskResult, stoppedByUser: Bool = false) {
-        progressCounts[taskID] = nil
-        emitInOrder(taskID, handle: handle, Self.resultEvent(taskID, result: result, stoppedByUser: stoppedByUser))
+    private func emitResult(_ task: WorkerTask, handle: EmitHandle, result: WorkerTaskResult, stoppedByUser: Bool = false) {
+        progressCounts[task.taskID] = nil
+        emitInOrder(task.taskID, handle: handle,
+                    Self.resultEvent(task.taskID, result: result, stoppedByUser: stoppedByUser, round: task.round))
     }
 
-    /// 结果带上 MCP 的事实(2026-12-21,ADR-0018):完成的接在结论后面、失败的接在说明后面,没有说明就以事实为说明,
-    /// 最多带 3 条;已停止的不带——用户自己停的,结果只说停止。没有事实的原样交回
-    static func withMCPFacts(_ result: WorkerTaskResult, facts: [String]) -> WorkerTaskResult {
-        guard !facts.isEmpty else { return result }
-        let facts = facts.prefix(3).joined(separator: "\n")
-        switch result.outcome {
-        case .completed(let conclusion):
-            return WorkerTaskResult(outcome: .completed(conclusion: conclusion + "\n" + facts), journalID: result.journalID,
-                                    noticesRead: result.noticesRead, noticesUnread: result.noticesUnread, usage: result.usage)
-        case .failed(.stopped, _):
-            return result
-        case .failed(let failure, let detail):
-            let joined = [detail, facts].compactMap { $0 }.joined(separator: "\n")
-            return WorkerTaskResult(outcome: .failed(failure, detail: joined.isEmpty ? nil : joined), journalID: result.journalID,
-                                    noticesRead: result.noticesRead, noticesUnread: result.noticesUnread, usage: result.usage)
-        }
-    }
-
-    /// 任务结果那一条事件(完成或失败):正文带捎话的情况、会话记录 id、用量合计;失败带原因、说明与停止的来源
-    static func resultEvent(_ taskID: String, result: WorkerTaskResult, stoppedByUser: Bool = false) -> SourceEvent {
-        var body: [String: JSON] = [
-            "noticesRead": .number(Double(result.noticesRead)),
-            "noticesUnread": .number(Double(result.noticesUnread)),
-        ]
-        if let journalID = result.journalID { body["journalID"] = .string(journalID) }
-        if let usage = result.usage { body["usage"] = Self.usageJSON(usage) }
-        let event: SourceEvent
-        switch result.outcome {
-        case .completed(let conclusion):
-            body["conclusion"] = .string(conclusion)
-            event = SourceEvent(id: "\(taskID):completed", type: "task.completed", subject: taskID,
-                                summary: String(conclusion.prefix(80)), body: .object(body))
-        case .failed(let failure, let detail):
-            body["reason"] = .string(failure.rawValue)
-            if let detail { body["detail"] = .string(detail) }
-            if stoppedByUser { body["stoppedBy"] = .string(Self.stoppedByUserValue) }
-            event = SourceEvent(id: "\(taskID):failed", type: "task.failed", subject: taskID,
-                                summary: detail.map { String($0.prefix(80)) } ?? failure.rawValue, body: .object(body))
-        }
-        return event
-    }
-
-    private func emitUndelivered(_ taskID: String, handle: EmitHandle, of what: Undelivered) {
-        let summary = what == .stop ? "停止没送到:任务已经结束" : "捎话没送到:任务已经结束"
+    /// reason:捎话接不上的原因;不给就是「任务已经结束」
+    private func emitUndelivered(_ taskID: String, handle: EmitHandle, of what: Undelivered, reason: String? = nil) {
+        let summary = (what == .stop ? "停止没送到:" : "捎话没送到:") + (reason ?? "任务已经结束")
+        var body: [String: JSON] = ["of": .string(what.rawValue), "triggerSeq": .number(Double(handle.event.seq))]
+        if let reason { body["reason"] = .string(reason) }
         emitInOrder(taskID, handle: handle, SourceEvent(
             id: "\(taskID):undelivered:\(handle.event.seq)", type: "task.undelivered", subject: taskID,
-            summary: summary, body: .object(["of": .string(what.rawValue), "triggerSeq": .number(Double(handle.event.seq))])))
+            summary: summary, body: .object(body)))
     }
 
     /// 同一件任务的事件排在上一条之后交回(交回是异步的,不排队就可能乱序,看板会套不上)

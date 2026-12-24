@@ -23,8 +23,8 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
     private var wasFloatingOpen = false
     /// 浮窗的高度跟内容走:步骤少不留大片空白,到上限(floatingSize 的高,也是排位置时一格的高,所以不会叠到下一扇)为止在窗里滚
     private var floatingFits: [String: FloatingWindowFit] = [:]
-    /// 浮窗样式下用户关掉的任务(不再为它开窗)
-    private var dismissed: Set<String> = []
+    /// 浮窗样式下用户关掉的任务:任务号 → 关时是第几轮(这一轮不再开窗,接着做了新的一轮再弹出来)
+    private var dismissed: [String: Int] = [:]
     private var watching: AnyCancellable?
     /// 审批来了念给读屏听。放在这里:这个控制器启动时就建好,哪扇窗都没开也听得到
     private let approvalAnnouncer: ApprovalAnnouncer?
@@ -117,7 +117,8 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
 
     private func syncFloating() {
         guard settings.isOpen, settings.style == .floating else { return }
-        let want = TaskPanelLayout.floatingIDs(Array(feed.tasks.values), open: Set(floating.keys), dismissed: dismissed)
+        let closed = TaskPanelLayout.stillDismissed(dismissed, tasks: feed.tasks)
+        let want = TaskPanelLayout.floatingIDs(Array(feed.tasks.values), open: Set(floating.keys), dismissed: closed)
         closeFloating(Set(floating.keys).subtracting(want))
         for taskID in want.subtracting(floating.keys).sorted() {
             let window = makePanel(size: Self.floatingSize, autosave: nil)
@@ -231,7 +232,7 @@ final class TaskPanelController: NSObject, NSWindowDelegate {
             floating[id] = nil
             floatingSlots[id] = nil
             floatingFits[id] = nil
-            dismissed.insert(id)
+            dismissed[id] = feed.tasks[id]?.round ?? 1
         }
     }
 }

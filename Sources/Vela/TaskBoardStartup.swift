@@ -32,7 +32,7 @@ enum TaskBoardStartup {
                 // 接在原来那条派活后面(和干活 Agent 自己交回结果一样),不另起一条链:主 Agent 被它叫醒后重派的任务,
                 // 根事件还是原来那句话或那个定时,来源照旧认得(ADR-0025 第 5 节)
                 for task in try UnfinishedTasks.find(in: store, onProblem: onProblem)
-                    where await hub.receive(restartFailure(task.taskID), from: BuiltinRoutes.appSource, after: task.dispatch) != nil {
+                    where await hub.receive(restartFailure(task.taskID, round: task.round), from: BuiltinRoutes.appSource, after: task.dispatch) != nil {
                     reissued.append(task.taskID)
                 }
             } catch {
@@ -53,11 +53,11 @@ enum TaskBoardStartup {
                        logBoundary: store?.startupBoundary ?? 0)
     }
 
-    /// 一件没跑完的任务的补发失败事件。id 按任务号定:万一同一个任务号再补一次,hub 按 (来源, id) 去重
-    static func restartFailure(_ taskID: String) -> SourceEvent {
-        SourceEvent(id: "restart-failed:\(taskID)", type: "task.failed", subject: taskID,
+    /// 一件没跑完的任务的补发失败事件。id 按任务号定(第二轮起带轮次):万一同一轮再补一次,hub 按 (来源, id) 去重
+    static func restartFailure(_ taskID: String, round: Int = 1) -> SourceEvent {
+        SourceEvent(id: "restart-failed:\(taskID)" + (round > 1 ? ":r\(round)" : ""), type: "task.failed", subject: taskID,
                     summary: "进程重启,任务没跑完",
-                    body: .object(["reason": .string(restartReason), "detail": .string("进程重启时任务还没跑完")]))
+                    body: .object(["reason": .string(restartReason), "detail": .string("Vela 退出时没做完")]))
     }
 
     /// 重放时被跳过的事件怎么提示:每条在重放时已由 hub 记了警告日志;这里只把「上次提示过的序号」之后新出现的
@@ -77,12 +77,13 @@ enum TaskBoardStartup {
     }
 }
 
-/// 「有 task.<kind>、没有结果事件」的任务(ADR-0024 4.6 第 6 条):判断在组装根,EventCore 只给查询。
+/// 「这一轮开了头(task.<kind> 或重新开始)、没有结果事件」的任务(ADR-0024 4.6 第 6 条):判断在组装根,EventCore 只给查询。
 enum UnfinishedTasks {
-    /// 一件没跑完的任务:任务号,与派出它的那条事件(补发的失败接在它后面)
+    /// 一件没跑完的任务:任务号、开这一轮的那条事件(派活或重新开始;补发的失败接在它后面)、第几轮
     struct Item: Sendable, Equatable {
         let taskID: String
         let dispatch: SubscriberEvent
+        var round = 1
     }
 
     /// 只看上次进程留下的事件(序号不大于启动界线,ADR-0023 第 10 节第 5 条):本次启动新写的派活不算没跑完。
@@ -96,14 +97,28 @@ enum UnfinishedTasks {
             onProblem(.error("查没跑完的任务时有一条事件读不出,已跳过(序号 \(unreadable.seq.map(String.init) ?? "未知")):\(unreadable.reason)",
                              area: .storage))
         }
-        var dispatched: [Item] = []
-        var seen = Set<String>()
-        var finished = Set<String>()
+        var order: [String] = []
+        var known = Set<String>()
+        var open: [String: Item] = [:]
         for event in result.events {
             guard let taskID = event.subject, let type = TaskEventType(event.type) else { continue }
-            if case .dispatch = type, seen.insert(taskID).inserted { dispatched.append(Item(taskID: taskID, dispatch: event)) }
-            if type.isResult { finished.insert(taskID) }
+            if case .dispatch = type, known.insert(taskID).inserted {
+                order.append(taskID)
+                open[taskID] = Item(taskID: taskID, dispatch: event)
+            }
+            if type == .progress, known.contains(taskID), let round = restartedRound(event.body) {
+                open[taskID] = Item(taskID: taskID, dispatch: event, round: round)
+            }
+            if type.isResult { open[taskID] = nil }
         }
-        return dispatched.filter { !finished.contains($0.taskID) }
+        return order.compactMap { open[$0] }
+    }
+
+    /// 进度正文是「重新开始」时开的是第几轮;别的进度为 nil
+    private static func restartedRound(_ body: JSON) -> Int? {
+        guard case .object(let fields) = body, fields["phase"] == .string("restart"), case .number(let round)? = fields["round"] else {
+            return nil
+        }
+        return Int(round)
     }
 }
