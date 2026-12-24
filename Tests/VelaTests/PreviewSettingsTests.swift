@@ -63,6 +63,22 @@ struct PreviewSettingsTests {
         }
     }
 
+    @Test("样例不触发读屏播报:待放行、出错都摆在页上,一句也不念;同一个记录器听得到真的播报")
+    func samplesAreNotAnnounced() async throws {
+        @MainActor final class Heard { var lines: [String] = [] }
+        let heard = Heard()
+        try await ScreenReader.$post.withValue({ text, _ in heard.lines.append(text) }) {
+            try await withPage { window, _ in
+                window.isSeen = true
+                window.contentView?.layoutSubtreeIfNeeded()
+                #expect(Set(sampleFrames(in: window).map(\.title)).isSuperset(of: ["待放行", "几件一起等放行", "出错", "审批卡"]))
+                #expect(heard.lines.isEmpty)
+                ScreenReader.announce("出错:断了")
+                #expect(heard.lines == ["出错:断了"])
+            }
+        }
+    }
+
     @Test("把样例从头到尾点一遍、按一遍回车空格 Esc:不放行、不发送、不收音、不改设置、不抢焦点")
     func clicksHaveNoEffect() async throws {
         try await withPage { window, samples in
