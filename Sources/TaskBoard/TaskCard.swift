@@ -160,6 +160,12 @@ public struct TaskCard: Sendable, Equatable {
     /// 结束的时刻(结果事件的收到时刻)
     public internal(set) var endedAt: TimeInterval?
     public internal(set) var steps: [TaskStep] = []
+    /// 第几轮:结束后接着做一次加一(`task.progress` 的 restart);第一轮是 1
+    public internal(set) var round = 1
+    /// 本轮的步骤从 `steps` 的第几个起
+    var roundStepStart = 0
+    /// 本轮走过的步骤(任务档案一轮写一节)
+    public var roundSteps: [TaskStep] { Array(steps.dropFirst(roundStepStart)) }
     /// 结论(完成时)
     public internal(set) var conclusion: String?
     /// 失败或停止的原因

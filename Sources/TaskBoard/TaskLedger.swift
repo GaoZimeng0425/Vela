@@ -181,7 +181,9 @@ enum TaskCardTransition {
             current.handlings.append(handling(event, .undelivered))
             return current
         case .progress:
-            return try progress(try unfinished(card, taskID, event), event)
+            let body = try decode(TaskEventBody.Progress.self, event)
+            if body.phase == .restart { return try restarted(try existing(card, taskID, event), body, event) }
+            return try progress(try unfinished(card, taskID, event), body, event)
         case .completed:
             let body = try decode(TaskEventBody.Completed.self, event)
             var current = try card.map { try unfinished($0, taskID, event) } ?? orphan(taskID)
@@ -208,8 +210,26 @@ enum TaskCardTransition {
         }
     }
 
-    private static func progress(_ card: TaskCard, _ event: TaskBoardEvent) throws -> TaskCard {
-        let body = try decode(TaskEventBody.Progress.self, event)
+    /// 结束的卡接着做:回到「已派」,上一轮的结局清掉;步骤、经手记录、会话记录 id、用量接着用
+    private static func restarted(_ card: TaskCard, _ body: TaskEventBody.Progress, _ event: TaskBoardEvent) throws -> TaskCard {
+        guard card.column.isFinished else {
+            throw TaskCardMismatch("任务 \(card.taskID) 还没结束(\(card.column.rawValue)),不能重新开始")
+        }
+        var current = card
+        current.round = max(body.round ?? 0, card.round + 1)
+        current.roundStepStart = card.steps.count
+        current.worker = nil
+        current.startedAt = nil
+        current.endedAt = nil
+        current.conclusion = nil
+        current.failureReason = nil
+        current.failureDetail = nil
+        current.noticesRead = nil
+        current.noticesUnread = nil
+        return moved(current, .dispatched, event)
+    }
+
+    private static func progress(_ card: TaskCard, _ body: TaskEventBody.Progress, _ event: TaskBoardEvent) throws -> TaskCard {
         var current = card
         current.worker = event.source
         switch body.phase {
@@ -245,6 +265,8 @@ enum TaskCardTransition {
             }
             current.handlings.append(handling(event, .stepped))
             return current
+        case .restart:
+            return current // 在 `next` 里走另一支
         }
     }
 
