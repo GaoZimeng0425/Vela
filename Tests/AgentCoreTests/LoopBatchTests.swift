@@ -187,26 +187,26 @@ struct LoopBatchTests {
         #expect(outcome.finalText == "好")
     }
 
-    @Test("同时最多 4 个:第 5 个等前面有人做完才进去")
-    func limitFour() async throws {
+    @Test("同时最多 10 个:第 11 个等前面有人做完才进去")
+    func limitTen() async throws {
         // 两个只读工具交替着发:同一个调用连着发到第 4 次会被空转识别拦下,与同时跑的上限无关
-        let ids = ["a", "b", "c", "d", "e", "f"]
+        let ids = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]
         let tools = HoldTools(parallel: ["look", "read_image"])
-        let model = ScriptedLoopModel([beat(["look", "read_image", "look", "read_image", "look", "read_image"], ids: ids), .say("好")])
+        let model = ScriptedLoopModel([beat(ids.indices.map { $0.isMultiple(of: 2) ? "look" : "read_image" }, ids: ids), .say("好")])
         let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: "sys", events: events())
         let session = try makeSession()
         async let done = loop.run(session, opening: Self.task) // 子任务:测试到时限被取消时循环跟着取消
-        let first = await tools.waitStarted(["a", "b", "c", "d"])
+        let first = await tools.waitStarted(Array(ids.prefix(10)))
         #expect(first)
-        #expect(tools.started == ["a", "b", "c", "d"]) // 第 5 个还在排队
+        #expect(tools.started == Array(ids.prefix(10))) // 第 11 个还在排队
         tools.release("a")
-        let fifth = await tools.waitStarted(["e"])
-        #expect(fifth)
-        #expect(tools.started == ["b", "c", "d", "e"]) // 第 6 个还在排队
+        let eleventh = await tools.waitStarted(["k"])
+        #expect(eleventh)
+        #expect(tools.started == Array(ids[1...10])) // 第 12 个还在排队
         tools.release("b")
-        let sixth = await tools.waitStarted(["f"])
-        #expect(sixth)
-        tools.release("c", "d", "e", "f")
+        let twelfth = await tools.waitStarted(["l"])
+        #expect(twelfth)
+        tools.release("c", "d", "e", "f", "g", "h", "i", "j", "k", "l")
         _ = try await done
         #expect(results(session).map(\.id) == ids)
     }
@@ -277,29 +277,30 @@ struct LoopBatchTests {
 
     @Test("同批里出了要中止的错:还在排队的不再开始,各补一条配对")
     func queuedCallsDoNotStartAfterAbort() async throws {
-        let ids = ["a", "b", "c", "d", "e", "f"]
-        let tools = HoldTools(parallel: ["look", "read_image"])
+        let ids = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]
+        let tools = HoldTools(parallel: ["look", "read_image", "list_apps"])
         tools.denying = ["read_image": "把这张图片发给视觉模型识别?"]
-        let model = ScriptedLoopModel([beat(["look", "look", "look", "read_image", "look", "look"], ids: ids)])
+        // 第 4 个(d)是读图,其余两样交替着发(同一个调用连着发到第 4 次会被空转识别拦下)
+        let model = ScriptedLoopModel([beat(ids.indices.map { $0 == 3 ? "read_image" : $0.isMultiple(of: 2) ? "look" : "list_apps" }, ids: ids)])
         let loop = AgentLoop(model: model, tools: tools, sensors: nil, system: "sys", events: events())
         let session = try makeSession()
         async let done = loop.run(session, opening: Self.task) // 子任务:测试到时限被取消时循环跟着取消
-        let started = await tools.waitStarted(["a", "b", "c", "d"])
+        let started = await tools.waitStarted(Array(ids.prefix(10)))
         #expect(started)
-        tools.release("d") // d 被拒:这一批收场;e、f 还在排队
+        tools.release("d") // d 被拒:这一批收场;k、l 还在排队
         do {
             _ = try await done
             Issue.record("应当出错")
         } catch let aborted as LoopAborted {
             #expect(aborted.reason == "放行被拒")
-            // a、b、c 被取消后照旧走完(没声明被取消时抛),真结果入账;e、f 没开始
-            #expect(Set(tools.finishedOrder) == ["a", "b", "c"])
+            // 在跑的被取消后照旧走完(没声明被取消时抛),真结果入账;k、l 没开始
+            #expect(Set(tools.finishedOrder) == Set(ids.prefix(10)).subtracting(["d"]))
             let paired = results(session)
             #expect(paired.map(\.id) == ids)
             #expect(paired[0].result == .success("a 完成"))
             #expect(paired[3].result.detail == "已取消:放行被拒——把这张图片发给视觉模型识别?")
-            #expect(paired[4].result.detail == "已取消:会话被打断")
-            #expect(paired[5].result.detail == "已取消:会话被打断")
+            #expect(paired[10].result.detail == "已取消:会话被打断")
+            #expect(paired[11].result.detail == "已取消:会话被打断")
         }
     }
 

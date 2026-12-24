@@ -13,6 +13,27 @@ public enum ScriptCommand {
         return command.isEmpty ? nil : command
     }
 
+    /// 会不会对前台界面动手:命令里以独立命令词出现 osascript(AppleScript / JXA)、automator(工作流),
+    /// 或 `shortcuts run`(快捷指令,与 run_shortcut 同理)——含路径前缀、管道或分号之后;
+    /// 或直接跑 .scpt / .scptd / .applescript 脚本文件。只认这些,普通命令不切前台。
+    /// 不认(已知漏网,模型要动界面应该用 run_shortcut / 按键等工具):`open x.workflow`、`open shortcuts://…`
+    /// 这类经 open 转手的——open 本身太常见,按它切前台会误伤普通命令
+    public static func drivesUI(_ command: String) -> Bool {
+        let patterns = [
+            #"(^|[\s;&|(`$/"'])(osascript|automator)([\s;&|)"'`]|$)"#,
+            #"(^|[\s;&|(`$/"'])shortcuts\s+run([\s;&|)"'`]|$)"#,
+            #"\.(scpt|scptd|applescript)([\s;&|)"'`]|$)"#,
+        ]
+        return patterns.contains { command.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
+    }
+
+    /// 是不是一条普通命令:run_script、写了命令、认不出会动界面。认不出不等于不会(如 `open -a`),
+    /// 所以排在它后面的会改屏幕的动作要等下一步(`CallRule`)
+    static func isPlain(_ call: ToolCall) -> Bool {
+        guard call.name == "run_script", let command = text(of: call) else { return false }
+        return !drivesUI(command)
+    }
+
     /// 不能放行的原因(nil = 可以展示给用户放行)。
     /// 不可见 / 双向控制字符能让面板上看到的与实际执行的不一致,一律拒绝。
     public static func undisplayableReason(_ command: String) -> String? {
