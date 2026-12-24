@@ -90,7 +90,7 @@ enum SettingsWindow {
     }
 }
 
-/// 设置窗口的两栏:左边的分页、右边那一页。只管摆法,不碰应用切前台那些(SettingsView 管)
+/// 设置窗口的两栏:左边的分页、右边那一页。只管摆法
 struct SettingsColumns<Detail: View>: View {
     @Binding var page: SettingsPage?
     @ViewBuilder let detail: (SettingsPage) -> Detail
@@ -110,6 +110,7 @@ struct SettingsColumns<Detail: View>: View {
 }
 
 /// 设置窗口外壳:侧栏分页 + 详情(NemoNotch 同构的精简版)。
+/// 只管长相:把应用切到前台、关窗后切回去,写在窗口场景上(main.swift),测试装这一份不会抢用户的焦点
 struct SettingsView: View {
     @AppStorage(SettingsWindow.pageKey) private var pageRaw = SettingsPage.hotkeys.rawValue
 
@@ -132,8 +133,6 @@ struct SettingsView: View {
         // 最小化键变灰、不进全屏(苹果规范 settings.md › macOS);缩放键在 SettingsWindow.raise 里变灰
         .windowMinimizeBehavior(.disabled)
         .windowFullScreenBehavior(.disabled)
-        .onAppear { SettingsWindow.bringToFront() }
-        .onDisappear { SettingsWindow.didClose() }
     }
 
     @ViewBuilder

@@ -63,6 +63,22 @@ struct SettingsWindowTests {
         #expect(shown == whole)
     }
 
+    @Test("留影装的那扇设置窗口:画出来之后应用没被切到前台,也没变成普通应用")
+    func snapshotWindowDoesNotActivate() async throws {
+        let policy = NSApplication.shared.activationPolicy()
+        let window = BarFadeSnapshotTests.settingsWindow()
+        defer { window.close() }
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.orderBack(nil)
+        #expect(await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience) {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return (BarFadeSnapshotTests.page(in: window)?.documentView?.frame.height ?? 0) > 1000
+        })
+        #expect(NSApp.activationPolicy() == policy)
+        #expect(!NSApp.isActive)
+    }
+
     private func sidebar(in window: NSWindow) -> NSTableView? {
         ChatWindowFixture.scrollViews(in: window).lazy.compactMap { $0.view.documentView as? NSTableView }.first
     }
