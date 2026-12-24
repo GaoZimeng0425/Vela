@@ -130,6 +130,9 @@ struct ToolActivityTests {
         let dispatch = call("dispatch_task", ["kind": "desktop", "instruction": "整理截图"])
         #expect(ToolActivity.action(of: ToolActivity.name(of: dispatch)) == "派活")
         #expect(ToolActivity.detail(of: dispatch) == "整理截图")
+        // 分派活与捎话看的是有没有 task_id(与工具自己一致):派活多填了 notice 的还是派活
+        let extra = call("dispatch_task", ["kind": "desktop", "instruction": "把旧备份全删掉", "notice": "问一声进度"])
+        #expect(ToolActivity.name(of: extra) == "dispatch_task" && ToolActivity.detail(of: extra) == "把旧备份全删掉")
     }
 
     @Test("审批卡上问的还是完整的真实命令:描述不上卡,也不改放行记忆认的那条命令")

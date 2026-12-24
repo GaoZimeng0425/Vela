@@ -76,17 +76,6 @@ final class WorkerAgentPool {
         var stopped: Bool { stoppedByUser || !stops.isEmpty }
     }
 
-    /// 结束了的任务接着做要用的几样
-    struct Ended: Sendable, Equatable {
-        let kind: String
-        /// 原来那场会话;没开工过为 nil
-        let sessionID: String?
-        let round: Int
-        let instruction: String
-        /// 是被停掉或重启时断掉的:别的任务的捎话不叫它(ADR-0043)
-        var halt: Halt?
-    }
-
     /// 没送到的是什么
     enum Undelivered: String {
         case notice, stop
@@ -265,6 +254,11 @@ final class WorkerAgentPool {
             nil
         }
         guard failure == nil, !revival.stopped, let past, let sessionID = past.sessionID else {
+            // 正在接上时来的停止:记下停过,之后别的任务叫不起来
+            if revival.stopped, var last = past {
+                last.halt = .stopped
+                ended[taskID] = last
+            }
             for item in notices { emitUndelivered(taskID, handle: item.handle, of: .notice, reason: failure ?? "已被停止") }
             // 本来就接不上:那条停止什么都没停下
             if failure != nil { revival.stops.forEach { emitUndelivered(taskID, handle: $0, of: .stop) } }
@@ -395,7 +389,9 @@ final class WorkerAgentPool {
         let settled = Self.withMCPFacts(result, facts: facts)
         // 停止到的时候已经在收尾、结果不是「已停止」:那次停止没送到;收尾时才到的捎话同样
         let stopped = if case .failed(.stopped, _) = settled.outcome { true } else { false }
-        remember(run.task, sessionID: settled.journalID ?? run.task.resumes, halt: stopped ? .stopped : nil)
+        // 停得太晚、任务其实做完了的,也算停过:别的任务的捎话不叫它
+        let halted = stopped || run.stoppedByUser || run.late.contains { $0.of == .stop }
+        remember(run.task, sessionID: settled.journalID ?? run.task.resumes, halt: halted ? .stopped : nil)
         emitResult(run.task, handle: run.dispatch, result: settled, stoppedByUser: stopped && run.stoppedByUser)
         screen.release(id: taskID)
         // 会话没打开就收了场:开工前攒下的话没人读

@@ -10,6 +10,17 @@ extension WorkerAgentPool {
         case stopped, restart
     }
 
+    /// 结束了的任务接着做要用的几样
+    struct Ended: Sendable, Equatable {
+        let kind: String
+        /// 原来那场会话;没开工过为 nil
+        let sessionID: String?
+        let round: Int
+        let instruction: String
+        /// 是被停掉或重启时断掉的:别的任务的捎话不叫它(ADR-0043)
+        var halt: Halt?
+    }
+
     /// 事件编号的前缀:第一轮就是任务号(与旧日志逐字相同),第二轮起带轮次——编号重了会被 hub 当重复丢掉
     static func eventIDPrefix(_ taskID: String, round: Int) -> String {
         round > 1 ? "\(taskID):r\(round)" : taskID

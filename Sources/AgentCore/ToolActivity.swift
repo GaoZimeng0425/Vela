@@ -57,9 +57,9 @@ public enum ToolActivity {
     /// 捎话与派活是同一个工具,给人看时分开叫;这个名字只用于展示,模型与会话记录里仍是工具原名
     public static let noticeStep = "dispatch_task.notice"
 
-    /// 展示用的工具名:带着要捎的话的那种调用换成 `noticeStep`
+    /// 展示用的工具名:捎话那种调用换成 `noticeStep`。分法与工具自己一致——有 task_id 的才是捎话,派活多填了 notice 的还是派活
     public static func name(of call: ToolCall) -> String {
-        call.name == "dispatch_task" && text(call, ["notice"]) != nil ? noticeStep : call.name
+        call.name == "dispatch_task" && text(call, ["task_id"]) != nil && text(call, ["notice"]) != nil ? noticeStep : call.name
     }
 
     /// 动作名

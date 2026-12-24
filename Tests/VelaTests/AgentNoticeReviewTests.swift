@@ -2,10 +2,11 @@ import AgentCore
 import EventCore
 import Foundation
 import Memory
-import Session
 import TaskBoard
 import Testing
 import TestTempRoot
+@testable import RemoteBridge
+@testable import Session
 @testable import Vela
 
 /// 评审补的几条(ADR-0043):带下划线的任务号、停掉的不被别的任务叫起来、工具挂得对不对
@@ -124,6 +125,60 @@ struct AgentNoticeReviewTests {
         try await finished(after, "t2")
     }
 
+    @Test("手机端的任务号闸与全系统那一份对得上")
+    func phoneTaskIDMatches() {
+        let ids = (32...126).map { "a\(Character(UnicodeScalar(UInt8($0))))b" } + ["", "é", "任", String(repeating: "a", count: 65)]
+        for id in ids {
+            let accepted = (try? RemoteTaskService.checkTaskID(id)) != nil
+            #expect(accepted == TaskDispatchReceipt.isWellFormedTaskID(id), "\(id)")
+        }
+    }
+
+    @Test("结果刚交回、还没记完时停的也算停过:之后别的任务叫不起来", arguments: [true, false])
+    func stoppedWhileClosing(fromCard: Bool) async throws {
+        let gate = StopGate()
+        let model = Model([say("一"), say("二")])
+        let rig = await base.makeRig(model, sessions: try sessions(), afterRunReturned: { _ in await gate.wait() })
+        await dispatch(rig, "t1")
+        try await gate.reached(rig)
+        await peer(rig, "t1")
+        if fromCard {
+            rig.pool.stopFromCard(taskID: "t1")
+        } else {
+            await send(rig, "task.desktop.stop", "t1")
+            try await rig.until { rig.nodes["desktop"]?.handledTypes.contains("task.desktop.stop") == true }
+        }
+        gate.open()
+        try await finished(rig, "t1")
+        await refusedFromNowOn(rig)
+    }
+
+    @Test("正在接上旧会话时停的也算停过:之后别的任务叫不起来")
+    func stoppedWhileReviving() async throws {
+        let gate = StopGate()
+        let model = Model([say("一"), say("二")])
+        let rig = await base.makeRig(model, sessions: try sessions(), gate: { point, _ in
+            if point == .beforeResumeCheck { await gate.wait() }
+        })
+        await dispatch(rig, "t1")
+        try await finished(rig, "t1")
+        await send(rig, "task.desktop.notice", "t1", ["text": .string("接着做")])
+        try await gate.reached(rig)
+        rig.pool.stopFromCard(taskID: "t1")
+        gate.open()
+        await refusedFromNowOn(rig)
+    }
+
+    /// 停过之后:那句被挡下的已经回了「没送到」,再来一句别的任务的捎话照样不开新的一轮
+    private func refusedFromNowOn(_ rig: Rig) async {
+        try? await rig.until { !events(rig, "task.undelivered").isEmpty }
+        let before = events(rig, "task.undelivered").count
+        await peer(rig, "t1")
+        try? await rig.until { events(rig, "task.undelivered").count > before || (rig.board.card(taskID: "t1")?.round ?? 0) > 1 }
+        #expect(events(rig, "task.undelivered").count == before + 1)
+        #expect(rig.board.card(taskID: "t1")?.round == 1)
+    }
+
     @Test("重启时中断的任务,别的任务叫不起来;主 Agent 捎话照旧能叫")
     func interruptedStaysStopped() async throws {
         let database = root().appendingPathExtension("sqlite")
@@ -203,5 +258,32 @@ struct AgentNoticeReviewTests {
         let step = try #require(rig.board.card(taskID: "t1")?.steps.first)
         #expect(ToolActivity.action(of: step.tool) == "捎话")
         #expect(step.detail == "到一半了")
+    }
+}
+
+/// 把异步的某一步停住,等测试放行
+@MainActor
+private final class StopGate {
+    private var waiter: CheckedContinuation<Void, Never>?
+    private var opened = false
+    private var arrived = false
+    private var rigSignal: (() -> Void)?
+
+    func wait() async {
+        arrived = true
+        rigSignal?()
+        if opened { return }
+        await withCheckedContinuation { waiter = $0 }
+    }
+
+    func reached(_ rig: WorkerAgentPoolTests.Rig) async throws {
+        rigSignal = { rig.signal.fire() }
+        try await rig.until { arrived }
+    }
+
+    func open() {
+        opened = true
+        waiter?.resume()
+        waiter = nil
     }
 }
