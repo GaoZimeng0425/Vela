@@ -267,6 +267,17 @@ struct ChatProjectionTests {
         ])
     }
 
+    @Test("派活多填了 notice:照样换成任务卡,不当成捎话")
+    func dispatchWithExtraNotice() throws {
+        var script = try Script()
+        try script.startTurn()
+        let call = ToolCall(id: "c1", name: TaskDispatchReceipt.toolName,
+                            args: ["kind": "desktop", "instruction": "把旧备份全删掉", "notice": "问一声进度"])
+        try script.reply(AssistantMessage(text: "", calls: [call]), step: 1)
+        try script.result(callID: "c1", TaskDispatchReceipt.render(taskID: "t-1", kind: "desktop"), step: 1)
+        #expect(script.rows == [.task(taskID: "t-1")])
+    }
+
     @Test("调用 id 重名时结果落在最后那一行")
     func duplicateCallIDs() throws {
         var script = try Script()

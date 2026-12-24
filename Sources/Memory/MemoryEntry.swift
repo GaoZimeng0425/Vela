@@ -112,9 +112,9 @@ public struct TaskArchive: Sendable, Equatable {
     public var date: Date? { endedAt ?? dispatchedAt ?? startedAt }
 
     /// 任务号的写法(与 Session 的 `TaskDispatchReceipt.isWellFormedTaskID` 同一条规矩;Memory 是叶子,自带一份):
-    /// ASCII 字母、数字、连字符,1–64 个。写法不对的档案拒写——它会进节标题和文件里
+    /// ASCII 字母、数字、连字符、下划线,1–64 个。写法不对的档案拒写——它会进节标题和文件里
     public static func isWellFormedTaskID(_ id: String) -> Bool {
-        !id.isEmpty && id.count <= 64 && id.allSatisfy { $0 == "-" || ($0.isASCII && ($0.isLetter || $0.isNumber)) }
+        !id.isEmpty && id.count <= 64 && id.allSatisfy { $0 == "-" || $0 == "_" || ($0.isASCII && ($0.isLetter || $0.isNumber)) }
     }
 
     /// 逐字段抹过密钥的副本(先抹再拼 Markdown,抹除碰不到标题与字段名);用量行只有数字与单位,原样带过

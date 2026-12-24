@@ -1,5 +1,6 @@
 import EventCore
 import Foundation
+import Session
 
 /// Webhook 与定时两个入口的配置(ADR-0024 4.10 第 3 条):`~/.vela/triggers.json`。
 /// 每一项带一段固定的任务说明——路由表把它直通干活 Agent 时,它就是任务说明(4.10 第 6 条)。
@@ -137,7 +138,7 @@ extension TriggerConfig {
     static func isValidName(_ name: String) -> Bool {
         guard let first = name.unicodeScalars.first, (1...32).contains(name.unicodeScalars.count) else { return false }
         let lowerOrDigit = { (c: Unicode.Scalar) in ("a"..."z").contains(c) || ("0"..."9").contains(c) }
-        return lowerOrDigit(first) && name.unicodeScalars.allSatisfy { lowerOrDigit($0) || $0 == "-" || $0 == "_" }
+        return lowerOrDigit(first) && name.unicodeScalars.allSatisfy { lowerOrDigit($0) || TaskDispatchReceipt.idPunctuation.contains(Character($0)) }
     }
 }
 

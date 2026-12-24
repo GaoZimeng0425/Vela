@@ -122,6 +122,19 @@ struct ToolActivityTests {
         #expect(ToolActivity.input(of: call("click", ["ref": "e12"])) == nil)
     }
 
+    @Test("同一个工具:带要捎的话叫「捎话」,否则叫「派活」")
+    func noticeIsNotDispatch() {
+        let notice = call("dispatch_task", ["task_id": "t-1", "notice": "表在桌面上"])
+        #expect(ToolActivity.action(of: ToolActivity.name(of: notice)) == "捎话")
+        #expect(ToolActivity.detail(of: notice) == "表在桌面上" && ToolActivity.input(of: notice) == "表在桌面上")
+        let dispatch = call("dispatch_task", ["kind": "desktop", "instruction": "整理截图"])
+        #expect(ToolActivity.action(of: ToolActivity.name(of: dispatch)) == "派活")
+        #expect(ToolActivity.detail(of: dispatch) == "整理截图")
+        // 分派活与捎话看的是有没有 task_id(与工具自己一致):派活多填了 notice 的还是派活
+        let extra = call("dispatch_task", ["kind": "desktop", "instruction": "把旧备份全删掉", "notice": "问一声进度"])
+        #expect(ToolActivity.name(of: extra) == "dispatch_task" && ToolActivity.detail(of: extra) == "把旧备份全删掉")
+    }
+
     @Test("审批卡上问的还是完整的真实命令:描述不上卡,也不改放行记忆认的那条命令")
     func gateIgnoresDescription() {
         let command = "rm -rf ~/Downloads/旧截图"

@@ -622,4 +622,14 @@ struct RemoteTaskServiceTests {
                        Self.card("f-3", version: 1, column: .completed)]
         #expect(RemoteTaskService.finishedPage(resumed, afterBoundary: "f-2", limit: 50)?.cards.map(\.taskID) == ["f-1"])
     }
+
+    @Test("任务号认下划线(直通给 data_sync 这类);带 / 与 .. 的照样拒绝")
+    func taskIDFormat() {
+        for good in ["t-1", "ev-7-data_sync"] {
+            #expect(throws: Never.self) { try RemoteTaskService.checkTaskID(good) }
+        }
+        for bad in ["", "a/b", "..", "a..b", "a b", "任务", String(repeating: "a", count: 65)] {
+            #expect(throws: (any Error).self, "\(bad)") { try RemoteTaskService.checkTaskID(bad) }
+        }
+    }
 }

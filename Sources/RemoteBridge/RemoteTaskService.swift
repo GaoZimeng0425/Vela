@@ -265,13 +265,13 @@ public final class RemoteTaskService: Vela_Remote_V1_TaskService.SimpleServicePr
         return String(parts[2])
     }
 
-    /// 任务号的格式(契约全系统一处定:ASCII 字母、数字、连字符,1–64 个)不对 → bad_request。
-    /// RemoteBridge 依赖不到看板那边的同一份校验,按契约在这里判(服务入口的闸,格式只此一处)
+    /// 任务号的格式(契约全系统一处定:ASCII 字母、数字、连字符、下划线,1–64 个)不对 → bad_request。
+    /// RemoteBridge 依赖不到 Session 的 `TaskDispatchReceipt.isWellFormedTaskID`,这里自带一份,两边由测试对账
     nonisolated static func checkTaskID(_ taskID: String) throws {
         let wellFormed = (1...64).contains(taskID.count)
-            && taskID.allSatisfy { $0 == "-" || ($0.isASCII && ($0.isLetter || $0.isNumber)) }
+            && taskID.allSatisfy { $0 == "-" || $0 == "_" || ($0.isASCII && ($0.isLetter || $0.isNumber)) }
         guard wellFormed else {
-            throw remoteRejection(.badRequest, detail: "任务号的写法不对(ASCII 字母、数字、连字符,1–64 个)")
+            throw remoteRejection(.badRequest, detail: "任务号的写法不对(ASCII 字母、数字、连字符、下划线,1–64 个)")
         }
     }
 }

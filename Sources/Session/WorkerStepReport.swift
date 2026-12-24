@@ -9,12 +9,12 @@ struct WorkerStepReport: Sendable {
     var isRejected: @Sendable (String) -> Bool = { _ in false }
 
     func started(_ call: ToolCall) -> WorkerTaskProgress {
-        .stepStarted(tool: call.name, detail: detail(of: call), callID: call.id)
+        .stepStarted(tool: ToolActivity.name(of: call), detail: detail(of: call), callID: call.id)
     }
 
     func finished(_ call: ToolCall, _ result: ToolResult) -> WorkerTaskProgress {
         let outcome = outcome(of: call, result)
-        return .step(tool: call.name, note: outcome.note, callID: call.id, detail: detail(of: call), ok: outcome.ok)
+        return .step(tool: ToolActivity.name(of: call), note: outcome.note, callID: call.id, detail: detail(of: call), ok: outcome.ok)
     }
 
     func detail(of call: ToolCall) -> String { ToolActivity.line(redact(ToolActivity.detail(of: call))) }

@@ -120,7 +120,8 @@ struct WorkerAgentPoolTests {
                  tools: any ToolExecuting = Tools(), sessions: AgentSessions = AgentSessions(),
                  before: (EventHub) async -> Void = { _ in },
                  afterRunReturned: (@MainActor (String) async -> Void)? = nil,
-                 gate: (@MainActor (WorkerAgentRunner.GatePoint, String) async -> Void)? = nil) async -> Rig {
+                 gate: (@MainActor (WorkerAgentRunner.GatePoint, String) async -> Void)? = nil,
+                 wrap: (any LanguageModel) -> any LanguageModel = { $0 }) async -> Rig {
         let store = given ?? EventStore.inMemory()
         let hub = EventHub(store: store, routes: routes)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
@@ -132,7 +133,7 @@ struct WorkerAgentPoolTests {
         let approvals = TaskCardApprover(timeout: approvalTimeout)
         signal.watch(approvals.$pending)
         let runners = (profiles ?? AgentProfile.builtinWorkers).map { profile in
-            WorkerAgentRunner(profile: profile, occupancy: screen, model: model, tools: tools,
+            WorkerAgentRunner(profile: profile, occupancy: screen, model: wrap(model), tools: tools,
                               sensors: Screen(), approvals: approvals, permissions: PermissionState(),
                               frontmostBundleID: { nil }, landing: { $0 }, sessions: sessions)
         }
@@ -454,7 +455,7 @@ struct WorkerAgentPoolTests {
         try await rig.until { model.requests.count == 1 && rig.pool.waitingTaskIDs == ["t2"] }
         model.release(1)
         try await rig.until { column(rig, "t2") == .completed }
-        #expect(model.requests[1].tools.map(\.name) == ["type_text"])
+        #expect(model.requests[1].tools.map(\.name) == ["type_text", "dispatch_task"])
     }
 
     @Test("上次进程留下的待取投递:不起运行,记「出错:进程重启时丢弃」")

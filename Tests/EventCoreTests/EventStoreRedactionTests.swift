@@ -91,6 +91,21 @@ struct EventStoreRedactionTests {
         #expect(fromRedacting == fromPlain)
     }
 
+    @Test("程序写的编号按名单不抹:缺省名单为空;只认名单里那类事件的那个正文字段")
+    func programFieldsKept() throws {
+        let body = JSON.object(["by": .string("Hunter22abc"), "text": .string("Hunter22abc")])
+        func stored(_ type: String, _ programFields: [ProgramField]) throws -> JSON {
+            let store = try EventStore(url: tempURL(), textRedactor: Self.redact, programFields: programFields)
+            _ = try append(store, SourceEvent(id: "k", type: type, body: body))
+            return try #require(try store.events(in: 1...1).events.first).body
+        }
+        let list = [ProgramField(type: "job.*", field: "by")]
+        let masked = JSON.object(["by": .string(Self.marker), "text": .string(Self.marker)])
+        #expect(try stored("job.a.notice", []) == masked)
+        #expect(try stored("test.tick", list) == masked)
+        #expect(try stored("job.a.notice", list) == .object(["by": .string("Hunter22abc"), "text": .string(Self.marker)]))
+    }
+
     @Test("经 hub 收下的事件:返回原值;读回接口是占位符(节点取件读的正是库里这一份)")
     func hubReceiveKeepsOriginal() async throws {
         let store = try store()

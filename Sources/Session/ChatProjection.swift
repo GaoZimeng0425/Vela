@@ -150,7 +150,7 @@ public struct ChatProjection: SessionProjectionWiring {
             if !text.isEmpty { next.append(.assistant(text), from: event) }
             for call in reply.calls {
                 let detail = ToolActivity.line(redact(ToolActivity.detail(of: call)))
-                next.append(.tool(callID: call.id, name: call.name, summary: detail, status: .running), from: event)
+                next.append(.tool(callID: call.id, name: ToolActivity.name(of: call), summary: detail, status: .running), from: event)
                 next.toolRow[call.id] = next.rows[next.rows.count - 1].id
             }
             if let usage = data.usage { next.latestUsage = SessionRequestAssembly.usage(usage) }

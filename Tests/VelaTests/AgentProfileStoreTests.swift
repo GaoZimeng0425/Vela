@@ -92,7 +92,7 @@ struct AgentProfileStoreTests {
         let draft = try AgentProfileFile.parse(#"{"skills": ["keep-case"]}"#.data(using: .utf8)!).get()
         let only = try AgentProfileStore.resolve(id: "rewrite", draft: draft, builtin: builtin).get()
         #expect(only == AgentProfile(id: "rewrite", summary: builtin.summary, systemPrompt: builtin.systemPrompt,
-                                     toolNames: ["type_text"], observesScreen: false, skillNames: ["keep-case"]))
+                                     toolNames: ["type_text", "dispatch_task"], observesScreen: false, skillNames: ["keep-case"]))
 
         let replaced = try AgentProfileStore.resolve(
             id: "rewrite", draft: AgentProfileFile.parse(#"{"systemPrompt": "新的提示词", "tools": "all", "mcp": ["dict"]}"#.data(using: .utf8)!).get(),

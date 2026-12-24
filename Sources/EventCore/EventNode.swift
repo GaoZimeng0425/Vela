@@ -43,6 +43,12 @@ public struct EmitHandle: Sendable {
         self.hub = hub
     }
 
+    /// 路由表让不让本节点把这类事件送到 `target`:声明了产出,且有路由投到它(用户的表可能没写)
+    public func canDeliver(type: String, to target: String) async -> Bool {
+        let routes = await hub.routes
+        return routes.declares(node: nodeID, produces: type) == true && routes.targets(forType: type, source: nodeID).contains(target)
+    }
+
     /// 交回一条产出事件;被拒(声明外类型)、重复或没能落盘返回 nil
     @discardableResult
     public func emit(_ produced: SourceEvent) async -> SubscriberEvent? {

@@ -34,6 +34,9 @@ public struct TaskBoardEvent: Sendable, Equatable {
 /// 任务事件的类型(ADR-0024 4.5 第 4 条的事件表)。
 /// 后缀 progress / completed / failed / notice / stop / undelivered 留给系统,kind 不得占用。
 public enum TaskEventType: Sendable, Equatable {
+    /// `task.main.notice` 里的「类型」:给主 Agent 的捎话,不是一种活
+    public static let mainKind = "main"
+
     /// task.<kind>:派活,建卡
     case dispatch(kind: String)
     /// task.<kind>.notice:捎话

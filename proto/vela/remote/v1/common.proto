@@ -20,7 +20,7 @@
 //   unauthorized           → UNAUTHENTICATED     令牌缺失或不对(拦截器)
 //   not_admitted           → PERMISSION_DENIED   来源地址不在准入网段(拦截器)
 //   bad_request            → INVALID_ARGUMENT    参数不合法:空的话、编号为空、取值 UNSPECIFIED、任务号格式不对
-//                                                (只许 ASCII 字母、数字、连字符,1–64 个)、调用号为空等
+//                                                (只许 ASCII 字母、数字、连字符、下划线,1–64 个)、调用号为空等
 //   conversation_switched  → UNAVAILABLE         对话流收尾:换了一场对话(重新开始、切回、从没接上到接上),客户端重开
 //   stream_cancelled       → UNAVAILABLE         流因调用被取消收尾(客户端断开、服务端停机或「手机」页关掉监听);
 //                                                不以 OK 收尾——客户端把 OK 当终态、不再重开

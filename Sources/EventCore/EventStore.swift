@@ -36,6 +36,19 @@ public struct EventQueryResult: Sendable, Equatable {
     public let unreadable: [UnreadableEvent]
 }
 
+/// 一类事件正文顶层的一个字段是程序写的编号、不是密钥,落库前抹密钥时放过它。
+/// 哪些字段算由应用给(EventCore 不认识事件里装的是什么)
+public struct ProgramField: Sendable, Equatable {
+    /// 事件类型模式,写法同路由表(精确或「前缀.*」)
+    public let type: String
+    public let field: String
+
+    public init(type: String, field: String) {
+        self.type = type
+        self.field = field
+    }
+}
+
 /// 事件日志库(ADR-0023 第 10 节):SQLite(经 GRDB)。
 /// 表 event(盖过章的事件)、delivery(每条事件到每个节点的投递)、cursor(每个节点处理到的序号)。
 /// 一件事一次事务;去重靠 (source, id) 唯一索引;序号 = 库中最大 seq + 1;启动不全量读回。
@@ -46,12 +59,15 @@ public final class EventStore: Sendable {
     /// 落库前对 `summary` 与 `body` 字符串做的改写(ADR-0023 第 11 节);nil = 原样落库。装配根传
     /// `SecretRedactor.redact`(与记忆、会话记录同一套规则);EventCore 不认识 Memory,只认这个闭包
     private let textRedactor: (@Sendable (String) -> String)?
+    /// 抹的时候放过的正文字段(见 `ProgramField`);缺省为空
+    private let programFields: [ProgramField]
     /// 写入提交后的通知(见 `changes()`):只留最新一次,订阅方慢时合并成一次
     let writes = ChangeBroadcast<Void>(buffering: .bufferingNewest(1))
 
     /// 打开(必要时新建)日志库文件;目录不存在会先建。
     /// WAL + synchronous=NORMAL:每次事务只追加 -wal,不再反复建删 -journal;忙时最多等 2 秒。
-    public convenience init(url: URL, textRedactor: (@Sendable (String) -> String)? = nil) throws {
+    public convenience init(url: URL, textRedactor: (@Sendable (String) -> String)? = nil,
+                            programFields: [ProgramField] = []) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         var configuration = Configuration()
         configuration.journalMode = .wal
@@ -59,21 +75,24 @@ public final class EventStore: Sendable {
         configuration.prepareDatabase { db in
             try db.execute(sql: "PRAGMA synchronous = NORMAL")
         }
-        try self.init(queue: DatabaseQueue(path: url.path, configuration: configuration), textRedactor: textRedactor)
+        try self.init(queue: DatabaseQueue(path: url.path, configuration: configuration), textRedactor: textRedactor,
+                      programFields: programFields)
     }
 
     /// 内存库(只给测试用;进程退出即丢,组装根不拿它兜底——没落盘就不投递)
-    public static func inMemory(textRedactor: (@Sendable (String) -> String)? = nil) -> EventStore {
+    public static func inMemory(textRedactor: (@Sendable (String) -> String)? = nil,
+                                programFields: [ProgramField] = []) -> EventStore {
         do {
-            return try EventStore(queue: DatabaseQueue(), textRedactor: textRedactor)
+            return try EventStore(queue: DatabaseQueue(), textRedactor: textRedactor, programFields: programFields)
         } catch {
             preconditionFailure("内存日志库打不开:\(error)")
         }
     }
 
-    private init(queue: DatabaseQueue, textRedactor: (@Sendable (String) -> String)? = nil) throws {
+    private init(queue: DatabaseQueue, textRedactor: (@Sendable (String) -> String)?, programFields: [ProgramField]) throws {
         db = queue
         self.textRedactor = textRedactor
+        self.programFields = programFields
         try Self.migrator.migrate(queue)
         startupBoundary = try queue.read { try Self.maxSeq($0) }
     }
@@ -139,7 +158,8 @@ public final class EventStore: Sendable {
         recordedAt: TimeInterval, targets: [String]
     ) throws -> SubscriberEvent? {
         let summary = textRedactor.map { $0(event.summary) } ?? event.summary
-        let bodyValue = textRedactor.map { Self.redactLeaves(event.body, with: $0) } ?? event.body
+        let redacted = textRedactor.map { Self.redactLeaves(event.body, with: $0) } ?? event.body
+        let bodyValue = keepingProgramFields(of: event, in: redacted)
         let body = try String(decoding: JSONEncoder().encode(bodyValue), as: UTF8.self)
         do {
             let stamped = try db.write { db -> SubscriberEvent? in
@@ -167,6 +187,15 @@ public final class EventStore: Sendable {
         } catch let error as DatabaseError where error.extendedResultCode == .SQLITE_CONSTRAINT_UNIQUE {
             return nil // 并发写入撞上唯一索引:同样算重复
         }
+    }
+
+    /// 名单里的字段放回原值
+    private func keepingProgramFields(of event: SourceEvent, in redacted: JSON) -> JSON {
+        guard case .object(let original) = event.body, case .object(var fields) = redacted else { return redacted }
+        for kept in programFields where TypePattern.matches(kept.type, type: event.type) {
+            if let value = original[kept.field] { fields[kept.field] = value }
+        }
+        return .object(fields)
     }
 
     /// 对 body 的所有字符串叶子过一遍抹除器(ADR-0023 第 11 节):解码后再逐叶子改写、最后整体编码——
