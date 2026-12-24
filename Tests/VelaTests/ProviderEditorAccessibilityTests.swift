@@ -23,7 +23,8 @@ struct ProviderEditorAccessibilityTests {
             #expect(closed.frame.width >= 20 && closed.frame.height >= 20, "\(closed.frame)")
             let corner = CGRect(x: closed.frame.minX + 1, y: closed.frame.minY + 1, width: 0, height: 0)
             ChatWindowApprovalProbe.click(.init(text: "", frame: corner, isEnabled: true), in: window)
-            _ = try await TaskCardAccessibilityTests.item(window) { $0 == "上下文窗口与单次输出上限,已展开" }
+            let open = try await TaskCardAccessibilityTests.item(window) { $0 == "上下文窗口与单次输出上限,已展开" }
+            #expect(open.frame.minX == closed.frame.minX && open.frame.size == closed.frame.size) // 箭头原地转,格子不变
             _ = try await TaskCardAccessibilityTests.item(window) { $0 == "9000" }
         }
     }

@@ -118,12 +118,12 @@ struct ModelChoiceRow: View {
                     Toggle("能看图", isOn: binding(\.seesImages)).toggleStyle(.checkbox)
                     Button("测试") { draft.startTest(entry.id) }
                         .disabled(draft.tests[entry.id] == .running)
-                    Button { showsLimits.toggle() } label: {
-                        Image(systemName: showsLimits ? "chevron.down" : "chevron.right")
+                    DisclosureButton { showsLimits.toggle() } label: {
+                        DisclosureChevron(open: showsLimits)
                             .frame(width: ActivityMetrics.minHitHeight, height: ActivityMetrics.minHitHeight) // 光箭头太小,点不准
                             .contentShape(Rectangle())
+                            .modifier(HoverBrightenedText())
                     }
-                    .buttonStyle(.borderless)
                     .help("上下文窗口与单次输出上限")
                     .accessibilityLabel("上下文窗口与单次输出上限,\(showsLimits ? "已展开" : "已收起")")
                 }
@@ -132,10 +132,13 @@ struct ModelChoiceRow: View {
             if checked {
                 testResult
                 if showsLimits {
-                    NumberField(title: "上下文窗口", value: binding(\.contextWindow),
-                                range: ModelPreferences.contextWindowRange, help: "单位 token;用到 80% 时自动压缩对话")
-                    NumberField(title: "单次输出上限", value: binding(\.maxOutputTokens),
-                                range: ModelPreferences.maxOutputTokensRange, help: "单位 token;超过模型本身的上限,接口会拒绝")
+                    Group {
+                        NumberField(title: "上下文窗口", value: binding(\.contextWindow),
+                                    range: ModelPreferences.contextWindowRange, help: "单位 token;用到 80% 时自动压缩对话")
+                        NumberField(title: "单次输出上限", value: binding(\.maxOutputTokens),
+                                    range: ModelPreferences.maxOutputTokensRange, help: "单位 token;超过模型本身的上限,接口会拒绝")
+                    }
+                    .transition(.opacity)
                 }
             }
         }
