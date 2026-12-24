@@ -55,6 +55,8 @@ extension MainAgentRunner {
     private func switchDialogue(to id: String) async -> ResumeOutcome {
         guard let stored = await sessions.stored(kind: AgentSessions.dialogueKind).first(where: { $0.header.id == id }),
               id != session?.id else { return .notFound }
+        // 提示里说的是它上次聊到什么时候:接回来就会动到文件,修改时间要先记下
+        let lastAt = AgentSessions.lastActivity(stored)
         // 先把要切回的那场接回来:接不回来时当前这场原样不动(从登记处拿掉之后它再记的东西就落不了盘了)
         guard let target = try? await sessions.open(id) else {
             DebugLog.write("切回的对话 \(id) 接不回来")
@@ -86,7 +88,7 @@ extension MainAgentRunner {
         let carried = inbox
         adopt(target, backfill: .history)
         if let carried, let targetInbox = inbox { carryUnreadInputs(from: carried, to: targetInbox) }
-        feed?.addNotice("已切回 \(Self.resumeTime(AgentSessions.lastActivity(stored))) 的对话")
+        feed?.addNotice("已切回 \(Self.resumeTime(lastAt)) 的对话")
         if let old { await sessions.retire(old) }
         if let inbox, hasQueued(inbox) { startRun(session: target, inbox: inbox) }
         return .done
