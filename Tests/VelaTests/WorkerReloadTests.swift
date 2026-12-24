@@ -259,7 +259,7 @@ struct ConfigReloaderTests {
         let text = await reloader.reload()
         #expect(received == ["desktop", "notes", "rewrite"])
         #expect(mainReceived == AgentProfile(id: "main", summary: AgentProfile.main.summary, systemPrompt: AgentProfile.main.systemPrompt,
-                                             observesScreen: false, usesScreen: false, mcpServers: ["pulse"]))
+                                             observesScreen: .onDemand, usesScreen: false, mcpServers: ["pulse"]))
         #expect(text == "已重新加载:MCP 2 个 server,已断开 1 个,用到时按新配置重连;钩子规则 0 条;skill 1 个;"
             + "Agent 配置 3 份(主 Agent 的配置已换,下一轮生效;新增 notes;1 处问题,相应文件没采用:research.json:新 agent 要有 systemPrompt(整份系统提示词))")
     }

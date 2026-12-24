@@ -11,7 +11,7 @@ public struct RequestEnvelope: Sendable, Equatable {
     public let runtimeContext: String?
     /// 这次运行在日志上的第一条事件序号(摘要失败退避用:上次失败早于它,这次运行就可以再试;nil = 不知道)
     public let runFirstSeq: Int?
-    /// 这次运行每步会不会采新观察(带传感器的循环为 true;主 Agent 不观察屏幕,为 false——记账不为观察留余量)
+    /// 这一步会不会采新观察(不看屏幕的、按需看而还没用到屏幕的为 false——记账不为观察留余量)
     public let observes: Bool
 
     public init(system: String, tools: [ToolSpec] = [], runtimeContext: String? = nil, runFirstSeq: Int? = nil,

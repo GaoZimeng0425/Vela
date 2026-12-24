@@ -10,6 +10,9 @@ import Testing
 @MainActor
 @Suite("MainAgentSkillInput", .timeLimit(.minutes(1)))
 struct MainAgentSkillInputTests {
+    /// FakeWorkerTools 里没有看图工具:内建提示词里那几句去掉
+    static let prompt = WorkerPrompts.fitting(MainAgentPrompt.text, toolNames: [])
+
     final class Panel: StatusPresenting {
         var onGateDecision: (@MainActor (Bool) -> Void)?
         func show(_ phase: SessionPhase) {}
@@ -80,7 +83,7 @@ struct MainAgentSkillInputTests {
         model.release(1)
         await main.settle()
         #expect(model.requests.count == 2)
-        #expect(model.requests[0].system == MainAgentPrompt.text + "\n可用的 skill:\n- a:甲")
+        #expect(model.requests[0].system == Self.prompt + "\n可用的 skill:\n- a:甲")
         #expect(model.requests[1].system.hasSuffix("- b:乙"))
         // 日志里生效过的系统提示词与发出去的两份逐字相同(目录变了重记的那条排在后面)
         #expect(systems(main.session) == [model.requests[0].system, model.requests[1].system])
@@ -93,7 +96,7 @@ struct MainAgentSkillInputTests {
                                    skillCatalog: Catalog([""]))
         main.receive(.person(id: "event:1", source: .text, transcript: "你好"))
         await main.settle()
-        #expect(model.requests[0].system == MainAgentPrompt.text)
-        #expect(systems(main.session) == [MainAgentPrompt.text])
+        #expect(model.requests[0].system == Self.prompt)
+        #expect(systems(main.session) == [Self.prompt])
     }
 }

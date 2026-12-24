@@ -31,7 +31,7 @@ struct WorkerDeliveryRejected: Error, CustomStringConvertible {
 }
 
 /// 全部干活 Agent 的运行与排队(ADR-0024 4.2 第 5、8、9 条):
-/// - 任务事件:有空位就起一次运行,没空位排队(先来后到);空位 = 这种活没到并发上限,且会动键鼠的活全机同一时刻只跑一件;
+/// - 任务事件:有空位就起一次运行,没空位排队(先来后到);空位 = 这种活没到并发上限,且会动键鼠的活要屏幕没人占着(全机同一时刻只归一个 Agent);
 /// - 捎话:在跑的放进那次运行的插队格;排队中的附在任务上,开工后第一个步边界读到;已经结束的回一条 task.undelivered;
 /// - 停止:在跑的取消那次运行(交「已停止」的失败);排队中的拿掉、自己发同样的失败,不起运行;已经结束的回「没送到」;
 /// - 运行中的进度与结果都经那条任务事件的产出句柄交回(深度、根序号由 hub 推算),同一件任务的事件按先后交。
@@ -69,6 +69,8 @@ final class WorkerAgentPool {
     private var runners: [String: WorkerAgentRunner]
     /// 本次打开日志库时的启动界线:不大于它的投递是上次进程留下的
     private let startupBoundary: Int
+    /// 屏幕占用登记,与各运行器同一份:会动屏幕的任务从开工占到结束;主 Agent 占着时排队
+    private let screen: ScreenOccupancy
     private var waiting: [Waiting] = []
     private var running: [String: Running] = [:]
     /// 每件任务交事件的队尾(同一件任务的事件按先后交回 hub)
@@ -88,12 +90,14 @@ final class WorkerAgentPool {
     /// eventsUnderRoot:组装根传 `{ (try? await hub.store?.events(rootSeq: $0).events) ?? [] }`
     init(runners: [WorkerAgentRunner], startupBoundary: Int,
          eventsUnderRoot: @escaping @Sendable (Int) async -> [SubscriberEvent],
-         mcp: MCPMounting? = nil, afterRunReturned: (@MainActor (String) async -> Void)? = nil) {
+         screen: ScreenOccupancy = ScreenOccupancy(), mcp: MCPMounting? = nil, afterRunReturned: (@MainActor (String) async -> Void)? = nil) {
         self.runners = Dictionary(uniqueKeysWithValues: runners.map { ($0.profile.id, $0) })
         self.startupBoundary = startupBoundary
         self.eventsUnderRoot = eventsUnderRoot
+        self.screen = screen
         self.mcp = mcp
         self.afterRunReturned = afterRunReturned
+        screen.onRelease { [weak self] in self?.pump() }
     }
 
     /// 排队中的任务号,按先后
@@ -279,12 +283,16 @@ final class WorkerAgentPool {
     private func hasRoom(for profile: AgentProfile) -> Bool {
         let busy = running.values
         if busy.filter({ $0.profile.id == profile.id }).count >= profile.maxConcurrent { return false }
-        return !(profile.usesScreen && busy.contains { $0.profile.usesScreen })
+        return !(profile.usesScreen && screen.holder != nil)
     }
 
     private func start(_ item: Waiting, runner: WorkerAgentRunner) {
         let taskID = item.task.taskID
         running[taskID] = Running(task: item.task, dispatch: item.dispatch, profile: runner.profile)
+        // 当场占上(不等运行器开工):同一趟队列里后面会动屏幕的就排着
+        if runner.profile.usesScreen {
+            _ = screen.claim(.init(id: taskID, label: WorkerAgentRunner.screenLabel(item.task)))
+        }
         running[taskID]?.run = Task { @MainActor [weak self] in
             // 先认这件任务是谁起的(要查日志,异步):当面来的才按对话窗口上的权限档、才套「始终允许」清单
             let origin = await self?.origin(of: item.task.rootSeq) ?? .unattended
@@ -316,6 +324,7 @@ final class WorkerAgentPool {
         for late in run.late where !(late.of == .stop && stopped) {
             emitUndelivered(taskID, handle: late.handle, of: late.of)
         }
+        screen.release(id: taskID)
         pump()
     }
 

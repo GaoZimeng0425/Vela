@@ -15,7 +15,7 @@ enum AgentProfileFile {
         var tools: Tools?
         var skills: [String]?
         var mcp: [String]?
-        var observesScreen: Bool?
+        var observesScreen: ScreenObservation?
         var usesScreen: Bool?
         var maxConcurrent: Int?
 
@@ -30,6 +30,8 @@ enum AgentProfileFile {
         "summary", "systemPrompt", "tools", "skills", "mcp", "observesScreen", "usesScreen", "maxConcurrent",
     ]
     static let maxFileBytes = 256 * 1024
+    /// `observesScreen` 的第三种写法:第一次用到屏幕之后才看
+    static let onDemandValue = "onDemand"
     static let maxSummaryLength = 200
     static let maxConcurrentRange = 1...8
     static let toolsMessage = "tools 要是工具名数组(如 [\"run_script\", \"mcp__github__*\"]),或写 \"all\" 表示全部执行工具"
@@ -84,13 +86,18 @@ enum AgentProfileFile {
                                 problems: &problems)
         draft.mcp = nameList(object["mcp"], key: "mcp", valid: MCPServerConfig.isValidName,
                              rule: "1–32 个小写字母、数字、- 或 _,以字母或数字开头,不含连续下划线", problems: &problems)
-        for key in ["observesScreen", "usesScreen"] {
-            switch object[key] {
-            case nil: break
-            case .bool(let flag)?: if key == "observesScreen" { draft.observesScreen = flag } else { draft.usesScreen = flag }
-            default:
-                problems.append("\(key) 要是 true 或 false")
-            }
+        switch object["observesScreen"] {
+        case nil: break
+        case .bool(let flag)?: draft.observesScreen = flag ? .everyStep : .never
+        case .string(Self.onDemandValue)?: draft.observesScreen = .onDemand
+        default:
+            problems.append("observesScreen 要是 true、false 或 \"\(Self.onDemandValue)\"")
+        }
+        switch object["usesScreen"] {
+        case nil: break
+        case .bool(let flag)?: draft.usesScreen = flag
+        default:
+            problems.append("usesScreen 要是 true 或 false")
         }
         switch object["maxConcurrent"] {
         case nil: break
@@ -154,15 +161,16 @@ struct AgentProfileFileErrors: Error, Equatable {
 ///   "tools": ["run_script", "mcp__github__*"],     // 可省 = 全部执行工具
 ///   "skills": ["commit-style"],                     // 可省:按名引用 ~/.vela/skills 里的 skill
 ///   "mcp": ["github"],                              // 可省:挂载 ~/.vela/mcp.json 里的 server
-///   "observesScreen": false,                        // 可省,默认 true:每一步发请求前采不采屏幕观察
-///   "usesScreen": false,                            // 可省,默认 true:会不会动键鼠、抢前台
+///   "observesScreen": "onDemand",                   // 可省,默认 true:每一步发请求前采屏幕观察;false 不采;
+///                                                   //   "onDemand" = 这次运行第一次用到屏幕之后才采
+///   "usesScreen": false,                            // 可省,默认 true:开工就占住屏幕;false = 第一次动屏幕时才占
 ///   "maxConcurrent": 2                              // 可省,默认 1
 /// }
 /// ```
 ///
 /// `main.json` 是主 Agent 的配置:同一个格式,覆盖内建的主 Agent。它默认不整篇引用 skill、不挂 MCP server,
-/// 只写 `{"mcp": ["pulse"]}` 就能给它挂上(调用要放行);它不看屏幕、不动键鼠、一次只跑一轮,
-/// 所以 `observesScreen`、`usesScreen`、`maxConcurrent` 在这个文件里写了算错。
+/// 只写 `{"mcp": ["pulse"]}` 就能给它挂上(调用要放行);它按需看屏幕、第一次动屏幕时才占
+/// (`observesScreen` 默认 "onDemand"、`usesScreen` 默认 false);它一次只跑一轮,所以 `maxConcurrent` 在这个文件里写了算错。
 ///
 /// 启动时读一次;运行中改了,用对话窗口的 /reload 重新读(ConfigReloader,ADR-0031),不用重启 app。
 enum AgentProfileStore {
@@ -245,10 +253,10 @@ enum AgentProfileStore {
     }
 
     /// 主 Agent 用不上的字段:在 `main.json` 里写了算错(查在 `resolve` 里,加载与设置页保存共用)
-    static let mainUnusedFields = ["observesScreen", "usesScreen", "maxConcurrent"]
+    static let mainUnusedFields = ["maxConcurrent"]
 
     /// 读 `main.json`(ADR-0037):与干活 Agent 同一个格式、同一条落地的路,内建的换成主 Agent 那份。
-    /// 它不看屏幕、不动键鼠、一次只跑一轮,这几个字段写了整个文件不采用——不静默忽略
+    /// 它一次只跑一轮,`maxConcurrent` 写了整个文件不采用——不静默忽略
     private static func loadMain(_ data: Data, fileName: String, into loaded: inout Loaded) {
         let prefix: (String) -> String = { "\(fileName):\($0)" }
         let prefixed: (AgentProfileFileErrors) -> AgentProfileFileErrors = { AgentProfileFileErrors($0.problems.map(prefix)) }
@@ -269,15 +277,8 @@ enum AgentProfileStore {
     static func resolve(id: String, draft: AgentProfileFile.Draft, builtin: AgentProfile?) -> Result<AgentProfile, AgentProfileFileErrors> {
         var problems: [String] = []
         if id == AgentProfile.mainID {
-            let unused = mainUnusedFields.filter { key in
-                switch key {
-                case "observesScreen": draft.observesScreen != nil
-                case "usesScreen": draft.usesScreen != nil
-                default: draft.maxConcurrent != nil
-                }
-            }
-            if !unused.isEmpty {
-                problems.append("主 Agent 不看屏幕、不动键鼠、一次只跑一轮,\(unused.joined(separator: "、")) 用不上,写了不采用")
+            if draft.maxConcurrent != nil {
+                problems.append("主 Agent 一次只跑一轮,\(mainUnusedFields.joined(separator: "、")) 用不上,写了不采用")
             }
         }
         let summary = draft.summary ?? builtin?.summary

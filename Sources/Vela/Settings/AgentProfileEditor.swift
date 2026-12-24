@@ -19,7 +19,7 @@ struct AgentProfileDraft: Equatable {
     var toolNames = ""
     var skills: Set<String> = []
     var servers: Set<String> = []
-    var observesScreen = true
+    var observesScreen = ScreenObservation.everyStep
     var usesScreen = true
     var maxConcurrent = "1"
 
@@ -36,7 +36,7 @@ struct AgentProfileDraft: Equatable {
         systemPrompt = profile?.systemPrompt ?? ""
         skills = Set(profile?.skillNames ?? [])
         servers = Set(profile?.mcpServers ?? [])
-        observesScreen = profile?.observesScreen ?? true
+        observesScreen = profile?.observesScreen ?? .everyStep
         usesScreen = profile?.usesScreen ?? true
         maxConcurrent = String(profile?.maxConcurrent ?? 1)
     }
@@ -70,7 +70,7 @@ struct AgentProfileDraft: Equatable {
     }
 }
 
-/// 添加或编辑一个 agent 的配置(主 Agent 的也是它:不看屏幕、不动键鼠、一次只跑一轮,这三项不出现)
+/// 添加或编辑一个 agent 的配置(主 Agent 的也是它:一次只跑一轮,「同时最多跑」不出现)
 struct AgentProfileEditor: View {
     @ObservedObject var model: AgentConfigSettingsModel
     @State private var draft: AgentProfileDraft
@@ -135,13 +135,17 @@ struct AgentProfileEditor: View {
                     toggles(catalog: serverCatalog, chosen: draft.servers, toggle: serverToggle)
                 }
             }
+            Hinted(hint: "发请求前采不采屏幕观察。按需:第一次用到屏幕(点击、打字、看屏等)之后的步才看。") {
+                Picker("看屏幕", selection: $draft.observesScreen) {
+                    Text("每一步").tag(ScreenObservation.everyStep)
+                    Text("按需").tag(ScreenObservation.onDemand)
+                    Text("不看").tag(ScreenObservation.never)
+                }
+            }
+            Hinted(hint: "开着:开工就占住屏幕,别的会动屏幕的活排队;关着:第一次动屏幕时才占。屏幕全机同一时刻只归一个 agent。") {
+                Toggle("开工就占屏幕", isOn: $draft.usesScreen)
+            }
             if !isMain {
-                Hinted(hint: "每一步发请求前采不采屏幕观察。") {
-                    Toggle("每一步看屏幕", isOn: $draft.observesScreen)
-                }
-                Hinted(hint: "这类活全机同一时刻只跑一件:两个 agent 同时对同一块屏幕点击打字会互相干扰。") {
-                    Toggle("会动键鼠、抢前台", isOn: $draft.usesScreen)
-                }
                 Hinted(hint: "这种活同时最多跑几件,1–8。") {
                     ShortField(name: "同时最多跑", text: $draft.maxConcurrent)
                 }

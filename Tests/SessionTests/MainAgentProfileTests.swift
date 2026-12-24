@@ -65,6 +65,11 @@ struct MainAgentProfileTests {
                         approvals: approvals, permissions: permissions)
     }
 
+    /// 内建提示词按这次拿得到的工具调整过的写法(没有看图工具时去掉那几句,与干活 Agent 同一个做法)
+    private func builtinPrompt(_ names: [String]) -> String {
+        WorkerPrompts.fitting(MainAgentPrompt.text, toolNames: names)
+    }
+
     private func typed(_ n: Int) -> MainAgentInput {
         .person(id: "event:\(n)", source: .text, transcript: "第 \(n) 句")
     }
@@ -118,14 +123,14 @@ struct MainAgentProfileTests {
     @Test("内建的主 Agent 是一份普通配置;不给配置时请求与以前逐字相同:内建提示词、工具原样带上、不接别的")
     func builtinProfile() async {
         #expect(AgentProfile.main == AgentProfile(id: "main", summary: AgentProfile.main.summary, systemPrompt: MainAgentPrompt.text,
-                                                  observesScreen: false, usesScreen: false))
+                                                  observesScreen: .onDemand, usesScreen: false))
         #expect(AgentProfile.main.skillNames.isEmpty && AgentProfile.main.mcpServers.isEmpty && AgentProfile.main.toolNames == nil)
         #expect(!AgentProfile.builtinWorkers.contains { $0.id == "main" })
         let model = ControlledModel([ControlledModel.say("好")])
         let main = make(model, tools: RecordingTools(["click", "type_text"]))
         main.receive(typed(1))
         await settle(main)
-        #expect(request(model, 0)?.system == MainAgentPrompt.text)
+        #expect(request(model, 0)?.system == builtinPrompt(["click", "type_text"]))
         #expect(request(model, 0)?.tools.map(\.name) == ["click", "type_text"])
     }
 
@@ -288,8 +293,8 @@ struct MainAgentProfileTests {
         model.release(1)
         await settle(main)
         #expect(model.requests.count == 2) // 第一轮:调用,加上读到工具结果之后的回复
-        #expect(request(model, 0)?.system == MainAgentPrompt.text)
-        #expect(request(model, 1)?.system == MainAgentPrompt.text) // 在跑的这一轮照旧用开工时那一刻的
+        #expect(request(model, 0)?.system == builtinPrompt(["click"]))
+        #expect(request(model, 1)?.system == builtinPrompt(["click"])) // 在跑的这一轮照旧用开工时那一刻的
         #expect(request(model, 1)?.tools.map(\.name) == ["click"])
 
         main.receive(typed(2))
@@ -317,7 +322,7 @@ struct MainAgentProfileTests {
         let withTool = make(model, tools: RecordingTools(["click", "load_skill"]), skillCatalog: Catalog())
         withTool.receive(typed(1))
         await settle(withTool)
-        #expect(request(model, 0)?.system == MainAgentPrompt.text + "〔skill 目录〕")
+        #expect(request(model, 0)?.system == builtinPrompt(["click", "load_skill"]) + "〔skill 目录〕")
 
         let without = make(model, tools: RecordingTools(["click", "load_skill"]), profile: profile(tools: ["click"]), skillCatalog: Catalog())
         without.receive(typed(1))

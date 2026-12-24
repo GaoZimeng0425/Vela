@@ -1,0 +1,198 @@
+import AgentCore
+import Foundation
+import SessionCore
+
+/// 一个 Agent 用电脑要的那一套接线(主 Agent 与干活 Agent 共用,ADR-0037:同一种引擎、同一套)。
+/// 组装根给;不接的(测试)用 `none`
+public struct DesktopAccess: Sendable {
+    /// 屏幕观察;看不看、什么时候看由 profile 的 `observesScreen` 定
+    public var sensors: (any Sensing)?
+    /// 状态块(已知应用、前台轨迹、已发现元素),与工具注册表共用同一份
+    public var context: ContextState?
+    public var frontmostBundleID: @Sendable () async -> String?
+    /// Vela 以外的系统真实前台(状态块的前台轨迹)
+    public var frontmostName: @Sendable () -> String?
+    /// 这件事要操作的应用(状态块里单列)
+    public var targetName: @Sendable () -> String?
+    /// 落点解析:包在门控外,门控与前台守卫读同一个结果
+    public var landing: @Sendable (any ToolExecuting) -> any ToolExecuting
+    /// 这次调用动不动屏幕(动了要先占上;组装根给 `ScreenTools.drivesScreen`)
+    public var drivesScreen: @Sendable (ToolCall) -> Bool
+    /// 屏幕占用登记:全机一份,两类 Agent 与任务池拿同一个
+    public var occupancy: ScreenOccupancy
+
+    public init(sensors: (any Sensing)? = nil, context: ContextState? = nil,
+                frontmostBundleID: @escaping @Sendable () async -> String? = { nil },
+                frontmostName: @escaping @Sendable () -> String? = { nil },
+                targetName: @escaping @Sendable () -> String? = { nil },
+                landing: @escaping @Sendable (any ToolExecuting) -> any ToolExecuting = { $0 },
+                drivesScreen: @escaping @Sendable (ToolCall) -> Bool = { _ in false },
+                occupancy: ScreenOccupancy = ScreenOccupancy()) {
+        self.sensors = sensors
+        self.context = context
+        self.frontmostBundleID = frontmostBundleID
+        self.frontmostName = frontmostName
+        self.targetName = targetName
+        self.landing = landing
+        self.drivesScreen = drivesScreen
+        self.occupancy = occupancy
+    }
+
+    /// 不接电脑(测试与只用自己那几个工具的装配)
+    public static var none: DesktopAccess { DesktopAccess() }
+}
+
+/// 一次运行(干活 Agent 的一件任务、主 Agent 的一轮)与屏幕的关系:占没占、这一步看不看。
+/// 运行开头 `begin`、收尾 `end`(出错、被停都要走到)
+@MainActor
+final class ScreenSession {
+    private let holder: ScreenOccupancy.Holder
+    private let occupancy: ScreenOccupancy
+    private let observation: ScreenObservation
+    private let context: ContextState?
+    /// 这次运行用过屏幕了
+    private(set) var used = false
+    /// 占用是这次运行占上的(任务池替它占的不算,由任务池放)
+    private var acquired = false
+
+    init(holder: ScreenOccupancy.Holder, occupancy: ScreenOccupancy, observation: ScreenObservation,
+         context: ContextState?) {
+        self.holder = holder
+        self.occupancy = occupancy
+        self.observation = observation
+        self.context = context
+    }
+
+    /// 这一步要不要采屏幕观察、带状态块
+    var observing: Bool {
+        switch observation {
+        case .never: false
+        case .onDemand: used
+        case .everyStep: true
+        }
+    }
+
+    /// 开工:每步都看的从这里起算任务态;`claiming`(profile 的 usesScreen)的开工就占——占不上的等第一次动屏幕时再说
+    func begin(claiming: Bool) async {
+        if observation == .everyStep { await context?.beginNewConversation() }
+        if claiming, occupancy.claim(holder) == .acquired { acquired = true }
+    }
+
+    /// 要动屏幕了:占上(或本来就是自己的)返回 nil,别人在用返回那一方
+    func use() async -> ScreenOccupancy.Holder? {
+        switch occupancy.claim(holder) {
+        case .busy(let other): return other
+        case .acquired: acquired = true
+        case .alreadyHeld: break
+        }
+        guard !used else { return nil }
+        used = true
+        // 按需看屏幕的:任务态从第一次用到屏幕起算(这之后才轮到它,不会清掉别人正在用的)
+        if observation == .onDemand { await context?.beginNewConversation() }
+        return nil
+    }
+
+    func end() {
+        guard acquired else { return }
+        acquired = false
+        occupancy.release(id: holder.id)
+    }
+}
+
+/// 按需看屏幕:这一步该看才采(`Sensing.isDue`)
+struct OnDemandSensor: Sensing {
+    let inner: any Sensing
+    let screen: ScreenSession
+
+    func isDue() async -> Bool { await screen.observing }
+    func observe() async -> Observation { await inner.observe() }
+}
+
+/// 状态块跟着屏幕观察走:这一步不看屏幕就不带
+struct ScreenStateContext: RuntimeContextProviding {
+    let inner: any RuntimeContextProviding
+    let screen: @Sendable @MainActor () -> ScreenSession?
+
+    func render() async -> String {
+        guard await screen()?.observing == true else { return "" }
+        return await inner.render()
+    }
+}
+
+/// 动屏幕的调用先占屏幕:别人在用就当场不执行,说清楚是谁、可以怎么办。
+/// 包在只读规划档里面(那一档挡下的不占)、门控外面(别让用户放行完了才发现用不了)
+struct ScreenClaimingExecutor: ToolExecuting {
+    let inner: any ToolExecuting
+    let screen: ScreenSession
+    let drivesScreen: @Sendable (ToolCall) -> Bool
+    /// 这次运行真有的工具:编出来的名字不占屏幕
+    let names: Set<String>
+
+    var specs: [ToolSpec] { inner.specs }
+
+    func execute(_ call: ToolCall) async throws -> ToolResult {
+        guard names.contains(call.name), drivesScreen(call), let other = await screen.use() else {
+            return try await inner.execute(call)
+        }
+        return ToolResult(effect: .refused, detail: Self.busy(call.name, by: other, names: names))
+    }
+
+    static func busy(_ tool: String, by holder: ScreenOccupancy.Holder, names: Set<String>) -> String {
+        let notice = names.contains(MainAgentToolName.dispatchTask) ? "用 dispatch_task 带 task_id 与 notice 给它捎话、" : ""
+        return "屏幕现在归\(holder.label)在用,\(tool) 没有执行。别原样再试,也别干等:"
+            + "可以\(notice)先做不用屏幕的部分,或等它的结果回来再动屏幕。"
+    }
+}
+
+/// 前台轨迹只在这次运行看着屏幕时记:状态块是全机一份的,没用屏幕的那一方(如只跑命令的主 Agent)
+/// 不往里写,免得改掉正在用屏幕的任务看到的动作目标
+struct WhileObservingExecutor: ToolExecuting {
+    let watched: any ToolExecuting
+    let plain: any ToolExecuting
+    let screen: ScreenSession
+
+    var specs: [ToolSpec] { plain.specs }
+
+    func execute(_ call: ToolCall) async throws -> ToolResult {
+        try await (screen.observing ? watched : plain).execute(call)
+    }
+}
+
+/// 两类 Agent 的执行器链(ADR-0037 第 5、6 条),只有这一处:只读规划档(挡下的不到门控)→ 预算(拦连环 look)→ 占屏幕 →
+/// 前台轨迹(看屏幕的才有)→ 落点解析 → 目录核对(编出来的名字不到门控)→ 门控(放行挂任务卡)→ 工具。
+/// 模型看到的目录每次现读(派活那几条定义会随重新加载换),所以另包一层:目录走不过门控的那份,调用走整条链
+@MainActor
+func agentExecutorChain(tools: any ToolExecuting, desktop: DesktopAccess, screen: ScreenSession, observesScreen: Bool,
+                        gate: any GateKeeping, approver: any Approving, permissions: PermissionState?,
+                        session: SessionLog) -> any ToolExecuting {
+    // 放行记忆的隔离单位是这次运行(4.2 第 1 条)
+    let gated = GatedExecutor(inner: tools, gate: gate, approver: approver, frontmostBundleID: desktop.frontmostBundleID,
+                              memory: ApprovalMemory(), permissions: permissions,
+                              onDecision: { GateRecording.append($0, to: session) }) // 门控裁决记进这场会话(ADR-0033 第 11.3 节)
+    let landed = desktop.landing(KnownTools(inner: gated)) // 门控按这次的落点应用判(带 ref 按元素属主)
+    let tracked: any ToolExecuting = (observesScreen ? desktop.context : nil).map {
+        ContextTrackingExecutor(inner: landed, state: $0, frontmostName: desktop.frontmostName, targetName: desktop.targetName)
+    } ?? landed
+    let claiming = ScreenClaimingExecutor(
+        inner: WhileObservingExecutor(watched: tracked, plain: landed, screen: screen),
+        screen: screen, drivesScreen: desktop.drivesScreen, names: Set(tools.specs.map(\.name)))
+    return LiveCatalog(
+        catalog: PlanningLimitedTools(inner: KnownTools(inner: tools), permissions: permissions),
+        chain: PlanningLimitedTools(inner: StreakBudgetExecutor(inner: claiming, budgets: ["look": 2]),
+                                    permissions: permissions))
+}
+
+/// 一次运行的任务局部值(两类 Agent 共用)。看屏幕的记自己的动作目标(目标为空时的那次观察、open_app 成功时更新;
+/// 观察、find_control、门控、前台守卫、状态块经 ActionTarget 以它为准),不看的一律退回 Vela 以外最近在前台的应用。
+/// 后台命令按运行隔离(ADR-0039):每次运行新建一份登记处,运行结束——完成、失败、被停都一样——全部终止
+/// (半路停下的命令不知道做到了哪一步);装配没给工厂的不包,run_script 那时放不了后台
+@MainActor
+func withRunScope<R>(observesScreen: Bool, backgroundScripts: (@Sendable () -> any BackgroundScripting)?,
+                     _ body: () async -> R) async -> R {
+    let scripts = backgroundScripts?()
+    let result = await TaskTarget.$current.withValue(observesScreen ? TaskTarget() : TaskTarget.current) {
+        await BackgroundScripts.$current.withValue(scripts) { await body() }
+    }
+    await scripts?.terminateAll()
+    return result
+}

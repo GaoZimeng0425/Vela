@@ -80,8 +80,9 @@ public struct TurnUserInput: Sendable, Equatable {
 }
 
 /// 主 Agent 的运行器(ADR-0024 4.3):全机一份长期会话。空闲时一条输入开一次运行;运行中来的输入进它的收件口——
-/// 人说的进插队格、下一个步边界读到,其余进排队格、这一轮做完一条开一轮(4.4)。不观察屏幕;工具由组装根给,
-/// 按配置走(ADR-0037):默认是派活 / 停止任务 / 翻记录 / 记下来 / 取 skill 正文,配置里写了工具名单的只给名单里的,
+/// 人说的进插队格、下一个步边界读到,其余进排队格、这一轮做完一条开一轮(4.4)。自己就能动手,屏幕按需看、第一次动它时才占、
+/// 这一轮结束就放。工具由组装根给,按配置走(ADR-0037):默认是与电脑操作干活 Agent 同一套执行工具,外加派活 / 停止任务 /
+/// 翻记录 / 记下来 / 取 skill 正文,配置里写了工具名单的只给名单里的,
 /// 挂了 MCP server 的接上它的工具、调用要放行。手动停止(Esc / 点按热键)只停它自己、
 /// 作废两格里没读的,不碰任务。与 `WorkerAgentRunner` 成对:同一种引擎,区别只在 profile(4.1 第 1、2 条)。
 ///
@@ -97,6 +98,14 @@ public final class MainAgentRunner {
     public private(set) var profile: AgentProfile
     /// 工具目录(组装根给的,挂了 MCP 的在里面):每轮开头就绪一次,按 profile 的工具名单过滤后给模型。`replace` 换
     var tools: any ToolExecuting
+    /// 用电脑的那一套,与干活 Agent 同一种
+    let desktop: DesktopAccess
+    /// 后台命令的登记处(ADR-0039):每一轮新建一份,这一轮结束全部终止;nil = 放不了后台
+    let backgroundScripts: (@Sendable () -> any BackgroundScripting)?
+    /// 在跑的这一轮与屏幕的关系(状态块按它定带不带)
+    var turnScreen: ScreenSession?
+    /// 屏幕占用登记(任务池要拿同一份)
+    public var screenOccupancy: ScreenOccupancy { desktop.occupancy }
     let status: any StatusPresenting
     let sound: any FeedbackSounding
     private let tts: any SpeechSynthesizing
@@ -117,10 +126,10 @@ public final class MainAgentRunner {
     /// 引用了名字却渲染不出内容的,由它在那段里写明
     private let skillText: @Sendable ([String]) async -> String
     /// 放行中心(ADR-0037 第 5 条):主 Agent 调 MCP 工具要放行时挂到它名下;nil = 没接,要放行的调用按拒绝收尾
-    private let approvals: TaskCardApprover?
+    let approvals: TaskCardApprover?
     /// 权限档与「始终允许」清单(ADR-0025):只套在回应用户的话的那一轮;nil = 不按档位、不套清单
-    private let permissions: PermissionState?
-    private let gate: any GateKeeping
+    let permissions: PermissionState?
+    let gate: any GateKeeping
     let compactor: any Compacting
     /// 一轮最多走多少步;nil = 不设(默认)
     let maxSteps: Int?
@@ -216,6 +225,8 @@ public final class MainAgentRunner {
     ///   - skillText: 每轮开头现读 profile 引用的 skill,接在系统提示词后面。
     ///   - approvals: 放行中心;调 MCP 工具的放行挂在主 Agent 名下。不给就按拒绝收尾。
     ///   - permissions: 权限档与「始终允许」清单,只管回应用户的话的那一轮。
+    ///   - desktop: 用电脑的那一套(观察、状态块、落点、屏幕占用);不给就不看屏幕、不占屏幕。
+    ///   - backgroundScripts: 每一轮的后台命令登记处。
     public init(
         profile: AgentProfile = .main,
         model: any LanguageModel,
@@ -236,7 +247,9 @@ public final class MainAgentRunner {
         approvals: TaskCardApprover? = nil,
         permissions: PermissionState? = nil,
         gate: any GateKeeping = RuleTableGateKeeper(),
-        mountHooks: (@Sendable (LoopEvents) async -> Void)? = nil
+        mountHooks: (@Sendable (LoopEvents) async -> Void)? = nil,
+        desktop: DesktopAccess = .none,
+        backgroundScripts: (@Sendable () -> any BackgroundScripting)? = nil
     ) {
         self.model = model
         self.profile = profile
@@ -258,10 +271,16 @@ public final class MainAgentRunner {
         self.maxSteps = maxSteps
         self.retryPolicy = retryPolicy
         self.mountHooks = mountHooks
+        self.desktop = desktop
+        self.backgroundScripts = backgroundScripts
         // 注册的先后就是收到的先后(ADR-0028 第 4 节):先是运行器自己的消息列表与浮窗,然后是挂在点上的——
         // 请求尾部的状态块与记忆目录、重试策略、收尾一问、空转识别、一步多调用的规则
         registerObservations(on: events)
         if let context { TailHook("状态块", keeping: .perStep, context, on: events) }
+        if let state = desktop.context {
+            TailHook("屏幕状态块", keeping: .perStep,
+                     ScreenStateContext(inner: state, screen: { [weak self] in self?.turnScreen }), on: events)
+        }
         if let memoryCatalog { TailHook("记忆目录", keeping: .steady, memoryCatalog, on: events) }
         // 重试策略(ADR-0026 4.1)与收尾一问(第 6 节)。排在空转识别与调用规则之前:注册的先后就是收到的先后,
         // 空转识别先拦下同参数重复的调用,调用规则照着前面定下的走
@@ -488,20 +507,27 @@ public final class MainAgentRunner {
         let tools = self.tools
         await tools.prepare()
         let system = await systemPrompt(for: profile, tools: tools)
-        let loop = AgentLoop(model: model, tools: executorChain(for: profile, tools: tools, session: session, person: turnAnswersPerson),
-                             sensors: nil, system: system, maxSteps: maxSteps, inbox: inbox,
-                             compactor: compactor, modelName: modelName, checkpointPolicy: sessions.checkpointPolicy, events: events)
+        let screen = await beginScreen(for: profile)
+        defer { endScreen(screen) }
+        let loop = AgentLoop(model: model,
+                             tools: executorChain(for: profile, tools: tools, screen: screen, session: session, person: turnAnswersPerson),
+                             sensors: sensors(for: profile, screen: screen), system: system, maxSteps: maxSteps, inbox: inbox,
+                             compactor: compactor, modelName: modelName, checkpointPolicy: sessions.checkpointPolicy,
+                             images: sessions.images, events: events)
         let ending: ChatFeed.Ending
         let reason: String?
         do {
             // 这一轮开头的输入由循环入账(ADR-0028 第 1 节第 11 条)
-            let outcome = try await loop.run(session, opening: opening.map {
-                OpeningInput(id: $0.id, text: SessionRequestAssembly.text(of: $0.content))
-            })
+            let outcome = try await scoped(profile) {
+                try await loop.run(session, opening: opening.map {
+                    OpeningInput(id: $0.id, text: SessionRequestAssembly.text(of: $0.content))
+                })
+            }
             // 结局映射(ADR-0026 4.2):输出被截断也算一个结局(消息列表的提示在 ChatFeed.endTurn);
             // 消息列表的「未处理」标记见下面的 catch 分支——只有按出错收尾的一轮才标
             ending = outcome.truncated ? .truncated : outcome.hitStepLimit ? .stepLimit : outcome.stuck ? .stuck : .done
             reason = nil
+            endScreen(screen) // 念回复的时间不占屏幕
             await conclude(outcome)
         } catch let aborted as LoopAborted where aborted.underlying is GateDenied {
             // 放行被拒或等过时限(ADR-0037 第 7 条):这一轮停,与干活 Agent「拒绝就是任务失败」同口径。
@@ -585,30 +611,11 @@ public final class MainAgentRunner {
     /// 后两段各自跟着配置与工具清单走,没有就不接——不写配置时与以前逐字相同。
     /// 目录变了系统提示词跟着变,请求配置按「配置变了」重记一条(ADR-0024 4.8 第 9 条)
     func systemPrompt(for profile: AgentProfile, tools: any ToolExecuting) async -> String {
-        var text = profile.systemPrompt
+        var text = WorkerPrompts.fitting(profile.systemPrompt, toolNames: tools.specs.map(\.name))
         if !profile.skillNames.isEmpty { text += await skillText(profile.skillNames) }
         if !profile.mcpServers.isEmpty { text += MainAgentPrompt.mountedNote }
         if tools.specs.contains(where: { $0.name == MainAgentToolName.loadSkill }) { text += await skillCatalog?.render() ?? "" }
         return text
-    }
-
-    /// 主 Agent 的执行器链(ADR-0037 第 5、6 条),与干活 Agent 同形:只读规划档 → 目录核对 → 门控 → 工具。
-    /// 目录核对在门控外面:模型编出来的名字(看着像 MCP 工具的)以失败回喂,不弹审批——门控只按名字判,分不出真的与编的。
-    /// 它自己的工具规则表直通;挂上来的 MCP 工具每次调用都要放行,放行挂在主 Agent 名下,裁决记进这场对话。
-    /// 模型看到的目录每次现读(派活那几条定义会随重新加载换),所以另包一层:目录走不过门控的那份,调用走门控
-    private func executorChain(for profile: AgentProfile, tools: any ToolExecuting, session: SessionLog, person: Bool) -> any ToolExecuting {
-        // 只有回应用户的话的那一轮才按对话窗口上的权限档、才套「始终允许」清单(ADR-0025):
-        // 任务结果、Webhook、定时开的轮是后台的事,面板上的档位管不到
-        let live = person ? permissions : nil
-        let gated = GatedExecutor(inner: tools, gate: gate, approver: approvals?.approver(for: profile.id) ?? DenyApproval(),
-                                  frontmostBundleID: { nil }, memory: ApprovalMemory(), permissions: live,
-                                  onDecision: { GateRecording.append($0, to: session) })
-        let listed = KnownTools(inner: gated)
-        return LiveCatalog(
-            catalog: PlanningLimitedTools(inner: KnownTools(inner: tools), permissions: live, keeps: { !MCPToolName.isMCP($0) },
-                                          refusal: "挂着的 MCP 工具这一档都不能调"),
-            chain: PlanningLimitedTools(inner: listed, permissions: live, keeps: { !MCPToolName.isMCP($0) },
-                                        refusal: "挂着的 MCP 工具这一档都不能调"))
     }
 
     // MARK: - 界面态
