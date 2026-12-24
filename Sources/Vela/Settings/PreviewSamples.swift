@@ -135,7 +135,8 @@ private final class IdleMode: SessionMode {
 
 /// 读得到、写不进的设置:样例里就算有哪个开关真被拨动了,也不改用户的设置
 final class ReadOnlyDefaults: UserDefaults, @unchecked Sendable {
-    static let shared = ReadOnlyDefaults(suiteName: nil) ?? ReadOnlyDefaults()
+    /// 限在主线程:`-c release` 不认上面那句 `@unchecked Sendable`,不限就编译不过(调试编译认,测试发现不了)
+    @MainActor static let shared = ReadOnlyDefaults(suiteName: nil) ?? ReadOnlyDefaults()
 
     override func set(_ value: Any?, forKey defaultName: String) {}
     override func set(_ value: Bool, forKey defaultName: String) {}
