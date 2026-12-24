@@ -92,13 +92,15 @@ struct TaskKinship: Equatable {
     }
 
     private static func item(_ entry: ChatFeed.TaskEntry) -> Item {
-        Item(id: entry.taskID, stage: entry.stage, name: name(entry), fullName: fullName(entry))
+        let full = fullName(entry)
+        return Item(id: entry.taskID, stage: entry.stage, name: clipped(full), fullName: full)
     }
 
     /// 任务的名字:说明的第一句,去掉控制字符、空白并成一个、限长,别把卡撑高
-    static func name(_ entry: ChatFeed.TaskEntry) -> String {
-        let full = fullName(entry)
-        return full.count > nameLimit ? full.prefix(nameLimit - 1) + "…" : full
+    static func name(_ entry: ChatFeed.TaskEntry) -> String { clipped(fullName(entry)) }
+
+    private static func clipped(_ full: String) -> String {
+        full.count > nameLimit ? full.prefix(nameLimit - 1) + "…" : full
     }
 
     /// 不限长的那一份

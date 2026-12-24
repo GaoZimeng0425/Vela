@@ -203,7 +203,7 @@ struct ChatView: View {
     private func row(_ message: ChatFeed.Message) -> some View {
         if case .task(let taskID) = message.kind {
             TaskCardRow(taskID: taskID, entry: feed.tasks[taskID], actions: taskActions, offersApproval: false,
-                        kinship: TaskKinship(taskID, in: TaskLineage(feed.tasks)),
+                        kinship: TaskLineageCache.shared.kinship(taskID, in: feed.tasks),
                         onExpansionChange: { key, open in toggleHistory(key, open: open) })
                 .id(message.id)
         } else if let text = ActivityText(tool: message.kind) {

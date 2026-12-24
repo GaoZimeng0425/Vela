@@ -21,14 +21,14 @@ struct TaskCardDetails: View {
             if stepsLast {
                 about
                 origin
-                TaskSpawnedList(kinship: kinship)
+                spawned
                 steps
                 outcome
             } else {
                 // 卡上:步骤是统计那一行的子行,左边有线;其余的与步骤的左缘对齐
                 let hasSteps = entry?.steps.isEmpty == false
                 if hasSteps { steps.modifier(ActivityRail()) }
-                Group(subviews: Group { about; TaskSpawnedList(kinship: kinship); outcome }) { rest in
+                Group(subviews: Group { about; spawned; outcome }) { rest in
                     if !rest.isEmpty {
                         VStack(alignment: .leading, spacing: ActivityMetrics.rowSpacing) { rest }
                             .padding(.leading, ActivityMetrics.childInset)
@@ -37,6 +37,16 @@ struct TaskCardDetails: View {
                 }
             }
         }
+    }
+
+    /// 「它派出的 N 件」:与前后别的节隔开一档
+    private var spawned: some View {
+        let hasAbout = showsInstruction && entry?.instruction != nil || usageFeed.usageByTask[taskID] != nil
+            || stepsLast && (kinship.dispatcherLine != nil || kinship.longChainLine != nil)
+        let hasAfter = stepsLast || entry?.conclusion != nil || entry?.failure != nil
+        return TaskSpawnedList(kinship: kinship)
+            .padding(.top, hasAbout ? DesignTokens.Spacing.sm : 0)
+            .padding(.bottom, hasAfter ? DesignTokens.Spacing.sm : 0)
     }
 
     /// 浮窗没有卡上那几行小字,写在步骤上面

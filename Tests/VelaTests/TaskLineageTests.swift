@@ -58,6 +58,44 @@ struct TaskLineageTests {
         #expect(tree.parent(of: "b") == nil && tree.topmost(of: "b") == "b")
     }
 
+    @Test("by 不是字符串:当没写,卡照样建得出来", arguments: ["5", "null", "{}", #"["a"]"#])
+    func unreadableDispatcher(_ by: String) throws {
+        let board = TaskLedger()
+        let card = try board.apply(event(1, "task.desktop", "b", body: #"{"instruction":"x","by":\#(by)}"#))
+        #expect(card.instruction == "x" && card.dispatchedBy == nil)
+    }
+
+    @Test("家谱没变不重算;任务变了算一次")
+    func cache() {
+        let cache = TaskLineageCache()
+        let entry = ChatFeed.TaskEntry(taskID: "a", kind: "desktop", instruction: "x", stage: .running)
+        var tasks = ["a": entry]
+        for _ in 0..<3 { _ = cache.lineage(of: tasks) }
+        #expect(cache.builds == 1)
+        tasks["a"]?.stage = .completed
+        #expect(cache.lineage(of: tasks).entry("a")?.stage == .completed && cache.builds == 2)
+    }
+
+    /// 对话窗口一次刷新里家谱这部分:500 件任务、50 张卡。上限放得很宽,只拦住量级上的退步;数字打在输出里
+    @Test("500 件任务、50 张卡刷新一次的耗时", arguments: [1, 10, 500])
+    func refreshCost(_ perTree: Int) {
+        let steps = (0..<20).map { ChatFeed.TaskEntry.Step(tool: "run_script", note: "退出码 0", callID: "c\($0)", detail: "翻一翻下载目录里的报表") }
+        let tasks = Dictionary(uniqueKeysWithValues: (0..<500).map { index in
+            let root = index / perTree * perTree
+            return ("t\(index)", ChatFeed.TaskEntry(taskID: "t\(index)", kind: "desktop", instruction: "整理第 \(index) 批报表。下周一要用",
+                                                    stage: .running, steps: steps, dispatchedAt: Double(index),
+                                                    dispatchedBy: index == root ? nil : "t\(root)"))
+        })
+        let shown = (0..<50).map { "t\($0 * 10)" }
+        let cache = TaskLineageCache()
+        let refresh = { for id in shown { _ = cache.kinship(id, in: tasks) } }
+        let clock = ContinuousClock()
+        let first = clock.measure(refresh)
+        let again = clock.measure(refresh)
+        print("家谱耗时 每棵 \(perTree) 件:任务变了的一次 \(first),任务没变的一次 \(again)")
+        #expect(cache.builds == 1 && first < .seconds(1) && again < .seconds(1))
+    }
+
     @Test("记号成环:走到转回来为止,不打转")
     func cycle() {
         let tree = lineage([dispatch(1, "a", by: "b"), dispatch(2, "b", by: "a"), dispatch(3, "s", by: "s")])

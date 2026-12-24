@@ -7,7 +7,7 @@ import Foundation
 extension ChatFeed {
     /// 消息列表里的一张任务卡
     public struct TaskEntry: Sendable, Equatable {
-        public enum Stage: String, Sendable, Equatable {
+        public enum Stage: String, Sendable, Equatable, CaseIterable {
             case dispatched, running, awaitingApproval, completed, failed, stopped
 
             /// 列名(给人看)

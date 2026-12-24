@@ -8,6 +8,15 @@ enum TaskEventBody {
     struct Dispatch: Decodable {
         let instruction: String
         let by: String?
+
+        private enum CodingKeys: String, CodingKey { case instruction, by }
+
+        /// `by` 读不出就当没写:它只管卡上写谁派的,不能为它丢掉整张卡
+        init(from decoder: any Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            instruction = try fields.decode(String.self, forKey: .instruction)
+            by = try? fields.decode(String.self, forKey: .by)
+        }
     }
 
     /// task.progress:{"phase": 见 ProgressPhase, "tool": 工具名, "callID": 调用 id, "detail": 这一步的说明(stepStart、step),

@@ -73,14 +73,13 @@ struct TaskListPanel: View {
 
     var body: some View {
         let groups = TaskPanelLayout.list(Array(feed.tasks.values))
-        let lineage = TaskLineage(feed.tasks)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 8) {
                 if groups.active.isEmpty && groups.finished.isEmpty { TaskPanelEmpty() }
-                ForEach(groups.active, id: \.taskID) { card($0, lineage) }
+                ForEach(groups.active, id: \.taskID) { card($0) }
                 if !groups.finished.isEmpty {
                     Text("已结束").font(DesignTokens.Typography.label).foregroundStyle(SurfaceColors.secondaryText).padding(.top, 6)
-                    ForEach(groups.finished, id: \.taskID) { card($0, lineage) }
+                    ForEach(groups.finished, id: \.taskID) { card($0) }
                 }
             }
             .padding(.horizontal, TaskPanelMetrics.listInset)
@@ -89,8 +88,8 @@ struct TaskListPanel: View {
         .frame(minWidth: 300, minHeight: 200)
     }
 
-    private func card(_ entry: ChatFeed.TaskEntry, _ lineage: TaskLineage) -> some View {
-        TaskCardRow(taskID: entry.taskID, entry: entry, actions: actions, kinship: TaskKinship(entry.taskID, in: lineage))
+    private func card(_ entry: ChatFeed.TaskEntry) -> some View {
+        TaskCardRow(taskID: entry.taskID, entry: entry, actions: actions, kinship: TaskLineageCache.shared.kinship(entry.taskID, in: feed.tasks))
     }
 }
 
@@ -101,7 +100,6 @@ struct TaskColumnsPanel: View {
 
     var body: some View {
         let columns = TaskPanelLayout.columns(Array(feed.tasks.values))
-        let lineage = TaskLineage(feed.tasks)
         ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: 10) {
                 ForEach(columns, id: \.stage) { column in
@@ -112,7 +110,7 @@ struct TaskColumnsPanel: View {
                             LazyVStack(alignment: .leading, spacing: 6) {
                                 ForEach(column.tasks, id: \.taskID) { entry in
                                     TaskCardRow(taskID: entry.taskID, entry: entry, actions: actions,
-                                                kinship: TaskKinship(entry.taskID, in: lineage))
+                                                kinship: TaskLineageCache.shared.kinship(entry.taskID, in: feed.tasks))
                                 }
                             }
                         }
@@ -164,7 +162,7 @@ struct TaskFloatingPanel: View {
 
     var body: some View {
         let entry = feed.tasks[taskID]
-        let kinship = TaskKinship(taskID, in: TaskLineage(feed.tasks))
+        let kinship = TaskLineageCache.shared.kinship(taskID, in: feed.tasks)
         VStack(spacing: TaskPanelMetrics.floatingSpacing) {
             HStack(spacing: 0) {
                 StageBadge(stage: entry?.stage)
@@ -188,7 +186,6 @@ struct TaskFloatingPanel: View {
                         TaskCardDetails(taskID: taskID, entry: entry, actions: actions,
                                         showsInstruction: titleIsCut || entry.map(TaskPanelLayout.titleSaysAll) == false, stepsLast: true,
                                         kinship: kinship, onExpansionChange: stepToggled)
-                        TaskWaitingLine(kinship: kinship)
                         TaskLeftoverLine(kinship: kinship, stop: actions.stop.map { stop in { stop(taskID) } })
                         // 排在最新一步之下:窗口停在底,放在上面会滚出去看不见
                         if let approvals = actions.approvals {

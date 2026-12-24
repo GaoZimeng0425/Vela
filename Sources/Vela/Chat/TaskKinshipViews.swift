@@ -89,7 +89,7 @@ struct TaskSpawnedList: View {
                 Text(title).font(DesignTokens.Typography.label).foregroundStyle(SurfaceColors.secondaryText)
                 ForEach(kinship.listed) { item in
                     HStack(alignment: .firstTextBaseline, spacing: ActivityMetrics.iconGap) {
-                        Text(item.stage.title).font(DesignTokens.Typography.caption).foregroundStyle(SurfaceColors.secondaryText).fixedSize()
+                        stageColumn(item.stage)
                         Text(item.name).font(DesignTokens.Typography.body).foregroundStyle(SurfaceColors.text)
                             .lineLimit(1).truncationMode(.tail)
                     }
@@ -101,5 +101,16 @@ struct TaskSpawnedList: View {
                 }
             }
         }
+    }
+
+    /// 状态那一列按最宽的状态名留宽,名字的左缘才齐;宽度跟着字号走
+    private func stageColumn(_ stage: ChatFeed.TaskEntry.Stage) -> some View {
+        ZStack(alignment: .leading) {
+            ForEach(ChatFeed.TaskEntry.Stage.allCases, id: \.self) { Text($0.title).hidden() }
+            Text(stage.title)
+        }
+        .font(DesignTokens.Typography.caption)
+        .foregroundStyle(SurfaceColors.secondaryText)
+        .fixedSize()
     }
 }

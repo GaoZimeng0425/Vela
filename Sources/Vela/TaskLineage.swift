@@ -1,5 +1,34 @@
 import Session
 
+/// 最近一次现推的家谱:任务没变就不重算(对话窗口流式输出时刷新很密),对话窗口与面板各扇窗共用一份。
+/// 没改过的字典比较只认同一块存储,不逐张比
+@MainActor
+final class TaskLineageCache {
+    static let shared = TaskLineageCache()
+    private var last: (tasks: [String: ChatFeed.TaskEntry], lineage: TaskLineage)?
+    /// 现推过几次(单测看)
+    private(set) var builds = 0
+    /// 各张卡要写的那几句,跟家谱一起作废
+    private var kinships: [String: TaskKinship] = [:]
+
+    func kinship(_ taskID: String, in tasks: [String: ChatFeed.TaskEntry]) -> TaskKinship {
+        let lineage = lineage(of: tasks)
+        if let known = kinships[taskID] { return known }
+        let kinship = TaskKinship(taskID, in: lineage)
+        kinships[taskID] = kinship
+        return kinship
+    }
+
+    func lineage(of tasks: [String: ChatFeed.TaskEntry]) -> TaskLineage {
+        if let last, last.tasks == tasks { return last.lineage }
+        let lineage = TaskLineage(tasks)
+        last = (tasks, lineage)
+        builds += 1
+        kinships = [:]
+        return lineage
+    }
+}
+
 /// 任务的家谱(ADR-0044):谁派了谁。只做计算,由看板上各张卡的「派它的任务号」现推,不另存;
 /// Mac 的卡与将来给手机的数据共用。上级不在手上的当没有;记号成环的走到转回来为止。
 struct TaskLineage {
