@@ -76,6 +76,8 @@ const APPROVALS = [
   { t: '清一圈缓存', q: '要删掉 3 个旧目录', c: 'rm -rf ~/Library/Caches/Vela/scratch', w: '只影响 Vela 自己的缓存,删了会重新生成。' },
   { t: '写周报', q: '要往「周报」文件夹写一个文件', c: '~/Documents/周报/2026-52.md', w: '新建,不覆盖旧的。' },
 ]
+/** 都答完以后在做的几件;被拒绝的那件不在里面 */
+const DOING = ['清一圈缓存 · 终端 在删旧目录', '写周报 · 终端 导出这周的数据', '整理下载目录 · 看图片 认截图里的日期']
 const card = (a, i, n) => `<div class="ap"><div style="display:flex;justify-content:space-between;align-items:center"><span><span class="badge">等你点头</span> <span class="did">${a.t}</span></span><span>${n > 1 ? `<span class="cnt">${i} / ${n}</span>` : ''} <button data-ask="D4" aria-label="始终允许" style="padding:6px 4px 6px 10px">⋯</button></span></div>
   <h3>${a.q}</h3><div class="code">${a.c}</div><div class="why">${a.w}</div><div class="btns"><button class="b" data-no>拒绝</button><button class="b k" data-yes>放行</button></div><div class="left"><i></i></div></div>`
 
@@ -84,7 +86,7 @@ class Phone {
     host.className = 'frame'; if (scale) host.style.setProperty('--s', scale)
     this.host = host; this.gen = 0; this.live = false; this.reset()
   }
-  reset() { this.gen++; this.ai = 0; this.no = false; this.host.innerHTML = TPL; this.el = this.host.firstElementChild; this.say([MSG.it('<div class="sk" style="width:270px"></div><div class="sk" style="width:190px"></div>'), MSG.me('周四下午帮我订个会议室'), MSG.task('订周四的会议室', '订到了 14:00,3 楼小间'), MSG.it('订好了,邀请也发给大家了。'), MSG.me('把这周的周报写了,数据用看板上的'), MSG.did('翻了记录,派了 1 件活'), MSG.it('开始写了。数据从看板导,写完给你过目。')]) }
+  reset() { this.gen++; this.ai = 0; this.no = []; this.host.innerHTML = TPL; this.el = this.host.firstElementChild; this.say([MSG.it('<div class="sk" style="width:270px"></div><div class="sk" style="width:190px"></div>'), MSG.me('周四下午帮我订个会议室'), MSG.task('订周四的会议室', '订到了 14:00,3 楼小间'), MSG.it('订好了,邀请也发给大家了。'), MSG.me('把这周的周报写了,数据用看板上的'), MSG.did('翻了记录,派了 1 件活'), MSG.it('开始写了。数据从看板导,写完给你过目。')]) }
   $(s) { return this.el.querySelector(s) }
   $$(s) { return [...this.el.querySelectorAll(s)] }
   say(arr) { this.$('.list').innerHTML = arr.join('') }
@@ -169,12 +171,13 @@ class Phone {
   /** 审批卡收走,输入框和「现在」条回来 */
   undeck() {
     this.$('.deck').style.display = 'none'; this.$('.comp').style.display = 'flex'; this.$('.cap').style.display = 'flex'
+    const on = DOING.filter(t => !this.no.some(n => t.startsWith(n))); this.$('.cap .win span').textContent = on[0]; this.$('.cap em').textContent = on.length
     this.flip([...this.$('.list').children], () => { this.$('.list').style.paddingBottom = '' })
     for (const e of [this.$('.cap'), this.$('.comp')]) this.mv(e, { transform: 'translateY(30px)', opacity: 0 }, { transform: 'none', opacity: 1 })
   }
   /** 答这一张,换下一张;没有下一张就收走。拒绝往下落,放行往上飞 */
   async answer(ok) {
-    const i = this.ai, g = this.gen, old = this.$('.deck').lastElementChild; buzz(ok ? 18 : 25); if (!ok) this.no = true
+    const i = this.ai, g = this.gen, old = this.$('.deck').lastElementChild; buzz(ok ? 18 : 25); if (!ok) this.no.push(APPROVALS[i].t)
     if (this.on) await this.mv(old, { transform: 'none', opacity: 1 }, { transform: `translateY(${ok ? -70 : 60}px) scale(.96)`, opacity: 0 }, 'fast')
     if (g !== this.gen) return
     this.toast(ok ? '已放行 · 撤回' : `已拒绝,「${APPROVALS[i].t}」停下了`)
@@ -182,13 +185,13 @@ class Phone {
   }
   /** 锁屏上拒绝:不用解锁,那条变成一句结果 */
   lockNo() {
-    const n = this.$('.n2'); buzz(25)
+    const n = this.$('.n2'); buzz(25); this.$('.fp').getAnimations().forEach(a => a.cancel()); this.$('.fp').style.opacity = 0
     this.flip([this.$('.n1')], () => { n.innerHTML = '<div class="hd" style="margin:0"><i class="sail"></i>已拒绝,「清一圈缓存」停下了</div>'; n.style.borderColor = 'var(--line)' })
   }
   /** 停下任务:先写「正在停」,停成了再说一句 */
   async halt(b) {
     const g = this.gen; b.textContent = '正在停…'; buzz(25); await this.wait(900); if (g !== this.gen) return
-    this.$('.act').style.display = 'none'; this.$('.detail .did').textContent = '已停下 · 做了 7 步'; this.toast('停下了,做好的部分还在')
+    this.$('.act').style.display = 'none'; this.$('.nowbox').style.display = 'none'; this.$('.detail .did').textContent = '已停下 · 做了 7 步'; this.toast('停下了,做好的部分还在')
   }
   fresh() { this.pop('.menu', false); this.say([]); this.toast('重新开始了,原来那段在「会话」里') }
   /** 审批卡盖住输入框的位置;后面那张露一条边 */

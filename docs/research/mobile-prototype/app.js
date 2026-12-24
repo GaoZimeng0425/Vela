@@ -62,7 +62,7 @@ addEventListener('click', e => {
   const b = e.target.closest('[data-back],[data-ring],[data-yes],[data-no],[data-lockno],[data-halt],[data-fresh],[data-go],[data-mode],[data-motion],[data-speed],[data-ask],[data-shot],[data-tab],#prev,#next,#again,#copy,#menu,.scrim'); if (!b) { if (e.target.closest('#phone button:not([data-mic])')) phone.toast('这一步线稿没画'); return }
   if (b.dataset.shot) { mode('play'); return go(b.dataset.shot) }
   if (b.closest('.ph') && !b.closest('#phone')) return
-  if ('yes' in b.dataset) return phone.no ? phone.answer(true) : go(`nod:${phone.ai + 1}`)
+  if ('yes' in b.dataset) return phone.no.length ? phone.answer(true) : go(`nod:${phone.ai + 1}`)
   if ('no' in b.dataset) return phone.answer(false)
   if ('lockno' in b.dataset) return phone.lockNo()
   if ('halt' in b.dataset) return phone.halt(b)

@@ -322,6 +322,8 @@ const APPROVALS = [
   { t: '清一圈缓存', q: '要删掉 3 个旧目录', c: 'rm -rf ~/Library/Caches/Vela/scratch', w: '只影响 Vela 自己的缓存,删了会重新生成。' },
   { t: '写周报', q: '要往「周报」文件夹写一个文件', c: '~/Documents/周报/2026-52.md', w: '新建,不覆盖旧的。' },
 ]
+/** 都答完以后在做的几件;被拒绝的那件不在里面 */
+const DOING = ['清一圈缓存 · 终端 在删旧目录', '写周报 · 终端 导出这周的数据', '整理下载目录 · 看图片 认截图里的日期']
 const card = (a, i, n) => `<div class="ap"><div style="display:flex;justify-content:space-between;align-items:center"><span><span class="badge">等你点头</span> <span class="did">${a.t}</span></span><span>${n > 1 ? `<span class="cnt">${i} / ${n}</span>` : ''} <button data-ask="D4" aria-label="始终允许" style="padding:6px 4px 6px 10px">⋯</button></span></div>
   <h3>${a.q}</h3><div class="code">${a.c}</div><div class="why">${a.w}</div><div class="btns"><button class="b" data-no>拒绝</button><button class="b k" data-yes>放行</button></div><div class="left"><i></i></div></div>`
 
@@ -330,7 +332,7 @@ class Phone {
     host.className = 'frame'; if (scale) host.style.setProperty('--s', scale)
     this.host = host; this.gen = 0; this.live = false; this.reset()
   }
-  reset() { this.gen++; this.ai = 0; this.no = false; this.host.innerHTML = TPL; this.el = this.host.firstElementChild; this.say([MSG.it('<div class="sk" style="width:270px"></div><div class="sk" style="width:190px"></div>'), MSG.me('周四下午帮我订个会议室'), MSG.task('订周四的会议室', '订到了 14:00,3 楼小间'), MSG.it('订好了,邀请也发给大家了。'), MSG.me('把这周的周报写了,数据用看板上的'), MSG.did('翻了记录,派了 1 件活'), MSG.it('开始写了。数据从看板导,写完给你过目。')]) }
+  reset() { this.gen++; this.ai = 0; this.no = []; this.host.innerHTML = TPL; this.el = this.host.firstElementChild; this.say([MSG.it('<div class="sk" style="width:270px"></div><div class="sk" style="width:190px"></div>'), MSG.me('周四下午帮我订个会议室'), MSG.task('订周四的会议室', '订到了 14:00,3 楼小间'), MSG.it('订好了,邀请也发给大家了。'), MSG.me('把这周的周报写了,数据用看板上的'), MSG.did('翻了记录,派了 1 件活'), MSG.it('开始写了。数据从看板导,写完给你过目。')]) }
   $(s) { return this.el.querySelector(s) }
   $$(s) { return [...this.el.querySelectorAll(s)] }
   say(arr) { this.$('.list').innerHTML = arr.join('') }
@@ -415,12 +417,13 @@ class Phone {
   /** 审批卡收走,输入框和「现在」条回来 */
   undeck() {
     this.$('.deck').style.display = 'none'; this.$('.comp').style.display = 'flex'; this.$('.cap').style.display = 'flex'
+    const on = DOING.filter(t => !this.no.some(n => t.startsWith(n))); this.$('.cap .win span').textContent = on[0]; this.$('.cap em').textContent = on.length
     this.flip([...this.$('.list').children], () => { this.$('.list').style.paddingBottom = '' })
     for (const e of [this.$('.cap'), this.$('.comp')]) this.mv(e, { transform: 'translateY(30px)', opacity: 0 }, { transform: 'none', opacity: 1 })
   }
   /** 答这一张,换下一张;没有下一张就收走。拒绝往下落,放行往上飞 */
   async answer(ok) {
-    const i = this.ai, g = this.gen, old = this.$('.deck').lastElementChild; buzz(ok ? 18 : 25); if (!ok) this.no = true
+    const i = this.ai, g = this.gen, old = this.$('.deck').lastElementChild; buzz(ok ? 18 : 25); if (!ok) this.no.push(APPROVALS[i].t)
     if (this.on) await this.mv(old, { transform: 'none', opacity: 1 }, { transform: `translateY(${ok ? -70 : 60}px) scale(.96)`, opacity: 0 }, 'fast')
     if (g !== this.gen) return
     this.toast(ok ? '已放行 · 撤回' : `已拒绝,「${APPROVALS[i].t}」停下了`)
@@ -428,13 +431,13 @@ class Phone {
   }
   /** 锁屏上拒绝:不用解锁,那条变成一句结果 */
   lockNo() {
-    const n = this.$('.n2'); buzz(25)
+    const n = this.$('.n2'); buzz(25); this.$('.fp').getAnimations().forEach(a => a.cancel()); this.$('.fp').style.opacity = 0
     this.flip([this.$('.n1')], () => { n.innerHTML = '<div class="hd" style="margin:0"><i class="sail"></i>已拒绝,「清一圈缓存」停下了</div>'; n.style.borderColor = 'var(--line)' })
   }
   /** 停下任务:先写「正在停」,停成了再说一句 */
   async halt(b) {
     const g = this.gen; b.textContent = '正在停…'; buzz(25); await this.wait(900); if (g !== this.gen) return
-    this.$('.act').style.display = 'none'; this.$('.detail .did').textContent = '已停下 · 做了 7 步'; this.toast('停下了,做好的部分还在')
+    this.$('.act').style.display = 'none'; this.$('.nowbox').style.display = 'none'; this.$('.detail .did').textContent = '已停下 · 做了 7 步'; this.toast('停下了,做好的部分还在')
   }
   fresh() { this.pop('.menu', false); this.say([]); this.toast('重新开始了,原来那段在「会话」里') }
   /** 审批卡盖住输入框的位置;后面那张露一条边 */
@@ -466,7 +469,7 @@ const FLOWS = [
   { id: 'nod', name: '点个头(在 App 里)', steps: [
     { t: '审批卡盖住输入框', d: '卡从底部升起,占输入框的位置,和 Mac 上一致。先写要做什么,再写原命令和影响。后面还有几张,露出一条边。', now: '几张卡同时堆在列表下面,瞬间出现;命令一长,按钮可能被顶出屏幕(读代码推断)。', next: '一次只看一张,看完整、按得到。拒绝和放行都在拇指够得到的地方。', mo: [['卡升起', 'spatial'], ['对话往上让', 'spatial']], hap: '一下短震', q: ['D4'], run: p => { const c = p.deck(0); p.$('.cap').style.display = 'none'; p.flip(LIST(p), () => { p.$('.list').style.paddingBottom = '350px' }); p.mv(c, { transform: slide }, { transform: at0 }) } },
     { t: '放行,下一张顶上来', d: '点放行,卡往上飞走,后面那张从原地长大顶上来。放行晚 3 秒才真的发出,这 3 秒能撤回;没送到就把卡放回来并说明。', now: '点完等 Mac 回话,卡瞬间消失,下面的跳上来;在看板里答的,失败了也不说。', next: '手上不用等;点错了有 3 秒反悔。', mo: [['卡飞走', 'spatial'], ['下一张长大', 'bounce']], hap: '「确认」触感', q: ['D4'], run: async p => { const old = p.$('.deck').lastElementChild, h = old.offsetHeight; if (p.on) await p.mv(old, { transform: 'none', opacity: 1 }, { transform: 'translateY(-70px) scale(.96)', opacity: 0 }, 'fast'); const c = p.deck(1); buzz(18); p.toast('已放行 · 撤回'); p.mv(c, { transform: 'translateY(-12px) scale(.94)' }, { transform: 'none' }, 'bounce') } },
-    { t: '都答完,输入框回来', d: '卡收走,输入框和「现在」条回到原位,条上接着报那件事的进度。', now: '卡没了就没了,要去看板才知道后来怎样。', next: '答完立刻看到它接着干。', mo: [['卡落下、输入框浮现', 'spatial'], ['对话落回', 'spatial']], q: [], run: async p => { const c = p.$('.deck').lastElementChild; if (p.on) await p.mv(c, { transform: 'none', opacity: 1 }, { transform: 'translateY(-70px) scale(.96)', opacity: 0 }, 'fast'); p.$('.toast').style.opacity = 0; p.undeck(); p.$('.cap .win span').textContent = '清一圈缓存 · 终端 在删旧目录' } },
+    { t: '都答完,输入框回来', d: '卡收走,输入框和「现在」条回到原位,条上接着报那件事的进度。', now: '卡没了就没了,要去看板才知道后来怎样。', next: '答完立刻看到它接着干。', mo: [['卡落下、输入框浮现', 'spatial'], ['对话落回', 'spatial']], q: [], run: async p => { const c = p.$('.deck').lastElementChild; if (p.on) await p.mv(c, { transform: 'none', opacity: 1 }, { transform: 'translateY(-70px) scale(.96)', opacity: 0 }, 'fast'); p.$('.toast').style.opacity = 0; p.undeck(); } },
   ] },
   { id: 'lock', name: '点个头(锁屏)', steps: [
     { t: '锁屏上看得到进度', d: '有任务在跑时,一条通知报进度:在做哪件、当前这一步。总共几步没人知道,所以只画走过的,不给假百分比。', now: '通知栏常驻一条「在后台收着放行」,没有内容,只为了不被系统杀掉。', next: '同一条通知变得有用,也还是它在保住连接。你这台 Android 11 用普通进度通知;Android 16 起还能放进状态栏的小条。', mo: [['由系统画', 'fade']], q: ['D7'], run: p => { p.$('.lock').style.display = 'block'; p.$('.ns').innerHTML = `<div class="nt n1"><div class="hd"><i class="sail"></i>Vela · 在做 2 件</div><b>写周报</b><div class="did">终端 导出这周的数据</div><div class="segs"><i></i><i></i><i></i><i class="c"></i></div></div>` } },
@@ -585,7 +588,7 @@ addEventListener('click', e => {
   const b = e.target.closest('[data-back],[data-ring],[data-yes],[data-no],[data-lockno],[data-halt],[data-fresh],[data-go],[data-mode],[data-motion],[data-speed],[data-ask],[data-shot],[data-tab],#prev,#next,#again,#copy,#menu,.scrim'); if (!b) { if (e.target.closest('#phone button:not([data-mic])')) phone.toast('这一步线稿没画'); return }
   if (b.dataset.shot) { mode('play'); return go(b.dataset.shot) }
   if (b.closest('.ph') && !b.closest('#phone')) return
-  if ('yes' in b.dataset) return phone.no ? phone.answer(true) : go(`nod:${phone.ai + 1}`)
+  if ('yes' in b.dataset) return phone.no.length ? phone.answer(true) : go(`nod:${phone.ai + 1}`)
   if ('no' in b.dataset) return phone.answer(false)
   if ('lockno' in b.dataset) return phone.lockNo()
   if ('halt' in b.dataset) return phone.halt(b)
