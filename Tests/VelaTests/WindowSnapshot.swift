@@ -39,7 +39,9 @@ enum WindowSnapshot {
         try await Task.sleep(for: .seconds(1)) // 玻璃与过渡画好:窗口服务那一侧没有信号可等
         let tag = ProcessInfo.processInfo.environment["VELA_CHAT_SHOTS_TAG"] ?? "now"
         let file = directory.appendingPathComponent("\(tag)-\(name)-\(behind)\(dark ? "" : "-light").png")
-        let picture = try await capture([back, window], area: area, on: screen, to: file)
+        let taken = Taken()
+        try await withinLimit { taken.picture = try await capture([back, window], area: area, on: screen, to: file) }
+        let picture = try #require(taken.picture)
         #expect(try !isBlank(picture), "\(file.lastPathComponent):拍到的只有底窗,窗口停在 \(window.frame),截的是 \(area)")
         return picture
     }
@@ -64,6 +66,26 @@ enum WindowSnapshot {
         // 滚轮有余量,停的地方差十来点:最后摆准,每次截到同一处
         list.contentView.scroll(to: NSPoint(x: 0, y: offset))
         list.reflectScrolledClipView(list.contentView)
+    }
+
+    /// 单次截屏最多等多久
+    static let captureLimit: Duration = .seconds(20)
+
+    struct CaptureStuck: Error, CustomStringConvertible {
+        let limit: Duration
+        var description: String { "停在系统截屏:等了 \(limit) 没回话,这张没拍成。先看是不是还有别处在截" }
+    }
+
+    private final class Taken { var picture: NSBitmapImageRep? }
+
+    /// 系统截屏那一头不回话时也不认取消,到上限就不等它了,免得一直挂到外层的时限
+    static func withinLimit(_ limit: Duration = captureLimit, _ work: @escaping @MainActor () async throws -> Void) async throws {
+        let shot = Task { try await work() }
+        do {
+            try await TestWaits.result(shot, within: limit)
+        } catch is TestWaits.TimedOut {
+            throw CaptureStuck(limit: limit)
+        }
     }
 
     private static func capture(_ windows: [NSWindow], area: NSRect, on screen: NSScreen, to file: URL) async throws -> NSBitmapImageRep {
