@@ -460,6 +460,29 @@ struct LoopBatchTests {
         #expect(decisions.all.map(\.outcome).sorted { "\($0)" < "\($1)" } == [.approved, .remembered])
     }
 
+    @Test("撤下:等同一份回答的调用拿到同样的「没有执行」,不中止、不记成放行过")
+    func withdrawnReachesWaiters() async throws {
+        let tools = HoldTools(calm: ["quit_app"])
+        let approver = HoldingApprover()
+        let decisions = Decisions()
+        let gate = GatedExecutor(inner: tools, gate: RuleTableGateKeeper(), approver: approver, frontmostBundleID: { nil },
+                                 onDecision: { decisions.note($0) })
+        async let first = gate.execute(ToolCall(id: "a", name: "quit_app", args: ["name": "Safari"]))
+        async let second = gate.execute(ToolCall(id: "b", name: "quit_app", args: ["name": "Safari"]))
+        try await Task.sleep(for: .milliseconds(200))
+        approver.answer(.withdrawn)
+        let results = try await [first, second]
+        #expect(results.allSatisfy { !$0.ok && $0.effect == .refused && $0.detail.hasPrefix("未执行:") })
+        #expect(tools.finishedOrder.isEmpty)
+        #expect(decisions.all.map(\.outcome) == [.withdrawn, .withdrawn])
+        // 撤下的不记成放行过:再调用还要问
+        async let again = gate.execute(ToolCall(id: "c", name: "quit_app", args: ["name": "Safari"]))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(approver.asked == 2)
+        approver.answer(.withdrawn)
+        _ = try await again
+    }
+
     @Test("空转识别:同参数重复执行到第 3 次,第 4 次拦下;换了调用、或读进用户的话,从零重数")
     func spinRepeat() async throws {
         let events = LoopEvents()

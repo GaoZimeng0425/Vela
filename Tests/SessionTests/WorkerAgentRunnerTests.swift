@@ -257,7 +257,7 @@ struct WorkerAgentRunnerTests {
     }
 
     @Test("按对话窗口上的档:自动放行不问;标准档下清单里有的也不问;撤销后照旧问")
-    func modesApplyToAttendedTasks() async {
+    func modesApplyToTasks() async {
         let permissions = PermissionState(alwaysRules: ["run-script:brew list"])
         permissions.setMode(.autoApprove)
         let autoLog = ProgressLog()

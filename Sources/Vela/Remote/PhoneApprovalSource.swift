@@ -136,10 +136,11 @@ final class PhoneApprovalSource: RemoteApprovalSource {
         case .answered(_, .mac): .answeredOnMac
         case .timedOut: .timedOut
         case .runStopped: .runStopped
+        case .withdrawn: .withdrawn
         }
     }
 
-    /// 结局 → 答的是哪一个;超时与运行被停没有答案(UNSPECIFIED,客户端照拒绝画)
+    /// 结局 → 答的是哪一个;超时、运行被停与撤下没有答案(UNSPECIFIED,客户端照拒绝画)
     private static func protoDecision(_ outcome: TaskCardApprover.Outcome) -> Vela_Remote_V1_ApprovalDecision {
         switch outcome {
         case .answered(let decision, _):
@@ -147,8 +148,9 @@ final class PhoneApprovalSource: RemoteApprovalSource {
             case .denied: .deny
             case .allowed: .allow
             case .always: .always
+            case .withdrawn: .unspecified
             }
-        case .timedOut, .runStopped: .unspecified
+        case .timedOut, .runStopped, .withdrawn: .unspecified
         }
     }
 
@@ -163,6 +165,7 @@ final class PhoneApprovalSource: RemoteApprovalSource {
         case .answered(.always, .phone): "已在手机上始终允许"
         case .timedOut: "超时按拒绝"
         case .runStopped: "任务被停止,按拒绝"
+        case .withdrawn, .answered(.withdrawn, _): "你说了新的话,已撤下,没有执行"
         }
     }
 
