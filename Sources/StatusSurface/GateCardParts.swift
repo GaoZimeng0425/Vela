@@ -149,13 +149,13 @@ public struct GateScopeText: View {
 }
 
 /// 放行卡的一排按钮,几处共用:拒绝、始终允许、放行,从左到右(ADR-0025)。
-/// `shortcuts`:浮窗上挂快捷键,回车放行、Esc 拒绝;对话窗口里不挂,输入框的回车、输入法上屏可能误放行,
-/// 两件任务同时等放行时回车给谁也说不清
+/// 回车在哪儿都不放行:放行的可能是任意命令,不能当默认按钮(苹果规范 buttons.md › Role),要放行就点。
+/// `shortcuts`:浮窗上 Esc 是拒绝;对话窗口里不挂,两件任务同时等放行时 Esc 给谁说不清
 public struct GateButtons: View {
     let size: GateCardSize
     let shortcuts: Bool
     let deny: () -> Void
-    /// nil:这条规则说不清范围,不出「始终允许」。它不挂快捷键,回车是「放行」,误触不该记成永久的
+    /// nil:这条规则说不清范围,不出「始终允许」。它同「放行」一样不挂快捷键
     let alwaysAllow: (() -> Void)?
     let approve: () -> Void
 
@@ -170,12 +170,12 @@ public struct GateButtons: View {
 
     public var body: some View {
         HStack(spacing: 8) {
-            GateButton(role: .deny, size: size, shortcut: shortcuts ? .cancel : nil, action: deny)
+            GateButton(role: .deny, size: size, shortcut: shortcuts ? .cancelAction : nil, action: deny)
             if let alwaysAllow {
                 Spacer(minLength: 0)
                 GateButton(role: .alwaysAllow, size: size, action: alwaysAllow)
             }
-            GateButton(role: .approve, size: size, shortcut: shortcuts ? .approve : nil, action: approve)
+            GateButton(role: .approve, size: size, action: approve)
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
@@ -224,27 +224,13 @@ public struct GateButton: View {
         }
     }
 
-    /// 快捷键,只有浮窗上挂
-    public enum Shortcut {
-        /// Esc
-        case cancel
-        /// 回车
-        case approve
-
-        var key: KeyboardShortcut {
-            switch self {
-            case .cancel: .cancelAction
-            case .approve: .defaultAction
-            }
-        }
-    }
-
     let role: Role
     var size: GateCardSize = .regular
-    var shortcut: Shortcut?
+    /// 只有浮窗上的「拒绝」挂(Esc)
+    var shortcut: KeyboardShortcut?
     let action: () -> Void
 
-    public init(role: Role, size: GateCardSize = .regular, shortcut: Shortcut? = nil, action: @escaping () -> Void) {
+    public init(role: Role, size: GateCardSize = .regular, shortcut: KeyboardShortcut? = nil, action: @escaping () -> Void) {
         self.role = role
         self.size = size
         self.shortcut = shortcut
@@ -260,7 +246,7 @@ public struct GateButton: View {
             }
         }
         .buttonStyle(GateCapsuleButton(fill: role.fill, size: size))
-        .keyboardShortcut(shortcut?.key)
+        .keyboardShortcut(shortcut)
         .modifier(GateHelp(text: role == .alwaysAllow ? "以后同一条规则不再问;可以在设置的「始终允许」里撤销" : nil))
     }
 }
