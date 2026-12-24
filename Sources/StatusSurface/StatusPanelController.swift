@@ -121,6 +121,11 @@ public final class StatusPanelController: StatusPresenting {
     /// 进入出错时让读屏念一次;同一条重放不重念。待放行不在这里念,由放行中心那边按请求编号念(ApprovalAnnouncer)
     private func announceError(_ phase: SessionPhase, after previous: SessionPhase) {
         guard case .error(let message) = phase, phase != previous else { return }
+        announceError(message)
+    }
+
+    /// 出错念的那一句只在这里写:上浮窗的(上面)与不上浮窗的(对话窗口里打字的那一轮)都走它
+    public func announceError(_ message: String) {
         announce("出错:\(message)")
     }
 

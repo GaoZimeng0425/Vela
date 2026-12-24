@@ -90,7 +90,27 @@ enum SettingsWindow {
     }
 }
 
+/// 设置窗口的两栏:左边的分页、右边那一页。只管摆法
+struct SettingsColumns<Detail: View>: View {
+    @Binding var page: SettingsPage?
+    @ViewBuilder let detail: (SettingsPage) -> Detail
+
+    var body: some View {
+        NavigationSplitView {
+            List(SettingsPage.allCases, selection: $page) { page in
+                Label(page.title, systemImage: page.symbol).tag(page)
+            }
+            // 最窄也放得下最长的名字「Webhook 与定时」:系统的边栏图标大小选小、中、大时各要 144、162、178(macOS 27.3 实测)
+            .navigationSplitViewColumnWidth(min: 180, ideal: 180, max: 240)
+        } detail: {
+            // 边栏加宽不从内容区里挤:最窄 460,连边栏正好是窗口默认的 640
+            detail(page ?? .hotkeys).frame(minWidth: 460)
+        }
+    }
+}
+
 /// 设置窗口外壳:侧栏分页 + 详情(NemoNotch 同构的精简版)。
+/// 只管长相:把应用切到前台、关窗后切回去,写在窗口场景上(main.swift),测试装这一份不会抢用户的焦点
 struct SettingsView: View {
     @AppStorage(SettingsWindow.pageKey) private var pageRaw = SettingsPage.hotkeys.rawValue
 
@@ -102,13 +122,7 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            List(SettingsPage.allCases, selection: page) { page in
-                Label(page.title, systemImage: page.symbol).tag(page)
-            }
-            .navigationSplitViewColumnWidth(min: 140, ideal: 160, max: 200)
-        } detail: {
-            let current = page.wrappedValue ?? .hotkeys
+        SettingsColumns(page: page) { current in
             detail(for: current)
                 .scrollContentBackground(.hidden) // 表单自己的不透明底:撤掉才看得见窗口的玻璃
                 // 标题栏底下与对话窗口的顶栏同一种过渡;系统自带的会在下沿画一道线,藏掉
@@ -121,8 +135,6 @@ struct SettingsView: View {
         // 最小化键变灰、不进全屏(苹果规范 settings.md › macOS);缩放键在 SettingsWindow.raise 里变灰
         .windowMinimizeBehavior(.disabled)
         .windowFullScreenBehavior(.disabled)
-        .onAppear { SettingsWindow.bringToFront() }
-        .onDisappear { SettingsWindow.didClose() }
     }
 
     @ViewBuilder

@@ -68,7 +68,33 @@ enum WindowSnapshot {
         list.reflectScrolledClipView(list.contentView)
     }
 
+    /// 单次截屏最多等多久
+    static let captureLimit: Duration = .seconds(20)
+
+    struct CaptureStuck: Error, CustomStringConvertible {
+        let limit: Duration
+        var description: String { "停在系统截屏:等了 \(limit) 没回话,这张没拍成。先看是不是还有别处在截" }
+    }
+
+    private final class Taken { var picture: NSBitmapImageRep? }
+
+    /// 系统截屏那一头不回话时也不认取消,到上限就不等它了,免得一直挂到外层的时限
+    static func withinLimit(_ limit: Duration = captureLimit, _ work: @escaping @MainActor () async throws -> Void) async throws {
+        let shot = Task { try await work() }
+        do {
+            try await TestWaits.result(shot, within: limit)
+        } catch is TestWaits.TimedOut {
+            throw CaptureStuck(limit: limit)
+        }
+    }
+
     private static func capture(_ windows: [NSWindow], area: NSRect, on screen: NSScreen, to file: URL) async throws -> NSBitmapImageRep {
+        let taken = Taken()
+        try await withinLimit { taken.picture = try await grab(windows, area: area, on: screen, to: file) }
+        return try #require(taken.picture)
+    }
+
+    private static func grab(_ windows: [NSWindow], area: NSRect, on screen: NSScreen, to file: URL) async throws -> NSBitmapImageRep {
         let content = try await SCShareableContent.currentProcess
         let ids = Set(windows.map { CGWindowID($0.windowNumber) })
         let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID

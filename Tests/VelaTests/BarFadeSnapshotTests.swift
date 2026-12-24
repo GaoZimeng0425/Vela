@@ -48,8 +48,7 @@ struct BarFadeSnapshotTests {
     /// 截「界面预览」那一页:内容最长,不读用户的配置
     @Test("设置窗口留影", arguments: ["white", "black"], [false, true])
     func shootSettings(behind: String, scrolled: Bool) async throws {
-        let policy = NSApplication.shared.activationPolicy()
-        defer { NSApp.setActivationPolicy(policy) } // 设置窗口一出来就把应用切成普通应用
+        _ = NSApplication.shared
         let window = Self.settingsWindow()
         defer { window.close() }
         try await WindowSnapshot.shoot(window, behind: behind, as: scrolled ? "settings" : "settings-top") {

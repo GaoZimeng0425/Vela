@@ -28,12 +28,28 @@ struct StatusPanelAnnouncementTests {
         #expect(heard.lines == ["出错:连不上模型", "出错:麦克风未授权", "出错:麦克风未授权"])
     }
 
+    @Test("不上浮窗的出错:经仲裁照样念一次,浮窗不出现,正显示着的也不变")
+    func announcesWithoutShowing() {
+        let heard = Heard()
+        let factory = FakePanelFactory()
+        let controller = StatusPanelController(scheduler: ManualScheduler(), factory: factory, targetFrame: { nil })
+        controller.announce = { heard.lines.append($0) }
+        let arbiter = StatusArbiter(panel: controller)
+        arbiter.presenter(for: .mainAgent).announceError("大脑出错:连不上模型")
+        #expect(heard.lines == ["出错:大脑出错:连不上模型"])
+        #expect(factory.panels.isEmpty)
+        arbiter.presenter(for: .capture).show(.dictating(partial: "说"))
+        arbiter.presenter(for: .mainAgent).announceError("又断了")
+        #expect(heard.lines == ["出错:大脑出错:连不上模型", "出错:又断了"])
+        #expect(controller.model.text == "说")
+    }
+
     @Test("听写、思考、播报、待放行、收起:浮窗都不念")
     func quietOtherwise() {
         let heard = Heard()
         let controller = makeController(heard)
-        for phase in [SessionPhase.dictating(partial: "你好"), .thinking(detail: "点击"),
-                      .awaitingApproval(.one(reason: "执行命令?\nls")), .speaking(text: "好了"), .idle] { controller.show(phase) }
+        for phase in [SessionPhase.dictating(partial: "你好"), .thinking(detail: "点击"), .awaitingApproval(.one(reason: "执行命令?\nls")),
+                      .awaitingApproval(.several(count: 2)), .speaking(text: "好了"), .idle] { controller.show(phase) }
         #expect(heard.lines.isEmpty)
         controller.show(.error("断了"))
         #expect(heard.lines == ["出错:断了"])

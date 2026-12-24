@@ -12,8 +12,7 @@ struct PreviewSnapshotTests {
 
     @Test("整页分段", arguments: Look.allCases)
     func shootPage(look: Look) async throws {
-        let policy = NSApplication.shared.activationPolicy()
-        defer { NSApp.setActivationPolicy(policy) } // 设置窗口一出来就把应用切成普通应用
+        _ = NSApplication.shared
         let window = BarFadeSnapshotTests.settingsWindow()
         defer { window.close() }
         let height = min(860, (NSScreen.main?.visibleFrame.height ?? 900) - 80)

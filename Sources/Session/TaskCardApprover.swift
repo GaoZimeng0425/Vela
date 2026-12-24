@@ -95,6 +95,8 @@ public final class TaskCardApprover: ObservableObject {
     private let timeout: Duration
     private let status: (any StatusPresenting)?
     private let makeRequestID: () -> String
+    /// 等过一个时限(单测换成由测试说到点)
+    private let sleep: @Sendable (Duration) async throws -> Void
     /// 挂出来的那张(卡上与浮窗上的),按任务
     private var shown: [String: Request] = [:]
     /// 排着的(还没挂出来),按任务、按先后。变了也要通知界面:审批卡上写着还有几件在等
@@ -105,12 +107,14 @@ public final class TaskCardApprover: ObservableObject {
     private var panelShowsApprovals = false
 
     /// status:给了就在恰好一件在等时让浮窗也出按钮;nil = 只在卡上(单测)。
-    /// makeRequestID:编号怎么生成(单测拨成固定的;缺省 UUID 小写)
+    /// makeRequestID:编号怎么生成(单测拨成固定的;缺省 UUID 小写)。sleep:怎么等过时限(单测不看墙钟)
     public init(timeout: Duration = .seconds(1_800), status: (any StatusPresenting)? = nil,
-                makeRequestID: @escaping () -> String = { UUID().uuidString.lowercased() }) {
+                makeRequestID: @escaping () -> String = { UUID().uuidString.lowercased() },
+                sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.timeout = timeout
         self.status = status
         self.makeRequestID = makeRequestID
+        self.sleep = sleep
     }
 
     /// 一次运行用的放行实现:onPending 在开始等时、onSettled 在等完时(放行了 true / 拒绝·超时·停止 false)回调,
@@ -172,8 +176,8 @@ public final class TaskCardApprover: ObservableObject {
         let card = Pending(requestID: request.id, taskID: taskID, reason: request.reason, alwaysScope: request.alwaysScope,
                            createdAt: now, deadline: now.addingTimeInterval(timeout / .seconds(1)))
         pending.append(card)
-        request.timer = Task { [weak self, timeout] in
-            try? await Task.sleep(for: timeout)
+        request.timer = Task { [weak self, timeout, sleep] in
+            try? await sleep(timeout)
             guard !Task.isCancelled, let self, self.shown[taskID] === request else { return }
             self.timedOut.insert(taskID)
             self.settle(taskID: taskID, decision: .denied, outcome: .timedOut)

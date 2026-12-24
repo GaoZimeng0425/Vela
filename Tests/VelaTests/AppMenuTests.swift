@@ -25,7 +25,7 @@ struct AppMenuTests {
         KeyboardShortcuts.setShortcut(.init(.v, modifiers: [.control, .option]), for: .velaChatWindow)
         let menu = menu(ChatWindowMenuButton {})
         @MainActor func shows(_ key: String, _ modifiers: NSEvent.ModifierFlags) async -> Bool {
-            await TestWaits.untilOnMain {
+            await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience) {
                 menu.update()
                 guard let item = menu.items.first else { return false }
                 return item.title == "对话窗口" && item.keyEquivalent.lowercased() == key && (key.isEmpty || item.keyEquivalentModifierMask == modifiers)
@@ -66,7 +66,7 @@ struct AppMenuTests {
                                                       charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13))
             NSApp.sendEvent(press)
             #expect(!window.isVisible)
-            #expect(await TestWaits.untilOnMain { voice.phase == .idle })
+            #expect(await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience) { voice.phase == .idle })
             #expect(stopped.isEmpty && feed.tasks["t1"]?.stage == .running)
         }
     }

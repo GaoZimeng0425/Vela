@@ -37,6 +37,8 @@ struct VelaApp: App {
         Window("Vela 设置", id: SettingsWindow.id) {
             SettingsView()
                 .environmentObject(AppEnvironment.shared)
+                .onAppear { SettingsWindow.bringToFront() }
+                .onDisappear { SettingsWindow.didClose() }
         }
         .defaultSize(width: 640, height: 460)
         .defaultLaunchBehavior(.suppressed)

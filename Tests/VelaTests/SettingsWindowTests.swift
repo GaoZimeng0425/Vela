@@ -1,5 +1,7 @@
 import AppKit
+import SwiftUI
 import Testing
+import TestWaits
 @testable import Vela
 
 /// 设置窗口左上角的键(苹果规范 settings.md › macOS:最小化与缩放变灰)。最小化与全屏由 SwiftUI 的窗口修饰管,
@@ -29,5 +31,75 @@ struct SettingsWindowTests {
         #expect(try #require(window.standardWindowButton(.zoomButton)).isEnabled == false)
         #expect(try #require(window.standardWindowButton(.closeButton)).isEnabled)
         #expect(window.styleMask.contains(.resizable))
+    }
+
+    @Test("窗口缩到最小:边栏里每一页的名字都是全的,与拉宽后画出来一样长;内容区还有 460")
+    func sidebarFitsEveryTitle() async throws {
+        let window = makeWindow()
+        defer { window.close() }
+        window.appearance = NSAppearance(named: .aqua) // 离屏画出来是深色的字、透明的底
+        let host = NSHostingController(rootView: SettingsColumns(page: .constant(.triggers)) { _ in Form { Text("内容") }.formStyle(.grouped) })
+        host.sceneBridgingOptions = .toolbars
+        window.contentViewController = host
+        window.setContentSize(NSSize(width: 100, height: 460))
+        window.orderBack(nil)
+        #expect(await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience) {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return sidebar(in: window)?.numberOfRows == SettingsPage.allCases.count
+        })
+        let (split, list) = (try #require(splitView(in: window.contentView)), try #require(sidebar(in: window)))
+        let narrow = split.arrangedSubviews[0].frame.width
+        #expect(window.frame.width - narrow >= 460, "窗口 \(window.frame.width),边栏 \(narrow)")
+        let shown = try titleWidths(in: list)
+        // 对照:窗口与边栏都拉宽,名字一定放得下
+        window.setContentSize(NSSize(width: 1000, height: 460))
+        split.setPosition(240, ofDividerAt: 0)
+        #expect(await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience) {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return split.arrangedSubviews[0].frame.width > narrow + 15
+        })
+        let whole = try titleWidths(in: list)
+        #expect(whole.allSatisfy { $0 > 30 }, "\(whole)")
+        #expect(shown == whole)
+    }
+
+    @Test("留影装的那扇设置窗口:画出来之后应用没被切到前台,也没变成普通应用")
+    func snapshotWindowDoesNotActivate() async throws {
+        let policy = NSApplication.shared.activationPolicy()
+        let window = BarFadeSnapshotTests.settingsWindow()
+        defer { window.close() }
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.orderBack(nil)
+        #expect(await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience) {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return (BarFadeSnapshotTests.page(in: window)?.documentView?.frame.height ?? 0) > 1000
+        })
+        #expect(NSApp.activationPolicy() == policy)
+        #expect(!NSApp.isActive)
+    }
+
+    private func sidebar(in window: NSWindow) -> NSTableView? {
+        ChatWindowFixture.scrollViews(in: window).lazy.compactMap { $0.view.documentView as? NSTableView }.first
+    }
+
+    private func splitView(in view: NSView?) -> NSSplitView? {
+        guard let view else { return nil }
+        return view as? NSSplitView ?? view.subviews.lazy.compactMap { splitView(in: $0) }.first
+    }
+
+    /// 边栏每一行画出来的图标加名字一直到哪一列(点)。名字放不下时末尾换成省略号,到的列就不一样
+    private func titleWidths(in list: NSTableView) throws -> [Int] {
+        try (0..<list.numberOfRows).map { row in
+            let cell = try #require(list.view(atColumn: 0, row: row, makeIfNecessary: true))
+            cell.layoutSubtreeIfNeeded()
+            let picture = try #require(cell.bitmapImageRepForCachingDisplay(in: cell.bounds))
+            cell.cacheDisplay(in: cell.bounds, to: picture)
+            let scale = picture.pixelsWide / Int(cell.bounds.width)
+            let last = (0..<picture.pixelsWide).last { x in
+                (0..<picture.pixelsHigh).contains { (picture.colorAt(x: x, y: $0)?.alphaComponent ?? 0) > 0.2 }
+            }
+            return try #require(last, "第 \(row) 行什么都没画出来") / scale
+        }
     }
 }
