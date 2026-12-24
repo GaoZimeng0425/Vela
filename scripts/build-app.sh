@@ -26,6 +26,8 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
 <plist version="1.0">
 <dict>
     <key>CFBundlePackageType</key><string>APPL</string>
+    <!-- 界面只有中文:不写的话系统按英文算,自带的菜单项(编辑、窗口、退出…)都是英文 -->
+    <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
     <key>CFBundleName</key><string>Vela</string>
     <key>CFBundleDisplayName</key><string>Vela</string>
     <key>CFBundleExecutable</key><string>Vela</string>

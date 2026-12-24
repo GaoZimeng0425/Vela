@@ -4,10 +4,12 @@ import SwiftUI
 
 /// 面板的留白与点击区:这些数值 DESIGN.md 没配令牌,具名放在这里,不散在视图里。
 private enum TaskPanelMetrics {
-    /// 窗口级大卡的留白(DESIGN.md「Layout·卡的留白」):标题行左右 20、顶 18、与列表之间 8
+    /// 窗口级大卡的留白(DESIGN.md「Layout·卡的留白」):标题行右 20(左边让开系统的关闭键);
+    /// 顶 12:只有一行标题,与关闭键同一条中线(离窗口顶 26)。与列表之间 14:这一条总高 54,要比系统的标题栏(52)高,
+    /// 列表的顶边一碰到标题栏,它的滚动视图就会一直伸到窗口顶,盖住置顶键,点不到
     static let titleInset: CGFloat = 20
-    static let titleTopInset: CGFloat = 18
-    static let titleToContent: CGFloat = 8
+    static let titleTopInset: CGFloat = 12
+    static let titleToContent: CGFloat = 14
     /// 列表左右 18;底部 12(底 10–12 的上限)
     static let listInset: CGFloat = 18
     static let bottomInset: CGFloat = 12
@@ -21,7 +23,7 @@ private enum TaskPanelMetrics {
     static let floatingFixedHeight = titleTopInset + iconButtonSize + titleToContent + ActivityMetrics.minHitHeight + floatingSpacing
 }
 
-/// 任务面板的外框:标题、置顶开关、关闭键;玻璃底是全应用同一张方子(DESIGN.md「玻璃怎么画」)。整块背景都能拖动窗口。
+/// 任务面板的外框:标题、置顶开关,左上角让给系统的关闭键(CardWindowKeys);玻璃底是全应用同一张方子(DESIGN.md「玻璃怎么画」)。整块背景都能拖动窗口。
 struct TaskPanelChrome<Content: View>: View {
     let title: String
     /// 标题放不下时悬停看的全文;没有就是标题自己
@@ -29,7 +31,6 @@ struct TaskPanelChrome<Content: View>: View {
     /// 标题放不放得下,变了说一声(放不下 = true)。小窗借它决定里面要不要再写一行全文
     var onTitleCut: (Bool) -> Void = { _ in }
     @ObservedObject var settings: TaskPanelSettings
-    let onClose: () -> Void
     /// 卡的圆角:列表与分列是窗口级的大卡(30);浮窗是浮在桌面上的小卡,低一档(24,DESIGN.md「Shapes」)
     var radius: CGFloat = DesignTokens.Radius.window
     @ViewBuilder let content: Content
@@ -49,18 +50,10 @@ struct TaskPanelChrome<Content: View>: View {
                 .foregroundStyle(settings.isPinned ? Color.primary : SurfaceColors.secondaryText)
                 .help(settings.isPinned ? "取消置顶" : "置顶:浮在其他窗口前面")
                 .accessibilityLabel(settings.isPinned ? "取消置顶" : "置顶任务面板")
-                Button(action: onClose) {
-                    Image(systemName: "xmark").font(DesignTokens.Typography.iconSm)
-                        .frame(width: TaskPanelMetrics.iconButtonSize, height: TaskPanelMetrics.iconButtonSize)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(CapsuleButtonStyle())
-                .foregroundStyle(.secondary)
-                .help("关闭(任务照跑;要停任务点卡上的停止)")
-                .accessibilityLabel("关闭")
             }
             .frame(height: TaskPanelMetrics.iconButtonSize)
-            .padding(.horizontal, TaskPanelMetrics.titleInset)
+            .padding(.leading, CardWindowKeys.contentLeading)
+            .padding(.trailing, TaskPanelMetrics.titleInset)
             .padding(.top, TaskPanelMetrics.titleTopInset)
             .padding(.bottom, TaskPanelMetrics.titleToContent)
             content
@@ -158,13 +151,12 @@ struct TaskFloatingWindow: View {
     let feed: ChatFeed
     let taskID: String
     let actions: ChatTaskActions
-    let onClose: () -> Void
     /// 刚好装下内容要多高(连标题),变了说一声
     let onFit: (CGFloat) -> Void
     @State private var titleIsCut = false
 
     var body: some View {
-        TaskPanelChrome(title: title, hint: hint, onTitleCut: { titleIsCut = $0 }, settings: settings, onClose: onClose,
+        TaskPanelChrome(title: title, hint: hint, onTitleCut: { titleIsCut = $0 }, settings: settings,
                         radius: DesignTokens.Radius.xl) {
             TaskFloatingPanel(feed: feed, taskID: taskID, actions: actions, titleIsCut: titleIsCut) {
                 onFit(TaskPanelMetrics.floatingFixedHeight + $0)

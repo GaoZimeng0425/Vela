@@ -67,7 +67,7 @@ struct TaskStepSnapshotTests {
         }
     }
 
-    @Test("没存过设置时派出两件:两扇小窗", arguments: ["white", "black"])
+    @Test("没存过设置时派出两件:两扇小窗;再换成列表、分列", arguments: ["white", "black"])
     func shootFloating(behind: String) async throws {
         _ = NSApplication.shared
         let suite = "vela.tests.stepShots.\(UUID().uuidString)"
@@ -83,6 +83,10 @@ struct TaskStepSnapshotTests {
             let title = try #require(panel.floatingTitle(taskID))
             let window = try #require(NSApp.windows.first { $0 is TaskPanelWindow && $0.isVisible && $0.title == title })
             try await WindowSnapshot.shoot(window, behind: behind, as: "floating-\(taskID)") {}
+        }
+        for style in [TaskPanelStyle.list, .columns] {
+            panel.settings.setStyle(style)
+            try await WindowSnapshot.shoot(try #require(panel.listWindow), behind: behind, as: "panel-\(style.rawValue)") {}
         }
     }
 }

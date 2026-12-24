@@ -40,7 +40,7 @@ struct VelaApp: App {
         }
         .defaultSize(width: 640, height: 460)
         .defaultLaunchBehavior(.suppressed)
-        .commands { SettingsCommands() }
+        .commands { MainMenuCommands(env: AppEnvironment.shared) }
     }
 }
 

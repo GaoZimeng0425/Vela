@@ -162,7 +162,9 @@ final class ChatWindowApprovalProbe {
     // MARK: - 动手
 
     /// 鼠标在按钮正中点一下(按下、抬起),不等结果
-    func click(_ item: Item) {
+    func click(_ item: Item) { Self.click(item, in: window) }
+
+    static func click(_ item: Item, in window: NSWindow) {
         guard let root = window.contentView else { return }
         let point = NSPoint(x: item.frame.midX, y: root.bounds.height - item.frame.midY)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
