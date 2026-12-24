@@ -477,18 +477,18 @@ struct LoopWiringTests {
 
     @Test("念出来的话:到墙与原地打转收了尾就念收尾,为空退回原文字;截断念已写的,没写就说被截断")
     func spokenTexts() {
-        #expect(MainAgentRunner.spokenText(for: LoopOutcome(finalText: "", lastToolOK: true, hitStepLimit: false, stuck: false),
-                                           maxSteps: 30) == "完成")
-        #expect(MainAgentRunner.spokenText(for: LoopOutcome(finalText: "", lastToolOK: true, hitStepLimit: true, stuck: false),
-                                           maxSteps: 30) == "已执行 30 步,还没做完")
-        #expect(MainAgentRunner.spokenText(for: LoopOutcome(finalText: "还剩一半", lastToolOK: true, hitStepLimit: true, stuck: false),
-                                           maxSteps: 30) == "还剩一半")
-        #expect(MainAgentRunner.spokenText(for: LoopOutcome(finalText: "", lastToolOK: true, hitStepLimit: false, stuck: true),
-                                           maxSteps: 30) == "原地打转,先停下了")
+        #expect(MainAgentRunner.spokenText(for: LoopOutcome(finalText: "", lastToolOK: true, hitStepLimit: false, stuck: false)) == "完成")
+        // 到墙时念的步数是实际走到的那一步
+        #expect(MainAgentRunner.spokenText(for: LoopOutcome(finalText: "", lastToolOK: true, hitStepLimit: true, stuck: false,
+                                                            lastStep: 7)) == "已执行 7 步,还没做完")
+        #expect(MainAgentRunner.spokenText(for: LoopOutcome(finalText: "还剩一半", lastToolOK: true, hitStepLimit: true,
+                                                            stuck: false)) == "还剩一半")
+        #expect(MainAgentRunner.spokenText(for: LoopOutcome(finalText: "", lastToolOK: true, hitStepLimit: false,
+                                                            stuck: true)) == "原地打转,先停下了")
         #expect(MainAgentRunner.spokenText(for: LoopOutcome(finalText: "", lastToolOK: true, hitStepLimit: false, stuck: false,
-                                                            truncated: true), maxSteps: 30) == "输出被截断,先停下了")
+                                                            truncated: true)) == "输出被截断,先停下了")
         #expect(MainAgentRunner.spokenText(for: LoopOutcome(finalText: "说到一半", lastToolOK: true, hitStepLimit: false, stuck: false,
-                                                            truncated: true), maxSteps: 30) == "说到一半")
+                                                            truncated: true)) == "说到一半")
     }
 
     @Test("一轮没回上:按出错收尾的那一轮,读进账的用户的话标「未处理」;手动停止不在此列")

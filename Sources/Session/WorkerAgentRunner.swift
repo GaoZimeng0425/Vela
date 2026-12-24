@@ -125,14 +125,10 @@ public final class WorkerAgentRunner {
     private let landing: @Sendable (any ToolExecuting) -> any ToolExecuting
     /// 状态块(只给看屏幕的 profile;与工具注册表共用同一份,每次运行开头清掉任务态)
     private let context: ContextState?
-    /// 只做工具结果瘦身(一次性的运行通常到不了摘要,4.8 第 11 条)
+    /// 步边界上的压缩(4.8 第 3 条):运行没有步数上限,长任务会到摘要,组装根给的与主 Agent 是同一个(瘦身 + 摘要)
     private let compactor: any Compacting
-    /// 一次运行最多走多少步。只作保险丝:常见的卡法由空转识别先收口(`SpinDetection`),
-    /// 它认不出的(两个调用来回交替、换着工具失败)才会走到这里。
-    /// 2026-12-24 由 30 调大(ADR-0024 4.4 第 8 条):写一个小项目这样的活 30 步放不下,同一件事被切成好几段,
-    /// 每段都要重新摸一遍现状。主 Agent 一轮只派活、转述,仍是 30
-    public static let defaultMaxSteps = 200
-    private let maxSteps: Int
+    /// 一次运行最多走多少步;nil = 不设(默认,真机就是这样)。卡住的由空转识别收口(`SpinDetection`)与手动停止兜
+    private let maxSteps: Int?
     /// 把 profile 引用的 skill 渲染成接在系统提示词后面的一段(ADR-0016 第 3 条;组装根给,每次开工现读 skill 目录)。
     /// 引用了名字却渲染不出内容的,由它在那段里写明——模型才知道这条约定没法照做
     private let skillText: @Sendable ([String]) async -> String
@@ -162,7 +158,7 @@ public final class WorkerAgentRunner {
         targetName: @escaping @Sendable () -> String? = { nil },
         context: ContextState? = nil,
         compactor: any Compacting = NoCompaction(),
-        maxSteps: Int = WorkerAgentRunner.defaultMaxSteps,
+        maxSteps: Int? = nil,
         skillText: @escaping @Sendable ([String]) async -> String = { _ in "" },
         retryPolicy: RetryPolicy = RetryPolicy(),
         status: (any StatusPresenting)? = nil,
@@ -384,7 +380,7 @@ public final class WorkerAgentRunner {
             }
             if outcome.hitStepLimit {
                 // 收尾一问(ADR-0026 第 6 节)的回答在 finalText:非空时详情就是它,为空退回原来的文字
-                let detail = outcome.finalText.isEmpty ? "已执行 \(maxSteps) 步还没做完" : outcome.finalText
+                let detail = outcome.finalText.isEmpty ? "已执行 \(outcome.lastStep) 步还没做完" : outcome.finalText
                 return Ending(result: .failed(.stepsExhausted, detail: detail), reason: detail, usage: usage)
             }
             if outcome.stuck {

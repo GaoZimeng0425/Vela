@@ -5,7 +5,11 @@ import Foundation
 // MARK: - 输入:事件载荷
 
 extension RunDidStart {
-    public var hookInput: JSONValue { .object(["stepLimit": .number(Double(stepLimit))]) }
+    public var hookInput: JSONValue {
+        var fields: [String: JSONValue] = [:]
+        HookWire.put("stepLimit", stepLimit.map { .number(Double($0)) }, into: &fields)
+        return .object(fields)
+    }
 }
 
 extension InputDidArrive {
@@ -18,8 +22,8 @@ extension InputDidArrive {
 
 extension StepBoundary {
     public var hookInput: JSONValue {
-        var fields: [String: JSONValue] = ["step": .number(Double(step)), "stepLimit": .number(Double(stepLimit)),
-                                           "hasSteer": .bool(hasSteer), "last": .bool(last)]
+        var fields: [String: JSONValue] = ["step": .number(Double(step)), "hasSteer": .bool(hasSteer), "last": .bool(last)]
+        HookWire.put("stepLimit", stepLimit.map { .number(Double($0)) }, into: &fields)
         // 这一步是第一步时没有 previous;上一步没有调用时是空数组
         HookWire.put("previous", previous.map { .array($0.map(callOutcome)) }, into: &fields)
         return .object(fields)
