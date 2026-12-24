@@ -147,7 +147,7 @@ struct WorkerAgentRunnerTests {
         let model = ControlledModel(calls + [ControlledModel.say("都点完了")])
         let tools = FakeWorkerTools()
         let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 8_000)),
-                                           model: ControlledModel([ControlledModel.say(draft)]), modelName: "cheap")
+                                           model: ControlledModel([ControlledModel.say(draft)]), modelName: "cheap", openingKept: 1)
         let worker = WorkerAgentRunner(profile: .desktop, model: model, tools: tools, sensors: BlankScreenSensor(),
                                        approvals: TaskCardApprover(), permissions: PermissionState(), frontmostBundleID: { nil },
                                        landing: { $0 }, sessions: sessions, modelName: "m", compactor: compaction)
@@ -156,6 +156,13 @@ struct WorkerAgentRunnerTests {
         #expect(tools.executed.count == 8)
         let events = try await sessions.events(of: try #require(result.journalID))
         #expect(events.contains { $0.type == "compaction/summary" })
+        // 压缩之后发给模型的:任务说明逐字还在第一条、有检查点、留下的每个调用都有结果
+        let sent = try #require(model.requests.last?.items)
+        #expect(sent.first == .user(WorkerAgentRunner.render(task)))
+        #expect(sent.contains(.user(CheckpointTemplate.render(draft))))
+        let called = sent.flatMap { if case .assistant(let reply) = $0 { reply.calls.map(\.id) } else { [String]() } }
+        let answered = sent.compactMap { if case .toolResult(let id, _, _) = $0 { id } else { nil } }
+        #expect(!called.isEmpty && called == answered)
     }
 
     @Test("步数用尽:交「步数用尽」的失败")
