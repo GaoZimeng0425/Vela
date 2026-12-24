@@ -19,8 +19,9 @@
 - 能编解码、能列举全部、带原始值的类型:改一个属性或枚举项就算改了整个类型(编译器自动生成的代码不进索引);
 - 直接读仓库里文件的测试(源码里用 #filePath 定位仓库的):每次都跑。同一行末尾写了「feat-test 读:目录 目录…」的,
   只在改动落在这些路径下时才因此跑(用到的代码改了,照常按调用关系挑中);
-- 删掉的声明:这份文件里的、同名的都算改了(重载、协议的默认实现、编译器自动生成的会顶上来);
-- 改了签名的函数:同名的都算改了(原来的调用可能换到另一个上);写在声明上面的标注、多行的 @Test 参数表,算到下面那个声明;
+- 删掉的声明:这份文件里的都算改了(编译器自动生成的会顶上来),外加下一条;
+- 删掉的、改了签名的:原来的调用会换到同名的另一个上(重载、协议的默认实现)。点名用着同名的那些地方算改了,
+  只看得见这份文件的才算(private 的只有这份文件里的);经协议调用的,走到那个方法、又用到这个类型才算;写在声明上面的标注、多行的 @Test 参数表,算到下面那个声明;
 - 给系统类型加的实现:看不出谁用了这个系统类型,走到协议那个方法的都算;没有任何地方直接用到的,全部跑;
 - 影响全局的文件(Package.swift 等)、索引缺失或比源码旧:全部跑。
 """
@@ -32,208 +33,21 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from swift_index import (ACCESSOR_OF, BASE_OF, CALLED_BY, CHILD_OF, CONTAINED_BY, DEF, EXTENDED_BY,  # noqa: E402
-                         IMPLICIT, OVERRIDE_OF, REF, SYNTHESIZED, RunAll, read_index)
+from swift_graph import TYPES, Graph  # noqa: E402
+from swift_index import RunAll, read_index  # noqa: E402
 
-TYPES = {5, 6, 7, 8, 9}  # 枚举、结构体、类、协议、扩展
-FUNCTION, ENUM_CASE, PROPERTY, INITIALIZER, DEINITIALIZER, PARAMETER = 12, 15, 19, 22, 23, 25
-METHODS = {16, 17, 18}  # 实例的、class 的、static 的
 # 改了就全部跑:依赖、模块划分变了,逐个函数的关系说明不了问题
 GLOBAL_FILES = {"Package.swift", "Package.resolved"}
 DECLARATION = re.compile(
     r"(?<![.\w])(?:(?:(?:static|class)\s+)?(func|class|struct|enum|actor|protocol|extension|typealias|associatedtype|case|let|var)\s+`?([-+*/%=<>!&|^~?]+|[^\s(<:={`]+)"
     r"|(init|deinit|subscript)\b)")
+# 语句里带出来的 let / var(guard let、if let、case let…)是局部的,外面用不到
+STATEMENT = re.compile(r"\s*(?:\}\s*)?(?:else\s+)?(?:guard|if|while|for|switch|case|catch|return)\b")
+HIDDEN = re.compile(r"\b(?:file)?private\b(?!\()")  # private(set) 不算
+IMPORT = re.compile(r"\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|private|fileprivate)\s+)?"
+                    r"import\s+(?:(?:struct|class|enum|protocol|func|var|let|typealias)\s+)?(\w+)")
 XCTEST_CLASS = re.compile(r"class\s+(\w+)\s*:\s*XCTestCase")
 READS_REPO = re.compile(r"URL\((?:fileURLWithPath|filePath):\s*#filePath(?:.*feat-test 读:(.*))?")
-
-
-# ── 谁用到了谁 ──
-
-class Graph:
-    def __init__(self, files):
-        self.parent, self.kind, self.name = {}, {}, {}
-        self.extension_of = {}
-        self.definitions = collections.defaultdict(list)  # 文件 → [(行, 符号)],只含写在源码里的
-        self.defined_in = collections.defaultdict(set)
-        self.users = collections.defaultdict(set)  # 符号 → 直接用到它的
-        self.dispatch = collections.defaultdict(set)  # 实现 → {(协议或父类里的那个, 实现所在的类型)}
-        self.synthesized, self.implicit, overrides = set(), set(), []
-        for path, (_, _, items) in files.items():
-            for line, _, usr, name, kind, roles, relations in items:
-                for role, other in relations:
-                    if role & EXTENDED_BY:
-                        self.extension_of[other] = usr
-                    if role & BASE_OF and usr in SYNTHESIZED:
-                        self.synthesized.add(other)
-                    if role & OVERRIDE_OF:  # 实现写在扩展里、协议声明在别处的,记在引用上而不是定义上
-                        overrides.append((usr, other))
-                if roles & DEF:
-                    self.define(path, line, usr, name, kind, roles, relations)
-        for path, (_, _, items) in files.items():
-            self.add_references(path, items)
-        for usr, base in overrides:
-            if usr not in self.defined_in:
-                continue
-            owner = self.owner(usr)
-            if base in self.defined_in and owner in self.defined_in:
-                self.dispatch[self.whole(usr)].add((self.whole(base), owner))
-            elif base in self.defined_in:
-                self.uses(base, usr)
-            else:
-                self.uses(owner, usr)
-        self.synthesized = {self.whole(usr) for usr in self.synthesized}
-        self.add_unnamed_uses()
-
-    def define(self, path, line, usr, name, kind, roles, relations):
-        self.defined_in[usr].add(path)
-        self.name[usr], self.kind[usr] = name, kind
-        if roles & IMPLICIT:
-            self.implicit.add(usr)
-        elif not name.startswith("$"):  # 宏展开出来的,行号落在写宏的那一行
-            self.definitions[path].append((line, usr))
-        for role, other in relations:
-            if role & (CHILD_OF | ACCESSOR_OF):
-                self.parent[usr] = other
-
-    def add_unnamed_uses(self):
-        """没有点名、却用到了的"""
-        initializers = collections.defaultdict(list)
-        for usr, kind in self.kind.items():
-            if kind == INITIALIZER:
-                initializers[self.owner(usr)].append(usr)
-        for usr in list(self.defined_in):
-            owner = self.owner(usr)
-            if not owner:
-                continue
-            if self.name[usr].startswith(("getter:", "setter:")):
-                self.uses(owner, usr)
-                self.uses(usr, owner)
-                continue
-            if self.kind[usr] == PROPERTY:  # 属性的初始值在新建时算出来,没人读它也会执行
-                for user in initializers.get(owner) or [owner]:
-                    self.uses(user, usr)
-            if owner in self.synthesized and self.kind[usr] in (PROPERTY, ENUM_CASE):
-                self.uses(owner, usr)
-            elif self.in_tests(usr):
-                # 套件的存储属性、init、deinit 每条测试都会跑一遍;测试函数自己没人点名用到,不能因此算到整个套件头上
-                if self.kind[usr] in (PROPERTY, INITIALIZER, DEINITIALIZER) or self.kind[usr] not in METHODS and not self.users.get(usr):
-                    self.uses(owner, usr)
-            elif not self.users.get(usr):
-                self.uses(owner, usr)
-
-    def in_tests(self, usr):
-        return any(path.startswith("Tests/") for path in self.defined_in.get(usr, ()))
-
-    def add_references(self, path, items):
-        definitions, position, enclosing = self.definitions[path], 0, None
-        for line, _, usr, _, _, roles, relations in items:
-            while position < len(definitions) and definitions[position][0] <= line:
-                enclosing = definitions[position][1]
-                position += 1
-            if not roles & REF or usr not in self.defined_in:
-                continue
-            containers = [other for role, other in relations if role & (CONTAINED_BY | CALLED_BY)]
-            for container in containers or [enclosing]:
-                self.uses(container, usr)
-
-    def uses(self, user, used):
-        user, used = self.whole(user), self.whole(used)
-        if user and used and user != used:
-            self.users[used].add(user)
-
-    def whole(self, usr):
-        """扩展算在它扩展的类型上"""
-        return self.extension_of.get(usr, usr)
-
-    def owner(self, usr):
-        return self.whole(self.parent.get(usr))
-
-    def tests(self, files):
-        """测试模块里每个函数都当作候选(不是测试的,过滤时自然匹配不上):[(符号, 模块, 外层类型的名字)]"""
-        found = []
-        for usr, paths in self.defined_in.items():
-            path = next(iter(paths))
-            name = self.name[usr]
-            if not path.startswith("Tests/") or usr in self.implicit or self.kind[usr] not in METHODS | {FUNCTION}:
-                continue
-            if name.endswith(")") and not name.startswith(("$", "getter:", "setter:")):
-                found.append((usr, files[path][1], self.enclosing_types(usr)))
-        return found
-
-    def enclosing_types(self, usr):
-        found, owner = [], self.owner(usr)
-        while owner and len(found) < 20:
-            found.insert(0, owner)
-            owner = self.owner(owner)
-        return found
-
-    def reach(self, tests):
-        """每个符号有哪几条测试走得到,用二进制位表示。从测试出发往里推,推到不再变为止"""
-        mask, uses = collections.defaultdict(int), collections.defaultdict(list)
-        for position, (usr, _, types) in enumerate(tests):
-            for symbol in [usr] + types:  # 套件本身变了:里面的每一条都算
-                mask[symbol] |= 1 << position
-        for used, users in self.users.items():
-            for user in users:
-                uses[user].append(used)
-        by_base, by_type = collections.defaultdict(list), collections.defaultdict(list)
-        for usr, pairs in self.dispatch.items():
-            for base, owner in pairs:
-                by_base[base].append((usr, owner))
-                by_type[owner].append((usr, base))
-        queue = collections.deque(mask)
-        waiting = set(queue)
-
-        def add(symbol, bits):
-            if bits & ~mask[symbol]:
-                mask[symbol] |= bits
-                if symbol not in waiting:
-                    waiting.add(symbol)
-                    queue.append(symbol)
-
-        while queue:
-            symbol = queue.popleft()
-            waiting.discard(symbol)
-            bits = mask[symbol]
-            for used in uses.get(symbol, ()):
-                add(used, bits)
-            for usr, other in by_base.get(symbol, []) + by_type.get(symbol, []):
-                add(usr, bits & mask[other])
-        return mask
-
-    def at(self, path, line):
-        """这一行改了,算哪些符号改了:这一行上定义的;没有就是它所在的那一个,连同外层的函数、属性"""
-        definitions = self.definitions[path]
-        here = {usr for defined, usr in definitions if defined == line}
-        if not here:
-            before = [usr for defined, usr in definitions if defined < line]
-            here = set(before[-1:])
-        found = set()
-        for usr in here:
-            found.add(self.whole(usr))
-            while self.kind.get(usr) not in TYPES and self.parent.get(usr):
-                usr = self.parent[usr]
-                if self.kind.get(usr) not in TYPES:
-                    found.add(usr)
-        return found
-
-    def before(self, path, line):
-        """这一行或它前面最近的一个定义在哪一行(参数不算);没有就是 0"""
-        lines = [defined for defined, usr in self.definitions[path] if defined <= line and self.kind[usr] != PARAMETER]
-        return max(lines, default=0)
-
-    def after(self, path, line):
-        """这一行之后的第一个定义"""
-        following = [(defined, usr) for defined, usr in self.definitions[path] if defined > line]
-        return {self.whole(usr) for defined, usr in following if defined == following[0][0]}
-
-    def innermost_is_type(self, path, line):
-        return any(defined == line and self.kind[usr] in TYPES for defined, usr in self.definitions[path])
-
-    def unseen(self, usr):
-        """给系统类型加的、没有任何地方直接用到的:说不清谁会走到它"""
-        owner = self.owner(usr)
-        return owner and owner not in self.defined_in and not self.users[usr] & self.defined_in.keys()
 
 
 # ── 改了哪些 ──
@@ -306,9 +120,18 @@ def indent(row):
 
 
 def declarations(rows):
-    """这几行里声明了哪些:[(名字, 关键字, 那一行)]"""
-    return [(nameless or name, keyword, row) for row in rows if not is_quiet(row)
-            for keyword, name, nameless in DECLARATION.findall(row)]
+    """连着的几行里声明了哪些:[(名字, 关键字, 那一行)]。比函数、属性缩进得深的,是写在它里面的局部,外面用不到,不算"""
+    found, body = [], None
+    for row in rows:
+        if is_quiet(row) or body is not None and indent(row) > body:
+            continue
+        body, here = None, DECLARATION.findall(row)
+        for keyword, name, nameless in here:
+            if keyword not in ("let", "var") or not STATEMENT.match(row):
+                found.append((nameless or name, keyword, row))
+        if here and here[0][0] in ("func", "let", "var", ""):
+            body = indent(row)
+    return found
 
 
 def signature(row):
@@ -319,13 +142,49 @@ def is_conditional(row):
     return row.strip().startswith(("#if", "#else", "#endif"))
 
 
-def seeds_of(graph, root, path, change, by_name):
+class Sources:
+    """要从源码的字面上看的几样,一遍读完"""
+
+    def __init__(self, root, files):
+        direct, modules = collections.defaultdict(set), {module for _, module, _ in files.values()}
+        self.with_tests, self.old_style, self.readers = set(), set(), []  # 有测试的模块;XCTest 的类;读仓库文件的(文件, 行, 读哪些)
+        for path, (_, module, _) in files.items():
+            with open(os.path.join(root, path), errors="replace") as handle:
+                for number, row in enumerate(handle, 1):
+                    found = "import " in row and IMPORT.match(row)
+                    if found and found.group(1) in modules:
+                        direct[module].add(found.group(1))
+                    if path.startswith("Tests/"):
+                        self.read_test(path, module, number, row)
+        self.sees = {}  # 模块 → 它看得见的模块:自己、import 的,连同间接的
+        for module in modules:
+            self.sees[module], waiting = {module}, [module]
+            while waiting:
+                fresh = direct[waiting.pop()] - self.sees[module]
+                self.sees[module] |= fresh
+                waiting += fresh
+
+    def read_test(self, path, module, number, row):
+        classes, reads = XCTEST_CLASS.findall(row), READS_REPO.search(row)
+        self.old_style.update(classes)
+        if classes or "@Test" in row and not is_quiet(row):
+            self.with_tests.add(module)
+        if reads:
+            self.readers.append((path, number, reads.group(1)))
+
+
+def seeds_of(graph, root, path, change):
     """这个文件的改动落在哪些符号上"""
     rows, seeds = [], set()
     if not change.deleted:
         with open(os.path.join(root, path), errors="replace") as handle:
             rows = handle.read().split("\n")
     in_string, whole_file = string_lines(rows), {graph.whole(usr) for _, usr in graph.definitions[path]}
+    owners = {graph.whole(usr) for _, usr in graph.definitions[path] if graph.kind[usr] in TYPES}
+    for _, removed, _ in change.hunks:  # 整段删掉的扩展:它扩展的类型不一定还在这份文件里
+        for name, keyword, _ in declarations(removed):
+            if keyword == "extension":
+                owners |= graph.by_name.get(name) or {name}
     for lines, removed, only_removed in change.hunks:
         fresh = [(line, rows[line - 1].strip()) for line in lines if 0 < line <= len(rows)]
         if all(map(is_quiet, removed)) and not in_string.intersection(lines):  # 空行、注释改了不影响行为
@@ -360,8 +219,10 @@ def seeds_of(graph, root, path, change, by_name):
                 kept.remove((exact or same)[0])
             else:
                 seeds |= whole_file
-            if not exact and keyword and (keyword not in ("let", "var") or "{" in row):  # 签名改了,同名的也会顶上来
-                seeds |= by_name.get(name, set())
+            if keyword == "extension" and not exact:
+                seeds |= graph.by_name.get(name, set())
+            elif not exact and (keyword not in ("let", "var") or "{" in row):  # 删了、签名改了,同名的会顶上来
+                seeds |= graph.replaced(name, path, bool(HIDDEN.search(row)), owners)
     return seeds
 
 
@@ -373,12 +234,11 @@ def select(root, changed):
         if path in GLOBAL_FILES:
             raise RunAll("动了 %s" % path)
     files = read_index(root)
-    graph = Graph(files)
-    by_name = collections.defaultdict(set)
-    for usr, name in graph.name.items():
-        by_name[name.split("(")[0]].add(graph.whole(usr))
+    sources = Sources(root, files)
+    graph = Graph(files, sources.sees)
+    tested = set().union(*(sources.sees[module] for module in sources.with_tests))
 
-    seeds = set()
+    seeds = []  # (改了的符号, 改动在哪个模块):看不见这个模块的测试不受影响
     for path, change in changed.items():
         if not path.endswith(".swift") or not path.startswith(("Sources/", "Tests/")):
             continue
@@ -387,23 +247,21 @@ def select(root, changed):
                 raise RunAll("索引里没有 %s" % path)
             if files[path][0] < os.stat(os.path.join(root, path)).st_mtime:
                 raise RunAll("%s 的索引比源码旧" % path)
-        seeds |= seeds_of(graph, root, path, change, by_name)
-    if any(map(graph.unseen, seeds)):
+        module = graph.module_of(path)
+        if module not in tested:  # 比如测试当子进程启动的小程序:编译关系里看不出谁在用
+            raise RunAll("没有测试模块 import %s" % module)
+        seeds += [(seed, module) for seed in seeds_of(graph, root, path, change)]
+    if any(graph.unseen(seed) for seed, _ in seeds if not isinstance(seed, tuple)):
         raise RunAll("改了给系统类型加的、没有地方直接用到的代码")
-    old_style = set()
-    for path in files:
-        if path.startswith("Tests/"):
-            with open(os.path.join(root, path), errors="replace") as handle:
-                for number, row in enumerate(handle, 1):
-                    old_style.update(XCTEST_CLASS.findall(row))
-                    reads = READS_REPO.search(row)
-                    if reads and (not reads.group(1) or any(each.startswith(tuple(reads.group(1).split())) for each in changed)):
-                        seeds |= graph.at(path, number)
+    for path, number, places in sources.readers:
+        if not places or any(each.startswith(tuple(places.split())) for each in changed):
+            seeds += [(seed, graph.module_of(path)) for seed in graph.at(path, number)]
 
-    tests = graph.tests(files)
+    tests = graph.tests(files, sources.with_tests)
     mask, chosen = graph.reach(tests), 0
-    for seed in seeds:
-        chosen |= mask.get(seed, 0)
+    for seed, module in seeds:
+        both = seed if isinstance(seed, tuple) else (seed, seed)
+        chosen |= mask.get(both[0], 0) & mask.get(both[1], 0) & graph.within[module]
     modules = collections.defaultdict(lambda: collections.defaultdict(set))
     for position, (usr, module, types) in enumerate(tests):
         if chosen >> position & 1:
@@ -411,10 +269,10 @@ def select(root, changed):
             modules[module][suite].add(graph.name[usr].split("(")[0])
     chosen = []
     for module, suites in sorted(modules.items()):
-        classes = sorted(old_style & set(suites))
+        classes = sorted(sources.old_style & set(suites))
         if classes:
             chosen.append(("xctest", module, ",".join(classes)))
-        suites = {suite: names for suite, names in suites.items() if suite not in old_style}
+        suites = {suite: names for suite, names in suites.items() if suite not in sources.old_style}
         if suites:
             chosen.append(("testing", module, pattern(module, suites)))
     return chosen
