@@ -13,9 +13,9 @@ struct SurfaceTiming: Equatable, Sendable {
 /// phase 迁移决策表(纯逻辑,无 AppKit;单测即迁移表)。
 ///
 /// 语义(spec §4.13 + CONTEXT.md「状态浮窗」,M2 全集):
-/// - 活跃形态(dictating/thinking/executing/speaking)面板常驻、取消一切待发淡出;
+/// - 活跃形态(dictating/thinking/awaitingApproval/speaking)面板常驻、取消一切待发淡出;
 /// - 同形态更新只刷内容不重排(避免跳闪);跨形态进入才 present;
-/// - 任意形态 → idle 排定 `fadeDelay` 淡出;
+/// - 任意形态 → idle 排定 `fadeDelay` 淡出;待放行 → idle 立刻淡出:按钮没了就是反馈,答完的卡不再挂着;
 /// - error 排定 `errorAutoResetDelay` 自动回 idle;
 /// - idle→idle 不重复排定。
 struct TransitionPlan: Equatable, Sendable {
@@ -34,14 +34,14 @@ struct TransitionPlan: Equatable, Sendable {
 enum TransitionPlanner {
     /// 带 payload 的 case 不可直接做值比较,先归一到形态标签
     private enum Kind: Equatable {
-        case idle, dictating, thinking, executing, speaking, error
+        case idle, dictating, thinking, awaitingApproval, speaking, error
 
         init(_ phase: SessionPhase) {
             switch phase {
             case .idle: self = .idle
             case .dictating(_): self = .dictating
             case .thinking: self = .thinking
-            case .executing(_, _): self = .executing
+            case .awaitingApproval: self = .awaitingApproval
             case .speaking(_): self = .speaking
             case .error(_): self = .error
             }
@@ -51,7 +51,7 @@ enum TransitionPlanner {
     static func plan(from previous: SessionPhase, to next: SessionPhase, timing: SurfaceTiming = SurfaceTiming()) -> TransitionPlan {
         let (prev, nextKind) = (Kind(previous), Kind(next))
         switch nextKind {
-        case .dictating, .thinking, .executing, .speaking:
+        case .dictating, .thinking, .awaitingApproval, .speaking:
             // 活跃形态:跨形态进入才 present;同形态只刷内容。一律取消挂起的淡出/错误复位。
             return TransitionPlan(
                 presentPanel: prev != nextKind,
@@ -69,7 +69,7 @@ enum TransitionPlanner {
             guard prev != .idle else { return .none }
             return TransitionPlan(
                 cancelErrorReset: true,
-                fadeAfter: timing.fadeDelay
+                fadeAfter: prev == .awaitingApproval ? 0 : timing.fadeDelay
             )
         }
     }
@@ -94,10 +94,7 @@ extension SessionPhase {
         case .idle: MenuBarUpdate(title: "Vela", icon: "waveform.circle")
         case .dictating(_): MenuBarUpdate(title: "Vela(听写中…)", icon: "waveform")
         case .thinking: MenuBarUpdate(title: "Vela(思考中…)", icon: "sparkles")
-        case .executing(_, let awaitingApproval):
-            awaitingApproval
-                ? MenuBarUpdate(title: "Vela(待放行)", icon: "hand.raised.fill")
-                : MenuBarUpdate(title: "Vela(执行中)", icon: "gearshape")
+        case .awaitingApproval: MenuBarUpdate(title: "Vela(待放行)", icon: "hand.raised.fill")
         case .speaking(_): MenuBarUpdate(title: "Vela(播报中)", icon: "speaker.wave.2")
         case .error(_): MenuBarUpdate(title: "Vela(出错)", icon: "exclamationmark.triangle")
         }

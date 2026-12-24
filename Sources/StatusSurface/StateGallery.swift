@@ -17,33 +17,27 @@ public struct CaptionStateGallery: View {
                     .foregroundStyle(SurfaceColors.secondaryText)
 
                 section("听写中", "按住说话:琥珀声纹逐条跳动,流式字幕实时回显", minHeight: 104) {
-                    model(.dictation, text: "帮我把这段话改写得更正式一点")
+                    model(.dictating(partial: "帮我把这段话改写得更正式一点"))
                 }
 
-                section("思考中", "转写结束、大脑决策中:星芒呼吸闪烁,流式思考尾部回显", minHeight: 104) {
-                    model(.thinking, text: "…需要先定位搜索框,再输入关键词")
-                }
-
-                section("执行中", "工具调用滚动:最近 3 条,最新一条最显眼", minHeight: 132) {
-                    let m = model(.executing, text: "")
-                    m.pushToolLine("[1/3] look 搜索框在屏幕什么位置")
-                    m.pushToolLine("[2/3] click [e12] 「前往」按钮")
-                    m.pushToolLine("[3/3] type_text 深度学习入门指南")
-                    return m
+                section("思考中", "主 Agent 在忙:星芒呼吸闪烁,写着它想到哪儿、在做什么", minHeight: 104) {
+                    model(.thinking(detail: "派活 把上周的会议纪要整理成一页"))
                 }
 
                 section("待放行", "有风险的命令先问你:琥珀徽标 + 等宽完整命令,放行才执行", minHeight: 190) {
-                    let m = model(.executing, text: "执行命令?\nfind ~/Downloads -maxdepth 1 -type f -mtime -7 -size +1M")
-                    m.showGateButtons = true
-                    return m
+                    model(.awaitingApproval(.one(reason: "执行命令?\nfind ~/Downloads -maxdepth 1 -type f -mtime -7 -size +1M")))
+                }
+
+                section("几件一起等放行", "只写件数,到对话窗口里一张张答", minHeight: 104) {
+                    model(.awaitingApproval(.several(count: 3)))
                 }
 
                 section("播报中", "结果文字伴随 TTS 朗读,5 秒后整体淡出", minHeight: 104) {
-                    model(.speaking, text: "下载目录里有 3 个超过 1GB 的文件,最大的是 Xcode-beta.dmg,占 4.2 GB。")
+                    model(.speaking(text: "下载目录里有 3 个超过 1GB 的文件,最大的是 Xcode-beta.dmg,占 4.2 GB。"))
                 }
 
                 section("出错", "红色警告图标,10 秒自动收起", minHeight: 104) {
-                    model(.error, text: "听写启动失败:麦克风未授权,去 系统设置 → 隐私与安全性 → 麦克风 开启。")
+                    model(.error("听写启动失败:麦克风未授权,去 系统设置 → 隐私与安全性 → 麦克风 开启。"))
                 }
 
                 menuBarSection
@@ -76,11 +70,10 @@ public struct CaptionStateGallery: View {
     }
 
     @MainActor
-    private func model(_ form: CaptionModel.Form, text: String) -> CaptionModel {
+    private func model(_ phase: SessionPhase) -> CaptionModel {
         let m = CaptionModel()
-        m.form = form
-        m.text = text
-        m.maxWidth = 460
+        m.show(phase)
+        m.fit(maxWidth: 460)
         return m
     }
 
@@ -98,8 +91,7 @@ public struct CaptionStateGallery: View {
                 (.idle, "空闲"),
                 (.dictating(partial: ""), "听写中"),
                 (.thinking(detail: ""), "思考中"),
-                (.executing(label: "", awaitingApproval: false), "执行中"),
-                (.executing(label: "", awaitingApproval: true), "待放行"),
+                (.awaitingApproval(.several(count: 0)), "待放行"),
                 (.speaking(text: ""), "播报中"),
                 (.error(""), "出错"),
             ]

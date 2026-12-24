@@ -53,13 +53,13 @@ struct GatePanelSizingTests {
 
         controller.show(.thinking(detail: ""))
         settle(factory)
-        controller.show(.executing(label: "执行命令?\nls", awaitingApproval: true))
+        controller.show(.awaitingApproval(.one(reason: "执行命令?\nls")))
         settle(factory)
         let panel = try #require(factory.panel)
         defer { panel.orderOut(nil) }
         let twoLines = try #require(panel.contentView?.subviews.first).fittingSize
 
-        controller.show(.executing(label: "执行命令?\n\(longCommand)", awaitingApproval: true))
+        controller.show(.awaitingApproval(.one(reason: "执行命令?\n\(longCommand)")))
         settle(factory)
         let content = try #require(panel.contentView?.subviews.first).fittingSize
 
@@ -73,8 +73,8 @@ struct GatePanelSizingTests {
         #expect(content.width <= 600) // 钉死的 1000 宽的六成
         #expect(content.height > twoLines.height + 20)
 
-        // 放行后切「执行中」(面板由大变小):窗口、容器、宿主三者尺寸一致,内容不错位裁切
-        controller.show(.executing(label: "已放行,执行中…", awaitingApproval: false))
+        // 放行卡换成一句话(面板由大变小):窗口、容器、宿主三者尺寸一致,内容不错位裁切
+        controller.show(.awaitingApproval(.several(count: 2)))
         settle(factory)
         let container = try #require(panel.contentView)
         let hosting = try #require(container.subviews.first)
@@ -108,7 +108,7 @@ struct GatePanelSizingTests {
         controller.onGateAlways = GateAlwaysOption(scope: "命令头「echo」") {}
         func height(lines: Int) throws -> CGFloat {
             let command = (1...lines).map { "echo 第 \($0) 行" }.joined(separator: "\n")
-            controller.show(.executing(label: "执行命令?\n\(command)", awaitingApproval: true))
+            controller.show(.awaitingApproval(.one(reason: "执行命令?\n\(command)")))
             settle(factory)
             let panel = try #require(factory.panel)
             let content = try #require(panel.contentView?.subviews.first).fittingSize
@@ -134,7 +134,7 @@ struct GatePanelSizingTests {
 
         controller.show(.thinking(detail: ""))
         settle(factory)
-        controller.show(.executing(label: reason, awaitingApproval: true))
+        controller.show(.awaitingApproval(.one(reason: reason)))
         settle(factory)
         let panel = try #require(factory.panel)
         defer { panel.orderOut(nil) }
@@ -145,7 +145,7 @@ struct GatePanelSizingTests {
         #expect(panel.frame.size == content)
         // 收起「始终允许」(换成说不清范围的规则):范围说明这一行跟着走,卡片矮回去
         controller.onGateAlways = nil
-        controller.show(.executing(label: reason, awaitingApproval: true))
+        controller.show(.awaitingApproval(.one(reason: reason)))
         settle(factory)
         #expect(controller.model.alwaysOption == nil)
         let plain = try #require(panel.contentView?.subviews.first).fittingSize
@@ -153,9 +153,9 @@ struct GatePanelSizingTests {
         #expect(content.height > plain.height + 8)
 
         controller.onGateAlways = GateAlwaysOption(scope: "命令头「git commit」") {}
-        controller.show(.executing(label: reason, awaitingApproval: true))
+        controller.show(.awaitingApproval(.one(reason: reason)))
         settle(factory)
         controller.model.alwaysOption?.choose()
-        #expect(!controller.model.showGateButtons)
+        #expect(!controller.model.gateOpen)
     }
 }
