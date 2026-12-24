@@ -28,6 +28,15 @@ struct TransitionPlannerTests {
         #expect(plan.cancelErrorReset)
     }
 
+    @Test("放行答完(拒绝、超时、停止也一样)交回空闲:马上淡出,不再挂 5 秒")
+    func approvalToIdleFadesAtOnce() {
+        for wait in [ApprovalWait.one(reason: "执行命令?\nls"), .several(count: 2)] {
+            let plan = TransitionPlanner.plan(from: .awaitingApproval(wait), to: .idle)
+            #expect(plan.fadeAfter == 0)
+            #expect(!plan.presentPanel)
+        }
+    }
+
     @Test func errorToIdleSchedulesFadeAndCancelsReset() {
         let plan = TransitionPlanner.plan(from: .error("boom"), to: .idle)
         #expect(plan.fadeAfter == 5)
@@ -76,6 +85,9 @@ struct TransitionPlannerTests {
     @Test func menuTitleReflectsPhase() {
         #expect(SessionPhase.idle.menuTitle == "Vela")
         #expect(SessionPhase.dictating(partial: "").menuTitle == "Vela(听写中…)")
+        for wait in [ApprovalWait.one(reason: "r"), .several(count: 2)] {
+            #expect(SessionPhase.awaitingApproval(wait).menuUpdate == MenuBarUpdate(title: "Vela(待放行)", icon: "hand.raised.fill"))
+        }
         #expect(SessionPhase.error("x").menuTitle == "Vela(出错)")
     }
 }

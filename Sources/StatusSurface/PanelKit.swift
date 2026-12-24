@@ -179,7 +179,7 @@ final class SelfSizingHostingView<Content: View>: NSHostingView<Content> {
 ///
 /// 宿主不用约束钉四边:那样 Auto Layout 会按宿主固有尺寸自己改窗口,和这里的 setFrame
 /// 两头写窗口尺寸,容器 bounds 与窗口对不上(真机:窗口 52 高、bounds 0 或 236),
-/// 内容错位裁切(点「放行」后「执行中…」只剩上半截)。窗口尺寸只由这里决定。
+/// 内容错位裁切(放行卡换成一句话时,那句话只剩上半截)。窗口尺寸只由这里决定。
 @MainActor
 final class PanelContentContainerView: NSView {
     /// 锚定屏的可用区域(nil = 主屏)

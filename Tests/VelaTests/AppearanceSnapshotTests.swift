@@ -135,7 +135,7 @@ struct AppearanceSnapshotTests {
         let factory = HiddenPanelFactory()
         let controller = StatusPanelController(scheduler: MainQueueDelayScheduler(), factory: factory)
         controller.onGateAlways = GateAlwaysOption(scope: "命令头「git status」") {}
-        controller.show(gate ? .executing(label: "执行命令?\ngit status -s", awaitingApproval: true) : .dictating(partial: "把昨天的周报发到群里"))
+        controller.show(gate ? .awaitingApproval(.one(reason: "执行命令?\ngit status -s")) : .dictating(partial: "把昨天的周报发到群里"))
         let window = try #require(factory.window)
         defer { window.close() }
         // 浮窗每次排版都把自己吸到锚定屏的底部中央。锚到屏幕右下角的一块,和别的留影在同一处闪;停在哪由 shoot 跟过去

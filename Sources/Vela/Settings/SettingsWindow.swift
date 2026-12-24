@@ -133,7 +133,7 @@ struct SettingsView: View {
         case .agentConfig: AgentConfigSettingsPage()
         case .triggers: TriggersSettingsPage()
         case .phone: PhoneSettingsPage()
-        case .preview: CaptionStateGallery()
+        case .preview: PreviewSettingsPage()
         case .general: GeneralSettingsPage()
         }
     }

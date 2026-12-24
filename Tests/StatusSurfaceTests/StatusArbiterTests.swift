@@ -56,19 +56,18 @@ struct StatusArbiterTests {
         let capture = arbiter.presenter(for: .capture)
         approval.onGateDecision = { _ in }
         approval.onGateAlways = GateAlwaysOption(scope: "命令头「git status」") {}
-        approval.show(.executing(label: "执行命令?", awaitingApproval: true))
+        approval.show(.awaitingApproval(.one(reason: "执行命令?")))
         capture.show(.dictating(partial: "说"))
         capture.show(.idle)
-        #expect(panel.shown == [.executing(label: "执行命令?", awaitingApproval: true)])
+        #expect(panel.shown == [.awaitingApproval(.one(reason: "执行命令?"))])
         #expect(panel.onGateDecision != nil)
         // 范围说明原样带到浮窗
         #expect(panel.onGateAlways?.scope == "命令头「git status」")
         capture.show(.dictating(partial: "又说"))
         approval.onGateDecision = nil
         approval.onGateAlways = nil
-        approval.show(.executing(label: "已放行,执行中…", awaitingApproval: false))
         approval.show(.idle)
-        #expect(panel.shown.suffix(2) == [.executing(label: "已放行,执行中…", awaitingApproval: false), .dictating(partial: "又说")])
+        #expect(panel.shown == [.awaitingApproval(.one(reason: "执行命令?")), .dictating(partial: "又说")])
         #expect(arbiter.leadingSource == .capture)
     }
 
@@ -108,9 +107,9 @@ struct StatusArbiterTests {
         capture.show(.error("收音失败"))
         #expect(panel.shown.last == .error("收音失败"))
         #expect(arbiter.leadingSource == .mainAgent)
-        arbiter.presenter(for: .approval).show(.executing(label: "等放行", awaitingApproval: true))
+        arbiter.presenter(for: .approval).show(.awaitingApproval(.one(reason: "等放行")))
         main.show(.error("大脑出错"))
-        #expect(panel.shown.last == .executing(label: "等放行", awaitingApproval: true))
+        #expect(panel.shown.last == .awaitingApproval(.one(reason: "等放行")))
     }
 
     @Test("不属于任何一路的提示:有人在说话就不盖,那一路回空闲时补显示;都空闲时直接显示")
@@ -119,9 +118,9 @@ struct StatusArbiterTests {
         let arbiter = StatusArbiter(panel: panel)
         let approval = arbiter.presenter(for: .approval)
         approval.onGateDecision = { _ in }
-        approval.show(.executing(label: "等放行", awaitingApproval: true))
+        approval.show(.awaitingApproval(.one(reason: "等放行")))
         arbiter.notice("路由表有错")
-        #expect(panel.shown == [.executing(label: "等放行", awaitingApproval: true)])
+        #expect(panel.shown == [.awaitingApproval(.one(reason: "等放行"))])
         #expect(panel.onGateDecision != nil)
         #expect(arbiter.pendingError == "路由表有错")
         approval.show(.idle)
@@ -137,10 +136,10 @@ struct StatusArbiterTests {
         let arbiter = StatusArbiter(panel: panel, errorHold: .zero)
         let approval = arbiter.presenter(for: .approval)
         let main = arbiter.presenter(for: .mainAgent)
-        approval.show(.executing(label: "等放行", awaitingApproval: true))
+        approval.show(.awaitingApproval(.one(reason: "等放行")))
         main.show(.thinking(detail: "想"))
         arbiter.presenter(for: .capture).show(.error("收音失败"))
-        #expect(panel.shown == [.executing(label: "等放行", awaitingApproval: true)])
+        #expect(panel.shown == [.awaitingApproval(.one(reason: "等放行"))])
         approval.show(.idle)
         #expect(Array(panel.shown.suffix(2)) == [.thinking(detail: "想"), .error("收音失败")])
         #expect(arbiter.pendingError == nil)
@@ -166,13 +165,13 @@ struct StatusArbiterTests {
         main.show(.thinking(detail: "想"))
         arbiter.presenter(for: .capture).show(.error("收音失败"))
         main.show(.thinking(detail: "还在想"))
-        main.show(.executing(label: "派活", awaitingApproval: false))
+        main.show(.thinking(detail: "派活 整理会议纪要"))
         #expect(panel.shown == [.thinking(detail: "想"), .error("收音失败")])
         main.show(.idle) // 都空闲:不收起出错
         #expect(panel.shown.last == .error("收音失败"))
         // 放行例外:等放行的那屏立即上
-        arbiter.presenter(for: .approval).show(.executing(label: "等放行", awaitingApproval: true))
-        #expect(panel.shown.last == .executing(label: "等放行", awaitingApproval: true))
+        arbiter.presenter(for: .approval).show(.awaitingApproval(.one(reason: "等放行")))
+        #expect(panel.shown.last == .awaitingApproval(.one(reason: "等放行")))
 
         let quick = Panel()
         let short = StatusArbiter(panel: quick, errorHold: .zero)
@@ -205,10 +204,10 @@ struct StatusArbiterTests {
         let arbiter = StatusArbiter(panel: panel, errorHold: .seconds(3600))
         let approval = arbiter.presenter(for: .approval)
         arbiter.notice("先出一条")
-        approval.show(.executing(label: "等放行", awaitingApproval: true))
-        #expect(panel.shown.last == .executing(label: "等放行", awaitingApproval: true))
+        approval.show(.awaitingApproval(.one(reason: "等放行")))
+        #expect(panel.shown.last == .awaitingApproval(.one(reason: "等放行")))
         arbiter.presenter(for: .mainAgent).show(.error("大脑出错"))
-        #expect(panel.shown.last == .executing(label: "等放行", awaitingApproval: true))
+        #expect(panel.shown.last == .awaitingApproval(.one(reason: "等放行")))
         #expect(arbiter.pendingError == "大脑出错")
         approval.show(.idle)
         #expect(panel.shown.last == .error("大脑出错"))
