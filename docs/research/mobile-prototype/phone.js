@@ -50,7 +50,7 @@ const TPL = `<div class="ph">
   <div class="pop modes"><h4>权限档</h4>
     <button><div>只读规划<small>只给办法,不动手</small></div></button><button class="on"><div>标准<small>要确认的动作先等你点头</small></div><i>✓</i></button><button data-go="mode:1"><div>自动放行<small>不逐个问,做完汇报</small></div></button>
     <h4>思考强度</h4><div class="lv"><span class="on">低</span><span>高</span><span>最大</span></div></div>
-  <div class="pop menu"><button data-go="menu:1"><div>会话<small>切回以前的一段</small></div>›</button><button data-go="cut:0"><div>连接设备<small>书房的 Mac · 在线</small></div>›</button><hr><button data-ring><div>铃声<small>提醒、任务有结果时响一声</small></div><span class="sw on"><i></i></span></button><button><div>重新开始对话</div></button></div>
+  <div class="pop menu"><button data-go="menu:1"><div>会话<small>切回以前的一段</small></div>›</button><button data-go="cut:0"><div>连接设备<small>书房的 Mac · 在线</small></div>›</button><hr><button data-ring><div>铃声<small>提醒、任务有结果时响一声</small></div><span class="sw on"><i></i></span></button><button data-fresh><div>重新开始对话</div></button></div>
   <div class="lay page"><div class="hdr"><button class="ic" data-back aria-label="返回">←</button><b style="flex:1"></b></div><div class="bd"></div></div>
   <div class="lay detail"><div class="hdr"><button class="ic" data-go="look:1" aria-label="返回">←</button><b style="flex:1">任务</b></div>
     <h1>写周报</h1><div class="did">在做 · 第 7 步 · 5 分钟</div>
@@ -77,14 +77,14 @@ const APPROVALS = [
   { t: '写周报', q: '要往「周报」文件夹写一个文件', c: '~/Documents/周报/2026-52.md', w: '新建,不覆盖旧的。' },
 ]
 const card = (a, i, n) => `<div class="ap"><div style="display:flex;justify-content:space-between;align-items:center"><span><span class="badge">等你点头</span> <span class="did">${a.t}</span></span><span>${n > 1 ? `<span class="cnt">${i} / ${n}</span>` : ''} <button data-ask="D4" aria-label="始终允许" style="padding:6px 4px 6px 10px">⋯</button></span></div>
-  <h3>${a.q}</h3><div class="code">${a.c}</div><div class="why">${a.w}</div><div class="btns"><button class="b" data-go="nod:1">拒绝</button><button class="b k" data-go="nod:1">放行</button></div><div class="left"><i></i></div></div>`
+  <h3>${a.q}</h3><div class="code">${a.c}</div><div class="why">${a.w}</div><div class="btns"><button class="b" data-no>拒绝</button><button class="b k" data-yes>放行</button></div><div class="left"><i></i></div></div>`
 
 class Phone {
   constructor(host, scale) {
     host.className = 'frame'; if (scale) host.style.setProperty('--s', scale)
     this.host = host; this.gen = 0; this.live = false; this.reset()
   }
-  reset() { this.gen++; this.host.innerHTML = TPL; this.el = this.host.firstElementChild; this.say([MSG.it('<div class="sk" style="width:270px"></div><div class="sk" style="width:190px"></div>'), MSG.me('周四下午帮我订个会议室'), MSG.task('订周四的会议室', '订到了 14:00,3 楼小间'), MSG.it('订好了,邀请也发给大家了。'), MSG.me('把这周的周报写了,数据用看板上的'), MSG.did('翻了记录,派了 1 件活'), MSG.it('开始写了。数据从看板导,写完给你过目。')]) }
+  reset() { this.gen++; this.ai = 0; this.no = false; this.host.innerHTML = TPL; this.el = this.host.firstElementChild; this.say([MSG.it('<div class="sk" style="width:270px"></div><div class="sk" style="width:190px"></div>'), MSG.me('周四下午帮我订个会议室'), MSG.task('订周四的会议室', '订到了 14:00,3 楼小间'), MSG.it('订好了,邀请也发给大家了。'), MSG.me('把这周的周报写了,数据用看板上的'), MSG.did('翻了记录,派了 1 件活'), MSG.it('开始写了。数据从看板导,写完给你过目。')]) }
   $(s) { return this.el.querySelector(s) }
   $$(s) { return [...this.el.querySelectorAll(s)] }
   say(arr) { this.$('.list').innerHTML = arr.join('') }
@@ -166,8 +166,34 @@ class Phone {
     bars.forEach((b, i) => { b.style.height = 10 + 26 * Math.abs(Math.sin(i * 1.7)) + 'px' })
     while (this.live && g === this.gen && this.$('.vo').style.display === 'flex') { bars.forEach((b, i) => { b.style.height = 6 + 34 * Math.abs(Math.sin(performance.now() / 260 + i * 1.7)) * (.5 + Math.random() / 2) + 'px' }); await this.wait(70) }
   }
+  /** 审批卡收走,输入框和「现在」条回来 */
+  undeck() {
+    this.$('.deck').style.display = 'none'; this.$('.comp').style.display = 'flex'; this.$('.cap').style.display = 'flex'
+    this.flip([...this.$('.list').children], () => { this.$('.list').style.paddingBottom = '' })
+    for (const e of [this.$('.cap'), this.$('.comp')]) this.mv(e, { transform: 'translateY(30px)', opacity: 0 }, { transform: 'none', opacity: 1 })
+  }
+  /** 答这一张,换下一张;没有下一张就收走。拒绝往下落,放行往上飞 */
+  async answer(ok) {
+    const i = this.ai, g = this.gen, old = this.$('.deck').lastElementChild; buzz(ok ? 18 : 25); if (!ok) this.no = true
+    if (this.on) await this.mv(old, { transform: 'none', opacity: 1 }, { transform: `translateY(${ok ? -70 : 60}px) scale(.96)`, opacity: 0 }, 'fast')
+    if (g !== this.gen) return
+    this.toast(ok ? '已放行 · 撤回' : `已拒绝,「${APPROVALS[i].t}」停下了`)
+    if (i + 1 < APPROVALS.length) this.mv(this.deck(i + 1), { transform: 'translateY(-12px) scale(.94)' }, { transform: 'none' }, 'spatial'); else this.undeck()
+  }
+  /** 锁屏上拒绝:不用解锁,那条变成一句结果 */
+  lockNo() {
+    const n = this.$('.n2'); buzz(25)
+    this.flip([this.$('.n1')], () => { n.innerHTML = '<div class="hd" style="margin:0"><i class="sail"></i>已拒绝,「清一圈缓存」停下了</div>'; n.style.borderColor = 'var(--line)' })
+  }
+  /** 停下任务:先写「正在停」,停成了再说一句 */
+  async halt(b) {
+    const g = this.gen; b.textContent = '正在停…'; buzz(25); await this.wait(900); if (g !== this.gen) return
+    this.$('.act').style.display = 'none'; this.$('.detail .did').textContent = '已停下 · 做了 7 步'; this.toast('停下了,做好的部分还在')
+  }
+  fresh() { this.pop('.menu', false); this.say([]); this.toast('重新开始了,原来那段在「会话」里') }
   /** 审批卡盖住输入框的位置;后面那张露一条边 */
   deck(i) {
+    this.ai = i
     const d = this.$('.deck'), n = APPROVALS.length; d.style.display = 'block'; this.$('.comp').style.display = 'none'
     d.innerHTML = (i + 1 < n ? `<div class="ap back" style="transform:translateY(-12px) scale(.94)"></div>` : '') + card(APPROVALS[i], i + 1, n); d.lastElementChild.style.position = 'relative'
     return d.lastElementChild

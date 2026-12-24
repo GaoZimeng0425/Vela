@@ -193,7 +193,8 @@ table.mo td:last-child { color: var(--mid); width: 128px; padding-right: 0; }
 .q label:hover { background: var(--fill); } .q label small { color: var(--mid); display: block; font-size: 13px; }
 .q .rec { font-size: 11px; border: 1px solid var(--you); color: var(--you); border-radius: 99px; padding: 0 7px; margin-left: 6px; }
 #copy { position: sticky; bottom: 0; background: var(--ink); color: #fff; border-radius: 99px; padding: 11px 24px; display: block; margin: 20px auto 0; }
-#menu { display: none; }
+#menu, .toplay { display: none; }
+.toplay { position: sticky; top: 8px; background: var(--ink); color: #fff; border-radius: 99px; padding: 8px 16px; margin: 8px 0; }
 
 /* 真在手机上打开:只留手机屏,铺满 */
 @media (max-width: 720px) {
@@ -203,5 +204,6 @@ table.mo td:last-child { color: var(--mid); width: 128px; padding-right: 0; }
   #menu { display: block; position: fixed; right: 10px; top: 40px; z-index: 90; background: var(--ink); color: #fff; border-radius: 99px; padding: 5px 13px; opacity: .75; }
   #flows { display: none; position: fixed; inset: 0; background: var(--paper); z-index: 80; padding-top: 50px; } #flows.open { display: block; }
 }
+@media (max-width: 720px) { .toplay { display: inline-block; } }
 /* 小屏上「流程」挪到状态栏中间,别盖住手机画面右上角的「⋯」 */
 @media (max-width: 720px) { #menu { top: 4px; left: 50%; right: auto; bottom: auto; transform: translateX(-50%); } }
