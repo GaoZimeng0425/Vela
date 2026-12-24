@@ -1,0 +1,641 @@
+<!doctype html>
+<html lang="zh-CN">
+<!--
+  原型,不是产品代码。它回答一个问题:Vela 手机端的结构、流程与动效该是什么样。
+  三种首页结构(?variant=A|B|C)+ 十条流程,灰度线稿;动效用 Compose 同一组弹簧参数算出来。
+  需求见同目录的 mobile-prd.md。定稿后结论写进 ADR 与 docs/design/,这份留在仓库里作参照。
+-->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Vela 手机端线稿(原型)</title>
+<style>
+/* 原型用的线稿样式。灰度;只有「等你」用一种强调色,别的都不上色 */
+:root {
+  --ink: #1b1b1b; --mid: #6b6b6b; --soft: #a9a9a9; --line: #cfcfcf; --fill: #ececec; --fill2: #dedede;
+  --paper: #fff; --bg: #f3f3f1; --you: #b86a00; --youfill: #fbeedb;
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body { font: 14px/1.55 -apple-system, "PingFang SC", Roboto, sans-serif; color: var(--ink); background: var(--bg); display: flex; flex-direction: column; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+[hidden] { display: none !important; }
+
+#top { display: flex; align-items: center; gap: 14px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--paper); flex: none; }
+.tag { font-size: 11px; border: 1px solid var(--soft); border-radius: 99px; padding: 0 8px; color: var(--mid); }
+.grow { flex: 1; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.seg button { padding: 5px 12px; color: var(--mid); }
+.seg button.on { background: var(--ink); color: #fff; }
+
+#play { flex: 1; min-height: 0; display: grid; grid-template-columns: 210px 1fr 400px; }
+#flows { padding: 18px 12px; overflow: auto; border-right: 1px solid var(--line); }
+#flows h4 { font-size: 11px; color: var(--mid); font-weight: 500; margin: 14px 10px 6px; }
+#flows h4:first-child { margin-top: 0; }
+#flows button { display: block; width: 100%; text-align: left; padding: 7px 10px; border-radius: 8px; }
+#flows button:hover { background: var(--fill); }
+#flows button.on { background: var(--ink); color: #fff; }
+#flows small { color: var(--soft); margin-left: 6px; }
+
+#stage { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; min-height: 0; padding: 14px; }
+#bar { display: flex; align-items: center; gap: 6px; background: var(--ink); color: #fff; border-radius: 99px; padding: 4px 6px; }
+#bar button { padding: 4px 12px; border-radius: 99px; }
+#bar button:hover { background: #444; }
+#bar button:disabled { opacity: .35; }
+#where { min-width: 170px; text-align: center; font-size: 13px; }
+
+#notes { padding: 22px 24px; overflow: auto; border-left: 1px solid var(--line); background: var(--paper); }
+#notes h2 { font-size: 18px; margin-bottom: 6px; }
+#notes p { color: #333; margin-bottom: 14px; }
+#notes h5 { font-size: 12px; color: var(--mid); font-weight: 500; margin: 16px 0 6px; }
+.cmp { display: grid; grid-template-columns: 44px 1fr; gap: 6px 10px; }
+.cmp i { font-style: normal; color: var(--mid); }
+table.mo { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.mo td { padding: 6px 8px 6px 0; border-top: 1px solid var(--fill); vertical-align: top; }
+table.mo td:last-child { color: var(--mid); width: 128px; padding-right: 0; }
+.qlink { display: block; width: 100%; text-align: left; border: 1px solid var(--you); background: var(--youfill); border-radius: 10px; padding: 9px 12px; margin-top: 6px; }
+
+/* —— 手机 —— */
+.frame { --s: 1; width: calc(390px * var(--s)); height: calc(800px * var(--s)); flex: none; }
+.ph { width: 390px; height: 800px; transform: scale(var(--s)); transform-origin: 0 0; border: 2px solid var(--ink); border-radius: 44px; overflow: hidden; position: relative; background: var(--paper); font-size: 15px; line-height: 1.45; user-select: none; -webkit-user-select: none; touch-action: none; }
+.ph button { font-size: 15px; }
+.ph .lay { position: absolute; inset: 0; background: var(--paper); }
+.sb { position: absolute; top: 0; left: 0; right: 0; height: 36px; padding: 11px 26px 0; display: flex; justify-content: space-between; font-size: 12px; z-index: 50; pointer-events: none; }
+.sk { height: 9px; border-radius: 5px; background: var(--fill2); margin: 7px 0; }
+
+.hdr { position: absolute; top: 36px; left: 0; right: 0; height: 56px; padding: 0 16px; display: flex; align-items: center; gap: 10px; background: linear-gradient(#fff 70%, #fff0); z-index: 5; }
+.sail { width: 24px; height: 24px; border-radius: 3px 22px 5px 3px; background: var(--ink); flex: none; }
+.hdr b { display: block; line-height: 1.25; }
+.hdr small { color: var(--mid); font-size: 12px; display: flex; align-items: center; gap: 5px; }
+.dot { width: 7px; height: 7px; border-radius: 9px; background: var(--ink); flex: none; }
+.dot.off { background: none; border: 1.5px solid var(--mid); }
+.dot.you { background: var(--you); }
+.ic { width: 48px; height: 48px; border-radius: 99px; display: grid; place-items: center; font-size: 20px !important; }
+
+.list { position: absolute; top: 92px; left: 0; right: 0; bottom: 0; padding: 8px 16px 170px; display: flex; flex-direction: column; justify-content: flex-end; gap: 10px; overflow: hidden; }
+.me { align-self: flex-end; max-width: 78%; background: var(--fill2); border-radius: 20px 20px 6px 20px; padding: 9px 14px; }
+.me.wait { background: none; border: 1.5px dashed var(--mid); }
+.meta { align-self: flex-end; font-size: 12px; color: var(--mid); margin-top: -4px; }
+.it { max-width: 92%; }
+.did { color: var(--mid); font-size: 13px; }
+.tcard { border: 1.5px solid var(--ink); border-radius: 16px; padding: 11px 14px; }
+.tcard small, .row small { color: var(--mid); display: block; font-size: 13px; }
+
+.dock { position: absolute; left: 12px; right: 12px; bottom: 18px; z-index: 10; display: flex; flex-direction: column; gap: 8px; }
+.cap { align-self: stretch; height: 44px; border: 1.5px solid var(--ink); border-radius: 22px; background: var(--paper); display: flex; align-items: center; gap: 10px; padding: 0 14px; overflow: hidden; width: 100%; text-align: left; }
+.cap .win { flex: 1; height: 22px; overflow: hidden; position: relative; }
+.cap .win span { position: absolute; inset: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cap em, .cnt { font-style: normal; font-size: 12px; border: 1px solid var(--soft); border-radius: 99px; padding: 0 7px; color: var(--mid); }
+.spin { width: 14px; height: 14px; border-radius: 99px; border: 2px solid var(--fill2); border-top-color: var(--ink); animation: sp 1s linear infinite; flex: none; }
+@keyframes sp { to { transform: rotate(1turn); } }
+.comp { border: 1.5px solid var(--ink); border-radius: 28px; background: var(--paper); height: 56px; display: flex; align-items: center; padding: 0 4px; overflow: hidden; position: relative; }
+.comp .ph-t { flex: 1; color: var(--soft); }
+.mic { width: 48px; height: 48px; border-radius: 99px; background: var(--ink); color: #fff; display: grid; place-items: center; font-size: 13px !important; flex: none; }
+.vo { position: absolute; inset: 0; padding: 18px 20px; background: var(--paper); display: none; flex-direction: column; }
+.vo .txt { flex: 1; font-size: 19px; line-height: 1.5; }
+.wave { height: 44px; display: flex; align-items: center; gap: 4px; justify-content: center; }
+.wave i { width: 5px; border-radius: 4px; background: var(--ink); height: 8px; }
+.hint { display: flex; justify-content: space-between; font-size: 12px; color: var(--mid); margin-top: 8px; }
+
+.deck { position: relative; display: none; }
+.ap { border: 1.5px solid var(--ink); border-radius: 26px; background: var(--paper); padding: 16px; }
+.ap.back { position: absolute; left: 0; right: 0; top: 0; bottom: 0; overflow: hidden; }
+.ap h3 { font-size: 18px; margin: 8px 0 10px; }
+.badge { font-size: 12px; border-radius: 99px; padding: 2px 9px; background: var(--youfill); color: var(--you); }
+.code { font: 13px/1.5 ui-monospace, Menlo, monospace; background: var(--fill); border-radius: 12px; padding: 10px 12px; }
+.why { color: var(--mid); font-size: 13px; margin: 8px 0 14px; }
+.btns { display: grid; grid-template-columns: 1fr 1.6fr; gap: 8px; }
+.b { height: 52px; border-radius: 26px; border: 1.5px solid var(--ink); }
+.b.k { background: var(--ink); color: #fff; }
+.left { height: 3px; border-radius: 3px; background: var(--fill2); overflow: hidden; margin-top: 12px; }
+.left i { display: block; height: 100%; width: 70%; background: var(--you); }
+
+.scrim { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; z-index: 12; }
+.panel { position: absolute; left: 0; right: 0; bottom: 0; height: 620px; background: var(--paper); border: 1.5px solid var(--ink); border-bottom: 0; border-radius: 30px 30px 0 0; z-index: 14; padding: 8px 16px 20px; transform: translateY(660px); }
+.grab { width: 36px; height: 4px; border-radius: 9px; background: var(--soft); margin: 4px auto 12px; }
+.panel h4 { font-size: 12px; font-weight: 500; color: var(--mid); margin: 14px 2px 6px; }
+.panel h2 { font-size: 20px; }
+.row { display: flex; gap: 12px; align-items: center; border: 1.5px solid var(--line); border-radius: 18px; padding: 12px 14px; margin-bottom: 8px; width: 100%; text-align: left; background: var(--paper); }
+.row > div { flex: 1; min-width: 0; }
+.row.you { border-color: var(--you); }
+
+.detail { z-index: 20; display: none; padding: 92px 16px 0; }
+.detail h1 { font-size: 24px; line-height: 1.3; }
+.nowbox { border: 1.5px solid var(--ink); border-radius: 20px; padding: 14px 16px; margin: 14px 0; }
+.nowbox b { font-size: 17px; }
+.segs { display: flex; gap: 4px; margin-top: 12px; }
+.segs i { flex: 1; height: 5px; border-radius: 4px; background: var(--ink); }
+.segs i.f { background: var(--soft); } .segs i.c { animation: br 1.1s ease-in-out infinite alternate; } @keyframes br { from { opacity: .25 } }
+.gstep { display: flex; justify-content: space-between; padding: 13px 2px; border-bottom: 1px solid var(--fill); }
+.gstep small { color: var(--mid); }
+.act { position: absolute; left: 16px; right: 16px; bottom: 26px; display: flex; gap: 8px; }
+.act .b { flex: 1; } .act .stop { flex: 0 0 96px; overflow: hidden; white-space: nowrap; }
+
+.hello { z-index: 30; display: none; padding: 110px 28px 0; }
+.hello .sail { width: 44px; height: 44px; display: block; }
+.hello h1 { font-size: 28px; margin-top: 18px; }
+.hello p { color: var(--mid); margin-top: 4px; }
+.hello ol { margin: 34px 0 0; padding: 0; list-style: none; counter-reset: n; }
+.hello li { counter-increment: n; position: relative; padding: 0 0 22px 42px; color: var(--mid); }
+.hello li b { color: var(--ink); font-weight: 600; }
+.hello li::before { content: counter(n); position: absolute; left: 0; top: -2px; width: 28px; height: 28px; border: 1.5px solid var(--ink); border-radius: 99px; display: grid; place-items: center; font-size: 13px; color: var(--ink); }
+.hello .b { position: absolute; left: 20px; right: 20px; bottom: 62px; }
+.hello small { position: absolute; left: 0; right: 0; bottom: 30px; text-align: center; font-size: 12px; color: var(--mid); }
+.cut { position: absolute; left: 12px; right: 12px; bottom: 18px; z-index: 11; display: none; align-items: center; gap: 12px; border: 1.5px dashed var(--mid); border-radius: 28px; background: var(--paper); padding: 6px 6px 6px 18px; }
+.cut span { flex: 1; } .cut small { display: block; font-size: 12px; color: var(--mid); } .cut .b { height: 48px; padding: 0 24px; }
+.back0 { position: absolute; left: 8px; top: 40px; }
+.gear { height: 40px; border-radius: 20px; background: var(--fill); padding: 0 11px; margin: 0 10px 0 4px; display: flex; align-items: center; gap: 5px; flex: none; font-size: 14px !important; }
+.gear.auto { background: var(--ink); color: #fff; }
+.go { display: none; width: 40px; height: 40px; border-radius: 99px; background: var(--ink); color: #fff; font-size: 18px !important; margin: 0 4px 0 6px; }
+.comp.open { flex-wrap: wrap; align-content: space-between; padding: 0 4px 8px; }
+.comp.open .ph-t { flex: 0 0 100%; order: -1; color: var(--ink); padding: 14px 12px 0; }
+.comp.open .gear { margin-right: auto; } .comp.open .mic { width: 40px; height: 40px; background: var(--fill2); color: var(--ink); } .comp.open .go { display: block; }
+.kb { display: none; position: absolute; left: 0; right: 0; bottom: 0; height: 276px; background: var(--fill2); z-index: 9; }
+.pop { position: absolute; z-index: 16; width: 262px; background: var(--paper); border: 1.5px solid var(--ink); border-radius: 24px; padding: 8px; opacity: 0; pointer-events: none; }
+.pop h4 { font-size: 12px; font-weight: 500; color: var(--mid); margin: 6px 10px 4px; }
+.pop button { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border-radius: 16px; padding: 9px 12px; }
+.pop button > div { flex: 1; } .pop button.on { background: var(--fill); } .pop i { font-style: normal; }
+.pop small { display: block; color: var(--mid); font-size: 12px; } .pop hr { border: 0; border-top: 1px solid var(--fill2); margin: 6px 10px; }
+.modes { left: 12px; bottom: 82px; transform-origin: 40px 100%; }
+.menu { right: 12px; top: 90px; transform-origin: calc(100% - 26px) 0; }
+.sw { width: 44px; height: 26px; border-radius: 99px; background: var(--fill2); flex: none; } .sw i { display: block; width: 20px; height: 20px; margin: 3px; border-radius: 99px; background: #fff; transition: transform .2s; } .sw.on { background: var(--ink); } .sw.on i { transform: translateX(18px); }
+.lv { display: flex; gap: 4px; padding: 2px 8px 6px; } .lv span { flex: 1; text-align: center; padding: 6px 0; border-radius: 12px; font-size: 14px; } .lv .on { background: var(--fill); font-weight: 600; }
+.page { z-index: 18; display: none; } .page .bd { position: absolute; top: 96px; left: 16px; right: 16px; } .page h4 { font-size: 12px; font-weight: 500; color: var(--mid); margin: 14px 2px 6px; }
+.pair { z-index: 30; display: none; text-align: center; }
+.pair h1 { font-size: 24px; margin-top: 96px; }
+.pair p { color: var(--mid); padding: 0 44px; margin-top: 6px; }
+.view { position: absolute; left: 65px; top: 262px; width: 260px; height: 260px; }
+.view i { position: absolute; width: 44px; height: 44px; border: 4px solid var(--ink); }
+.view i:nth-child(1) { left: 0; top: 0; border-right: 0; border-bottom: 0; border-radius: 22px 0 0; }
+.view i:nth-child(2) { right: 0; top: 0; border-left: 0; border-bottom: 0; border-radius: 0 22px 0 0; }
+.view i:nth-child(3) { left: 0; bottom: 0; border-right: 0; border-top: 0; border-radius: 0 0 0 22px; }
+.view i:nth-child(4) { right: 0; bottom: 0; border-left: 0; border-top: 0; border-radius: 0 0 22px; }
+.qr { position: absolute; inset: 62px; background: repeating-conic-gradient(var(--ink) 0 25%, #fff 0 50%) 0 0/22px 22px; opacity: .8; }
+.pcard { position: absolute; left: 12px; right: 12px; bottom: 18px; border: 1.5px solid var(--ink); border-radius: 26px; padding: 20px; background: var(--paper); text-align: left; transform: translateY(300px); }
+.pcard h3 { font-size: 18px; margin-bottom: 4px; }
+.pcard p { padding: 0; margin: 0 0 16px; }
+
+.lock { z-index: 40; display: none; background: #e4e4e2 !important; padding: 110px 12px 0; text-align: center; }
+.lock .clk { font-size: 72px; line-height: 1; font-weight: 300; }
+.nt { background: var(--paper); border-radius: 22px; padding: 14px 16px; text-align: left; margin-top: 10px; border: 1.5px solid var(--ink); }
+.nt .hd { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--mid); margin-bottom: 6px; }
+.nt .hd .sail { width: 14px; height: 14px; }
+.nt .btns .b { height: 44px; }
+.fp { position: absolute; left: 0; right: 0; bottom: 60px; opacity: 0; }
+.fp i { display: block; margin: 0 auto 8px; width: 64px; height: 64px; border-radius: 99px; border: 2px solid var(--ink); background: repeating-radial-gradient(circle, transparent 0 5px, var(--ink) 5px 6px); }
+
+.va, .vc { display: none; } .va { z-index: 3; }
+.va { padding: 100px 16px 0; overflow: hidden; }
+.va h4 { font-size: 12px; font-weight: 500; color: var(--mid); margin: 14px 2px 6px; }
+.peek { position: absolute; left: 0; right: 0; bottom: 84px; height: 96px; border: 1.5px solid var(--ink); border-bottom: 0; border-radius: 26px 26px 0 0; padding: 8px 18px; background: var(--paper); text-align: left; color: var(--mid); width: 100%; }
+.tabs { position: absolute; left: 0; right: 0; bottom: 0; height: 74px; border-top: 1.5px solid var(--ink); display: flex; background: var(--paper); z-index: 11; }
+.tabs button { flex: 1; color: var(--soft); padding-bottom: 14px; } .tabs button.on { color: var(--ink); font-weight: 600; }
+.toast { position: absolute; left: 50%; top: 104px; transform: translateX(-50%); background: var(--ink); color: #fff; border-radius: 99px; padding: 7px 16px; font-size: 13px; opacity: 0; z-index: 60; white-space: nowrap; }
+
+/* —— 全部画面 / 要你定的 —— */
+#board, #ask { flex: 1; overflow: auto; padding: 26px 30px 60px; }
+#board h3 { margin: 26px 0 12px; font-size: 16px; } #board h3:first-child { margin-top: 0; }
+.shots { display: flex; gap: 26px; flex-wrap: wrap; }
+.shots figure { width: 176px; } .shots figcaption { font-size: 13px; margin-top: 8px; color: #333; }
+.shots .frame { --s: .45; cursor: pointer; } .shots .spin { animation: none; }
+#ask .in { max-width: 860px; margin: 0 auto; }
+.q { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; margin-bottom: 14px; }
+.q h3 { font-size: 16px; } .q > p { color: var(--mid); margin: 2px 0 10px; }
+.q label { display: grid; grid-template-columns: 22px 1fr; padding: 9px 10px; border-radius: 10px; cursor: pointer; }
+.q label:hover { background: var(--fill); } .q label small { color: var(--mid); display: block; font-size: 13px; }
+.q .rec { font-size: 11px; border: 1px solid var(--you); color: var(--you); border-radius: 99px; padding: 0 7px; margin-left: 6px; }
+#copy { position: sticky; bottom: 0; background: var(--ink); color: #fff; border-radius: 99px; padding: 11px 24px; display: block; margin: 20px auto 0; }
+#menu, .toplay { display: none; }
+.toplay { position: sticky; top: 8px; background: var(--ink); color: #fff; border-radius: 99px; padding: 8px 16px; margin: 8px 0; }
+
+/* 真在手机上打开:只留手机屏,铺满 */
+@media (max-width: 720px) {
+  #top, #notes, #bar { display: none; }
+  #play { display: block; } #stage { padding: 0; height: 100dvh; }
+  .frame { width: 100vw; height: 100dvh; } .ph { border: 0; border-radius: 0; width: 100vw; height: 100dvh; transform: none; }
+  #menu { display: block; position: fixed; right: 10px; top: 40px; z-index: 90; background: var(--ink); color: #fff; border-radius: 99px; padding: 5px 13px; opacity: .75; }
+  #flows { display: none; position: fixed; inset: 0; background: var(--paper); z-index: 80; padding-top: 50px; } #flows.open { display: block; }
+}
+@media (max-width: 720px) { .toplay { display: inline-block; } }
+/* 小屏上「流程」挪到状态栏中间,别盖住手机画面右上角的「⋯」 */
+@media (max-width: 720px) { #menu { top: 4px; left: 50%; right: auto; bottom: auto; transform: translateX(-50%); } }
+</style>
+</head>
+<body>
+<header id="top">
+  <b>Vela 手机端线稿</b><span class="tag">原型</span>
+  <div class="seg" id="mode">
+    <button data-mode="play" class="on">可点原型</button><button data-mode="board">全部画面</button><button data-mode="ask">要你定的</button>
+  </div>
+  <span class="grow"></span>
+  <div class="seg" id="motion"><button data-motion="1" class="on">新动效</button><button data-motion="0">现在:硬切</button></div>
+  <div class="seg" id="speed"><button data-speed="1" class="on">1×</button><button data-speed="0.25">慢放</button></div>
+</header>
+
+<main id="play">
+  <nav id="flows"></nav>
+  <section id="stage">
+    <div id="phone"></div>
+    <div id="bar"><button id="prev" aria-label="上一步">←</button><span id="where"></span><button id="again">重播</button><button id="next" aria-label="下一步">→</button></div>
+  </section>
+  <aside id="notes"></aside>
+</main>
+<main id="board" hidden></main>
+<main id="ask" hidden></main>
+
+<script>
+// 弹簧:与 Compose 的 spring(dampingRatio, stiffness) 同一个公式(质量 1),算成 CSS linear() 曲线
+const G = { motion: true, speed: 1 }
+const SPRING = {
+  fast:    { z: .9, k: 1400, name: '快速位移', use: '小零件:按钮、徽标' },
+  spatial: { z: .9, k: 700,  name: '默认位移', use: '卡片、胶囊、气泡' },
+  slow:    { z: .9, k: 300,  name: '慢速位移', use: '整屏:面板、换页' },
+  bounce:  { z: .8, k: 380,  name: '重点时刻(略回弹)', use: '只给两处:认出二维码、放行' },
+  fade:    { z: 1,  k: 1600, name: '默认显隐', use: '透明度、颜色' },
+}
+for (const s of Object.values(SPRING)) {
+  const pts = [0], w = Math.sqrt(s.k), dt = 1 / 960
+  let x = 0, v = 0, n = 0
+  while (n++ < 2000) {
+    v += (-s.k * (x - 1) - 2 * s.z * w * v) * dt; x += v * dt
+    if (n % 8 === 0) pts.push(+x.toFixed(4))
+    if (Math.abs(x - 1) < .002 && Math.abs(v) < .05) break
+  }
+  pts.push(1); s.ms = Math.round(n * dt * 1000); s.ease = `linear(${pts.join(',')})`
+}
+const buzz = p => { try { navigator.vibrate && navigator.vibrate(p) } catch {} }
+
+const TPL = `<div class="ph">
+  <div class="sb"><span class="clock">10:42</span><span>▲ ▮</span></div>
+  <div class="lay home">
+    <div class="list"></div>
+    <div class="hdr"><i class="sail"></i><div style="flex:1;cursor:pointer" data-go="cut:0"><b>书房的 Mac</b><small><i class="dot"></i><span class="st">在线</span></small></div><button class="ic" data-go="menu:0" aria-label="菜单">⋯</button></div>
+    <div class="lay va">
+      <h4>等你</h4><button class="row you" data-go="nod:0"><i class="dot you"></i><div>清一圈缓存<small>要删掉 3 个旧目录</small></div>›</button>
+      <h4>在做</h4><button class="row" data-go="look:2"><i class="spin"></i><div>写周报<small>终端 导出这周的数据</small></div>7 步</button>
+      <button class="row"><i class="spin"></i><div>整理下载目录<small>看图片 认截图里的日期</small></div>3 步</button>
+      <h4>刚做完</h4><button class="row"><span>✓</span><div>订周四的会议室<small>订到了 14:00,3 楼小间</small></div></button>
+      <button class="peek"><div class="grab"></div>对话<div class="sk" style="width:80%"></div><div class="sk" style="width:55%"></div></button>
+    </div>
+    <div class="dock">
+      <button class="cap" data-go="look:1"><i class="spin"></i><div class="win"><span>写周报 · 终端 导出这周的数据</span></div><em>2</em></button>
+      <div class="deck"></div>
+      <div class="comp"><button class="gear" data-go="mode:0" aria-label="权限档"><span>标准</span><svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3.5 5 6.5 8 3.5"/></svg></button><span class="ph-t">说点什么…</span><button class="mic" data-mic aria-label="按住说"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+        <button class="go" aria-label="发送">↑</button><div class="vo"><div class="txt"></div><div class="wave">${'<i></i>'.repeat(24)}</div><div class="hint"><span>松开发出</span><span>上滑取消</span></div></div></div>
+    </div>
+    <div class="kb"></div>
+    <div class="cut"><span>已断开<small>不收审批,也不收结果</small></span><button class="b k" data-go="cut:2">连上</button></div>
+    <div class="vc"><div class="tabs"><button class="on" data-tab="0">对话</button><button data-tab="1">任务 · 1 件等你</button></div></div>
+  </div>
+  <div class="scrim"></div>
+  <div class="panel now"><div class="grab"></div><h2>现在</h2>
+    <h4>等你 1</h4><button class="row you" data-go="nod:0"><i class="dot you"></i><div>清一圈缓存<small>要删掉 3 个旧目录</small></div>›</button>
+    <h4>在做 2</h4><button class="row r-week" data-go="look:2"><i class="spin"></i><div>写周报<small>终端 导出这周的数据</small></div>7 步</button>
+    <button class="row"><i class="spin"></i><div>整理下载目录<small>看图片 认截图里的日期</small></div>3 步</button>
+    <h4>刚做完</h4><button class="row"><span>✓</span><div>订周四的会议室<small>订到了 14:00,3 楼小间</small></div></button></div>
+  <div class="pop modes"><h4>权限档</h4>
+    <button><div>只读规划<small>只给办法,不动手</small></div></button><button class="on"><div>标准<small>要确认的动作先等你点头</small></div><i>✓</i></button><button data-go="mode:1"><div>自动放行<small>不逐个问,做完汇报</small></div></button>
+    <h4>思考强度</h4><div class="lv"><span class="on">低</span><span>高</span><span>最大</span></div></div>
+  <div class="pop menu"><button data-go="menu:1"><div>会话<small>切回以前的一段</small></div>›</button><button data-go="cut:0"><div>连接设备<small>书房的 Mac · 在线</small></div>›</button><hr><button data-ring><div>铃声<small>提醒、任务有结果时响一声</small></div><span class="sw on"><i></i></span></button><button data-fresh><div>重新开始对话</div></button></div>
+  <div class="lay page"><div class="hdr"><button class="ic" data-back aria-label="返回">←</button><b style="flex:1"></b></div><div class="bd"></div></div>
+  <div class="lay detail"><div class="hdr"><button class="ic" data-go="look:1" aria-label="返回">←</button><b style="flex:1">任务</b></div>
+    <h1>写周报</h1><div class="did">在做 · 第 7 步 · 5 分钟</div>
+    <div class="nowbox"><div class="did">现在</div><b>终端</b><div>导出这周完成的事项</div><div class="segs"><i></i><i></i><i class="f"></i><i></i><i></i><i></i><i class="c"></i></div></div>
+    <div class="gstep"><span>跑了 4 条命令<br><small>1 条没成,换了办法</small></span>›</div><div class="gstep"><span>翻了 2 次记录</span>›</div><div class="gstep"><span>派下来的原话</span>›</div>
+    <div class="act"><button class="b stop" data-go="look:3">停下</button><button class="b k">给它捎句话…</button></div></div>
+  <div class="lay pair"><button class="ic back0" data-go="pair:0" aria-label="返回">←</button><h1>对准 Mac 上的二维码</h1><p>在 Mac 上打开 Vela 设置里的「手机」</p><div class="view" data-go="pair:2"><i></i><i></i><i></i><i></i><div class="qr"></div></div>
+    <div class="pcard"><h3>有事要你点头时,叫你一声?</h3><p>只在 Vela 等你拿主意、或事情做完时响。</p><div class="btns"><button class="b" data-go="pair:4">以后再说</button><button class="b k" data-go="pair:4">好</button></div></div></div>
+  <div class="lay hello"><i class="sail"></i><h1>连上你的 Mac</h1><p>配对一次就行,换网络不用重来</p>
+    <ol><li><b>在 Mac 上打开 Vela 设置里的「手机」</b></li><li><b>打开「允许手机连接」</b>,会出现一个二维码</li><li><b>点下面的按钮</b>,用这台手机扫它</li></ol>
+    <button class="b k" data-go="pair:1">扫码配对</button><small>点了才会打开相机,只用来认二维码</small></div>
+  <div class="lay lock"><div class="clk">10:42</div><div class="did">12 月 24 日 星期四</div><div class="ns"></div><div class="fp"><i></i>解一次锁就放行</div></div>
+  <div class="toast"></div>
+</div>`
+
+const MSG = {
+  me: t => `<div class="me">${t}</div>`,
+  it: t => `<div class="it">${t}</div>`,
+  did: t => `<div class="did">${t}</div>`,
+  task: (t, s) => `<button class="tcard" data-go="look:2" style="text-align:left">${t}<small>${s}</small></button>`,
+}
+const APPROVALS = [
+  { t: '清一圈缓存', q: '要删掉 3 个旧目录', c: 'rm -rf ~/Library/Caches/Vela/scratch', w: '只影响 Vela 自己的缓存,删了会重新生成。' },
+  { t: '写周报', q: '要往「周报」文件夹写一个文件', c: '~/Documents/周报/2026-52.md', w: '新建,不覆盖旧的。' },
+]
+/** 都答完以后在做的几件;被拒绝的那件不在里面 */
+const DOING = ['清一圈缓存 · 终端 在删旧目录', '写周报 · 终端 导出这周的数据', '整理下载目录 · 看图片 认截图里的日期']
+const card = (a, i, n) => `<div class="ap"><div style="display:flex;justify-content:space-between;align-items:center"><span><span class="badge">等你点头</span> <span class="did">${a.t}</span></span><span>${n > 1 ? `<span class="cnt">${i} / ${n}</span>` : ''} <button data-ask="D4" aria-label="始终允许" style="padding:6px 4px 6px 10px">⋯</button></span></div>
+  <h3>${a.q}</h3><div class="code">${a.c}</div><div class="why">${a.w}</div><div class="btns"><button class="b" data-no>拒绝</button><button class="b k" data-yes>放行</button></div><div class="left"><i></i></div></div>`
+
+class Phone {
+  constructor(host, scale) {
+    host.className = 'frame'; if (scale) host.style.setProperty('--s', scale)
+    this.host = host; this.gen = 0; this.live = false; this.reset()
+  }
+  reset() { this.gen++; this.ai = 0; this.no = []; this.host.innerHTML = TPL; this.el = this.host.firstElementChild; this.say([MSG.it('<div class="sk" style="width:270px"></div><div class="sk" style="width:190px"></div>'), MSG.me('周四下午帮我订个会议室'), MSG.task('订周四的会议室', '订到了 14:00,3 楼小间'), MSG.it('订好了,邀请也发给大家了。'), MSG.me('把这周的周报写了,数据用看板上的'), MSG.did('翻了记录,派了 1 件活'), MSG.it('开始写了。数据从看板导,写完给你过目。')]) }
+  $(s) { return this.el.querySelector(s) }
+  $$(s) { return [...this.el.querySelectorAll(s)] }
+  say(arr) { this.$('.list').innerHTML = arr.join('') }
+  get on() { return this.live && G.motion }
+  wait(ms) { return this.live ? new Promise(r => setTimeout(r, ms / G.speed)) : null }
+
+  /** 从 from 动到 to,停在 to。新动效关掉时直接到位,就是现在的硬切 */
+  mv(el, from, to, sp = 'spatial', delay = 0) {
+    if (!el) return
+    Object.assign(el.style, to)
+    if (!this.on) return
+    const s = SPRING[sp]
+    return el.animate([from, to], { duration: s.ms / G.speed, easing: s.ease, delay: delay / G.speed, fill: 'backwards' }).finished.catch(() => {})
+  }
+  /** 改完布局,让受影响的元素从旧位置滑到新位置(Compose 里是 animateItem / animateBounds) */
+  async flip(els, change, sp = 'spatial') {
+    const k = this.k, old = new Map(els.map(e => [e, e.getBoundingClientRect()]))
+    change()
+    for (const [e, a] of old) {
+      if (!e.isConnected) continue
+      const b = e.getBoundingClientRect(), dx = (a.left - b.left) / k, dy = (a.top - b.top) / k
+      if (dx || dy) this.mv(e, { transform: `translate(${dx}px,${dy}px)` }, { transform: 'none' }, sp)
+    }
+  }
+  get k() { return this.el.getBoundingClientRect().width / this.el.offsetWidth }
+  /** 一行加进消息列表:老的往上让,新的从下面长出来 */
+  add(html, sp = 'spatial') {
+    const list = this.$('.list'), d = document.createElement('div'); d.innerHTML = html
+    const el = d.firstElementChild
+    this.flip([...list.children], () => list.append(el), sp)
+    this.mv(el, { opacity: 0, transform: 'translateY(24px)' }, { opacity: 1, transform: 'none' }, sp)
+    return el
+  }
+  /** 从一个小块长成整屏(共享容器):裁切从小块的框放到全屏,字不变形 */
+  grow(layer, src, show = true) {
+    const P = this.el.getBoundingClientRect(), r = src.getBoundingClientRect(), k = this.k
+    const small = `inset(${(r.top - P.top) / k}px ${(P.right - r.right) / k}px ${(P.bottom - r.bottom) / k}px ${(r.left - P.left) / k}px round 18px)`, full = 'inset(0px 0px 0px 0px round 0px)'
+    layer.style.display = 'block'
+    if (show) return Promise.all([this.mv(layer, { clipPath: small }, { clipPath: full }, 'slow'), ...[...layer.children].map(c => this.mv(c, { opacity: 0 }, { opacity: 1 }, 'fade', 60))])
+    return Promise.all([this.mv(layer, { clipPath: full, opacity: 1 }, { clipPath: small, opacity: 0 }, 'slow')]).then(() => { layer.style.display = 'none'; layer.style.opacity = 1; layer.style.clipPath = '' })
+  }
+  panel(sel, open = true) {
+    const p = this.$(sel), up = { transform: 'translateY(0px)' }, down = { transform: 'translateY(660px)' }
+    this.mv(this.$('.scrim'), { opacity: open ? 0 : .28 }, { opacity: open ? .28 : 0 }, 'fade')
+    this.$('.scrim').style.pointerEvents = open ? 'auto' : 'none'
+    return this.mv(p, open ? down : up, open ? up : down, 'slow')
+  }
+  /** 从按钮那儿长出来的菜单;背后不压暗,点别处收起 */
+  pop(sel, open = true) {
+    const m = this.$(sel), up = { opacity: 1, transform: 'none' }, down = { opacity: 0, transform: 'scale(.86)' }
+    this.$('.scrim').style.pointerEvents = open ? 'auto' : 'none'; m.style.pointerEvents = open ? 'auto' : 'none'
+    return this.mv(m, open ? down : up, open ? up : down, open ? 'spatial' : 'fast')
+  }
+  /** 从右边推进来的一页;对话那一页往左让一点 */
+  page(title, html, from = 'right') {
+    const g = this.$('.page'), h = this.$('.home'); g.style.display = 'block'; g.querySelector('.hdr b').textContent = title; g.querySelector('.bd').innerHTML = html
+    if (this.$('.menu').style.opacity === '1') this.pop('.menu', false); this.mv(h, { transform: 'none' }, { transform: 'translateX(-80px)' }, 'slow')
+    return this.mv(g, { transform: 'translateX(100%)' }, { transform: 'none' }, 'slow')
+  }
+  async pageOff() {
+    const g = this.$('.page'); this.mv(this.$('.home'), { transform: 'translateX(-80px)' }, { transform: 'none' }, 'slow')
+    await this.mv(g, { transform: 'none' }, { transform: 'translateX(100%)' }, 'slow'); g.style.display = 'none'
+  }
+  toast(t) { const e = this.$('.toast'); e.textContent = t; this.mv(e, { opacity: 0, translate: '0 -12px' }, { opacity: 1, translate: '0 0' }, 'fast'); if (this.live) setTimeout(() => this.mv(e, { opacity: 1 }, { opacity: 0 }, 'fade'), 1500 / G.speed) }
+  status(t, off) { this.$('.st').textContent = t; this.$('.hdr .dot').classList.toggle('off', !!off) }
+
+  /** 胶囊里那一行换字:旧的往上走,新的从下面来 */
+  async tick() {
+    const g = this.gen, w = this.$('.cap .win'), L = ['写周报 · 终端 导出这周的数据', '整理下载目录 · 看图片 认截图里的日期', '写周报 · 翻记录 上周写到哪了', '写周报 · 打字 起草第一段']
+    for (let i = 1; this.live && g === this.gen; i++) {
+      await this.wait(1700); if (g !== this.gen) return
+      const o = w.firstElementChild, n = document.createElement('span'); n.textContent = L[i % L.length]; w.append(n)
+      this.mv(n, { transform: 'translateY(20px)', opacity: 0 }, { transform: 'none', opacity: 1 })
+      this.mv(o, { transform: 'none', opacity: 1 }, { transform: 'translateY(-20px)', opacity: 0 }); setTimeout(() => o.remove(), 300 / G.speed)
+    }
+  }
+  async wave() {
+    const g = this.gen, bars = this.$$('.wave i')
+    bars.forEach((b, i) => { b.style.height = 10 + 26 * Math.abs(Math.sin(i * 1.7)) + 'px' })
+    while (this.live && g === this.gen && this.$('.vo').style.display === 'flex') { bars.forEach((b, i) => { b.style.height = 6 + 34 * Math.abs(Math.sin(performance.now() / 260 + i * 1.7)) * (.5 + Math.random() / 2) + 'px' }); await this.wait(70) }
+  }
+  /** 审批卡收走,输入框和「现在」条回来 */
+  undeck() {
+    this.$('.deck').style.display = 'none'; this.$('.comp').style.display = 'flex'; this.$('.cap').style.display = 'flex'
+    const on = DOING.filter(t => !this.no.some(n => t.startsWith(n))); this.$('.cap .win span').textContent = on[0]; this.$('.cap em').textContent = on.length
+    this.flip([...this.$('.list').children], () => { this.$('.list').style.paddingBottom = '' })
+    for (const e of [this.$('.cap'), this.$('.comp')]) this.mv(e, { transform: 'translateY(30px)', opacity: 0 }, { transform: 'none', opacity: 1 })
+  }
+  /** 答这一张,换下一张;没有下一张就收走。拒绝往下落,放行往上飞 */
+  async answer(ok) {
+    const i = this.ai, g = this.gen, old = this.$('.deck').lastElementChild; buzz(ok ? 18 : 25); if (!ok) this.no.push(APPROVALS[i].t)
+    if (this.on) await this.mv(old, { transform: 'none', opacity: 1 }, { transform: `translateY(${ok ? -70 : 60}px) scale(.96)`, opacity: 0 }, 'fast')
+    if (g !== this.gen) return
+    this.toast(ok ? '已放行 · 撤回' : `已拒绝,「${APPROVALS[i].t}」停下了`)
+    if (i + 1 < APPROVALS.length) this.mv(this.deck(i + 1), { transform: 'translateY(-12px) scale(.94)' }, { transform: 'none' }, 'spatial'); else this.undeck()
+  }
+  /** 锁屏上拒绝:不用解锁,那条变成一句结果 */
+  lockNo() {
+    const n = this.$('.n2'); buzz(25); this.$('.fp').getAnimations().forEach(a => a.cancel()); this.$('.fp').style.opacity = 0
+    this.flip([this.$('.n1')], () => { n.innerHTML = '<div class="hd" style="margin:0"><i class="sail"></i>已拒绝,「清一圈缓存」停下了</div>'; n.style.borderColor = 'var(--line)' })
+  }
+  /** 停下任务:先写「正在停」,停成了再说一句 */
+  async halt(b) {
+    const g = this.gen; b.textContent = '正在停…'; buzz(25); await this.wait(900); if (g !== this.gen) return
+    this.$('.act').style.display = 'none'; this.$('.nowbox').style.display = 'none'; this.$('.detail .did').textContent = '已停下 · 做了 7 步'; this.toast('停下了,做好的部分还在')
+  }
+  fresh() { this.pop('.menu', false); this.say([]); this.toast('重新开始了,原来那段在「会话」里') }
+  /** 审批卡盖住输入框的位置;后面那张露一条边 */
+  deck(i) {
+    this.ai = i
+    const d = this.$('.deck'), n = APPROVALS.length; d.style.display = 'block'; this.$('.comp').style.display = 'none'
+    d.innerHTML = (i + 1 < n ? `<div class="ap back" style="transform:translateY(-12px) scale(.94)"></div>` : '') + card(APPROVALS[i], i + 1, n); d.lastElementChild.style.position = 'relative'
+    return d.lastElementChild
+  }
+  /** 一段字按词浮出来(流式回复) */
+  async stream(el, text) {
+    const g = this.gen
+    for (const w of text.match(/.{1,3}/g)) { const s = document.createElement('span'); s.textContent = w; el.append(s); this.mv(s, { opacity: 0 }, { opacity: 1 }, 'fade'); if (this.live) await this.wait(45); if (g !== this.gen) return }
+  }
+}
+</script>
+<script>
+/** 「连接设备」那一页;sure = 解除配对那一行展开了 */
+const DEVICE = sure => `<div class="nowbox"><b>书房的 Mac</b><div class="did">在线 · 今天 09:12 连上</div></div><button class="row" data-go="cut:1"><div>断开<small>配对留着,想用时点一下就连回来</small></div></button>${sure ? '<div class="row sure" style="border-color:var(--ink);display:block"><b>解除配对?</b><p class="why">这台手机上存的对话会删掉,Mac 上的一条都不少。Mac 也会忘掉这台手机。</p><div class="btns"><button class="b" data-go="cut:0">不解除</button><button class="b k" data-go="cut:4">真的解除</button></div></div>' : '<button class="row" data-go="cut:3"><div>解除配对<small>两边都忘掉对方,再用要重新扫码</small></div></button>'}<button class="row"><div>诊断<small>地址、版本、最近几次断线</small></div>›</button><h4>换一台</h4><button class="row" data-go="pair:1"><div>扫码连接另一台 Mac<small>一次只连一台,连上就换过去</small></div>›</button>`
+// 八条流程。每一步:t 标题 d 说明 now 现在 next 改后 mo 动效 hap 触感 q 牵涉的决定 run 怎么动
+const slide = 'translateY(120%)', at0 = 'translateY(0%)'
+const LIST = p => [...p.$('.list').children]
+const FLOWS = [
+  { id: 'home', name: '首页结构', steps: [
+    { t: 'B 对话 + 「现在」条', alone: 1, rec: 1, d: '只有一个主屏,就是对话。输入框上面常驻一条「现在」:正在做什么、第几件。点它展开成面板,再点进任务。', now: '对话是首页,任务藏在右上角一个小图标后面,要换页才看得到。', next: '进度就在拇指旁边,不换页就能看一眼。跟 Mac 上「一个长期对话」的样子一致。', mo: [['「现在」条换字', 'spatial']], q: ['D1'], run: p => { p.tick() } },
+    { t: 'A 「现在」是首页', alone: 1, d: '打开先看到等你、在做、刚做完三段。对话收在下面,往上拉出来。', now: '—', next: '看进度最快。代价是说完一句话要跳到对话里看回复,结果同时出现在卡片和对话两处。', mo: [['对话往上拉', 'slow']], q: ['D1'], run: p => { p.$('.va').style.display = 'block'; p.$('.cap').style.display = 'none'; p.$('.list').style.display = 'none' } },
+    { t: 'C 两个标签', alone: 1, d: '底部「对话」「任务」两个标签,最常见的结构。', now: '—', next: '不用学。代价是永远占一条底栏,输入框被顶高,两边来回切。', mo: [['标签之间淡入淡出', 'fade']], q: ['D1'], run: p => { p.$('.vc').style.display = 'block'; p.$('.cap').style.display = 'none'; p.$('.dock').style.bottom = '84px' } },
+  ] },
+  { id: 'nod', name: '点个头(在 App 里)', steps: [
+    { t: '审批卡盖住输入框', d: '卡从底部升起,占输入框的位置,和 Mac 上一致。先写要做什么,再写原命令和影响。后面还有几张,露出一条边。', now: '几张卡同时堆在列表下面,瞬间出现;命令一长,按钮可能被顶出屏幕(读代码推断)。', next: '一次只看一张,看完整、按得到。拒绝和放行都在拇指够得到的地方。', mo: [['卡升起', 'spatial'], ['对话往上让', 'spatial']], hap: '一下短震', q: ['D4'], run: p => { const c = p.deck(0); p.$('.cap').style.display = 'none'; p.flip(LIST(p), () => { p.$('.list').style.paddingBottom = '350px' }); p.mv(c, { transform: slide }, { transform: at0 }) } },
+    { t: '放行,下一张顶上来', d: '点放行,卡往上飞走,后面那张从原地长大顶上来。放行晚 3 秒才真的发出,这 3 秒能撤回;没送到就把卡放回来并说明。', now: '点完等 Mac 回话,卡瞬间消失,下面的跳上来;在看板里答的,失败了也不说。', next: '手上不用等;点错了有 3 秒反悔。', mo: [['卡飞走', 'spatial'], ['下一张长大', 'bounce']], hap: '「确认」触感', q: ['D4'], run: async p => { const old = p.$('.deck').lastElementChild, h = old.offsetHeight; if (p.on) await p.mv(old, { transform: 'none', opacity: 1 }, { transform: 'translateY(-70px) scale(.96)', opacity: 0 }, 'fast'); const c = p.deck(1); buzz(18); p.toast('已放行 · 撤回'); p.mv(c, { transform: 'translateY(-12px) scale(.94)' }, { transform: 'none' }, 'bounce') } },
+    { t: '都答完,输入框回来', d: '卡收走,输入框和「现在」条回到原位,条上接着报那件事的进度。', now: '卡没了就没了,要去看板才知道后来怎样。', next: '答完立刻看到它接着干。', mo: [['卡落下、输入框浮现', 'spatial'], ['对话落回', 'spatial']], q: [], run: async p => { const c = p.$('.deck').lastElementChild; if (p.on) await p.mv(c, { transform: 'none', opacity: 1 }, { transform: 'translateY(-70px) scale(.96)', opacity: 0 }, 'fast'); p.$('.toast').style.opacity = 0; p.undeck(); } },
+  ] },
+  { id: 'lock', name: '点个头(锁屏)', steps: [
+    { t: '锁屏上看得到进度', d: '有任务在跑时,一条通知报进度:在做哪件、当前这一步。总共几步没人知道,所以只画走过的,不给假百分比。', now: '通知栏常驻一条「在后台收着放行」,没有内容,只为了不被系统杀掉。', next: '同一条通知变得有用,也还是它在保住连接。你这台 Android 11 用普通进度通知;Android 16 起还能放进状态栏的小条。', mo: [['由系统画', 'fade']], q: ['D7'], run: p => { p.$('.lock').style.display = 'block'; p.$('.ns').innerHTML = `<div class="nt n1"><div class="hd"><i class="sail"></i>Vela · 在做 2 件</div><b>写周报</b><div class="did">终端 导出这周的数据</div><div class="segs"><i></i><i></i><i></i><i class="c"></i></div></div>` } },
+    { t: '要你点头', d: '响一声,直接写清要做什么,两个按钮。拒绝不用解锁。', now: '点通知 → 解锁 → 进 App → 再点;App 停在别的页时还不会跳到那张卡。', next: '不进 App 就能答。', mo: [['由系统画', 'spatial']], hap: '通知震动(单独的渠道,能在系统里关)', q: ['D3'], run: p => { const n = document.createElement('div'); n.innerHTML = `<div class="nt n2" style="border-color:var(--you)"><div class="hd"><i class="sail"></i>Vela · 等你点头</div><b>要删掉 3 个旧目录</b><div class="did" style="margin-bottom:10px">清一圈缓存 · 只影响 Vela 自己的缓存</div><div class="btns"><button class="b" data-lockno>拒绝</button><button class="b k" data-go="lock:2">放行</button></div></div>`; const e = n.firstElementChild; p.flip([p.$('.n1')], () => p.$('.ns').prepend(e)); p.mv(e, { transform: 'translateY(-40px)', opacity: 0 }, { transform: 'none', opacity: 1 }); buzz([20, 60, 20]) } },
+    { t: '解一次锁', d: '点放行,系统让你解一次锁(指纹),解开就发出去,不进 App。防止捡到手机的人替你点头。', now: '解锁以后还要进 App、找到卡、再点。', next: '同样安全,少两步。', mo: [['由系统弹', 'fade']], q: ['D3'], run: p => { p.mv(p.$('.fp'), { opacity: 0, transform: 'translateY(20px)' }, { opacity: 1, transform: 'none' }) } },
+    { t: '答完,通知自己收走', d: '那条变成一句结果,两秒后消失,进度那条接着走。', now: '答完通知直接没了,不知道有没有送到。', next: '看得到「送到了」。没送到会留着,写明原因。', mo: [['由系统画', 'spatial']], hap: '「确认」触感', q: [], run: p => { p.$('.fp').style.opacity = 0; const n = p.$('.n2'); buzz(18); p.flip([p.$('.n1')], () => { n.innerHTML = '<div class="hd" style="margin:0"><i class="sail"></i>已放行,接着干了</div>'; n.style.borderColor = 'var(--line)' }) } },
+  ] },
+  { id: 'say', name: '说一句', steps: [
+    { t: '按住就说', d: '手指按在麦克风上,输入框就地长高成听写面板,字边说边出。电脑上按住这粒按钮不放也能试。', now: '点麦克风、说、再点发送;停下后 0.6 秒内点什么都没反应,按钮还在挪位。', next: '按住、说、松开,一个动作。点一下不按住,则听写进输入框,能改了再发;按住往左滑能锁住,腾出手继续说(这两样线稿没画)。', mo: [['输入框长高', 'spatial'], ['对话往上让', 'spatial']], hap: '开始收音一下轻震', q: ['D2'], run: async p => { const c = p.$('.comp'), v = p.$('.vo'), g = p.gen; v.style.display = 'flex'; buzz(10); p.flip(LIST(p), () => { p.$('.list').style.paddingBottom = '360px' }); p.mv(c, { height: '56px' }, { height: '236px' }); p.mv(v, { opacity: 0 }, { opacity: 1 }, 'fade'); p.wave(); const T = '周报里把手机端的进展也写上'; if (!p.live) { p.$('.vo .txt').textContent = T; return } for (const ch of T) { await p.wait(90); if (g !== p.gen) return; p.$('.vo .txt').textContent += ch } } },
+    { t: '松开就发出', d: '面板缩回输入框,那句话从面板里飞进对话,变成你的气泡。', now: '先出一条占位,再被真的那条换掉;新气泡还可能落在键盘后面(读代码推断)。', next: '一句话从头到尾是同一个东西,没有替换。', mo: [['面板缩回', 'spatial'], ['字变成气泡', 'spatial']], hap: '发出一下轻震', q: ['D2'], run: p => { const c = p.$('.comp'); p.$('.vo').style.display = 'none'; p.mv(c, { height: '236px' }, { height: '56px' }); buzz(12); const e = p.add(MSG.me('周报里把手机端的进展也写上')); p.$('.list').style.paddingBottom = ''; p.mv(e, { transform: 'translate(-40px,120px) scale(1.12)', opacity: .5 }, { transform: 'none', opacity: 1 }) } },
+    { t: '回复一个词一个词浮出来', d: '新内容把对话平稳地往上顶。你往上翻看旧的,它就不拽你,右下角给一粒「回到最新」。', now: '字一段段蹦出来,列表跟着跳。', next: '每个词淡入,列表按弹簧走,手指一碰就停。', mo: [['词淡入', 'fade'], ['列表跟随', 'spatial']], q: [], run: async p => { const e = p.add(MSG.it('')); await p.stream(e, '好,周报里加一段「手机端」。我把今天的记录也翻一遍,写完一起给你看。') } },
+  ] },
+  { id: 'look', name: '看一眼 / 拦下来', steps: [
+    { t: '「现在」条', d: '一行字报当前这一步,换步时旧的往上走、新的从下面来。右边数字是在做几件;有事等你,数字变成「等你 1」。', now: '任务卡混在对话里,要翻上去找;看板在另一页。', next: '不用点。', mo: [['换字', 'spatial']], q: ['D1'], run: p => { p.tick() } },
+    { t: '展开成「现在」面板', d: '从条的位置拉上来。等你的在最上,再是在做、刚做完。按住上沿能拖,拖到一半松手会顺着手的速度走完。', now: '看板是单独一页,硬切过去。', next: '始终在同一个地方,拉上来、推下去。', mo: [['面板升起(可拖、可打断)', 'slow'], ['背后压暗', 'fade']], hap: '到位一下轻震', q: ['D1'], run: p => { p.panel('.now') } },
+    { t: '卡片长成任务页', d: '点哪张,哪张就长成整页,返回时缩回原来的位置。最上面是「现在」这一步,下面把几十步收成几句话。从左边缘往右拖,能看到它跟着手缩回去。', now: '整页硬切;标题滚没了;26 步平铺,每步都带日期。', next: '先看懂在干什么,要细节再点开。「捎句话」交给主 Agent 转给它。', mo: [['卡片长成整页', 'slow'], ['内容浮现', 'fade'], ['返回手势跟手', 'slow']], q: [], run: p => { p.panel('.now', false); return p.grow(p.$('.detail'), p.live ? p.$('.r-week') : p.el) } },
+    { t: '停下它', d: '点「停下」,按钮就地展开成「真的停掉?」,再点一下才停。不弹对话框。', now: '一粒小图标,点了就停,没有第二道,也不说「正在停」。', next: '两下,都在拇指位置,不会误停。', mo: [['按钮展开', 'spatial']], hap: '停掉时一下重震', q: ['D5'], run: p => { const s = p.$('.stop'), k = p.$('.act .k'); s.textContent = '真的停掉'; p.mv(s, { flexBasis: '96px' }, { flexBasis: '232px' }); k.textContent = '不停'; k.classList.remove('k'); k.dataset.go = 'look:2'; delete s.dataset.go; s.dataset.halt = '' } },
+  ] },
+  { id: 'off', name: '连不上的时候', steps: [
+    { t: '先说人话', d: '不弹窗、不清屏。状态变成空心点,写清最后一次在线是什么时候。旧内容照常能看。', now: '「2 个地址都试过了,都没连上。Ma…」,字被截断。', next: '说现状和它会自己处理,地址收进「诊断」。', mo: [['状态换字', 'fade']], q: ['D6'], run: p => { p.status('连不上 · 3 分钟前还在线', 1); p.$('.ph-t').textContent = '先说,连上就发'; p.$('.cap .win span').textContent = '写周报 · 停在 10:39 的进度'; p.$('.cap .spin').style.animation = 'none' } },
+    { t: '话先排着', d: '照常打字、说话。气泡是虚线,写着「连上就发」,可以撤回。', now: '点发送,输入框先清空,接着失败,打的字找不回来。', next: '不用再说一次。隔太久的,连上后先问你还发不发。', mo: [['虚线气泡长出来', 'spatial']], q: ['D6'], run: p => { const e = p.add(MSG.me('周报写完先别发')); e.classList.add('wait'); p.add('<div class="meta">连上就发 · 撤回</div>') } },
+    { t: '回来了', d: '点变实心,虚线变实线,漏掉的内容补上来。', now: '每次切出去再回来都重连、整份重取,翻出来的旧内容被丢掉。', next: '只补缺的,你在看的位置不动。', mo: [['虚线变实', 'fade'], ['补上的内容长出来', 'spatial']], hap: '一下轻震', q: [], run: p => { p.status('在线'); p.$('.ph-t').textContent = '说点什么…'; const m = p.$('.me.wait'); m.classList.remove('wait'); p.mv(m, { opacity: .4 }, { opacity: 1 }, 'fade'); p.flip(LIST(p), () => p.$('.meta').remove()); p.$('.cap .spin').style.animation = ''; p.$('.cap .win span').textContent = '写周报 · 打字 起草第一段'; p.add(MSG.it('好,写完先给你看,不发。')); buzz(10) } },
+  ] },
+  { id: 'open', name: '打开 App', steps: [
+    { t: '点开就有内容', d: '帆形标记从启动画面飞到左上角,上次的对话已经在了。', now: '先黑屏,再写「还没有消息」,连上 Mac 才有字,像数据丢了。', next: '上次看到的存在手机里,先给你看,再去连。', mo: [['标记飞到位', 'slow'], ['内容浮现', 'fade']], q: [], run: async p => { if (!p.live) return; p.status('正在连…'); const h = p.$('.hdr .sail'), a = h.getBoundingClientRect(), b = p.el.getBoundingClientRect(), k = p.k; p.mv(h, { transform: `translate(${(b.left + b.width / 2 - a.left - a.width / 2) / k}px,${(b.top + b.height / 2 - a.top - a.height / 2) / k}px) scale(4)` }, { transform: 'none' }, 'slow', 250); for (const e of [p.$('.list'), p.$('.dock'), p.$('.hdr div'), p.$('.hdr .ic')]) p.mv(e, { opacity: 0 }, { opacity: 1 }, 'fade', 420) } },
+    { t: '连上了,只补缺的', d: '新消息从下面长出来,状态悄悄变成「在线」。', now: '整表替换,位置会跳。', next: '看不出「加载」这回事。', mo: [['新内容长出来', 'spatial']], q: [], run: p => { p.status('在线'); p.add(MSG.did('你不在的时候')); p.add(MSG.task('整理下载目录', '归好 41 个文件,7 个拿不准的没动')) } },
+  ] },
+  { id: 'pair', name: '第一次配对', steps: [
+    { t: '第一屏只说明,不开相机', d: '讲清三步怎么做,底下一个按钮。相机这时没有启动,也不要权限。', now: '一句说明加「扫码配对」按钮。二维码要先在 Mac 上打开「允许手机连接」才会出现,这一步没有写。', next: '先知道 Mac 上要做什么,准备好了自己点。', mo: [['内容浮现', 'fade']], q: [], run: p => { p.$('.hello').style.display = 'block' } },
+    { t: '点了才开相机', d: '点「扫码配对」才要相机权限、才启动相机。返回、切到别的 App、认出来以后,相机立刻关掉。', now: '点了之后一起要权限、开相机,这一点不变。', next: '相机什么时候开,由你决定。', mo: [['换页', 'slow'], ['取景框长出来', 'spatial']], q: [], run: async p => { const v = p.$('.pair'), h = p.$('.hello'); v.style.display = 'block'; p.mv(p.$('.view'), { transform: 'scale(.9)' }, { transform: 'none' }, 'spatial'); await p.mv(v, { opacity: 0, transform: 'translateX(60px)' }, { opacity: 1, transform: 'none' }, 'slow'); h.style.display = 'none' } },
+    { t: '认出来了', d: '四个角收紧贴住二维码,弹一下。', now: '没有「配好了」这一下,直接落到一张空页。', next: '一眼知道成了。', mo: [['角收紧', 'bounce']], hap: '「确认」触感', q: [], run: async p => { buzz(18); const v = p.$('.view'); await p.mv(v, { transform: 'none' }, { transform: 'scale(.62)' }, 'bounce'); p.$('.back0').style.display = 'none'; p.$('.pair h1').textContent = '连上书房的 Mac 了'; p.$('.pair p').textContent = '以后换网络也不用再扫'; p.mv(p.$('.pair h1'), { opacity: 0 }, { opacity: 1 }, 'fade') } },
+    { t: '说清楚再要通知权限', d: '先讲用来干什么,再弹系统的框。', now: '一进对话页就弹系统框,没有解释。', next: '知道为什么要,才会给。', mo: [['卡升起', 'spatial']], q: [], run: p => { p.mv(p.$('.pcard'), { transform: 'translateY(300px)' }, { transform: 'translateY(0px)' }) } },
+    { t: '直接能说话', d: '空的时候给三句能直接点的话,不是一行灰字。', now: '「还没有消息。在 Mac 上说一句,或在这里说一句,就开始了。」', next: '第一次就知道能让它干什么。', mo: [['换页', 'slow'], ['三句依次浮现', 'spatial']], q: [], run: async p => { p.say(['现在 Mac 上开着什么?', '把下载目录整理一下', '每天早上九点给我念今天的安排'].map(t => `<div class="tcard">${t}</div>`)); p.$('.cap').style.display = 'none'; const l = p.$('.pair'); LIST(p).forEach((e, i) => p.mv(e, { opacity: 0, transform: 'translateY(24px)' }, { opacity: 1, transform: 'none' }, 'spatial', 160 + i * 50)); await p.mv(l, { opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.94)' }, 'slow'); l.style.display = 'none' } },
+  ] },
+  { id: 'mode', name: '换挡(输入框上)', steps: [
+    { t: '档位就在输入框上', d: '输入框左边一直写着现在是哪一档。点它,菜单从胶囊那儿往上长出来:三档,下面是思考强度。', now: '平时只有一个「+」,点进输入框才看得到档位;点开是一整块从底部升起的面板。', next: '不点也知道现在是哪一档,换挡就在拇指旁边。和 Mac 一样是下拉单。', mo: [['菜单长出来', 'spatial']], q: [], run: p => { p.pop('.modes') } },
+    { t: '选了就收', d: '点一档,菜单收回胶囊里,胶囊上的字跟着换。不用再点关闭。', now: '开、选、关三下;勾要等 Mac 推回来才动。', next: '两下。没换成会把字换回来,并说一句。', mo: [['菜单收回去', 'fast'], ['胶囊换字', 'spatial']], hap: '「选中」触感', q: [], run: p => { buzz(8); p.pop('.modes', false); const g = p.$('.gear span'); g.textContent = '自动放行'; p.mv(g, { transform: 'translateY(12px)', opacity: 0 }, { transform: 'none', opacity: 1 }); p.$('.gear').classList.add('auto') } },
+    { t: '打字时也在', d: '点进输入框,长成两层:上面是字,下面左边是档位,右边是麦克风和发送。档位始终在左边。', now: '展开后才出现档位胶囊。', next: '收起和展开都看得到,位置不跳。', mo: [['输入框长高', 'spatial'], ['发送键长出来', 'fast']], q: [], run: p => { const c = p.$('.comp'), d = p.$('.dock'); p.$('.kb').style.display = 'block'; p.mv(p.$('.kb'), { transform: 'translateY(280px)' }, { transform: 'none' }); c.classList.add('open'); p.$('.ph-t').textContent = '周报写完先别发,'; p.mv(c, { height: '56px' }, { height: '112px' }); p.mv(d, { bottom: '18px' }, { bottom: '288px' }); p.$('.list').style.paddingBottom = '490px'; p.mv(p.$('.go'), { transform: 'scale(.4)', opacity: 0 }, { transform: 'none', opacity: 1 }, 'fast') } },
+  ] },
+  { id: 'menu', name: '右上角菜单 / 会话', steps: [
+    { t: '点右上角,往下拉出几项', d: '会话、连接设备,各进各的一页;铃声就地开关;重新开始对话直接就做。菜单从按钮那儿长出来。', now: '右上角是任务看板;旧对话要手打「/resume」,连接状态要点标题才进得去。', next: '都看得见、有字。任务归输入框上面那条「现在」管,不占这里。', mo: [['菜单长出来', 'spatial']], q: [], run: p => { p.pop('.menu') } },
+    { t: '会话', d: '整页列出来,按日子排,每段写最后说到哪。现在这段在最上面。', now: '列在命令弹窗里,一屏四条,只有第一句话和条数。', next: '看得到、找得到。打「/resume」照样能用。', mo: [['从右边推进来', 'slow'], ['返回手势跟手', 'slow']], q: [], run: p => p.page('会话', [['现在', [['写周报,数据用看板上的', '最后说到:开始写了,写完给你过目', 1]]], ['昨天', [['手机端的审批卡', '最后说到:改成一次一张']]], ['周一', [['整理发票', '最后说到:还差三张没找到']]], ['12 月 18 日', [['会议室与周报', '最后说到:以后周四都订小间']]]].map(([d, l]) => `<h4>${d}</h4>` + l.map(([t, s, on]) => `<button class="row"${on ? ' style="border-color:var(--ink)"' : ' data-go="menu:2"'}><div>${t}<small>${s}</small></div>${on ? '✓' : '›'}</button>`).join('')).join('')) },
+    { t: '点一段,切过去', d: '页面退回去,对话已经换成那一段,停在最后一句。原来那段还在列表里。', now: '切过去后整表替换,停在哪不一定。', next: '知道自己切到了哪段。', mo: [['退回对话', 'slow'], ['内容浮现', 'fade']], hap: '「选中」触感', q: [], run: async p => { buzz(8); p.say([MSG.me('这几张发票按月份归一下'), MSG.task('整理发票', '归好 23 张,还差三张没找到'), MSG.it('还差 9 月的两张和 11 月的一张,找到了发我。')]); p.$('.cap').style.display = 'none'; await p.pageOff(); p.toast('切到了「整理发票」') } },
+  ] },
+  { id: 'cut', name: '连接设备', steps: [
+    { t: '从菜单进来', d: '现在连着哪台、什么时候连上的,下面是断开、解除配对、诊断。最底下能扫码换一台 Mac,点了才开相机。点顶栏上的 Mac 名字也能到这里。', now: '点标题进连接页,右上角一个没有字的小图标才是「解除配对」。没有「断开」。', next: '有字、有说明,两件事分开。', mo: [['从右边推进来', 'slow']], q: ['D12'], run: p => p.page('连接设备', DEVICE()) },
+    { t: '断开', d: '马上断,不再自动重连,后台那条通知也撤掉。输入框的位置换成一句「已断开」和一粒「连上」。以前的对话照样能看。', now: '做不到。只要配过对就一直连着,想停只能解除配对或强行停掉 App。', next: '一下就停,也不会偷偷连回去。重开 App 还是断着的,直到你点「连上」。', mo: [['退回对话', 'slow'], ['输入框换成「连上」', 'spatial']], hap: '断开时一下轻震', q: ['D12'], run: async p => { buzz(12); p.pageOff(); p.status('已断开', 1); p.$('.comp').style.display = 'none'; p.$('.cap').style.display = 'none'; const c = p.$('.cut'); c.style.display = 'flex'; await p.mv(c, { transform: 'translateY(40px)', opacity: 0 }, { transform: 'none', opacity: 1 }) } },
+    { t: '连回来', d: '点「连上」就接回去,补上这段时间错过的;还在等你的审批照常弹出来。', now: '—', next: '不用扫码。', mo: [['输入框换回来', 'spatial'], ['新内容长出来', 'spatial']], q: [], run: async p => { const g = p.gen; p.status('正在连…', 1); await p.wait(500); if (g !== p.gen) return; p.status('在线'); p.$('.cut').style.display = 'none'; const c = p.$('.comp'); c.style.display = 'flex'; p.mv(c, { opacity: 0 }, { opacity: 1 }, 'fade'); p.add(MSG.did('断开的时候')); p.add(MSG.task('整理下载目录', '归好 41 个文件,7 个拿不准的没动')) } },
+    { t: '解除配对,要点两下', d: '那一行就地展开,写清会发生什么,再点「真的解除」。不弹对话框。', now: '页头下面问一句,点「解除配对」。只清掉手机这边:Mac 不知道,那把钥匙还有效。', next: '两边一起清:手机删掉存着的对话和钥匙,Mac 把这台手机从名单里去掉。连不上 Mac 时先清手机,并告诉你去 Mac 上移除。', mo: [['那一行展开', 'spatial']], hap: '解除时一下重震', q: ['D12'], run: p => { p.page('连接设备', DEVICE(true)); p.mv(p.$('.sure'), { opacity: 0, transform: 'translateY(-10px)' }, { opacity: 1, transform: 'none' }) } },
+    { t: '回到第一屏', d: '停在说明页,不开相机。', now: '回到介绍页,一样。', next: '和第一次打开是同一屏。', mo: [['换页', 'slow']], q: [], run: p => { buzz(25); const h = p.$('.hello'); h.style.display = 'block'; p.mv(h, { opacity: 0, transform: 'scale(1.04)' }, { opacity: 1, transform: 'none' }, 'slow') } },
+  ] },
+]
+</script>
+<script>
+const ASK = [
+  { id: 'D1', t: '首页长什么样', d: '决定整个 App 的骨架,先定它。线稿「首页结构」里三种都能点。', o: [
+    ['B 对话 + 「现在」条', '进度贴在输入框上,不换页就能看。和 Mac 一致,改动也最省。', 1], ['A 「现在」是首页', '看进度最快;说完话要跳去对话看回复,同一件事出现在两处。'], ['C 底部两个标签', '最常见;多占一条底栏,两边来回切。']] },
+  { id: 'D2', t: '语音怎么发出去', d: '单手、走着路时用得最多的动作。', o: [
+    ['按住说,松开就发;点一下则写进输入框', '快的那条一个动作,慢的那条能改了再发。', 1], ['一律先写进输入框,看过再点发送', '不会发错,但每次多两下。'], ['松开后倒数 2 秒再发,期间能拦', '不会发错,每次都要等。']] },
+  { id: 'D3', t: '锁屏上能不能直接放行', d: '放行等于让 Mac 动手,捡到手机的人也能点到。', o: [
+    ['放行要解一次锁(指纹),拒绝不用', '拒绝最坏只是任务停下;放行才需要确认是你。不进 App。', 1], ['两个都不用验', '最快,手机丢了就危险。'], ['只有删除、付款这类才验', '要在 Mac 端先给动作分轻重,现在没有这份分级。']] },
+  { id: 'D4', t: '「始终允许」放哪', d: '它管的是以后所有同类动作,手机上容易顺手点到。', o: [
+    ['收进卡右上角的「⋯」', '主按钮只剩拒绝和放行,够大、不会误点。', 1], ['和拒绝、放行并排', '和 Mac 一样,少一下;三粒按钮在小屏上都变窄。']] },
+  { id: 'D5', t: '停下任务要不要第二道', d: '停了不能接着跑,只能重派。', o: [
+    ['按钮就地变成「真的停掉」,再点一下', '不弹框、不换位置。', 1], ['按住 1 秒才停', '一个动作,但要学。'], ['点了就停', '和现在一样。']] },
+  { id: 'D6', t: '断线时说的话怎么办', d: '现在会直接丢字,这条无论如何要改。', o: [
+    ['先排着,连上就发;超过 10 分钟的先问一声', '不用再说一次,也不会半小时后突然动手。', 1], ['留在输入框,连上后自己点发送', '最保守,容易忘。'], ['一律连上就发', '最省事,隔久了可能已经不想要了。']] },
+  { id: 'D7', t: '后台通知怎么放', d: '要及时叫你,就得保持一条连接,Android 要求这时挂一条通知。', o: [
+    ['一条通知,有任务时报进度,没任务时折叠成最低优先级', '必须挂的那条变得有用。', 1], ['只在有任务时连着', '通知栏更干净;没任务时 Mac 上新派的活,手机不会知道。']] },
+  { id: 'D8', t: '外观', d: '你刚定了 Mac 深浅两种都用 Liquid Glass。', o: [
+    ['跟随系统深浅色,浮层用同一种玻璃观感', '和 Mac 一致。你这台是 Android 11,系统不给模糊,现在的模糊一直没生效;要自己做一层,先在这台上试出来、量过不掉帧再铺开。', 1], ['只做深色,把玻璃做好', '省一半调色和验证。'], ['改用 Android 原生的 Material 样子', '最省力,和 Mac 不像一家。']] },
+  { id: 'D9', t: '第一批做到哪', d: '分批能早点用上,也好找问题。', o: [
+    ['先地基与四条主线:打开、说一句、点个头、看一眼', '最常用的先到极致,其余第二批。', 1], ['一次全做完再给你', '一次换新,等得久,出问题难找。'], ['先把会丢字、不跳转这类毛病修掉,重做慢慢谈', '最快见效,观感不变。和上面两条不冲突,可以同时选。']] },
+  { id: 'D10', t: '要不要加新本事', d: '这几样现在没有,要两端一起做,都不在第一批。', o: [
+    ['第二批加:从别的 App 分享文字和图片给 Vela、看一眼 Mac 屏幕', '人在外面最缺的两样。看屏幕只在你点的那一刻截一张。', 1], ['只加分享', '不碰屏幕隐私。'], ['都不加', '先把现有的做好。']] },
+  { id: 'D11', t: '以哪台手机为准', d: '你现在连着的是 Android 11、90Hz。进度小条、系统返回预览、系统模糊都要更新的系统。', o: [
+    ['就以这台为准,新系统的能力当加分', '在你手上先到极致;换手机后自动多出来几样。', 1], ['准备换新手机,按 Android 16 做', '能省掉自己做模糊那层;换之前这台上会差一截。']] },
+  { id: 'D12', t: '断开做到哪', d: '现在只有「解除配对」,而且只清手机这边;Mac 上想踢掉一台,只能换令牌,所有手机一起失效。', o: [
+    ['手机上能「断开」也能「解除配对」;Mac 上能单独移除某一台', '手机丢了,在 Mac 上点一下就行。要给每台手机一把自己的钥匙,两端一起改。', 1], ['只在手机上做', '改动小。手机丢了,只能换令牌,别的手机都要重扫。']] },
+]
+const $ = s => document.querySelector(s), pick = {}
+let flow = FLOWS[0], step = 0, phone
+
+function fit() { if (innerWidth <= 720) return; const h = $('#stage').clientHeight - 80; $('#phone').style.setProperty('--s', Math.min(1, h / 800)) }
+async function go(id, i) {
+  const [f, n] = String(id).includes(':') ? id.split(':') : [id, i]
+  flow = FLOWS.find(x => x.id === f) || flow; step = Math.max(0, Math.min(+n || 0, flow.steps.length - 1))
+  if (typeof id === 'string' && f !== 'home') location.hash = `${f}:${step}`; else history.replaceState(null, '', `?variant=${'BAC'[step]}`)
+  draw(); await play(phone, flow, step)
+}
+async function play(p, f, n) {
+  p.reset(); p.live = false
+  if (!f.steps[n].alone) for (let j = 0; j < n; j++) await f.steps[j].run(p)
+  p.live = p === phone; await f.steps[n].run(p)
+}
+function draw() {
+  const s = flow.steps[step]
+  $('#flows').innerHTML = '<h4>先定骨架</h4>' + FLOWS.map((f, i) => `${i === 1 ? '<h4>主要流程</h4>' : i === 5 ? '<h4>其余</h4>' : ''}<button data-go="${f.id}:0" class="${f === flow ? 'on' : ''}">${f.name}<small>${f.steps.length}</small></button>`).join('')
+  $('#where').textContent = `${flow.name} ${step + 1} / ${flow.steps.length}`; $('#prev').disabled = !step; $('#next').disabled = step === flow.steps.length - 1
+  $('#notes').innerHTML = `<h2>${s.t}${s.rec ? ' <span class="tag">推荐</span>' : ''}</h2><p>${s.d}</p><div class="cmp"><i>现在</i><span>${s.now}</span><i>改后</i><span>${s.next}</span></div>
+    <h5>动效</h5><table class="mo">${s.mo.map(([w, k]) => `<tr><td>${w}</td><td>${SPRING[k].name}<br>${SPRING[k].z} / ${SPRING[k].k} · 约 ${SPRING[k].ms} 毫秒</td></tr>`).join('')}</table>
+    ${s.hap ? `<h5>触感</h5><p>${s.hap}</p>` : ''}${s.q.length ? '<h5>等你定</h5>' + s.q.map(q => `<button class="qlink" data-ask="${q}">${ASK.find(a => a.id === q).t} →</button>`).join('') : ''}`
+}
+function mode(m) {
+  for (const x of ['play', 'board', 'ask']) { $('#' + x).hidden = x !== m; $(`[data-mode=${x}]`).classList.toggle('on', x === m) }
+  if (m === 'board' && !$('#board').innerHTML) for (const f of FLOWS) {
+    $('#board').insertAdjacentHTML('beforeend', `<h3>${f.name}</h3><div class="shots">${f.steps.map((s, i) => `<figure><div data-shot="${f.id}:${i}"></div><figcaption>${i + 1}. ${s.t}</figcaption></figure>`).join('')}</div>`)
+    f.steps.forEach((s, i) => { const p = new Phone($(`[data-shot="${f.id}:${i}"]`), .45); play(p, f, i) })
+  }
+  if (m === 'ask') drawAsk()
+}
+function drawAsk() {
+  $('#ask').innerHTML = '<div class="in"><button class="toplay" data-mode="play">← 回到线稿</button>' + ASK.map(q => `<div class="q" id="${q.id}"><h3>${q.id} ${q.t}</h3><p>${q.d}</p>${q.o.map(([t, d, r], i) => `<label><input type="radio" name="${q.id}" value="${i}" ${(pick[q.id] ?? q.o.findIndex(o => o[2])) === i ? 'checked' : ''}><span>${t}${r ? '<span class="rec">推荐</span>' : ''}<small>${d}</small></span></label>`).join('')}</div>`).join('') + '<button id="copy">复制我的选择</button></div>'
+}
+addEventListener('click', e => {
+  const b = e.target.closest('[data-back],[data-ring],[data-yes],[data-no],[data-lockno],[data-halt],[data-fresh],[data-go],[data-mode],[data-motion],[data-speed],[data-ask],[data-shot],[data-tab],#prev,#next,#again,#copy,#menu,.scrim'); if (!b) { if (e.target.closest('#phone button:not([data-mic])')) phone.toast('这一步线稿没画'); return }
+  if (b.dataset.shot) { mode('play'); return go(b.dataset.shot) }
+  if (b.closest('.ph') && !b.closest('#phone')) return
+  if ('yes' in b.dataset) return phone.no.length ? phone.answer(true) : go(`nod:${phone.ai + 1}`)
+  if ('no' in b.dataset) return phone.answer(false)
+  if ('lockno' in b.dataset) return phone.lockNo()
+  if ('halt' in b.dataset) return phone.halt(b)
+  if ('fresh' in b.dataset) return phone.fresh()
+  if ('ring' in b.dataset) { buzz(8); return b.querySelector('.sw').classList.toggle('on') }
+  if ('back' in b.dataset) return phone.pageOff()
+  if (b.dataset.go) { $('#flows').classList.remove('open'); return go(b.dataset.go) }
+  if (b.dataset.mode) return mode(b.dataset.mode)
+  if (b.dataset.ask) { mode('ask'); return $('#' + b.dataset.ask).scrollIntoView({ block: 'center' }) }
+  if (b.dataset.tab) return phone.$$('.tabs button').forEach(t => t.classList.toggle('on', t === b)) || (phone.$('.va').style.cssText = b.dataset.tab === '1' ? 'display:block;z-index:6;top:0' : '', phone.$('.dock').style.zIndex = b.dataset.tab === '1' ? 1 : 10)
+  for (const k of ['motion', 'speed']) if (b.dataset[k]) { G[k] = k === 'motion' ? b.dataset[k] === '1' : +b.dataset[k]; document.querySelectorAll(`[data-${k}]`).forEach(x => x.classList.toggle('on', x === b)); return go(`${flow.id}:${step}`) }
+  if (b.id === 'prev') return go(`${flow.id}:${step - 1}`)
+  if (b.id === 'next') return go(`${flow.id}:${step + 1}`)
+  if (b.id === 'again') return go(`${flow.id}:${step}`)
+  if (b.id === 'menu') return $('#flows').classList.toggle('open')
+  if (b.className === 'scrim') { if (['mode', 'menu'].includes(flow.id)) return phone.pop(flow.id === 'mode' ? '.modes' : '.menu', false); return go('look:0') }
+  if (b.id === 'copy') { const t = ASK.map(q => `${q.id} ${q.t}:${q.o[+$(`[name=${q.id}]:checked`).value][0]}`).join('\n'); navigator.clipboard.writeText(t).then(() => { b.textContent = '已复制,贴回给我就行' }, () => { b.textContent = '没复制成,直接告诉我编号也行' }) }
+})
+addEventListener('change', e => { if (e.target.type === 'radio') pick[e.target.name] = +e.target.value })
+addEventListener('keydown', e => { if ($('#play').hidden) return; const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) go(`${flow.id}:${step + d}`) })
+
+/* 手势:按住说话、拖面板、从左边缘往回拖。跟手时直接改位置,松手才交给弹簧 */
+let drag = null
+addEventListener('pointerdown', e => {
+  if (!e.target.closest('#phone')) return
+  const k = phone.k, r = phone.el.getBoundingClientRect(), x = (e.clientX - r.left) / k
+  if (e.target.closest('[data-mic]')) { drag = { kind: 'mic' }; return void go('say:0') }
+  if (phone.$('.detail').style.display === 'block' && x < 28) drag = { kind: 'back', x0: e.clientX, el: phone.$('.detail'), k }
+  else if (e.target.closest('.panel') && e.clientY - e.target.closest('.panel').getBoundingClientRect().top < 60 * k) drag = { kind: 'panel', y0: e.clientY, el: e.target.closest('.panel'), k, v: 0, y: 0, t: performance.now() }
+})
+addEventListener('pointermove', e => {
+  if (!drag || drag.kind === 'mic') return
+  if (drag.kind === 'back') { const q = drag.q = Math.max(0, Math.min(1, (e.clientX - drag.x0) / drag.k / 260)); drag.el.style.transform = `translateX(${q * 60}px) scale(${1 - q * .12})`; drag.el.style.borderRadius = q * 40 + 'px'; drag.el.style.outline = '1.5px solid #1b1b1b'; phone.$('.panel.now').style.transform = 'none' }
+  else { const y = Math.max(0, (e.clientY - drag.y0) / drag.k), n = performance.now(); drag.v = (y - drag.y) / Math.max(1, n - drag.t); drag.y = y; drag.t = n; drag.el.style.transform = `translateY(${y}px)` }
+})
+addEventListener('pointerup', () => {
+  const d = drag; drag = null; if (!d) return
+  if (d.kind === 'mic') return void go('say:1').then(() => phone.wait(500)).then(() => flow.id === 'say' && step === 1 && go('say:2'))
+  if (d.kind === 'back') { if (d.q > .3) return void go('look:1'); return void phone.mv(d.el, { transform: d.el.style.transform }, { transform: 'none' }, 'slow') }
+  const shut = d.y > 220 || d.v > .6
+  phone.mv(d.el, { transform: `translateY(${d.y}px)` }, { transform: `translateY(${shut ? 660 : 0}px)` }, 'slow'); if (shut) phone.mv(phone.$('.scrim'), { opacity: .28 }, { opacity: 0 }, 'fade')
+})
+addEventListener('resize', fit)
+document.body.insertAdjacentHTML('beforeend', '<button id="menu">流程</button>')
+phone = new Phone($('#phone')); fit()
+const v = new URLSearchParams(location.search).get('variant')
+go(location.hash.length > 1 ? location.hash.slice(1) : `home:${Math.max(0, 'BAC'.indexOf(v))}`)
+</script>
+</body>
+</html>

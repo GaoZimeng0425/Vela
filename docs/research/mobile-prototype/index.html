@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<!--
+  原型,不是产品代码。它回答一个问题:Vela 手机端的结构、流程与动效该是什么样。
+  三种首页结构(?variant=A|B|C)+ 十条流程,灰度线稿;动效用 Compose 同一组弹簧参数算出来。
+  需求见同目录上一级的 mobile-prd.md。定稿后结论写进 ADR 与 docs/design/,这份留在仓库里作参照。
+-->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Vela 手机端线稿(原型)</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+  <b>Vela 手机端线稿</b><span class="tag">原型</span>
+  <div class="seg" id="mode">
+    <button data-mode="play" class="on">可点原型</button><button data-mode="board">全部画面</button><button data-mode="ask">要你定的</button>
+  </div>
+  <span class="grow"></span>
+  <div class="seg" id="motion"><button data-motion="1" class="on">新动效</button><button data-motion="0">现在:硬切</button></div>
+  <div class="seg" id="speed"><button data-speed="1" class="on">1×</button><button data-speed="0.25">慢放</button></div>
+</header>
+
+<main id="play">
+  <nav id="flows"></nav>
+  <section id="stage">
+    <div id="phone"></div>
+    <div id="bar"><button id="prev" aria-label="上一步">←</button><span id="where"></span><button id="again">重播</button><button id="next" aria-label="下一步">→</button></div>
+  </section>
+  <aside id="notes"></aside>
+</main>
+<main id="board" hidden></main>
+<main id="ask" hidden></main>
+
+<script src="phone.js"></script>
+<script src="flows.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
