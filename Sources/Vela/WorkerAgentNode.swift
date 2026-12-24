@@ -116,6 +116,8 @@ final class WorkerAgentPool {
     /// 每件任务连续被别的任务的捎话叫起来几次(ADR-0043)
     var peerStreaks: [String: Int] = [:]
     let history: @MainActor (String) -> Ended?
+    /// 看板重放认得的直接下级:重启以后池子自己的家谱是空的,停止时靠它找到下级
+    let recordedChildren: @MainActor (String) -> [String]
     /// 每件任务交事件的队尾(同一件任务的事件按先后交回 hub)
     var emitTails: [String: (token: UUID, task: Task<Void, Never>)] = [:]
     /// 每件任务已发的进度条数(进度事件的 id = 任务号:序号)
@@ -135,8 +137,10 @@ final class WorkerAgentPool {
          eventsUnderRoot: @escaping @Sendable (Int) async -> [SubscriberEvent],
          screen: ScreenOccupancy, mcp: MCPMounting? = nil,
          history: @escaping @MainActor (String) -> Ended? = { _ in nil },
+         recordedChildren: @escaping @MainActor (String) -> [String] = { _ in [] },
          afterRunReturned: (@MainActor (String) async -> Void)? = nil) {
         self.history = history
+        self.recordedChildren = recordedChildren
         self.runners = Dictionary(uniqueKeysWithValues: runners.map { ($0.profile.id, $0) })
         self.startupBoundary = startupBoundary
         self.eventsUnderRoot = eventsUnderRoot
@@ -206,7 +210,7 @@ final class WorkerAgentPool {
             notice(taskID, WorkerAgentRunner.noticeMessage(id: "event:\(event.seq)", text: EntryEventText.sanitized(text),
                                                            from: AgentNotice.sender(of: event)),
                    handle: emit)
-            if delegations.parents[taskID] == AgentNotice.sender(of: event) { noticeArrived(taskID) }
+            noticeArrived(taskID, from: AgentNotice.sender(of: event))
         case .stop(let kind) where kind == node:
             stop(taskID, handle: emit)
         default:
@@ -225,20 +229,15 @@ final class WorkerAgentPool {
 
     /// 任务卡、任务面板上的停止按钮(手动操作,不经事件,4.2 第 8 条):在跑的取消、排队中的拿掉并发「已停止」;已结束的什么都不做。
     /// 这样停下的,「已停止」结果里记上 `stoppedBy: user`:事件日志里留得下是用户按的,主 Agent 收到后转述(4.4 第 6 条)
-    /// spawned:看板认得的、它派出去还没结束的几件——重启后叫起来的任务不在池子的家谱里,照这份名单一起停
-    func stopFromCard(taskID: String, spawned: [String] = []) {
+    func stopFromCard(taskID: String) {
         // 主 Agent 的停止已经到了、还在收尾:这次停止算它的,不记成用户停的
         if running[taskID]?.late.contains(where: { $0.of == .stop }) == false { running[taskID]?.stoppedByUser = true }
         stop(taskID, handle: nil)
-        for id in spawned where !delegations.isDescendant(id, of: taskID) { stop(id, handle: nil, cascaded: true) }
     }
 
-    /// handle:那条停止事件的句柄(卡上点的为 nil);cascaded:上级被停、连带停它。停一件连它派出的整棵一起停
-    func stop(_ taskID: String, handle: EmitHandle?, cascaded: Bool = false) {
+    /// 停这一件本身(整棵怎么停见 `stop`)。handle:那条停止事件的句柄(卡上点的为 nil);cascaded:上级被停、连带停它
+    func stopOne(_ taskID: String, handle: EmitHandle?, cascaded: Bool) {
         let byUser = handle == nil && !cascaded
-        if outstanding(taskID) > 0 { running[taskID]?.stoppedWhileWaiting = true }
-        // 整棵里一件没结束的都没有:没有可停的,做完的下级不记停过(记了,以后接着做时它们叫不起来)
-        if cascaded || hasUnfinished(under: taskID) { stopDescendants(of: taskID) }
         if cascaded {
             delegations.marks[taskID, default: RoundMarks()].cascadeStopped = true
             if isActive(taskID) || delegations.unarrived.contains(taskID) {

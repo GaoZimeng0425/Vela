@@ -12,6 +12,8 @@ struct WorkerDelegations {
     var unarrivedKinds: [String: String] = [:]
     /// 派活方捎给下级、还没送到的话(下级做完了的,送到了才会再开一轮)
     var noticesInTransit: [String: Int] = [:]
+    /// 别的任务(同级、隔代、下级)捎给它、还没送到的话:只在停止时算数
+    var peerNoticesInTransit: [String: Int] = [:]
     /// 发给某个派活方、还没送到的结果与「没送到」
     var resultsInTransit: [String: Int] = [:]
     /// 交给派活方、它可能还没读到的结果(消息 id → 原事件):它收场了就把没读的往上交

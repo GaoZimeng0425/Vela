@@ -186,7 +186,7 @@ struct TaskFloatingPanel: View {
                         TaskCardDetails(taskID: taskID, entry: entry, actions: actions,
                                         showsInstruction: titleIsCut || entry.map(TaskPanelLayout.titleSaysAll) == false, stepsLast: true,
                                         kinship: kinship, onExpansionChange: stepToggled)
-                        TaskLeftoverLine(kinship: kinship, stop: actions.stop.map { stop in { stop(taskID) } })
+                        TaskLeftoverLine(kinship: kinship, stop: actions.stop.map { stop in { stop(taskID) } }, onCard: false)
                         // 排在最新一步之下:窗口停在底,放在上面会滚出去看不见
                         if let approvals = actions.approvals {
                             ApprovalBar(taskID: taskID, approvals: approvals, indent: 0)

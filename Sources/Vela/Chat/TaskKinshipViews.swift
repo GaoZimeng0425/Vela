@@ -23,6 +23,8 @@ struct TaskLeftoverLine: View {
     let kinship: TaskKinship
     /// 没接停止时只写那句话
     let stop: (() -> Void)?
+    /// 在任务卡上:和别的小字一样缩进一级,那句话已并进标题那一句、读屏不再念(浮窗里两样都不要)
+    var onCard = true
 
     var body: some View {
         if let leftover = kinship.leftover {
@@ -40,13 +42,14 @@ struct TaskLeftoverLine: View {
                 }
             }
             .font(DesignTokens.Typography.body)
-            .padding(.leading, ActivityMetrics.childInset)
+            .padding(.leading, onCard ? ActivityMetrics.childInset : 0)
         }
     }
 
     private func sentence(_ text: String) -> some View {
         Text(text).lineLimit(1).truncationMode(.tail).foregroundStyle(SurfaceColors.secondaryText)
             .help(TaskKinship.hint(kinship.unfinished))
+            .accessibilityHidden(onCard)
     }
 
     @ViewBuilder
@@ -64,7 +67,7 @@ struct TaskLeftoverLine: View {
     }
 }
 
-/// 一行小字:由谁派出、接连派出多少件
+/// 任务卡上的一行小字:由谁派出、接连派出多少件。已并进标题那一句,读屏不再念
 struct TaskKinshipCaption: View {
     let text: String?
     var hint: String?
@@ -75,6 +78,7 @@ struct TaskKinshipCaption: View {
                 .lineLimit(1).truncationMode(.tail)
                 .help(hint ?? text)
                 .padding(.leading, ActivityMetrics.childInset)
+                .accessibilityHidden(true)
         }
     }
 }

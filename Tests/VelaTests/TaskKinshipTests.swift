@@ -56,6 +56,20 @@ struct TaskKinshipTests {
         #expect(TaskKinship.name(entry("a", "\u{07}")) == "desktop")
     }
 
+    @Test("名字:看不见的字符去掉,叠很多附加符号的限住,超长说明只看前 500 字")
+    func hostileNames() {
+        #expect(TaskKinship.name(entry("a", "查\u{200B}定\u{E0041}价\u{E000}\u{3164}")) == "查定价")
+        #expect(TaskKinship.name(entry("a", "e\u{301}tude")) == "e\u{301}tude")
+        let stacked = TaskKinship.name(entry("a", "a" + String(repeating: "\u{301}", count: 400) + "b"))
+        #expect(stacked.unicodeScalars.count <= 6 && stacked.hasSuffix("b"))
+        let huge = entry("a", String(repeating: "长", count: 100_000))
+        #expect(TaskKinship.fullName(huge).count == 500 && TaskKinship.name(huge).count == TaskKinship.nameLimit)
+        let clock = ContinuousClock()
+        let spent = clock.measure { for _ in 0..<100 { _ = TaskKinship.name(huge) } }
+        print("十万字说明取 100 次名字:\(spent)")
+        #expect(spent < .seconds(1))
+    }
+
     @Test("展开那一节最多 8 件;接连派出满提醒线的最上面那件写件数,做完了的不写")
     func manyChildren() {
         let many = [entry("p", "整理", .completed)] + (1...23).map { entry("c\($0)", "第 \($0) 件", by: "p", at: Double($0)) }

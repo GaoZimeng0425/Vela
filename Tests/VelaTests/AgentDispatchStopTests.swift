@@ -159,7 +159,7 @@ struct AgentDispatchStopTests {
         before.rig.pool.stopFromCard(taskID: "t1")
     }
 
-    @Test("重启后叫起来的下级:卡上停上级时照看板认得的名单一起停")
+    @Test("重启后叫起来的下级:卡上停上级时照看板认得的下级一起停")
     func stopRevivedAfterRestart() async throws {
         let database = TestTempRoot.url.appendingPathComponent("agent-dispatch-\(UUID().uuidString).sqlite")
         let first = TaskScriptModel()
@@ -181,10 +181,7 @@ struct AgentDispatchStopTests {
                                                 body: .object(["text": .string("接着做")])), from: "main")
         try await after.until { second.requests("t1").count == 2 && second.requests("c1").count == 1 }
         let board = after.rig.board
-        let spawned = TaskLineage(Dictionary(uniqueKeysWithValues: board.allCards.map { ($0.taskID, TaskFeedBridge.entry($0)) }))
-            .unfinishedDescendants(of: "t1").map(\.taskID)
-        #expect(spawned == ["c1"])
-        after.rig.pool.stopFromCard(taskID: "t1", spawned: spawned)
+        after.rig.pool.stopFromCard(taskID: "t1")
         try await after.until { after.column("t1") == .stopped && after.column("c1") == .stopped }
         #expect(board.rejections.isEmpty, "\(board.rejections)")
     }

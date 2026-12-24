@@ -35,6 +35,21 @@ struct TaskPanelTests {
         #expect(TaskPanelLayout.list(tasks).finished.first?.taskID == "f39")
     }
 
+    @Test("已结束而名下还有没做完的,不受 30 张的上限:停止按钮在它卡上")
+    func holdingCardsStay() {
+        var tasks = (0..<40).map { entry("f\($0)", .completed, at: 0, ended: Double($0 + 10)) }
+        var old = entry("old", .completed, at: 0, ended: 1)
+        var middle = entry("middle", .completed, at: 0, ended: 2)
+        var leaf = entry("leaf", .running, at: 1)
+        middle.dispatchedBy = "old"
+        leaf.dispatchedBy = "middle"
+        tasks += [old, middle, leaf]
+        let finished = TaskPanelLayout.list(tasks).finished.map(\.taskID)
+        #expect(finished.count == 32 && finished.suffix(2) == ["middle", "old"])
+        old.dispatchedBy = "leaf" // 记号成环也走得完
+        #expect(TaskPanelLayout.list([old, middle, leaf]).finished.count == 2)
+    }
+
     @Test("分列:看板六列依次排开,每张卡在自己那一列")
     func columns() {
         let columns = TaskPanelLayout.columns([entry("a", .running, at: 1), entry("b", .stopped, at: 2, ended: 3)])

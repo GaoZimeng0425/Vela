@@ -32,6 +32,8 @@ struct TaskKinship: Equatable {
     static let listedLimit = 8
     /// 名字最多几个字
     static let nameLimit = 24
+    static let sourceLimit = 500
+    static let markLimit = 4
 
     init() {}
 
@@ -103,14 +105,32 @@ struct TaskKinship: Equatable {
         full.count > nameLimit ? full.prefix(nameLimit - 1) + "…" : full
     }
 
-    /// 不限长的那一份
+    /// 悬停看的那一份:说明只看前 `sourceLimit` 个标量(说明能有十万字,先截再清洗)
     static func fullName(_ entry: ChatFeed.TaskEntry) -> String {
-        let clean = TaskPanelLayout.title(entry).unicodeScalars.compactMap { scalar -> Character? in
-            // 改书写方向的记号会把后面的字倒过来,去掉;别的控制字符当空格
-            if scalar.properties.isBidiControl { return nil }
-            return scalar.properties.generalCategory == .control ? " " : Character(scalar)
-        }
-        let folded = String(clean).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        var head = entry
+        head.instruction = String(String.UnicodeScalarView(entry.instruction.unicodeScalars.prefix(sourceLimit)))
+        let folded = visible(TaskPanelLayout.title(head)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return folded.isEmpty ? entry.kind ?? "任务" : folded
+    }
+
+    /// 去掉看不见的码点(零宽、标签、私用区、改书写方向的记号,判法同 `EventInputLabel.isInvisible`),空白与控制字符当空格;
+    /// 附加符号与变体选择符是字的一部分,留着,但连着的最多 `markLimit` 个
+    private static func visible(_ text: String) -> String {
+        var kept = String.UnicodeScalarView()
+        var marks = 0
+        for scalar in text.unicodeScalars {
+            let properties = scalar.properties
+            if properties.isWhitespace || properties.generalCategory == .control {
+                kept.append(" ")
+                marks = 0
+            } else if properties.generalCategory == .nonspacingMark || properties.generalCategory == .enclosingMark {
+                marks += 1
+                if marks <= markLimit { kept.append(scalar) }
+            } else if !EventInputLabel.isInvisible(scalar) {
+                kept.append(scalar)
+                marks = 0
+            }
+        }
+        return String(kept)
     }
 }

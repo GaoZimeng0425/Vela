@@ -202,7 +202,7 @@ public enum EventInputLabel {
     }
 
     /// 不占位置、却能把〔挤离行首的码点(另含几个显示为空白、却不算空白的字母类码点:韩文填充符、盲文空白)
-    static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
+    public static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
         if scalar.properties.isWhitespace || scalar.properties.isVariationSelector { return true }
         if blankLetters.contains(scalar.value) { return true }
         switch scalar.properties.generalCategory {

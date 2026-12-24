@@ -101,13 +101,6 @@ extension WorkerAgentPool {
         return children.count + delegations.resultsInTransit[parent, default: 0]
     }
 
-    /// 这件连它派出的整棵里还有没结束的:本身在跑、排队、在等,或者有派活、捎话、结果还在路上
-    func hasUnfinished(under taskID: String) -> Bool {
-        isActive(taskID) || delegations.unarrived.contains(taskID) || delegations.noticesInTransit[taskID, default: 0] > 0
-            || delegations.resultsInTransit[taskID, default: 0] > 0
-            || delegations.children[taskID, default: []].contains { hasUnfinished(under: $0) }
-    }
-
     /// 派过活的任务说完了:有没读的就接着开一轮,还有没回来的就等;都不是返回 false(照常交结果)
     func holdBack(_ run: Running, result: WorkerTaskResult, mail: [UserMessage]) -> Bool {
         let taskID = run.task.taskID
@@ -301,7 +294,37 @@ extension WorkerAgentPool {
         ended[taskID] = past
     }
 
-    func stopDescendants(of taskID: String) {
-        for child in delegations.children[taskID, default: []] { stop(child, handle: nil, cascaded: true) }
+    /// 停一件连它派出的整棵一起停。handle:那条停止事件的句柄,卡上点的为 nil
+    func stop(_ taskID: String, handle: EmitHandle?) {
+        let below = descendants(of: taskID)
+        let tree = below + [taskID]
+        // 整棵里一件没结束的都没有:没有可停的,谁也不记停过(记了,以后接着做时它们叫不起来)
+        let live = tree.contains(where: isUnsettled)
+        // 在停下级之前记:停完下级它名下就没有没回来的了
+        for id in tree where outstanding(id) > 0 { running[id]?.stoppedWhileWaiting = true }
+        if live { below.forEach { stopOne($0, handle: nil, cascaded: true) } }
+        stopOne(taskID, handle: handle, cascaded: false)
+        // 被停的这件自己早结束了、下面还有没结束的:它也记成停过,下级的话叫不起它
+        if live { haltIfFinished(taskID) }
+    }
+
+    /// 本身在跑、排队、在等,或者有派活、捎话(谁发的都算)、结果还在路上
+    private func isUnsettled(_ taskID: String) -> Bool {
+        isActive(taskID) || delegations.unarrived.contains(taskID) || delegations.noticesInTransit[taskID, default: 0] > 0
+            || delegations.peerNoticesInTransit[taskID, default: 0] > 0 || delegations.resultsInTransit[taskID, default: 0] > 0
+    }
+
+    /// 整棵下级(不含自己),最下面的在前。直接下级是池子自己记的并上看板认得的;记号成环走到转回来为止
+    private func descendants(of taskID: String) -> [String] {
+        var seen: Set<String> = [taskID]
+        var found: [String] = []
+        func visit(_ id: String) {
+            for child in delegations.children[id, default: []] + recordedChildren(id) where seen.insert(child).inserted {
+                visit(child)
+                found.append(child)
+            }
+        }
+        visit(taskID)
+        return found
     }
 }

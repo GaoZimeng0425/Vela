@@ -207,7 +207,7 @@ final class AgentAssembly {
         }, screen: main.screenOccupancy, mcp: mcp, history: { [board] taskID in
             // 重启前结束的任务接着做:从看板上认它的种类、会话与轮次
             board.card(taskID: taskID).flatMap(WorkerAgentPool.Ended.init)
-        })
+        }, recordedChildren: { [board] in board.spawned(by: $0) })
         // 上次进程留下、没来得及跑的 Webhook / 定时直通事件:不自动跑,消息列表出来源标签标「未处理」
         pool.onDiscardedEntry = { [feed] event in
             feed.addUnprocessedInput(text: EntryEventText.title(event), source: EntryEventText.source(of: event.type) ?? .webhook,
@@ -252,22 +252,18 @@ final class AgentAssembly {
 
     /// 任务卡上的手动操作(放行、停止、读步骤全文)
     var taskActions: ChatTaskActions {
-        ChatTaskActions(approvals: approvals, stop: { [weak self] taskID in
-            guard let self else { return }
-            let spawned = TaskLineage(self.feed.tasks).unfinishedDescendants(of: taskID).map(\.taskID)
-            self.pool?.stopFromCard(taskID: taskID, spawned: spawned)
-        },
-        stepDetail: { [sessions] journalID, callID in
-            // 读文件放到后台,不卡界面
-            await sessions.taskStepResult(sessionID: journalID, callID: callID)
-        },
-        stepUsage: { [sessions] journalID, callID in
-            await sessions.stepUsage(sessionID: journalID, callID: callID).map(TaskTokenUsage.init)
-        },
-        backfill: { [weak self] taskID in
-            guard let self, let card = board.card(taskID: taskID) else { return }
-            backfill.request(card)
-        })
+        ChatTaskActions(approvals: approvals, stop: { [weak self] taskID in self?.pool?.stopFromCard(taskID: taskID) },
+                        stepDetail: { [sessions] journalID, callID in
+                            // 读文件放到后台,不卡界面
+                            await sessions.taskStepResult(sessionID: journalID, callID: callID)
+                        },
+                        stepUsage: { [sessions] journalID, callID in
+                            await sessions.stepUsage(sessionID: journalID, callID: callID).map(TaskTokenUsage.init)
+                        },
+                        backfill: { [weak self] taskID in
+                            guard let self, let card = board.card(taskID: taskID) else { return }
+                            backfill.request(card)
+                        })
     }
 }
 
