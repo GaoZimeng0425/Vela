@@ -55,6 +55,7 @@ case "$1 $2" in
       fail) exit 1 ;;
       half) [ ! -e .build/workspace-state.json ] || exit 1 ;;
     esac ;;
+  "build --build-tests") [ "${FAKE_BUILD:-ok}" != fail ] || exit 1 ;;
   "test "*)
     case "${FAKE_TEST:-ok}" in
       fail) exit 1 ;;
@@ -307,6 +308,14 @@ begin "feat-done: 测试失败不合并"
 run env FAKE_TEST=fail sh -c 'cd "$1" && git feat-done d1' x "$MAIN"
 not_merged d1
 check "没跑 swift test" grep -q ": test" "$SWIFT_LOG"
+check "没说为什么全部跑" has "跑全部 Swift 测试:还没有编译索引"
+
+begin "feat-done: 测试编译不过不合并"
+: >"$SWIFT_LOG"
+run env FAKE_BUILD=fail sh -c 'cd "$1" && git feat-done d1' x "$MAIN"
+not_merged d1
+check "没说编译没过" has "编译没过"
+refute "编译没过还去跑测试" grep -q ": test" "$SWIFT_LOG"
 
 begin "feat-done: 测试超时不合并"
 run env FAKE_TEST=hang VELA_SWIFT_TEST_LIMIT=1 sh -c 'cd "$1" && git feat-done d1' x "$MAIN"
