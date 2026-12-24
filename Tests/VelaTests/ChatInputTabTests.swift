@@ -10,7 +10,20 @@ import TestWaits
 struct ChatInputTabTests {
     private final class Draft: ObservableObject { @Published var text = "" }
 
-    /// 输入框前后各一个文字框:系统没开「键盘导航」时 Tab 也停在文字框上,结果不随机器的设置变
+    /// 停得住焦点的最小视图:系统没开「键盘导航」时 Tab 也停在它上面,结果不随机器的设置变。
+    /// 不用系统的文字框:它拿到焦点,系统会带起远程的小界面、在后台线程上初始化输入法,偶尔让整个测试进程崩掉
+    private final class StopView: NSView {
+        var name = ""
+        override var acceptsFirstResponder: Bool { true }
+    }
+
+    private struct Stop: NSViewRepresentable {
+        let name: String
+        func makeNSView(context: Context) -> StopView { StopView() }
+        func updateNSView(_ view: StopView, context: Context) { view.name = name }
+    }
+
+    /// 输入框前后各一个停得住焦点的视图
     private struct Form: View {
         @ObservedObject var draft: Draft
         let menu: ComposerMenuModel
@@ -18,16 +31,16 @@ struct ChatInputTabTests {
 
         var body: some View {
             VStack {
-                TextField("前", text: .constant("前一个"))
+                Stop(name: "前一个").frame(height: 20)
                 ChatInputField(text: $draft.text, focusToken: 0, onSubmit: {}, height: $height, menu: menu).frame(height: height)
-                TextField("后", text: .constant("后一个"))
+                Stop(name: "后一个").frame(height: 20)
             }
             .padding()
         }
     }
 
-    /// 焦点在哪一个框:文字框编辑时第一响应者是窗口的公用编辑器,认它里面的字
-    private func focus(in window: NSWindow) -> String? { (window.firstResponder as? NSTextView)?.string }
+    /// 焦点停在前后哪一个视图上;在别处是空的
+    private func focus(in window: NSWindow) -> String? { (window.firstResponder as? StopView)?.name }
 
     private func press(shift: Bool, in window: NSWindow) {
         let characters = shift ? "\u{19}" : "\t"
