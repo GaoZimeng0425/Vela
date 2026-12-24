@@ -40,11 +40,6 @@ extension HotkeyAction {
 public enum ChatWindowHotkey {
     public static let displayName = "对话窗口"
 
-    @MainActor
-    public static var comboLabel: String? {
-        KeyboardShortcuts.getShortcut(for: .velaChatWindow)?.description
-    }
-
     /// 热键松开时调用 `action`(切换对话窗口;不走按住判定,松开触发免按住连发)。
     @MainActor
     public static func onToggle(_ action: @escaping @MainActor () -> Void) {

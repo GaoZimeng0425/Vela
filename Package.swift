@@ -59,6 +59,8 @@ let package = Package(
             "Provider", "CommonTools", "ComputerUse", "ScreenContext", "AgentCore", "EventCore", "TaskBoard", "Memory", "SecretVault",
             "MCPServer", "RemoteBridge", "ProcessRunner",
             .product(name: "MarkdownUI", package: "swift-markdown-ui"),
+            // 菜单的键位列显示录下的热键(AppMenu)
+            .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
         ]),
         .target(name: "HotkeyCenter", dependencies: ["KeyboardShortcuts"]),
         .target(name: "AudioIn"),
