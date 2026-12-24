@@ -82,11 +82,13 @@ extension WorkerAgentPool {
             for item in notices { emitUndelivered(taskID, handle: item.handle, of: .notice, reason: failure ?? "已被停止") }
             // 本来就接不上:那条停止什么都没停下
             if failure != nil { revival.stops.forEach { emitUndelivered(taskID, handle: $0, of: .stop) } }
-            return
+            return resumeStranded()
         }
         let task = WorkerTask(taskID: taskID, kind: past.kind, instruction: past.instruction, triggerSeq: first.handle.event.seq,
                               rootSeq: first.handle.event.rootSeq, round: past.round + 1, resumes: sessionID)
         waiting.append(Waiting(task: task, dispatch: first.handle, notices: notices.map(\.message)))
+        // 接上了就重新算活着的:早先随整棵停过的记号作废
+        delegations.cascadeStopped.remove(taskID)
         let peersOnly = notices.allSatisfy { AgentNotice.sender(of: $0.handle.event) != AgentProfile.mainID }
         peerStreaks[taskID] = peersOnly ? peerStreaks[taskID, default: 0] + 1 : nil
         emitRestart(task, handle: first.handle)

@@ -63,7 +63,8 @@ extension WorkerAgentPool {
         let token = UUID()
         let tail = Task { @MainActor [weak self] in
             await previous?.value
-            if await handle.emit(event) == nil { self?.transitFailed(event) }
+            let sent = await handle.emit(event) != nil
+            await self?.checkTransit(event, sent: sent, handle: handle)
             // 自己是这件任务最后排的一条才清掉队尾:后面又排了新的就留着
             if self?.emitTails[taskID]?.token == token { self?.emitTails[taskID] = nil }
         }

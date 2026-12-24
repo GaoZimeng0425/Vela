@@ -236,7 +236,10 @@ final class WorkerAgentPool {
         let byUser = handle == nil && !cascaded
         if outstanding(taskID) > 0 { running[taskID]?.stoppedWhileWaiting = true }
         stopDescendants(of: taskID)
-        if cascaded, isActive(taskID) || delegations.unarrived.contains(taskID) { delegations.cascaded.insert(taskID) }
+        if cascaded {
+            delegations.cascadeStopped.insert(taskID)
+            if isActive(taskID) || delegations.unarrived.contains(taskID) { delegations.cascaded.insert(taskID) }
+        }
         // 正在核对旧会话:取消这次重开
         if reviving[taskID] != nil {
             if let handle {
@@ -305,6 +308,7 @@ final class WorkerAgentPool {
             waiting.remove(at: index)
             start(next, runner: runner)
         }
+        resumeStranded()
     }
 
     private func hasRoom(for profile: AgentProfile) -> Bool {

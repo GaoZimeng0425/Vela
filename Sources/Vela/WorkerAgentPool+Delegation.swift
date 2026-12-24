@@ -48,7 +48,6 @@ extension WorkerAgentPool {
         guard let handle = dispatchHandle(of: parent) else { return .failure("现在发不了事件(这一次运行已经结束)") }
         let type = "task.\(kind).stop"
         guard await handle.canDeliver(type: type, to: kind) else { return .failure("没有发出去:路由表里没有这条(\(type) → \(kind))") }
-        delegations.stoppedByParent.insert(target)
         let event = SourceEvent(id: "\(target):stop:\(UUID().uuidString.prefix(8))", type: type, subject: target,
                                 summary: "已发出停止:任务 \(target)", body: .object(["by": .string(parent)]))
         guard await handle.emit(event) != nil else { return .failure("没有发出去(事件没记下)") }
@@ -99,16 +98,18 @@ extension WorkerAgentPool {
         let taskID = run.task.taskID
         let pending = outstanding(taskID)
         guard !mail.isEmpty || pending > 0 else { return false }
-        screen.release(id: taskID)
+        // 放屏幕会当场转一遍队列:先记成在等,手上有话的先排进队,不然会被当成没人可等
         suspended[taskID] = SuspendedTask(task: run.task, dispatch: run.dispatch, result: result)
-        if mail.isEmpty {
+        if !mail.isEmpty {
+            wake(taskID, mail)
+            screen.release(id: taskID)
+        } else {
+            screen.release(id: taskID)
             let note = "在等 \(pending) 件"
             emitProgress(run.task, .step(tool: TaskDispatchReceipt.toolName, note: note, callID: "wait-\(UUID().uuidString.prefix(8))",
                                          detail: note, ok: true), handle: run.dispatch)
-            pump()
-        } else {
-            wake(taskID, mail)
         }
+        pump()
         return true
     }
 
@@ -120,13 +121,13 @@ extension WorkerAgentPool {
         pump()
     }
 
-    /// 等着的任务再没有什么可等的了(下级是它自己停掉的,之类):交它最后那份结果
-    func settle(_ taskID: String) {
-        guard let held = suspended[taskID], outstanding(taskID) == 0 else { return }
-        suspended[taskID] = nil
-        delegations.delivered[taskID] = nil
-        remember(held.task, sessionID: held.result.journalID, halt: nil)
-        emitResult(held.task, handle: held.dispatch, result: held.result)
+    /// 兜底:在等的任务名下已经没有一件还没结束的(接着做没接上、又被停了之类,没有结果会来),叫起来接着做
+    func resumeStranded() {
+        for taskID in suspended.keys.sorted() where outstanding(taskID) == 0 {
+            let text = EventInputLabel.render(source: .task, title: "派出去的任务都结束了", body: "没有新的结果要读,接着做完手上的事")
+            wake(taskID, [UserMessage(id: "\(Self.resultMessagePrefix)stranded-\(UUID().uuidString.prefix(8))",
+                                      content: [.text(TextBlock(text: text))], source: .user)])
+        }
     }
 
     // MARK: - 结果回给谁
@@ -165,11 +166,12 @@ extension WorkerAgentPool {
         delegations.parents[taskID] == sender && isOpen(sender) ? sender : nil
     }
 
-    /// 发给某件任务的事件没交成:别让它一直等
-    func transitFailed(_ event: SourceEvent) {
-        guard case .object(let body) = event.body, case .string(let recipient)? = body["to"] else { return }
-        arrived(recipient)
-        settle(recipient)
+    /// 交出去的结果到不了收件任务的节点(没记下,或重载后路由没了):不靠事件,直接交给它
+    func checkTransit(_ event: SourceEvent, sent: Bool, handle: EmitHandle) async {
+        guard let address = ResultAddress(event.body) else { return }
+        if sent, await handle.canDeliver(type: event.type, to: address.kind) { return }
+        arrived(address.taskID)
+        hand(event, emit: handle, to: address.taskID)
     }
 
     private func arrived(_ recipient: String) {
@@ -179,13 +181,18 @@ extension WorkerAgentPool {
 
     /// 干活 Agent 节点收到结果三类:不是发给本节点任务的不读
     func receiveResult(_ event: SubscriberEvent, emit: EmitHandle, node: String) {
-        guard case .object(let body) = event.body, case .string(let recipient)? = body["to"],
-              case .string(let kind)? = body["toKind"], kind == node else { return }
+        guard let address = ResultAddress(event.body), address.kind == node else { return }
+        let source = SourceEvent(id: "\(event.seq)", type: event.type, subject: event.subject, summary: event.summary, body: event.body)
         // 上次进程留下的:收件的任务已经断了,往上交
-        guard event.seq > startupBoundary else { return forward(event, emit: emit, past: recipient) }
-        arrived(recipient)
-        guard isOpen(recipient) else { return forward(event, emit: emit, past: recipient) }
-        guard let message = resultMessage(event) else { return settle(recipient) }
+        guard event.seq > startupBoundary else { return forward(source, emit: emit, past: address.taskID) }
+        arrived(address.taskID)
+        hand(source, emit: emit, to: address.taskID)
+    }
+
+    /// 交给收件的任务;它收场了、正在被停的不叫它,往上交
+    private func hand(_ event: SourceEvent, emit: EmitHandle, to recipient: String) {
+        guard isOpen(recipient), !isStopping(recipient) else { return forward(event, emit: emit, past: recipient) }
+        let message = resultMessage(event)
         delegations.delivered[recipient, default: [:]][message.id] = (event, emit)
         if suspended[recipient] != nil {
             wake(recipient, [message])
@@ -194,26 +201,25 @@ extension WorkerAgentPool {
         }
     }
 
-    /// 和主 Agent 读结果同一个写法(标成资料、行首〔转义);派活方自己停的那件不用再说
-    private func resultMessage(_ event: SubscriberEvent) -> UserMessage? {
+    /// 和主 Agent 读结果同一个写法(标成资料、行首〔转义)
+    private func resultMessage(_ event: SourceEvent) -> UserMessage {
         let taskID = event.subject ?? "?"
         let fields = MainAgentPort.fields(event.body)
-        let stoppedBySelf = event.type == "task.failed" && fields["reason"] == "stopped"
-            && delegations.stoppedByParent.remove(taskID) != nil
-        guard !stoppedBySelf else { return nil }
-        let (title, text) = MainAgentPort.result(event, fields) ?? ("任务 \(taskID) 已停止", "它被停掉了,没有结果")
-        return UserMessage(id: "\(Self.resultMessagePrefix)\(event.seq)",
+        // 主 Agent 不读非用户停的那种;派活方要读:它还在等这一件
+        let (title, text) = MainAgentPort.result(type: event.type, subject: taskID, summary: event.summary, fields)
+            ?? ("任务 \(taskID) 已停止", "这件被停掉了,没有结果")
+        return UserMessage(id: "\(Self.resultMessagePrefix)\(event.id)",
                            content: [.text(TextBlock(text: EventInputLabel.render(source: .task, title: title, body: text)))],
                            source: .user)
     }
 
-    /// 收件的任务收场了:沿派活链往上再交一次(看板不认带 `forwarded` 的,不重复记账)
-    private func forward(_ event: SubscriberEvent, emit: EmitHandle, past recipient: String) {
-        guard case .object(var body) = event.body else { return }
+    /// 收件的任务收场了:沿派活链往上再交一次(看板不认带 `forwarded` 的,不重复记账);整棵一起停掉的到此为止
+    private func forward(_ event: SourceEvent, emit: EmitHandle, past recipient: String) {
+        guard !delegations.cascadeStopped.contains(recipient), case .object(var body) = event.body else { return }
         body["to"] = nil
         body["toKind"] = nil
         body["forwarded"] = .bool(true)
-        let copy = SourceEvent(id: "\(event.subject ?? "?"):forward:\(event.seq)", type: event.type, subject: event.subject,
+        let copy = SourceEvent(id: "\(event.subject ?? "?"):forward:\(event.id)", type: event.type, subject: event.subject,
                                summary: event.summary, body: .object(body))
         emitInOrder(event.subject ?? recipient, handle: emit, addressed(copy, to: openAncestor(of: recipient)))
     }

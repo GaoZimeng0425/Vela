@@ -15,11 +15,11 @@ struct WorkerDelegations {
     /// 发给某个派活方、还没送到的结果与「没送到」
     var resultsInTransit: [String: Int] = [:]
     /// 交给派活方、它可能还没读到的结果(消息 id → 原事件):它收场了就把没读的往上交
-    var delivered: [String: [String: (event: SubscriberEvent, emit: EmitHandle)]] = [:]
-    /// 派活方自己停掉的:那份「已停止」不用再告诉它
-    var stoppedByParent: Set<String> = []
-    /// 上级被停、连带停下的:结果不叫醒任何人
+    var delivered: [String: [String: (event: SourceEvent, emit: EmitHandle)]] = [:]
+    /// 正在连带停下、结果还没交出的:它的结果不叫醒任何人
     var cascaded: Set<String> = []
+    /// 随整棵一起停掉过的:发给它的结果不再往上交
+    var cascadeStopped: Set<String> = []
     /// 派活事件还没送到就被停了:值 = 是不是用户在卡上点的
     var stoppedBeforeArrival: [String: Bool] = [:]
     /// 每件任务发过几次一模一样的派活、捎话(按整件任务累计)
@@ -47,6 +47,19 @@ struct WorkerDelegations {
             current = parents[next]
         }
         return false
+    }
+}
+
+/// 结果事件写给哪件任务。`to` / `toKind` 是程序写的编号;读不出就当没写,归主 Agent——不能两边都不认
+struct ResultAddress: Equatable {
+    let taskID: String
+    let kind: String
+
+    init?(_ body: JSON) {
+        guard case .object(let object) = body, case .string(let taskID)? = object["to"], case .string(let kind)? = object["toKind"],
+              TaskDispatchReceipt.isWellFormedTaskID(taskID), TaskDispatchReceipt.isWellFormedTaskID(kind) else { return nil }
+        self.taskID = taskID
+        self.kind = kind
     }
 }
 

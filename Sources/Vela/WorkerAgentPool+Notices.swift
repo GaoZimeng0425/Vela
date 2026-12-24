@@ -67,6 +67,7 @@ extension WorkerAgentPool {
     func noticeArrived(_ taskID: String) {
         let left = delegations.noticesInTransit[taskID, default: 0] - 1
         delegations.noticesInTransit[taskID] = left > 0 ? left : nil
+        resumeStranded()
     }
 
     /// 用户说话了:各任务从头数

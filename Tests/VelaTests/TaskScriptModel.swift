@@ -1,6 +1,7 @@
 import AgentCore
 import EventCore
 import Foundation
+import SecretVault
 import TaskBoard
 import Testing
 import TestTempRoot
@@ -129,12 +130,16 @@ struct DispatchRig {
 
     static func make(_ model: TaskScriptModel, routes: RouteTable = BuiltinRoutes.table, store: EventStore? = nil,
                      boundary: Int? = nil, sessions: AgentSessions? = nil,
+                     masker: SecretMasker? = nil,
                      afterRunReturned: (@MainActor (String) async -> Void)? = nil,
                      gate: (@MainActor (WorkerAgentRunner.GatePoint, String) async -> Void)? = nil) async throws -> DispatchRig {
         let rig = await WorkerAgentPoolTests().makeRig(
             WorkerAgentPoolTests.Model([]), routes: routes, store: store, boundary: boundary,
             profiles: [AgentProfile.desktop, helper], sessions: try sessions ?? freshSessions(), afterRunReturned: afterRunReturned,
-            gate: gate, wrap: { _ in model })
+            gate: gate, wrap: { _ -> any LanguageModel in
+                if let masker { return MaskingModel(inner: model, masker: masker) }
+                return model
+            })
         let signal = rig.signal
         model.onRequest = { signal.fire() }
         var next = 0
@@ -171,8 +176,7 @@ struct DispatchRig {
     /// 主 Agent 会读的结果:没写收件人的
     func upstream(_ taskID: String) -> [SubscriberEvent] {
         (events("task.completed") + events("task.failed")).filter { event in
-            guard event.subject == taskID, case .object(let body) = event.body else { return false }
-            return body["to"] == nil
+            event.subject == taskID && ResultAddress(event.body) == nil
         }
     }
 
