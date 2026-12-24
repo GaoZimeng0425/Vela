@@ -120,6 +120,8 @@ final class WorkerAgentPool {
     var recordedChildren: @MainActor () -> [String: [String]]
     /// 测试用:捎话查过路由、事件还没交出
     var beforeNoticeEmit: (@MainActor () async -> Void)?
+    /// 测试用闸门:任务池派活、停任务、交结果时,事件交给 hub 之前与之后各调一次(换路由表用)
+    var routeProbe: (@MainActor (_ type: String, _ sent: Bool) async -> Void)?
     /// 每件任务交事件的队尾(同一件任务的事件按先后交回 hub)
     var emitTails: [String: (token: UUID, task: Task<Void, Never>)] = [:]
     /// 每件任务已发的进度条数(进度事件的 id = 任务号:序号)
@@ -238,7 +240,7 @@ final class WorkerAgentPool {
     }
 
     /// 停这一件本身(整棵怎么停见 `stop`)。handle:那条停止事件的句柄(卡上点的为 nil);cascaded:上级被停、连带停它
-    func stopOne(_ taskID: String, handle: EmitHandle?, cascaded: Bool, stoppedBelow: Int = 0) {
+    func stopOne(_ taskID: String, handle: EmitHandle?, cascaded: Bool) {
         let byUser = handle == nil && !cascaded
         if cascaded {
             delegations.marks[taskID, default: RoundMarks()].cascadeStopped = true
@@ -277,7 +279,7 @@ final class WorkerAgentPool {
         } else if delegations.unarrived.contains(taskID) {
             delegations.marks[taskID, default: RoundMarks()].stoppedBeforeArrival = byUser
         } else if let handle {
-            emitUndelivered(taskID, handle: handle, of: .stop, stoppedBelow: stoppedBelow)
+            emitUndelivered(taskID, handle: handle, of: .stop)
         }
     }
 

@@ -197,7 +197,9 @@ enum TaskCardTransition {
             guard current.column.isFinished else {
                 throw TaskCardMismatch("任务 \(taskID) 还没结束(\(current.column.rawValue)),「没送到」套不上")
             }
-            current.handlings.append(handling(event, .undelivered))
+            var handled = handling(event, .undelivered)
+            handled.stoppedBelow = (try? TaskEventBody.decode(TaskEventBody.Undelivered.self, from: event.body))?.stoppedBelow ?? 0
+            current.handlings.append(handled)
             return current
         case .progress:
             let body = try decode(TaskEventBody.Progress.self, event)

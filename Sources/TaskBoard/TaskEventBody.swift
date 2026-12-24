@@ -19,6 +19,11 @@ enum TaskEventBody {
         }
     }
 
+    /// task.undelivered:看板只读「停止到的时候它自己早结束了、停掉了下面几件」
+    struct Undelivered: Decodable {
+        let stoppedBelow: Int?
+    }
+
     /// task.progress:{"phase": 见 ProgressPhase, "tool": 工具名, "callID": 调用 id, "detail": 这一步的说明(stepStart、step),
     /// "note": 一句话结果, "ok": 成没成(step), "journalID": 会话记录 id(start), "round": 第几轮(restart)}。
     /// `detail`、`ok` 与 stepStart 是 2026-12-23 加的,早先的事件没有

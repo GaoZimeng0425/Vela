@@ -138,6 +138,8 @@ public struct TaskHandling: Sendable, Equatable {
     public let actor: String
     public let at: TimeInterval
     public let action: TaskHandlingAction
+    /// action 是 undelivered 时:不为 0 = 停止到的时候它自己早结束了,停掉了它派出的这么多件
+    public internal(set) var stoppedBelow = 0
 }
 
 /// 一张任务卡(ADR-0024 4.6 第 3 条):状态全由事件算出,不另存。

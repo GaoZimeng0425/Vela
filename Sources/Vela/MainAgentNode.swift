@@ -35,6 +35,7 @@ final class MainAgentPort {
     private var handles: [String: EmitHandle] = [:]
     /// 最近收下的一条输入的句柄:只有系统插话的那一轮没有带句柄的输入,派活、捎话用它发(不为插话新造来源)
     private var lastHandle: EmitHandle?
+    private var hub: EventHub?
     /// 用户说话了(语音、打字、手机):任务池的「被别的任务叫醒几次」从头数(ADR-0043)
     var onUserInput: (@MainActor () -> Void)?
     /// skill 库:用户的话里 `$名字` 点名的,正文附进这条输入的账(ADR-0030);nil = 不认点名
@@ -61,6 +62,7 @@ final class MainAgentPort {
         let port = MainAgentPort(runner: runner, startupBoundary: boundary, pendingAtStartup: pending, skills: skills) { seq in
             try? store?.events(in: seq...seq).events.first?.type
         }
+        port.hub = hub
         await port.reattachHandles(hub: hub)
         return port
     }
@@ -72,6 +74,12 @@ final class MainAgentPort {
             handles[id] = handle
             lastHandle = handle
         }
+    }
+
+    /// 派活事件记下了、却没投给干活 Agent:以 app 的名义给那张卡补一条「已停止」(主 Agent 的产出里没有结果类),不留在「已派」
+    func closeUndispatched(_ taskID: String, after sent: SubscriberEvent) async {
+        let event = WorkerAgentPool.resultEvent(taskID, result: WorkerAgentPool.unroutedResult)
+        await hub?.receive(event, from: BuiltinRoutes.appSource, after: sent)
     }
 
     /// 还留着的句柄数(测试用)

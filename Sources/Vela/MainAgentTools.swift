@@ -127,7 +127,11 @@ final class MainAgentTools: ToolExecuting {
         guard let taskID = freshTaskID() else { return .failure("发不出不重复的任务号,稍后再试") }
         let event = SourceEvent(id: "\(taskID):dispatch", type: "task.\(kind)", subject: taskID,
                                 summary: String(instruction.prefix(80)), body: .object(["instruction": .string(instruction)]))
-        guard await handle.emit(event) != nil else { return .failure("任务没有发出去(路由表不收 task.\(kind))") }
+        guard let sent = await handle.emit(event) else { return .failure("任务没有发出去(路由表不收 task.\(kind))") }
+        guard await handle.wasRouted(sent, to: kind) else {
+            await port?.closeUndispatched(taskID, after: sent)
+            return .failure("没有派出去:路由表里现在没有这条(task.\(kind) → \(kind))")
+        }
         dispatchedKinds[taskID] = kind
         return .success(TaskDispatchReceipt.render(taskID: taskID, kind: kind, note: "结果回来会作为「任务结果」输入叫醒你,不必等。"))
     }
@@ -149,7 +153,10 @@ final class MainAgentTools: ToolExecuting {
         guard let handle = port?.currentHandle else { return .failure("现在发不了事件(没有当前输入)") }
         let event = SourceEvent(id: "\(taskID):\(suffix):\(UUID().uuidString.prefix(8))", type: "task.\(kind).\(suffix)",
                                 subject: taskID, summary: done, body: .object(body))
-        guard await handle.emit(event) != nil else { return .failure("没有发出去(路由表不收 task.\(kind).\(suffix))") }
+        guard let sent = await handle.emit(event) else { return .failure("没有发出去(路由表不收 task.\(kind).\(suffix))") }
+        guard await handle.wasRouted(sent, to: kind) else {
+            return .failure("没有发出去:路由表里现在没有这条(task.\(kind).\(suffix) → \(kind))")
+        }
         return .success(done + "(任务已经结束的话会回「没送到」)")
     }
 

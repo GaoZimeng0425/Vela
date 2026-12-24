@@ -129,10 +129,9 @@ final class PhoneTaskSource: RemoteTaskSource {
             $0.endedAtMs = ms(card.endedAt)
             $0.steps = card.steps.map { step($0, fills: fills) }
             // 等待那一步只是展示,不算一步(同 Mac 的统计)
-            let entry = TaskFeedBridge.entry(card)
-            $0.stepCount = Int32(entry.steps.count { $0.tool != ToolActivity.waitStep })
+            $0.stepCount = Int32(card.steps.count { !TaskFeedBridge.isWait($0) })
             if let by = card.dispatchedBy { $0.dispatchedBy = by }
-            if entry.isWaiting { $0.waiting = true }
+            if TaskFeedBridge.isWaiting(card) { $0.waiting = true }
             if card.round > 1 { $0.round = Int32(card.round) }
             $0.conclusion = card.conclusion ?? ""
             if let reason = card.failureReason {
@@ -162,7 +161,8 @@ final class PhoneTaskSource: RemoteTaskSource {
                         $0.text = "要求停止"
                     case .undelivered:
                         $0.action = .undelivered
-                        $0.text = "捎话或停止没送到"
+                        $0.text = handling.stoppedBelow > 0
+                            ? "它早已结束,停掉了它派出的 \(handling.stoppedBelow) 件" : "捎话或停止没送到"
                     }
                 }
             }

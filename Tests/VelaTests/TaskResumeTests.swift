@@ -123,6 +123,8 @@ struct TaskResumeTests {
         await notice(rig, "t2", "开始吧")
         await notice(rig, "t1", "再改改")
         await notice(rig, "nope", "在吗")
+        // 投递是异步的:前三句都回了话才撤运行器,不然它们到节点时看到的已经是「没有这种干活 Agent」
+        try await rig.until { undelivered(rig).count == 3 }
         rig.pool.replaceRunners([])
         await notice(rig, "t1", "还在吗")
         try await rig.until { undelivered(rig).count == 4 }

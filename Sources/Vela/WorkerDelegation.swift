@@ -24,6 +24,8 @@ struct WorkerDelegations {
     var repeats: [String: [String: Int]] = [:]
     /// 每条链(根事件序号)派了几件
     var chains: [Int: Int] = [:]
+    /// 停止事件序号 → 它让下面停了几件;回「没送到」时带上(停止当场没赶上、收尾时才回的也照样带)
+    var stoppedBelow: [Int: Int] = [:]
 
     mutating func adopt(_ child: String, kind: String, by parent: String) {
         parents[child] = parent

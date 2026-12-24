@@ -34,9 +34,18 @@ extension WorkerAgentPool {
         delegations.adopt(child, kind: kind, by: parent)
         let event = SourceEvent(id: "\(child):dispatch", type: type, subject: child, summary: String(instruction.prefix(80)),
                                 body: .object(["instruction": .string(instruction), "by": .string(parent)]))
-        guard await handle.emit(event) != nil else {
+        await routeProbe?(event.type, false)
+        let sent = await handle.emit(event)
+        await routeProbe?(event.type, true)
+        guard let sent else {
             delegations.disown(child)
             return .failure("任务没有发出去(事件没记下)")
+        }
+        guard await handle.wasRouted(sent, to: kind) else {
+            // 记下了、没投给干活 Agent:卡已经建了,补一条「已停止」,不留在「已派」;派活方也不等它
+            delegations.disown(child)
+            emitInOrder(child, handle: handle, Self.resultEvent(child, result: Self.unroutedResult))
+            return .failure("没有派出去:路由表刚换过,这条送不到 \(kind)")
         }
         afterDispatch?(child)
         return .success(TaskDispatchReceipt.render(
@@ -55,9 +64,12 @@ extension WorkerAgentPool {
                                 summary: "已发出停止:任务 \(target)", body: .object(["by": .string(parent)]))
         // 只记自己直接派的:停的是孙子时,等着它的那件中间任务并不知道,得告诉它
         if delegations.parents[target] == parent { delegations.marks[target, default: RoundMarks()].stoppedByParent = true }
-        guard await handle.emit(event) != nil else {
+        await routeProbe?(event.type, false)
+        let sent = await handle.emit(event)
+        await routeProbe?(event.type, true)
+        guard let sent, await handle.wasRouted(sent, to: kind) else {
             delegations.marks[target]?.stoppedByParent = false
-            return .failure("没有发出去(事件没记下)")
+            return .failure(sent == nil ? "没有发出去(事件没记下)" : "没有发出去:路由表刚换过,这条停不到 \(kind)")
         }
         return .success("已发出停止:任务 \(target)")
     }
@@ -175,12 +187,12 @@ extension WorkerAgentPool {
         delegations.parents[taskID] == sender && isOpen(sender) ? sender : nil
     }
 
-    /// 交出去之后核一遍到不到得了收件任务的节点(按此刻的路由;重载后路由或那种 agent 可能没了):
-    /// 到不了的往上走(最后到主 Agent),收件任务读到一句「送不回来」接着做;路由通、只是这条没记下的,直接交给它
-    func checkTransit(_ event: SourceEvent, sent: Bool, handle: EmitHandle) async {
+    /// 交出去之后核一遍有没有投给收件任务的节点(看记下的投递,投给谁在落库那一刻就定了;重载后那种 agent 可能没了):
+    /// 没投出去、此刻路由是通的,直接交给它;路由也不通的往上走(最后到主 Agent),收件任务读到一句「送不回来」接着做
+    func checkTransit(_ event: SourceEvent, sent: SubscriberEvent?, handle: EmitHandle) async {
         guard let address = ResultAddress(event.body) else { return }
+        if let sent, runners[address.kind] != nil, await handle.wasRouted(sent, to: address.kind) { return }
         let reachable = await handle.canDeliver(type: event.type, to: address.kind) && runners[address.kind] != nil
-        if sent, reachable { return }
         arrived(address.taskID)
         guard !reachable else { return hand(event, emit: handle, to: address.taskID) }
         forward(event, emit: handle, past: address.taskID)
@@ -302,10 +314,12 @@ extension WorkerAgentPool {
         let live = tree.contains(where: isUnsettled)
         // 在停下级之前记:停完下级它名下就没有没回来的了
         for id in tree where outstanding(id) > 0 { running[id]?.stoppedWhileWaiting = true }
-        // 停之前数:它自己早结束了的话,回给发停止的一方的是「下面停了几件」
-        let stoppedBelow = below.filter(isUnsettled).count
+        // 停之前数:它自己早结束了(或正在收尾、没赶上)的话,回给发停止的一方的是「下面停了几件」。
+        // 只数真的停下的(在跑、排队、在等、派活没送到),早做完、只是有话在路上的不算
+        let halting = below.filter { isActive($0) || delegations.unarrived.contains($0) }.count
+        if let handle, halting > 0 { delegations.stoppedBelow[handle.event.seq] = halting }
         if live { below.forEach { stopOne($0, handle: nil, cascaded: true) } }
-        stopOne(taskID, handle: handle, cascaded: false, stoppedBelow: stoppedBelow)
+        stopOne(taskID, handle: handle, cascaded: false)
         // 被停的这件自己早结束了、下面还有没结束的:它也记成停过,下级的话叫不起它
         if live { haltIfFinished(taskID) }
     }
