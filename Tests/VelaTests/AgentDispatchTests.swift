@@ -224,7 +224,7 @@ struct AgentDispatchTests {
         model.script("t1", [AgentCore.AssistantMessage(text: "", calls: calls), say("好了")])
         let rig = try await DispatchRig.make(model)
         var reminders: [Int] = []
-        rig.rig.pool.onLongChain = { reminders.append($0) }
+        rig.rig.pool.onLongChain = { count, _ in reminders.append(count) }
         await rig.dispatch("t1")
         try await rig.done("t1")
         #expect(rig.events("task.rewrite").count == 21 && reminders == [20])

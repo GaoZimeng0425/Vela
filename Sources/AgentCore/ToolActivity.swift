@@ -42,6 +42,7 @@ public enum ToolActivity {
         "dispatch_task": ("派活", ["instruction"]),
         noticeStep: ("捎话", ["notice"]),
         "stop_task": ("停止任务", ["task_id"]),
+        waitStep: ("在等", []),
         "search_history": ("翻记录", ["query", "entry", "task_id", "from"]),
         "save_note": ("记下", ["text", "delete"]),
         "load_skill": ("读技能", ["name"]),
@@ -57,6 +58,10 @@ public enum ToolActivity {
     /// 捎话与派活是同一个工具,给人看时分开叫;这个名字只用于展示,模型与会话记录里仍是工具原名
     public static let noticeStep = "dispatch_task.notice"
 
+    /// 干活 Agent 说完了、在等派出去的回来时记的那一步(ADR-0044)。只用于展示:事件里记的是派活工具,调用 id 以 `waitCallPrefix` 开头
+    public static let waitStep = "dispatch_task.wait"
+    public static let waitCallPrefix = "wait-"
+
     /// 展示用的工具名:捎话那种调用换成 `noticeStep`。分法与工具自己一致——有 task_id 的才是捎话,派活多填了 notice 的还是派活
     public static func name(of call: ToolCall) -> String {
         call.name == "dispatch_task" && text(call, ["task_id"]) != nil && text(call, ["notice"]) != nil ? noticeStep : call.name
@@ -68,6 +73,7 @@ public enum ToolActivity {
     /// 行首的动作:「正在执行」「已执行」「执行失败」「未执行」,别的工具同一规律。认不出的(多半是 MCP)是「已调用 server / 工具」。
     /// 被拦下的一律「未执行」加动作,只有跑命令不必再说一遍「执行」
     public static func phrase(of toolName: String, _ phase: ToolPhase) -> String {
+        if toolName == waitStep { return action(of: toolName) } // 不是一个做完的动作,不写「已」
         let verb = known[toolName].map { verbs[toolName] ?? $0.action } ?? "调用"
         let label = fallback(toolName: toolName)
         let target = label.isEmpty ? "" : " \(label)"

@@ -57,15 +57,26 @@ extension WorkerAgentPool {
         if let refusal = repeatRefusal(sender, "话:\(target)\n\(text)") { return .failure(refusal) }
         // 捎给下级的:送到之前也算「还没回来」(它做完了的,送到了才开下一轮)
         let toChild = delegations.parents[target] == sender
-        if toChild { delegations.noticesInTransit[target, default: 0] += 1 }
+        // 别的任务发的另记一份:停止时要算上,派活方在等几件不算
+        if toChild {
+            delegations.noticesInTransit[target, default: 0] += 1
+        } else {
+            delegations.peerNoticesInTransit[target, default: 0] += 1
+        }
         let result = await AgentNotice.send(by: sender, to: target, kind: kind, text: text, handle: handle,
                                             done: "已捎话给任务 \(target)(接不上的话会告诉主 Agent)")
-        if toChild, !result.ok { noticeArrived(target) }
+        if !result.ok { noticeArrived(target, from: sender) }
         return result
     }
 
-    /// 捎给下级的那句到了(或没发成)
-    func noticeArrived(_ taskID: String) {
+    /// `sender` 捎给它的那句到了(或没发成)
+    func noticeArrived(_ taskID: String, from sender: String) {
+        guard sender != AgentProfile.mainID else { return }
+        guard delegations.parents[taskID] == sender else {
+            let left = delegations.peerNoticesInTransit[taskID, default: 0] - 1
+            delegations.peerNoticesInTransit[taskID] = left > 0 ? left : nil
+            return
+        }
         let left = delegations.noticesInTransit[taskID, default: 0] - 1
         delegations.noticesInTransit[taskID] = left > 0 ? left : nil
         resumeStranded()

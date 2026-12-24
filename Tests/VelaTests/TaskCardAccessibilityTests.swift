@@ -60,6 +60,44 @@ struct TaskCardAccessibilityTests {
         }
     }
 
+    @Test("家谱那几行小字并在标题那一句里,读屏不念两遍;「停掉这 N 件」单独读得到、按得动")
+    func kinshipReadOnce() async throws {
+        let stopped = Stopped()
+        var parent = ChatFeed.TaskEntry(taskID: "p", kind: "desktop", instruction: "整理季度报告", stage: .running)
+        parent.dispatchedAt = 1
+        let mine = ChatFeed.TaskEntry(taskID: "t", kind: "desktop", instruction: "清理桌面", stage: .completed, dispatchedBy: "p")
+        let child = ChatFeed.TaskEntry(taskID: "c", kind: "desktop", instruction: "导出明细", stage: .running, dispatchedBy: "t")
+        let lineage = TaskLineage(["p": parent, "t": mine, "c": child])
+        let card = TaskCardRow(taskID: "t", entry: mine, actions: ChatTaskActions(approvals: nil, stop: { stopped.ids.append($0) },
+                                                                                  stepDetail: { _, _ in nil }),
+                               kinship: TaskKinship("t", in: lineage))
+        try await Self.withWindow(card) { window in
+            let button = try await Self.item(window) { $0 == "停掉这 1 件" }
+            let texts = ChatWindowApprovalProbe.items(in: window).map(\.text)
+            #expect(texts.filter { $0.contains("由「整理季度报告」派出") }.count == 1, "\(texts)")
+            #expect(texts.filter { $0.contains("它派出的还有 1 件没做完") }.count == 1, "\(texts)")
+            ChatWindowApprovalProbe.click(button, in: window)
+            #expect(stopped.ids == ["t"])
+        }
+    }
+
+    @Test("「停掉这 N 件」那几行只在卡上缩进一级,浮窗里与上面对齐")
+    func leftoverIndent() async throws {
+        var mine = ChatFeed.TaskEntry(taskID: "t", kind: "desktop", instruction: "清理桌面", stage: .completed)
+        mine.dispatchedAt = 1
+        let child = ChatFeed.TaskEntry(taskID: "c", kind: "desktop", instruction: "导出明细", stage: .running, dispatchedBy: "t")
+        let kinship = TaskKinship("t", in: TaskLineage(["t": mine, "c": child]))
+        var left: [Bool: CGFloat] = [:]
+        for onCard in [true, false] {
+            try await Self.withWindow(TaskLeftoverLine(kinship: kinship, stop: {}, onCard: onCard)
+                .frame(maxWidth: .infinity, alignment: .leading), width: 160) { window in
+                    let button = try await Self.item(window) { $0 == "停掉这 1 件" }
+                    left[onCard] = button.frame.minX - window.frame.minX
+                }
+        }
+        #expect(try #require(left[true]) - #require(left[false]) == ActivityMetrics.childInset, "\(left)")
+    }
+
     @Test("轮的组头、工具组头、步骤行:点得到的高度不小于 20pt")
     func headers() async throws {
         let feed = ChatFeed()

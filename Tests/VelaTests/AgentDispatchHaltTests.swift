@@ -69,6 +69,29 @@ struct AgentDispatchHaltTests {
         #expect(rig.rig.board.rejections.isEmpty, "\(rig.rig.board.rejections)")
     }
 
+    @Test("停一件整棵早已结束的任务:下级不记停过,接着做时它照样叫得起下级", arguments: [true, false])
+    func stoppingEndedTreeMarksNothing(_ byUser: Bool) async throws {
+        let model = TaskScriptModel()
+        model.script("t1", [send("甲"), say("等它"), say("收口"), DispatchRig.call("dispatch_task", ["task_id": "c1", "notice": "再改改"]), say("等它改"), say("又收口")])
+        model.script("c1", [say("第一版"), say("第二版")])
+        let rig = try await DispatchRig.make(model)
+        await rig.dispatch("t1")
+        try await rig.done("t1")
+        await rig.rig.pool.drainEmits()
+        if byUser {
+            rig.rig.pool.stopFromCard(taskID: "t1")
+        } else {
+            await rig.rig.hub.receive(SourceEvent(id: "s", type: "task.desktop.stop", subject: "t1"), from: "main")
+            try await rig.until { !rig.events("task.undelivered").isEmpty }
+        }
+        await rig.rig.hub.receive(SourceEvent(id: "m", type: "task.desktop.notice", subject: "t1",
+                                              body: .object(["text": .string("接着做")])), from: "main")
+        try await rig.until { rig.rig.board.card(taskID: "c1")?.round == 2 && rig.column("c1") == .completed }
+        try await rig.until { rig.rig.board.card(taskID: "t1")?.round == 2 && rig.column("t1") == .completed }
+        await rig.rig.pool.drainEmits()
+        #expect(rig.rig.board.rejections.isEmpty, "\(rig.rig.board.rejections)")
+    }
+
     @Test("下级在收尾、主 Agent 的话刚到就停根:不开第 2 轮")
     func closingChildNotRevived() async throws {
         let model = TaskScriptModel()

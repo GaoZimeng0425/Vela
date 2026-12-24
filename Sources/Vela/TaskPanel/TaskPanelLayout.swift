@@ -25,11 +25,27 @@ enum TaskPanelLayout {
     static let finishedLimit = 30
 
     /// 列表:没结束的按派出先后、新的在上;已结束的按结束时刻、新的在上,最多 `finishedLimit` 张
+    /// (名下还有没做完的不受这个上限:「停掉这 N 件」在它卡上)
     static func list(_ tasks: [ChatFeed.TaskEntry]) -> (active: [ChatFeed.TaskEntry], finished: [ChatFeed.TaskEntry]) {
         let active = tasks.filter { !$0.stage.isFinished }.sorted { newer($0.dispatchedAt, $1.dispatchedAt, $0, $1) }
         let finished = tasks.filter(\.stage.isFinished)
             .sorted { newer($0.endedAt ?? $0.dispatchedAt, $1.endedAt ?? $1.dispatchedAt, $0, $1) }
-        return (active, Array(finished.prefix(finishedLimit)))
+        guard finished.count > finishedLimit else { return (active, finished) }
+        let holding = ancestors(of: active, in: tasks)
+        let older = finished.dropFirst(finishedLimit).filter { holding.contains($0.taskID) }
+        return (active, finished.prefix(finishedLimit) + older)
+    }
+
+    /// 这几件的各级上级;记号成环走到见过的为止
+    private static func ancestors(of entries: [ChatFeed.TaskEntry], in tasks: [ChatFeed.TaskEntry]) -> Set<String> {
+        let parents = Dictionary(tasks.compactMap { entry in entry.dispatchedBy.map { (entry.taskID, $0) } },
+                                 uniquingKeysWith: { first, _ in first })
+        var found: Set<String> = []
+        for entry in entries {
+            var next = parents[entry.taskID]
+            while let id = next, found.insert(id).inserted { next = parents[id] }
+        }
+        return found
     }
 
     /// 分列:看板的六列依次排开;每列里新的在上,已结束的三列合起来最多 `finishedLimit` 张

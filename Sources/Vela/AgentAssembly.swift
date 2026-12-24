@@ -207,7 +207,7 @@ final class AgentAssembly {
         }, screen: main.screenOccupancy, mcp: mcp, history: { [board] taskID in
             // 重启前结束的任务接着做:从看板上认它的种类、会话与轮次
             board.card(taskID: taskID).flatMap(WorkerAgentPool.Ended.init)
-        })
+        }, recordedChildren: { [board] in board.spawned(by: $0) })
         // 上次进程留下、没来得及跑的 Webhook / 定时直通事件:不自动跑,消息列表出来源标签标「未处理」
         pool.onDiscardedEntry = { [feed] event in
             feed.addUnprocessedInput(text: EntryEventText.title(event), source: EntryEventText.source(of: event.type) ?? .webhook,
@@ -215,8 +215,9 @@ final class AgentAssembly {
         }
         // 干活 Agent 能派的种类与主 Agent 是同一份(/reload 换了也跟着换)
         pool.dispatchKinds = { [tools] in tools.dispatchableKinds }
-        pool.onLongChain = { [feed] count in
-            feed.addNotice("这件事已经接连派出了 \(count) 件任务,还在继续;不想让它再派,在任务卡上点停止")
+        pool.onLongChain = { [feed, board] count, top in
+            let subject = board.card(taskID: top).map { "「\(TaskKinship.name(TaskFeedBridge.entry($0)))」" } ?? ""
+            feed.addNotice("\(subject)这件事已经接连派出 \(count) 件,还在继续。不想让它再派,在它的卡上停掉。")
         }
         self.pool = pool
         // 逐个接时中途可能有 /reload 换了一批(接节点要等 hub):接之前核对它还在,去掉的不再接回来

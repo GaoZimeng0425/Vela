@@ -43,6 +43,11 @@ public final class TaskLedger: @unchecked Sendable {
         lock.withLock { order.compactMap { cardsByID[$0] } }
     }
 
+    /// 这件派出的直接下级(派活事件里的 `by`),按建卡先后
+    public func spawned(by taskID: String) -> [String] {
+        lock.withLock { order.filter { cardsByID[$0]?.dispatchedBy == taskID } }
+    }
+
     /// 套不上而被跳过的事件(按处理先后)
     public var rejections: [TaskBoardRejection] {
         lock.withLock { rejected }
@@ -168,6 +173,7 @@ enum TaskCardTransition {
             let body = try decode(TaskEventBody.Dispatch.self, event)
             var created = TaskCard(taskID: taskID, kind: kind, instruction: body.instruction,
                                    column: .dispatched, dispatchedAt: event.recordedAt)
+            created.dispatchedBy = body.by
             created.handlings.append(handling(event, .moved(to: .dispatched)))
             return created
         case .notice(TaskEventType.mainKind):

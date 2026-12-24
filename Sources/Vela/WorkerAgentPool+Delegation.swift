@@ -114,7 +114,8 @@ extension WorkerAgentPool {
         } else {
             screen.release(id: taskID)
             let note = "在等 \(pending) 件"
-            emitProgress(run.task, .step(tool: TaskDispatchReceipt.toolName, note: note, callID: "wait-\(UUID().uuidString.prefix(8))",
+            let callID = ToolActivity.waitCallPrefix + String(UUID().uuidString.prefix(8))
+            emitProgress(run.task, .step(tool: TaskDispatchReceipt.toolName, note: note, callID: callID,
                                          detail: note, ok: true), handle: run.dispatch)
         }
         pump()
@@ -281,7 +282,7 @@ extension WorkerAgentPool {
         delegations.unarrived.remove(taskID)
         delegations.unarrivedKinds[taskID] = nil
         delegations.chains[rootSeq, default: 0] += 1
-        if delegations.chains[rootSeq] == Self.chainReminderCount { onLongChain?(Self.chainReminderCount) }
+        if delegations.chains[rootSeq] == Self.chainReminderCount { onLongChain?(Self.chainReminderCount, delegations.topmost(of: taskID)) }
         return delegations.marks[taskID]?.stoppedBeforeArrival
     }
 
@@ -293,7 +294,37 @@ extension WorkerAgentPool {
         ended[taskID] = past
     }
 
-    func stopDescendants(of taskID: String) {
-        for child in delegations.children[taskID, default: []] { stop(child, handle: nil, cascaded: true) }
+    /// 停一件连它派出的整棵一起停。handle:那条停止事件的句柄,卡上点的为 nil
+    func stop(_ taskID: String, handle: EmitHandle?) {
+        let below = descendants(of: taskID)
+        let tree = below + [taskID]
+        // 整棵里一件没结束的都没有:没有可停的,谁也不记停过(记了,以后接着做时它们叫不起来)
+        let live = tree.contains(where: isUnsettled)
+        // 在停下级之前记:停完下级它名下就没有没回来的了
+        for id in tree where outstanding(id) > 0 { running[id]?.stoppedWhileWaiting = true }
+        if live { below.forEach { stopOne($0, handle: nil, cascaded: true) } }
+        stopOne(taskID, handle: handle, cascaded: false)
+        // 被停的这件自己早结束了、下面还有没结束的:它也记成停过,下级的话叫不起它
+        if live { haltIfFinished(taskID) }
+    }
+
+    /// 本身在跑、排队、在等,或者有派活、捎话(谁发的都算)、结果还在路上
+    private func isUnsettled(_ taskID: String) -> Bool {
+        isActive(taskID) || delegations.unarrived.contains(taskID) || delegations.noticesInTransit[taskID, default: 0] > 0
+            || delegations.peerNoticesInTransit[taskID, default: 0] > 0 || delegations.resultsInTransit[taskID, default: 0] > 0
+    }
+
+    /// 整棵下级(不含自己),最下面的在前。直接下级是池子自己记的并上看板认得的;记号成环走到转回来为止
+    private func descendants(of taskID: String) -> [String] {
+        var seen: Set<String> = [taskID]
+        var found: [String] = []
+        func visit(_ id: String) {
+            for child in delegations.children[id, default: []] + recordedChildren(id) where seen.insert(child).inserted {
+                visit(child)
+                found.append(child)
+            }
+        }
+        visit(taskID)
+        return found
     }
 }
