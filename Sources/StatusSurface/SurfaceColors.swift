@@ -11,9 +11,12 @@ public enum SurfaceColors {
 
     /// 正文与图形,同 SwiftUI 的 `.primary`
     public static let text = Color.primary
-    /// 说明文字与输入框里的占位字:比主文字淡,又读得清。取主色的八成:两层玻璃、叠不叠一层填充、深浅两种外观、
+    /// 说明文字与输入框里的占位字:比主文字淡,又读得清。取主色的八成:窗口的底上叠不叠一层填充、深浅两种外观、
     /// 白灰黑三种桌面上都刚过 4.5 比 1(上屏量的,ADR-0027 第 13 节;取 78% 就有一处是 4.48)。不用系统的二级色:浅色的玻璃上它只有 2.6–3.0
     public static let secondaryText = Color.primary.opacity(0.8)
+    /// 浮起的一层(输入卡片、下拉单、审批卡)上的说明文字与灰图标:深色下提到 86%。窗口在前台时系统把那层玻璃画得更亮,
+    /// 八成在白桌面上只有 3.8;再实就和主文字分不出主次(ADR-0027 第 14 节)
+    public static let secondaryTextOnGlass = SystemInDark(light: secondaryText, dark: .primary.opacity(0.86))
     /// 点不了的控件上的字:要一眼看出它点不了,所以比说明文字更淡
     public static let disabledText = Color.secondary
 
@@ -30,7 +33,7 @@ public enum SurfaceColors {
                                         lightContrast: DesignTokens.Colors.Mac.orangeLightContrast)
     public static let blue = adaptive(light: DesignTokens.Colors.Mac.blueLight, dark: .blue,
                                       lightContrast: DesignTokens.Colors.Mac.blueLightContrast)
-    /// 可能落在 Liquid Glass 上的图标用这三个,颜色同上面的
+    /// 可能落在浮起的一层上的图标用这三个,颜色同上面的
     public static let greenOnGlass = SystemInDark(light: green, dark: .green)
     public static let orangeOnGlass = SystemInDark(light: orange, dark: .orange)
     public static let blueOnGlass = SystemInDark(light: blue, dark: .blue)
@@ -38,14 +41,19 @@ public enum SurfaceColors {
     public static let amber = adaptive(light: DesignTokens.Colors.Mac.amberLight, dark: DesignTokens.Colors.amber,
                                        lightContrast: DesignTokens.Colors.Mac.amberLightContrast,
                                        darkContrast: DesignTokens.Colors.Mac.amberDarkContrast)
+    /// 可能落在浮起的一层上的琥珀图标:深色下再亮一档。窗口在前台时原来那盏在自己的淡底上只有 2.7
+    public static let amberOnGlass = adaptive(light: DesignTokens.Colors.Mac.amberLight, dark: DesignTokens.Colors.Mac.amberRaisedDark,
+                                              lightContrast: DesignTokens.Colors.Mac.amberLightContrast,
+                                              darkContrast: DesignTokens.Colors.Mac.amberDarkContrast)
     /// 录音中的语音按钮的底;压在它上面的声纹条两种外观都是白的
     public static let recording = DesignTokens.Colors.recording
 
     // MARK: 淡底:同一个颜色降不透明度
 
-    /// 淡底两种外观都用亮的那个:拿深的铺底会发脏。深色下琥珀的底淡一点:22% 时图标在 Liquid Glass 上不到 3 比 1
+    /// 淡底两种外观都用亮的那个:拿深的铺底会发脏。深色下琥珀与绿的底淡一点:琥珀 22% 时图标在 Liquid Glass 上不到 3 比 1,
+    /// 绿 26% 时窗口在前台、白桌面,审批卡上「放行」两个字只有 4.3
     public static let amberTint = adaptive(light: DesignTokens.Colors.amberTint, dark: DesignTokens.Colors.Mac.amberTintDark)
-    public static let greenTint = Color.green.opacity(0.26)
+    public static let greenTint = adaptive(light: Color.green.opacity(0.26), dark: DesignTokens.Colors.Mac.greenTintDark)
     public static let blueTint = Color.blue.opacity(0.22)
     public static let redTint = Color.red.opacity(0.22)
 
@@ -59,14 +67,13 @@ public enum SurfaceColors {
     /// 细边与分隔线
     public static let edge = Color(nsColor: .separatorColor)
 
-    // MARK: 玻璃面(画法见 GlassCard)
+    // MARK: 玻璃面(画法见 GlassBase)
 
     public enum Glass {
-        /// 叠在毛玻璃上的那层纵深。只有深色叠:浅色的材质本身就够亮,黑字压得住
-        public static let shadeTop = adaptive(light: .clear, dark: DesignTokens.Colors.Mac.glassShadeTop)
-        public static let shadeBottom = adaptive(light: .clear, dark: DesignTokens.Colors.Mac.glassShadeBottom)
-        /// 卡顶那道受光。只有深色画:白光落在浅色玻璃上看不见
-        public static let highlight = adaptive(light: .clear, dark: DesignTokens.Colors.Glass.highlight)
+        /// 压在系统玻璃上的一层中性色,字与图标靠它读得清。浓淡是上屏量的(ADR-0027 第 14 节)
+        public static let veil = adaptive(light: DesignTokens.Colors.Mac.glassVeilLight, dark: DesignTokens.Colors.Mac.glassVeilDark)
+        /// 压在浮起的一层上的:只有深色压,而且很淡,它得比窗口的底亮一档
+        public static let raisedVeil = adaptive(light: .clear, dark: DesignTokens.Colors.Mac.glassRaisedVeilDark)
         /// 投影,只用来把玻璃和身后分开。浅色下减半:同样的黑落在亮的桌面上重得多
         public static let shadow = adaptive(light: .black.opacity(0.25), dark: .black.opacity(0.5))
         /// 系统开了「降低透明度」或「增强对比度」时,玻璃换成的不透明底与加重的边

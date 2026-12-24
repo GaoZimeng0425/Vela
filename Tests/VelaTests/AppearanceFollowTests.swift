@@ -20,7 +20,8 @@ struct AppearanceFollowTests {
             NSApp.appearance = NSAppearance(named: name)
             return try OffscreenInk(try #require(window.contentView), in: region)
         }
-        #expect(looks[0].background.luminance > 0.6 && looks[1].background.luminance < 0.05, "\(looks.map(\.background))", sourceLocation: sourceLocation)
+        // 浅色的玻璃垫的是黑桌面那一档(见 OffscreenInk),所以底只到 0.5 上下
+        #expect(looks[0].background.luminance > 0.45 && looks[1].background.luminance < 0.05, "\(looks.map(\.background))", sourceLocation: sourceLocation)
         #expect(looks.allSatisfy { $0.contrast >= 4.5 }, "\(looks.map(\.contrast))", sourceLocation: sourceLocation)
         #expect(looks[2].background == looks[0].background && looks[2].contrast == looks[0].contrast, sourceLocation: sourceLocation)
     }
@@ -196,6 +197,8 @@ struct AppearanceFollowTests {
         }
         #expect(try resolved(SurfaceColors.amber, .aqua) == [125, 80, 0])
         #expect(try resolved(SurfaceColors.amber, .darkAqua) == [255, 179, 64])
+        #expect(try resolved(SurfaceColors.amberOnGlass, .aqua) == [125, 80, 0])
+        #expect(try resolved(SurfaceColors.amberOnGlass, .darkAqua) == [255, 200, 112]) // 在前台时,原来那盏在自己的淡底上不到 3 比 1
         #expect(try resolved(SurfaceColors.green, .aqua) == [19, 100, 41])
         #expect(try resolved(SurfaceColors.red, .aqua) == [179, 19, 27])
         #expect(try resolved(SurfaceColors.orange, .aqua) == [154, 61, 0])

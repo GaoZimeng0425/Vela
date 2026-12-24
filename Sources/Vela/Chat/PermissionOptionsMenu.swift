@@ -39,7 +39,7 @@ struct PermissionOptionsMenu: View {
     /// 图标的颜色:标准档不抢眼(说明文字的灰),放宽与收紧都用颜色提醒现在不是标准档。字三档都是主色:当前是哪一档要一眼看清
     private static func tint(for mode: PermissionMode) -> AnyShapeStyle {
         switch mode {
-        case .standard: AnyShapeStyle(SurfaceColors.secondaryText)
+        case .standard: AnyShapeStyle(SurfaceColors.secondaryTextOnGlass)
         case .autoApprove: AnyShapeStyle(SurfaceColors.orangeOnGlass)
         case .readOnly: AnyShapeStyle(SurfaceColors.blueOnGlass)
         }
@@ -81,7 +81,7 @@ struct PermissionMenuList: View {
                         // 对勾的位置给每一行都留着(没选中的那行是透明的),三行的文字起止对齐
                         Image(systemName: "checkmark")
                             .font(DesignTokens.Typography.iconSm)
-                            .foregroundStyle(SurfaceColors.secondaryText)
+                            .foregroundStyle(SurfaceColors.secondaryTextOnGlass)
                             .opacity(mode == options.mode ? 1 : 0)
                     }
                     .composerPopupRow()

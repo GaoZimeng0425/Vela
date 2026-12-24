@@ -210,7 +210,7 @@ public struct GateButton: View {
         var tint: AnyShapeStyle {
             switch self {
             case .deny: AnyShapeStyle(SurfaceColors.text)
-            case .alwaysAllow: AnyShapeStyle(SurfaceColors.amber)
+            case .alwaysAllow: AnyShapeStyle(SurfaceColors.amberOnGlass)
             case .approve: AnyShapeStyle(SurfaceColors.greenOnGlass)
             }
         }

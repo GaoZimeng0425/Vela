@@ -50,7 +50,7 @@ struct DesignTokensTests {
         #expect(!text.contains("mobile"))
         // 只给 Mac 的颜色(colors.mac.*)自成一组
         #expect(text.contains("public enum Mac {"))
-        #expect(text.contains("public static let glassShadeTop = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.35)"))
+        #expect(text.contains("public static let glassVeilDark = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.6)"))
         #expect(text.contains("public static let amberLight = Color(.sRGB, red: 125 / 255, green: 80 / 255, blue: 0 / 255, opacity: 1.0)"))
     }
 

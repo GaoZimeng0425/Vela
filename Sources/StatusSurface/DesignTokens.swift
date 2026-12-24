@@ -75,11 +75,14 @@ public enum DesignTokens {
         }
 
         public enum Mac {
-            /// colors.mac.glass-shade-top · rgba(0, 0, 0, 0.35)
-            public static let glassShadeTop = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.35)
+            /// colors.mac.glass-veil-light · rgba(255, 255, 255, 0.50)
+            public static let glassVeilLight = Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 0.5)
 
-            /// colors.mac.glass-shade-bottom · rgba(0, 0, 0, 0.45)
-            public static let glassShadeBottom = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.45)
+            /// colors.mac.glass-veil-dark · rgba(0, 0, 0, 0.60)
+            public static let glassVeilDark = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.6)
+
+            /// colors.mac.glass-raised-veil-dark · rgba(0, 0, 0, 0.10)
+            public static let glassRaisedVeilDark = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.1)
 
             /// colors.mac.amber-light · #7D5000
             public static let amberLight = Color(.sRGB, red: 125 / 255, green: 80 / 255, blue: 0 / 255, opacity: 1.0)
@@ -90,8 +93,14 @@ public enum DesignTokens {
             /// colors.mac.amber-dark-contrast · #FFC870
             public static let amberDarkContrast = Color(.sRGB, red: 255 / 255, green: 200 / 255, blue: 112 / 255, opacity: 1.0)
 
+            /// colors.mac.amber-raised-dark · #FFC870
+            public static let amberRaisedDark = Color(.sRGB, red: 255 / 255, green: 200 / 255, blue: 112 / 255, opacity: 1.0)
+
             /// colors.mac.amber-tint-dark · rgba(255, 179, 64, 0.18)
             public static let amberTintDark = Color(.sRGB, red: 255 / 255, green: 179 / 255, blue: 64 / 255, opacity: 0.18)
+
+            /// colors.mac.green-tint-dark · rgba(48, 209, 89, 0.20)
+            public static let greenTintDark = Color(.sRGB, red: 48 / 255, green: 209 / 255, blue: 89 / 255, opacity: 0.2)
 
             /// colors.mac.green-light · #136429
             public static let greenLight = Color(.sRGB, red: 19 / 255, green: 100 / 255, blue: 41 / 255, opacity: 1.0)

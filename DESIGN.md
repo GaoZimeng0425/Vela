@@ -29,12 +29,15 @@ colors:
     backdrop: "#000000"
   # 只给 Mac 的颜色(见「Colors」):系统语义色里没有的才写在这里,别的直接用系统的
   mac:
-    glass-shade-top: "rgba(0, 0, 0, 0.35)"
-    glass-shade-bottom: "rgba(0, 0, 0, 0.45)"
+    glass-veil-light: "rgba(255, 255, 255, 0.50)"
+    glass-veil-dark: "rgba(0, 0, 0, 0.60)"
+    glass-raised-veil-dark: "rgba(0, 0, 0, 0.10)"
     amber-light: "#7D5000"
     amber-light-contrast: "#5C3A00"
     amber-dark-contrast: "#FFC870"
+    amber-raised-dark: "#FFC870"
     amber-tint-dark: "rgba(255, 179, 64, 0.18)"
+    green-tint-dark: "rgba(48, 209, 89, 0.20)"
     green-light: "#136429"
     green-light-contrast: "#0B4A1C"
     red-light: "#B3131B"
@@ -316,7 +319,7 @@ components:
 Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,所以必须安静:不抢前台应用的戏,不靠颜色喊人,靠明暗分层让人一眼看出哪里能点。只有两件事允许它亮起来——正在听你说话,正在等你放行。做完就退场。人离开 Mac 时,手机上是同一块仪表的遥控面板,照同一份规矩画(见「Mobile (Android)」)。
 
 - **跟随系统**:Mac 上的界面跟着系统的深浅色走,开着的时候切换也当场变;不另做应用内的开关。
-- **玻璃**:所有的卡是同一种玻璃——毛玻璃、一圈细边,深色下再压一层中性黑;浮在卡上面的那一层是系统的 Liquid Glass,透得出压在它下面的内容。都不染色。
+- **玻璃**:Mac 的窗口、卡片和浮在卡上面的那一层都是系统的 Liquid Glass,深色浅色都透得出桌面;上面再压一层均匀的中性色(窗口与卡片浅色压白、深色压黑;浮在上面的那一层只在深色下压一点黑),字才读得清。都不染色。
 - **浓淡**:主次靠同一种颜色的浓淡(深色下是白,浅色下是黑),不靠色相。越重要的元素越实。
 - **一点琥珀**:琥珀是录音能量的隐喻,只属于声音与「需要你」。
 - **克制**:没有渐变色块,没有彩色底,没有装饰性的光。动效短,只交代状态变化。
@@ -329,19 +332,19 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 | 名字 | Mac 上是什么 |
 |---|---|
-| {colors.primary}、{colors.text-secondary} | `.primary`、`.primary` 的八成。系统的 `.secondary` 在浅色的玻璃上不到 3 比 1,只给点不了的控件 |
+| {colors.primary}、{colors.text-secondary} | `.primary`、`.primary` 的八成;深色下放在浮起的一层上时是 86%(`secondaryTextOnGlass`)。系统的 `.secondary` 在浅色的玻璃上不到 3 比 1,只给点不了的控件 |
 | {colors.red} | 深色下 {colors.mac.red-dark},浅色下 {colors.mac.red-light};系统开了「增强对比度」时是 {colors.mac.red-dark-contrast} 与 {colors.mac.red-light-contrast} |
 | {colors.orange}、{colors.blue} | 深色下系统的橙、蓝,浅色下 {colors.mac.orange-light}、{colors.mac.blue-light};系统开了「增强对比度」时浅色下是 {colors.mac.orange-light-contrast}、{colors.mac.blue-light-contrast} |
 | {colors.green} | 深色下系统的绿,浅色下 {colors.mac.green-light}(系统的绿在浅绿底上只有 1.2–1.4 比 1);系统开了「增强对比度」时浅色下是 {colors.mac.green-light-contrast} |
-| {colors.amber} | 深色下同名令牌,浅色下 {colors.mac.amber-light};系统开了「增强对比度」时是 {colors.mac.amber-dark-contrast} 与 {colors.mac.amber-light-contrast} |
+| {colors.amber} | 深色下同名令牌,浅色下 {colors.mac.amber-light};「始终允许」的图标可能落在浮起的一层上,深色下用亮一档的 {colors.mac.amber-raised-dark}(`amberOnGlass`);系统开了「增强对比度」时是 {colors.mac.amber-dark-contrast} 与 {colors.mac.amber-light-contrast} |
 | {colors.fill}、{colors.fill-hover}、{colors.fill-active}、{colors.fill-emphasis} | 系统的四档填充色,从第四档到第一档 |
 | {colors.glass.edge} | 系统的分隔线颜色 |
-| {colors.amber-tint}、{colors.green-tint}、{colors.blue-tint}、{colors.red-tint} | 两种外观都用亮的那个颜色,拿深的铺底会发脏;深色下琥珀减到 18%({colors.mac.amber-tint-dark}) |
+| {colors.amber-tint}、{colors.green-tint}、{colors.blue-tint}、{colors.red-tint} | 两种外观都用亮的那个颜色,拿深的铺底会发脏;深色下琥珀减到 18%({colors.mac.amber-tint-dark}),绿减到 20%({colors.mac.green-tint-dark}) |
 
 **字不染色。** 状态的颜色只给图标、圆点和淡底,字用主色:系统的绿、橙写成字,在浅色底上只有 1.3–2.0 比 1。要读的字最低用到 {colors.text-secondary};第三级({colors.text-tertiary})在哪种底上都不到 3 比 1,Mac 上不用。
 
-- **主色(primary)**:正文、图标、用户自己说的话。说明文字用 {colors.text-secondary};Mac 上输入框的占位字也是它:比打进去的字淡,在 Liquid Glass 上也够 4.5 比 1。
-- **填充**:玻璃上再叠一层,按浓淡分档。{colors.fill} 是静止的一层(助手气泡、任务卡、点开一步的那一小块、手机上的工具行);{colors.fill-hover} 是可点或次一级的一层(代码块、命令块、胶囊、菜单里高亮的行),控件悬停时叠的也是这一层(见「控件的状态」);{colors.fill-active} 是要突出的一层(用户气泡);{colors.fill-emphasis} 只给当前最重要的操作(能点的发送按钮)。有色的胶囊(徽标、「始终允许」)不叠这几档,底是状态色的 22%(Mac 深色下琥珀是 18%;{colors.amber-tint}、{colors.blue-tint}、{colors.red-tint});「放行」是主操作,底略实(26%,{colors.green-tint})。
+- **主色(primary)**:正文、图标、用户自己说的话。说明文字用 {colors.text-secondary};Mac 上输入框的占位字也是它:比打进去的字淡,在 Liquid Glass 上也够 4.5 比 1,窗口在前台、玻璃变亮时也够。
+- **填充**:玻璃上再叠一层,按浓淡分档。{colors.fill} 是静止的一层(助手气泡、任务卡、点开一步的那一小块、手机上的工具行);{colors.fill-hover} 是可点或次一级的一层(代码块、命令块、胶囊、菜单里高亮的行),控件悬停时叠的也是这一层(见「控件的状态」);{colors.fill-active} 是要突出的一层(用户气泡);{colors.fill-emphasis} 只给当前最重要的操作(能点的发送按钮)。有色的胶囊(徽标、「始终允许」)不叠这几档,底是状态色的 22%(Mac 深色下琥珀是 18%;{colors.amber-tint}、{colors.blue-tint}、{colors.red-tint});「放行」是主操作,底略实(26%,Mac 深色下 20%;{colors.green-tint})。
 - **琥珀(amber)**:听写时的声纹、思考时的星芒、「待放行」徽标、「始终允许」按钮、任务卡上的「等放行」。别的一律不用。
 - **绿(green)**:放行,以及做成了——工具调用成功、任务完成、状态点空闲。
 - **红(red)**:拒绝与出错。录音中的语音按钮用更亮一些的 {colors.recording}。
@@ -378,22 +381,22 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 ## Elevation & Depth
 
-三层纵深,一层只有一种画法:玻璃面照下面这张方子;浮在玻璃面上的层用系统的 Liquid Glass;再往上是填充。三层之间不靠颜色区分。
+三层纵深,一层只有一种画法:玻璃面照下面这张方子;浮在玻璃面上的层也是 Liquid Glass,压得淡得多;再往上是填充。三层之间不靠颜色区分。
 
 **玻璃面怎么画——全应用同一张方子**:
 
-1. **毛玻璃**:玻璃面只用系统的厚材质(SwiftUI 的 `.ultraThickMaterial`),把身后的桌面糊开。薄材质不行:白桌面上卡顶的正文只有 3.1 比 1。
-2. **纵深**:只在深色下叠一层中性黑的渐变,{colors.mac.glass-shade-top} 在上、{colors.mac.glass-shade-bottom} 在下。上浅下深,像一块有厚度的玻璃;最浅处的字也要读得清。浅色的材质本身就够亮,不叠。
-3. **边与光**:四周一圈 1pt 的 {colors.glass.edge};深色下卡顶内缩处另有一道 1pt 的 {colors.glass.highlight},是玻璃的受光感。
+1. **Liquid Glass**:底是系统的 Liquid Glass(SwiftUI 的 `glassEffect`,常规样式),画在内容背后的一块空底上,不套在内容上——套上去系统会改字的颜色。不用厚材质:它在浅色下是一整片白,桌面透不出来(2026-12-24 用户定,ADR-0027 第 14 节)。
+2. **压一层中性色**:浅色是 {colors.mac.glass-veil-light},深色是 {colors.mac.glass-veil-dark},整面一样浓,没有渐变。只为让字在任何桌面上读得清:深色不压,白桌面上的正文只有 3.2 比 1。改浓淡之前先上屏量白、中灰、黑、花四种桌面,没激活与在前台两种样子都量:窗口在前台时系统把玻璃画得更亮,深色下字更难读。
+3. **边与光**:由系统的玻璃自己画。压的那一层比卡片四周各缩进 1pt,露出这圈光;不另描边,不画高光。
 
-**系统开了「降低透明度」或「增强对比度」**:第 1、2 层的玻璃都换成不透明的窗口底色,不叠纵深与高光,边加重成系统二级文字的那档灰。
+**系统开了「降低透明度」或「增强对比度」**:第 1、2 层的玻璃都换成不透明的窗口底色,不压中性色,描一圈系统二级文字那档灰的边。
 
 手机上的零件见「Mobile (Android)」。
 
 **三层**:
 
-- **第 1 层·玻璃面**:对话窗口、任务面板、状态浮窗。所有的卡片都是这一层——窗口级的大卡是 {components.glass-card},浮在桌面上的小卡是 {components.glass-panel}。
-- **第 2 层·浮在玻璃上的层**({components.raised-panel}):浮在玻璃面上的第二张卡,如对话窗口的输入卡片,以及从它弹出的下拉单。底是系统的 Liquid Glass(SwiftUI 的 `glassEffect`,常规样式):滚到它下面的内容糊着透上来,颜色跟着底下走,不会成为单独的一块深色。不叠颜色、不染色,边、受光与投影都由系统画,不再另画一份(2026-12-23 用户定)。下拉单与输入卡片是同一个模块:同一种玻璃、同一个圆角({rounded.xl})。
+- **第 1 层·玻璃面**:对话窗口、任务面板、状态浮窗、指点工具栏、设置窗口。所有的卡片都是这一层——窗口级的大卡是 {components.glass-card},浮在桌面上的小卡是 {components.glass-panel}。
+- **第 2 层·浮在玻璃上的层**({components.raised-panel}):浮在玻璃面上的第二张卡,如对话窗口的输入卡片,以及从它弹出的下拉单。底是系统的 Liquid Glass(SwiftUI 的 `glassEffect`,常规样式):滚到它下面的内容糊着透上来,颜色跟着底下走,不会成为单独的一块深色。和第 1 层的差别是压得淡得多:浅色不压,深色只压 {colors.mac.glass-raised-veil-dark},四边同样缩进 1pt,所以比窗口的底亮一档,边上有自己的一圈光。深色的那一点是给在前台的窗口的,不压就读不清说明文字;再重就成了单独的一块深灰。不染色,边、受光与投影都由系统画,不再另画一份(2026-12-23 用户定)。下拉单与输入卡片是同一个模块:同一种玻璃、同一个圆角({rounded.xl})。
 - **第 3 层·玻璃上的填充**:气泡、代码块、任务卡。它们不是另起的一层,是玻璃上的一层填充({components.bubble-assistant}、{components.code-block})加一圈同样的细边。Mac 的工具行没有底,直接写在玻璃上。
 
 **条底下的过渡**:顶栏、标题栏这类固定在滚动内容上面的条没有自己的底,也没有分割线:没有内容的地方就是窗口原来的玻璃,颜色一样。变的是内容自己——滚进条底下时一路变淡、同时糊开,越靠上越淡越糊:条的下沿处剩一半多,标题那一行的高度上隐约认得出有字,到窗口顶没了。过渡从窗口顶一直铺到条的下沿以下 {spacing.xxl};内容停在最上面时从过渡的末尾开始,第一行是完整的。对话窗口的顶栏与设置窗口的标题栏是同一种(2026-12-23 用户定)。
@@ -444,7 +447,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 这一节只放能复用的原子组件:通用的,加上语音按钮、权限档选择器这类本领域特有的。某个界面由哪些组件拼成、各块怎么摆,不写在这里,按界面另有一份说明(见本节末尾)。
 
 - **玻璃卡({components.glass-card}、{components.glass-panel})**:所有窗口与浮窗的底。同一张方子,只差圆角。
-- **浮层({components.raised-panel})**:浮在玻璃面上的第二张卡,底是系统的 Liquid Glass(见「Elevation & Depth」第 2 层)。
+- **浮层({components.raised-panel})**:浮在玻璃面上的第二张卡,底是系统的 Liquid Glass,比窗口的底亮一档(见「Elevation & Depth」第 2 层)。
 - **下拉单({components.menu}、{components.menu-item})**:样子照 ZCode 的模式菜单。它从输入卡片弹出,与它是同一个模块:同一张玻璃、同一个圆角({rounded.xl})。各种下拉单共用一个外壳,只差内容:浮在输入卡片顶边上方 {spacing.sm},左缘对齐卡片;外壳内缩 {spacing.sm},行高亮的圆角 {rounded.lg} 与外壳同心;行里的字与输入卡片里的控件左缘对齐;放不下就在里面滚。每行是图标、名称、一句说明({components.menu-item-description},与名称同为一级色,主次靠字号分:说明文字的颜色压在高亮的行上,深色下不到 4.5 比 1);选中的行右侧打勾;悬停与上下键的高亮是同一行({components.menu-item-highlighted})。
 - **消息气泡**:用户说的话用 {components.bubble-user},回复用 {components.bubble-assistant}。靠左右对齐区分,不靠头像。气泡下面有一行小字({components.input-mark}):用户的靠右,从左到右是「待处理」这类标记、「语音」、时间,用「·」隔开、不另起一行;回复的靠左,只有时间。来源标签行(定时、Webhook、任务结果)的时间接在标题后面;工具行、任务卡、提示行不写时间。正在写的回复先空着这一行,写完时间出来,别的东西不动。
 - **消息的时间**:今天「14:32」,昨天「昨天 14:32」,今年更早「12月22日 14:32」,往年「2025年12月22日 14:32」;24 小时制,过了零点自己改。用户的话是收下的时刻,回复是写完的时刻;读不到就不写。
@@ -485,7 +488,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 - **要**在深浅两种外观下都看过再算完;颜色从系统语义色取,不写死。
 - **不要**给字染状态色:颜色给图标、圆点、淡底。
 - **不要**给玻璃染色:不要暖色、粉色、紫色的卡底。
-- **不要**在系统的 Liquid Glass 上再叠颜色、描边或投影,也不要在玻璃面与 Liquid Glass 之外添第三种玻璃。
+- **不要**在 Liquid Glass 上再叠颜色或描边;唯一的例外是压的那层中性色(`GlassCard`、`WindowGlass` 与 `RaisedGlassCard` 里画好了)。界面代码里不写系统材质(`.ultraThickMaterial` 这一族),有测试守着。
 - **不要**在条的下沿画分割线,也不要给条衬玻璃、材质或底色(会亮出一条灰带):条与内容之间靠内容自己变淡、糊开。
 - **不要**把琥珀用在声音与「需要你」以外的地方。琥珀越多,它亮起时越没人看。
 - **不要**在刻度之外新造圆角、字号、描边;不要用实心色块当按钮的底。
@@ -504,7 +507,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 **玻璃面身后:纯黑**。Mac 上玻璃浮在用户的桌面上;手机的页面铺满全屏,玻璃面身后是纯黑({colors.mobile.backdrop},页面的底就是 {components.mobile-page})。黑上再叠压暗的渐变看不出来,所以手机上的层次不靠压暗,靠白阶与细边:浮层、气泡、工具行照样叠 {colors.fill} 到 {colors.fill-emphasis} 的白阶,带 {colors.glass.edge} 的细边。身后固定是黑,不用在亮、暗两种桌面上分别看。
 
-**墨玻璃**:还是「Elevation & Depth」那一张方子、那三层,换成手机上的零件——
+**墨玻璃**:还是「Elevation & Depth」那三层。Mac 的玻璃面是系统的 Liquid Glass,手机上没有,用自己的零件——
 
 1. **模糊**:Android 12(API 31)起用系统的模糊,把浮在内容上的层(顶栏、浮层、从底部升起的面板)身后的内容糊开,半径 20dp。更早的系统没有模糊,退成半透明:叠色、边与光照旧,只是不糊;浮层底下另带一道从透明到页面底色({colors.mobile.backdrop})的短渐变,内容滚进去时渐渐没入——顶上一道,输入条下一道更深,高度都从间距刻度推。
 2. **纵深、边与光**:叠色、{colors.glass.edge} 的细边、{colors.glass.highlight} 的顶边受光都照用,1pt 读作 1dp。玻璃最浅处的字照样要读得清,没有模糊的那一档也一样。
@@ -527,4 +530,4 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 - **悬停与悬停提示**:图标按钮按了会怎样,写进它的无障碍说明里,读屏念得出来。
 - **窗口级的大卡**:手机的页面铺满全屏,没有卡边,{rounded.window} 与窗口的投影不用;浮层、下拉单、气泡这些卡照各自的圆角与投影。手机的命令弹窗圆角仍是 {rounded.md}、说明仍是 {colors.text-secondary},没有跟着 Mac 的下拉单改(2026-12-23)。
 - **置顶、菜单栏、全局热键、状态浮窗**:都是 Mac 桌面上的东西。
-- **`.ultraThickMaterial`、Liquid Glass 与连续曲率圆角(`.continuous`)**:SwiftUI 的零件;手机上用系统的模糊与 Compose 的普通圆角兑现,不为它们引库。
+- **Liquid Glass 与连续曲率圆角(`.continuous`)**:SwiftUI 的零件;手机上用系统的模糊与 Compose 的普通圆角兑现,不为它们引库。

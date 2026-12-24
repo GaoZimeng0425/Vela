@@ -4,7 +4,7 @@
 
 ## 卡
 
-- 浮在桌面上的小卡:第 1 层玻璃面(`components.glass-panel`,圆角 24),跟随系统的深浅色;留白按 `DESIGN.md`「Layout」里浮在桌面上的小卡那一档。
+- 浮在桌面上的小卡:第 1 层玻璃面(`components.glass-panel`,圆角 24):系统的 Liquid Glass,透得出桌面;跟随系统的深浅色;留白按 `DESIGN.md`「Layout」里浮在桌面上的小卡那一档。
 - 按内容决定大小,宽不超过主屏的 60%,底边离屏幕底 48pt。
 
 ## 内容
