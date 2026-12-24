@@ -341,7 +341,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 | {colors.glass.edge} | 系统的分隔线颜色 |
 | {colors.amber-tint}、{colors.green-tint}、{colors.blue-tint}、{colors.red-tint} | 两种外观都用亮的那个颜色,拿深的铺底会发脏;深色下琥珀减到 18%({colors.mac.amber-tint-dark}),绿减到 20%({colors.mac.green-tint-dark}) |
 
-**字不染色。** 状态的颜色只给图标、圆点和淡底,字用主色:系统的绿、橙写成字,在浅色底上只有 1.3–2.0 比 1。要读的字最低用到 {colors.text-secondary};第三级({colors.text-tertiary})在哪种底上都不到 3 比 1,Mac 上不用。
+**字不染色。** 状态的颜色只给图标、圆点和淡底,字用主色:系统的绿、橙写成字,在浅色底上只有 1.3–2.0 比 1。回复里的链接也是主色,靠下划线认。要读的字最低用到 {colors.text-secondary};第三级({colors.text-tertiary})在哪种底上都不到 3 比 1,Mac 上不用。
 
 - **主色(primary)**:正文、图标、用户自己说的话。说明文字用 {colors.text-secondary};Mac 上输入框的占位字也是它:比打进去的字淡,在 Liquid Glass 上也够 4.5 比 1,窗口在前台、玻璃变亮时也够。
 - **填充**:玻璃上再叠一层,按浓淡分档。{colors.fill} 是静止的一层(助手气泡、任务卡、点开一步的那一小块、手机上的工具行);{colors.fill-hover} 是可点或次一级的一层(代码块、命令块、胶囊、菜单里高亮的行),控件悬停时叠的也是这一层(见「控件的状态」);{colors.fill-active} 是要突出的一层(用户气泡);{colors.fill-emphasis} 只给当前最重要的操作(能点的发送按钮)。有色的胶囊(徽标、「始终允许」)不叠这几档,底是状态色的 22%(Mac 深色下琥珀是 18%;{colors.amber-tint}、{colors.blue-tint}、{colors.red-tint});「放行」是主操作,底略实(26%,Mac 深色下 20%;{colors.green-tint})。

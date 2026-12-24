@@ -14,8 +14,8 @@ enum ActivityMetrics {
     static let rowSpacing: CGFloat = 4
     /// 子行缩进到组头的文字底下
     static let childInset: CGFloat = iconSlot + iconGap
-    /// 说明比动作再淡一档。再淡下去,彩色壁纸上的玻璃底就过不了 4.5:1
-    static let detailOpacity = 0.94
+    /// 说明比动作再淡一档。再淡下去,浅色、黑桌面上就过不了 4.5:1(取 94% 时上屏量到 4.36,ADR-0027 第 14 节)
+    static let detailOpacity = 0.96
 }
 
 /// 一步工具写什么:动作、说明、结果。任务卡的步骤行与对话里的工具行同一套,看的与读屏念的都从这里来

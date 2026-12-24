@@ -1,5 +1,6 @@
 import AgentCore
 import AppKit
+import MarkdownUI
 import SwiftUI
 import Testing
 import TestWaits
@@ -29,9 +30,11 @@ struct AppearanceSnapshotTests {
         let name: String, ink: AnyShapeStyle
         var fills: [Color] = []
         var over = Color.clear
+        /// 是回复里的链接:字色不看 `ink`,由回复的 markdown 主题定
+        var isLink = false
 
-        init(_ name: String, _ ink: some ShapeStyle, _ fills: Color..., over: Color = .clear) {
-            (self.name, self.ink, self.fills, self.over) = (name, AnyShapeStyle(ink), fills, over)
+        init(_ name: String, _ ink: some ShapeStyle, _ fills: Color..., over: Color = .clear, isLink: Bool = false) {
+            (self.name, self.ink, self.fills, self.over, self.isLink) = (name, AnyShapeStyle(ink), fills, over, isLink)
         }
 
         var isIcon: Bool { name.hasSuffix("图标") }
@@ -55,14 +58,17 @@ struct AppearanceSnapshotTests {
         private static func onCard(_ faint: AnyShapeStyle, _ hover: Color) -> [Sample] {
             typealias Paint = SurfaceColors
             let text = Paint.text, always = GateButton.Role.alwaysAllow, approve = GateButton.Role.approve
+            let detail = Paint.secondaryText.opacity(ActivityMetrics.detailOpacity)
             return [
-                .init("用户气泡里的主文字", text, Paint.fillActive), .init("代码块里的主文字", text, Paint.fill, Paint.fillHover),
+                .init("用户气泡里的主文字", text, Paint.fillActive), .init("回复里的链接", text, Paint.fill, isLink: true),
+                .init("代码块里的主文字", text, Paint.fill, Paint.fillHover),
                 .init("引用里行内代码的说明文字", faint, Paint.fill, Paint.fillHover), .init("表格里的主文字", text, Paint.fill, Paint.fill),
                 .init("表格里行内代码的主文字", text, Paint.fill, Paint.fill, Paint.fillHover),
                 .init("任务卡上琥珀淡底的主文字", text, Paint.fill, Paint.amberTint), .init("任务卡上绿淡底的主文字", text, Paint.fill, Paint.greenTint),
                 .init("任务卡上蓝淡底的主文字", text, Paint.fill, Paint.blueTint), .init("任务卡上红淡底的主文字", text, Paint.fill, Paint.redTint),
                 .init("工具栏装填着的主文字", text, Paint.fillActive, over: hover),
-                .init("步骤行打勾的图标", Paint.green, Paint.fill), .init("步骤行红叉的图标", Paint.red, Paint.fill),
+                .init("工具行里的说明", detail), .init("任务卡步骤行里的说明", detail, Paint.fill),
+                .init("点开一步看到的输出", faint, Paint.fill, Paint.fill), .init("步骤行红叉的图标", Paint.red, Paint.fill),
                 .init("正在处理的图标", Paint.orange), .init("在线的图标", Paint.green), .init("出错的图标", Paint.red),
                 .init("声纹与星芒的图标", Paint.amber), .init("待放行徽标上举手的图标", Paint.amber, Paint.amberTint),
                 .init("任务卡上始终允许按钮的图标", always.tint, Paint.fill, always.fill), .init("任务卡上放行按钮的图标", approve.tint, Paint.fill, approve.fill),
@@ -112,7 +118,13 @@ struct AppearanceSnapshotTests {
 
         private func cellView(_ sample: Sample) -> some View {
             Group {
-                if sample.isIcon { Image(systemName: "square.fill") } else { Text("█") }
+                if sample.isLink {
+                    Markdown("[█](https://example.com)").markdownTheme(ChatStyle.replyTheme).fixedSize()
+                } else if sample.isIcon {
+                    Image(systemName: "square.fill")
+                } else {
+                    Text("█")
+                }
             }
             .font(DesignTokens.Typography.body).foregroundStyle(sample.ink)
             .frame(width: cell, height: cell)

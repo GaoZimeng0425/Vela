@@ -17,6 +17,20 @@ struct ChatStyleTests {
         #expect(Theme.gitHub.textBackgroundColor != nil) // 对照:这项检查认得出那块底色
     }
 
+    @Test("回复里的链接:字是主色,压在气泡上深浅两套都读得清;靠下划线认出是链接,普通的字没有", arguments: [false, true])
+    func linksAreReadableAndUnderlined(dark: Bool) throws {
+        func ink(_ text: String, in region: CGRect) throws -> Double {
+            let row = Vela.ChatRow(kind: .assistant(text)).frame(maxHeight: .infinity, alignment: .top).modifier(GlassCard(castsShadow: false))
+            return try OffscreenInk.of(row, size: CGSize(width: 200, height: 60), dark: dark, in: region).contrast
+        }
+        let line = CGRect(x: ChatStyle.bubbleInset, y: ChatStyle.bubbleVerticalInset, width: 39, height: 16)
+        #expect(try ink("[一一一](https://example.com)", in: line) >= 4.5)
+        // 「一」只有中间一横:字的下半截有没有墨,就是有没有下划线
+        let below = CGRect(x: line.minX, y: line.minY + 11, width: line.width, height: 5)
+        #expect(try ink("[一一一](https://example.com)", in: below) >= 3)
+        #expect(try ink("一一一", in: below) < 1.5)
+    }
+
     private static let card = CGSize(width: 100, height: 100)
 
     @Test("压在玻璃上的那一层没有颜色:深色下是黑,浅色下是白;压得够读字,又压不满,桌面还透得上来")

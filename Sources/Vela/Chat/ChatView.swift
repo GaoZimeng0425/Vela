@@ -519,6 +519,10 @@ enum ChatStyle {
             FontSize(DesignTokens.Typography.monoSize)
             BackgroundColor(SurfaceColors.fillHover)
         }
+        .link { // 主题写死的链接蓝压在气泡上不到 4.5 比 1:字用主色,靠下划线认(DESIGN.md「字不染色」)
+            ForegroundColor(SurfaceColors.text)
+            UnderlineStyle(.single)
+        }
         .heading1 { ReplyHeading(label: $0.label, size: .em(2)) }
         .heading2 { ReplyHeading(label: $0.label, size: .em(1.5)) }
         .heading6 { ReplyHeading(label: $0.label, size: .em(0.85), tint: SurfaceColors.secondaryText, ruled: false) }
