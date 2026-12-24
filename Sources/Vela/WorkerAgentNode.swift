@@ -235,7 +235,8 @@ final class WorkerAgentPool {
     func stop(_ taskID: String, handle: EmitHandle?, cascaded: Bool = false) {
         let byUser = handle == nil && !cascaded
         if outstanding(taskID) > 0 { running[taskID]?.stoppedWhileWaiting = true }
-        stopDescendants(of: taskID)
+        // 整棵里一件没结束的都没有:没有可停的,做完的下级不记停过(记了,以后接着做时它们叫不起来)
+        if cascaded || hasUnfinished(under: taskID) { stopDescendants(of: taskID) }
         if cascaded {
             delegations.marks[taskID, default: RoundMarks()].cascadeStopped = true
             if isActive(taskID) || delegations.unarrived.contains(taskID) {

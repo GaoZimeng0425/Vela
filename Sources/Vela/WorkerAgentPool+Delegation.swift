@@ -101,6 +101,13 @@ extension WorkerAgentPool {
         return children.count + delegations.resultsInTransit[parent, default: 0]
     }
 
+    /// 这件连它派出的整棵里还有没结束的:本身在跑、排队、在等,或者有派活、捎话、结果还在路上
+    func hasUnfinished(under taskID: String) -> Bool {
+        isActive(taskID) || delegations.unarrived.contains(taskID) || delegations.noticesInTransit[taskID, default: 0] > 0
+            || delegations.resultsInTransit[taskID, default: 0] > 0
+            || delegations.children[taskID, default: []].contains { hasUnfinished(under: $0) }
+    }
+
     /// 派过活的任务说完了:有没读的就接着开一轮,还有没回来的就等;都不是返回 false(照常交结果)
     func holdBack(_ run: Running, result: WorkerTaskResult, mail: [UserMessage]) -> Bool {
         let taskID = run.task.taskID
