@@ -1,6 +1,7 @@
 import AgentCore
 import Foundation
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Session
 @testable import SessionCore
@@ -170,11 +171,16 @@ struct MessageTimeTests {
         let text = said("e1", "整理桌面")
         try session.append(.userMessage(UserMessage(id: "e1", content: [.text(TextBlock(text: text))], source: .user)), surfaceOp: .append)
         let saidAt = try time(of: session.snapshotEvents().last)
-        try await #require(sessions.cache).write(session)
+        // 旧缓存摆在另一个目录里。在原目录里改不行:会话放下之后,缓存还在后台再写一次,会把改好的那份盖回去。
+        // 往新目录写的这份缓存挂在一个空的登记处上,没有会话会触发它的后台写
+        let aged = TestTempRoot.url.appendingPathComponent("vela-message-time-aged-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: aged) }
+        try await SessionProjectionCache(registry: sessions.registry, store: SessionStore(), root: aged).write(session)
         await sessions.retire(session)
-        try rewriteCache(root, session.id, version: isOld ? 3 : ChatProjection.stateVersion)
+        try FileManager.default.copyItem(at: root.appendingPathComponent("\(session.id).jsonl"), to: aged.appendingPathComponent("\(session.id).jsonl"))
+        try rewriteCache(aged, session.id, version: isOld ? 3 : ChatProjection.stateVersion)
 
-        let reborn = try AgentSessions(root: root) { _ in }
+        let reborn = try AgentSessions(root: aged) { _ in }
         let cached = try #require(reborn.cache).cachedSnapshot(session.header, keys: [ChatProjection.key])?.values[ChatProjection.key]
         #expect((cached == nil) == isOld)
         #expect((cached?.encoded().contains("缓存里的字") ?? false) == !isOld)
