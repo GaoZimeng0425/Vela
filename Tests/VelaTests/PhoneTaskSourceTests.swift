@@ -203,6 +203,22 @@ struct PhoneTaskSourceTests {
         #expect(begun.version == 3 && done.version == 4 && done.stepCount == 1)
     }
 
+    @Test("折卡:第一轮不给轮次,接着做的给第几轮")
+    func foldRound() throws {
+        let rig = Rig()
+        try rig.apply { script in
+            script.dispatch("t-1", instruction: "列桌面")
+            script.completed("t-1", conclusion: "好了")
+        }
+        #expect(try !rig.contract("t-1").hasRound)
+        var script = TaskScript()
+        for _ in 1...2 { script.add("占位", "t-1", from: "desktop") }
+        script.add("task.progress", "t-1", from: "desktop", body: #"{"phase":"restart","round":2}"#)
+        try rig.ledger.apply(try #require(script.events.last))
+        let again = try rig.contract("t-1")
+        #expect(again.round == 2 && again.column == .dispatched)
+    }
+
     @Test("折卡:旧事件(没有说明、没报成没成)也有动作名与状态,「退出码 0」不当说明")
     func foldLegacySteps() throws {
         let rig = Rig()

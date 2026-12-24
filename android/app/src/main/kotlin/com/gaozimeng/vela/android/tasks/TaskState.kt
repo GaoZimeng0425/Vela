@@ -73,10 +73,13 @@ private fun TaskState.applyCard(card: TaskCard): TaskState {
             },
         )
     }
-    // 翻出去的更早已结束卡也会变(极少的补记),有就替换在那里,别让它混进手里那批
+    // 翻出去的更早已结束卡也会变:补记的替换在那里,别让它混进手里那批;接着做了新的一轮(或回到没结束的列)的挪回看板
     val j = olderFinished.indexOfFirst { it.taskId == card.taskId }
     if (j >= 0) {
         if (card.version <= olderFinished[j].version) return this
+        if (!card.column.isFinished() || card.round > olderFinished[j].round) {
+            return copy(cards = cards + card, olderFinished = olderFinished.filterNot { it.taskId == card.taskId })
+        }
         return copy(
             olderFinished = buildList(olderFinished.size) {
                 addAll(olderFinished)
@@ -87,6 +90,11 @@ private fun TaskState.applyCard(card: TaskCard): TaskState {
     // 没见过的就加上(契约:卡不会从流上消失,只有重开流换 snapshot 时手里才会变少)
     return copy(cards = cards + card)
 }
+
+private fun TaskColumn.isFinished(): Boolean =
+    this == TaskColumn.TASK_COLUMN_COMPLETED ||
+        this == TaskColumn.TASK_COLUMN_FAILED ||
+        this == TaskColumn.TASK_COLUMN_STOPPED
 
 /** 翻页的一页:更早的一批(旧 → 新)插到最前,游标换成回复里的(more = false 时不给,留着旧的) */
 fun TaskState.applyFinishedPage(reply: ListFinishedTasksReply): TaskState =

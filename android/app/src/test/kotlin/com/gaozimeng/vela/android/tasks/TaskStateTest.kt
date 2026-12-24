@@ -71,6 +71,35 @@ class TaskStateTest {
         assertEquals(listOf("t1", "t2"), next.cards.map { it.taskId })
     }
 
+    /** 翻出去的更早已结束卡接着做:回到没结束的列,挪出「更早的已结束」;又做完了也不回去 */
+    @Test
+    fun aResumedPagedCardMovesBackToTheBoard() {
+        val done = taskCard("t0", column = TaskColumn.TASK_COLUMN_COMPLETED, label = "完成")
+        val base =
+            TaskState()
+                .reduce(snapshotEvent(taskCard("t1")))
+                .applyFinishedPage(ListFinishedTasksReply.newBuilder().addCards(done).setMore(false).build())
+        val again = taskCard("t0", version = 2, column = TaskColumn.TASK_COLUMN_DISPATCHED, label = "已派")
+
+        val next = base.reduce(updatedEvent(again.toBuilder().setRound(2).build()))
+
+        assertEquals(listOf("t1", "t0"), next.cards.map { it.taskId })
+        assertEquals(emptyList<TaskCard>(), next.olderFinished)
+    }
+
+    /** 中间那几版没收到、直接看到第二轮的结局:轮次变了,也挪出来 */
+    @Test
+    fun aPagedCardOfANewerRoundLeavesThePagedList() {
+        val done = taskCard("t0", column = TaskColumn.TASK_COLUMN_COMPLETED, label = "完成")
+        val base =
+            TaskState().applyFinishedPage(ListFinishedTasksReply.newBuilder().addCards(done).setMore(false).build())
+
+        val next = base.reduce(updatedEvent(done.toBuilder().setVersion(9).setRound(2).build()))
+
+        assertEquals(listOf("t0"), next.cards.map { it.taskId })
+        assertEquals(emptyList<TaskCard>(), next.olderFinished)
+    }
+
     /** 翻出去的更早已结束卡有变:替换在那里,不混进手里那批 */
     @Test
     fun anUpdateForAPagedCardStaysPaged() {

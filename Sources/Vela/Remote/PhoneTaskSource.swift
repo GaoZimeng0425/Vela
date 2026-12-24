@@ -115,6 +115,7 @@ final class PhoneTaskSource: RemoteTaskSource {
             $0.endedAtMs = ms(card.endedAt)
             $0.steps = card.steps.map { step($0, fills: fills) }
             $0.stepCount = Int32(card.steps.count)
+            if card.round > 1 { $0.round = Int32(card.round) }
             $0.conclusion = card.conclusion ?? ""
             if let reason = card.failureReason {
                 $0.failure = failure(reason, detail: card.failureDetail)
