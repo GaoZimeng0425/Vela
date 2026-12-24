@@ -9,9 +9,13 @@ actor SimMainTools: ToolExecuting {
     private var log: [ToolCall] = []
     private var dispatches = 0
 
-    init(specs: [ToolSpec], kinds: [String]) {
+    /// 主 Agent 自己动手的那些(执行类工具)落到这张模拟桌面
+    private let desktop: SimDesktop?
+
+    init(specs: [ToolSpec], kinds: [String], desktop: SimDesktop? = nil) {
         self.specs = specs
         self.kinds = Set(kinds)
+        self.desktop = desktop
     }
 
     func callCount() -> Int { log.count }
@@ -41,7 +45,8 @@ actor SimMainTools: ToolExecuting {
         case "save_note":
             return .success("已记下:n-\(log.count)")
         default:
-            return .init(effect: .rejected, detail: "模拟的任务看板不支持 \(call.name)")
+            guard let desktop else { return .init(effect: .rejected, detail: "模拟的任务看板不支持 \(call.name)") }
+            return try await desktop.execute(call)
         }
     }
 }

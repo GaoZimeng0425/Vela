@@ -25,7 +25,7 @@ public enum AgentBench {
         public var dispatchKinds: [String]
         /// 电脑操作干活 Agent 的工具目录(真目录:模型看到的说明与生产一样,执行落到模拟桌面)
         public let workerToolSpecs: [ToolSpec]
-        /// 主 Agent 的工具目录(真目录,执行落到模拟的任务看板)
+        /// 主 Agent 的工具目录(真目录:它自己那几个落到模拟的任务看板,执行类落到模拟桌面)
         public let mainToolSpecs: [ToolSpec]
         /// 这种模式用的模型(客户端按 `carry` 决定读不读思考、带不带回去、开不开保留式思考)
         public let model: @Sendable (Mode) -> any LanguageModel
@@ -196,9 +196,12 @@ public enum AgentBench {
                    calls: await desktop.trail(), replies: [String(finalText.prefix(160))])
     }
 
+    @MainActor
     static func runMain(_ task: MainTask, _ mode: Mode, _ rep: Int, _ options: Options) async -> Row {
         let tap = UsageTap(options.model(mode))
-        let board = SimMainTools(specs: options.mainToolSpecs, kinds: options.dispatchKinds)
+        let desktop = SimDesktop(specs: options.workerToolSpecs)
+        let board = SimMainTools(specs: options.mainToolSpecs, kinds: options.dispatchKinds, desktop: desktop)
+        let occupancy = ScreenOccupancy()
         let clock = ContinuousClock()
         let started = clock.now
         // 一场不落盘的会话从头用到尾;对照里没有插话,每一轮的话都当作开场输入
@@ -210,7 +213,14 @@ public enum AgentBench {
         for text in task.turns {
             let before = await board.callCount()
             guard let session else { ending = "error:SessionCreateFailed"; break }
-            let loop = AgentLoop(model: tap, tools: board, sensors: nil, system: MainAgentPrompt.text,
+            // 与真机一样:屏幕按需看,每一轮从头算
+            let screen = ScreenSession(holder: .init(id: AgentProfile.mainID, label: "主 Agent"), occupancy: occupancy,
+                                       observation: .onDemand, context: nil)
+            defer { screen.end() }
+            let tools = ScreenClaimingExecutor(inner: board, screen: screen, drivesScreen: Self.drivesSimScreen,
+                                               names: Set(board.specs.map(\.name)))
+            let loop = AgentLoop(model: tap, tools: tools, sensors: OnDemandSensor(inner: desktop, screen: screen),
+                                 system: MainAgentPrompt.text,
                                  maxSteps: options.maxMainSteps, inbox: AgentInbox(session: session, handle: sessions.inboxHandle),
                                  events: makeEvents())
             do {
@@ -233,6 +243,13 @@ public enum AgentBench {
                    calls: calls.enumerated().flatMap { index, turn in turn.map { "第\(index + 1)轮 " + describe($0) } },
                    replies: replies.map { String($0.prefix(160)) })
     }
+
+    /// 模拟桌面上动屏幕的那些(与 `ScreenTools` 同一个意思;模拟桌面没有会动界面的脚本)
+    private static let simScreenTools: Set<String> = [
+        "click", "type_text", "press_key", "scroll", "open_app", "quit_app", "run_shortcut", "look", "find_control",
+    ]
+
+    @Sendable static func drivesSimScreen(_ call: ToolCall) -> Bool { simScreenTools.contains(call.name) }
 
     /// 一个调用写成一行:工具名 + 参数(按参数名排序,长值截短)
     static func describe(_ call: ToolCall) -> String {

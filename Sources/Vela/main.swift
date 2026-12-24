@@ -286,7 +286,7 @@ extension AppDelegate {
             // 与真机的目录一样带上 look、read_image、find_control:执行落到模拟桌面,这里给的依赖不会被用到
             let workerSpecs = ToolRegistry(vision: UnconfiguredModel(), screenshot: { nil },
                                            finder: { _ in ControlSearch(elements: [], truncated: false) }).specs
-            var options = AgentBench.Options(workerToolSpecs: workerSpecs, mainToolSpecs: MainAgentTools.specs(kinds: kinds),
+            var options = AgentBench.Options(workerToolSpecs: workerSpecs, mainToolSpecs: MainAgentTools.specs(kinds: kinds) + workerSpecs,
                                              dispatchKinds: kinds.map(\.id)) { mode in
                 // 照组装根给主模型的配置;两种模式只差回传与保留式思考这两项
                 var config = OpenAICompatibleClient.Config(apiKey: brain.key, baseURL: brain.endpoint.requestURL)
