@@ -22,12 +22,14 @@ struct ChatWindowChromeTests {
     func headerEdgeHasNoLine() async throws {
         let feed = try ChatWindowFixture.conversation(rounds: 12)
         await ChatWindowFixture.withWindow(feed: feed, size: NSSize(width: 440, height: 580)) { _, window in
-            #expect(await TestWaits.untilOnMain { scrolledDown(in: window) })
+            #expect(await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience) { scrolledDown(in: window) })
             // 过渡要过几拍才画好:等对照窗口(系统自带的过渡)里的线画出来了,这边要有也早该有了
             let control = systemEdgeWindow()
             defer { control.close() }
-            #expect(await TestWaits.untilOnMain(every: .milliseconds(50)) { scrollToMiddle(in: control); return !hairlines(in: control).isEmpty },
-                    "系统自带的过渡不画线了:可以再看看它够不够用,够用就不必自己做(见 BarFade)")
+            #expect(await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience, every: .milliseconds(50)) {
+                scrollToMiddle(in: control)
+                return !hairlines(in: control).isEmpty
+            }, "系统自带的过渡不画线了:可以再看看它够不够用,够用就不必自己做(见 BarFade)")
             #expect(hairlines(in: window).isEmpty, "\(hairlines(in: window))")
         }
     }
@@ -36,7 +38,7 @@ struct ChatWindowChromeTests {
     func headerTakesClicks() async throws {
         let feed = try ChatWindowFixture.conversation(rounds: 12)
         try await ChatWindowFixture.withWindow(feed: feed, size: NSSize(width: 440, height: 580)) { _, window in
-            #expect(await TestWaits.untilOnMain { scrolledDown(in: window) })
+            #expect(await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience) { scrolledDown(in: window) })
             let list = try ChatWindowFixture.list(in: window)
             // 离窗口顶 `y` 点处点下去,接住的是不是消息列表
             @MainActor func reachesList(x: CGFloat, y: CGFloat) -> Bool {

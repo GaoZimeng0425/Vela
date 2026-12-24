@@ -11,7 +11,7 @@ import TestWaits
 @Suite("输入框命令弹窗·组装接线", .timeLimit(.minutes(1)))
 struct ComposerCommandWiringTests {
     /// 等一个结果最多多久。窗口布局的测试同时在跑、机器又忙时,主线程要排十来秒的队,默认的 5 秒会误红;条件一满足就往下走
-    private let patience: Duration = .seconds(20)
+    private let patience = ChatWindowApprovalProbe.patience
 
     private final class FakeTarget: ComposerCommandTarget {
         var calls: [String] = []
