@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
 
 /** 回答之后给用户看的一句提示(空与错:说出了什么) */
 enum class ApprovalNotice {
@@ -106,6 +107,17 @@ class ApprovalCenter(
     private val _notice = MutableStateFlow<ApprovalNotice?>(null)
     val notice: StateFlow<ApprovalNotice?> = _notice.asStateFlow()
 
+    /** 每张卡点过几下(通知与 App 里的都算):还没发出去的那一下,只要后面又点过就作废 */
+    private val taps = ConcurrentHashMap<String, Int>()
+
+    /** 点了一下,返回这一下的编号 */
+    fun tapped(requestId: String): Int = taps.merge(requestId, 1, Int::plus)!!
+
+    fun isLatestTap(
+        requestId: String,
+        ticket: Int,
+    ): Boolean = taps[requestId] == ticket
+
     /** 服务把它的流接进来:界面从这一刻起读到真状态 */
     fun attach(answerer: ApprovalAnswerer) {
         synchronized(lock) {
@@ -169,6 +181,7 @@ class ApprovalCenter(
         requestId: String,
         decision: ApprovalDecision,
     ) {
+        tapped(requestId)
         synchronized(lock) {
             _notice.value = null
             val card = sendable(requestId) ?: return

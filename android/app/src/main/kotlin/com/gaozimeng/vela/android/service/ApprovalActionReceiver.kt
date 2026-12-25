@@ -30,15 +30,18 @@ class ApprovalActionReceiver : BroadcastReceiver() {
             return
         }
         val app = context.applicationContext as VelaApplication
+        // 点的这一下就记上:还在等解锁的放行,后面又点了别的就作废
+        val ticket = app.approvals.tapped(action.requestId)
         val pending = goAsync()
         app.appScope.launch {
             try {
                 // 系统只给接收器十秒左右;到点先交差,发送在应用的作用域里接着跑
                 withTimeoutOrNull(RECEIVER_WAIT_MS) {
-                    if (allow && !unlocked(app)) {
-                        app.sayNotSent(action.requestId, R.string.notification_approval_locked)
-                    } else {
-                        app.answerFromNotification(action).join()
+                    val open = !allow || unlocked(app)
+                    when {
+                        !app.approvals.isLatestTap(action.requestId, ticket) -> Unit
+                        open -> app.answerFromNotification(action, ticket).join()
+                        else -> app.sayNotSent(action.requestId, R.string.notification_approval_locked)
                     }
                 }
             } finally {

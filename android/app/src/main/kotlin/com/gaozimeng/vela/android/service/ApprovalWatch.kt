@@ -132,11 +132,10 @@ class ApprovalWatch(
             .collect { (ids, fg) ->
                 synchronized(shownLock) {
                     if (fg) {
-                        if (shown.isNotEmpty()) {
-                            Log.i(TAG, "回到前台,撤 ${shown.size} 张通知(卡在眼前)")
-                            notifier.withdrawAll()
-                            shown.clear()
-                        }
+                        if (shown.isNotEmpty()) Log.i(TAG, "回到前台,撤 ${shown.size} 张通知(卡在眼前)")
+                        // 没记着弹过也撤一遍:通知上答到一半打开 App、又没送到的,是别处贴回去的
+                        notifier.withdrawAll()
+                        shown.clear()
                     } else {
                         ids.filter { it !in shown }.forEach { id ->
                             center.state.value.pending.firstOrNull { it.requestId == id }?.let { card ->

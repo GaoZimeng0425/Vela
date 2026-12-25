@@ -3,6 +3,7 @@ package com.gaozimeng.vela.android.service
 import android.app.Notification
 import android.os.Bundle
 import com.gaozimeng.vela.android.MainActivity
+import com.gaozimeng.vela.android.approvals.withVisibleMarks
 import com.gaozimeng.vela.android.net.ApprovalStream.AnswerOutcome
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -54,17 +55,94 @@ class ApprovalNotificationSafetyTest : ApprovalNotificationRig() {
         }
     }
 
+    /** 锁着屏点的也一样:解锁后那一行放不下整条命令的,开 App 到那张卡,不直接发 */
     @Test
-    fun onAndroid11ALockedPhoneStillAllowsAfterTheUnlockWhenTheExpandedTextShowsAll() {
-        show(LONG_ONE_LINE)
-        lock()
+    fun onAndroid11ALockedPhoneOpensTheAppForACommandThatDoesNotFitOneLine() {
+        for (secure in listOf(true, false)) {
+            for (command in listOf(LONG_ONE_LINE, "ls\nrm -rf ~")) {
+                show(command)
+                lock(secure)
 
+                unlockScreen(allowIntent())
+                keyguard.setIsDeviceLocked(false)
+                keyguard.setKeyguardLocked(false)
+                idle()
+
+                assertEquals(emptyList<Any>(), answerer.answers)
+                assertEquals("a", openedCard())
+                manager.cancelAll()
+            }
+        }
+    }
+
+    @Test
+    fun aCommandWithHiddenOrReorderingCharactersCannotBeAllowedFromTheNotification() {
+        val tricks =
+            listOf("\t".repeat(70), "\u202E", "\u2066", "\u200B", "\r", "\u001B", "\u2028", "\u2029", "\uE000", "\u0378")
+        for (trick in tricks) {
+            show("ls$trick; rm -rf ~")
+
+            assertEquals("U+%04X".format(trick.first().code), listOf("拒绝"), labels())
+            val big = posted().single().text(Notification.EXTRA_BIG_TEXT)
+            assertTrue(big, trick.first() !in big && "点开" in big)
+            manager.cancelAll()
+        }
+    }
+
+    @Test
+    fun hiddenCharactersInTheQuestionCountToo() {
+        val card = card("a", command = "").toBuilder().setQuestion("删\u202E掉吗?").build()
+
+        notifier.show(card)
+
+        assertEquals(listOf("拒绝"), labels())
+    }
+
+    @Test
+    fun hiddenCharactersAreDrawnAsVisibleMarks() {
+        assertEquals("ls⟨TAB⟩⟨U+202E⟩x\ny", "ls\t\u202Ex\ny".withVisibleMarks())
+        assertEquals("好😀", "好😀".withVisibleMarks())
+    }
+
+    /** 先点「放行」还在等解锁,又点了「拒绝」:那次放行不许再发,拒绝没送到也一样 */
+    @Config(sdk = [35])
+    @Test
+    fun fromAndroid12ALaterDenyCancelsTheAllowThatIsWaitingForTheUnlock() {
+        for (outcome in listOf(AnswerOutcome.Delivered, AnswerOutcome.Failed)) {
+            answerer.outcome = outcome
+            answerer.answers.clear()
+            val id = "a-$outcome"
+            ask(card(id, "ls"))
+            notifier.show(card(id, "ls"))
+            val allow = allowIntent()
+            val deny = saved(posted().single().action("拒绝"))
+            lock()
+
+            receive(allow)
+            receive(deny)
+            keyguard.setIsDeviceLocked(false)
+            idleFor(10)
+
+            assertEquals(listOf(id to DENY), answerer.answers)
+            manager.cancelAll()
+        }
+    }
+
+    @Test
+    fun onAndroid11ALaterDenyCancelsTheAllowThatIsWaitingForTheUnlock() {
+        answerer.outcome = AnswerOutcome.Failed
+        show("ls")
+        val deny = saved(posted().single().action("拒绝"))
+        lock()
         unlockScreen(allowIntent())
+
+        receive(deny)
         keyguard.setIsDeviceLocked(false)
         keyguard.setKeyguardLocked(false)
         idle()
 
-        assertEquals(listOf("a" to ALLOW), answerer.answers)
+        assertEquals(listOf("a" to DENY), answerer.answers)
+        assertTrue(title(), "没送到" in title())
     }
 
     @Config(sdk = [35])

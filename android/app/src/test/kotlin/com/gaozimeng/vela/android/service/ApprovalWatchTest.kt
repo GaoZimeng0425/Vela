@@ -209,6 +209,20 @@ class ApprovalWatchTest {
             assertEquals(0, notifier.shownTotal)
         }
 
+    /** 在前台时卡结束了:发送途中贴回来的通知也要撤掉,哪怕这边没记着弹过 */
+    @Test
+    fun aCardEndingInForegroundStillWithdraws() =
+        runBlocking {
+            foreground.value = true
+            val observer = pairUp(approvalRequest("a"))
+            delay(200)
+            val before = notifier.withdrawnAll
+
+            observer.onNext(resolvedEvent("a"))
+
+            awaitUntil { notifier.withdrawnAll > before }
+        }
+
     /** 解除配对:收摊——状态回空、通知全撤、自己那条连接停 */
     @Test
     fun unpairingDetachesAndWithdrawsEverything() =

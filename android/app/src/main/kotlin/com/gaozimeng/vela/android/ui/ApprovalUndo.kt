@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.approvals.ApprovalHold
+import com.gaozimeng.vela.android.approvals.withVisibleMarks
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.ui.components.CapsuleButton
 import com.gaozimeng.vela.android.ui.components.GlassCard
@@ -34,7 +35,7 @@ internal fun ApprovalHeldCard(
                 Text(text = if (always) "已设为始终允许" else "已放行", style = VelaType.body, color = VelaColors.primary)
                 // 连着放行几张时分得清是哪一张
                 Text(
-                    text = hold.card.command.ifBlank { hold.card.question },
+                    text = hold.card.command.ifBlank { hold.card.question }.withVisibleMarks(),
                     style = VelaType.caption,
                     color = VelaColors.textSecondary,
                     maxLines = 1,

@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.gaozimeng.vela.android.approvals.withVisibleMarks
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import com.gaozimeng.vela.android.proto.TaskCard
@@ -114,7 +115,7 @@ fun TaskApprovalBar(
                 )
                 ApprovalMore(request = request, open = moreOpen, onToggle = { moreOpen = !moreOpen })
             }
-            Text(text = request.question, style = VelaType.body, color = VelaColors.primary)
+            Text(text = request.question.withVisibleMarks(), style = VelaType.body, color = VelaColors.primary)
             ApprovalCommand(request.command)
             ApprovalActions(request = request, moreOpen = moreOpen, enabled = !answering, onAnswer = onAnswer)
         }

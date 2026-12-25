@@ -13,15 +13,18 @@ import com.gaozimeng.vela.android.proto.ApprovalDecision
 
 /**
  * Android 11 上通知的「放行」:一个透明、不导出的页,让系统解锁,解锁了才发。
- * 取消、出错(且还锁着)、超时、页被重建都不发,并在通知上说。
+ * 取消、出错(且还锁着)、超时、页被重建都不发,并在通知上说;等解锁时又点了别的按钮,这次作废。
  *
- * 点下去时本来就解着锁的,看到的可能只是一行的横幅:那一行放不下整条命令的不发,改开 App 到那张卡。
- * 锁屏上按钮只出在展开的通知里,那里是整段(放不下的不给「放行」)。
+ * 不管点的时候锁没锁着,能直接发的只有横幅那一行放得下整条命令、又没有看不见的字符的;
+ * 别的改开 App 到那张卡,看全了再放行。
  */
 class ApprovalUnlockActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var asked = false
     private var settled = false
+
+    /** 这次点的编号;后面又点过就作废。重建出来的页没有 */
+    private var ticket: Int? = null
 
     private val action: ApprovalAction? by lazy {
         ApprovalAction.from(intent)?.takeIf { it.decision == ApprovalDecision.APPROVAL_DECISION_ALLOW }
@@ -34,8 +37,21 @@ class ApprovalUnlockActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 系统重建出来的页不代表用户又点了一次
-        if (savedInstanceState != null || action == null) giveUp()
+        val tapped = action
+        if (savedInstanceState != null || tapped == null) {
+            giveUp()
+        } else {
+            ticket = center.tapped(tapped.requestId)
+        }
     }
+
+    private val center get() = (application as VelaApplication).approvals
+
+    private val superseded: Boolean
+        get() {
+            val id = action?.requestId ?: return false
+            return ticket?.let { !center.isLatestTap(id, it) } == true
+        }
 
     // 页要露出来了才请得动解锁,所以放在这里
     override fun onResume() {
@@ -44,7 +60,7 @@ class ApprovalUnlockActivity : Activity() {
         asked = true
         when {
             !locked -> sendOrOpenCard()
-            !keyguard.isDeviceSecure -> send()
+            !keyguard.isDeviceSecure -> sendOrOpenCard()
             else -> askToUnlock()
         }
     }
@@ -55,7 +71,7 @@ class ApprovalUnlockActivity : Activity() {
             this,
             object : KeyguardManager.KeyguardDismissCallback() {
                 override fun onDismissSucceeded() {
-                    if (keyguard.isDeviceLocked) giveUp() else send()
+                    if (keyguard.isDeviceLocked) giveUp() else sendOrOpenCard()
                 }
 
                 override fun onDismissCancelled() = giveUp()
@@ -67,7 +83,7 @@ class ApprovalUnlockActivity : Activity() {
 
     /** 系统可能先解了锁才开这一页,请解锁那一步回「出错」:已经解开的照发 */
     internal fun unlockFailed() {
-        if (locked) giveUp() else send()
+        if (locked) giveUp() else sendOrOpenCard()
     }
 
     override fun onDestroy() {
@@ -77,11 +93,14 @@ class ApprovalUnlockActivity : Activity() {
     }
 
     private fun sendOrOpenCard() {
-        val id = action?.requestId ?: return settle()
-        val card = (application as VelaApplication).approvals.state.value.pending.firstOrNull { it.requestId == id }
-        if (card != null && fitsOneLine(this, askedText(card))) {
-            send()
-            return
+        if (settled) return
+        val tapped = action
+        if (tapped == null || superseded) return settle()
+        val id = tapped.requestId
+        val card = center.state.value.pending.firstOrNull { it.requestId == id }
+        if (card != null && !card.hasHiddenChars() && fitsOneLine(this, askedText(card))) {
+            ticket?.let { answerFromNotification(tapped, it) }
+            return settle()
         }
         sayNotSent(id, R.string.notification_approval_look)
         startActivity(
@@ -92,16 +111,10 @@ class ApprovalUnlockActivity : Activity() {
         settle()
     }
 
-    private fun send() {
-        if (settled) return
-        action?.let(::answerFromNotification)
-        settle()
-    }
-
     /** 没发:在通知上说 */
     private fun giveUp() {
         if (settled) return
-        action?.let { sayNotSent(it.requestId, R.string.notification_approval_not_unlocked) }
+        if (!superseded) action?.let { sayNotSent(it.requestId, R.string.notification_approval_not_unlocked) }
         settle()
     }
 

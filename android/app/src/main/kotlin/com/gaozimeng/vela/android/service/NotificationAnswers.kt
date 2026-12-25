@@ -6,6 +6,7 @@ import com.gaozimeng.vela.android.VelaApplication
 import com.gaozimeng.vela.android.approvals.ApprovalCenter
 import com.gaozimeng.vela.android.net.ApprovalStream.AnswerOutcome
 import com.gaozimeng.vela.android.proto.ApprovalDecision
+import com.gaozimeng.vela.android.proto.ApprovalRequest
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -18,12 +19,20 @@ internal class NotificationAnswers(
     private val center: ApprovalCenter,
     private val notifier: AndroidApprovalsNotifier,
 ) {
-    suspend fun answer(action: ApprovalAction) {
+    /** [ticket] 是点那一下记下的编号([ApprovalCenter.tapped]):发之前又点过别的,这次作废 */
+    suspend fun answer(
+        action: ApprovalAction,
+        ticket: Int,
+    ) {
         val id = action.requestId
+        // 进程刚被按钮叫起来时,放行流还没接上,等一会儿
+        val card = center.awaitCard(id, CARD_WAIT_MS)
+        if (!center.isLatestTap(id, ticket)) return
+        // 占住放在等卡之后:等着的时候后点的那一下要进得来
         if (!NotificationClaims.claim(id)) return
         var keepClaim = false
         try {
-            keepClaim = deliver(action)
+            keepClaim = deliver(action, card)
         } finally {
             if (!keepClaim) NotificationClaims.release(id)
         }
@@ -46,10 +55,11 @@ internal class NotificationAnswers(
     private fun waiting(requestId: String) = center.state.value.pending.firstOrNull { it.requestId == requestId }
 
     /** 返回值:通知上摆着结果,卡撤下时别跟着撤 */
-    private suspend fun deliver(action: ApprovalAction): Boolean {
+    private suspend fun deliver(
+        action: ApprovalAction,
+        card: ApprovalRequest?,
+    ): Boolean {
         val id = action.requestId
-        // 进程刚被按钮叫起来时,放行流还没接上,等一会儿
-        val card = center.awaitCard(id, CARD_WAIT_MS)
         if (card == null) {
             notifier.result(id, text(R.string.notification_approval_gone))
             return false
@@ -113,9 +123,12 @@ private fun Context.notificationAnswers(): NotificationAnswers {
 }
 
 /** 在应用级的作用域里发:接收器与解锁页随时会没,发送不跟着它们取消 */
-internal fun Context.answerFromNotification(action: ApprovalAction): Job {
+internal fun Context.answerFromNotification(
+    action: ApprovalAction,
+    ticket: Int,
+): Job {
     val answers = notificationAnswers()
-    return (applicationContext as VelaApplication).appScope.launch { answers.answer(action) }
+    return (applicationContext as VelaApplication).appScope.launch { answers.answer(action, ticket) }
 }
 
 /** 点了通知上的按钮却没发,在通知上说一句为什么 */

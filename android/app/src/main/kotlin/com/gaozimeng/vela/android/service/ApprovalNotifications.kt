@@ -12,6 +12,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.gaozimeng.vela.android.MainActivity
 import com.gaozimeng.vela.android.R
+import com.gaozimeng.vela.android.approvals.hasHiddenChars
+import com.gaozimeng.vela.android.approvals.withVisibleMarks
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import java.util.concurrent.ConcurrentHashMap
@@ -59,17 +61,20 @@ class AndroidApprovalsNotifier(
         val shownText =
             listOfNotNull(
                 instruction.takeIf { reason != null },
-                request.question.trim(),
-                request.command.ifBlank { null },
+                request.question.trim().withVisibleMarks(),
+                request.command.ifBlank { null }?.withVisibleMarks(),
             ).joinToString("\n")
+        val hidden = request.hasHiddenChars()
         val whole =
-            fitsExpanded(context, shownText) &&
+            !hidden &&
+                fitsExpanded(context, shownText) &&
                 (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || fitsOneLine(context, asked))
-        val big = if (whole) shownText else context.getString(R.string.notification_approval_too_long) + "\n" + shownText
+        val why = if (hidden) R.string.notification_approval_hidden else R.string.notification_approval_too_long
+        val big = if (whole) shownText else context.getString(why) + "\n" + shownText
         val builder =
             base(request.requestId)
                 .setContentTitle(reason ?: instruction)
-                .setContentText(asked.lineSequence().first())
+                .setContentText(asked.withVisibleMarks().lineSequence().first())
                 .setStyle(NotificationCompat.BigTextStyle().bigText(big))
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 // 同一张卡带着原因贴回来,不再响一次
@@ -181,6 +186,9 @@ class AndroidApprovalsNotifier(
 
 /** 要放行的那件事本身:有命令看命令,没有看问的话 */
 internal fun askedText(request: ApprovalRequest): String = request.command.ifBlank { request.question }.trim()
+
+/** 命令或问的话里有看不见、会打乱顺序的字符 */
+internal fun ApprovalRequest.hasHiddenChars(): Boolean = command.hasHiddenChars() || question.hasHiddenChars()
 
 /** 三路通知:要放行的是高优先级;常驻那条有任务时用低优先级写进度,没任务时最低调 */
 internal fun openChannels(context: Context) {
