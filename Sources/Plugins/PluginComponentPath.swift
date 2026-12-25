@@ -5,9 +5,10 @@ enum PluginComponentPath {
     /// 返回去掉 ./ 之后的相对路径;插件根是空字符串
     static func relative(_ path: String) throws(PluginManifestError) -> String {
         if path == "." { return "" }
-        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
-        if path.hasPrefix("/") || parts.contains("..") { throw .pathOutside(path) }
-        guard path.hasPrefix("./") else { throw .pathNotRelative(path) }
+        // 按标量切:「/」后面跟组合字符时,按字形看就不是分隔符了
+        let parts = path.unicodeScalars.split(separator: "/", omittingEmptySubsequences: true).map { String($0) }
+        if path.unicodeScalars.first == "/" || parts.contains("..") { throw .pathOutside(path) }
+        guard path.unicodeScalars.starts(with: "./".unicodeScalars) else { throw .pathNotRelative(path) }
         return parts.filter { $0 != "." }.joined(separator: "/")
     }
 }

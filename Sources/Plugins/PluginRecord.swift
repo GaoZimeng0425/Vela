@@ -71,6 +71,8 @@ extension PluginRecord {
         object["title"] = title
         object["installedAt"] = installedAt
         object["reportInstruction"] = reportInstruction
+        // NaN、无穷大会让 JSONSerialization 抛 Objective-C 异常,直接崩进程
+        guard JSONSerialization.isValidJSONObject(object) else { throw PluginRecordError(reason: "有写不进 JSON 的数") }
         return try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
     }
 }

@@ -48,15 +48,15 @@ public enum PluginSource: Sendable, Equatable {
     /// owner/repo 或 owner/repo@ref
     private static func short(_ text: String) -> Result<PluginSource, AddressError> {
         let pieces = text.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false)
-        let parts = pieces[0].split(separator: "/", omittingEmptySubsequences: false)
+        let parts = pieces[0].unicodeScalars.split(separator: "/", omittingEmptySubsequences: false).map { String($0) }
         let ref = pieces.count > 1 ? String(pieces[1]) : nil
         guard parts.count == 2 else { return .failure(.unreadable) }
-        return make(owner: String(parts[0]), repo: String(parts[1]), ref: ref, path: [])
+        return make(owner: parts[0], repo: parts[1], ref: ref, path: [])
     }
 
     /// 网址里域名之后的部分。分支名带斜杠时分不清到哪为止,只取第一段当 ref
     private static func web(_ tail: Substring) -> Result<PluginSource, AddressError> {
-        var parts = tail.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        var parts = tail.unicodeScalars.split(separator: "/", omittingEmptySubsequences: false).map { String($0) }
         if parts.last == "" { parts.removeLast() }
         guard parts.count == 2 || (parts.count >= 4 && parts[2] == "tree") else { return .failure(.unreadable) }
         let repo = parts[1].hasSuffix(".git") ? String(parts[1].dropLast(4)) : parts[1]

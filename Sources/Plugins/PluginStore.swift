@@ -18,13 +18,19 @@ public enum PluginStoreError: Error, Equatable {
     case invalidName(String)
     case notInstalled(String)
     case unreadable(name: String, reason: String)
+    case unwritable(name: String, reason: String)
 
     public var message: String {
+        PluginText.line(rawMessage)
+    }
+
+    private var rawMessage: String {
         switch self {
         case let .alreadyInstalled(name, source): "已经装了一个叫「\(name)」的插件(来自 \(source))。先删掉它,再装这个。"
         case let .invalidName(name): PluginManifestError.invalidName(name).message
         case let .notInstalled(name): "没有装叫「\(name)」的插件。"
         case let .unreadable(name, reason): "插件「\(name)」的 state.json 读不出:\(reason)"
+        case let .unwritable(name, reason): "插件「\(name)」的 state.json 写不了:\(reason)"
         }
     }
 }
@@ -39,8 +45,13 @@ public actor PluginStore {
     }
 
     public func installed() -> [InstalledPlugin] {
+        tighten(root, to: 0o700)
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
-        return names.sorted().filter { !$0.hasPrefix(".") && isDirectory(folder($0)) }.map(plugin)
+        return names.sorted().filter { !$0.hasPrefix(".") && isDirectory(folder($0)) }.map { name in
+            tighten(folder(name), to: 0o700)
+            tighten(folder(name).appendingPathComponent("state.json"), to: 0o600)
+            return plugin(name)
+        }
     }
 
     /// 记下一个新插件;同名的已经在就不动它
@@ -51,17 +62,22 @@ public actor PluginStore {
             throw PluginStoreError.alreadyInstalled(name: name, source: source)
         }
         try makeDirectory(root)
-        try makeDirectory(folder(name))
-        try makeDirectory(folder(name).appendingPathComponent("data"))
-        try save(record, name: name)
+        tighten(root, to: 0o700)
+        // 先在临时目录里备齐再改名:半路断了不会占住这个名字
+        let staging = root.appendingPathComponent(".staging-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: staging) } // 改名成功后它已经不在了
+        try makeDirectory(staging)
+        try makeDirectory(staging.appendingPathComponent("data"))
+        try save(record, name: name, in: staging)
+        try FileManager.default.moveItem(at: staging, to: folder(name))
     }
 
     public func setEnabled(_ enabled: Bool, for name: String) throws {
-        try save(load(name).with(enabled: enabled), name: name)
+        try save(load(name).with(enabled: enabled), name: name, in: folder(name))
     }
 
     public func setValues(_ values: [String: PluginValue], for name: String) throws {
-        try save(load(name).with(values: values), name: name)
+        try save(load(name).with(values: values), name: name, in: folder(name))
     }
 
     private func plugin(_ name: String) -> InstalledPlugin {
@@ -87,7 +103,7 @@ public actor PluginStore {
             problem = "state.json 读不出:\(error.localizedDescription)"
         }
         return InstalledPlugin(name: name, record: record, manifest: manifest, codeDirectory: code,
-                               dataDirectory: folder(name).appendingPathComponent("data"), problem: problem)
+                               dataDirectory: folder(name).appendingPathComponent("data"), problem: problem.map(PluginText.line))
     }
 
     /// 本机文件夹的插件每次现读
@@ -116,6 +132,13 @@ public actor PluginStore {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     }
 
+    /// 手写的目录与 state.json 多半是 0755/0644。链接不动;改不了(不是自己的文件)就照原样读
+    private func tighten(_ url: URL, to mode: Int) {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        guard let type = attributes?[.type] as? FileAttributeType, type != .typeSymbolicLink else { return }
+        try? FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
+    }
+
     private func load(_ name: String) throws -> PluginRecord {
         guard PluginName.isValid(name), isDirectory(folder(name)) else { throw PluginStoreError.notInstalled(name) }
         guard let data = PluginDirectory(root: folder(name)).read("state.json") else {
@@ -128,9 +151,19 @@ public actor PluginStore {
         }
     }
 
-    private func save(_ record: PluginRecord, name: String) throws {
-        let url = folder(name).appendingPathComponent("state.json")
-        try record.encoded().write(to: url, options: .atomic)
+    private func save(_ record: PluginRecord, name: String, in directory: URL) throws {
+        let data: Data
+        do {
+            data = try record.encoded()
+        } catch let error as PluginRecordError {
+            throw PluginStoreError.unwritable(name: name, reason: error.reason)
+        }
+        // 写得进却读不回来的不写
+        guard data.count <= PluginDirectory.fileLimit else {
+            throw PluginStoreError.unwritable(name: name, reason: "超过 1 MiB")
+        }
+        let url = directory.appendingPathComponent("state.json")
+        try data.write(to: url, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 }

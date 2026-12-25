@@ -8,7 +8,7 @@ enum PluginTemplate {
     }
 
     static let builtins = ["CLAUDE_PLUGIN_ROOT", "CLAUDE_PLUGIN_DATA", "CLAUDE_PROJECT_DIR",
-                           "HOME", "USER", "PATH", "TMPDIR", "SHELL", "LANG"]
+                           "HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "SHELL", "LANG"]
 
     static func isBuiltin(_ name: String) -> Bool {
         builtins.contains(name)
@@ -18,46 +18,77 @@ enum PluginTemplate {
         name.hasPrefix("user_config.") ? String(name.dropFirst("user_config.".count)) : nil
     }
 
-    /// 不是「${变量}」「${变量:-默认}」写法的原样留着
+    /// 带点又不是 user_config 的(例如 env.X):不认识的写法
+    static func isUnknownForm(_ name: String) -> Bool {
+        name.contains(".") && configKey(name) == nil
+    }
+
+    /// 不是「${变量}」「${变量:-默认}」写法的原样留着。花括号先一遍配好,整体是线性的:清单是别人写的
     static func segments(_ text: String) -> [Segment] {
+        let bytes = Array(text.utf8)
+        let closing = closingBraces(bytes)
         var result: [Segment] = []
-        var literal = ""
-        var rest = Substring(text)
-        while let start = rest.range(of: "${") {
-            literal += rest[..<start.lowerBound]
-            guard let (segment, after) = reference(rest[start.upperBound...]) else {
-                literal += "${"
-                rest = rest[start.upperBound...]
+        var literalStart = 0
+        var index = 0
+        while index + 1 < bytes.count {
+            guard bytes[index] == UInt8(ascii: "$"), bytes[index + 1] == UInt8(ascii: "{") else {
+                index += 1
                 continue
             }
-            if !literal.isEmpty { result.append(.literal(literal)) }
-            literal = ""
+            guard let (segment, end) = reference(bytes, open: index + 1, closing: closing) else {
+                index += 2
+                continue
+            }
+            if literalStart < index { result.append(.literal(string(bytes[literalStart..<index]))) }
             result.append(segment)
-            rest = after
+            index = end
+            literalStart = end
         }
-        literal += rest
-        if !literal.isEmpty { result.append(.literal(literal)) }
+        if literalStart < bytes.count { result.append(.literal(string(bytes[literalStart...]))) }
         return result
     }
 
-    /// `body` 是 `${` 之后的部分;默认值里成对的花括号算它自己的
-    private static func reference(_ body: Substring) -> (Segment, Substring)? {
-        let name = body.prefix { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == ".") }
-        guard let first = name.first, !first.isNumber, first != "." else { return nil }
-        var rest = body[name.endIndex...]
-        if rest.first == "}" { return (.reference(name: String(name), defaultText: nil), rest.dropFirst()) }
-        guard rest.hasPrefix(":-") else { return nil }
-        rest = rest.dropFirst(2)
-        var depth = 0
-        for index in rest.indices {
-            if rest[index] == "{" { depth += 1 }
-            guard rest[index] == "}" else { continue }
-            if depth == 0 {
-                return (.reference(name: String(name), defaultText: String(rest[..<index])), rest[rest.index(after: index)...])
+    /// 左花括号的位置 → 配上它的右花括号的位置
+    private static func closingBraces(_ bytes: [UInt8]) -> [Int: Int] {
+        var open: [Int] = []
+        var pairs: [Int: Int] = [:]
+        for (index, byte) in bytes.enumerated() {
+            if byte == UInt8(ascii: "{") {
+                open.append(index)
+            } else if byte == UInt8(ascii: "}"), let start = open.popLast() {
+                pairs[start] = index
             }
-            depth -= 1
         }
-        return nil
+        return pairs
+    }
+
+    /// `open` 是 `${` 里那个花括号;返回这一段和它之后的位置。默认值里成对的花括号算它自己的
+    private static func reference(_ bytes: [UInt8], open: Int, closing: [Int: Int]) -> (Segment, Int)? {
+        var index = open + 1
+        while index < bytes.count, isNameByte(bytes[index]) {
+            index += 1
+        }
+        let name = bytes[(open + 1)..<index]
+        guard let first = name.first, first != UInt8(ascii: "."), !(UInt8(ascii: "0")...UInt8(ascii: "9")).contains(first),
+              index < bytes.count
+        else { return nil }
+        if bytes[index] == UInt8(ascii: "}") { return (.reference(name: string(name), defaultText: nil), index + 1) }
+        guard bytes[index] == UInt8(ascii: ":"), index + 1 < bytes.count, bytes[index + 1] == UInt8(ascii: "-"),
+              let close = closing[open]
+        else { return nil }
+        return (.reference(name: string(name), defaultText: string(bytes[(index + 2)..<close])), close + 1)
+    }
+
+    private static func isNameByte(_ byte: UInt8) -> Bool {
+        switch byte {
+        case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+             UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "_"), UInt8(ascii: "."): true
+        default: false
+        }
+    }
+
+    private static func string(_ bytes: ArraySlice<UInt8>) -> String {
+        String(decoding: bytes, as: UTF8.self)
     }
 }
 
@@ -102,10 +133,10 @@ public struct PluginResolver: Sendable {
         return PluginServer(name: server.name, transport: transport, presetClientID: server.presetClientID)
     }
 
-    /// 三个插件变量同时作为环境变量给进程;清单里写了同名的,以清单为准
+    /// 三个插件变量同时作为环境变量给进程;清单里写了同名的盖不过它们
     private func environment(_ declared: [String: String]) -> [String: String] {
         let own = builtins.filter { $0.key.hasPrefix("CLAUDE_") }
-        return own.merging(declared.mapValues(fill)) { _, written in written }
+        return own.merging(declared.mapValues(fill)) { ours, _ in ours }
     }
 
     private func value(_ name: String) -> String? {
@@ -116,7 +147,12 @@ public struct PluginResolver: Sendable {
         PluginTemplate.segments(text).map { segment in
             switch segment {
             case let .literal(literal): literal
-            case let .reference(name, defaultText): value(name) ?? defaultText ?? ""
+            case let .reference(name, defaultText):
+                if PluginTemplate.isUnknownForm(name) {
+                    "${" + name + (defaultText.map { ":-" + $0 } ?? "") + "}"
+                } else {
+                    value(name) ?? defaultText ?? ""
+                }
             }
         }.joined()
     }
@@ -124,7 +160,7 @@ public struct PluginResolver: Sendable {
     private func hasUnfilled(_ text: String) -> Bool {
         PluginTemplate.segments(text).contains { segment in
             guard case let .reference(name, defaultText) = segment else { return false }
-            return value(name) == nil && defaultText == nil
+            return !PluginTemplate.isUnknownForm(name) && value(name) == nil && defaultText == nil
         }
     }
 }

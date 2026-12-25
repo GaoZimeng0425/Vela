@@ -34,8 +34,8 @@ enum PluginParameterParser {
         guard let type = (entry["type"] as? String).flatMap(PluginParameter.Kind.init(rawValue:)) else {
             throw wrong("type 只能是 string、number、boolean、directory、file")
         }
-        guard let title = entry["title"] as? String else { throw wrong("缺 title") }
-        guard let summary = entry["description"] as? String else { throw wrong("缺 description") }
+        guard let title = (entry["title"] as? String).map(PluginText.line) else { throw wrong("缺 title") }
+        guard let summary = (entry["description"] as? String).map(PluginText.block) else { throw wrong("缺 description") }
 
         var flags: [String: Bool] = [:]
         for name in ["required", "sensitive", "multiple"] {
@@ -57,7 +57,7 @@ enum PluginParameterParser {
         var options: [String]?
         if let raw = entry["options"] {
             guard let list = raw as? [String], !list.isEmpty, type == .string else { throw wrong("options 要是一组不空的文字") }
-            options = list
+            options = list.map(PluginText.line)
         }
         var defaultValue: PluginValue?
         if let raw = entry["default"] {

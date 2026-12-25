@@ -102,7 +102,7 @@ struct PluginManifestTests {
         """#))
         #expect(plugin.parameters.map(\.key) == ["PORT", "TOOL_HOME"])
         #expect(plugin.parameters.map(\.required) == [false, true])
-        #expect(plugin.parameters.map(\.sensitive) == [false, true])
+        #expect(plugin.parameters.map(\.sensitive) == [true, true])
         #expect(plugin.parameters.first?.defaultValue == .string("80"))
     }
 }

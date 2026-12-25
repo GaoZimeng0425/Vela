@@ -20,10 +20,18 @@ public enum PluginManifestError: Error, Equatable, Sendable {
     case nothingUsable([String])
     case unsupportedTransport(server: String, kind: String)
     case headersHelper(server: String)
+    /// 文件在,但太大、没权限或指到目录外
+    case unopenable(String)
+    case controlCharacters(String)
     /// 形状不对:哪里、为什么
     case malformed(place: String, reason: String)
 
+    /// 文案里会带清单里的字段名与路径,一律先去掉控制字符
     public var message: String {
+        PluginText.line(rawMessage)
+    }
+
+    private var rawMessage: String {
         switch self {
         case .noPlugin:
             "这里没有插件:找不到 .claude-plugin/plugin.json,也没有 .mcp.json。"
@@ -61,6 +69,10 @@ public enum PluginManifestError: Error, Equatable, Sendable {
             "服务「\(server)」用的是 \(kind) 连接,Vela 只支持 HTTP 和本地进程。这个服务用不了。"
         case let .headersHelper(server):
             "服务「\(server)」的请求头要跑一条命令来取(headersHelper),Vela 不支持。这个服务用不了。"
+        case let .unopenable(path):
+            "「\(path)」在,但读不了(超过 1 MiB、没有权限,或指到插件目录外面了)。"
+        case let .controlCharacters(place):
+            "\(place)里有控制字符或双向文字控制符,不能装。"
         case let .malformed(place, reason):
             "\(place) 写错了:\(reason)。"
         }

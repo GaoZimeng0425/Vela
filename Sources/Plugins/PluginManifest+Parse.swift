@@ -8,6 +8,24 @@ struct PluginFiles {
     func exists(_ path: String) -> Bool {
         read(path) != nil || list(path) != nil
     }
+
+    /// 读一个文件;没有是 nil,有却读不了要报错,不能当没有
+    func readIfPresent(_ path: String) throws(PluginManifestError) -> Data? {
+        if let data = read(path) { return data }
+        if isPresent(path) { throw .unopenable(path) }
+        return nil
+    }
+
+    /// 上层目录里有这个名字;上层列不出来(例如链到了外面)也算在
+    private func isPresent(_ path: String) -> Bool {
+        var parent = ""
+        for part in path.split(separator: "/").map(String.init) {
+            guard let names = list(parent) else { return !parent.isEmpty }
+            guard names.contains(part) else { return false }
+            parent = parent.isEmpty ? part : parent + "/" + part
+        }
+        return true
+    }
 }
 
 extension PluginManifest {
@@ -40,6 +58,7 @@ extension PluginManifest {
         let channels = try PluginParameterParser.channels(root["channels"])
         let declared = try PluginParameterParser.parameters(root["userConfig"]) + channels
         let parameters = try PluginParameterParser.withUndeclared(declared, services: services, servers: servers.usable)
+        try PluginText.check(services: services, servers: servers.usable, skills: skills, parameters: parameters)
         let unsupported = unsupportedParts(root, files: files, bundles: servers.hasBundle)
 
         if services.isEmpty, servers.usable.isEmpty, skills.isEmpty {
@@ -50,19 +69,24 @@ extension PluginManifest {
             "服务「\($0.name)」要用插件作者预先登记的应用登录,Vela 还不支持,登录不了。"
         }
         return PluginManifest(
-            name: name, title: root["displayName"] as? String ?? name, version: root["version"] as? String,
-            summary: root["description"] as? String ?? "", parameters: parameters, services: services,
+            name: name, title: title(root["displayName"]) ?? name, version: (root["version"] as? String).map(PluginText.line),
+            summary: PluginText.block(root["description"] as? String ?? ""), parameters: parameters, services: services,
             servers: servers.usable, skills: skills, unsupported: unsupported,
             notices: servers.problems.map(\.message) + presets
         )
     }
 
+    private static func title(_ value: Any?) -> String? {
+        let text = PluginText.line(value as? String ?? "").trimmingCharacters(in: .whitespaces)
+        return text.isEmpty ? nil : text
+    }
+
     /// .vela-plugin 优先、不合并;两个都没有但有 .mcp.json 也认
     private static func manifestObject(_ files: PluginFiles) throws(PluginManifestError) -> [String: Any] {
         for path in [".vela-plugin/plugin.json", ".claude-plugin/plugin.json"] {
-            if let data = files.read(path) { return try PluginJSON.object(data, file: "plugin.json") }
+            if let data = try files.readIfPresent(path) { return try PluginJSON.object(data, file: "plugin.json") }
         }
-        if files.read(".mcp.json") != nil { return [:] }
+        if try files.readIfPresent(".mcp.json") != nil { return [:] }
         let folders = collectionFolders(files)
         throw folders.isEmpty ? .noPlugin : .collection(folders)
     }

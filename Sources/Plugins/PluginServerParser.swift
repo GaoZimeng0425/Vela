@@ -17,7 +17,7 @@ enum PluginServerParser {
 
     static func servers(_ declared: Any?, files: PluginFiles) throws(PluginManifestError) -> Outcome {
         var sources = Sources()
-        if files.read(".mcp.json") != nil { try merge(file: ".mcp.json", files: files, into: &sources) }
+        if try files.readIfPresent(".mcp.json") != nil { try merge(file: ".mcp.json", files: files, into: &sources) }
         let items = declared.map { $0 as? [Any] ?? [$0] } ?? []
         for item in items {
             if let inline = item as? [String: Any] {
@@ -34,9 +34,14 @@ enum PluginServerParser {
         }
         var usable: [PluginServer] = []
         var problems: [PluginManifestError] = []
-        for name in sources.entries.keys.sorted() {
+        var taken = Set<String>()
+        for written in sources.entries.keys.sorted() {
+            let name = try serverName(written)
+            guard taken.insert(name).inserted else {
+                throw .malformed(place: "mcpServers", reason: "两个服务改名后都叫「\(name)」")
+            }
             do {
-                try usable.append(server(name, sources.entries[name]))
+                try usable.append(server(name, sources.entries[written]))
             } catch {
                 switch error {
                 case .unsupportedTransport, .headersHelper: problems.append(error)
@@ -49,11 +54,21 @@ enum PluginServerParser {
 
     private static func merge(file: String, files: PluginFiles, into sources: inout Sources) throws(PluginManifestError) {
         guard sources.readFiles.insert(file).inserted else { return }
-        guard let data = files.read(file) else { throw .malformed(place: "mcpServers", reason: "找不到 \(file)") }
+        guard let data = try files.readIfPresent(file) else { throw .malformed(place: "mcpServers", reason: "找不到 \(file)") }
         let object = try PluginJSON.object(data, file: file)
         // 有没有 mcpServers 这一层都认
         let entries = object["mcpServers"] as? [String: Any] ?? object
         sources.entries.merge(entries) { _, later in later }
+    }
+
+    /// 空名与带「/」的照设计 b.3 换成 _:「/」要留给「服务名/工具名」的分隔
+    private static func serverName(_ written: String) throws(PluginManifestError) -> String {
+        if PluginText.hasControls(written) { throw .controlCharacters("服务「\(written)」的名字") }
+        guard written.isEmpty || written.unicodeScalars.contains("/") else { return written }
+        let replaced = written.map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") ? $0 : "_" }
+        let merged = String(replaced).split(separator: "_", omittingEmptySubsequences: false)
+            .enumerated().filter { $0.offset == 0 || !$0.element.isEmpty }.map(\.element).joined(separator: "_")
+        return merged.isEmpty ? "_" : merged
     }
 
     private static func server(_ name: String, _ value: Any?) throws(PluginManifestError) -> PluginServer {

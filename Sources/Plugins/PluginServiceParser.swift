@@ -45,7 +45,7 @@ enum PluginServiceParser {
         if let field = entry.keys.sorted().first(where: { !known.contains($0) }) {
             throw .unknownActionField(action: name, field: field)
         }
-        guard let summary = entry["description"] as? String, !summary.isEmpty else {
+        guard let summary = (entry["description"] as? String).map(PluginText.block), !summary.isEmpty else {
             throw .malformed(place: "动作「\(name)」", reason: "缺 description")
         }
         var suggested: PluginPermission?

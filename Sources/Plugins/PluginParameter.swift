@@ -65,18 +65,21 @@ public struct PluginParameter: Sendable, Equatable {
     public let maximum: Double?
     public let options: [String]?
 
-    /// 清单里用了、但没声明的 ${变量}:带默认值的选填;没有的必填,当密钥存
+    /// 清单里用了、但没声明的 ${变量}:带默认值的选填,没有的必填;是什么不知道,一律当密钥存
     static func undeclared(_ name: String, defaultText: String? = nil) -> PluginParameter {
         PluginParameter(
             key: name, type: .string, title: name, summary: "清单没说这是什么,看插件的 README",
-            required: defaultText == nil, sensitive: defaultText == nil, multiple: false,
+            required: defaultText == nil, sensitive: true, multiple: false,
             defaultValue: defaultText.map(PluginValue.string), minimum: nil, maximum: nil, options: nil
         )
     }
 
     /// 填得对不对;对就是 nil。`kind` 查路径现在是什么
     public func problem(with value: PluginValue?, kind: (String) -> PluginFileKind?) -> String? {
-        guard let value, !value.text.isEmpty else { return required ? "必填" : nil }
+        guard let value, !value.text.isEmpty else {
+            // 有默认值就不算缺,与 PluginResolver.missing 一致
+            return required && (defaultValue?.text ?? "").isEmpty ? "必填" : nil
+        }
         if case let .list(items) = value {
             guard multiple else { return "只能填一个值" }
             if items.contains(where: { $0.contains(",") }) { return "单个值里不能有逗号" }
@@ -86,10 +89,18 @@ public struct PluginParameter: Sendable, Equatable {
         case .boolean: return ["true", "false"].contains(value.text) ? nil : "只能是开或关"
         case .directory: return kind(value.text) == .directory ? nil : "这个文件夹不存在"
         case .file: return kind(value.text) == .file ? nil : "这个文件不存在"
-        case .string:
-            guard let options, !options.contains(value.text) else { return nil }
-            return "只能从这几个里选:\(options.joined(separator: "、"))"
+        case .string: return optionProblem(value)
         }
+    }
+
+    /// 多选的逐项对
+    private func optionProblem(_ value: PluginValue) -> String? {
+        guard let options else { return nil }
+        let chosen: [String] = switch value {
+        case let .list(items): items
+        default: multiple ? value.text.split(separator: ",").map(String.init) : [value.text]
+        }
+        return chosen.allSatisfy(options.contains) ? nil : "只能从这几个里选:\(options.joined(separator: "、"))"
     }
 
     private func numberProblem(_ value: PluginValue) -> String? {
