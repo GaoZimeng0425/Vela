@@ -5,7 +5,7 @@ import Testing
 @Suite("DangerWords", .timeLimit(.minutes(1)))
 struct DangerWordsTests {
     @Test("发消息", arguments: [
-        "发送", "发送(S)", "发 送", "发\n送", "发\u{200B}送", "确认发布", "发表评论", "立即提交", "群发消息",
+        "发送", "发送(S)", "发 送", "发\n送", "发\u{200B}送", "确认发布", "发表评论", "立即提交", "群发消息", "发送消息", "提交订单",
         "Send", "SEND…", "Ｓｅｎｄ", "Post", "Publish now", "Submit", "Confirm send", "Yes, send",
     ])
     func send(_ label: String) {
@@ -13,7 +13,7 @@ struct DangerWordsTests {
     }
 
     @Test("删除", arguments: [
-        "删除", "删除 (3)", "删除好友", "删除聊天记录", "清空历史记录", "永久删除", "确认彻底删除", "一键清空", "抹掉",
+        "删除", "删除 (3)", "删除好友", "删除聊天记录", "删除会话", "删除内容", "清空历史记录", "永久删除", "确认彻底删除", "一键清空", "抹掉",
         "移到废纸篓", "不保存", "不存储", "放弃更改", "删除选中", "Delete", "Delete (12)", "Permanently delete",
         "Erase...", "Discard", "Don’t Save", "Don't Save", "Empty Trash", "Move to Trash", "Move to Bin",
     ])
@@ -22,7 +22,7 @@ struct DangerWordsTests {
     }
 
     @Test("付款", arguments: [
-        "付款", "立即支付", "去支付", "确认购买", "下单", "转账", "订阅", "Pay", "Buy now", "Purchase", "Checkout",
+        "付款", "立即支付", "立即购买", "去支付", "确认购买", "下单", "转账", "订阅", "Pay", "Buy now", "Purchase", "Checkout",
         "Subscribe", "Transfer", "Place Order",
     ])
     func pay(_ label: String) {
@@ -34,6 +34,7 @@ struct DangerWordsTests {
         "删除线", "最近删除", "取消", "确定", "好", "", "发送这条消息之后对方将会立刻收到提醒通知",
         "Sender", "Send history", "Send settings", "Send to Back", "Payment failed", "Pay status", "Deleted",
         "Recently Deleted", "Do not send", "Cancel", "Posts",
+        "发布会邀请", "发布说明", "订阅内容", "购买须知", "支付方式", "提交代码规范", "删除缓存的方法", "发布会",
     ])
     func none(_ label: String) {
         #expect(DangerWords.kind(of: label) == nil)

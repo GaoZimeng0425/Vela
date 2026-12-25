@@ -58,14 +58,22 @@ public enum DangerWords {
         (.pay, ["付款", "支付", "购买", "下单", "转账", "订阅"]),
     ]
     /// 是名词不是动作。只用在发消息与付款上:「删除聊天记录」「清空历史记录」正是要问的
-    private static let nouns = ["记录", "历史", "设置", "时间"]
+    private static let nouns = ["记录", "历史", "设置", "时间", "内容"]
+    /// 收尾是这些的,说的是一样东西而不是一个动作(「购买须知」「删除缓存的方法」「发布会邀请」),三类都不算
+    private static let nounTails = ["方式", "说明", "须知", "规范", "方法", "邀请", "指南", "教程", "会"]
+    /// 动词后面跟的宾语超过这么多字的是一句话,不是按钮
+    private static let maxObjectCharacters = 8
 
     private static func chineseKind(of text: String) -> DangerKind? {
         if text.hasPrefix("已") || text.hasSuffix("者") || (text.hasSuffix("中") && !text.hasSuffix("选中")) { return nil }
         if ["支付宝", "订阅号", "删除线"].contains(where: text.contains) { return nil }
         var rest = Substring(text)
         while let prefix = prefixes.first(where: { rest.hasPrefix($0) }) { rest = rest.dropFirst(prefix.count) }
-        guard let kind = chineseVerbs.first(where: { $0.1.contains(where: { rest.hasPrefix($0) }) })?.0 else { return nil }
+        let matched = chineseVerbs.lazy.compactMap { kind, verbs in
+            verbs.first(where: { rest.hasPrefix($0) }).map { (kind: kind, object: rest.dropFirst($0.count)) }
+        }.first
+        guard let (kind, object) = matched, object.count <= maxObjectCharacters,
+              !nounTails.contains(where: object.hasSuffix) else { return nil }
         return kind != .delete && nouns.contains(where: text.contains) ? nil : kind
     }
 

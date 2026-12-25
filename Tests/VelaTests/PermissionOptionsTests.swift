@@ -223,6 +223,37 @@ struct PermissionOptionsTests {
         try await signal.until { options.conversationEntries.count == 1 }
     }
 
+    @Test("设置页里撤掉一类:下一次同样的调用立刻再问")
+    func revokedAsksAgain() async throws {
+        let state = PermissionState()
+        let options = PermissionOptions(state: state)
+        let approver = SessionAnswer()
+        let gate = GatedExecutor(inner: Ran(), chain: .standard(), approver: approver,
+                                 conversation: state.conversations.current)
+        let call = ToolCall(name: "quit_app", args: ["name": "备忘录"])
+        _ = try await gate.execute(call)
+        _ = try await gate.execute(call)
+        #expect(approver.count == 1)
+        options.forgetInConversation("quit")
+        _ = try await gate.execute(call)
+        #expect(approver.count == 2)
+    }
+
+    private struct Ran: ToolExecuting {
+        let specs: [ToolSpec] = []
+        func execute(_: ToolCall) async -> ToolResult { .success("ok") }
+    }
+
+    private final class SessionAnswer: Approving, @unchecked Sendable {
+        private let lock = NSLock()
+        private var asked = 0
+        var count: Int { lock.withLock { asked } }
+        func approve(_: ApprovalRequest) async -> Approval {
+            lock.withLock { asked += 1 }
+            return .session
+        }
+    }
+
     @Test("清单存不了盘:告诉用户(这次运行内照常生效)")
     func persistFailureIsReported() async throws {
         let dir = TestTempRoot.url.appendingPathComponent("vela-opt-\(UUID().uuidString)")

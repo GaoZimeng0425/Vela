@@ -34,9 +34,10 @@ struct PhoneApprovalSourceTests {
         /// onChange 叫过的次数
         private(set) var changes = 0
 
-        init(timeout: Duration = .seconds(1_800), logLimit: Int = PhoneApprovalSource.logLimit) {
+        init(timeout: Duration = .seconds(1_800), logLimit: Int = PhoneApprovalSource.logLimit,
+             sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
             let table = CardTable()
-            approvals = TaskCardApprover(timeout: timeout)
+            approvals = TaskCardApprover(timeout: timeout, sleep: sleep)
             source = PhoneApprovalSource(approvals: approvals, logLimit: logLimit, taskCard: { table.cards[$0] })
             self.table = table
             source.onChange = { [weak self] in self?.changes += 1 }
@@ -149,9 +150,16 @@ struct PhoneApprovalSourceTests {
 
     @Test("超时与运行被停:outcome 与文案各归各,decision 是 UNSPECIFIED")
     func timeoutAndStopTexts() async throws {
-        let rig = Rig(timeout: .milliseconds(40))
-        // 超时:40ms 到点没人答,按拒绝收尾
+        // 到点由测试说:按墙钟等,忙时超时会抢在下面的取消前面
+        let (due, expire) = AsyncStream.makeStream(of: Void.self)
+        let rig = Rig(sleep: { _ in
+            for await _ in due { break }
+            try Task.checkCancellation()
+        })
+        // 超时:到点没人答,按拒绝收尾
         Task { await rig.approvals.approver(for: "t-1").approve(reason: "执行命令?\nls", alwaysRule: nil) }
+        guard await TestWaits.untilOnMain({ rig.events.count >= 1 }) else { return }
+        expire.yield()
         // 没等到就停:等待自己已经记了失败,接着下标会越界,把整个测试进程带崩(高负载的门禁下踩到过)
         guard await TestWaits.untilOnMain({ rig.events.count >= 2 }) else { return }
         guard case .resolved(let resolved) = rig.events[1].kind else {

@@ -27,7 +27,7 @@ enum GateKeys {
 /// 终端上的回车(任意修饰键)、等效 ctrl 组合、往终端打带控制字符的字(换行同回车,^O、^J、ESC 序列也能执行命令)
 public struct TerminalEnterRule: GateRule {
     /// 终端类 bundle id(集成终端的编辑器也算)
-    public static let terminalBundleIDs: Set<String> = [
+    public static let terminalBundleIDs: Set<String> = ([
         "com.apple.Terminal",
         "com.googlecode.iterm2",
         "com.todeskg.iterm2",
@@ -38,8 +38,11 @@ public struct TerminalEnterRule: GateRule {
         "com.github.wez.wezterm",
         "co.zeit.hyper",
         "com.mitchellh.ghostty",
+    ] as Set<String>).union(editorBundleIDs)
+    /// 带集成终端的编辑器:回车照问,打字认不出是进了终端还是代码,不过命令归类
+    static let editorBundleIDs: Set<String> = [
         "com.microsoft.VSCode",
-        "com.todesktop.230313mzl4w4u92", // Cursor(集成终端)
+        "com.todesktop.230313mzl4w4u92", // Cursor
     ]
     static let id = "terminal-enter"
 
@@ -47,6 +50,11 @@ public struct TerminalEnterRule: GateRule {
 
     static func isTerminal(_ bundleID: String?) -> Bool {
         bundleID.map(terminalBundleIDs.contains) ?? false
+    }
+
+    /// 打进去的字整个就是命令的地方
+    static func isShell(_ bundleID: String?) -> Bool {
+        isTerminal(bundleID) && !editorBundleIDs.contains(bundleID ?? "")
     }
 
     public func judge(_ call: ToolCall, in scene: GateScene) -> GateJudgement {

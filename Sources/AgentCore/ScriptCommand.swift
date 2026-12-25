@@ -80,13 +80,46 @@ public enum ScriptCommand {
     /// 命令里有没有不带 `-g` 的 `open`:它会把应用带到眼前,归前台规则管(ADR-0025 第 9 节第 7 条)。
     /// 不并进 needsForeground——那一条 `run_script` 执行时也在用
     public static func opensInFront(_ command: String) -> Bool {
-        CommandSegments.split(CommitMessages.strip(command)).contains { segment in
-            guard segment.program == "open" else { return false }
-            let own = segment.arguments.prefix { $0 != "--args" }
+        ExecutedCommands.list(command).contains { words in
+            guard words.first.map(CommandSegment.name) == "open" else { return false }
+            let own = words.dropFirst().prefix { $0 != "--args" }
             return !own.contains { word in
                 word == "--background" || word.range(of: #"^-[A-Za-z]*g[A-Za-z]*$"#, options: .regularExpression) != nil
             }
         }
+    }
+
+    /// 只拿别人的名字当文字看的程序:参数里出现 osascript 不等于要跑它
+    private static let readers: Set<String> = [
+        "rg", "grep", "egrep", "fgrep", "ag", "cat", "head", "tail", "less", "ls", "echo", "printf", "wc", "git", "man",
+        "which", "type", "mdfind", "find", "sort", "uniq", "diff", "file", "stat", "rm", "cp", "mv", "mkdir", "touch", "chmod", "sed",
+    ]
+
+    /// 门控与工具认「这条脚本要不要前台」的那一处:`needsForeground` 认字面,提到就算;
+    /// 这里再看一眼是不是真要跑(`rg osascript` 不算)。拿不准算要
+    public static func usesForeground(_ command: String) -> Bool {
+        guard needsForeground(command) else { return false }
+        return ExecutedCommands.list(command).contains { words in
+            let program = words.first.map(CommandSegment.name) ?? ""
+            // 程序名是变量拼的;或 shell 从管道、重定向读脚本
+            if program.contains("$") { return true }
+            if CommandSegment.shells.contains(program), words.dropFirst().allSatisfy({ $0.hasPrefix("-") }) { return true }
+            if readers.contains(program), !words.contains(where: { $0.hasPrefix("-exec") }) { return false }
+            return drivesUI(words.joined(separator: " "))
+        }
+    }
+
+    /// 有没有不可见字符(与长度无关的那一半 `undisplayableReason`)
+    static func hasHiddenCharacters(_ command: String) -> Bool {
+        command.unicodeScalars.contains(where: isHidden)
+    }
+
+    /// 放不下的只留开头并注明
+    static func cardExcerpt(_ text: String) -> String {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        guard text.count > maxCharacters || lines.count > maxLines else { return text }
+        let head = String(lines.prefix(maxLines - 1).joined(separator: "\n").prefix(maxCharacters))
+        return head + "\n(只显示开头,共 \(text.count) 字)"
     }
 
     /// 是不是一条普通命令:run_script、写了命令、认不出会动界面。认不出不等于不会(如 `open -a`),

@@ -119,7 +119,7 @@ public struct RunScriptTool: AgentTool {
         guard let command = ScriptCommand.text(of: call) else {
             return .failure("run_script 缺少命令")
         }
-        if ScriptCommand.needsForeground(command), let refusal = await foreground.prepare() { return refusal }
+        if ScriptCommand.usesForeground(command), let refusal = await foreground.prepare() { return refusal }
         if call.bool("background") == true { return await startInBackground(command) }
         let requested = call.number("timeout_seconds") ?? Self.defaultTimeoutSeconds
         let seconds = min(max(requested, Self.timeoutRange.lowerBound), Self.timeoutRange.upperBound)

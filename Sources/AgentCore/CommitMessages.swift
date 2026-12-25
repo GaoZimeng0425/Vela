@@ -12,7 +12,7 @@ enum CommitMessages {
     }
 
     /// 按引号外的分隔符切成一条条命令,每条是若干词在原文里的位置
-    private static func simpleCommands(in command: String) -> [[Range<String.Index>]] {
+    static func simpleCommands(in command: String) -> [[Range<String.Index>]] {
         var commands: [[Range<String.Index>]] = [[]]
         var start: String.Index?
         var quote: Character?

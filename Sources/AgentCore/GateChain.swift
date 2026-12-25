@@ -57,9 +57,11 @@ public struct GateChain: Sendable {
         let foreground = asks.contains { $0.refusal != nil }
         if foreground, asks.count > 1 { scope += "。点「放行」:前台整场都同意,其余只这一次" }
         let always = asks.compactMap(\.always)
+        // 含前台的合卡不给「始终允许」:一键会把命令和全局前台一起永久写进清单
+        let offersAlways = always.count == asks.count && !(foreground && asks.count > 1)
         return Card(reason: detail.map { "\(question)\n\($0)" } ?? question,
                     conversationScope: scope,
-                    alwaysScope: always.count == asks.count ? unique(always.map(\.scope)).joined(separator: "、") : nil,
+                    alwaysScope: offersAlways ? unique(always.map(\.scope)).joined(separator: "、") : nil,
                     offersOnce: !(foreground && asks.count == 1))
     }
 

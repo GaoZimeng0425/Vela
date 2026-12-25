@@ -21,6 +21,15 @@ struct ApprovalCoverTests {
         Task { await center.approver(for: taskID).approve(ApprovalRequest(reason: taskID, covered: { flag.on })) }
     }
 
+    @Test("判完到挂卡之间别处已经同意:不挂,直接交回去重新裁决")
+    func coveredBeforeShown() async {
+        let center = TaskCardApprover()
+        let flag = Flag()
+        flag.on = true
+        #expect(await TestWaits.value(ask(center, "a", flag)) == .recheck)
+        #expect(center.pending.isEmpty)
+    }
+
     @Test("挂着的与排着的:同意齐了的收成重新裁决,没齐的不动")
     func coveredCardsSettle() async {
         let center = TaskCardApprover()

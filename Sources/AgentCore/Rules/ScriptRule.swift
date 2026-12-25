@@ -8,7 +8,7 @@ public struct ScriptRule: GateRule {
     public func judge(_ call: ToolCall, in scene: GateScene) -> GateJudgement {
         switch call.name {
         case "run_script": script(call)
-        case "type_text" where TerminalEnterRule.isTerminal(scene.bundleID): terminalText(call)
+        case "type_text" where TerminalEnterRule.isShell(scene.bundleID): terminalText(call)
         default: .pass
         }
     }
@@ -21,7 +21,7 @@ public struct ScriptRule: GateRule {
         let risks = Self.ordered(RiskyCommand.risks(in: command))
         // 放后台的(命令活到这次任务结束)在卡上写明:用户看到的就是将要发生的
         let background = call.bool("background") == true ? "(放后台,这次任务结束才终止)" : ""
-        let interface = ScriptCommand.needsForeground(command) ? "(会操作界面,必要时先把目标应用切到前台)" : ""
+        let interface = ScriptCommand.usesForeground(command) ? "(会操作界面,必要时先把目标应用切到前台)" : ""
         let question = "执行命令?\(Self.warning(risks))\(background)\(interface)"
         let always = ScriptHead.rule(command)
         let kinds = risks.isEmpty ? [GateClass(key: "script", scope: "普通命令")] : risks.map(Self.kind)
@@ -37,9 +37,10 @@ public struct ScriptRule: GateRule {
         if let problem = RiskyCommand.rejection(of: text) { return .reject(problem) }
         let risks = Self.ordered(RiskyCommand.risks(in: text))
         guard !risks.isEmpty else { return .pass }
-        if let problem = ScriptCommand.undisplayableReason(text) { return .reject(problem) }
+        // 打字是一次打完的,太长不拒:卡上只显示开头
+        if ScriptCommand.hasHiddenCharacters(text) { return .reject("要打的字里有不可见或双向控制字符,面板显示会与实际不一致,已拒绝") }
         let question = "往终端里打这条命令?\(Self.warning(risks))"
-        return .ask(risks.map { GateAsk(ruleID: "terminal-text", kind: Self.kind($0), question: question, detail: text) })
+        return .ask(risks.map { GateAsk(ruleID: "terminal-text", kind: Self.kind($0), question: question, detail: ScriptCommand.cardExcerpt(text)) })
     }
 
     private static func ordered(_ risks: Set<CommandRisk>) -> [CommandRisk] {

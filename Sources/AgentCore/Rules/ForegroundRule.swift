@@ -78,7 +78,7 @@ public struct ForegroundRule: GateRule {
 
     private func script(_ call: ToolCall) -> GateJudgement {
         guard let command = ScriptCommand.text(of: call),
-              ScriptCommand.needsForeground(command) || ScriptCommand.opensInFront(command) else { return .pass }
+              ScriptCommand.usesForeground(command) || ScriptCommand.opensInFront(command) else { return .pass }
         return .ask([Self.item(question: "这个脚本要用前台,会占用你的键盘鼠标,同意后这场对话里不再问", refusal: Self.denied)])
     }
 

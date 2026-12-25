@@ -111,15 +111,37 @@ struct RiskyCommandTests {
 
     @Test("open 不带 -g 会抢前台", arguments: [
         "open a.txt", "open -a Safari", "/usr/bin/open -n x", "cd d && open .", "open -a X --args -g",
-        "bash -c 'open x'",
+        "bash -c 'open x'", "zsh -lc 'cd d; open .'", "sudo sh -c 'open x'", "echo $(open x)",
+        #"echo "$(open x)""#, "echo `open x`", "bash <<EOF\nopen x\nEOF", "cat <<EOF\n`open x`\nEOF",
     ])
     func front(_ command: String) {
         #expect(ScriptCommand.opensInFront(command))
     }
 
+    @Test("只是提到 osascript、不会去跑它的不用前台", arguments: [
+        "rg osascript Sources", #"grep -rn "automator " ."#, "git log --grep=osascript", "cat fix.scpt", "ls *.applescript",
+        "echo 'osascript'", "cat > n.md <<'EOF'\nosascript x\nEOF",
+    ])
+    func mentionsOnly(_ command: String) {
+        #expect(!ScriptCommand.usesForeground(command))
+    }
+
+    @Test("真要跑的照旧用前台", arguments: [
+        "osascript fix.scpt", "cat x | osascript", "osascript < a.txt", "./fix.applescript", "echo 'osascript a' | sh",
+        "find . -name x -exec osascript {} ;", "O=osascript; $O fix.scpt", "$(which osascript) fix.scpt",
+        #"python3 -c "import os; os.system('osascript a.scpt')""#, "bash -c 'osascript fix.scpt'",
+        #"eval "osascript fix.scpt""#, "cd d && automator a.workflow",
+    ])
+    func runsScripts(_ command: String) {
+        #expect(ScriptCommand.usesForeground(command))
+    }
+
     @Test("带 -g 的 open 与别的命令不算", arguments: [
         "open -g a.txt", "open -ga Safari", "open -a Safari -g", "open --background x", "ls", "echo open",
         #"git commit -m "open the door""#,
+        #"rg "close|open" Sources"#, "grep -E 'read|open|write' a.txt",
+        #"python3 -c "import json; json.load(open('a.json'))""#, "git log --grep='fix(open)'",
+        "cat > n.md <<'EOF'\nrun `open x` first\nopen y\nEOF", "cat <<EOF\nopen y\nEOF",
     ])
     func notFront(_ command: String) {
         #expect(!ScriptCommand.opensInFront(command))

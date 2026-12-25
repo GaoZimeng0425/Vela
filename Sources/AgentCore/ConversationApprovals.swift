@@ -1,7 +1,7 @@
 import Foundation
 import Synchronization
 
-/// 一场对话里记下的同意与拒绝(ADR-0025 第 9 节)。关掉后不再读写:旧对话的任务碰不到新对话的同意。
+/// 一场对话里记下的同意与拒绝(ADR-0025 第 9 节)。换对话时清空、换一份新的:旧对话的任务手里还是旧的那份,之后的同意记在它自己那里,两边互不相见。
 public final class ConversationApprovals: Sendable {
     public struct Entry: Sendable, Equatable {
         public let key: String
@@ -9,13 +9,7 @@ public final class ConversationApprovals: Sendable {
         public let allowed: Bool
     }
 
-    private struct State {
-        var entries: [Entry] = []
-        var closed = false
-    }
-
-    // 「关没关」与读写在同一把锁里
-    private let state = Mutex(State())
+    private let state = Mutex<[Entry]>([])
     private let changed: @Sendable () -> Void
 
     public convenience init() {
@@ -27,32 +21,25 @@ public final class ConversationApprovals: Sendable {
     }
 
     /// 按记下的先后
-    public var entries: [Entry] { state.withLock { $0.entries } }
+    public var entries: [Entry] { state.withLock { $0 } }
 
-    /// true = 同意过,false = 拒绝过,nil = 没记(或已关)
+    /// true = 同意过,false = 拒绝过,nil = 没记
     public func decision(for key: String) -> Bool? {
-        state.withLock { state in
-            state.closed ? nil : state.entries.first { $0.key == key }?.allowed
-        }
+        state.withLock { entries in entries.first { $0.key == key }?.allowed }
     }
 
-    /// 记下;已关返回 false、不写
-    @discardableResult
-    public func remember(_ kinds: [GateClass], allowed: Bool) -> Bool {
-        let written = state.withLock { state in
-            guard !state.closed else { return false }
+    public func remember(_ kinds: [GateClass], allowed: Bool) {
+        state.withLock { entries in
             for kind in kinds {
                 let entry = Entry(key: kind.key, scope: kind.scope, allowed: allowed)
-                if let index = state.entries.firstIndex(where: { $0.key == kind.key }) {
-                    state.entries[index] = entry
+                if let index = entries.firstIndex(where: { $0.key == kind.key }) {
+                    entries[index] = entry
                 } else {
-                    state.entries.append(entry)
+                    entries.append(entry)
                 }
             }
-            return true
         }
-        if written { changed() }
-        return written
+        changed()
     }
 
     public func forget(_ key: String) {
@@ -67,19 +54,11 @@ public final class ConversationApprovals: Sendable {
         remove { $0.key.hasPrefix(prefix) }
     }
 
-    public func close() {
-        state.withLock {
-            $0.closed = true
-            $0.entries = []
-        }
-        changed()
-    }
-
     private func remove(where matches: (Entry) -> Bool) {
-        let removed = state.withLock { state in
-            let before = state.entries.count
-            state.entries.removeAll(where: matches)
-            return state.entries.count != before
+        let removed = state.withLock { entries in
+            let before = entries.count
+            entries.removeAll(where: matches)
+            return entries.count != before
         }
         if removed { changed() }
     }
@@ -104,7 +83,7 @@ public final class ConversationBook: Sendable {
     /// 主 Agent 当前这场
     public var current: ConversationApprovals { state.withLock { $0.current } }
 
-    /// 换对话:建新的、关旧的
+    /// 换对话:建新的,旧的清空
     public func startConversation() {
         let fresh = make()
         let old = state.withLock { state in
@@ -112,7 +91,8 @@ public final class ConversationBook: Sendable {
             state.current = fresh
             return old
         }
-        old.close()
+        old.forgetAll()
+        listeners.notify() // 旧的本来就空也要说:「这场对话」换了一份
     }
 
     public func bind(_ taskID: String, to approvals: ConversationApprovals) {

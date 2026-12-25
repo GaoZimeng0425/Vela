@@ -182,6 +182,8 @@ public final class TaskCardApprover: ObservableObject {
                          yields: @MainActor () -> Bool) async -> Approval {
         // 问与挂卡之间没有 await:用户的话先到、模型的调用后到,也不会弹卡
         if yields() { return .withdrawn }
+        // 执行器判完到这里之间别处点了同意:recheckCovered 已经过去了,挂出来就没人收
+        if ask.covered() { return .recheck }
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Approval, Never>) in
                 let request = Request(id: makeRequestID(), ask: ask, continuation: continuation)

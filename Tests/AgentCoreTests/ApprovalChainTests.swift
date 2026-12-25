@@ -97,7 +97,7 @@ struct ApprovalChainTests {
         #expect(approver.asked.count == 1 && tools.ran.isEmpty)
     }
 
-    @Test("换了对话:旧对话那份关掉、写不进;下级沿用上级那份;查不到来源的是空的")
+    @Test("换了对话:旧那份清空、照样能记,两边互不相见;下级沿用上级那份;查不到来源的是空的")
     func conversations() {
         let book = ConversationBook()
         let old = book.current
@@ -105,8 +105,10 @@ struct ApprovalChainTests {
         book.bind("child", to: old)
         #expect(book.approvals(for: "child") === old)
         book.startConversation()
-        #expect(!old.remember([GateClass(key: "k2", scope: "s")], allowed: true))
         #expect(book.approvals(for: "child").decision(for: "k") == nil)
+        old.remember([GateClass(key: "k2", scope: "s")], allowed: true)
+        #expect(book.approvals(for: "child").decision(for: "k2") == true)
+        #expect(book.current.decision(for: "k2") == nil)
         #expect(book.current !== old && book.current.entries.isEmpty)
         let unknown = book.approvals(for: "webhook")
         #expect(unknown !== book.current && unknown.entries.isEmpty)

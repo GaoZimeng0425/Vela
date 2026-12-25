@@ -263,7 +263,7 @@ struct ForegroundGateTests {
         "osascript -e 'tell application id \"com.apple.systemevents\" to set frontmost of process \"X\" to true'",
     ])
     func unseenScripts(command: String) {
-        #expect(ScriptCommand.needsForeground(command))
+        #expect(ScriptCommand.usesForeground(command))
     }
 
     @Test("脚本要不要前台:界面脚本与看不见内容的要,只问数据的内联脚本不要,拿不准算要")
@@ -282,7 +282,10 @@ struct ForegroundGateTests {
             "osascript <<'EOF'\ntell application \"Music\" to get name of current track\nEOF",
             "/usr/bin/osascript -e 'beep' 2>&1",
         ]
-        for command in yes { #expect(ScriptCommand.needsForeground(command), "应要前台:\(command)") }
+        for command in yes {
+            #expect(ScriptCommand.needsForeground(command), "应要前台:\(command)")
+            #expect(ScriptCommand.usesForeground(command), "应要前台:\(command)")
+        }
         for command in no { #expect(!ScriptCommand.needsForeground(command), "不该要前台:\(command)") }
     }
 

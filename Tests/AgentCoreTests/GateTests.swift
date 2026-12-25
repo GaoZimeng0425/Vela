@@ -3,8 +3,8 @@ import Testing
 @testable import AgentCore
 
 /// 门控(ADR-0008):规则表纯逻辑 + GatedExecutor 中间件(放行/拒绝/会话内记忆/取消)。
-@Suite("RuleTableGateKeeper", .timeLimit(.minutes(1)))
-struct RuleTableGateKeeperTests {
+@Suite("门控规则链", .timeLimit(.minutes(1)))
+struct GateRuleChainTests {
     let keeper = RuleProbe()
 
     private func verdict(_ name: String, _ args: [String: String], _ bundle: String?) -> Verdict {
@@ -244,7 +244,7 @@ struct GatedExecutorTests {
         #expect(inner.count == 0)
     }
 
-    @Test("共用一份对话记忆的执行器不重复问;各自一份的照问;关掉的那份不写也不读")
+    @Test("共用一份对话记忆的执行器不重复问;各自一份的照问")
     func memoryIsPerConversation() async throws {
         let approver = ScriptedApprover(.session)
         let inner = Inner()
@@ -254,12 +254,6 @@ struct GatedExecutorTests {
         #expect(approver.reasons.count == 1)
         _ = try await GatedExecutor(inner: inner, chain: .alwaysConfirm, approver: approver).execute(call)
         #expect(approver.reasons.count == 2)
-        shared.close()
-        let closed = GatedExecutor(inner: inner, chain: .alwaysConfirm, approver: approver, conversation: shared)
-        _ = try await closed.execute(call)
-        _ = try await closed.execute(call)
-        #expect(approver.reasons.count == 4) // 排队时换了对话:点同意只当这一次
-        #expect(shared.entries.isEmpty)
     }
 
     // MARK: - 裁决上报(ADR-0020:会话记录的 gate 行)

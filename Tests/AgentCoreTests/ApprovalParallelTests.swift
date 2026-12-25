@@ -134,25 +134,30 @@ struct ApprovalParallelTests {
         #expect(approver.asked.count == 2 && tools.ran == ["press_key"])
     }
 
-    @Test("两类都给得起的合并卡:始终允许两条都写进清单")
-    func mergedAlwaysWritesEveryKey() async throws {
+    @Test("含前台的合并卡不给「始终允许」:两类各自给得起也不给,清单不动")
+    func mergedForegroundOffersNoAlways() async throws {
         let approver = Approver(.always)
         let permissions = PermissionState()
         let terminal = GateScene(bundleID: "com.apple.Terminal", appName: "终端", appPID: 1)
         _ = try await gated(Tools(), approver, ConversationApprovals(), permissions, scene: terminal).execute(enterFront)
-        #expect(approver.asked.first?.alwaysScope != nil)
-        #expect(permissions.alwaysRules == ["terminal-enter", "foreground"])
+        #expect(approver.asked.first?.alwaysScope == nil)
+        #expect(permissions.alwaysRules.isEmpty)
     }
 
-    @Test("等卡期间换了对话:「本次一直同意」只当放行这一次,什么都没记下")
-    func conversationClosedWhileWaiting() async throws {
+    @Test("等卡期间换了对话:旧任务的同意记在旧的那份、下次不再问,新对话里没有;新对话的同意它也用不到")
+    func conversationSwitchedWhileWaiting() async throws {
         let tools = Tools()
-        let conversation = ConversationApprovals()
-        let approver = Approver(.session, .session, onAsk: { conversation.close() })
-        let chain = gated(tools, approver, conversation, PermissionState(), scene: wechat)
+        let book = ConversationBook()
+        let old = book.current
+        old.remember([GateClass(key: "k", scope: "s")], allowed: true)
+        let approver = Approver(.session, onAsk: { book.startConversation() })
+        let chain = gated(tools, approver, old, PermissionState(), scene: wechat)
         #expect(try await chain.execute(tabFront).ok)
-        #expect(conversation.entries.isEmpty && conversation.decision(for: "foreground") == nil)
+        #expect(old.entries.map(\.key) == ["foreground"]) // 换对话时清空过,之后记的是这一次的
+        #expect(book.current.entries.isEmpty)
         #expect(try await chain.execute(tabFront).ok)
-        #expect(approver.asked.count == 2 && tools.ran == ["press_key", "press_key"])
+        #expect(approver.asked.count == 1 && tools.ran == ["press_key", "press_key"])
+        book.current.remember([GateClass(key: "other", scope: "s")], allowed: true)
+        #expect(old.decision(for: "other") == nil)
     }
 }
