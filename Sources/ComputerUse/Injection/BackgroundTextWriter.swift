@@ -97,7 +97,8 @@ public struct BackgroundTextWriter: Sendable {
             return Self.notDone("发不了键盘事件(没有设备控制权限,或系统安全输入开启中)")
         }
         // 前面的写可能慢半拍才落上:发键之前再读一次
-        if field.value() != before { return Self.done(text) }
+        let late = field.value()
+        if late != before { return late?.contains(text) == true ? Self.done(text) : Self.unverified(text) }
         let sent = await poster.targetedText(text, pid: pid)
         switch await poll(field, for: Self.keyWait, until: { $0 != before && $0.contains(text) }) {
         case .matched: return Self.done(text)
