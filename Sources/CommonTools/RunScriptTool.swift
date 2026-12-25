@@ -76,15 +76,15 @@ public struct ShellScriptRunner: ScriptRunning {
     }
 }
 
-/// run_script:在用户 shell 里执行命令,回读输出尾部 + 退出码。每条命令执行前要用户放行
-/// (门控规则 5,放行记忆按命令);可打断:会话取消即终止子进程。
+/// run_script:在用户 shell 里执行命令,回读输出尾部 + 退出码。执行前要用户同意
+/// (ScriptRule:按风险归类记);可打断:会话取消即终止子进程。
 /// 命令跑完就算成功,不论退出码(grep 没匹配退出 1 也是有效结论,由大脑读退出码判断);
 /// 失败只指没跑完:超时、shell 起不来、被打断。
 /// `background`:放后台跑到完为止(没有 120 秒上限),立刻返回任务号,取结果用 `WaitScriptTool`,
 /// 半路停掉用 `StopScriptTool`;后台命令按运行隔离(`BackgroundScripts`),这次运行结束就终止——前台命令的上限不动。
 public struct RunScriptTool: AgentTool {
     public let name = "run_script"
-    public let description = "在用户的 shell 里执行一条命令(工作目录为主目录),回读输出末尾与退出码;每条命令执行前用户要放行。敏感路径(~/.vela、~/.ssh、登录 shell 的启动文件等)只能读不能改。适合查文件、跑 git / 构建 / 脚本。要跑超过两分钟的命令(统计大目录、构建、下载)用 background 放后台,再用 wait_script 取结果,不用再跑了用 stop_script 停掉。"
+    public let description = "在用户的 shell 里执行一条命令(工作目录为主目录),回读输出末尾与退出码;命令执行前要用户同意。读不到 Vela 的访问令牌文件;敏感路径(~/.vela、~/.ssh、登录 shell 的启动文件等)只能读不能改。适合查文件、跑 git / 构建 / 脚本。要跑超过两分钟的命令(统计大目录、构建、下载)用 background 放后台,再用 wait_script 取结果,不用再跑了用 stop_script 停掉。"
     public let parameters = [
         // 标成必填,模型才每次都写;真漏写了也照常执行(execute 不看它),界面改写命令本身
         ToolParam(type: "string", name: ToolActivity.descriptionKey,
@@ -106,7 +106,7 @@ public struct RunScriptTool: AgentTool {
     static let outputTailLimit = 2_000
 
     private let runner: any ScriptRunning
-    /// 会操作界面的脚本(`ScriptCommand.needsForeground`)只能在前台做:先切到目标应用(放行卡上写明了);
+    /// 会操作界面的脚本(`ScriptCommand.needsForeground`)只能在前台做:先切到目标应用(审批卡上写明了);
     /// 只问应用要数据的脚本与普通命令不切
     private let foreground: ForegroundGuard
 

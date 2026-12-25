@@ -51,11 +51,14 @@ class ApprovalCenterTest {
         }
     }
 
+    /** 手里有一张卡「a」在等的替身 */
+    private fun waiting() = FakeAnswerer().apply { state.value = ApprovalState(pending = listOf(approvalRequest("a"))) }
+
     /** 接进来的流:状态镜像过去,第一帧就有 */
     @Test
     fun attachMirrorsTheStreamState() =
         runBlocking {
-            val center = ApprovalCenter(scope)
+            val center = ApprovalCenter(scope, holdMs = 0)
             val fake = FakeAnswerer()
             fake.state.value =
                 fake.state.value.applyEvent(pendingEvent(approvalRequest("a")), SERVER_NOW_MS + 1)
@@ -70,7 +73,7 @@ class ApprovalCenterTest {
     @Test
     fun aNewAttachReplacesTheOldMirror() =
         runBlocking {
-            val center = ApprovalCenter(scope)
+            val center = ApprovalCenter(scope, holdMs = 0)
             val first = FakeAnswerer()
             val second = FakeAnswerer()
             center.attach(first)
@@ -89,7 +92,7 @@ class ApprovalCenterTest {
     @Test
     fun detachResetsToEmpty() =
         runBlocking {
-            val center = ApprovalCenter(scope)
+            val center = ApprovalCenter(scope, holdMs = 0)
             val fake = FakeAnswerer()
             center.attach(fake)
             fake.state.value = fake.state.value.applyEvent(pendingEvent(approvalRequest("a")), SERVER_NOW_MS + 1)
@@ -104,8 +107,8 @@ class ApprovalCenterTest {
     @Test
     fun detachTakesTheNoticeAway() =
         runBlocking {
-            val center = ApprovalCenter(scope)
-            val fake = FakeAnswerer()
+            val center = ApprovalCenter(scope, holdMs = 0)
+            val fake = waiting()
             fake.outcome = ApprovalStream.AnswerOutcome.Failed
             center.attach(fake)
             center.answer("a", ApprovalDecision.APPROVAL_DECISION_ALLOW)
@@ -120,8 +123,8 @@ class ApprovalCenterTest {
     @Test
     fun aFailureThatArrivesAfterDetachStaysQuiet() =
         runBlocking {
-            val center = ApprovalCenter(scope)
-            val fake = FakeAnswerer()
+            val center = ApprovalCenter(scope, holdMs = 0)
+            val fake = waiting()
             fake.outcome = ApprovalStream.AnswerOutcome.Failed
             fake.held = CompletableDeferred()
             center.attach(fake)
@@ -140,7 +143,7 @@ class ApprovalCenterTest {
     @Test
     fun answeringWithoutAStreamIsQuietlyIgnored() =
         runBlocking {
-            val center = ApprovalCenter(scope)
+            val center = ApprovalCenter(scope, holdMs = 0)
 
             center.answer("a", ApprovalDecision.APPROVAL_DECISION_ALLOW)
 
@@ -151,8 +154,8 @@ class ApprovalCenterTest {
     @Test
     fun aNotOfferedAnswerShowsTheNotice() =
         runBlocking {
-            val center = ApprovalCenter(scope)
-            val fake = FakeAnswerer()
+            val center = ApprovalCenter(scope, holdMs = 0)
+            val fake = waiting()
             fake.outcome = ApprovalStream.AnswerOutcome.NotOffered
             center.attach(fake)
 
@@ -168,8 +171,8 @@ class ApprovalCenterTest {
     @Test
     fun deliveredAndResolvedAnswersStayQuiet() =
         runBlocking {
-            val center = ApprovalCenter(scope)
-            val fake = FakeAnswerer()
+            val center = ApprovalCenter(scope, holdMs = 0)
+            val fake = waiting()
             center.attach(fake)
 
             fake.outcome = ApprovalStream.AnswerOutcome.Delivered
@@ -188,8 +191,8 @@ class ApprovalCenterTest {
     @Test
     fun aSecondAnswerForTheSameCardDoesNotGoOut() =
         runBlocking {
-            val center = ApprovalCenter(scope)
-            val fake = FakeAnswerer()
+            val center = ApprovalCenter(scope, holdMs = 0)
+            val fake = waiting()
             fake.held = CompletableDeferred() // 扣住第一个,第二个来时它一定还在途
             center.attach(fake)
 
@@ -205,7 +208,7 @@ class ApprovalCenterTest {
     /** 点了提示那句:收掉 */
     @Test
     fun theNoticeIsDismissed() {
-        val center = ApprovalCenter(scope)
+        val center = ApprovalCenter(scope, holdMs = 0)
         center.dismissNotice()
         assertNull(center.notice.value)
     }

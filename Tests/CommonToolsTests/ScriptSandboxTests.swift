@@ -82,6 +82,21 @@ struct ScriptSandboxTests {
         #expect(result.exitCode == 0 && result.output.contains("secret"))
     }
 
+    @Test("Vela 的访问令牌读不到:直接读、硬链接出去再读都不行;旁边的文件照常读")
+    func tokenUnreadable() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        try "tok-123".write(to: home.appendingPathComponent(".vela/remote-token"), atomically: true, encoding: .utf8)
+        try "plain".write(to: home.appendingPathComponent(".vela/other"), atomically: true, encoding: .utf8)
+        let runner = sandboxedRunner(home: home)
+        let h = home.path
+        for command in ["cat \(h)/.vela/remote-token", "ln \(h)/.vela/remote-token \(h)/work/copy; cat \(h)/work/copy"] {
+            let result = try await run(command, on: runner)
+            #expect(!result.output.contains("tok-123"), "读到了令牌:\(command)")
+        }
+        #expect(try await run("cat \(h)/.vela/other", on: runner).output.contains("plain"))
+    }
+
     @Test("别的目录照常写:临时主目录下的工作目录与 /tmp 都写得进")
     func otherWritesWork() async throws {
         let (home, base) = try makeTempHome()

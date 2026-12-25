@@ -46,14 +46,14 @@ import com.gaozimeng.vela.android.ui.theme.velaSpatial
 
 /**
  * 对话页右上角的「⋯」与它往下拉出的菜单(docs/design/chat-window.md「手机上的对话页」的「右上角菜单」):
- * 任务看板、会话、连接设备,各进各的一页;重新开始对话就地点两下(第一下那一行换成「真的重新开始」)。
+ * 任务拉出「现在」面板,会话、连接设备各进各的一页;重新开始对话就地点两下(第一下那一行换成「真的重新开始」)。
  * 每行一个名字、一句说明,不配图标;[deviceDetail] 是「连接设备」那行的说明:哪台 Mac、连没连着。
  * 点外面、返回键、选了一条都收;菜单从按钮那儿长出来、缩回去。
  */
 @Composable
 fun ChatMenuButton(
     deviceDetail: String,
-    onOpenBoard: () -> Unit,
+    onOpenTasks: () -> Unit,
     onOpenConversations: () -> Unit,
     onOpenDevices: () -> Unit,
     onStartOver: () -> Unit,
@@ -79,7 +79,7 @@ fun ChatMenuButton(
                 }
                 ChatMenuPanel(
                     deviceDetail = deviceDetail,
-                    onOpenBoard = close(onOpenBoard),
+                    onOpenTasks = close(onOpenTasks),
                     onOpenConversations = close(onOpenConversations),
                     onOpenDevices = close(onOpenDevices),
                     onStartOver = close(onStartOver),
@@ -101,7 +101,7 @@ fun ChatMenuButton(
 @Composable
 internal fun ChatMenuPanel(
     deviceDetail: String,
-    onOpenBoard: () -> Unit,
+    onOpenTasks: () -> Unit,
     onOpenConversations: () -> Unit,
     onOpenDevices: () -> Unit,
     onStartOver: () -> Unit,
@@ -121,7 +121,7 @@ internal fun ChatMenuPanel(
             .verticalScroll(rememberScrollState())
             .padding(vertical = DesignTokens.Spacing.sm.dp),
     ) {
-        MenuRow("任务看板", "在做的、等你点头的、做完的", onOpenBoard)
+        MenuRow("任务", "在做的、等你点头的、做完的", onOpenTasks)
         MenuRow("会话", "切回以前的一段", onOpenConversations)
         MenuRow("连接设备", deviceDetail, onOpenDevices)
         Box(

@@ -10,7 +10,7 @@ public struct OpenAppTool: AgentTool {
     public let parameters: [ToolParam] = [
         ToolParam(type: "string", name: "name", description: "应用名,如 微信/Safari/备忘录"),
         ToolParam(type: "boolean", name: "show",
-                  description: "true=带到前面(只在用户明说要看到、要切到它时传;动过手之后再传会弹审批卡请用户放行);false=在后台打开"),
+                  description: "true=带到前面(只在用户明说要看到、要切到它时传;动过手之后再传要用户同意,他不让用前台时就在后台打开);false=在后台打开"),
     ]
 
     /// 票 D4:启动就绪结果。ready = isFinishedLaunching 且过了宽限;stillLaunching = 等满

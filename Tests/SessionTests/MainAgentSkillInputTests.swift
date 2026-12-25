@@ -14,7 +14,7 @@ struct MainAgentSkillInputTests {
     static let prompt = WorkerPrompts.fitting(MainAgentPrompt.text, toolNames: [])
 
     final class Panel: StatusPresenting {
-        var onGateDecision: (@MainActor (Bool) -> Void)?
+        var gateChoices: GateChoices?
         func show(_ phase: SessionPhase) {}
         func showHeard(_ text: String?) {}
     }

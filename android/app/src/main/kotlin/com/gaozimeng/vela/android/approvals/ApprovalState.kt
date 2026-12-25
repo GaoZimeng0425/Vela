@@ -1,5 +1,6 @@
 package com.gaozimeng.vela.android.approvals
 
+import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalEvent
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import com.gaozimeng.vela.android.proto.ApprovalResolved
@@ -17,8 +18,19 @@ data class ApprovalState(
     val pending: List<ApprovalRequest> = emptyList(),
     /** 刚结束、还在展示结局的卡;到点由流撤掉,不在这里数时间 */
     val endings: List<ApprovalEnding> = emptyList(),
+    /** 点了放行、还能撤回或正在发的几张;只出现在给界面看的那一份里([ApprovalCenter.visible]) */
+    val held: List<ApprovalHold> = emptyList(),
     /** 本机时刻 − Mac 时刻(毫秒):拿最近一条事件带的 server_time_ms 校正,卡的剩余时间用它算 */
     val serverOffsetMs: Long = 0L,
+)
+
+/** 一张点了放行、还没了结的卡:[sending] 为假时还能撤回 */
+data class ApprovalHold(
+    val card: ApprovalRequest,
+    val decision: ApprovalDecision,
+    val sending: Boolean,
+    /** 撤回这一张。放在这里:放行那一叠出在对话页与底部两处,不必每层都传一遍 */
+    val undo: () -> Unit = {},
 )
 
 /** 一条刚结束、还在展示的卡:结局那句话与展示开始的时刻(本机时钟) */

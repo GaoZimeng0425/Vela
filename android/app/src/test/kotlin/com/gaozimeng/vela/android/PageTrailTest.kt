@@ -14,7 +14,7 @@ class PageTrailTest {
 
     @Test
     fun theChatPageIsAlwaysUnderneath() {
-        assertEquals(listOf("chat", "board"), walk(Page.Board(pairing)))
+        assertEquals(listOf("chat"), walk(Page.Board(pairing)))
         assertEquals(listOf("chat", "status", "scan"), walk(Page.Chat(pairing), Page.Status(pairing), Page.Scan))
         assertEquals(listOf("chat"), walk(Page.Status(pairing), Page.Scan, Page.Chat(pairing)))
     }
@@ -30,10 +30,10 @@ class PageTrailTest {
         val a = Page.TaskDetail(pairing, "a")
         val b = Page.TaskDetail(pairing, "b")
         val deep = walk(Page.Board(pairing), a, b)
-        assertEquals(listOf("chat", "board", "task:a", "task:b"), deep)
+        assertEquals(listOf("chat", "task:a", "task:b"), deep)
         assertEquals("a", taskBeneath(deep))
         val back = nextTrail(deep, a, paired = true)
-        assertEquals(listOf("chat", "board", "task:a"), back)
+        assertEquals(listOf("chat", "task:a"), back)
         assertNull(taskBeneath(back))
     }
 

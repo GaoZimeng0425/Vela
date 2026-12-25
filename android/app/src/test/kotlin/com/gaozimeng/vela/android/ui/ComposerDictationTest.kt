@@ -151,7 +151,7 @@ class ComposerDictationTest {
     @Test
     fun theMicSaysWhatTappingItDoesWhileListening() {
         setBar()
-        compose.onNodeWithTag("composer-mic").assertContentDescriptionEquals("听写")
+        compose.onNodeWithTag("composer-mic").assertContentDescriptionEquals("听写。点两下写进输入框,改了再发;按住说话,松开直接发出")
 
         compose.onNodeWithTag("composer-mic").performClick()
 

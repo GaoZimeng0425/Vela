@@ -3,6 +3,7 @@ package com.gaozimeng.vela.android.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollAction
@@ -10,8 +11,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import com.gaozimeng.vela.android.proto.TaskCard
 import com.gaozimeng.vela.android.proto.TaskColumn
 import com.gaozimeng.vela.android.tasks.TaskLineage
@@ -55,9 +56,11 @@ class TaskKinshipUiTest {
         }
 
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("下级 c8"))
-        compose.onNodeWithText("下级 c8").performClick()
+        // 取不到整份的那句提示浮在列表下沿、底下那排按钮之上,正好压着这一行:走语义点击
+        compose.onNodeWithText("下级 c8").performSemanticsAction(SemanticsActions.OnClick)
 
-        compose.onNodeWithText("由「上级那件」派出").assertIsDisplayed()
+        // 新页从顶上开始:最上面是「现在」这一步
+        compose.onNodeWithText("现在").assertIsDisplayed()
     }
 
     @Test

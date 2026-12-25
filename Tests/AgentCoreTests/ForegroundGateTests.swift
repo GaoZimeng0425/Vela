@@ -22,26 +22,29 @@ struct ForegroundGateTests {
 
     private let front = ToolCall(name: "press_key", args: ["key": "enter", "foreground": "true"])
 
-    @Test("规则 id 按应用名,可始终允许;取不到名字不给始终允许")
-    func ruleIDs() {
-        let gate = ForegroundGateKeeper(appName: { "备忘录" })
+    @Test("整类一份:规则键是 foreground,问话带应用名,始终允许不分应用")
+    func oneKey() {
+        let gate = ForegroundProbe(appName: { "备忘录" })
         guard case .confirm(let ruleID, let reason) = gate.verdict(for: front, frontmostBundleID: nil) else {
             Issue.record("应要放行")
             return
         }
-        #expect(ruleID == "foreground:备忘录")
+        #expect(ruleID == "foreground")
         #expect(reason.contains("备忘录") && reason.contains("键盘鼠标") && !reason.contains("\n"))
-        #expect(gate.alwaysRule(for: ruleID)?.key == ruleID)
-        #expect(gate.alwaysMatch(ruleID: ruleID, allowed: [ruleID]) == ruleID)
-        #expect(RuleTableGateKeeper.describe(ruleID) == AlwaysRuleLabel(kind: "前台操作", target: "备忘录"))
-
+        #expect(gate.ask(front)?.always == AlwaysRule(key: "foreground", scope: "任何应用的前台操作"))
+        #expect(gate.ask(front)?.kind.key == "foreground")
         #expect(gate.verdict(for: ToolCall(name: "press_key", args: ["key": "enter"]), frontmostBundleID: nil) == .pass)
+    }
+
+    @Test("旧的按应用记的键还能给人看,标着已不生效")
+    func oldKeys() {
+        #expect(AlwaysRuleLabel.describe("foreground:备忘录").target.contains("旧的,已不生效"))
     }
 
     @Test("认不出应用(取不到名字、或只剩格式字符):直接拒,没有空名规则")
     func unnamedApp() {
         for name in [nil, "", "  ", "\u{200E}"] as [String?] {
-            guard case .reject(let reason) = ForegroundGateKeeper(appName: { name }).verdict(for: front, frontmostBundleID: nil) else {
+            guard case .reject(let reason) = ForegroundProbe(appName: { name }).verdict(for: front, frontmostBundleID: nil) else {
                 Issue.record("应直接拒:\(String(describing: name))")
                 continue
             }
@@ -52,15 +55,15 @@ struct ForegroundGateTests {
     @Test("名字里的格式字符去掉再用(卡上与规则键);带换行、过长的照旧拒")
     func badNames() {
         for name in ["\u{200E}备忘录", "备\u{202E}忘录"] {
-            guard case .confirm(let ruleID, let reason) = ForegroundGateKeeper(appName: { name })
+            guard case .confirm(let ruleID, let reason) = ForegroundProbe(appName: { name })
                 .verdict(for: front, frontmostBundleID: nil) else {
                 Issue.record("应要放行")
                 continue
             }
-            #expect(ruleID == "foreground:备忘录" && reason.contains("「备忘录」"))
+            #expect(ruleID == "foreground" && reason.contains("「备忘录」"))
         }
         for name in ["a\nb", "a\n", String(repeating: "长", count: 81)] {
-            guard case .reject = ForegroundGateKeeper(appName: { name }).verdict(for: front, frontmostBundleID: nil) else {
+            guard case .reject = ForegroundProbe(appName: { name }).verdict(for: front, frontmostBundleID: nil) else {
                 Issue.record("应直接拒:\(name)")
                 continue
             }
@@ -78,17 +81,17 @@ struct ForegroundGateTests {
     @Test("动过手之后 show=true:问,按参数里的名字;打开本身不问")
     func showAfterActing() {
         for tool in ["click", "type_text", "press_key", "scroll"] {
-            let gate = ForegroundGateKeeper(appName: { "上一个目标" })
+            let gate = ForegroundProbe(appName: { "上一个目标" })
             _ = gate.verdict(for: ToolCall(name: tool, args: [:]), frontmostBundleID: nil)
             guard case .confirm(let ruleID, let reason) = gate.verdict(for: show(" 微信 "), frontmostBundleID: nil) else {
                 Issue.record("\(tool) 之后应要放行")
                 continue
             }
-            #expect(ruleID == "foreground:微信")
-            #expect(reason.hasPrefix("把「微信」带到前面?"))
+            #expect(ruleID == "foreground")
+            #expect(reason.hasPrefix("要用前台操作「微信」吗?"))
             #expect(gate.verdict(for: show("微信", "false"), frontmostBundleID: nil) == .pass)
         }
-        let gate = ForegroundGateKeeper(appName: { "备忘录" })
+        let gate = ForegroundProbe(appName: { "备忘录" })
         _ = gate.verdict(for: ToolCall(name: "click", args: [:]), frontmostBundleID: nil)
         for name in ["a\nb", String(repeating: "长", count: 81), "\u{200E}"] {
             guard case .reject = gate.verdict(for: show(name), frontmostBundleID: nil) else {
@@ -103,8 +106,8 @@ struct ForegroundGateTests {
         var landing: pid_t? = 5
     }
 
-    private func gate(_ mark: ShownMark, _ front: Front, name: String? = "微信") -> ForegroundGateKeeper {
-        ForegroundGateKeeper(appName: { name }, appPID: { front.landing }, shown: mark)
+    private func gate(_ mark: ShownMark, _ front: Front, name: String? = "微信") -> ForegroundProbe {
+        ForegroundProbe(appName: { name }, appPID: { front.landing }, shown: mark)
     }
 
     @Test("带到前面过的应用:各条链共用一份标记,对它动手都要放行")
@@ -124,7 +127,7 @@ struct ForegroundGateTests {
                     Issue.record("\(tool) 应要放行")
                     continue
                 }
-                #expect(ruleID == "foreground:微信" && reason.hasPrefix("在前台操作「微信」?"))
+                #expect(ruleID == "foreground" && reason.contains("「微信」"))
             }
         }
         front.landing = 6
@@ -138,9 +141,9 @@ struct ForegroundGateTests {
         let mark = ShownMark(recentFront: { front.pid })
         mark.show(pid: 5, name: "微信")
         let click = ToolCall(name: "click", args: [:])
-        #expect(isConfirm(gate(mark, front).verdict(for: click, frontmostBundleID: nil), "foreground:微信"))
+        #expect(isConfirm(gate(mark, front).verdict(for: click, frontmostBundleID: nil), "foreground"))
         front.pid = 5
-        #expect(isConfirm(gate(mark, front).verdict(for: click, frontmostBundleID: nil), "foreground:微信"))
+        #expect(isConfirm(gate(mark, front).verdict(for: click, frontmostBundleID: nil), "foreground"))
         front.pid = 9
         #expect(gate(mark, front).verdict(for: click, frontmostBundleID: nil) == .pass)
         front.pid = 5
@@ -151,7 +154,7 @@ struct ForegroundGateTests {
         front.landing = landing
         let gate = gate(mark, front)
         return ["type_text", "press_key", "click"].map {
-            isConfirm(gate.verdict(for: ToolCall(name: $0, args: [:]), frontmostBundleID: nil), "foreground:微信")
+            isConfirm(gate.verdict(for: ToolCall(name: $0, args: [:]), frontmostBundleID: nil), "foreground")
         }
     }
 
@@ -198,7 +201,7 @@ struct ForegroundGateTests {
             front.landing = landing
             let gate = gate(mark, front, name: "备忘录")
             return ["click", "type_text", "press_key", "scroll"].map {
-                isConfirm(gate.verdict(for: ToolCall(name: $0, args: args), frontmostBundleID: nil), "foreground:备忘录")
+                isConfirm(gate.verdict(for: ToolCall(name: $0, args: args), frontmostBundleID: nil), "foreground")
             }
         }
         let all = [true, true, true, true], none = [false, false, false, false]
@@ -220,7 +223,7 @@ struct ForegroundGateTests {
 
     @Test("终端里打带控制字符的文字:与回车同一条规则")
     func terminalControlCharacters() {
-        let gate = RuleTableGateKeeper()
+        let gate = RuleProbe()
         for text in ["ls\u{0F}", "a\u{0A}", "a\u{0D}", "a\u{0C}", "\u{1B}[A", "a\u{7F}", "a\u{85}", "a\u{9B}", "a\u{2028}b"] {
             let call = ToolCall(name: "type_text", args: ["text": text])
             #expect(isConfirm(gate.verdict(for: call, frontmostBundleID: "com.apple.Terminal"), "terminal-enter"),
@@ -286,7 +289,7 @@ struct ForegroundGateTests {
     @Test("run_script 放行卡:要前台的多一句,规则 id 不变")
     func scriptReason() {
         let command = "osascript -e 'tell application \"System Events\" to keystroke \"a\"'"
-        let gate = RuleTableGateKeeper()
+        let gate = RuleProbe()
         guard case .confirm(let ruleID, let reason) = gate.verdict(for: ToolCall(name: "run_script", args: ["command": command]),
                                                                    frontmostBundleID: nil) else {
             Issue.record("应要放行")

@@ -203,7 +203,7 @@ public struct ListAppsTool: AgentTool {
 // MARK: - quit_app
 
 /// quit_app:正常退出一个正在运行的应用(等同 ⌘Q;应用若有未保存内容会自己提示)。
-/// 要用户放行:门控规则 quit-app:<名字>,同一应用一条延续链只问一次(AgentCore 规则表)。
+/// 要用户同意:QuitAppRule,本次一直同意记到「退出应用」整类,始终允许按名字。
 /// 只认完整名字(任一别名完全一致):放行面板上的名字必须就是被退出的那个应用,半截名字不猜。
 public struct QuitAppTool: AgentTool {
     public let name = "quit_app"

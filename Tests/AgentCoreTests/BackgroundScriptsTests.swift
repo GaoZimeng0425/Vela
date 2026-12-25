@@ -20,7 +20,7 @@ struct BackgroundScriptsTests {
 
     @Test("run_script 放后台:照旧按命令原文 confirm(放行记忆不变),卡上写明放后台;不放后台的话不变")
     func backgroundOnApprovalCard() {
-        let keeper = RuleTableGateKeeper()
+        let keeper = RuleProbe()
         let call = ToolCall(id: "c", name: "run_script", arguments: .object(["command": .string("du -sh ~"), "background": .bool(true)]))
         guard case .confirm(let ruleID, let reason) = keeper.verdict(for: call, frontmostBundleID: nil) else {
             Issue.record("放后台的命令也要 confirm")
@@ -34,7 +34,7 @@ struct BackgroundScriptsTests {
 
     @Test("stop_script 不出放行卡:停的是自己这次运行起的命令;起命令的那一下照旧要放行")
     func stopNeedsNoApproval() {
-        let keeper = RuleTableGateKeeper()
+        let keeper = RuleProbe()
         for app in [nil, "com.apple.Terminal"] {
             #expect(keeper.verdict(for: ToolCall(name: "stop_script", args: ["job": "job-1"]), frontmostBundleID: app) == .pass)
         }

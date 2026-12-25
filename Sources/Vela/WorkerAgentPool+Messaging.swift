@@ -91,11 +91,22 @@ extension WorkerAgentPool {
         }
         let task = WorkerTask(taskID: taskID, kind: past.kind, instruction: past.instruction, triggerSeq: first.handle.event.seq,
                               rootSeq: first.handle.event.rootSeq, round: past.round + 1, resumes: sessionID)
+        rebindApprovals(task, from: AgentNotice.sender(of: first.handle.event))
         waiting.append(Waiting(task: task, dispatch: first.handle, notices: notices.map(\.message)))
         let peersOnly = notices.allSatisfy { AgentNotice.sender(of: $0.handle.event) != AgentProfile.mainID }
         peerStreaks[taskID] = peersOnly ? peerStreaks[taskID, default: 0] + 1 : nil
         emitRestart(task, handle: first.handle)
         pump()
+    }
+
+    /// 又开一轮的按第一条捎话是谁发的换同意记忆:主 Agent 用当前这场,别的任务用它那份,认不出就不动
+    private func rebindApprovals(_ task: WorkerTask, from sender: String?) {
+        guard let book = runners[task.kind]?.conversations, let sender else { return }
+        if sender == AgentProfile.mainID {
+            book.bind(task.taskID, to: book.current)
+        } else if kind(of: sender) != nil {
+            book.bind(task.taskID, to: book.approvals(for: sender))
+        }
     }
 
     /// 排队中、在跑的:捎话给它并返回 true;否则 false

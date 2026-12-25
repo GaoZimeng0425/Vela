@@ -8,19 +8,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -34,13 +29,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -65,14 +58,13 @@ import com.gaozimeng.vela.android.proto.PermissionModeOption
 import com.gaozimeng.vela.android.ui.components.rememberHaptics
 import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
-import com.gaozimeng.vela.android.ui.theme.TouchTarget
-import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
 import com.gaozimeng.vela.android.ui.theme.velaEffects
 import com.gaozimeng.vela.android.ui.theme.velaSpatialFast
 import com.gaozimeng.vela.android.voice.DictationController
 import com.gaozimeng.vela.android.voice.DictationState
 import com.gaozimeng.vela.android.voice.MIC_DENIED_TEXT
+import com.gaozimeng.vela.android.voice.TalkSession
 import kotlinx.coroutines.delay
 
 /**
@@ -101,6 +93,8 @@ internal fun ComposerBar(
     /** 命令(/ 与 $ 的弹窗):null = 没接(预览与测试),弹窗开得动但命令不发 */
     commands: CommandModel?,
     dictation: DictationController,
+    /** 按住说话的那一次。对话页传自己的那份进来(放行卡弹出时它要打断) */
+    talk: TalkSession = rememberTalkSession(dictation),
     /** 听写没听成(没权限、没听清、没有识别服务),给一句人话 */
     onDictationFailed: (String) -> Unit,
     onSend: (String) -> Unit,
@@ -182,6 +176,12 @@ internal fun ComposerBar(
             }
         }
     }
+
+    BindTalkField(talk, dictation, read = { field.text }, write = { setText(it) }, onSend = onSend, onFailed = onDictationFailed)
+    val phase by talk.phase.collectAsStateWithLifecycle()
+    TalkEffects(talk)
+    // 面板在按住够久之后才出:点一下的不闪一下面板
+    val talking = phase.showsPanel
 
     // 弹窗弹出时读一遍候选(照 Mac:弹出时就在后台读;CommandModel 里留有上次的结果,先给旧的)
     LaunchedEffect(open) {
@@ -273,7 +273,7 @@ internal fun ComposerBar(
     val settling = heardJustNow && !listening
 
     // 收起还是展开;两种样子之间怎么连着变在 ComposerSurface
-    val tall = editing || listening
+    val tall = editing || listening || talking
     // 没有弹窗、小卡时返回键退出编辑、停下听写。三条返回互相错开,不靠谁挂在后面
     BackHandler(enabled = tall && !open && !pickerOpen) {
         dictation.stop()
@@ -368,17 +368,21 @@ internal fun ComposerBar(
             tall = tall,
             hintWidth = hintWidth,
             chip = {
-                // 名字从 Mac 来;还没连上过就写「权限档」,点开说为什么选不了
-                ComposerChip(
-                    text = current?.label.orEmpty().ifBlank { "权限档" },
-                    tint = permissionTint(mode),
-                    onClick = { onPickerOpenChange(!pickerOpen) },
-                    modifier = Modifier.testTag("composer-chip"),
-                )
+                // 名字从 Mac 来;还没连上过就写「权限档」,点开说为什么选不了。听写面板开着时让开
+                if (talking) {
+                    Box(Modifier)
+                } else {
+                    ComposerChip(
+                        text = current?.label.orEmpty().ifBlank { "权限档" },
+                        tint = permissionTint(mode),
+                        onClick = { onPickerOpenChange(!pickerOpen) },
+                        modifier = Modifier.testTag("composer-chip"),
+                    )
+                }
             },
             actions = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    ActionSlot(visible = running) {
+                    ActionSlot(visible = running && !talking) {
                         ComposerCircleButton(
                             icon = MaterialSymbols.StopCircle,
                             contentDescription = "停止",
@@ -393,61 +397,57 @@ internal fun ComposerBar(
                     }
                     // 在听时麦克风留在最右、发送在它左边:第一个字一出来发送键就有了,放在麦克风原来的位置上,
                     // 想点一下停止的那一下会把听到一半的话发出去
-                    ActionSlot(visible = hasText && listening) { sendButton() }
+                    ActionSlot(visible = hasText && listening && !talking) { sendButton() }
                     DictationCircle(
                         dictation = dictation,
+                        talk = talk,
+                        enabled = !settling,
+                        onListen = { closePicker() },
                         // 没字时麦克风是实心的那一粒:收起着的输入条上,点它就能说
                         filled = !hasText,
-                        onToggle = { if (!settling) dictation.toggle(text) },
+                        onToggle = {
+                            closePicker()
+                            dictation.toggle(field.text)
+                        },
                         onPermissionDenied = { onDictationFailed(MIC_DENIED_TEXT) },
                         modifier = Modifier.testTag("composer-mic"),
                     )
-                    ActionSlot(visible = hasText && !listening) { sendButton() }
+                    ActionSlot(visible = hasText && !listening && !talking) { sendButton() }
                 }
             },
             field = {
-                BasicTextField(
-                    value = field,
-                    onValueChange = {
-                        // 光标动、候选词换不算改字
-                        if (it.text != text) {
-                            dictation.edited(it.text)
-                            closePicker()
-                        }
-                        setField(it)
-                    },
-                    textStyle = VelaType.body.copy(color = VelaColors.primary),
-                    cursorBrush = SolidColor(VelaColors.primary),
-                    // 收起时只露一行;展开后最多长到这么多行,再多的在里面滚
-                    maxLines = if (tall) COMPOSER_MAX_LINES else 1,
-                    // 占位画在输入框里面:读屏念到的是同一个东西,点到占位也就是点到输入框
-                    decorationBox = { inner ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (text.isEmpty()) {
-                                Text(text = COMPOSER_HINT, style = VelaType.body, color = VelaColors.textSecondary, maxLines = 1)
-                            }
-                            inner()
-                        }
-                    },
-                    modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = TouchTarget)
-                        // 点输入框是要打字了,换挡的小卡让开;本来就有焦点时焦点不变,所以看的是手指
-                        .pointerInput(Unit) {
-                            awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                Box {
+                    ComposerField(
+                        value = field,
+                        onValueChange = {
+                            // 光标动、候选词换不算改字
+                            if (it.text != text) {
+                                talk.typed()
+                                dictation.edited(it.text)
                                 closePicker()
                             }
-                        }
-                        .onFocusChanged {
-                            editing = it.isFocused
-                            // 退出编辑就从头来:下次点回来先看到命令列表,不接着上次的旧对话列表
-                            if (!it.isFocused) stage = SheetStage.Commands
-                        }
-                        .focusRequester(focusRequester)
-                        .testTag("composer-field"),
-                )
+                            setField(it)
+                        },
+                        // 收起时只露一行;展开后最多长到这么多行,再多的在里面滚
+                        maxLines = if (tall) COMPOSER_MAX_LINES else 1,
+                        // 点输入框是要打字了,换挡的小卡让开
+                        onTouch = { closePicker() },
+                        modifier =
+                        Modifier
+                            // 面板开着时只是看不见:焦点与键盘不动
+                            .alpha(if (talking) 0f else 1f)
+                            .onFocusChanged {
+                                editing = it.isFocused
+                                // 退出编辑就从头来:下次点回来先看到命令列表,不接着上次的旧对话列表
+                                if (!it.isFocused) stage = SheetStage.Commands
+                            }
+                            .focusRequester(focusRequester)
+                            .testTag("composer-field"),
+                    )
+                    if (talking) {
+                        TalkPanel(phase = phase, text = text, dictation = dictation, onSend = talk::finish, onCancel = talk::cancel)
+                    }
+                }
             },
         )
     }
@@ -471,9 +471,6 @@ private val SheetOrigin = TransformOrigin(0.5f, 1f)
 
 /** 换挡的小卡从左下角、胶囊的正上方长出来 */
 private val PickerOrigin = TransformOrigin(0.1f, 1f)
-
-/** 输入框空着时的占位字 */
-private const val COMPOSER_HINT = "说点什么…"
 
 /** 输入条展开后输入框最多长到这么多行 */
 private const val COMPOSER_MAX_LINES = 6
