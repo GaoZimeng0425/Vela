@@ -23,7 +23,9 @@ struct TaskRouteRules: Sendable {
     /// 任务事件里程序写的编号,事件库抹密钥时放过(ADR-0043):捎话与没送到的发送方 `by`。
     /// 只认 task.*:这类事件只有本应用的节点发得出,外来正文进不来
     static let programFields = [ProgramField(type: "task.*", field: "by"), ProgramField(type: "task.*", field: "to"),
-                                ProgramField(type: "task.*", field: "toKind")]
+                                ProgramField(type: "task.*", field: "toKind"),
+                                // 用户附件的路径与名字:抹坏了工具就打不开文件。`input.*` 只收语音、键盘两个入口,外来正文进不来
+                                ProgramField(type: "input.typed", field: "attachments")]
     static let boardNodeID = "board"
     /// 主 Agent 固定接收的类型(4.5 第 6 条):带通配的三类入口 + 结果三类
     static let mainConsumes = ["input.*", "webhook.*", "schedule.*", "task.completed", "task.failed", "task.undelivered"]

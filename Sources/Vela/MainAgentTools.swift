@@ -197,9 +197,9 @@ final class MainAgentTools: ToolExecuting {
             已经做完、失败、被停的,带着原来的对话接着做(同一件事不要另派)。
             """, parameters: [
                 ToolParam(type: "string", name: "kind", description: "活的类型:\(kinds.map(\.id).joined(separator: " / "))", required: false),
-                ToolParam(type: "string", name: "instruction", description: "任务说明,必须自足(干活 Agent 看不到这段对话)", required: false),
+                ToolParam(type: "string", name: "instruction", description: "任务说明,必须自足(干活 Agent 看不到这段对话,也看不到用户附的图:要用到的文件写绝对路径,命令里路径用单引号包,路径里的单引号写成 '\\'')", required: false),
                 ToolParam(type: "string", name: "task_id", description: "捎话时:要捎给的任务号", required: false),
-                ToolParam(type: "string", name: "notice", description: "捎话时:要带的话", required: false),
+                ToolParam(type: "string", name: "notice", description: "捎话时:要带的话(要用到的文件写绝对路径)", required: false),
             ], needsFreshObservation: false),
             ToolSpec(name: stopToolName, description: "停止一件任务(用户说不要做了)。", parameters: [
                 ToolParam(type: "string", name: "task_id", description: "任务号"),

@@ -364,4 +364,10 @@ struct ScriptSandboxTests {
     func descriptionMentionsProtectedPaths() {
         #expect(RunScriptTool().description.contains("敏感路径"))
     }
+
+    @Test("run_script 的命令参数说明里写明路径怎么加引号(干活 Agent 只看得到这里)")
+    func commandParameterTellsQuoting() throws {
+        let command = try #require(RunScriptTool().parameters.first { $0.name == "command" })
+        #expect(command.description.contains("单引号") && command.description.contains(#"'\''"#))
+    }
 }

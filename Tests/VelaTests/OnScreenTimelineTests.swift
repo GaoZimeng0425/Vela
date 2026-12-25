@@ -85,7 +85,8 @@ struct OnScreenTimelineTests {
         let suite = "vela.tests.onScreen.\(UUID().uuidString)"
         defer { UserDefaults().removePersistentDomain(forName: suite) }
         let pin = ChatPinModel(defaults: try #require(UserDefaults(suiteName: suite)))
-        let host = CountingHost(rootView: Vela.ChatView(feed: feed, input: ChatInputModel(), pin: pin, voice: ChatWindowFixture.makeVoice(), onSend: { _ in }))
+        let host = CountingHost(rootView: Vela.ChatView(feed: feed, input: ChatInputModel(), pin: pin,
+                                                        voice: ChatWindowFixture.makeVoice(), onSend: { _, _ in }))
         let window = stage(host, size: NSSize(width: 440, height: 580))
         defer { [near, window].forEach { $0.close() } }
         // 刚摆好的那一阵子有几遍正常的排版,主线程忙时来得更晚,所以按拍数、不按时长:旁边走满二十拍、它一次都没有,才算停住。

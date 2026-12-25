@@ -372,7 +372,7 @@ extension ItemRecord: Codable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: Keys.self)
         switch item {
-        case .user(let text):
+        case .user(let text), .userWithImages(let text, _):
             try c.encode("user", forKey: .role)
             try c.encode(text, forKey: .text)
         case .observation(let obs):

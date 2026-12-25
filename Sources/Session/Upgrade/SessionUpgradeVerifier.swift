@@ -144,7 +144,7 @@ enum SessionUpgradeVerifier {
 
     private static func roleName(_ item: ConversationItem) -> String {
         switch item {
-        case .user: "user"
+        case .user, .userWithImages: "user"
         case .observation: "observation"
         case .assistant: "assistant"
         case .toolResult: "tool-result"

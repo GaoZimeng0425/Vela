@@ -1,4 +1,5 @@
 import AppKit
+import HotkeyCenter
 import Session
 import SwiftUI
 
@@ -7,12 +8,21 @@ import SwiftUI
 @MainActor
 final class ChatWindowController: NSObject, NSWindowDelegate {
     private let feed: ChatFeed
-    private let onSend: (String) -> Void
+    private let onSend: (String, [InputAttachment]) -> Void
     private let voice: ChatVoiceInput
     private var window: NSWindow?
     /// 草稿(发送失败时还回输入框)
-    let input = ChatInputModel()
+    let input: ChatInputModel
+    /// 选文件面板开着时让出全局的 Esc(不让的话面板收不到,按下去反而打断了 Agent)
+    var yieldEscape: (Bool) -> Void = { $0 ? SessionEscape.beginYield() : SessionEscape.endYield() }
+    /// 让用户选文件,回话带选中的几个,nil = 取消。测试一律换掉:NSOpenPanel 一建出来就连系统的面板服务,
+    /// 回调撞上测试进程的线程会让整个进程崩掉
+    var chooseFiles: @MainActor (NSWindow, @escaping @MainActor ([URL]?) -> Void) -> Void = ChatWindowController.openPanel
 
+    private var isPickingFiles = false
+
+    /// 会话附件目录里一张图的位置(名字、会话编号);气泡的缩略图用
+    private let attachmentImage: (String, String) -> URL?
     private let taskActions: ChatTaskActions
     /// 输入框下方的权限档菜单(ADR-0025);nil = 不出
     private let permissions: PermissionOptions?
@@ -25,8 +35,12 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     init(feed: ChatFeed, voice: ChatVoiceInput, clocks: TurnClockMonitor? = nil, permissions: PermissionOptions? = nil,
          taskActions: ChatTaskActions = .inert, pinDefaults: UserDefaults = .standard,
-         commands: ComposerCommandActions = .inert, onSend: @escaping (String) -> Void) {
+         commands: ComposerCommandActions = .inert, store: AttachmentStore = .standard,
+         attachmentImage: @escaping (String, String) -> URL? = { _, _ in nil },
+         onSend: @escaping (String, [InputAttachment]) -> Void) {
+        self.attachmentImage = attachmentImage
         self.feed = feed
+        self.input = ChatInputModel(store: store)
         self.voice = voice
         self.clocks = clocks ?? TurnClockMonitor()
         self.permissions = permissions
@@ -37,6 +51,38 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         super.init()
         pin.onChange = { [weak self] pinned in self?.applyPin(pinned) }
         composerMenu.togglePin = { [pin] in pin.toggle() }
+        input.notice = { [feed] text in feed.addNotice(text) }
+        input.canAccept = { [approvals = taskActions.approvals] in approvals?.pending.isEmpty != false }
+        input.pickFiles = { [weak self] in self?.pickAttachments() }
+    }
+
+    private func pickAttachments() {
+        guard let window, window.attachedSheet == nil, !isPickingFiles, input.canAccept() else { return }
+        isPickingFiles = true
+        yieldEscape(true)
+        chooseFiles(window) { [weak self] urls in
+            self?.endPicking()
+            guard let self, let urls else { return }
+            input.add(urls.map { .file($0) })
+            input.focusToken += 1
+        }
+    }
+
+    /// 系统的选文件面板,挂成窗口的表单:对话窗口置顶时它也在上面,不会被自己挡住
+    private static func openPanel(for window: NSWindow, done: @escaping @MainActor ([URL]?) -> Void) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "添加"
+        panel.beginSheetModal(for: window) { done($0 == .OK ? panel.urls : nil) }
+    }
+
+    /// 与 `pickAttachments` 里让出的那一下配对;面板回话与关窗都走这里,只还一次
+    private func endPicking() {
+        guard isPickingFiles else { return }
+        isPickingFiles = false
+        yieldEscape(false)
     }
 
     var isVisible: Bool { window?.isVisible ?? false }
@@ -96,8 +142,11 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         let content = ChatView(feed: feed, input: input, pin: pin, voice: voice, onSend: onSend,
-                               taskActions: taskActions, permissions: permissions, composerMenu: composerMenu, clocks: clocks)
-        window.contentView = NSHostingView(rootView: CardWindowRoot(in: window, minSize: NSSize(width: 360, height: 392)) { content })
+                               taskActions: taskActions, permissions: permissions, composerMenu: composerMenu, clocks: clocks,
+                               attachmentImage: attachmentImage)
+        let host = ChatHostingView(rootView: CardWindowRoot(in: window, minSize: NSSize(width: 360, height: 392)) { content })
+        host.drop = AttachmentDrop(input: input)
+        window.contentView = host
         window.delegate = self
         if !window.setFrameUsingName(Self.autosaveName) { window.center() }
         window.setFrameAutosaveName(Self.autosaveName)
@@ -124,6 +173,9 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     private static let autosaveName = "VelaChatWindow"
 
     func windowWillClose(_ notification: Notification) {
+        input.setDropTargeted(false)
+        if let window, let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
+        endPicking() // 面板没回话也要把 Esc 还回去
         voice.discard() // 录音中关窗 = 作废,别让麦克风在看不见的地方开着
         SettingsWindow.follow(.normal) // 置顶的走了,设置窗口不再浮在别的应用上面
         AppWindows.restoreAccessoryIfNoWindows()

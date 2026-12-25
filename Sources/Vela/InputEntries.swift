@@ -15,6 +15,14 @@ final class InputEntries {
         let source: String
         let display: String
         let inputSource: ChatFeed.Source
+        /// 消息列表那一行的正文与附件;`display` 是提示里引用的写法
+        var text: String?
+        var attachments: [InputAttachment] = []
+    }
+
+    /// 没打字只附了文件时,用附件名当这句话的样子(事件摘要、提示里引用)
+    static func display(_ text: String, _ attachments: [InputAttachment]) -> String {
+        text.isEmpty && !attachments.isEmpty ? "附件:" + attachments.map(\.name).joined(separator: "、") : text
     }
 
     /// 手机来路在事件体里的写法(`via` 字段的取值;ADR-0036 第 3.4 节)
@@ -61,19 +69,34 @@ final class InputEntries {
     /// 对话窗口打的字 → input.typed;`via` 是发话方自报的来路(ADR-0036 第 3.4 节):`phone` = 手机来的。
     /// 它只决定来源标签与「待发送」行的来源显示,不参与信任与路由判断(来源章照旧是打字入口,
     /// hub 按章认它是用户的话;ADR-0023 第 7、8 条)。不带 `via` 的(窗口自己发的)行为不变
-    func typed(_ text: String, via: String? = nil) {
+    func typed(_ text: String, via: String? = nil, attachments: [InputAttachment] = []) {
         var body: [String: JSON] = ["text": .string(text)]
         if let via { body["via"] = .string(via) }
-        send(Outgoing(event: SourceEvent(id: UUID().uuidString, type: "input.typed", summary: String(text.prefix(80)),
+        if !attachments.isEmpty {
+            body["attachments"] = .array(attachments.map {
+                .object(["path": .string($0.path), "name": .string($0.name), "kind": .string($0.kind.rawValue)])
+            })
+        }
+        let display = Self.display(text, attachments)
+        send(Outgoing(event: SourceEvent(id: UUID().uuidString, type: "input.typed", summary: String(display.prefix(80)),
                                          body: .object(body)),
-                      source: BuiltinRoutes.keyboardEntry, display: text, inputSource: via == Self.phoneVia ? .phone : .text))
+                      source: BuiltinRoutes.keyboardEntry, display: display, inputSource: via == Self.phoneVia ? .phone : .text,
+                      text: text, attachments: attachments))
     }
 
     /// 对话窗口发来的文字(ADR-0024 4.4 / 4.10 第 2 条):作为一条 input.typed 交给主 Agent——在跑就插队,否则开一轮。
     /// 不交还焦点,对话窗口留在前面(2026-12-14 改正):干活 Agent 发往前台的动作执行前
     /// 自己把目标应用切过去(CommonTools 的 ForegroundGuard)。
-    func sendTyped(_ text: String) {
-        typed(text)
+    ///
+    /// 附件发出前把路径换干净(`AttachmentStore.cleanedForSending`)。就在这里同步做:只有路径像密钥的那一件要建
+    /// 一个目录和一条链接,放到后台反而要另外保住前后两句的次序
+    func sendTyped(_ text: String, attachments: [InputAttachment] = [], store: AttachmentStore = .standard,
+                   altered: (String) -> Bool = { _ in false }) {
+        let ready = store.cleanedForSending(attachments, altered: altered)
+        ready.notices.forEach { feed?.addNotice($0) }
+        // 只带了附件、又一件都没能带上:没有话可发
+        if ready.attachments.isEmpty, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
+        typed(text, attachments: ready.attachments)
     }
 
     func open() {
@@ -100,7 +123,8 @@ final class InputEntries {
     private func send(_ outgoing: Outgoing) {
         guard isOpen else {
             held.append(outgoing)
-            feed?.addUnsentInput(id: outgoing.event.id, text: outgoing.display, source: outgoing.inputSource)
+            feed?.addUnsentInput(id: outgoing.event.id, text: outgoing.text ?? outgoing.display, source: outgoing.inputSource,
+                                 attachments: outgoing.attachments)
             return
         }
         enqueue(outgoing)
@@ -124,7 +148,8 @@ final class InputEntries {
         } else {
             // 没收下:主 Agent 不会知道这句话。攒过的那条改标「未处理」,没攒过的补一条,再提示
             if feed?.markUnsentUnprocessed(id: outgoing.event.id) != true {
-                feed?.addUnprocessedInput(text: outgoing.display, source: outgoing.inputSource, recordedAt: outgoing.event.occurredAt)
+                feed?.addUnprocessedInput(text: outgoing.text ?? outgoing.display, source: outgoing.inputSource,
+                                          recordedAt: outgoing.event.occurredAt, attachments: outgoing.attachments)
             }
             feed?.addNotice("「\(Self.excerpt(outgoing.display))」没发出去(事件日志没收下),请再说一次")
         }

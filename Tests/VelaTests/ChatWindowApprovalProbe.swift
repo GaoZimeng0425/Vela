@@ -38,7 +38,7 @@ final class ChatWindowApprovalProbe {
 
     /// 开一扇窗,用完把还挂着的放行都停掉
     static func run(feed: ChatFeed = ChatFeed(), size: NSSize = NSSize(width: 440, height: 580), timeout: Duration = .seconds(1_800),
-                    voice: ChatVoiceInput? = nil, onSend: @escaping (String) -> Void = { _ in },
+                    voice: ChatVoiceInput? = nil, onSend: @escaping (String, [InputAttachment]) -> Void = { _, _ in },
                     stepDetail: @escaping @Sendable (String, String) async -> TaskStepRecord? = { _, _ in nil },
                     _ body: @MainActor (ChatWindowApprovalProbe) async throws -> Void) async throws {
         openCount += 1

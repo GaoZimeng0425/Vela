@@ -2,17 +2,50 @@ import AppKit
 import StatusSurface
 import SwiftUI
 
-/// 对话窗口的草稿(控制器持有:发送失败时把文字还回输入框)。
+/// 对话窗口的草稿(控制器持有)。
 @MainActor
 final class ChatInputModel: ObservableObject {
     @Published var draft = ""
     /// 请求输入框拿焦点(窗口打开时)
     @Published var focusToken = 0
+
+    /// 草稿里的附件;添加只走 `add`(ComposerAttachments)
+    @Published var attachments: [ComposerAttachment] = []
+    /// 还有几批附件没落定(在存盘、在等对方交文件):这期间不让发,免得话走了附件没跟上
+    @Published var pendingIntakes = 0 {
+        didSet { pendingChanged(from: oldValue) }
+    }
+
+    /// 附件排里出「正在接收」的占位块
+    @Published var showsReceiving = false
+    var receivingDelay: Duration = .milliseconds(300)
+    var receivingDelayTask: Task<Void, Never>?
+    /// 点掉「正在接收」就换一代:上一代还没落定的都作废
+    var intakeGeneration = 0
+    var promiseBatches: [PromiseBatch] = []
+    /// 正拖着能收的东西悬在窗口上
+    @Published private(set) var isDropTargeted = false
+    var intakeTail: Task<Void, Never>?
+    let store: AttachmentStore
+    /// 附件收不下时说一句(窗口控制器接到消息列表的提示行)
+    var notice: (String) -> Void = { _ in }
+    /// 现在收不收附件(审批卡盖着时不收)
+    var canAccept: () -> Bool = { true }
+    /// 打开选文件的面板(窗口控制器接)
+    var pickFiles: () -> Void = {}
+
+    init(store: AttachmentStore = .standard) {
+        self.store = store
+    }
+
+    func setDropTargeted(_ targeted: Bool) {
+        if isDropTargeted != targeted { isDropTargeted = targeted } // 拖动中每挪一下都报,没变不惊动视图
+    }
 }
 
 /// 会说「组字走了一步」的输入框:输入法组字的每一步都不发「文字变了」,光标那条通知又来得太早(那时组着的字还没落定),
 /// 所以在系统处理完输入法的消息之后再说一声
-final class ComposingTextView: NSTextView {
+class ComposingTextView: NSTextView {
     var onComposing: (() -> Void)?
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
@@ -44,6 +77,8 @@ struct ChatInputField: NSViewRepresentable {
     /// 被审批卡盖着(ApprovalCover):不收键盘,文字、光标、撤销都留着;揭开后把焦点还给它(盖上之前有焦点才还)。
     /// 整张卡停用(界面预览里的样例)时也一样不收键盘、不抢焦点
     var isCovered = false
+    /// 附件进哪份草稿;nil = 拖放与粘贴按普通文字框处理
+    var attachmentInput: ChatInputModel?
     /// 输入法正在组字(拼音还没上屏):这几个字不算草稿,却已经画在输入框里了,占位字要跟着让开
     var isComposing: Binding<Bool> = .constant(false)
 
@@ -53,7 +88,7 @@ struct ChatInputField: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = ComposingTextView.scrollableTextView()
+        let scroll = ComposerTextView.scrollableTextView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -67,6 +102,7 @@ struct ChatInputField: NSViewRepresentable {
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.textContainerInset = NSSize(width: 0, height: 4)
         textView.setAccessibilityLabel("给 Vela 发消息")
+        (textView as? ComposerTextView)?.input = attachmentInput
         // 量高度要用 layoutManager,第一次取它时系统会把输入框换成旧的排版引擎(TextKit 1),正在组的字跟着丢:趁空着先换好
         _ = textView.layoutManager
         context.coordinator.textView = textView

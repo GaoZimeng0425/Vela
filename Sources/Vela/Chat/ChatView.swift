@@ -15,7 +15,7 @@ struct ChatView: View {
     /// 置顶开关(ADR-0021 第 7 条):右上角的置顶按钮显示并切换,层级由窗口控制器落
     @ObservedObject var pin: ChatPinModel
     let voice: ChatVoiceInput
-    let onSend: (String) -> Void
+    let onSend: (String, [InputAttachment]) -> Void
     /// 审批卡上的放行、任务卡上的停止与读步骤全文(组装根接线;默认不出按钮)
     var taskActions: ChatTaskActions = .inert
     /// 输入框下方的权限档菜单(ADR-0025;组装根接线,不给就不出)
@@ -24,6 +24,8 @@ struct ChatView: View {
     var composerMenu: ComposerMenuModel?
     /// 各轮计时的共享对象(组装根接线):窗口与远程适配器读同一份,组头才对得上(ADR-0036)
     var clocks: TurnClockMonitor = TurnClockMonitor()
+    /// 会话附件目录里一张图的位置(名字、会话编号;组装根接线)
+    var attachmentImage: (String, String) -> URL? = { _, _ in nil }
 
     /// 各轮的过程展开还是收起:只记用户点过的;没点过的按默认——跑完的收起,还在跑或没有最终回复的摊开
     @State private var historyOverrides: [Int: Bool] = [:]
@@ -52,6 +54,10 @@ struct ChatView: View {
                 composerMenu?.close()
                 permissionMenu.isOpen = false
             })
+            .overlay {
+                if input.isDropTargeted { DropHint().transition(.opacity) }
+            }
+            .microInteractionAnimation(value: input.isDropTargeted)
             // 窗口级的大卡:第 1 层玻璃面,窗口透明的阴影交给系统(castsShadow: false)
             .modifier(GlassCard(radius: DesignTokens.Radius.window, castsShadow: false))
             // GlassCard 只画底:滚过的消息内容自己裁进圆角
@@ -209,7 +215,17 @@ struct ChatView: View {
         } else if let text = ActivityText(tool: message.kind) {
             toolRow(message, text).id(message.id)
         } else {
-            ChatRow(kind: message.kind, mark: message.mark, time: message.time, isDraft: message.id == feed.draftID).id(message.id)
+            ChatRow(kind: message.kind, mark: message.mark, time: message.time, isDraft: message.id == feed.draftID,
+                    attachments: attachments(of: message))
+                .id(message.id)
+        }
+    }
+
+    private func attachments(of message: ChatFeed.Message) -> [MessageAttachmentDisplay] {
+        message.attachments.map { attachment in
+            MessageAttachmentDisplay(attachment) { name in
+                feed.conversationID.flatMap { attachmentImage(name, $0) }
+            }
         }
     }
 
@@ -417,15 +433,16 @@ struct ComposerCard: View {
     let isRunning: Bool
     /// 审批卡盖着
     let isCovered: Bool
-    let onSend: (String) -> Void
+    let onSend: (String, [InputAttachment]) -> Void
     @State private var inputHeight: CGFloat = 26
     /// 输入法正在组字:草稿还是空的,但屏上已经有字了
     @State private var isComposing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if !input.attachments.isEmpty || input.showsReceiving { ComposerAttachmentStrip(input: input) }
             ChatInputField(text: $input.draft, focusToken: input.focusToken, onSubmit: send, height: $inputHeight, menu: composerMenu,
-                           isCovered: isCovered, isComposing: $isComposing)
+                           isCovered: isCovered, attachmentInput: input, isComposing: $isComposing)
                 .frame(height: inputHeight)
                 .overlay(alignment: .topLeading) {
                     if input.draft.isEmpty, !isComposing {
@@ -438,7 +455,10 @@ struct ComposerCard: View {
                     }
                 }
             HStack(spacing: 14) {
-                VoiceInputButton(voice: voice, meter: .microphone)
+                HStack(spacing: DesignTokens.Spacing.sm) {
+                    VoiceInputButton(voice: voice, meter: .microphone)
+                    AttachmentButton { input.pickFiles() }
+                }
                 if let permissions { PermissionOptionsMenu(options: permissions, isOpen: $permissionMenuOpen) }
                 Spacer()
                 sendButton
@@ -465,16 +485,19 @@ struct ComposerCard: View {
     }
 
     private var canSend: Bool {
-        !input.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasText = !input.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return (hasText || !input.attachments.isEmpty) && input.pendingIntakes == 0
     }
 
     private func send() {
         let text = input.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard canSend else { return }
         // 有审批在等就不发。输入框盖着时本来收不到回车,这里管的是审批刚来、界面还没换过来的那一拍
         guard approvals?.pending.isEmpty != false else { return }
+        let attachments = input.attachments.map(\.attachment)
         input.draft = ""
-        onSend(text)
+        input.attachments = []
+        onSend(text, attachments)
     }
 }
 
@@ -637,7 +660,7 @@ private struct ReplyRule: View {
 }
 
 /// 消息气泡的底:填充的圆角块加一圈细边(叠在玻璃卡片上,像又叠了一层玻璃)。
-private struct ChatBubble: View {
+struct ChatBubble: View {
     let fill: Color
 
     var body: some View {
@@ -723,26 +746,13 @@ struct ChatRow: View {
     /// 正在流式写入:先用纯文本(每个增量都重新解析 markdown 太重),完整回复到来再渲染
     var isDraft = false
     var days: DayClock = .shared
+    /// 用户这句话带的附件,排在气泡上方
+    var attachments: [MessageAttachmentDisplay] = []
 
     var body: some View {
         switch kind {
         case .user(let text, let source):
-            HStack(alignment: .top, spacing: 0) {
-                Spacer(minLength: ChatStyle.sideGap)
-                VStack(alignment: .trailing, spacing: 4) {
-                    Text(text)
-                        .font(DesignTokens.Typography.body)
-                        .multilineTextAlignment(.leading) // 气泡靠右,气泡里的字逐行靠左
-                        .textSelection(.enabled)
-                        .padding(.horizontal, ChatStyle.bubbleInset)
-                        .padding(.vertical, ChatStyle.bubbleVerticalInset)
-                        .background(ChatBubble(fill: SurfaceColors.fillActive))
-                    if source == .voice || mark != nil || time != nil {
-                        MessageFootnote(mark: mark, isVoice: source == .voice, time: time, days: days)
-                    }
-                }
-            }
-            .accessibilityElement(children: .combine) // 话与下面那一行念成一项
+            UserMessageRow(text: text, source: source, attachments: attachments, mark: mark, time: time, days: days)
         case .assistant(let text) where isDraft:
             assistantBubble(
                 Text(text)

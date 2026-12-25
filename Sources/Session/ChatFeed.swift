@@ -59,8 +59,11 @@ public final class ChatFeed: ObservableObject {
         public var mark: InputMark?
         /// 写在这条下面的时刻:用户的话、事件是收下的那一刻,回复是写完的那一刻。不写时间的行、读不到时刻的为 nil
         public let time: Date?
+        /// 用户的话带的附件
+        public let attachments: [ChatAttachment]
 
-        init(id: Int, kind: Kind, mark: InputMark?, time: Date? = nil) {
+        init(id: Int, kind: Kind, mark: InputMark?, time: Date? = nil, attachments: [ChatAttachment] = []) {
+            self.attachments = attachments
             self.id = id
             self.kind = kind
             self.mark = mark
@@ -69,7 +72,7 @@ public final class ChatFeed: ObservableObject {
 
         /// 界面自己的行
         fileprivate init(_ local: LocalRow) {
-            self.init(id: local.id, kind: local.kind, mark: local.mark, time: local.time)
+            self.init(id: local.id, kind: local.kind, mark: local.mark, time: local.time, attachments: local.attachments)
         }
     }
 
@@ -107,6 +110,7 @@ public final class ChatFeed: ObservableObject {
         var key: String?
         /// 放上来的时刻,上次进程留下的输入是它那条事件的;读不到的、还没写完的草稿为 nil
         var time: Date?
+        var attachments: [ChatAttachment] = []
     }
 
     private var local: [LocalRow] = []
@@ -160,7 +164,8 @@ public final class ChatFeed: ObservableObject {
         next += (after.removeValue(forKey: nil) ?? []).map { Message($0) }
         for row in board.rows {
             if !hidden.contains(row.id), showsDividers || row.kind != .notice(Self.compactedDivider) {
-                next.append(Message(id: row.id, kind: row.kind, mark: mark(for: row), time: row.time.map(Self.date)))
+                next.append(Message(id: row.id, kind: row.kind, mark: mark(for: row), time: row.time.map(Self.date),
+                                    attachments: row.attachments ?? []))
             }
             if let anchored = after.removeValue(forKey: row.id) { next += anchored.map { Message($0) } }
         }
@@ -183,8 +188,10 @@ public final class ChatFeed: ObservableObject {
     /// 事件的时刻(Unix 毫秒)
     private static func date(_ milliseconds: Int64) -> Date { Date(timeIntervalSince1970: Double(milliseconds) / 1000) }
 
-    private func addLocal(_ kind: Kind, mark: InputMark? = nil, key: String? = nil, time: Date? = nil) {
-        local.append(LocalRow(id: nextLocalID, kind: kind, mark: mark, anchor: board.rows.last?.id, key: key, time: time))
+    private func addLocal(_ kind: Kind, mark: InputMark? = nil, key: String? = nil, time: Date? = nil,
+                          attachments: [InputAttachment] = []) {
+        local.append(LocalRow(id: nextLocalID, kind: kind, mark: mark, anchor: board.rows.last?.id, key: key, time: time,
+                              attachments: attachments.map { ChatAttachment(file: $0, image: nil) }))
         nextLocalID -= 1
         render()
     }
@@ -339,9 +346,10 @@ public final class ChatFeed: ObservableObject {
 
     /// 没进主 Agent 就被丢弃的输入(如上次进程留下、没来得及跑的事件):人说的原话上屏、事件出来源标签,都标「未处理」。
     /// - Parameter recordedAt: 那条事件的时刻(Unix 秒);不是正数的当读不到,不写时间
-    public func addUnprocessedInput(text: String, source: Source, recordedAt: TimeInterval) {
+    public func addUnprocessedInput(text: String, source: Source, recordedAt: TimeInterval,
+                                    attachments: [InputAttachment] = []) {
         addLocal(source.isPerson ? .user(text, source) : .eventLabel(text, source), mark: .unprocessed,
-                 time: recordedAt > 0 ? Date(timeIntervalSince1970: recordedAt) : nil)
+                 time: recordedAt > 0 ? Date(timeIntervalSince1970: recordedAt) : nil, attachments: attachments)
     }
 
     /// 这一轮读进账的用户的话没得到回应(ADR-0026 4.4):标「未处理」,不自动重跑,由用户重说
@@ -350,9 +358,27 @@ public final class ChatFeed: ObservableObject {
         render()
     }
 
+    /// 还在备料(转图)的话:先上屏,返回行号;收下或放弃时用 `removeLocalRow` 拿掉
+    func addPreparingInput(text: String, source: Source, attachments: [InputAttachment], mark: InputMark) -> Int {
+        let id = nextLocalID
+        addLocal(.user(text, source), mark: mark, time: now(), attachments: attachments)
+        return id
+    }
+
+    func markLocalRow(_ id: Int, _ mark: InputMark) {
+        guard let index = local.firstIndex(where: { $0.id == id }) else { return }
+        local[index].mark = mark
+        render()
+    }
+
+    func removeLocalRow(_ id: Int) {
+        local.removeAll { $0.id == id }
+        render()
+    }
+
     /// 启动期入口攒着的话:先上屏标「待发送」,`id` 是入口自己的编号
-    public func addUnsentInput(id: String, text: String, source: Source) {
-        addLocal(.user(text, source), mark: .unsent, key: id, time: now())
+    public func addUnsentInput(id: String, text: String, source: Source, attachments: [InputAttachment] = []) {
+        addLocal(.user(text, source), mark: .unsent, key: id, time: now(), attachments: attachments)
     }
 
     /// 攒着的话没发出去(启动超时、事件日志没收下):「待发送」改标「未处理」;没有这条返回 false
@@ -384,8 +410,11 @@ public final class ChatFeed: ObservableObject {
 
     /// 「用户说:「…」」消息里的原话(可多行;去掉其后的「用户指了」段落);不是这种格式返回 nil。
     nonisolated static func said(in text: String) -> String? {
-        let cut = ["\n用户指了", "\n" + MainAgentInput.skillHeader, "\n" + MainAgentInput.selectionHeader].compactMap { text.range(of: $0)?.lowerBound }.min()
-        let body = cut.map { String(text[..<$0]) } ?? text
+        let heads = [MainAgentInput.skillHeader, MainAgentInput.selectionHeader]
+        var cuts = (["\n用户指了"] + heads.map { "\n" + $0 }).compactMap { text.range(of: $0)?.lowerBound }
+        // 附件那段认整段段头(连着原话的「」」与冒号):用户自己的话里可以有一行以这几个字开头
+        if let attached = text.range(of: "」\n\(MainAgentInput.attachmentHeader):") { cuts.append(text.index(after: attached.lowerBound)) }
+        let body = cuts.min().map { String(text[..<$0]) } ?? text
         let prefix = "用户说:「", suffix = "」"
         guard body.hasPrefix(prefix), body.hasSuffix(suffix), body.count >= prefix.count + suffix.count else { return nil }
         return String(body.dropFirst(prefix.count).dropLast(suffix.count))

@@ -62,6 +62,9 @@ extension SecretMasker {
         switch item {
         case .user(let text):
             return .user(await mask(text))
+        case .userWithImages(let text, let images):
+            // 图里看得见的密钥换不了,与截图一样原样带过去
+            return .userWithImages(await mask(text), images)
         case .observation(let observation):
             return .observation(await mask(observation))
         case .assistant(let message):
@@ -107,7 +110,7 @@ private extension ConversationItem {
     /// 找「有没有引用」用的文字
     var searchableText: String {
         switch self {
-        case .user(let text): text
+        case .user(let text), .userWithImages(let text, _): text
         case .observation(let observation): observation.text
         case .assistant(let message): message.text + message.calls.flatMap { $0.arguments.strings }.joined(separator: "\n")
         case .toolResult(_, _, let result): result.detail
