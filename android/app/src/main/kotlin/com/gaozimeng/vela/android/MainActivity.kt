@@ -189,6 +189,8 @@ fun VelaApp(
                 onBoard = taskState.cards.mapTo(HashSet()) { it.taskId },
                 known = taskDetails.keys + (taskState.cards + taskState.olderFinished).map { it.taskId },
             )
+        // 结局在哪儿出,看它最后挂在哪儿:挂回自己任务卡上的、回对话页出的,底部都不再冒那一句
+        if (onDock) dockShown -= onCards else dockShown.clear()
         val dock = approvalState.forDock(onCards, dockShown)
         if (onDock) dockShown += dock.pending.map { it.requestId }
         ApprovalDock(

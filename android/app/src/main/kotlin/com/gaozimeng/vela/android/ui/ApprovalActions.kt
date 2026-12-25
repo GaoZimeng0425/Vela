@@ -59,7 +59,7 @@ internal fun ApprovalMore(
 
 /**
  * 卡底的选择:平时只有拒绝与放行两粒,并排占满;「⋯」点开([moreOpen])时上面多出范围说明与「始终允许」。
- * 按下到回复回来之前([enabled] 为假)几粒一起变灰、不可点。
+ * 按下到回复回来之前([enabled] 为假)几粒一起变灰、不可点;刚出现、刚被挪了位时点了不算([AnswerGate])。
  */
 @Composable
 internal fun ApprovalActions(
@@ -70,11 +70,14 @@ internal fun ApprovalActions(
     modifier: Modifier = Modifier,
 ) {
     val haptics = rememberCardHaptics()
-    val allow: (ApprovalDecision) -> Unit = {
-        haptics.confirm()
-        onAnswer(it)
+    val gate = rememberAnswerGate()
+    val answer: (ApprovalDecision) -> Unit = { decision ->
+        if (gate.counts) {
+            if (decision == ApprovalDecision.APPROVAL_DECISION_DENY) haptics.reject() else haptics.confirm()
+            onAnswer(decision)
+        }
     }
-    Column(modifier.fillMaxWidth()) {
+    Column(modifier.fillMaxWidth().answerGate(gate)) {
         AnimatedVisibility(
             visible = moreOpen && request.hasAlwaysScope(),
             enter = expandVertically(NavMotion.spatial()) + fadeIn(NavMotion.effects()),
@@ -84,7 +87,7 @@ internal fun ApprovalActions(
                 Text(text = request.alwaysScope, style = VelaType.caption, color = VelaColors.textSecondary)
                 CapsuleButton(
                     text = "始终允许",
-                    onClick = { allow(ApprovalDecision.APPROVAL_DECISION_ALWAYS) },
+                    onClick = { answer(ApprovalDecision.APPROVAL_DECISION_ALWAYS) },
                     modifier = Modifier.fillMaxWidth(),
                     background = VelaColors.amberTint,
                     tint = VelaColors.amber,
@@ -99,17 +102,14 @@ internal fun ApprovalActions(
         ) {
             CapsuleButton(
                 text = "拒绝",
-                onClick = {
-                    haptics.reject()
-                    onAnswer(ApprovalDecision.APPROVAL_DECISION_DENY)
-                },
+                onClick = { answer(ApprovalDecision.APPROVAL_DECISION_DENY) },
                 modifier = Modifier.weight(1f),
                 enabled = enabled,
                 wide = true,
             )
             CapsuleButton(
                 text = "放行",
-                onClick = { allow(ApprovalDecision.APPROVAL_DECISION_ALLOW) },
+                onClick = { answer(ApprovalDecision.APPROVAL_DECISION_ALLOW) },
                 modifier = Modifier.weight(1f),
                 background = VelaColors.greenTint,
                 tint = VelaColors.green,

@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.gaozimeng.vela.android.ui.theme.Hairline
 import com.gaozimeng.vela.android.ui.theme.VelaColors
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 
 /**
@@ -79,24 +80,14 @@ internal fun <T> PageStack(
                     Modifier.draggable(
                         state =
                         rememberDraggableState { delta ->
-                            if (width > 0) layer.dragBack(delta / width)
+                            if (width > 0 && layer === layers.top) layer.dragBack(delta / width)
                         },
                         orientation = Orientation.Horizontal,
                         enabled = onTop && layer.motion == PageMotion.Slide,
                         onDragStarted = { layer.hold() },
                         onDragStopped = { velocity ->
                             val speed = if (width > 0) velocity / width else 0f
-                            val reach = (1f - layer.progress) + speed * FLING_LOOKAHEAD_SECONDS
-                            if (reach > BACK_FRACTION) {
-                                // 接着手的速度往外走,同时退一页;过一会儿还没退成(那一页不让退)就回来
-                                layer.settle(scope, target = 0f, startVelocity = -speed) {
-                                    delay(BACK_REFUSED_MS)
-                                    if (!layer.leaving) layer.settle(scope, target = 1f)
-                                }
-                                back()
-                            } else {
-                                layer.settle(scope, target = 1f, startVelocity = -speed)
-                            }
+                            layers.release(layer, speed, scope) { back() }
                         },
                     ),
                     content = { content(layer.page, onTop) },
@@ -107,6 +98,31 @@ internal fun <T> PageStack(
             }
         }
     }
+}
+
+/**
+ * 放手(或者拖到一半被打断):拖过线就退一页,不到就弹回来,[speed] 是手的速度(每秒几个整页宽)。
+ * 拖着的时候这一页已经不在最上面了(按了返回键正在退场、或者又开了一页),这一下就不归它管:
+ * 它该往哪儿走由 [PageLayers.sync] 定了,再动它会把退场打断在半路,或者多退一页。
+ */
+private fun <T> PageLayers<T>.release(
+    layer: PageLayer<T>,
+    speed: Float,
+    scope: CoroutineScope,
+    back: () -> Unit,
+) {
+    if (layer !== top) return
+    val reach = (1f - layer.progress) + speed * FLING_LOOKAHEAD_SECONDS
+    if (reach <= BACK_FRACTION) {
+        layer.settle(scope, target = 1f, startVelocity = -speed)
+        return
+    }
+    // 接着手的速度往外走,同时退一页;过一会儿还没退成(那一页不让退)就回来
+    layer.settle(scope, target = 0f, startVelocity = -speed) {
+        delay(BACK_REFUSED_MS)
+        if (!layer.leaving) layer.settle(scope, target = 1f)
+    }
+    back()
 }
 
 /** 一层:外面一圈不动,接手势、挡触摸;里面那一块才是跟着进度走的页 */

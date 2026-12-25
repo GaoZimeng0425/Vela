@@ -20,12 +20,14 @@ import com.gaozimeng.vela.android.tasks.TaskState
 import com.gaozimeng.vela.android.ui.card
 import com.gaozimeng.vela.android.ui.theme.VelaTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import kotlin.math.roundToInt
 
 /** 放行到哪一页都看得见、答得了:对话页以外的页上从底部升起,挂在自己那张任务卡上的不重复出 */
 // 用真的图形:面板只有上面两角是圆的,这种轮廓的点中与否要靠路径运算,默认的替身算不出来
@@ -67,6 +69,7 @@ class ApprovalDockTest {
         compose.waitForIdle()
 
         compose.onNodeWithTag(DOCK).assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(SETTLED)
         compose.onNodeWithText("放行").performClick()
         compose.waitForIdle()
         assertEquals(listOf("r1" to ApprovalDecision.APPROVAL_DECISION_ALLOW), app.answerer.answers)
@@ -135,9 +138,64 @@ class ApprovalDockTest {
         app.model.openStatus()
         app.ask(request("r1"))
         compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(SETTLED)
         compose.onNodeWithText("拒绝").performClick()
         compose.waitForIdle()
         compose.onNode(hasText("没答上,请再试一次") and hasAnyAncestor(hasTestTag(DOCK))).assertIsDisplayed()
+    }
+
+    /** 面板升起来的一路上逐帧点「放行」:最后一次挪动过后 0.3 秒,才有第一下算数 */
+    @Test
+    fun tapsWhileThePanelRisesDoNotCount() {
+        val app = VelaAppFixture()
+        show(app)
+        app.model.openStatus()
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        app.ask(request("r1"))
+        compose.waitForIdle()
+
+        val button = compose.onNodeWithText("放行")
+        var top = Float.NaN
+        var movedAt = 0L
+        var moves = 0
+        // 上限三秒:到点还没有一下算数就是坏了
+        val deadline = compose.mainClock.currentTime + 3_000
+        while (app.answerer.answers.isEmpty() && compose.mainClock.currentTime < deadline) {
+            compose.mainClock.advanceTimeByFrame()
+            if (compose.onAllNodesWithText("放行").fetchSemanticsNodes().isEmpty()) continue
+            val now = button.fetchSemanticsNode().positionInRoot.y.roundToInt().toFloat()
+            if (now != top) {
+                top = now
+                movedAt = compose.mainClock.currentTime
+                moves += 1
+            }
+            button.performClick()
+        }
+
+        val waited = compose.mainClock.currentTime - movedAt
+        assertTrue("面板没有动起来,只看到 $moves 个位置", moves > 5)
+        assertEquals(listOf("r1" to ApprovalDecision.APPROVAL_DECISION_ALLOW), app.answerer.answers)
+        assertTrue("停下才 $waited 毫秒就算数了", waited >= 290)
+    }
+
+    @Test
+    fun anApprovalThatMovedToItsOwnCardEndsThere() {
+        val app = VelaAppFixture(tasks = board)
+        show(app)
+        app.model.openStatus()
+        app.ask(request("r1", task = "t1"))
+        compose.waitForIdle()
+        compose.onNodeWithTag(DOCK).assertIsDisplayed()
+
+        app.model.closeStatus()
+        app.model.openBoard()
+        compose.waitForIdle()
+        compose.onNodeWithTag(DOCK).assertDoesNotExist()
+
+        app.end("r1", task = "t1", text = "已放行")
+        compose.waitForIdle()
+        compose.onNodeWithTag(DOCK).assertDoesNotExist()
     }
 
     @Test
@@ -152,5 +210,8 @@ class ApprovalDockTest {
 
     private companion object {
         const val DOCK = "approval-dock"
+
+        /** 等按钮停稳:刚出现、刚挪位的那一小会儿点了不算 */
+        const val SETTLED = 1_000L
     }
 }

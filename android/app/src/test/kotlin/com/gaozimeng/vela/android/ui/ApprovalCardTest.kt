@@ -66,6 +66,7 @@ class ApprovalCardTest {
         compose.onNodeWithContentDescription("更多选择").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("以后在下载目录里跑同样的命令,都不再问").assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(SETTLED)
         compose.onNodeWithText("始终允许").performClick()
         assertEquals(listOf("r1" to ApprovalDecision.APPROVAL_DECISION_ALWAYS), answers)
     }
@@ -105,5 +106,10 @@ class ApprovalCardTest {
         compose.onNodeWithText("第一问").assertDoesNotExist()
         compose.onNodeWithText("第二问").assertIsDisplayed()
         compose.onNodeWithText("第三问").assertIsDisplayed()
+    }
+
+    private companion object {
+        /** 等按钮停稳:刚出现、刚挪位的那一小会儿点了不算 */
+        const val SETTLED = 1_000L
     }
 }

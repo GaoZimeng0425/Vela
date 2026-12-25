@@ -37,6 +37,7 @@ internal class TwoStep {
     /** 点了一下;返回真 = 这一下是第二下,该做了 */
     fun press(): Boolean {
         if (!armed) {
+            ready = false
             armed = true
             return false
         }

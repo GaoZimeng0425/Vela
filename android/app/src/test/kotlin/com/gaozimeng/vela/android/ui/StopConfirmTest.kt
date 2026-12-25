@@ -1,10 +1,16 @@
 package com.gaozimeng.vela.android.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.gaozimeng.vela.android.proto.TaskColumn
+import com.gaozimeng.vela.android.tasks.TaskColumnGroup
 import com.gaozimeng.vela.android.tasks.TaskLineage
 import com.gaozimeng.vela.android.ui.theme.VelaTheme
 import org.junit.Assert.assertEquals
@@ -73,6 +79,61 @@ class StopConfirmTest {
         assertEquals(true, step.armed)
         assertEquals(false, step.press())
         assertEquals(true, step.armed)
+    }
+
+    @Test
+    fun theSecondStepStaysWithItsOwnTask() {
+        val a = card("a", TaskColumn.TASK_COLUMN_RUNNING, "进行中", "任务 a", "desktop")
+        val b = card("b", TaskColumn.TASK_COLUMN_RUNNING, "进行中", "任务 b", "desktop")
+        var cards by mutableStateOf(listOf(a, b))
+        val stopped = mutableListOf<String>()
+        compose.setContent {
+            VelaTheme {
+                TaskColumnSection(
+                    group = TaskColumnGroup(TaskColumn.TASK_COLUMN_RUNNING, "进行中", cards),
+                    now = 0,
+                    onOpenTask = {},
+                    onStopTask = { stopped += it },
+                )
+            }
+        }
+        compose.mainClock.autoAdvance = false
+        compose.onAllNodesWithContentDescription("停止这件任务").onFirst().performClick()
+        compose.mainClock.advanceTimeBy(600)
+        compose.onNodeWithText(STOP_FOR_REAL).assertExists()
+
+        // a 自己结束了,b 挪到它的位置上
+        compose.runOnUiThread { cards = listOf(b) }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithText(STOP_FOR_REAL).assertDoesNotExist()
+        assertEquals(emptyList<String>(), stopped)
+    }
+
+    @Test
+    fun anotherTasksDetailStartsFromTheFirstStep() {
+        var shown by mutableStateOf(running)
+        compose.setContent {
+            VelaTheme {
+                TaskDetailList(
+                    card = shown,
+                    now = 0,
+                    loadedFull = true,
+                    loadFailed = false,
+                    pendingApproval = null,
+                    onAnswerApproval = null,
+                    onStop = { stops += 1 },
+                    onOpenStep = {},
+                )
+            }
+        }
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithText("停止这件任务").performClick()
+        compose.mainClock.advanceTimeBy(600)
+        compose.runOnUiThread { shown = card("q", TaskColumn.TASK_COLUMN_RUNNING, "进行中", "另一件", "desktop") }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithText(STOP_FOR_REAL).assertDoesNotExist()
     }
 
     @Test

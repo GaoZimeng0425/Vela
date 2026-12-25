@@ -15,6 +15,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -89,7 +90,8 @@ private fun TaskBadge(
 /**
  * 放行条:徽标、剩余时间与「⋯」一行,问的话、命令块,底下拒绝与放行两粒;「始终允许」收在「⋯」里。
  * 零件与对话页的放行卡同一套([ApprovalActions]),剩余时间从截止时刻与 [now] 算。
- * [answering]:答了、回复还没回来,几粒按钮点不了。
+ * [answering]:答了、回复还没回来,几粒按钮点不了。同一件任务接着挂出下一张时整条换新的:
+ * 连点的第二下、按着没松的那一下,都落不到下一张上。
  */
 @Composable
 fun TaskApprovalBar(
@@ -99,21 +101,23 @@ fun TaskApprovalBar(
     modifier: Modifier = Modifier,
     answering: Boolean = false,
 ) {
-    var moreOpen by rememberSaveable(request.requestId) { mutableStateOf(false) }
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-            TaskBadge(column = TaskColumn.TASK_COLUMN_AWAITING_APPROVAL, label = "待放行")
-            Text(
-                text = remainingText(request.deadlineMs, now),
-                style = VelaType.caption,
-                color = VelaColors.textSecondary,
-                modifier = Modifier.weight(1f),
-            )
-            ApprovalMore(request = request, open = moreOpen, onToggle = { moreOpen = !moreOpen })
+    key(request.requestId) {
+        var moreOpen by rememberSaveable { mutableStateOf(false) }
+        Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
+                TaskBadge(column = TaskColumn.TASK_COLUMN_AWAITING_APPROVAL, label = "待放行")
+                Text(
+                    text = remainingText(request.deadlineMs, now),
+                    style = VelaType.caption,
+                    color = VelaColors.textSecondary,
+                    modifier = Modifier.weight(1f),
+                )
+                ApprovalMore(request = request, open = moreOpen, onToggle = { moreOpen = !moreOpen })
+            }
+            Text(text = request.question, style = VelaType.body, color = VelaColors.primary)
+            ApprovalCommand(request.command)
+            ApprovalActions(request = request, moreOpen = moreOpen, enabled = !answering, onAnswer = onAnswer)
         }
-        Text(text = request.question, style = VelaType.body, color = VelaColors.primary)
-        ApprovalCommand(request.command)
-        ApprovalActions(request = request, moreOpen = moreOpen, enabled = !answering, onAnswer = onAnswer)
     }
 }
 
@@ -261,28 +265,31 @@ fun TaskColumnSection(
             Text(text = "${group.cards.size}", style = VelaType.caption, color = VelaColors.textTertiary)
         }
         group.cards.forEach { card ->
-            val pending = pendings.firstOrNull { it.taskId == card.taskId }
-            TaskCardView(
-                card = card,
-                now = now,
-                onOpen = { onOpenTask(card.taskId) },
-                onStop = if (isUnfinished(card.column)) {
-                    { onStopTask(card.taskId) }
-                } else {
-                    null
-                },
-                kinship = lineage.kinship(card),
-                onStopLeftover = { onStopTask(card.taskId) },
-                stopping = card.taskId in stopping,
-                answering = pending?.requestId in answeringIds,
-                pendingApproval = pending,
-                onAnswerApproval = if (pending != null && onAnswer != null) {
-                    val request = pending
-                    { decision: ApprovalDecision -> onAnswer(request, decision) }
-                } else {
-                    null
-                },
-            )
+            // 按任务号认卡:前面的卡走了、换了次序,停止键的两下、「⋯」的开合都跟着自己那件,不落到顶上来的那张
+            key(card.taskId) {
+                val pending = pendings.firstOrNull { it.taskId == card.taskId }
+                TaskCardView(
+                    card = card,
+                    now = now,
+                    onOpen = { onOpenTask(card.taskId) },
+                    onStop = if (isUnfinished(card.column)) {
+                        { onStopTask(card.taskId) }
+                    } else {
+                        null
+                    },
+                    kinship = lineage.kinship(card),
+                    onStopLeftover = { onStopTask(card.taskId) },
+                    stopping = card.taskId in stopping,
+                    answering = pending?.requestId in answeringIds,
+                    pendingApproval = pending,
+                    onAnswerApproval = if (pending != null && onAnswer != null) {
+                        val request = pending
+                        { decision: ApprovalDecision -> onAnswer(request, decision) }
+                    } else {
+                        null
+                    },
+                )
+            }
         }
     }
 }

@@ -368,7 +368,7 @@ internal fun TaskDetailList(
                 }
                 if (kinship.leftoverLine != null) {
                     Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
-                    TaskLeftover(kinship, onStop, stopping = stopping)
+                    key(card.taskId) { TaskLeftover(kinship, onStop, stopping = stopping) }
                 }
                 if (card.hasUsage()) {
                     Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
@@ -377,7 +377,8 @@ internal fun TaskDetailList(
                 if (isUnfinished(card.column) && onStop != null) {
                     Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-                        StopTwice(step = rememberTwoStep(), enabled = !stopping, onStop = onStop, icon = MaterialSymbols.StopCircle) { press ->
+                        val stopStep = key(card.taskId) { rememberTwoStep() }
+                        StopTwice(step = stopStep, enabled = !stopping, onStop = onStop, icon = MaterialSymbols.StopCircle) { press ->
                             CapsuleButton(text = "停止这件任务", onClick = press, enabled = !stopping, icon = MaterialSymbols.StopCircle)
                         }
                     }

@@ -3,6 +3,7 @@ package com.gaozimeng.vela.android.ui.nav
 import com.gaozimeng.vela.android.AppViewModel
 import com.gaozimeng.vela.android.approvals.ApprovalAnswerer
 import com.gaozimeng.vela.android.approvals.ApprovalCenter
+import com.gaozimeng.vela.android.approvals.ApprovalEnding
 import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.chat.ChatModel
 import com.gaozimeng.vela.android.chat.ConversationState
@@ -17,6 +18,7 @@ import com.gaozimeng.vela.android.net.RemoteLink
 import com.gaozimeng.vela.android.net.RemoteSession
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
+import com.gaozimeng.vela.android.proto.ApprovalResolved
 import com.gaozimeng.vela.android.proto.Row
 import com.gaozimeng.vela.android.proto.RowGrouping
 import com.gaozimeng.vela.android.proto.RowPlacement
@@ -93,6 +95,16 @@ internal class VelaAppFixture(
     /** 摆出这几张在等的放行 */
     fun ask(vararg requests: ApprovalRequest) {
         answerer.state.value = ApprovalState(pending = requests.toList())
+    }
+
+    /** 这一张结束了:撤下卡,换成结局那句 */
+    fun end(
+        id: String,
+        task: String,
+        text: String,
+    ) {
+        val resolved = ApprovalResolved.newBuilder().setRequestId(id).setTaskId(task).setText(text).build()
+        answerer.state.value = ApprovalState(endings = listOf(ApprovalEnding(resolved, shownAtMs = System.currentTimeMillis())))
     }
 
     private fun said(

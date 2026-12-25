@@ -148,6 +148,63 @@ class PageStackTest {
         assertEquals(0f, x, 0.5f)
     }
 
+    /** 按住拖到一半,手还没松 */
+    private fun dragAndHold(fraction: Float) =
+        compose.onRoot().performTouchInput {
+            down(Offset(100f, 900f))
+            repeat(20) {
+                advanceEventTime(16)
+                moveBy(Offset(fraction * width / 20, 0f))
+            }
+        }
+
+    @Test
+    fun theBackKeyDuringADragGoesBackJustOnce() {
+        show()
+        go(base, over, further)
+        dragAndHold(0.5f)
+        // 手还按着,系统的返回键先退了一页
+        go(base, over)
+        compose.onRoot().performTouchInput { up() }
+        compose.waitForIdle()
+
+        assertEquals(listOf(base, over), pages)
+        compose.onNodeWithText("上面").assertIsDisplayed()
+        compose.onNodeWithText("再上面").assertDoesNotExist()
+    }
+
+    @Test
+    fun theBackKeyDuringADragDoesNotLeaveThePageStuck() {
+        show()
+        go(base, over)
+        dragAndHold(0.5f)
+        go(base)
+        compose.onRoot().performTouchInput { up() }
+        compose.waitForIdle()
+
+        // 退场的那页真的撤掉了,底下那页接得到手指
+        compose.onNodeWithText("上面", useUnmergedTree = true).assertDoesNotExist()
+        compose.onRoot().performTouchInput {
+            down(Offset(300f, 1_200f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(1, baseTaps)
+    }
+
+    @Test
+    fun aPageOpenedDuringADragStays() {
+        show()
+        go(base, over)
+        dragAndHold(0.5f)
+        go(base, over, further)
+        compose.onRoot().performTouchInput { up() }
+        compose.waitForIdle()
+
+        assertEquals(listOf(base, over, further), pages)
+        compose.onNodeWithText("再上面").assertIsDisplayed()
+    }
+
     @Test
     fun aSidewaysScrollerKeepsItsOwnDrag() {
         show()
@@ -180,6 +237,7 @@ class PageStackTest {
     private companion object {
         val base = StackedPage("base", PageMotion.Base, "底下")
         val over = StackedPage("over", PageMotion.Slide, "上面")
+        val further = StackedPage("further", PageMotion.Slide, "再上面")
     }
 }
 
