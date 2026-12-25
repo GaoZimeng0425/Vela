@@ -48,19 +48,19 @@ struct PluginActionTools: ToolExecuting {
     /// 问出去了一件要等回话的(干活 Agent 等到内容再收口);没发出去的再说一声 false
     var asked: @MainActor @Sendable (_ number: String, _ waiting: Bool) -> Void = { _, _ in }
 
-    /// 一个参数的说明最多这么多字;插件工具整份目录的说明加起来最多这么多字
+    /// 一个参数的说明最多这么多字;一个插件的工具说明加起来最多这么多字
     static let parameterLimit = 500
     static let catalogLimit = 48_000
 
     var specs: [ToolSpec] { actions().map(Self.spec) }
 
-    /// 按插件名的顺序装目录,装不下的不给 agent。返回留下的与每个插件没给的动作名
+    /// 每个插件各算各的额度,按清单里的先后装,装不下的不给 agent。返回留下的与每个插件没给的动作名
     static func fit(_ actions: [String: [PluginActionEntry]])
         -> (kept: [String: [PluginActionEntry]], omitted: [String: [String]]) {
-        var used = 0
         var kept: [String: [PluginActionEntry]] = [:]
         var omitted: [String: [String]] = [:]
-        for (plugin, entries) in actions.sorted(by: { $0.key < $1.key }) {
+        for (plugin, entries) in actions {
+            var used = 0
             kept[plugin] = entries.filter { entry in
                 let spec = Self.spec(entry)
                 let size = spec.parameters.reduce(spec.description.count) { $0 + $1.name.count + $1.description.count }
