@@ -5,14 +5,18 @@ import Carbon.HIToolbox
 import Foundation
 
 /// 后台打字要读写的那个输入框(真机是目标应用的 AXFocusedUIElement;单测给内存假件)
+/// 一次 AX 写的结果。timedOut(kAXErrorCannotComplete)说的是等回话超时:应用可能晚一点才把它落上
+enum AXWriteResult: Sendable {
+    case written, failed, timedOut
+}
+
 protocol BackgroundTextElement: Sendable {
     func role() -> String?
     func subrole() -> String?
     func value() -> String?
     func selectedText() -> String?
-    /// 写成没成功(AXError == .success)
-    func setSelectedText(_ text: String) -> Bool
-    func setValue(_ text: String) -> Bool
+    func setSelectedText(_ text: String) -> AXWriteResult
+    func setValue(_ text: String) -> AXWriteResult
     func selectedRange() -> NSRange?
     func setSelectedRange(_ range: NSRange)
 }
@@ -78,12 +82,20 @@ public struct BackgroundTextWriter: Sendable {
             // 选区里本来就是这段文字:写上去值不变,也算落上了
             let alreadyThere = field.selectedText() == text
             // 写报失败 = 没落上,接着试下一步;写成功才读回核对
-            if field.setSelectedText(text) {
+            switch field.setSelectedText(text) {
+            case .written:
                 if let settled = await settle(field, from: before, text: text) { return settled }
                 if alreadyThere { return Self.done(text) }
+            case .timedOut: return await settleLate(field, from: before, text: text)
+            case .failed: break
             }
-            if before == "" || before == "\n", field.setValue(text),
-               let settled = await settle(field, from: before, text: text) { return settled }
+            if before == "" || before == "\n" {
+                switch field.setValue(text) {
+                case .written: if let settled = await settle(field, from: before, text: text) { return settled }
+                case .timedOut: return await settleLate(field, from: before, text: text)
+                case .failed: break
+                }
+            }
         }
         return await typeByKeys(text, pid: pid, field: field, before: before)
     }
@@ -102,6 +114,14 @@ public struct BackgroundTextWriter: Sendable {
     public func focusedIsSecure(pid: pid_t) -> Bool {
         guard let field = system.focusedElement(pid: pid) else { return false }
         return SecureField.matches(role: field.role(), subrole: field.subrole())
+    }
+
+    /// 写请求超时的:可能晚点才落上,读回等满再补读一次;仍没变就说不准,不再发键盘事件(否则可能打两遍)
+    private func settleLate(_ field: any BackgroundTextElement, from before: String?, text: String) async -> ToolResult {
+        if let settled = await settle(field, from: before, text: text) { return settled }
+        let late = field.value()
+        guard late == before else { return late?.contains(text) == true ? Self.done(text) : Self.unverified(text) }
+        return Self.unsure
     }
 
     /// 写完之后:值读不到 = 不知道落没落(不再补);变了 = 落上了;等满没变 = nil(接着试下一步)
@@ -133,8 +153,7 @@ public struct BackgroundTextWriter: Sendable {
             if field.value() != before { return Self.unverified(text) }
             guard sent else { return Self.notDone("键盘事件没发出去") }
             // 事件已经出去了,应用可能只是还没处理:不能说没执行,否则会再打一遍
-            return ToolResult(effect: .uncertain,
-                              detail: "发过去了但看不出落没落上,看下一轮观察,别直接再打一遍;确认没有才带 foreground=true")
+            return Self.unsure
         }
     }
 
@@ -157,6 +176,9 @@ public struct BackgroundTextWriter: Sendable {
     private static func unverified(_ text: String) -> ToolResult {
         ToolResult(effect: .delivered, detail: "已在后台输入 \(text.count) 字(没有回执:看下一轮观察确认,别直接再打一遍)")
     }
+
+    private static let unsure = ToolResult(effect: .uncertain,
+                                           detail: "发过去了但看不出落没落上,看下一轮观察,别直接再打一遍;确认没有才带 foreground=true")
 
     private static func notDone(_ why: String) -> ToolResult {
         ToolResult(effect: .rejected, detail: "没有执行:\(why)。先换个后台能做的办法;确实只能前台做,才带 foreground=true")
@@ -189,12 +211,16 @@ private struct LiveBackgroundTextElement: BackgroundTextElement, @unchecked Send
     func value() -> String? { AXRead.value(element, kAXValueAttribute) as? String }
     func selectedText() -> String? { AXRead.value(element, kAXSelectedTextAttribute) as? String }
 
-    func setSelectedText(_ text: String) -> Bool {
-        AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success
-    }
+    func setSelectedText(_ text: String) -> AXWriteResult { write(kAXSelectedTextAttribute, text) }
 
-    func setValue(_ text: String) -> Bool {
-        AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFString) == .success
+    func setValue(_ text: String) -> AXWriteResult { write(kAXValueAttribute, text) }
+
+    private func write(_ attribute: String, _ text: String) -> AXWriteResult {
+        switch AXUIElementSetAttributeValue(element, attribute as CFString, text as CFString) {
+        case .success: .written
+        case .cannotComplete: .timedOut
+        default: .failed
+        }
     }
 
     func selectedRange() -> NSRange? {

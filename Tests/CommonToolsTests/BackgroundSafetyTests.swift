@@ -219,4 +219,35 @@ struct BackgroundSafetyTests {
         #expect(scrolled.detail.contains("最小化") && scrolled.detail.contains("foreground=true"))
         #expect(log.all.isEmpty)
     }
+
+    @Test("scroll 不给位置:鼠标下是用户切去的别的应用(不是落点应用)就不滚;在目标窗口上照滚")
+    func scrollWithoutPositionNeedsTargetUnderPointer() async {
+        let target = TaskTarget()
+        target.note(pid: 66, name: "Pages")
+        let overSlack = Log()
+        let refused = await TaskTarget.$current.withValue(target) {
+            await ScrollTool(poster: Fakes.Poster(log: overSlack), screens: { .infinite },
+                             foreground: Fakes().foreground(log: overSlack, front: 66, pointerOwner: 99))
+                .execute(ToolCall(name: "scroll", args: ["foreground": "true", "dy": "-3"]))
+        }
+        #expect(refused.effect == .refused)
+        #expect(refused.detail == "鼠标下不是要操作的应用的窗口,这一步没有执行——传 ref 或坐标 x/y 指定在哪里滚")
+        #expect(overSlack.all.isEmpty)
+
+        let overPages = Log()
+        let scrolled = await TaskTarget.$current.withValue(target) {
+            await ScrollTool(poster: Fakes.Poster(log: overPages), screens: { .infinite },
+                             foreground: Fakes().foreground(log: overPages, front: 66, pointerOwner: 66))
+                .execute(ToolCall(name: "scroll", args: ["foreground": "true", "dy": "-3"]))
+        }
+        #expect(scrolled.ok)
+        #expect(overPages.all == ["scroll:-3"])
+    }
+
+    @Test("还要等多久:按住左键一律再等;否则不足静止间隔睡到够,够了不等")
+    func inputWaitRule() {
+        #expect(ForegroundGuard.inputWait(idle: 30, leftButtonHeld: true) == .milliseconds(100))
+        #expect(ForegroundGuard.inputWait(idle: 0.5, leftButtonHeld: false) == .milliseconds(510))
+        #expect(ForegroundGuard.inputWait(idle: 1, leftButtonHeld: false) == nil)
+    }
 }

@@ -17,6 +17,9 @@ struct BackgroundTextWriterTests {
         /// 写选区 / 整写本身报失败(AXError 非 success)
         var failsSelected = false
         var failsValue = false
+        /// 写请求超时(kAXErrorCannotComplete):写不写得上照 accepts / lateReads
+        var timesOutSelected = false
+        var timesOutValue = false
         /// 第二次读值起变成它(应用自己改了内容)
         var changesTo: String?
         private var reads = 0
@@ -48,22 +51,23 @@ struct BackgroundTextWriterTests {
             }
         }
 
-        func setSelectedText(_ new: String) -> Bool {
+        func setSelectedText(_ new: String) -> AXWriteResult {
             lock.withLock {
                 writes.append("selected")
-                guard !failsSelected else { return false }
-                guard acceptsSelected else { return true }
-                if lateReads > 0 { pending = (text ?? "") + new } else { text = text.map { $0 + new } }
-                return true
+                guard !failsSelected else { return .failed }
+                if acceptsSelected {
+                    if lateReads > 0 { pending = (text ?? "") + new } else { text = text.map { $0 + new } }
+                }
+                return timesOutSelected ? .timedOut : .written
             }
         }
 
-        func setValue(_ new: String) -> Bool {
+        func setValue(_ new: String) -> AXWriteResult {
             lock.withLock {
                 writes.append("value")
-                guard !failsValue else { return false }
+                guard !failsValue else { return .failed }
                 if acceptsValue { text = new }
-                return true
+                return timesOutValue ? .timedOut : .written
             }
         }
 
@@ -120,6 +124,29 @@ struct BackgroundTextWriterTests {
             #expect(await type("a", into: field).effect == .rejected)
             #expect(field.writes.isEmpty)
         }
+    }
+
+    @Test("写请求超时当成可能写了:读回核对,看不出就说不准,绝不再发键盘事件")
+    func writeTimedOut() async {
+        let late = Field("x")
+        late.timesOutSelected = true
+        late.lateReads = 3
+        #expect(await type("ab", into: late).effect == .confirmed)
+        #expect(late.writes == ["selected"])
+
+        let silent = Field("x")
+        silent.timesOutSelected = true
+        silent.acceptsSelected = false
+        let result = await type("ab", into: silent)
+        #expect(result.effect == .uncertain && result.detail.contains("别直接再打一遍"))
+        #expect(silent.writes == ["selected"])
+
+        let empty = Field("")
+        empty.failsSelected = true
+        empty.timesOutValue = true
+        empty.acceptsValue = false
+        #expect(await type("ab", into: empty).effect == .uncertain)
+        #expect(empty.writes == ["selected", "value"])
     }
 
     @Test("后台逐键发送不收控制字符与制表符", arguments: ["a\tb", "a\u{0F}", "a\u{1B}", "a\u{7F}", "a\u{85}"])
