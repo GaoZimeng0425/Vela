@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
@@ -77,6 +78,7 @@ class ChatComposerTest {
     }
 
     private fun back() {
+        compose.waitForIdle()
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
     }
@@ -107,7 +109,7 @@ class ChatComposerTest {
         keyboard(visible = false)
 
         compose.onNodeWithTag("composer-field").assertIsNotFocused()
-        compose.onNodeWithTag("composer-chip").assertDoesNotExist()
+        compose.onNodeWithTag("composer-surface").assertHeightIsEqualTo(ComposerCollapsedHeight)
     }
 
     @Test
@@ -167,21 +169,54 @@ class ChatComposerTest {
     }
 
     @Test
-    fun thePageBehindThePickerIsHiddenFromTheScreenReader() {
-        compose.onNodeWithTag("composer-add").performClick()
+    fun thePageBehindTheCardIsHiddenFromTheScreenReader() {
+        compose.onNodeWithTag("composer-chip").performClick()
 
-        compose.onNodeWithTag("picker-title").assertIsDisplayed()
-        compose.onNodeWithTag("composer-field").assertDoesNotExist()
+        compose.onNodeWithTag("picker").assertIsDisplayed()
         compose.onNodeWithText("还没有消息", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("测试的 Mac").assertDoesNotExist()
+        // 小卡是从输入条上长出来的,输入条还在
+        compose.onNodeWithTag("composer-field").assertIsDisplayed()
     }
 
     @Test
-    fun thePickerSaysWhyItIsEmptyBeforeTheMacIsReached() {
-        compose.onNodeWithTag("composer-add").performClick()
+    fun theCardSaysWhyItIsEmptyBeforeTheMacIsReached() {
+        compose.onNodeWithTag("composer-chip").performClick()
 
         compose.onNodeWithTag("picker-empty").assertIsDisplayed()
-        compose.onNodeWithText("权限档").assertDoesNotExist()
         compose.onNodeWithText("思考强度").assertDoesNotExist()
+    }
+
+    @Test
+    fun tappingAnywhereOutsideClosesTheCard() {
+        compose.onNodeWithTag("composer-chip").performClick()
+
+        compose.onRoot().performTouchInput { click(center.copy(y = height * 0.3f)) }
+
+        compose.onNodeWithTag("picker").assertDoesNotExist()
+        compose.onNodeWithTag("picker-scrim").assertDoesNotExist()
+    }
+
+    @Test
+    fun backClosesTheCardFirstAndEditingGoesOn() {
+        compose.onNodeWithTag("composer-field").performClick()
+        compose.onNodeWithTag("composer-chip").performClick()
+
+        back()
+
+        compose.onNodeWithTag("picker").assertDoesNotExist()
+        compose.onNodeWithTag("composer-field").assertIsFocused()
+    }
+
+    @Test
+    fun hidingTheKeyboardClosesTheCardToo() {
+        type("草稿")
+        compose.onNodeWithTag("composer-chip").performClick()
+
+        keyboard(visible = false)
+
+        compose.onNodeWithTag("picker").assertDoesNotExist()
+        compose.onNodeWithTag("composer-field").assertIsNotFocused()
     }
 }
 

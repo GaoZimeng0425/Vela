@@ -146,6 +146,12 @@ class TaskStream(
     @Volatile
     private var currentCall: ClientCall<*, *>? = null
 
+    /** 手里这份是哪台 Mac 的(配对令牌);改动与 [tasks] 同一把锁 */
+    private var owner: String? = null
+
+    /** 手里这份是连着时收到的,不是上次存的;同一把锁 */
+    private var fresh = false
+
     /** 翻页一次只翻一页 */
     private val pageInFlight = AtomicBoolean(false)
 
@@ -153,6 +159,32 @@ class TaskStream(
         // 会话来了开流,会话没了收尾(前后台的规矩由连接管:回到前台才连、退到后台就断)
         scope.launch { watch() }
     }
+
+    /** 手里的不是 [token] 这台 Mac 的就清掉(换了一台、解除了配对) */
+    fun forgetOthers(token: String?) {
+        synchronized(tasksLock) {
+            if (token != null && owner == token) return
+            owner = null
+            fresh = false
+            _tasks.value = TaskState()
+        }
+    }
+
+    /** 先摆上 [token] 这台 Mac 上次存的那份;它已经给了新的就不动,别拿旧的盖新的 */
+    fun stage(
+        token: String,
+        saved: TaskState?,
+    ) {
+        synchronized(tasksLock) {
+            if (owner == token && fresh) return
+            owner = token
+            fresh = false
+            if (saved != null) _tasks.value = saved
+        }
+    }
+
+    /** 手里这份,是连着 [token] 这台 Mac 时收到的才给(存盘用) */
+    fun contentOf(token: String): TaskState? = synchronized(tasksLock) { _tasks.value.takeIf { fresh && owner == token } }
 
     private suspend fun watch() {
         coroutineScope {
@@ -251,8 +283,7 @@ class TaskStream(
                                 Log.i(TAG, "首条事件到达,距开流 ${(System.nanoTime() - startedAtNanos) / 1_000_000} 毫秒")
                                 if (link.session.value === session) _health.value = Health.Live
                             }
-                            updateTasks { it.reduce(message) }
-                            if (message.kindCase == TaskEvent.KindCase.SNAPSHOT) _snapshots.value += 1
+                            receive(session, message)
                             // 底层接口要自己要消息:不 request 的话只送来第一条
                             call.request(1)
                         }
@@ -276,7 +307,26 @@ class TaskStream(
         }
     }
 
-    /** tasks 的一处改动(流上的归约、翻页的插入) */
+    /** 流上来的一条。会话已经换掉的(晚到的)不收:别把上一台 Mac 的写进来 */
+    private fun receive(
+        session: RemoteSession,
+        event: TaskEvent,
+    ) {
+        synchronized(tasksLock) {
+            if (link.session.value !== session) return
+            val snapshot = event.kindCase == TaskEvent.KindCase.SNAPSHOT
+            // 手里刚换成别的 Mac 的(或清空了):零碎的改动没有可接的底,只认整份
+            if (owner != session.token && !snapshot) return
+            _tasks.value = _tasks.value.reduce(event)
+            if (snapshot) {
+                owner = session.token
+                fresh = true
+                _snapshots.value += 1
+            }
+        }
+    }
+
+    /** tasks 的一处改动(翻页的插入) */
     private fun updateTasks(change: (TaskState) -> TaskState) {
         synchronized(tasksLock) { _tasks.value = change(_tasks.value) }
     }

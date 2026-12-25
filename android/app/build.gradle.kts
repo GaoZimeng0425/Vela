@@ -61,6 +61,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            // 只装在自己的手机上,不上架:用本机的调试签名,与现在装着的同一把,覆盖安装数据还在
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

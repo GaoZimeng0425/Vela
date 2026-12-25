@@ -77,7 +77,10 @@ class ComposerDictationTest {
                     onDictationFailed = { failures += it },
                     onSend = { sent += it },
                     onStop = { turnStops += 1 },
-                    onOpenPicker = {},
+                    pickerOpen = false,
+                    onPickerOpenChange = {},
+                    onPickPermission = {},
+                    onPickEffort = {},
                     initialText = initialText,
                 )
             }

@@ -213,6 +213,16 @@ class TaskBoardModel(
         _notice.value = null
     }
 
+    /** 不再是原来那台 Mac 了:取过的详情、开着的弹层、提示都收掉 */
+    fun forget() {
+        synchronized(detailsLock) {
+            _details.value = emptyMap()
+            _detailMisses.value = emptySet()
+            _stepDetail.value = null
+        }
+        _notice.value = null
+    }
+
     /** 流上的卡有比详情新的:并进去(步进与经手取两份的并集,其余字段以流上的为准) */
     private fun refreshDetails(state: TaskState) {
         synchronized(detailsLock) {

@@ -5,20 +5,8 @@ import com.gaozimeng.vela.android.proto.RowPlacement
 import com.gaozimeng.vela.android.proto.ToolCategory
 import com.gaozimeng.vela.android.proto.TurnHeader
 
-/** 发出去、还没等到 `Send` 回来的那句:列表末尾的本地占位,不在 [ConversationState] 的行序列里 */
-data class PendingSend(
-    val requestId: String,
-    val text: String,
-)
-
 /** 本地提示(列表末尾出的一行,与流上的提示行不同) */
 sealed interface ChatNotice {
-    /** 没发出去(超时重发一次也不成) */
-    data object SendFailed : ChatNotice
-
-    /** 服务端拒了(空话、编号对不上):原文不发 */
-    data object SendRejected : ChatNotice
-
     /** 没停成 */
     data object StopFailed : ChatNotice
 
@@ -38,13 +26,14 @@ sealed interface FeedItem {
         val expanded: Boolean,
     ) : FeedItem
 
-    /** 一组工具(一段过程里连着的工具行,不分类别):默认收起;点开了的是逐行 `RowItem`,不产这条。[open]:还没闭合,下一次调用还会并进来 */
+    /** 一组工具(一段过程里连着的工具行,不分类别)的组头:默认收起;点开了([expanded])组头留着,底下跟着逐行 `RowItem`。[open]:还没闭合,下一次调用还会并进来 */
     data class ToolGroup(
         val groupId: Long,
         val summary: String,
         val icon: ToolCategory,
         val rows: List<Row>,
         val open: Boolean = false,
+        val expanded: Boolean = false,
     ) : FeedItem
 
     /** 正在流式写的草稿:总在列表末尾 */
@@ -53,7 +42,7 @@ sealed interface FeedItem {
     /** 有一轮正在进行 */
     data object Running : FeedItem
 
-    /** 本地占位:发出去还没等到回的那句 */
+    /** 还没送到的那句([Outbox]) */
     data class Pending(val send: PendingSend) : FeedItem
 
     /** 本地提示 */
@@ -167,7 +156,7 @@ private fun emitTurnProcess(
     flushGroup(items, group, groupId, expanded)
 }
 
-/** 一组工具拼完:收起就一条组头,点开就每一行 */
+/** 一组工具拼完:一条组头,点开了底下再跟着每一行(组头不走,原地再点就收起,同 Mac) */
 private fun flushGroup(
     items: MutableList<FeedItem>,
     group: List<Row>?,
@@ -176,16 +165,14 @@ private fun flushGroup(
 ) {
     if (group.isNullOrEmpty()) return
     val info = group.first().grouping.toolGroup
-    if (groupId in expanded) {
-        group.forEach { items += FeedItem.RowItem(it) }
-    } else {
-        items +=
-            FeedItem.ToolGroup(
-                groupId = groupId,
-                summary = info.summary,
-                icon = info.icon,
-                rows = group.toList(),
-                open = info.open,
-            )
-    }
+    items +=
+        FeedItem.ToolGroup(
+            groupId = groupId,
+            summary = info.summary,
+            icon = info.icon,
+            rows = group.toList(),
+            open = info.open,
+            expanded = groupId in expanded,
+        )
+    if (groupId in expanded) group.forEach { items += FeedItem.RowItem(it) }
 }

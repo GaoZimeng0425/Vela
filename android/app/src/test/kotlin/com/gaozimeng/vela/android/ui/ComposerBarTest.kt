@@ -2,12 +2,13 @@ package com.gaozimeng.vela.android.ui
 
 import android.Manifest
 import android.app.Application
-import androidx.activity.compose.BackHandler
+import android.view.HapticFeedbackConstants
+import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -16,24 +17,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
-import androidx.compose.ui.test.assertTextContains
-import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -47,6 +50,7 @@ import com.gaozimeng.vela.android.voice.DictationController
 import com.gaozimeng.vela.android.voice.DictationEngine
 import com.gaozimeng.vela.android.voice.DictationListener
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -60,10 +64,10 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * 手机端的输入条(2026-12-23 用户要求照 Claude 手机应用的 Composer 复刻):
  * 没在编辑时是一粒药丸;输入框一拿到焦点就展开成两层(输入框在上,按钮在下);
- * 点输入条之外的内容区就退出编辑、缩回药丸。有字才出发送键;「+」与权限档胶囊点开「权限与强度」面板。
+ * 点输入条之外的内容区就退出编辑、缩回药丸。有字才出发送键;权限档胶囊一直在最左边,点它往上弹出换挡的小卡(2026-12-24 用户定)。
  * 尺寸按 dp 断言,数取自在参照应用上量到的(同一台屏:360 × 760dp)。
  */
-// 原生图形:默认的假 Path 会把「上圆下直」的裁剪区算成点不中,面板里的点击全落到身后的压暗层
+// 原生图形:默认的假 Path 会把圆角的裁剪区算成点不中
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w360dp-h760dp-port-xhdpi")
@@ -77,6 +81,7 @@ class ComposerBarTest {
     private val failures = mutableListOf<String>()
     private var stopped = 0
     private lateinit var engine: FakeDictationEngine
+    private lateinit var view: View
 
     @Before
     fun setUp() {
@@ -85,7 +90,7 @@ class ComposerBarTest {
     }
 
     /**
-     * 画输入条,接线与对话页一样:面板的状态放在页这一层、画在最上层,开面板时先退出编辑。
+     * 画输入条,接线与对话页一样:小卡开没开的状态放在页这一层。
      * [tapAway] = true 时身后垫一块「内容区」,像对话页的消息列表那样点一下就退出编辑;[pageContent] 画进内容区里。
      */
     private fun setBar(
@@ -93,7 +98,9 @@ class ComposerBarTest {
         tapAway: Boolean = false,
         running: Boolean = false,
         options: List<PermissionModeOption> = OPTIONS,
+        efforts: List<EffortOption> = EFFORTS,
         pageHeight: Dp = 760.dp,
+        pageWidth: Dp = 360.dp,
         fontScale: Float = 1f,
         pageContent: @Composable () -> Unit = {},
     ) {
@@ -101,11 +108,11 @@ class ComposerBarTest {
             val focusManager = LocalFocusManager.current
             val dictation = remember { DictationController(engine) }
             var pickerOpen by remember { mutableStateOf(false) }
-            BackHandler(enabled = pickerOpen) { pickerOpen = false }
+            view = LocalView.current
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
                 Box(
                     Modifier
-                        .fillMaxWidth()
+                        .width(pageWidth)
                         .height(pageHeight)
                         .background(Color.Black),
                     contentAlignment = Alignment.BottomCenter,
@@ -126,29 +133,18 @@ class ComposerBarTest {
                         mode = PermissionMode.PERMISSION_MODE_STANDARD,
                         permissionOptions = options,
                         effort = Effort.EFFORT_HIGH,
-                        efforts = EFFORTS,
+                        efforts = efforts,
                         commands = null,
                         dictation = dictation,
                         onDictationFailed = { failures += it },
                         onSend = { sent += it },
                         onStop = { stopped += 1 },
-                        onOpenPicker = {
-                            focusManager.clearFocus()
-                            pickerOpen = true
-                        },
+                        pickerOpen = pickerOpen,
+                        onPickerOpenChange = { pickerOpen = it },
+                        onPickPermission = { pickedModes += it },
+                        onPickEffort = { pickedEfforts += it },
                         autofocus = autofocus,
                     )
-                    if (pickerOpen) {
-                        ComposerPickerSheet(
-                            mode = PermissionMode.PERMISSION_MODE_STANDARD,
-                            permissionOptions = options,
-                            effort = Effort.EFFORT_HIGH,
-                            efforts = EFFORTS,
-                            onPickPermission = { pickedModes += it },
-                            onPickEffort = { pickedEfforts += it },
-                            onClose = { pickerOpen = false },
-                        )
-                    }
                 }
             }
         }
@@ -179,17 +175,19 @@ class ComposerBarTest {
 
         compose.onNodeWithTag("composer-field").assertIsNotFocused()
         assertEquals(px(56.dp), heightPx("composer-surface"))
-        // 字从「+」右边开始,不压在它上面
-        val surface = compose.onNodeWithTag("composer-surface").getBoundsInRoot()
-        assertEquals(60.dp, compose.onNodeWithTag("composer-field").getBoundsInRoot().left - surface.left)
+        // 最左边写着现在哪一档,字从它右边隔一档 sm 开始
+        val chip = compose.onNodeWithTag("composer-chip").getBoundsInRoot()
+        assertEquals(8f, (compose.onNodeWithTag("composer-field").getBoundsInRoot().left - chip.right).value, 1f)
         compose.onNodeWithTag("composer-send").assertDoesNotExist()
-        compose.onNodeWithTag("composer-chip").assertDoesNotExist()
 
         focusField()
 
-        // 展开:上面多出一行输入框的地方,权限档胶囊出来了
+        // 展开:上面多出一行输入框的地方,胶囊原地不动
         assertEquals(px(104.dp), heightPx("composer-surface"))
-        compose.onNodeWithTag("composer-chip").assertIsDisplayed()
+        val after = compose.onNodeWithTag("composer-chip").getBoundsInRoot()
+        assertEquals(chip.left, after.left)
+        assertEquals(chip.bottom.value, after.bottom.value, 1f)
+        assertTrue("输入框没有升到胶囊上面", compose.onNodeWithTag("composer-field").getBoundsInRoot().bottom <= after.top)
     }
 
     @Test
@@ -265,7 +263,7 @@ class ComposerBarTest {
 
     @Test
     fun theSendKeyKeepsItsTouchTargetAtLargeFontSizes() {
-        setBar(autofocus = true, running = true, options = listOf(OPTIONS[1].toBuilder().setMode(PermissionMode.PERMISSION_MODE_STANDARD).build()), fontScale = 1.6f)
+        setBar(autofocus = true, running = true, options = LONG_NAME, fontScale = 1.6f)
         compose.onNodeWithTag("composer-field").performTextInput("把周报写了吧")
         compose.onNodeWithTag("composer-mic").performClick()
 
@@ -312,56 +310,126 @@ class ComposerBarTest {
     }
 
     @Test
-    fun plusOpensThePickerAndPickingReports() {
-        setBar(autofocus = true)
-
-        compose.onNodeWithTag("composer-add").performClick()
-        compose.onNodeWithTag("picker-title").assertIsDisplayed()
-        // 开面板时退出编辑(照参照)
-        compose.onNodeWithTag("composer-field").assertIsNotFocused()
-
-        compose.onNodeWithTag("picker-option-PERMISSION_MODE_AUTO_APPROVE").performClick()
-        assertEquals(listOf(PermissionMode.PERMISSION_MODE_AUTO_APPROVE), pickedModes)
-        compose.onNodeWithTag("picker-option-EFFORT_MAX").performClick()
-        assertEquals(listOf(Effort.EFFORT_MAX), pickedEfforts)
-
-        compose.onNodeWithTag("picker-close").performClick()
-        compose.onNodeWithTag("picker-title").assertDoesNotExist()
-    }
-
-    @Test
-    fun theChipOpensThePickerToo() {
+    fun theChipOpensTheCardAndPickingAModeClosesIt() {
         setBar(autofocus = true)
 
         compose.onNodeWithTag("composer-chip").performClick()
+        compose.onNodeWithTag("picker").assertIsDisplayed()
+        // 换挡不打断打字:焦点还在输入框里
+        compose.onNodeWithTag("composer-field").assertIsFocused()
 
-        compose.onNodeWithTag("picker-title").assertIsDisplayed()
+        compose.onNodeWithTag("picker-option-PERMISSION_MODE_AUTO_APPROVE").performClick()
+
+        assertEquals(listOf(PermissionMode.PERMISSION_MODE_AUTO_APPROVE), pickedModes)
+        compose.onNodeWithTag("picker").assertDoesNotExist()
     }
 
     @Test
-    fun tappingTheDimmedPageClosesThePicker() {
+    fun pickingAnEffortClosesTheCardToo() {
         setBar()
 
-        compose.onNodeWithTag("composer-add").performClick()
-        compose.onNodeWithTag("picker-title").assertIsDisplayed()
-        compose.onNodeWithTag("picker-scrim").performTouchInput { click(Offset(4f, 4f)) }
+        compose.onNodeWithTag("composer-chip").performClick()
+        compose.onNodeWithTag("picker-option-EFFORT_MAX").performClick()
 
-        compose.onNodeWithTag("picker-title").assertDoesNotExist()
+        assertEquals(listOf(Effort.EFFORT_MAX), pickedEfforts)
+        compose.onNodeWithTag("picker").assertDoesNotExist()
     }
 
     @Test
-    fun theChipNamesTheCurrentPermissionMode() {
+    fun theCardGrowsUpFromTheChipAndMovesNothing() {
+        setBar()
+        val before = compose.onNodeWithTag("composer-surface").getBoundsInRoot()
+
+        compose.onNodeWithTag("composer-chip").performClick()
+
+        val card = compose.onNodeWithTag("picker").getBoundsInRoot()
+        assertEquals(before, compose.onNodeWithTag("composer-surface").getBoundsInRoot())
+        assertEquals(before.left, card.left)
+        assertTrue("小卡压住了输入条:${card.bottom} > ${before.top}", card.bottom <= before.top)
+    }
+
+    @Test
+    fun tappingTheChipAgainClosesTheCard() {
+        setBar()
+
+        compose.onNodeWithTag("composer-chip").performClick()
+        compose.onNodeWithTag("composer-chip").performClick()
+
+        compose.onNodeWithTag("picker").assertDoesNotExist()
+    }
+
+    @Test
+    fun tappingTheFieldClosesTheCardEvenWhenItAlreadyHasFocus() {
         setBar(autofocus = true)
 
-        compose.onNodeWithTag("composer-chip").assertTextContains("标准")
+        compose.onNodeWithTag("composer-chip").performClick()
+        compose.onNodeWithTag("composer-field").performClick()
+
+        compose.onNodeWithTag("picker").assertDoesNotExist()
+        compose.onNodeWithTag("composer-field").assertIsFocused()
     }
 
     @Test
-    fun theChipStaysAwayUntilTheModesArrive() {
-        setBar(autofocus = true, options = emptyList())
+    fun theChipNamesTheCurrentModeWhetherEditingOrNot() {
+        setBar()
+        compose.onNodeWithText("标准", useUnmergedTree = true).assertIsDisplayed()
 
-        compose.onNodeWithTag("composer-chip").assertDoesNotExist()
-        compose.onNodeWithTag("composer-add").assertIsDisplayed()
+        focusField()
+
+        compose.onNodeWithText("标准", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("composer-chip").assertContentDescriptionEquals("权限与强度,现在是标准")
+    }
+
+    @Test
+    fun theChipIsThereBeforeTheModesArriveAndTheCardSaysWhy() {
+        setBar(options = emptyList(), efforts = emptyList())
+
+        compose.onNodeWithText("权限档", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("composer-chip").performClick()
+
+        compose.onNodeWithTag("picker-empty").assertIsDisplayed()
+    }
+
+    @Test
+    fun aNarrowScreenWithLargeTextKeepsTheHintAndTheButtons() {
+        // 320dp 宽、系统字体 1.3 倍、名字最长的那一档、有一轮在跑:右边两粒都在
+        setBar(running = true, options = LONG_NAME, pageWidth = 320.dp, fontScale = 1.3f)
+
+        val results = mutableListOf<TextLayoutResult>()
+        val hint = compose.onNodeWithText("说点什么…", useUnmergedTree = true)
+        hint.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+        assertFalse("占位字被截了", results.single().hasVisualOverflow)
+        val surface = compose.onNodeWithTag("composer-surface").getBoundsInRoot()
+        listOf("composer-stop", "composer-mic").forEach { tag ->
+            val button = compose.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+            assertEquals(48f, (button.right - button.left).value, 1f)
+            assertTrue("$tag 被挤出了输入条", button.right <= surface.right)
+        }
+        val field = compose.onNodeWithTag("composer-field").getUnclippedBoundsInRoot()
+        assertTrue(field.left >= compose.onNodeWithTag("composer-chip").getUnclippedBoundsInRoot().right)
+        assertTrue(field.right <= compose.onNodeWithTag("composer-stop").getUnclippedBoundsInRoot().left)
+    }
+
+    @Test
+    fun touchFeedbackMarksListeningStoppingAndSending() {
+        setBar(running = true)
+        val felt = { shadowOf(view).lastHapticFeedbackPerformed() }
+
+        compose.onNodeWithTag("composer-stop").performClick()
+        compose.runOnIdle { assertEquals(HapticFeedbackConstants.LONG_PRESS, felt()) }
+
+        compose.onNodeWithTag("composer-mic").performClick()
+        compose.runOnIdle { assertEquals(HapticFeedbackConstants.CONTEXT_CLICK, felt()) }
+    }
+
+    @Test
+    fun sendingIsALightTap() {
+        setBar(autofocus = true)
+        compose.onNodeWithTag("composer-field").performTextInput("把周报写了吧")
+
+        compose.onNodeWithTag("composer-send").performClick()
+
+        compose.runOnIdle { assertEquals(HapticFeedbackConstants.CONTEXT_CLICK, shadowOf(view).lastHapticFeedbackPerformed()) }
     }
 
     private companion object {
@@ -370,6 +438,9 @@ class ComposerBarTest {
                 PermissionModeOption.newBuilder().setMode(PermissionMode.PERMISSION_MODE_STANDARD).setLabel("标准").setDetail("要确认的弹放行卡").build(),
                 PermissionModeOption.newBuilder().setMode(PermissionMode.PERMISSION_MODE_AUTO_APPROVE).setLabel("自动放行").setDetail("都不问").build(),
             )
+
+        /** 名字最长的一档正是当前档 */
+        val LONG_NAME = listOf(OPTIONS[1].toBuilder().setMode(PermissionMode.PERMISSION_MODE_STANDARD).build())
 
         val EFFORTS =
             listOf(

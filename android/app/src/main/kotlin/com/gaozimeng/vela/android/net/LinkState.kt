@@ -17,19 +17,22 @@ data class VersionInfo(
 )
 
 /**
- * 手机到 Mac 这条连接的状态。连接状态页照它显示(文案在 ui/LinkLabel.kt)。
+ * 手机到 Mac 这条连接的状态。「连接设备」页与顶栏照它显示(文案在 ui/LinkLabel.kt)。
  * `address` 是正在连或连上的那个地址 `host:port`
  */
 sealed interface LinkState {
     /** 没配对,或者退到后台时不连了 */
     data object Unpaired : LinkState
 
+    /** 用户点了「断开」:配对还在,不会自己连回去。连接本身不报这个状态,由视图模型按配对给出 */
+    data object Disconnected : LinkState
+
     /** 正在连这个地址(第 `index` 个,一共 `total` 个) */
     data class Connecting(val address: String, val index: Int, val total: Int) : LinkState
 
     /**
      * 连着:刚刚对过版本。`since` 是这一轮里第一次对上的时刻,`checkedAt` 是最近一次对上的时刻
-     * (都是墙上时钟,毫秒)。每对一次换一个新值,界面上的「已连接多久」跟着走
+     * (都是墙上时钟,毫秒)。每对一次换一个新值
      */
     data class Connected(
         val address: String,
@@ -44,8 +47,16 @@ sealed interface LinkState {
     /** Mac 收到了、但不接受这个来源;原因由 Mac 给 */
     data class Refused(val address: String, val reason: String) : LinkState
 
-    /** `tried` 个地址都试过,一个都没连上。会接着重试 */
-    data class Unreachable(val tried: Int) : LinkState
+    /**
+     * `tried` 个地址都试过,一个都没连上。会接着重试。
+     * 这次开着应用时连上过的,`lastOnlineAt` 是断开的时刻;`asOf` 隔一阵换一个新值,界面上的「几分钟前还在线」跟着走
+     * (两样都是墙上时钟,毫秒,由 [steady] 补上)
+     */
+    data class Unreachable(
+        val tried: Int,
+        val lastOnlineAt: Long? = null,
+        val asOf: Long = 0,
+    ) : LinkState
 }
 
 /** 手机到 Mac 的这条连接:配对之后开,退到后台或解除配对时关 */

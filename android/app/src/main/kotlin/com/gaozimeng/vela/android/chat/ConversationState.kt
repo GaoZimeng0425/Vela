@@ -34,7 +34,11 @@ data class ConversationState(
     val effort: Effort = Effort.EFFORT_UNSPECIFIED,
     /** 思考强度的全部档(同上,只存) */
     val efforts: List<EffortOption> = emptyList(),
-)
+) {
+    /** 知道这场对话里有什么了:Mac 给过整份,或摆着上次存的那份。不知道的时候空列表不等于「还没有消息」 */
+    val known: Boolean
+        get() = generation.bootId.isNotEmpty()
+}
 
 /** 把流上的一条事件应用在状态上,返回新状态;规矩照契约(conversation.proto)的注释 */
 fun ConversationState.reduce(event: ConversationEvent): ConversationState =

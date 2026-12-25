@@ -281,7 +281,7 @@ class GrpcRemoteLinkTest {
             link.start(Pairing("good-token", listOf("live:7791")))
 
             // 等它对着这个半截的回包试过几轮
-            link.awaitState { mac.tokens.size >= 3 && seen.none { it is LinkState.Connected } }
+            awaitUntil { mac.tokens.size >= 3 }
             assertEquals("半截的回包不算连上", emptyList<LinkState.Connected>(), seen.filterIsInstance<LinkState.Connected>())
 
             mac.answer = FakeMac.Answer.Accept

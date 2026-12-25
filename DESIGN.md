@@ -514,19 +514,21 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 **墨玻璃**:还是「Elevation & Depth」那三层。Mac 的玻璃面是系统的 Liquid Glass,手机上没有,用自己的零件——
 
-1. **模糊**:Android 12(API 31)起用系统的模糊,把浮在内容上的层(顶栏、浮层、从底部升起的面板)身后的内容糊开,半径 20dp。更早的系统没有模糊,退成半透明:叠色、边与光照旧,只是不糊;浮层底下另带一道从透明到页面底色({colors.mobile.backdrop})的短渐变,内容滚进去时渐渐没入——顶上一道,输入条下一道更深,高度都从间距刻度推。
+1. **模糊**:Android 12(API 31)起用系统的模糊,把浮在内容上的层(顶栏、浮层、从底部升起的面板)身后的内容糊开,半径 20dp。糊开之后再压一层页面底色({colors.mobile.backdrop},72%),光靠模糊,身后的亮字仍会冲淡条上的字。更早的系统没有模糊,顶栏与输入条身后直接铺实的页面底色,不退成半透明(2026-12-25 用户真机上标题与正文叠成一团)。两种都只在朝着内容的外沿留一段 {spacing.xxl} 的渐变,内容滚进去时渐渐没入;有字的地方底下没有渐变。
 2. **纵深、边与光**:叠色、{colors.glass.edge} 的细边、{colors.glass.highlight} 的顶边受光都照用,1pt 读作 1dp。玻璃最浅处的字照样要读得清,没有模糊的那一档也一样。
 3. **固定深色**:不跟随系统的浅色模式,颜色用文件头 `colors` 的固定值,叠色是 {colors.glass.shade-top} 到 {colors.glass.shade-bottom}。第三级文字仍在用。状态栏与导航栏透明,内容铺到系统栏底下,系统栏的图标用浅色。
 
 **状态的字色**:底固定是深的,状态的字照旧与图标同色。「Colors」的「字不染色」,连同「Components」里胶囊按钮、徽标、权限档选择器几条的「字是主色」「颜色只给图标」,都只管 Mac;那几个组件条目里的字色也是 Mac 的。手机上:放行的字是 {colors.green},始终允许与「待放行」是 {colors.amber},「已派」「进行中」是 {colors.blue},「完成」是 {colors.green},「失败」是 {colors.red},拒绝是 {colors.primary};权限档胶囊与面板里的档名,标准档是 {colors.primary},自动放行档是 {colors.orange},只读规划档是 {colors.blue}。
 
-**次级页的页头**:从对话页进去的页(连接状态、任务看板、卡详情、扫码)用同一副页头:左边是返回({components.icon-button}),中间是标题({components.window-title})与一行说明(说明文字的灰,{typography.caption};没有说明就不出这一行),右边可以放一个动作({components.icon-button});左右留 {spacing.lg},页头下面的字与卡都对着这条线。对话页是主页,顶栏是另一副(见 `docs/design/chat-window.md`)。
+**次级页的页头**:从对话页进去的页(连接设备、任务看板、卡详情、会话、扫码)用同一副页头:左边是返回({components.icon-button}),中间是标题({components.window-title})与一行说明(说明文字的灰,{typography.caption};没有说明就不出这一行),右边可以放一个动作({components.icon-button});左右留 {spacing.lg},页头下面的字与卡都对着这条线。对话页是主页,顶栏是另一副(见 `docs/design/chat-window.md`)。
 
 **触控**:画出来的样子照刻度,点得到的范围不小于 48dp(Android 的无障碍准则)。图形不到 48dp 的(图标按钮、胶囊按钮、权限档选择器)往外扩一圈透明的触控区,不把图形放大;相邻两个能点的东西之间至少留 {spacing.sm}。
 
 **控件的状态**:手机没有悬停。按下照「控件的状态」:整颗变淡(不透明度 0.65),带 {motion.micro-interaction} 的短淡入;不用 Material 的水波纹——同一个「按下」全应用一种做法。点不了的不响应按下。
 
-**动效**:三档动效令牌照用,缓动是 CSS 同名曲线的标准定义,与 Mac 一致。系统开了「移除动画」时,照「Motion & Micro-interaction」里「减少动态效果」那一条处理。
+**动效**:位置、大小、开合用弹簧,能中途打断、从当下的位置折返。一共四档,界面代码只引用名字(`VelaTheme.kt`):小件(箭头、按钮进出、按钮就地变形)`velaSpatialFast`(阻尼 0.9、刚度 1400),卡片与列表、放行卡进出与从底部升起的那一叠、下拉单 `velaSpatial`(0.9、700),换页与一步全文的面板 `velaSpatialSlow`(0.9、300),淡入淡出 `velaEffects`(1、1600,不回弹)。浮出来的东西从点的那个位置长出来。跟着键盘走的那一段不做动画,与键盘同一帧。按下变淡、连接状态点这类仍用三档动效令牌,缓动是 CSS 同名曲线的标准定义,与 Mac 一致。系统开了「移除动画」时,照「Motion & Micro-interaction」里「减少动态效果」那一条处理。
+
+**触感**:只有四种,都走系统的触感反馈(用户在系统里关了就不震),界面代码从 `Haptics` 取:`tick` 一下轻的(开始听、停止听、发出、要点两下的键点了第一下),`heavy` 一下重的(停止这一轮、停下任务、重新开始对话),`confirm` 与 `reject` 是系统的确认与拒绝,放行震前一种,拒绝与没答上震后一种(Android 11 起;更早的退回手感相近的)。
 
 **图标**:SF Symbols 只许用在苹果平台,手机上全应用只用 Material Symbols 的 Rounded 一种样式(圆头收笔,最接近 SF Symbols),不混用别的图标。图标走矢量图这条路:按用到的档把 Material Symbols Rounded 导出成 Compose 的 ImageVector,字重在导出时按档定好,手机照旧不打包任何字体;androidx 自带的 Icons.Rounded 是旧的 Material Icons,不是这一套,也不要混用。大小从手机的四档图标令牌里选({typography.mobile-icon-xs} 到 {typography.mobile-icon-lg}),读作 dp、不随系统字体缩放——图标是控件的一部分,跟着字放大会把按钮和行高撑乱;字重跟着档走。应用的标记仍是帆形 logo,做成白色的矢量图。
 

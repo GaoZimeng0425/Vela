@@ -30,6 +30,8 @@ fun PressTarget(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    /** 读屏念的「点两下……」后半句:光看里面的字猜不出点了去哪儿时给 */
+    onClickLabel: String? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val interactions = remember { MutableInteractionSource() }
@@ -47,6 +49,7 @@ fun PressTarget(
                 interactionSource = interactions,
                 indication = null,
                 enabled = enabled,
+                onClickLabel = onClickLabel,
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,

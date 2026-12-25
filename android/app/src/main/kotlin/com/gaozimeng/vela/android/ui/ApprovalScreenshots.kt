@@ -1,7 +1,11 @@
 package com.gaozimeng.vela.android.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.approvals.ApprovalEnding
 import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.chat.ChatModel
@@ -14,6 +18,8 @@ import com.gaozimeng.vela.android.net.RemoteSession
 import com.gaozimeng.vela.android.net.VersionInfo
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import com.gaozimeng.vela.android.proto.ApprovalResolved
+import com.gaozimeng.vela.android.ui.nav.ApprovalDock
+import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.VelaTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -88,7 +94,7 @@ private fun approvalState(
     return state
 }
 
-/** 对话页 · 放行卡:问的话、命令块、范围说明、三个按钮、剩余时间 */
+/** 对话页 · 放行卡:问的话、命令块、剩余时间、「⋯」与底下两粒按钮 */
 @Preview(name = "Approval · Pending with command", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
 @Composable
 internal fun ApprovalPendingCommandPreview() {
@@ -98,6 +104,7 @@ internal fun ApprovalPendingCommandPreview() {
             linkState = LinkState.Connected("100.119.43.15:7791", linkVersion, MAC_NOW, MAC_NOW),
             macName = "测试的 Mac",
             onOpenStatus = {},
+            topBarActions = previewMenu,
             now = NOW,
             approvals = approvalState(
                 pending =
@@ -114,7 +121,7 @@ internal fun ApprovalPendingCommandPreview() {
     }
 }
 
-/** 对话页 · 放行卡:没有命令、没有范围,只有两个按钮 */
+/** 对话页 · 放行卡:没有命令、没有范围,也就没有「⋯」 */
 @Preview(name = "Approval · Pending minimal", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
 @Composable
 internal fun ApprovalPendingMinimalPreview() {
@@ -124,6 +131,7 @@ internal fun ApprovalPendingMinimalPreview() {
             linkState = LinkState.Connected("100.119.43.15:7791", linkVersion, MAC_NOW, MAC_NOW),
             macName = "测试的 Mac",
             onOpenStatus = {},
+            topBarActions = previewMenu,
             now = NOW,
             approvals = approvalState(
                 pending = listOf(card("req-2", question = "要读一下当前的开发分支,可以吗?")),
@@ -142,6 +150,7 @@ internal fun ApprovalStackPreview() {
             linkState = LinkState.Connected("100.119.43.15:7791", linkVersion, MAC_NOW, MAC_NOW),
             macName = "测试的 Mac",
             onOpenStatus = {},
+            topBarActions = previewMenu,
             now = NOW,
             approvals = approvalState(
                 pending =
@@ -165,8 +174,81 @@ internal fun ApprovalEndingPreview() {
             linkState = LinkState.Connected("100.119.43.15:7791", linkVersion, MAC_NOW, MAC_NOW),
             macName = "测试的 Mac",
             onOpenStatus = {},
+            topBarActions = previewMenu,
             now = NOW,
             approvals = approvalState(endings = listOf(ending("req-5", "超时按拒绝"))),
         )
+    }
+}
+
+/** 一条十几行的命令:块里只露六行、自己滚,两粒按钮还在卡内 */
+internal val longCommand =
+    listOf(
+        "set -euo pipefail",
+        "cd ~/Downloads",
+        "mkdir -p 归档/2024-12",
+        "for f in *.pdf; do",
+        "  y=\$(stat -f %Sm -t %Y-%m \"\$f\")",
+        "  mkdir -p \"归档/\$y\"",
+        "  mv -n \"\$f\" \"归档/\$y/\"",
+        "done",
+        "find . -name '*.dmg' -mtime +30 -print",
+        "find . -name '*.dmg' -mtime +30 -delete",
+        "du -sh 归档",
+        "ls -la 归档",
+    ).joinToString("\n")
+
+/** 放行卡 · 长命令封顶、「⋯」点开:范围说明与「始终允许」露在两粒按钮上面 */
+@Preview(name = "Approval · Long command, more open", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
+@Composable
+internal fun ApprovalMoreOpenPreview() {
+    VelaTheme {
+        ApprovalCard(
+            card =
+            card(
+                "req-6",
+                question = "要整理下载目录:按月归档 PDF、删掉一个月前的安装包,可以吗?",
+                command = longCommand,
+                alwaysScope = "以后在下载目录里跑同样的命令都放行",
+            ),
+            serverOffsetMs = OFFSET_MS,
+            answering = false,
+            highlighted = false,
+            onAnswer = { _, _ -> },
+            nowMs = NOW,
+            moreInitiallyOpen = true,
+            modifier = Modifier.padding(DesignTokens.Spacing.lg.dp),
+        )
+    }
+}
+
+/** 「连接设备」页 · 来了放行:同一叠从屏幕底升起,上面还露得出原来那一页 */
+@Preview(name = "Approval · Dock on status page", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
+@Composable
+internal fun ApprovalDockPreview() {
+    VelaTheme {
+        Box {
+            StatusScreen(
+                state = LinkState.Connected("100.119.43.15:7791", linkVersion, MAC_NOW, MAC_NOW),
+                macName = "测试的 Mac",
+                onScanAgain = {},
+                onRetry = {},
+                onUnpair = {},
+                now = NOW,
+                onBack = {},
+            )
+            ApprovalDock(
+                state =
+                approvalState(
+                    pending = listOf(card("req-7", question = "要整理下载目录,可以吗?", command = longCommand, alwaysScope = "以后都放行")),
+                ),
+                visible = true,
+                answeringIds = emptySet(),
+                notice = null,
+                onAnswer = { _, _ -> },
+                onDismissNotice = {},
+                now = NOW,
+            )
+        }
     }
 }

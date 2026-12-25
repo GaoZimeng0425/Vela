@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 手机换了网络就立刻重连(net/NetworkChanges.kt),要读得到「默认网络换了」 -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- 语音听写(ADR-0036 第 3.4 节):输入条左边的语音按钮,系统的语音识别要它;
          首次按下时请求一次,不给就听写不了,其余照旧。 -->
@@ -54,7 +56,7 @@
             </intent-filter>
         </activity>
 
-        <!-- 放行的常驻前台服务:配对过就起着、解除配对才停;点通知直达那张卡。
+        <!-- 放行的常驻前台服务:配对过就起着,解除配对或点了「断开」才停;点通知直达那张卡。
              不导出:只有应用自己起它。 -->
         <service
             android:name=".service.ApprovalWatchService"

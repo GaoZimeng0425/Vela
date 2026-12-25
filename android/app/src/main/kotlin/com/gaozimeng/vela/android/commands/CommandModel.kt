@@ -64,6 +64,12 @@ class CommandModel(
         refreshResumables()
     }
 
+    /** 不再是原来那台 Mac 了:它的候选不留 */
+    fun forget() {
+        _skills.value = SkillList(loading = true, items = emptyList())
+        _resumables.value = ResumeList(loading = true, items = emptyList())
+    }
+
     private val skillsPoll = AtomicBoolean(false)
 
     private fun refreshSkills() {
