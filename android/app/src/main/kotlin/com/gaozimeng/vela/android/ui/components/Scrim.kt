@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.ui.theme.GlassBlurRadius
@@ -82,6 +83,8 @@ private fun DrawScope.scrimBrush(
  * 让出的那一段都在里面,由 [content] 自己垫)。[content] 之外往消息那边多出 [ScrimFade] 高的渐变,
  * 这一段算在这一条的高度里:列表照它留白,停住时第一条、最后一条都不在渐变里。
  *
+ * 实底那一段也接住点击(渐变那一段不接):身后的消息看不见,就不该点得中。
+ *
  * 这里不裁 [content]:命令弹窗、换挡的小卡从输入条往上长,会伸到这一条的外面。
  */
 @Composable
@@ -127,9 +130,9 @@ fun ScrimBack(
                 .matchParentSize()
                 .drawBehind { drawRect(scrimBrush(fromTop, VelaColors.backdrop.copy(alpha = if (blur) SCRIM_VEIL_ALPHA else 1f))) },
         )
-        Box(
-            Modifier.padding(top = if (fromTop) 0.dp else ScrimFade, bottom = if (fromTop) ScrimFade else 0.dp),
-            content = content,
-        )
+        val solid = Modifier.padding(top = if (fromTop) 0.dp else ScrimFade, bottom = if (fromTop) ScrimFade else 0.dp)
+        // 看不见的也点不中:实底把落在它上面的手指接住,不漏给身后的消息。渐变那一段还看得见底下,放过
+        Box(Modifier.matchParentSize().then(solid).pointerInput(Unit) {})
+        Box(solid, content = content)
     }
 }

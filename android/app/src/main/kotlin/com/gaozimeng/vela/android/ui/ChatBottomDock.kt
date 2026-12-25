@@ -31,6 +31,8 @@ import com.gaozimeng.vela.android.ui.theme.ScrimFade
  * - **高度不够时**(键盘开着、放行卡又多):输入条先拿够自己的高度,放行卡用剩下的,放不下就在那一叠里滚;
  *   没有卡时放行那一块不占高度。命令弹窗、换挡的小卡不在这一叠里占高度,从输入条往上浮着画(floatAbove)。这靠的是 Compose 的 Column 先量不带 weight 的子项、再量带 weight 的:
  *   输入条不带,所以先拿到完整的约束;放行那一块带 weight。给 [input] 也套 weight 会让这个次序失效。
+ * - [cover]:画在放行卡与身后那一层之上、输入条之下,自己不占高度([coverPage])。换挡的小卡开着时压暗整页用它:
+ *   放在这一叠外面的话,盖不住这一叠,输入条四周会比别处亮一块。
  * - [onHeight]:量出来的高度,连外沿那一小段渐变([ScrimFade])、不含键盘让出的那一段;列表的底部留白跟着它走。
  */
 @Composable
@@ -41,6 +43,7 @@ internal fun ChatBottomDock(
     blurEnabled: Boolean = false,
     bottomInset: WindowInsets = WindowInsets.navigationBars.union(WindowInsets.ime),
     approvals: @Composable ColumnScope.() -> Unit = {},
+    cover: @Composable () -> Unit = {},
     input: @Composable () -> Unit = {},
 ) {
     val fade = with(LocalDensity.current) { ScrimFade.roundToPx() }
@@ -57,6 +60,7 @@ internal fun ChatBottomDock(
                     .verticalScroll(rememberScrollState()),
                 content = approvals,
             )
+            cover()
             input()
         }
     }

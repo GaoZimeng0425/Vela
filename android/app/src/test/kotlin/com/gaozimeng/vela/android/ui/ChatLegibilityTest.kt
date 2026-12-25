@@ -1,8 +1,6 @@
 package com.gaozimeng.vela.android.ui
 
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,12 +72,7 @@ class ChatLegibilityTest {
         compose.waitForIdle()
     }
 
-    /** 把整页画进一张位图。captureToImage 走硬件拷贝,这一版系统的替身里等不到结果 */
-    private fun shoot(): Bitmap =
-        compose.runOnIdle {
-            val page = compose.activity.findViewById<ViewGroup>(android.R.id.content)
-            Bitmap.createBitmap(page.width, page.height, Bitmap.Config.ARGB_8888).also { page.draw(Canvas(it)) }
-        }
+    private fun shoot(): Bitmap = compose.runOnIdle { compose.activity.drawPage() }
 
     private fun show(model: ChatModel): Bitmap {
         chat = model
@@ -109,6 +102,7 @@ class ChatLegibilityTest {
         setPage()
         val title = compose.onNodeWithText(MAC_NAME, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val composer = compose.onNodeWithTag("composer-surface").fetchSemanticsNode().boundsInRoot
+        val message = compose.onNodeWithText("第 11 段", substring = true).fetchSemanticsNode().boundsInRoot
         val full = shoot()
         val empty = show(chatWith(scope, ConversationState()))
 
@@ -118,9 +112,9 @@ class ChatLegibilityTest {
         // 输入条与它以下直到屏幕底
         val bottom = Rect(0f, composer.top, full.width.toFloat(), full.height.toFloat())
         assertTrue("输入条上透出了身后的字,最多差 ${worstDifference(full, empty, bottom)}", worstDifference(full, empty, bottom) <= TOLERANCE)
-        // 中间照旧是消息,不是整页都盖黑了
-        val middle = Rect(0f, full.height * 0.4f, full.width.toFloat(), full.height * 0.6f)
-        assertTrue(worstDifference(full, empty, middle) > 100)
+        // 中间照旧是消息,不是整页都盖黑了:有一条整条落在两条浮层之间,而且字是亮的
+        assertTrue("这一条不在两条浮层之间:$message", message.top > header.bottom && message.bottom < bottom.top)
+        assertTrue("中间的消息没画出来,最亮 ${full.brightest(message)}", full.brightest(message) > 200)
     }
 
     @Test

@@ -276,12 +276,12 @@ internal class FeedScroll(val list: LazyListState, private val threshold: Int) {
         }
     }
 
+    /** 看着位置。不等停下再算:松手时还在底附近、惯性把它带出去的半路上来一条新的,那时就已经不跟了 */
     suspend fun watchPosition() {
-        snapshotFlow { nearLatest to list.isScrollInProgress }.collect { (near, moving) ->
+        snapshotFlow { nearLatest to list.isScrollInProgress }.collect { (near, _) ->
             when {
                 dragging || glideDue || glides > 0 -> Unit
-                near -> following = true
-                !moving -> following = false
+                else -> following = near
             }
         }
     }

@@ -1,5 +1,10 @@
 package com.gaozimeng.vela.android.ui
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.ViewGroup
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.geometry.Rect
 import com.gaozimeng.vela.android.chat.ChatModel
 import com.gaozimeng.vela.android.chat.ConversationState
 import com.gaozimeng.vela.android.data.Pairing
@@ -91,3 +96,18 @@ internal fun stepRow(
 /** 铺得满几屏的长回复 */
 internal fun longReplies(count: Int): List<Row> =
     (1L..count).map { replyRow(it, "第 $it 段:" + "字滚到顶栏与输入条身后也不能和它们的字叠在一起。".repeat(6)) }
+
+/** 把整页画进一张位图。captureToImage 走硬件拷贝,对话页在替身里等不到结果 */
+internal fun ComponentActivity.drawPage(): Bitmap {
+    val page = findViewById<ViewGroup>(android.R.id.content)
+    return Bitmap.createBitmap(page.width, page.height, Bitmap.Config.ARGB_8888).also { page.draw(Canvas(it)) }
+}
+
+/** [where] 里最亮的那个像素多亮(0–255) */
+internal fun Bitmap.brightest(where: Rect): Int {
+    var most = 0
+    for (y in where.top.toInt() until where.bottom.toInt()) {
+        for (x in where.left.toInt() until where.right.toInt()) most = maxOf(most, getPixel(x, y) and 0xFF)
+    }
+    return most
+}

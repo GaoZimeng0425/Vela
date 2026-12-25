@@ -194,4 +194,48 @@ class ChatFeedMotionTest {
 
         assertEquals(before.value, reading.getUnclippedBoundsInRoot().top.value, 1f)
     }
+
+    @Test
+    fun aFlickAwayIsNotPulledBackByAMessageThatArrivesMidFlight() {
+        val rows = longReplies(12).map { FeedItem.RowItem(it) }
+        var feed by mutableStateOf<List<FeedItem>>(rows)
+        lateinit var scroll: FeedScroll
+        compose.setContent {
+            scroll = rememberFeedScroll()
+            FeedList(
+                scroll = scroll,
+                feed = feed,
+                more = false,
+                topClear = 0.dp,
+                bottomClear = 0.dp,
+                onLoadOlder = {},
+                onToggle = {},
+                onDismissNotice = {},
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        compose.waitForIdle()
+
+        // 手指只走了 40dp 就松开,惯性把它带出 56dp 之外
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput { swipe(center, center.copy(y = center.y + 80f), durationMillis = 40) }
+        assertTrue("松手时应当还在离底 56dp 以内", scroll.nearLatest)
+        var frames = 0
+        while (scroll.nearLatest && frames < MAX_FLING_FRAMES) {
+            compose.mainClock.advanceTimeByFrame()
+            frames += 1
+        }
+        assertTrue("惯性没有把列表带出去", !scroll.nearLatest && scroll.list.isScrollInProgress)
+
+        // 半空中来了一条新的:照旧往上走,不拽回底
+        compose.runOnUiThread { feed = rows + FeedItem.RowItem(replyRow(99, "新来的一条")) }
+        compose.mainClock.advanceTimeBy(3_000)
+
+        assertTrue("被拽回了底", !scroll.nearLatest && !scroll.following)
+        assertTrue(scroll.list.firstVisibleItemIndex >= 1)
+    }
+
+    private companion object {
+        const val MAX_FLING_FRAMES = 60
+    }
 }

@@ -29,13 +29,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gaozimeng.vela.android.approvals.ApprovalNotice
@@ -114,7 +119,7 @@ fun ChatScreen(
     val focusManager = LocalFocusManager.current
     var pickerOpen by remember { mutableStateOf(false) }
 
-    // 小卡开着时身后的列表与顶栏对读屏不存在:它看得见的只有小卡与输入条
+    // 小卡开着时身后的列表、顶栏与放行卡对读屏不存在:它看得见的只有小卡、输入条与「关闭」
     val behindPicker = if (pickerOpen) Modifier.clearAndSetSemantics {} else Modifier
 
     val feed = remember(chatState, pending, notice, expanded) { buildFeed(chatState, pending, notice, expanded) }
@@ -198,8 +203,6 @@ fun ChatScreen(
             )
         }
 
-        PickerBackdrop(visible = pickerOpen, onClose = { pickerOpen = false })
-
         ChatBottomDock(
             layer = layer,
             blurEnabled = blurEnabled,
@@ -215,9 +218,10 @@ fun ChatScreen(
                     onAnswer = onAnswer,
                     onDismissNotice = onDismissApprovalNotice,
                     now = now,
-                    modifier = Modifier.padding(horizontal = DesignTokens.Spacing.lg.dp),
+                    modifier = Modifier.then(behindPicker).padding(horizontal = DesignTokens.Spacing.lg.dp),
                 )
             },
+            cover = { PickerBackdrop(visible = pickerOpen, onClose = { pickerOpen = false }) },
             input = {
                 ComposerBar(
                     running = chatState.running,
@@ -243,13 +247,18 @@ fun ChatScreen(
     }
 }
 
-/** 换挡的小卡开着时盖在页上、输入条底下的一层:压暗一点,点到就收 */
+/** 换挡的小卡开着时盖住整页、垫在输入条底下的一层:压暗一点,点到就收。摆在底部那一叠里([ChatBottomDock] 的 cover) */
 @Composable
 private fun PickerBackdrop(
     visible: Boolean,
     onClose: () -> Unit,
 ) {
-    AnimatedVisibility(visible = visible, enter = fadeIn(velaEffects()), exit = fadeOut(velaEffects())) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(velaEffects()),
+        exit = fadeOut(velaEffects()),
+        modifier = Modifier.coverPage(LocalWindowInfo.current.containerSize.height),
+    ) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -260,10 +269,21 @@ private fun PickerBackdrop(
                     onClickLabel = "关闭",
                     onClick = onClose,
                 )
+                .semantics { contentDescription = "关闭" }
                 .testTag("picker-scrim"),
         )
     }
 }
+
+/**
+ * 从自己的位置往上、往下各铺出一整窗高([windowHeight],px),自己不占高度:不管摆在页的哪儿都盖得住整页,
+ * 伸出屏幕的部分看不见。
+ */
+private fun Modifier.coverPage(windowHeight: Int): Modifier =
+    layout { measurable, constraints ->
+        val cover = measurable.measure(Constraints.fixed(constraints.maxWidth, windowHeight * 2))
+        layout(cover.width, 0) { cover.place(0, -windowHeight) }
+    }
 
 /** 换挡的小卡开着时,身后的页压暗多少 */
 private const val PICKER_BACKDROP_ALPHA = 0.5f
