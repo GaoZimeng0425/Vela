@@ -97,6 +97,10 @@ struct ScrollFadeTests {
                                                   faded: list.scrollFade().safeAreaPadding(.top, 52), toEnd: true)
         #expect(plain.allSatisfy { $0 > 0.95 }, "\(plain)")
         #expect(faded == plain, "\(faded)")
+        // 停在头两张得不一样:不然是几何没送到、渐隐根本没起作用,上面那条相等就说明不了什么
+        let head = try await bottomBand(list.safeAreaPadding(.top, 52),
+                                        faded: list.scrollFade().safeAreaPadding(.top, 52), toEnd: false)
+        #expect(head.1 != head.0, "\(head)")
     }
 
     @Test("画出来:照设置页的写法(表单 + 条底下的过渡),滚到底与不套渐隐一样,停在头下边是淡的")
@@ -106,11 +110,13 @@ struct ScrollFadeTests {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
-        .contentMargins(.bottom, 0, for: .scrollContent) // 末行贴到底,渐隐盖没盖到它看得出来
+        // 表单末节下面系统另留约 30pt 的空,比渐隐还高:用负的边距抵掉,末行贴到底,渐隐盖没盖到它才看得出来
+        .contentMargins(.bottom, -30, for: .scrollContent)
         .scrollIndicators(.never)
         let plain = form.modifier(BarFade())
         let faded = form.scrollFade(.bottom).modifier(BarFade())
-        let end = try await bottomBand(plain, faded: faded, toEnd: true)
+        let end = try await bottomBand(plain, faded: faded, toEnd: true, band: 60)
+        #expect((end.0.suffix(8).max() ?? 0) > 0.9, "末行没贴到底:\(end.0)")
         #expect(end.1 == end.0, "\(end)")
         let head = try await bottomBand(plain, faded: faded, toEnd: false)
         #expect(head.1 != head.0, "停在头还有没露出来的,下边该是淡的")
