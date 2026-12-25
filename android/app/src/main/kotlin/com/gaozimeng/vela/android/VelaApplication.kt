@@ -9,6 +9,8 @@ import com.gaozimeng.vela.android.approvals.ApprovalCenter
 import com.gaozimeng.vela.android.attach.AttachmentFiles
 import com.gaozimeng.vela.android.attach.GrpcAttachmentUploader
 import com.gaozimeng.vela.android.attach.describeUri
+import com.gaozimeng.vela.android.attach.discardCapture
+import com.gaozimeng.vela.android.attach.sweepCaptures
 import com.gaozimeng.vela.android.chat.ChatModel
 import com.gaozimeng.vela.android.chat.ChatNotice
 import com.gaozimeng.vela.android.chat.Outbox
@@ -76,6 +78,7 @@ class VelaApplication : Application() {
             client = AttachmentClient(link.session, macRevision = { (link.state.value as? LinkState.Connected)?.version?.contractRevision }),
             describe = { describeUri(this, it) },
             macRevision = rememberedRevision.revision,
+            dispose = { discardCapture(this, it) },
         )
     }
 
@@ -134,7 +137,12 @@ class VelaApplication : Application() {
                 commands.forget()
                 attachments.forget()
             },
-            onSettled = { queued -> withContext(Dispatchers.IO) { attachmentFiles.sweep(queued, before = startedAt) } },
+            onSettled = { queued ->
+                withContext(Dispatchers.IO) {
+                    attachmentFiles.sweep(queued, before = startedAt)
+                    sweepCaptures(this@VelaApplication, startedAt)
+                }
+            },
         ).start()
         rememberedRevision.start()
         // 配对过了起放行的前台服务,解除配对或点了「断开」才停;服务的连接与流都归服务自己管

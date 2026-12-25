@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
@@ -88,7 +89,7 @@ class AttachmentClient(
         while (true) {
             val live = session.value ?: return UploadResult.Later
             if (macTooOld()) return UploadResult.Refused(OLD_MAC_HINT)
-            if (!source.file.isFile) return UploadResult.Refused(UNREADABLE_HINT)
+            if (!withContext(io) { source.file.isFile }) return UploadResult.Refused(UNREADABLE_HINT)
             var unreadable = false
             val failure =
                 try {
@@ -161,17 +162,11 @@ class AttachmentClient(
                     .setMimeType(source.mimeType.takeIf { it.toByteArray().size <= MAX_MIME_BYTES }.orEmpty())
                     .setSizeBytes(size)
             emit(UploadRequest.newBuilder().setHeader(header).build())
-            source.open().use { input ->
+            readingLocally(onUnreadable, source.open).use { input ->
                 val buffer = ByteArray(CHUNK_BYTES)
                 var sent = 0L
                 while (true) {
-                    val read =
-                        try {
-                            input.read(buffer)
-                        } catch (e: IOException) {
-                            onUnreadable()
-                            throw e
-                        }
+                    val read = readingLocally(onUnreadable) { input.read(buffer) }
                     if (read < 0) break
                     if (read == 0) continue
                     emit(UploadRequest.newBuilder().setChunk(ByteString.copyFrom(buffer, 0, read)).build())
@@ -183,6 +178,21 @@ class AttachmentClient(
             // 不攒块:通道收得下一块才读下一块
             .buffer(Channel.RENDEZVOUS)
             .flowOn(io)
+
+    /** 手机上打开、读这个文件出的错记下来:和网络不好分开,不重试 */
+    private inline fun <T> readingLocally(
+        onUnreadable: () -> Unit,
+        read: () -> T,
+    ): T =
+        try {
+            read()
+        } catch (e: IOException) {
+            onUnreadable()
+            throw e
+        } catch (e: SecurityException) {
+            onUnreadable()
+            throw e
+        }
 
     /** 传好的那个不要了。没删成不要紧:Mac 上两小时后自己作废 */
     suspend fun discard(clientUploadId: String) {

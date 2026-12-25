@@ -306,7 +306,9 @@ class ComposerRowsTest {
         assertEquals(listOf(CommandKind.StartOver), matchingCommands("/new", rows))
         assertEquals(listOf(CommandKind.StartOver), matchingCommands("先不管这个\n/new", rows))
         assertEquals(listOf(CommandKind.StartOver), matchingCommands("／new", rows))
-        assertEquals(listOf(CommandKind.StartOver), matchingCommands("帮我/new", rows))
+        // 紧跟在汉字或中文标点后面的,发送键当一句话发:「接口叫订单/new」不该把对话归档
+        listOf("帮我/new", "接口叫订单/new", "看下。/new").forEach { assertEquals(it, emptyList<CommandKind>(), matchingCommands(it, rows)) }
+        assertEquals(null, effortCommand("订单/effort 低", efforts))
         assertEquals(emptyList<CommandKind>(), matchingCommands("/newer", rows))
         assertEquals(emptyList<CommandKind>(), matchingCommands("你好", rows))
     }
@@ -341,7 +343,7 @@ class ComposerRowsTest {
 
     @Test
     fun addressesPathsFractionsAndMoneyDoNotTrigger() {
-        listOf("https://", "https://a.com/x", "/Users/me/a", "~/.vela", "src/", "3/4", "a$", "$100", "¥100", "价格￥99", "//", "／／").forEach {
+        listOf("价格是¥", "收您￥", "https://", "https://a.com/x", "/Users/me/a", "~/.vela", "src/", "3/4", "a$", "$100", "¥100", "价格￥99", "//", "／／").forEach {
             assertEquals(it, null, sheetTrigger(it))
         }
     }

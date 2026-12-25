@@ -268,6 +268,25 @@ class ComposerPlusTest {
         assertEquals(listOf("有 1 个附件读不到了,要再选一次"), notices)
     }
 
+    /** 进程被收走后相机的结果先到:原来那几个照样加回来,不因为手里已经有一个就丢掉 */
+    @Test
+    fun aPhotoArrivingFirstDoesNotDropTheRestoredDraft() {
+        val kept = File.createTempFile("kept", ".txt").apply { deleteOnExit() }
+        val restoration = StateRestorationTester(compose)
+        var uploader = FakeUploader(listOf(draft("a", uri = Uri.fromFile(kept))))
+        restoration.setContent {
+            val tray = rememberDraftAttachments(uploader) { notices += it }
+            Text("${tray.size} 个")
+        }
+        compose.waitForIdle()
+        uploader = FakeUploader(listOf(draft("photo")))
+
+        restoration.emulateSavedInstanceStateRestore()
+
+        compose.waitUntil(timeoutMillis = 5_000) { uploader.added.isNotEmpty() }
+        assertEquals(listOf(Uri.fromFile(kept)), uploader.added)
+    }
+
     @Test
     fun theSkillSearchOnlyShowsForALongList() {
         var count by mutableStateOf(0)

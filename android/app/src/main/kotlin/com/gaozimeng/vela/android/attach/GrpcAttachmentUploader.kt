@@ -64,8 +64,16 @@ class GrpcAttachmentUploader(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** 现在或上次连着的那台 Mac 的契约修订号;从没连上过是 null。没连着时给不给附件入口看它 */
     val macRevision: StateFlow<Int?> = MutableStateFlow(null),
+    /** 草稿用不着这个地址了:是自己拍的照片就删掉。在盘上的那条队里调 */
+    private val dispose: (Uri) -> Unit = {},
 ) : AttachmentUploader,
     OutboxAttachments {
+    /**
+     * 拷贝与删除排一条队,一件一件做:一起拷的绕不过合计上限;拷到一半移除的,删排在拷完之后,不留文件;
+     * 主线程上也就不碰盘
+     */
+    private val disk = io.limitedParallelism(1)
+
     private val _state = MutableStateFlow<List<DraftAttachment>>(emptyList())
     override val state: StateFlow<List<DraftAttachment>> = _state.asStateFlow()
 
@@ -87,9 +95,13 @@ class GrpcAttachmentUploader(
 
     override fun remove(id: String) {
         val job = jobs.remove(id)?.also { it.cancel() }
+        val draft = _state.value.firstOrNull { it.id == id }
         _state.update { drafts -> drafts.filterNot { it.id == id } }
         val started = copies.remove(id) != null
-        files.delete(id)
+        onDisk {
+            files.delete(id)
+            draft?.let { dispose(it.uri) }
+        }
         if (started) discardAfter(job, id)
     }
 
@@ -105,7 +117,9 @@ class GrpcAttachmentUploader(
             jobs.remove(it)?.cancel()
             copies.remove(it)
         }
+        val gone = _state.value.filter { it.id in ids }
         _state.update { drafts -> drafts.filterNot { it.id in ids } }
+        onDisk { gone.forEach { dispose(it.uri) } }
     }
 
     /** 随这句话走的那几个,按给的次序;[consume] 之前调 */
@@ -116,8 +130,12 @@ class GrpcAttachmentUploader(
         jobs.values.forEach { it.cancel() }
         jobs.clear()
         copies.clear()
+        val gone = _state.value
         _state.value = emptyList()
-        files.clear()
+        onDisk {
+            files.clear()
+            gone.forEach { dispose(it.uri) }
+        }
     }
 
     override suspend fun upload(
@@ -164,7 +182,7 @@ class GrpcAttachmentUploader(
         attachments: List<PendingAttachment>,
         unsent: Boolean,
     ) {
-        attachments.forEach { files.delete(it.uploadId) }
+        onDisk { attachments.forEach { files.delete(it.uploadId) } }
         if (!unsent) return
         attachments.forEach { discardAfter(sending.remove(it.uploadId), it.uploadId) }
     }
@@ -178,6 +196,10 @@ class GrpcAttachmentUploader(
             running?.cancelAndJoin()
             client.discard(uploadId)
         }
+    }
+
+    private fun onDisk(work: () -> Unit) {
+        scope.launch(disk) { work() }
     }
 
     private fun run(
@@ -195,9 +217,7 @@ class GrpcAttachmentUploader(
     ) {
         val what = withContext(io) { describe(uri) }
         change(id) { it.copy(name = what.name, isImage = what.isImage) }
-        val imported = withContext(io) { files.import(id, uri) }
-        // 拷的时候被移除了:别把文件留下
-        if (_state.value.none { it.id == id }) return files.delete(id)
+        val imported = withContext(disk) { files.import(id, uri) }
         when (imported) {
             is AttachmentFiles.Imported.Ok -> {
                 copies[id] = PendingAttachment(id, what.name, what.isImage, what.mimeType, imported.file.path)

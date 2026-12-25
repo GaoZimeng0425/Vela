@@ -30,6 +30,10 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
+import java.io.FilterInputStream
+import java.io.InputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** 草稿里的附件:选了就拷一份进私有目录、连着就传;移除、换 Mac 都清干净 */
 @RunWith(RobolectricTestRunner::class)
@@ -44,7 +48,10 @@ class GrpcAttachmentUploaderTest {
     private val session = MutableStateFlow<RemoteSession?>(null)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val dir get() = File(tmp.root, "outgoing")
-    private val files by lazy { AttachmentFiles(dir, open = { File(it.path!!).inputStream() }, maxFileBytes = 100, maxTotalBytes = 150) }
+
+    /** 拷文件时读的流;测试换成慢的、卡住的 */
+    private var reading: (File) -> InputStream = { it.inputStream() }
+    private val files by lazy { AttachmentFiles(dir, open = { reading(File(it.path!!)) }, maxFileBytes = 100, maxTotalBytes = 150) }
     private val uploader by lazy {
         GrpcAttachmentUploader(
             scope = scope,
@@ -129,7 +136,7 @@ class GrpcAttachmentUploaderTest {
             awaitUntil { mac.discarded.isNotEmpty() }
 
             assertEquals(listOf(id), mac.discarded)
-            assertFalse(File(dir, id).exists())
+            awaitUntil { !File(dir, id).exists() }
         }
 
     /** Mac 已经存下、回执还没到就移除了:按手机的编号扔,Mac 上不留 */
@@ -164,6 +171,46 @@ class GrpcAttachmentUploaderTest {
 
             assertTrue(upload.isCancelled)
             assertEquals(listOf(handed.single().uploadId), mac.discarded)
+        }
+
+    /** 一次选多个也算合计上限:一件一件拷 */
+    @Test
+    fun picksMadeTogetherCannotSlipPastTheTotalCap() =
+        runBlocking {
+            reading = { file ->
+                object : FilterInputStream(file.inputStream()) {
+                    override fun read(b: ByteArray): Int {
+                        Thread.sleep(100)
+                        return super.read(b)
+                    }
+                }
+            }
+
+            uploader.add(listOf(pick("a.bin", 90), pick("b.bin", 90)))
+            awaitUntil { drafts.size == 2 && settled() }
+
+            assertEquals(1, drafts.count { it.state is UploadState.Failed })
+            assertEquals(1, dir.listFiles().orEmpty().size)
+        }
+
+    @Test
+    fun removingWhileStillCopyingLeavesNoFile() =
+        runBlocking {
+            val started = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            reading = { file ->
+                started.countDown()
+                release.await(5, TimeUnit.SECONDS)
+                file.inputStream()
+            }
+            uploader.add(listOf(pick("a.png", 10)))
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+
+            uploader.remove(drafts.single().id)
+            release.countDown()
+            delay(300)
+
+            assertTrue(dir.listFiles().orEmpty().isEmpty())
         }
 
     @Test
@@ -216,7 +263,7 @@ class GrpcAttachmentUploaderTest {
             uploader.forget()
 
             assertTrue(drafts.isEmpty())
-            assertTrue(dir.listFiles().orEmpty().isEmpty())
+            awaitUntil { dir.listFiles().orEmpty().isEmpty() }
         }
 
     @Test

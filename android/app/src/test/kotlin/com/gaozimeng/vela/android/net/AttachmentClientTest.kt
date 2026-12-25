@@ -149,6 +149,19 @@ class AttachmentClientTest {
             assertEquals(0, mac.completed.get())
         }
 
+    /** 打不开也是手机上读不到,不当网络不好重试 */
+    @Test
+    fun aFileThatCannotBeOpenedIsNotRetried() =
+        runBlocking {
+            var opened = 0
+            val closed = source(byteArrayOf(1)).copy(open = { throw IOException("第 ${++opened} 次没权限") })
+
+            val result = client.upload(closed) {}
+
+            assertEquals(UploadResult.Refused("手机上这个文件读不到了,要再选一次"), result)
+            assertEquals(1, opened)
+        }
+
     @Test
     fun removingMidUploadCancelsInsteadOfFinishing() =
         runBlocking {

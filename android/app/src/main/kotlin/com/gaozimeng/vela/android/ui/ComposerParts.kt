@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,21 +81,20 @@ internal fun collectCandidates(commands: CommandModel?): Candidates {
 internal fun EndEditingWithKeyboard(
     editing: Boolean,
     sheetOpen: Boolean,
-    imeSeen: Boolean,
-    onImeSeen: (Boolean) -> Unit,
+    /** 传状态本身、用时现读:传值的话,清掉之后这一帧里读到的还是旧的「见过」,刚点进来就被当成收了键盘 */
+    imeSeen: MutableState<Boolean>,
     onLeave: () -> Unit,
 ) {
     val imeVisible by rememberUpdatedState(WindowInsets.isImeVisible)
     val sheet by rememberUpdatedState(sheetOpen)
-    val seen by rememberUpdatedState(imeSeen)
     val leave by rememberUpdatedState(onLeave)
     LaunchedEffect(editing) {
         if (!editing) return@LaunchedEffect
-        onImeSeen(false)
+        imeSeen.value = false
         snapshotFlow { imeVisible to sheet }.collect { (visible, sheetUp) ->
             if (visible) {
-                onImeSeen(true)
-            } else if (seen && !sheetUp) {
+                imeSeen.value = true
+            } else if (imeSeen.value && !sheetUp) {
                 leave()
             }
         }

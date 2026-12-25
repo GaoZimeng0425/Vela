@@ -37,6 +37,8 @@ private const val SLASHES = "/／"
 
 private const val DOLLARS = "$＄¥￥"
 
+private const val YUAN = "¥￥"
+
 /**
  * 只认末尾那一个触发符,而且它前面得是开头、空白,或汉字与中文标点(中文里常不打空格,「帮我/」也算);
  * 前面是英文、数字或另一个触发符的是网址、路径、「3/4」。「$100」「¥100」是钱,不是 skill。
@@ -48,6 +50,8 @@ fun findTrigger(text: String): TriggerMatch? {
     if (query.any { it.isWhitespace() }) return null
     val trigger = if (text[start] in SLASHES) ComposerTrigger.Commands else ComposerTrigger.Skills
     if (trigger == ComposerTrigger.Skills && query.firstOrNull()?.isDigit() == true) return null
+    // 「价格是¥」:字后面的人民币号还没接着打字母,是钱
+    if (query.isEmpty() && text[start] in YUAN && !standsAlone(text, start)) return null
     return TriggerMatch(trigger, start, query)
 }
 
@@ -83,8 +87,18 @@ fun matchingCommands(
     rows: List<CommandRow>,
 ): List<CommandKind> {
     val match = findTrigger(text)?.takeIf { it.trigger == ComposerTrigger.Commands } ?: return emptyList()
+    if (!standsAlone(text, match.start)) return emptyList()
     return rows.filter { it.word == "/" + match.query }.map { it.kind }
 }
+
+/**
+ * 发送键只认开头或空白后面的命令词。紧跟着汉字、中文标点的(「接口叫订单/new」)弹窗照开、点得到,
+ * 按发送当一句话发:认错了会把对话归档
+ */
+private fun standsAlone(
+    text: String,
+    start: Int,
+): Boolean = start == 0 || text[start - 1].isWhitespace()
 
 /** 把末尾的触发词换掉,得新的整段输入(前面有别的字时留着);没有触发词的原样 */
 fun replaceTrailingToken(
@@ -109,7 +123,7 @@ fun effortCommand(
 ): EffortCommand? {
     val body = text.trimEnd()
     val start = body.indexOfLast { it in SLASHES }
-    if (start < 0 || (start > 0 && !opensAfter(body[start - 1]))) return null
+    if (start < 0 || !standsAlone(body, start)) return null
     val words = body.substring(start + 1).split(' ', '\u3000').filter { it.isNotEmpty() }
     if (words.firstOrNull() != "effort" || words.size > 2) return null
     val label = words.getOrNull(1) ?: return EffortCommand(null, start)

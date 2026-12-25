@@ -18,17 +18,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gaozimeng.vela.android.attach.AttachmentOffer
 import com.gaozimeng.vela.android.attach.AttachmentUploader
 import com.gaozimeng.vela.android.attach.DraftAttachment
 import com.gaozimeng.vela.android.attach.MAX_ATTACHMENTS
 import com.gaozimeng.vela.android.attach.admit
+import com.gaozimeng.vela.android.attach.discardCapture
+import com.gaozimeng.vela.android.attach.newCapture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.util.UUID
 
 /** 三个入口:选照片、拍照、选文件;[offer] 是这会儿给不给 */
 internal data class AttachmentPickers(
@@ -51,11 +50,13 @@ internal fun rememberDraftAttachments(
     val notice by rememberUpdatedState(onNotice)
     var saved by rememberSaveable { mutableStateOf(listOf<String>()) }
     LaunchedEffect(uploader) {
-        if (uploader.state.value.isEmpty() && saved.isNotEmpty()) {
-            val uris = saved.map(Uri::parse)
-            val readable = withContext(Dispatchers.IO) { uris.filter { context.canRead(it) } }
-            if (readable.isNotEmpty()) uploader.add(readable)
-            val lost = uris.size - readable.size
+        // 手里可能已经有一个了(进程重建后相机的结果先到):只加缺的那几个,不因为非空就整份不要
+        val missing = saved.map(Uri::parse).filterNot { uri -> uploader.state.value.any { it.uri == uri } }
+        if (missing.isNotEmpty()) {
+            val readable = withContext(Dispatchers.IO) { missing.filter { context.canRead(it) } }
+            val accepted = admit(uploader.state.value, readable).accepted
+            if (accepted.isNotEmpty()) uploader.add(accepted)
+            val lost = missing.size - readable.size
             if (lost > 0) notice("有 $lost 个附件读不到了,要再选一次")
         }
         uploader.state.collect { list -> saved = list.map { it.uri.toString() } }
@@ -75,7 +76,7 @@ private fun Context.keepReadable(uris: List<Uri>) {
 
 /**
  * 系统的选图(Android 11 上没有照片选择器时它自己退到系统的文件选择)、选文件与拍照。
- * 拍照的文件放在缓存里专给它的一个子目录,经 FileProvider 交给相机(res/xml/capture_paths.xml 只开这一个目录)。
+ * 拍照的文件放哪、什么时候删见 attach/Captures.kt。
  */
 @Composable
 internal fun rememberAttachmentPickers(
@@ -110,13 +111,11 @@ internal fun rememberAttachmentPickers(
         rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
             val uri = capture?.let(Uri::parse)
             capture = null
-            if (uri != null && taken) take(listOf(uri))
+            if (uri != null && taken) take(listOf(uri)) else uri?.let { discardCapture(context, it) }
         }
 
     fun shoot() {
-        val directory = File(context.cacheDir, CAPTURE_DIRECTORY).apply { mkdirs() }
-        val file = File(directory, "照片-${UUID.randomUUID().toString().take(8)}.jpg")
-        val uri = FileProvider.getUriForFile(context, context.packageName + CAPTURE_AUTHORITY_SUFFIX, file)
+        val uri = newCapture(context)
         capture = uri.toString()
         open { camera.launch(uri) }
     }
@@ -139,9 +138,3 @@ internal fun rememberAttachmentPickers(
         files = { open { files.launch(arrayOf("*/*")) } },
     )
 }
-
-/** 拍照落在缓存目录的哪个子目录(与 res/xml/capture_paths.xml 一致) */
-private const val CAPTURE_DIRECTORY = "captures"
-
-/** 与清单里 FileProvider 的 authorities 一致 */
-private const val CAPTURE_AUTHORITY_SUFFIX = ".captures"

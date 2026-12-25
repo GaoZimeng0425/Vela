@@ -190,12 +190,11 @@ internal fun ComposerBar(
         if (autofocus) focusRequester.requestFocus()
     }
 
-    var imeSeen by remember { mutableStateOf(false) }
+    val imeSeen = remember { mutableStateOf(false) }
     EndEditingWithKeyboard(
         editing = editing,
         sheetOpen = open,
         imeSeen = imeSeen,
-        onImeSeen = { imeSeen = it },
         onLeave = {
             // 换挡的小卡开着时,这一下返回是冲着它来的,一起收
             closeCard()
@@ -267,7 +266,7 @@ internal fun ComposerBar(
             setText(replaceTrailingToken(field.text, mention))
         }
         // 接着要打字:键盘收过的把它叫回来,别因为弹窗收了就退出编辑
-        imeSeen = false
+        imeSeen.value = false
         keyboard?.show()
     }
 

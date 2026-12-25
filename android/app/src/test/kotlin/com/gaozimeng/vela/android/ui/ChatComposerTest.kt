@@ -112,6 +112,18 @@ class ChatComposerTest {
         compose.onNodeWithTag("composer-surface").assertHeightIsEqualTo(ComposerCollapsedHeight)
     }
 
+    /** 收过一次键盘之后马上再点:键盘还没起来,不能当成又收了一次 */
+    @Test
+    @Config(sdk = [30])
+    fun tappingAgainRightAfterTheKeyboardHidKeepsTheFocus() {
+        type("草稿")
+        keyboard(visible = false)
+
+        compose.onNodeWithTag("composer-field").performClick()
+
+        compose.onNodeWithTag("composer-field").assertIsFocused()
+    }
+
     @Test
     fun hidingTheKeyboardLeavesTheOpenSheetAndBackWalksOutOfIt() {
         type("/resume")
