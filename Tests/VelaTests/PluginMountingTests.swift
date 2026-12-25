@@ -72,12 +72,13 @@ private struct Fixture {
     }
 
     func install(_ name: String = "folder-watch", script: String, enabled: Bool = true, extra: String = "",
-                 command: String = "/bin/sh", top: String = "", values: String = "{}", in folder: URL? = nil) throws {
+                 command: String = "/bin/sh", top: String = "", values: String = "{}", more: String = "",
+                 in folder: URL? = nil) throws {
         let code = folder ?? code
         let manifest = code.appendingPathComponent(".claude-plugin")
         try FileManager.default.createDirectory(at: manifest, withIntermediateDirectories: true)
         let service = #"{"command":"\#(command)","args":["${CLAUDE_PLUGIN_ROOT}/run.sh"]\#(extra)}"#
-        let json = #"{"name":"\#(name)",\#(top)"services":{"watch":\#(service)}}"#
+        let json = #"{"name":"\#(name)",\#(top)"services":{"watch":\#(service)\#(more)}}"#
         try Data(json.utf8).write(to: manifest.appendingPathComponent("plugin.json"))
         try Data(script.utf8).write(to: code.appendingPathComponent("run.sh"))
         try state(name, enabled: enabled, values: values, path: code)
@@ -178,6 +179,58 @@ struct PluginMountingTests {
         #expect(try #require(await fixture.mounting.reload()).contains("没套上沙箱"))
         #expect(fixture.notices.all.filter { $0.contains("没套上沙箱") }.count == 1)
         #expect(!fixture.notices.all.contains { $0.contains("folder-watch") })
+        await fixture.finish()
+    }
+
+    @Test("两个进程一个没套上、后一个套上了:摘要里仍写着;重起后都套上了才不写")
+    func partlySandboxed() async throws {
+        let probes = Collected<Int>()
+        let fixture = try await Fixture(sandbox: { _ in
+            probes.add(1)
+            return probes.all.count > 1
+        })
+        let other = #","other":{"command":"/bin/cat"}"#
+        try fixture.install(script: "cat > /dev/null", more: other)
+        let first = try #require(await fixture.mounting.reload())
+        #expect(probes.all.count == 2)
+        #expect(first.contains("没套上沙箱"), "\(first)")
+        try fixture.install(script: "cat > /dev/null", extra: #","env":{"A":"1"}"#, more: other)
+        let second = try #require(await fixture.mounting.reload())
+        #expect(!second.contains("没套上沙箱"), "\(second)")
+        await fixture.finish()
+    }
+
+    /// 一个敏感参数 `token`
+    private let tokenParameter = #""userConfig":{"token":{"type":"string","title":"t","description":"d","sensitive":true}},"#
+
+    @Test("失败原因、提示、摘要里的敏感参数值换成参数名", arguments: ["horse-battery-7", "123456", "abcd"])
+    func sensitiveInFailures(value: String) async throws {
+        let fixture = try await Fixture(clock: FastClock())
+        try fixture.install(script: "cat > /dev/null", command: "no-such-${user_config.token}",
+                            top: tokenParameter, values: #"{"token":"\#(value)"}"#)
+        let summary = try #require(await fixture.mounting.reload())
+        #expect(summary.contains("no-such-(token)") && !summary.contains(value), "\(summary)")
+        #expect(await TestWaits.until(within: .seconds(20)) { fixture.notices.all.contains { $0.contains("停下了") } })
+        #expect(fixture.notices.all.allSatisfy { !$0.contains(value) }, "\(fixture.notices.all)")
+        await fixture.finish()
+    }
+
+    @Test("插件自己打的日志同样换掉;不到 4 个字的值不换")
+    func sensitiveInLogs() async throws {
+        let fixture = try await Fixture()
+        let script = #"echo "key=$KEY short=$SHORT"; cat > /dev/null"#
+        let parameters = #""userConfig":{"token":{"type":"string","title":"t","description":"d","sensitive":true},"#
+            + #""pin":{"type":"string","title":"p","description":"d","sensitive":true}},"#
+        try fixture.install(script: script, extra: #","env":{"KEY":"${user_config.token}","SHORT":"${user_config.pin}"}"#,
+                            top: parameters, values: #"{"token":"horse-battery-7","pin":"abc"}"#)
+        _ = await fixture.mounting.reload()
+        #expect(await TestWaits.until { fixture.logs.all.contains { $0.contains("key=") } })
+        #expect(fixture.logs.all.contains { $0.hasSuffix("key=(token) short=abc") }, "\(fixture.logs.all)")
+        // 改了值之后,旧进程晚到的字里还是旧值:旧的照样换
+        try fixture.install(script: #"echo "old=horse-battery-7"; cat > /dev/null"#, top: parameters,
+                            values: #"{"token":"another-value","pin":"abc"}"#)
+        _ = await fixture.mounting.reload()
+        #expect(await TestWaits.until { fixture.logs.all.contains { $0.hasSuffix("old=(token)") } }, "\(fixture.logs.all)")
         await fixture.finish()
     }
 

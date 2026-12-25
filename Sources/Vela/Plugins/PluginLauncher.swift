@@ -29,7 +29,7 @@ struct PluginLauncher: PluginConnecting {
             environment.merge(spec.environment) { _, declared in declared }
             environment["VELA_EVENT_URL"] = endpoint.url
             environment["VELA_EVENT_TOKEN"] = token
-            let (executable, arguments) = await sandboxed(command, spec.arguments, allowing: data)
+            let (executable, arguments) = await sandboxed(process, command, spec.arguments, allowing: data)
             let label = "插件 \(plugin)/\(spec.name)"
             let child = PluginChild(release: release, forget: host.leftovers.forget)
             let process = try PluginProcess(
@@ -86,13 +86,14 @@ struct PluginLauncher: PluginConnecting {
         return isDirectory.boolValue ? "「\(command)」是个目录" : "「\(command)」没有执行权限"
     }
 
-    private func sandboxed(_ command: String, _ arguments: [String], allowing data: String) async -> (String, [String]) {
+    private func sandboxed(_ process: PluginProcessID, _ command: String, _ arguments: [String],
+                           allowing data: String) async -> (String, [String]) {
         let literal = data.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         // 后写的规则盖过先写的
         let profile = WriteSandbox.profile(home: host.home, denying: [folder.deletingLastPathComponent(), folder])
             + "\n(allow file-write* (subpath \"\(literal)\"))"
         let usable = await host.sandboxUsable(profile)
-        host.sandboxed(plugin, usable)
+        host.sandboxed(process, usable)
         guard usable else { return (command, arguments) }
         return (WriteSandbox.executable, ["-p", profile, command] + arguments)
     }
@@ -122,8 +123,8 @@ struct PluginHost: Sendable {
     var lost: @Sendable (PluginProcessID) -> Void = { _ in }
     /// 这份沙箱规则起得来吗
     var sandboxUsable: @Sendable (String) async -> Bool = { await WriteSandbox.isUsable($0) }
-    /// 这个插件的进程这次套没套上沙箱
-    var sandboxed: @Sendable (String, Bool) -> Void = { _, _ in }
+    /// 这个进程这次套没套上沙箱
+    var sandboxed: @Sendable (PluginProcessID, Bool) -> Void = { _, _ in }
 }
 
 /// 在跑的进程名册:应用退出时一次收完。收过之后不让新的进来

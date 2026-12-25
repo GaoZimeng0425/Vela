@@ -12,6 +12,14 @@ extension ConfigReloader {
         return report
     }
 
+    /// 插件重起完才清:在这之前点的同意是对旧插件的
+    static func forgettingPluginConsent(_ conversations: ConversationBook,
+                                        reload: () async -> String?) async -> String? {
+        let summary = await reload()
+        conversations.forgetAll(prefix: "mcp-tool:plugin_")
+        return summary
+    }
+
     /// 组装根用的接线:~/.vela 下的 agents、skills,MCP 重连,钩子规则重读,干活 Agent 换好后按全部类型换默认路由表与规则、装进 hub;
     /// 主 Agent 的配置也换(下一轮生效),挂了 MCP 的按新配置重新接工具目录
     static func live(mcp: MCPMounting, hooks: HookMounting,
@@ -38,10 +46,6 @@ extension ConfigReloader {
                 return (swap, routeProblem)
             },
             replaceMain: { profile in agents.main.replace(profile) { mcp.tools(for: $0, local: mainLocal($0)) } },
-            reloadPlugins: {
-                let summary = await plugins.reload()
-                conversations.forgetAll(prefix: "mcp-tool:plugin_") // 重起要等一会儿:这当口对旧插件点的同意也不留
-                return summary
-            }))
+            reloadPlugins: { await forgettingPluginConsent(conversations) { await plugins.reload() } }))
     }
 }
