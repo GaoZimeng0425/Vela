@@ -1,6 +1,7 @@
 import EventCore
 import Foundation
 import MCPServer
+import Plugins
 import Session
 import TaskBoard
 
@@ -15,6 +16,7 @@ enum AgentProfileFile {
         var tools: Tools?
         var skills: [String]?
         var mcp: [String]?
+        var plugins: [String]?
         var observesScreen: ScreenObservation?
         var usesScreen: Bool?
         var maxConcurrent: Int?
@@ -22,12 +24,12 @@ enum AgentProfileFile {
         /// 一个字段都没写
         var isBlank: Bool {
             summary == nil && systemPrompt == nil && tools == nil && skills == nil && mcp == nil
-                && observesScreen == nil && usesScreen == nil && maxConcurrent == nil
+                && plugins == nil && observesScreen == nil && usesScreen == nil && maxConcurrent == nil
         }
     }
 
     static let allowedKeys: Set<String> = [
-        "summary", "systemPrompt", "tools", "skills", "mcp", "observesScreen", "usesScreen", "maxConcurrent",
+        "summary", "systemPrompt", "tools", "skills", "mcp", "plugins", "observesScreen", "usesScreen", "maxConcurrent",
     ]
     static let maxFileBytes = 256 * 1024
     /// `observesScreen` 的第三种写法:第一次用到屏幕之后才看
@@ -86,6 +88,8 @@ enum AgentProfileFile {
                                 problems: &problems)
         draft.mcp = nameList(object["mcp"], key: "mcp", valid: MCPServerConfig.isValidName,
                              rule: "1–32 个小写字母、数字、- 或 _,以字母或数字开头,不含连续下划线", problems: &problems)
+        draft.plugins = nameList(object["plugins"], key: "plugins", valid: PluginName.isValid,
+                                 rule: "1–32 个小写字母、数字或 -", problems: &problems)
         switch object["observesScreen"] {
         case nil: break
         case .bool(let flag)?: draft.observesScreen = flag ? .everyStep : .never
@@ -298,6 +302,7 @@ enum AgentProfileStore {
             usesScreen: draft.usesScreen ?? builtin?.usesScreen ?? true,
             maxConcurrent: draft.maxConcurrent ?? builtin?.maxConcurrent ?? 1,
             skillNames: draft.skills ?? builtin?.skillNames ?? [],
-            mcpServers: draft.mcp ?? builtin?.mcpServers ?? []))
+            mcpServers: draft.mcp ?? builtin?.mcpServers ?? [],
+            plugins: draft.plugins ?? builtin?.plugins ?? []))
     }
 }

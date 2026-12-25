@@ -14,12 +14,14 @@ struct PluginLauncher: PluginConnecting {
 
     func spawn(_ spec: PluginProcessSpec, onExit: @escaping @Sendable (String) -> Void) async throws -> any PluginRunning {
         try prepareData()
-        let endpoint = try await host.endpoint(PluginProcessID(plugin: plugin, service: spec.name))
+        let process = PluginProcessID(plugin: plugin, service: spec.name)
+        let endpoint = try await host.endpoint(process)
         let token = endpoint.token
         host.watch(token)
         let release: @Sendable () -> Void = { [host] in
             endpoint.revoke()
             host.unwatch(token)
+            host.lost(process)
         }
         do {
             var environment = await host.environment()
@@ -100,6 +102,8 @@ struct PluginHost: Sendable {
     let notice: @Sendable (String) -> Void
     let leftovers: PluginLeftovers
     let processes: PluginProcesses
+    /// 这个进程没了:它手上的动作要有个交代
+    var lost: @Sendable (PluginProcessID) -> Void = { _ in }
 }
 
 /// 在跑的进程名册:应用退出时一次收完。收过之后不让新的进来

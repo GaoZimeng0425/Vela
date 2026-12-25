@@ -137,8 +137,11 @@ public struct RuleTableGateKeeper: GateKeeping {
         if hasHiddenCharactersInText(arguments.replacingOccurrences(of: "\n", with: "")) {
             return .reject(reason: "MCP 工具的参数里有不可见或双向控制字符,放行卡显示会与实际执行不一致,已拒绝")
         }
+        // 插件的动作与工具用的是同一个前缀(ADR-0045);mcp.json 里不许有 plugin_ 开头的名字
+        let asking = parts.server.hasPrefix("plugin_")
+            ? "让插件「\(parts.server.dropFirst("plugin_".count))」做「\(parts.tool)」" : "调用 MCP 工具「\(parts.server) / \(parts.tool)」"
         return .confirm(ruleID: mcpToolRulePrefix + "\(parts.server)/\(parts.tool)",
-                        reason: "调用 MCP 工具「\(parts.server) / \(parts.tool)」?同一件任务里这个工具只问一次\n参数:\(arguments)")
+                        reason: "\(asking)?同一件任务里这个工具只问一次\n参数:\(arguments)")
     }
 
     static func isEnterLike(_ chord: KeyChord.Parsed) -> Bool {

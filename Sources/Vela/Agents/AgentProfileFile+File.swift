@@ -22,7 +22,7 @@ extension AgentProfileFile.Draft {
     /// `base` 是内建的那一份;没有内建的(新 agent)是 nil,与默认值比。改了内建的哪一项,文件里就只有哪一项,
     /// 没改的沿用内建——内建以后更新了,没改的那些跟着变。文字留空的、工具选「沿用内建」的也不写。
     /// 主 Agent 一次只跑一轮:maxConcurrent 在它的文件里写了算错(ADR-0037),所以永远不写,不管表单里填的是什么
-    init(summary: String, systemPrompt: String, tools: Tools?, skills: [String], mcp: [String],
+    init(summary: String, systemPrompt: String, tools: Tools?, skills: [String], mcp: [String], plugins: [String] = [],
          observesScreen: ScreenObservation, usesScreen: Bool, maxConcurrent: Int, base: AgentProfile?) {
         func written(_ text: String, against builtin: String?) -> String? {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -33,6 +33,7 @@ extension AgentProfileFile.Draft {
         self.tools = tools == base?.toolNames.map(Tools.only) ? nil : tools
         self.skills = skills == (base?.skillNames ?? []) ? nil : skills
         self.mcp = mcp == (base?.mcpServers ?? []) ? nil : mcp
+        self.plugins = plugins == (base?.plugins ?? []) ? nil : plugins
         let isMain = base?.id == AgentProfile.mainID
         self.observesScreen = observesScreen != (base?.observesScreen ?? .everyStep) ? observesScreen : nil
         self.usesScreen = usesScreen != (base?.usesScreen ?? true) ? usesScreen : nil
@@ -74,6 +75,7 @@ private struct File: Encodable {
     let tools: FileTools?
     let skills: [String]?
     let mcp: [String]?
+    let plugins: [String]?
     let observesScreen: FileObservation?
     let usesScreen: Bool?
     let maxConcurrent: Int?
@@ -89,6 +91,7 @@ private struct File: Encodable {
         }
         skills = draft.skills
         mcp = draft.mcp
+        plugins = draft.plugins
         observesScreen = draft.observesScreen.map(FileObservation.init)
         usesScreen = draft.usesScreen
         maxConcurrent = draft.maxConcurrent

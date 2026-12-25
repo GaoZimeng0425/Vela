@@ -1,6 +1,8 @@
+import AgentCore
 import EventCore
 import Foundation
 import Plugins
+import Session
 import Synchronization
 
 /// 插件的接线(ADR-0045):扫 `~/.vela/plugins`,每个开着的一个 PluginService;`/events` 入口在头一个进程要起时才开。
@@ -17,12 +19,19 @@ actor PluginMounting {
         let log: @Sendable (String) -> Void
         /// 对话窗口里的一行
         let notice: @Sendable (String) -> Void
+        var clock: any PluginClock = SystemPluginClock()
+        /// 动作参数里的密钥引用换成真值
+        var reveal: @Sendable (Data) async -> Result<Data, PluginRevealFailure> = { .success($0) }
+        /// 服务回的话先过密钥那一层
+        var screen: @Sendable (String) async -> String = { $0 }
     }
 
     /// 别的线程要碰的:入口看到的动静找到插件,退出时收进程
     private struct Board {
         var services: [String: PluginService] = [:]
         var instructions: [String: String] = [:]
+        /// 开着、起得来的插件里能给 agent 用的动作
+        var actions: [String: [PluginActionEntry]] = [:]
         var events: PluginEventSource?
     }
 
@@ -34,7 +43,8 @@ actor PluginMounting {
     private let parts: Parts
     private let store: PluginStore
     private let leftovers: PluginLeftovers
-    private nonisolated let shared = Shared()
+    private nonisolated let ledger: PluginActionLedger
+    private nonisolated let shared: Shared
     private var plans: [String: PluginPlan] = [:]
     private var listening: Task<(source: PluginEventSource, port: UInt16), Error>?
     private var tail: Task<String?, Never>?
@@ -43,6 +53,15 @@ actor PluginMounting {
         self.parts = parts
         store = PluginStore(root: parts.root)
         leftovers = PluginLeftovers(file: parts.root.appendingPathComponent(".running.json"))
+        let shared = Shared()
+        self.shared = shared
+        ledger = PluginActionLedger(.init(
+            clock: parts.clock,
+            availability: { process in
+                guard let service = shared.board.withLock({ $0.services[process.plugin] }) else { return .off }
+                return service.isConnected(process.service) ? .ready : .notReady
+            },
+            reveal: parts.reveal, screen: parts.screen))
     }
 
     /// 启动时一次:先清掉上次残留的进程,再起开着的
@@ -76,6 +95,36 @@ actor PluginMounting {
         shared.processes.terminateAll()
     }
 
+    // MARK: - 动作
+
+    /// 这个 agent 的工具目录:挂了插件的,接上那几个插件的动作。`handle`:它此刻的产出句柄
+    nonisolated func tools(for profile: AgentProfile, local: any ToolExecuting, caller: PluginCaller,
+                           handle: @escaping @MainActor @Sendable () -> EmitHandle?,
+                           asked: @escaping @MainActor @Sendable (String, Bool) -> Void = { _, _ in }) -> any ToolExecuting {
+        let names = profile.plugins
+        guard !names.isEmpty else { return local }
+        let shared = shared
+        let actions: @Sendable () -> [PluginActionEntry] = {
+            shared.board.withLock { board in names.flatMap { board.actions[$0] ?? [] } }
+        }
+        // 插件的排前面:认不出的 mcp__ 名字仍旧落到原来最后那一份上
+        return CombinedTools([PluginActionTools(caller: caller, actions: actions, ledger: ledger, handle: handle,
+                                                asked: asked), local])
+    }
+
+    /// 做成了、还没告诉过这个 agent 的那几行
+    nonisolated func notes(for caller: PluginCaller) async -> [String] {
+        await ledger.takeCompleted(for: caller).map(PluginOutcome.note)
+    }
+
+    /// 先给上次没有结果的补失败,再接上插件节点(设计 c.5)
+    nonisolated func connect(to hub: EventHub, boundary: Int) async {
+        await PluginActionRecovery.run(hub: hub)
+        await hub.connect(PluginNode(startupBoundary: boundary) { [ledger] number, handle in
+            await ledger.offer(number, handle: handle)
+        })
+    }
+
     func state(of name: String) -> PluginState? {
         shared.board.withLock { $0.services[name] }?.state
     }
@@ -89,6 +138,12 @@ actor PluginMounting {
             board.instructions = Dictionary(uniqueKeysWithValues: installed.compactMap { plugin in
                 plugin.record?.reportInstruction.map { (plugin.name, $0) }
             })
+        }
+        let actions = plans.mapValues { plan -> [PluginProcessSpec] in
+            if case .ready(let specs) = plan.verdict { specs } else { [] }
+        }
+        shared.board.withLock { board in
+            board.actions = Dictionary(uniqueKeysWithValues: actions.map { ($0.key, Self.usable($0.value, plugin: $0.key)) })
         }
         await stopUnwanted()
         let running = plans.compactMap { name, plan -> PluginService? in
@@ -108,6 +163,14 @@ actor PluginMounting {
         return "插件:" + lines.joined(separator: ";")
     }
 
+    /// 作者建议每次都问、或不允许的,这一版做不到照办:先不给 agent 用
+    private static func usable(_ specs: [PluginProcessSpec], plugin: String) -> [PluginActionEntry] {
+        specs.flatMap { spec in
+            spec.actions.filter { $0.suggested != .ask && $0.suggested != .deny }
+                .map { PluginActionEntry(process: PluginProcessID(plugin: plugin, service: spec.name), action: $0) }
+        }
+    }
+
     private func isStopped(_ service: PluginService) -> Bool {
         if case .failed(let failure) = service.state { failure.retryAt == nil } else { false }
     }
@@ -120,6 +183,7 @@ actor PluginMounting {
             }
         }
         for (name, service) in unwanted {
+            await ledger.drain(name, limit: .seconds(3))
             service.stop()
             await service.settled()
             shared.board.withLock { $0.services[name] = nil }
@@ -134,6 +198,9 @@ actor PluginMounting {
         let service = PluginService(
             launch: { [weak self] in try await self?.current(name) ?? .services([]) },
             connection: launcher,
+            onDisconnected: { [ledger] process in
+                Task { await ledger.disconnected(PluginProcessID(plugin: name, service: process)) }
+            },
             onChange: { state in
                 guard case .failed(let failure) = state, failure.retryAt == nil else { return }
                 notice("插件「\(name)」停下了:\(failure.reason)。改好后 /reload 再试")
@@ -168,7 +235,8 @@ actor PluginMounting {
                 return try await self.endpoint(for: process)
             },
             watch: parts.watch, unwatch: parts.unwatch, log: parts.log, notice: parts.notice,
-            leftovers: leftovers, processes: shared.processes)
+            leftovers: leftovers, processes: shared.processes,
+            lost: { [ledger] process in Task { await ledger.lose(process) } })
     }
 
     // MARK: - /events 入口
@@ -202,7 +270,7 @@ actor PluginMounting {
     private func makeSource() -> PluginEventSource {
         let shared = shared
         return PluginEventSource(
-            exchange: NoPluginActions(),
+            exchange: ledger,
             instruction: { plugin in
                 shared.board.withLock { $0.instructions[plugin] } ?? PluginEventSource.defaultInstruction
             },
@@ -229,17 +297,5 @@ actor PluginMounting {
         old.source.stop()
         self.listening = nil
         shared.board.withLock { Array($0.services.values) }.forEach { $0.restart() }
-    }
-}
-
-/// 动作还没接上时入口对面的那一方:没有动作可领
-private struct NoPluginActions: PluginActionExchange {
-    func next(for process: PluginProcessID, waiting: Duration) async -> PluginJob? {
-        try? await Task.sleep(for: waiting)
-        return nil
-    }
-
-    func report(_ number: String, from process: PluginProcessID, ok: Bool, content: String) async -> IntakeOutcome? {
-        nil
     }
 }

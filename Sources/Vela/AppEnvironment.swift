@@ -472,10 +472,19 @@ final class AppEnvironment: ObservableObject {
         // 主 Agent 与电脑操作干活 Agent 同一套执行工具(带填密钥真值、按有没有视觉模型过滤),外加它自己那几个;
         // 它自己那几个不填真值:派活说明里留着引用,干活 Agent 动手时才换
         let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools)
+        let plugins = PluginMounting.live(hub: eventHub, secrets: secrets) { [chatFeed] text in
+            Task { @MainActor in chatFeed.addNotice(text) }
+        }
+        self.plugins = plugins
+        // 主 Agent 的工具目录:挂了插件的,插件动作接在它本机那几个前面(换配置时照这个重算)
+        let mainCatalog: @MainActor (AgentProfile) -> any ToolExecuting = { profile in
+            plugins.tools(for: profile, local: mainLocal, caller: .main, handle: { mainTools.currentHandle })
+        }
         let main = MainAgentRunner(
             profile: mainProfile,
             // 与干活 Agent 同一个接法:配置里挂了 MCP server 的,工具目录后面接上它的 MCP 工具,每轮开头按需拉起
-            model: brainModel, tools: mcp.tools(for: mainProfile, local: mainLocal), status: statusArbiter.presenter(for: .mainAgent), sound: sound,
+            model: brainModel, tools: mcp.tools(for: mainProfile, local: mainCatalog(mainProfile)),
+            status: statusArbiter.presenter(for: .mainAgent), sound: sound,
             tts: AVSpeechSynthesizerAdapter(),
             sessions: sessions, // 会话核心;重启后从这里接回上一场对话(ADR-0033 第 11.6 节)
             modelName: models.decisionModelName, feed: chatFeed,
@@ -497,7 +506,7 @@ final class AppEnvironment: ObservableObject {
                                         windowChanged: { [weak chatFeed] in chatFeed?.setContextWindow($0) })
         let agents = AgentAssembly(.init(
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
-            approvals: approvals, sessions: sessions, mcp: mcp, upgrade: upgrade,
+            approvals: approvals, sessions: sessions, mcp: mcp, plugins: plugins, upgrade: upgrade,
             releasePointing: { snapshotter.releasePointing() },
             clearScreenshots: { [pointingScreenshots] in pointingScreenshots.clear() }, archiver: memoryArchiver,
             power: PowerAssertionKeeper(asserting: IOKitPowerAssertion())))
@@ -548,12 +557,8 @@ final class AppEnvironment: ObservableObject {
         self.commands = commands
         // 运行中重新加载(/reload,ADR-0031):MCP 重连、skill 重扫、干活 Agent 换 profile 与路由、主 Agent 换配置(下一轮生效)
         // 建在手机遥控的接线之前:手机来的 /reload 也走它
-        let plugins = PluginMounting.live(hub: eventHub, secrets: secrets) { [chatFeed] text in
-            Task { @MainActor in chatFeed.addNotice(text) }
-        }
-        self.plugins = plugins
         let configReloader = ConfigReloader.live(mcp: mcp, hooks: hooks, makeWorker: makeWorker, agents: agents,
-                                                 mainLocal: mainLocal, triggers: triggers, routes: routeLoader, plugins: plugins)
+                                                 mainLocal: mainCatalog, triggers: triggers, routes: routeLoader, plugins: plugins)
         self.configReloader = configReloader
         // 手机遥控(ADR-0036):令牌落在这里,第一次打开「手机」页的开关才生成;上次退出时开着,启动就把监听打开。
         // 对话服务经 extraServices 注册:发话走打字入口(带 via,ADR-0036 第 3.4 节),停止走上面那条 Esc 路

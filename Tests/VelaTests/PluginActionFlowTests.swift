@@ -1,0 +1,170 @@
+import EventCore
+import Foundation
+import Session
+import StatusSurface
+import Testing
+import TestTempRoot
+@testable import AgentCore
+@testable import TaskBoard
+@testable import Vela
+
+/// 整条路:agent 调插件的动作 → 真进程(/bin/sh + curl)领走、回话 → 结果回到叫它的那一方
+@MainActor
+@Suite("插件动作整条路", .serialized, .timeLimit(.minutes(1)))
+struct PluginActionFlowTests {
+    typealias Model = WorkerAgentPoolTests.Model
+
+    private static let script = """
+    i=0
+    while [ $i -lt 20 ]; do
+      i=$((i+1))
+      job=$(curl -s -m 30 -H "Authorization: Bearer $VELA_EVENT_TOKEN" "$VELA_EVENT_URL") || break
+      n=$(printf %s "$job" | sed -n 's/.*"action":"\\([a-z0-9]*\\)".*/\\1/p')
+      [ -n "$n" ] || continue
+      body="{\\"action\\":\\"$n\\",\\"ok\\":true,\\"content\\":\\"回话-$n\\"}"
+      curl -s -m 5 -H "Authorization: Bearer $VELA_EVENT_TOKEN" -d "$body" "$VELA_EVENT_URL" >/dev/null
+    done
+    cat >/dev/null
+    """
+
+    private final class Panel: StatusPresenting {
+        var onGateDecision: (@MainActor (Bool) -> Void)?
+        func show(_ phase: SessionPhase) {}
+        func showHeard(_ text: String?) {}
+    }
+
+    private struct Rig {
+        let base: URL
+        let store: EventStore
+        let main: MainAgentRunner
+        let agents: AgentAssembly
+        let plugins: PluginMounting
+        let feed: ChatFeed
+    }
+
+    private static let actions = #"""
+    ,"actions":[{"name":"rename_file","description":"改名","inputSchema":{"type":"object","properties":{"name":{"type":"string"}}}},
+    {"name":"list_files","description":"列文件","answers":true,"inputSchema":{"type":"object","properties":{}}},
+    {"name":"wipe","description":"清空","permission":"ask","inputSchema":{"type":"object","properties":{}}}]
+    """#
+
+    private func install(_ base: URL) throws {
+        let code = base.appendingPathComponent("code")
+        let folder = base.appendingPathComponent("plugins/box")
+        try FileManager.default.createDirectory(at: code.appendingPathComponent(".claude-plugin"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let manifest = #"{"name":"box","services":{"s":{"command":"/bin/sh","args":["${CLAUDE_PLUGIN_ROOT}/run.sh"]"#
+            + Self.actions.replacingOccurrences(of: "\n", with: "") + "}}}"
+        try Data(manifest.utf8).write(to: code.appendingPathComponent(".claude-plugin/plugin.json"))
+        try Data(Self.script.utf8).write(to: code.appendingPathComponent("run.sh"))
+        let state = #"{"version":1,"source":{"kind":"folder","path":"\#(code.path)"},"enabled":true,"values":{}}"#
+        try Data(state.utf8).write(to: folder.appendingPathComponent("state.json"))
+    }
+
+    private func makeRig(main mainModel: Model, worker workerModel: Model, workerPlugins: [String] = []) async throws -> Rig {
+        let base = TestTempRoot.url.appendingPathComponent("plugin-flow-\(UUID().uuidString)")
+        try install(base)
+        let store = EventStore.inMemory()
+        let hub = EventHub(store: store, routes: BuiltinRoutes.table)
+        let plugins = PluginMounting(.init(
+            root: base.appendingPathComponent("plugins"), home: base,
+            environment: { ["HOME": base.path, "PATH": "/usr/bin:/bin"] },
+            deliver: { await hub.submit($0, from: PluginRoutes.nodeID) },
+            watch: { _ in }, unwatch: { _ in }, log: { _ in }, notice: { _ in }))
+        let board = TaskLedger(appSource: BuiltinRoutes.appSource)
+        let startup = Task { await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in }) }
+        let feed = ChatFeed()
+        let approvals = TaskCardApprover()
+        let permissions = PermissionState(mode: .autoApprove)
+        let sessions = try AgentSessions(root: base.appendingPathComponent("sessions")) { _ in }
+        let workers = AgentProfile.builtinWorkers.map { builtin in
+            let profile = AgentProfile(id: builtin.id, summary: builtin.summary, systemPrompt: "干活",
+                                       usesScreen: false, plugins: workerPlugins)
+            return WorkerAgentRunner(profile: profile, occupancy: ScreenOccupancy(), model: workerModel,
+                                     tools: WorkerAgentPoolTests.Tools(), sensors: WorkerAgentPoolTests.Screen(),
+                                     approvals: approvals, permissions: permissions,
+                                     frontmostBundleID: { nil }, landing: { $0 }, sessions: sessions)
+        }
+        let tools = AgentAssembly.mainTools(routes: BuiltinRoutes.table, board: board)
+        let profile = AgentProfile(id: "main", summary: "主", systemPrompt: "测试", plugins: ["box"])
+        let catalog = plugins.tools(for: profile, local: tools, caller: .main, handle: { tools.currentHandle })
+        let main = MainAgentRunner(profile: profile, model: mainModel, tools: catalog, status: Panel(),
+                                   sessions: sessions, feed: feed, approvals: approvals, permissions: permissions)
+        let agents = AgentAssembly(.init(hub: hub, board: board, feed: feed, main: main, tools: tools, workers: workers,
+                                         approvals: approvals, sessions: sessions, plugins: plugins,
+                                         releasePointing: {}))
+        await agents.start(after: startup)
+        await plugins.start()
+        #expect(await wait { await plugins.state(of: "box") == .connected(services: 1) })
+        return Rig(base: base, store: store, main: main, agents: agents, plugins: plugins, feed: feed)
+    }
+
+    /// 最多等 20 秒
+    private func wait(_ condition: () async -> Bool) async -> Bool {
+        for _ in 0..<1000 {
+            if await condition() { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return false
+    }
+
+    private func finish(_ rig: Rig) {
+        rig.plugins.stopForExit()
+        try? FileManager.default.removeItem(at: rig.base)
+    }
+
+    private func texts(_ model: Model) -> [String] {
+        model.requests.flatMap(\.items).map { "\($0)" }
+    }
+
+    private func call(_ name: String, _ args: [String: String] = [:]) -> AssistantMessage {
+        MainAgentNodeTests.call(name, args)
+    }
+
+    @Test("主 Agent:改名交出去当场返回;做成了不为它开一轮,下一次说话带上一行;要确认的动作不在目录里")
+    func mainAction() async throws {
+        let model = Model([call("mcp__plugin_box__rename_file", ["name": "a"]), WorkerAgentPoolTests.say("交给插件了"),
+                           WorkerAgentPoolTests.say("嗯")])
+        let rig = try await makeRig(main: model, worker: Model([WorkerAgentPoolTests.say("x")]))
+        defer { finish(rig) }
+        rig.agents.entries.typed("改个名")
+        #expect(await wait { (try? rig.store.events(ofType: "outcome.*").events.count) == 1 })
+        #expect(await wait { !rig.main.isRunning && model.requests.count >= 2 })
+        let names = model.requests[0].tools.map(\.name)
+        #expect(names.contains("mcp__plugin_box__rename_file") && !names.contains("mcp__plugin_box__wipe"))
+        #expect(texts(model).contains { $0.contains("交给插件「box」了") })
+        #expect(model.requests.count == 2)
+        rig.agents.entries.typed("好了吗")
+        #expect(await wait { model.requests.count == 3 })
+        #expect(model.requests[2].items.contains { "\($0)".contains("box 的 rename_file 做成了") })
+        #expect(rig.feed.messages.contains { "\($0)".contains("box 的 rename_file 做成了") })
+    }
+
+    @Test("主 Agent:问出去的,内容到了叫醒它")
+    func mainAnswer() async throws {
+        let model = Model([call("mcp__plugin_box__list_files"), WorkerAgentPoolTests.say("在查"),
+                           WorkerAgentPoolTests.say("查到了")])
+        let rig = try await makeRig(main: model, worker: Model([WorkerAgentPoolTests.say("x")]))
+        defer { finish(rig) }
+        rig.agents.entries.typed("有哪些文件")
+        #expect(await wait { model.requests.count == 3 })
+        let woken = model.requests[2].items.map { "\($0)" }
+        #expect(woken.contains { $0.contains("box 的 list_files 有结果了") && $0.contains("回话-") })
+    }
+
+    @Test("干活 Agent:问出去说完了先不交结果,内容到了接着做完")
+    func workerWaitsForAnswer() async throws {
+        let mainModel = Model([call("dispatch_task", ["kind": "desktop", "instruction": "数文件"]),
+                               WorkerAgentPoolTests.say("派了")])
+        let worker = Model([call("mcp__plugin_box__list_files"), WorkerAgentPoolTests.say("在查"),
+                            WorkerAgentPoolTests.say("数完了")])
+        let rig = try await makeRig(main: mainModel, worker: worker, workerPlugins: ["box"])
+        defer { finish(rig) }
+        rig.agents.entries.typed("数一下")
+        #expect(await wait { (try? rig.store.events(ofType: "task.completed").events.count) == 1 })
+        try #require(worker.requests.count == 3)
+        #expect(worker.requests[2].items.contains { "\($0)".contains("有结果了") })
+        let done = try #require(try rig.store.events(ofType: "task.completed").events.first)
+        #expect(MainAgentPort.fields(done.body)["conclusion"] == "数完了")
+    }
+}

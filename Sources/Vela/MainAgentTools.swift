@@ -86,6 +86,9 @@ final class MainAgentTools: ToolExecuting {
     /// 组装根接好主 Agent 的口之后再交进来(工具与口互相引用,先建工具后建口)
     func attach(_ port: MainAgentPort) { self.port = port }
 
+    /// 这一轮的产出句柄(插件动作工具发事件用);还没接上为 nil
+    var currentHandle: EmitHandle? { port?.currentHandle }
+
     nonisolated func execute(_ call: ToolCall) async throws -> ToolResult {
         await perform(call)
     }

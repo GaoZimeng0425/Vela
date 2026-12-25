@@ -29,6 +29,8 @@ public struct AgentProfile: Sendable, Equatable {
     /// 挂载的 MCP server(ADR-0018),按 `mcp.json` 里的名字:这些 server 的工具进这件 agent 的工具目录,
     /// 由 `toolNames` 与内建工具同一份白名单过滤。空 = 不挂
     public let mcpServers: [String]
+    /// 能用哪些插件(ADR-0045),按插件名:它们的动作进这个 agent 的工具目录。空 = 不用
+    public let plugins: [String]
     /// 看不看屏幕、什么时候看
     public let observesScreen: ScreenObservation
     /// 会动键鼠、抢前台:开工就占住屏幕,全机同一时刻只跑一件——两个 agent 同时对同一块屏幕点击打字会互相干扰(4.2 第 5 条)。
@@ -39,13 +41,14 @@ public struct AgentProfile: Sendable, Equatable {
 
     public init(id: String, summary: String, systemPrompt: String, toolNames: Set<String>? = nil,
                 observesScreen: ScreenObservation = .everyStep, usesScreen: Bool = true, maxConcurrent: Int = 1,
-                skillNames: [String] = [], mcpServers: [String] = []) {
+                skillNames: [String] = [], mcpServers: [String] = [], plugins: [String] = []) {
         self.id = id
         self.summary = summary
         self.systemPrompt = systemPrompt
         self.toolNames = toolNames
         self.skillNames = skillNames
         self.mcpServers = mcpServers
+        self.plugins = plugins
         self.observesScreen = observesScreen
         self.usesScreen = usesScreen
         self.maxConcurrent = max(1, maxConcurrent)

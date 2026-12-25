@@ -62,6 +62,15 @@ struct MCPGateTests {
         #expect(reason.contains("bug"))
     }
 
+    @Test("插件的动作说成让哪个插件做什么,规则 id 照旧")
+    func pluginWording() {
+        guard case .confirm(let ruleID, let reason) = verdict("mcp__plugin_slack__reply", .object([:])) else {
+            Issue.record("没要放行"); return
+        }
+        #expect(ruleID == "mcp-tool:plugin_slack/reply")
+        #expect(reason.hasPrefix("让插件「slack」做「reply」?"))
+    }
+
     @Test("没有参数:卡上写明空对象")
     func noArguments() {
         guard case .confirm(_, let reason) = verdict("mcp__fs__list", .object([:])) else { Issue.record("没要放行"); return }

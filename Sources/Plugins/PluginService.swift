@@ -11,6 +11,7 @@ public final class PluginService: Sendable {
         var generation = 0
         var events: [Event] = []
         var state: PluginState = .off
+        var connected: Set<String> = []
         /// 递进来几回、处理到第几回:`settled` 靠它
         var requested = 0
         var handled = 0
@@ -38,16 +39,19 @@ public final class PluginService: Sendable {
     private let connection: any PluginConnecting
     private let clock: any PluginClock
     private let onChange: @Sendable (PluginState) -> Void
+    private let onDisconnected: @Sendable (String) -> Void
     private let inbox = Mutex(Inbox())
     private let pokes: AsyncStream<Void>.Continuation
 
     public init(launch: @escaping @Sendable () async throws -> PluginLaunch, connection: any PluginConnecting,
                 clock: any PluginClock = SystemPluginClock(),
+                onDisconnected: @escaping @Sendable (String) -> Void = { _ in },
                 onChange: @escaping @Sendable (PluginState) -> Void = { _ in }) {
         self.launch = launch
         self.connection = connection
         self.clock = clock
         self.onChange = onChange
+        self.onDisconnected = onDisconnected
         let (stream, continuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         pokes = continuation
         Task { [weak self] in
@@ -65,6 +69,11 @@ public final class PluginService: Sendable {
     }
 
     public var state: PluginState { inbox.withLock { $0.state } }
+
+    /// 这个进程此刻接没接入
+    public func isConnected(_ service: String) -> Bool {
+        inbox.withLock { $0.connected.contains(service) }
+    }
 
     public func start() {
         submit { $0.running = true }
@@ -202,10 +211,12 @@ public final class PluginService: Sendable {
         } else {
             .off
         }
-        let changed = inbox.withLock { inbox in
-            defer { inbox.state = state }
-            return inbox.state != state
+        let connected = Set(machine.supervisions.filter { $0.value.connected }.keys)
+        let (changed, lost) = inbox.withLock { inbox in
+            defer { (inbox.state, inbox.connected) = (state, connected) }
+            return (inbox.state != state, inbox.connected.subtracting(connected))
         }
+        lost.sorted().forEach(onDisconnected)
         if changed { onChange(state) }
     }
 

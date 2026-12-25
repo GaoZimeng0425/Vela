@@ -1,6 +1,7 @@
 import EventCore
 import Foundation
 import MCPServer
+import SecretVault
 import Session
 
 extension PluginMounting {
@@ -20,6 +21,28 @@ extension PluginMounting {
             deliver: { await hub.submit($0, from: PluginRoutes.nodeID) },
             watch: { secrets.watch($0) }, unwatch: { secrets.unwatch($0) },
             log: { DebugLog.write(secrets.redactForDisk($0)) },
-            notice: chat))
+            notice: chat,
+            reveal: { await reveal($0, with: secrets) },
+            screen: { await screen($0, with: secrets) }))
+    }
+
+    /// 交给服务之前把参数里的密钥引用换成真值;缺一个就不交
+    static func reveal(_ arguments: Data, with secrets: SecretMasker) async -> Result<Data, PluginRevealFailure> {
+        let refs = SecretRef.all(in: String(decoding: arguments, as: UTF8.self))
+        guard !refs.isEmpty else { return .success(arguments) }
+        guard case .found(let values) = await secrets.values(of: refs),
+              let decoded = try? JSONDecoder().decode(JSON.self, from: arguments),
+              let filled = try? JSONEncoder().encode(decoded.mappingStrings { SecretRef.replacing(in: $0) { values[$0] } })
+        else {
+            return .failure(PluginRevealFailure(reason: "参数里的密钥已经不在了(Vela 重启过就会这样),没有做。请用户把密钥再说一遍。"))
+        }
+        return .success(filled)
+    }
+
+    /// 服务回的话是外来文字,走插件事件那一层:认出的密钥换成引用,字面的引用记号不作数
+    static func screen(_ content: String, with secrets: SecretMasker) async -> String {
+        let masked = await secrets.mask(SourceEvent(id: "", type: "plugin.reply", summary: "", body: .string(content)))
+        if case .string(let text) = masked.body { return text }
+        return content
     }
 }

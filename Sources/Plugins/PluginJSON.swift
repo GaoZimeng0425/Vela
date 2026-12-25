@@ -44,8 +44,8 @@ enum PluginJSON {
 }
 
 /// 插件名与 services 名的规则
-enum PluginName {
-    static func isValid(_ name: String) -> Bool {
+public enum PluginName {
+    public static func isValid(_ name: String) -> Bool {
         (1...32).contains(name.utf8.count) && name.allSatisfy { $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == "-") }
     }
 
