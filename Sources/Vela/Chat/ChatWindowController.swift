@@ -22,6 +22,8 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     private var isPickingFiles = false
 
+    /// 会话附件目录里一张图的位置(名字、会话编号);气泡的缩略图用
+    private let attachmentImage: (String, String) -> URL?
     private let taskActions: ChatTaskActions
     /// 输入框下方的权限档菜单(ADR-0025);nil = 不出
     private let permissions: PermissionOptions?
@@ -34,7 +36,10 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     init(feed: ChatFeed, voice: ChatVoiceInput, clocks: TurnClockMonitor? = nil, permissions: PermissionOptions? = nil,
          taskActions: ChatTaskActions = .inert, pinDefaults: UserDefaults = .standard,
-         commands: ComposerCommandActions = .inert, store: AttachmentStore = .standard, onSend: @escaping (String, [InputAttachment]) -> Void) {
+         commands: ComposerCommandActions = .inert, store: AttachmentStore = .standard,
+         attachmentImage: @escaping (String, String) -> URL? = { _, _ in nil },
+         onSend: @escaping (String, [InputAttachment]) -> Void) {
+        self.attachmentImage = attachmentImage
         self.feed = feed
         self.input = ChatInputModel(store: store)
         self.voice = voice
@@ -134,7 +139,8 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         let content = ChatView(feed: feed, input: input, pin: pin, voice: voice, onSend: onSend,
-                               taskActions: taskActions, permissions: permissions, composerMenu: composerMenu, clocks: clocks)
+                               taskActions: taskActions, permissions: permissions, composerMenu: composerMenu, clocks: clocks,
+                               attachmentImage: attachmentImage)
         let host = ChatHostingView(rootView: CardWindowRoot(in: window, minSize: NSSize(width: 360, height: 392)) { content })
         host.drop = AttachmentDrop(input: input)
         window.contentView = host

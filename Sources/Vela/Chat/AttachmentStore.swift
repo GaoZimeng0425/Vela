@@ -33,6 +33,11 @@ struct AttachmentStore: Sendable {
         try manager.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         guard Self.type(of: root) == .typeDirectory else { throw Failure.notADirectory } // 根被换成链接:不往里写
         try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+        // 不进 Time Machine 备份:30 天的保留期管不到备份里的副本
+        var excluded = root
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        _ = try? excluded.setResourceValues(values) // 设不上不拦这次添加
         let directory = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try manager.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         return directory

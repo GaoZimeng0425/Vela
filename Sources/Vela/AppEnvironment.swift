@@ -126,10 +126,9 @@ final class AppEnvironment: ObservableObject {
     /// 对话窗口(菜单栏项与全局热键开关)
     lazy var chatWindow: ChatWindowController = ChatWindowController(
         feed: chatFeed, voice: chatVoice, clocks: turnClocks, permissions: permissionOptions, taskActions: agents.taskActions,
-        commands: composerCommands) { [weak self] text, _ in
-            // 合并时接上:第二个参数是附件,接到数据那一半的发送入口;接上之前只发字,只有附件的那句不发
-            guard !text.isEmpty else { return }
-            self?.sendTyped(text)
+        commands: composerCommands,
+        attachmentImage: { [sessions] name, session in sessions.imageURL(name: name, session: session) }) { [weak self] text, attachments in
+            self?.sendTyped(text, attachments: attachments)
         }
 
     /// 任务面板(菜单栏开关、换样式):干活 Agent 的任务卡单独放一处,能拖、能置顶、能关
@@ -140,6 +139,10 @@ final class AppEnvironment: ObservableObject {
         onText: { [weak self] text in self?.chatWindow.insertDictation(text) },
         onError: { [weak self] message in self?.chatFeed.addNotice(message) },
         stats: stats)
+    /// 会话附件目录里那张图的位置(对话窗口气泡的缩略图用)
+    private let sessions: AgentSessions
+    /// 这段文字写盘时会不会被抹密钥改掉(附件路径发出前据此换干净链接)
+    private let pathAltered: @Sendable (String) -> Bool
     let sound: any FeedbackSounding
     let stats: any UsageStatsRecording
     let shortcuts: any ShortcutsRunning
@@ -262,6 +265,8 @@ final class AppEnvironment: ObservableObject {
             reportSessionProblem("会话目录建不出来,这次启动的对话不会保存:\(error)")
             sessions = AgentSessions()
         }
+        self.sessions = sessions
+        self.pathAltered = { secrets.redactForDisk($0) != $0 }
         // 主 Agent 的记忆(ADR-0024 4.9):~/.vela/memory/ 下的 Markdown,进备份、不过期。会话清理前先对一遍记忆(先补后删,4.9 第 9 条)
         let memory = MemoryStore(directory: VelaHome.url("memory"))
         let memoryArchiver = MemoryArchiver(store: memory)
@@ -658,7 +663,7 @@ final class AppEnvironment: ObservableObject {
 
     /// 对话窗口发来的文字(见 `InputEntries.sendTyped`)
     func sendTyped(_ text: String, attachments: [InputAttachment] = []) {
-        agents.entries.sendTyped(text, attachments: attachments)
+        agents.entries.sendTyped(text, attachments: attachments, altered: pathAltered)
     }
 
     /// Esc / 点按热键(ADR-0024 4.4 第 6、7 条):收音中的会话作废,主 Agent 停当前这一轮;不碰任务

@@ -1,4 +1,5 @@
 import AppKit
+import Session
 import StatusSurface
 import SwiftUI
 
@@ -12,9 +13,18 @@ struct MessageAttachmentDisplay: Identifiable, Equatable, Sendable {
     /// 点一下在访达里显示它
     let originalPath: String?
 
-    /// 点它能在访达里指给用户看的文件;没有原路径或文件已不在就是 nil
+    /// 点它能在访达里指给用户看的文件;没有原路径或文件已不在就是 nil。
+    /// 链接解开:发出前换过干净链接的,定位到的要是原文件
     var revealable: URL? {
-        originalPath.flatMap { FileManager.default.fileExists(atPath: $0) ? URL(fileURLWithPath: $0) : nil }
+        originalPath.flatMap { FileManager.default.fileExists(atPath: $0) ? URL(fileURLWithPath: $0).resolvingSymlinksInPath() : nil }
+    }
+}
+
+extension MessageAttachmentDisplay {
+    /// 消息列表行上的附件。缩略图只用会话目录里存下的那份 JPEG;没存下的只出图标加名字
+    init(_ attachment: ChatAttachment, imageURL: (String) -> URL?) {
+        self.init(name: attachment.file.name, isImage: attachment.file.kind == .image,
+                  thumbnail: attachment.image.flatMap(imageURL), originalPath: attachment.file.path)
     }
 }
 
@@ -39,7 +49,7 @@ private struct MessageAttachmentItem: View {
 
     var body: some View {
         item
-            .help(attachment.originalPath ?? attachment.name)
+            .help(revealable?.path ?? attachment.originalPath ?? attachment.name)
             .task(id: attachment) { await load() }
     }
 
