@@ -1,0 +1,96 @@
+// vela.remote.v1 · 附件:手机上选的照片、文件先逐个传到 Mac,再随一句话发出(SendRequest.attachment_ids);
+// 以及对话列表里图片附件的缩略图。传输、鉴权、错误表与重试规矩见 common.proto 文件头。
+// 契约修订号(VersionReply.contract_revision)从 2 起有这个服务;更旧的 Mac 调用得 UNIMPLEMENTED。
+syntax = "proto3";
+
+package vela.remote.v1;
+
+option java_multiple_files = true;
+option java_package = "com.gaozimeng.vela.android.proto";
+
+service AttachmentService {
+  // 传一个文件。第一条必为 header,其后每条一块 chunk(1 字节到 256 KiB),传完由客户端收尾(half-close);
+  // 服务端整件落盘后才回编号。编号随一句话发出之前,文件只是暂存。
+  //
+  // 上限:单个 50 MiB(52428800 字节);全机同时在传 3 个(再多 → too_many_requests,退避再试);
+  // 传好还没发出的加上在传的,合计 20 个、200 MiB(→ attachment_space_full,先发掉或删掉一些)。
+  // 不设截止时间;服务端连着 30 秒没收到新的一块,或一件传了 15 分钟还没完 → UNAVAILABLE(upload_stalled)。
+  // 服务端可能在客户端传完之前就以错误收尾(超长、超限、停机),客户端随时要能停。
+  // 断流、取消、出错的,Mac 上不留半截。
+  //
+  // 暂存的作废:传完 2 小时没发出、Vela 重启、「手机」页换过令牌。之后拿编号去发得 attachment_unavailable,重传即可。
+  //
+  // 重试:带同一个 client_upload_id 从头再传(不续传)。上一次其实传完了、还没发出 → 直接回同一个编号,不再收块
+  // (名字与大小要与上一次一致,不一致 → bad_request);上一次还在传(手机换了网,旧连接还没断)→ 旧的那次以
+  // ABORTED(upload_superseded)收尾,新的这次从头收。
+  //
+  // 参数不对 → INVALID_ARGUMENT(bad_request),冒号后那句可以直接给用户看:第一条不是 header 或又来一条 header、
+  // client_upload_id 为空或格式不对、一块超过 256 KiB、实际字节数与 size_bytes 不符、文件是空的。
+  rpc Upload(stream UploadRequest) returns (UploadReply);
+
+  // 不要了:删掉传好还没发出的一个(用户在输入框上点掉、清空草稿)。编号不认识、已经发出的也回成功,什么都不删。
+  // 正在传的不用它,取消那次 Upload 即可。
+  rpc Discard(DiscardRequest) returns (DiscardReply);
+
+  // 取一张缩略图(JPEG)。只认此刻对话列表里的行带的 thumbnail_id;编号不在列表里、那张图不在了或解不开 →
+  // NOT_FOUND(thumbnail_unavailable),客户端退回图标加名字。同时在取的太多 → too_many_requests。
+  // 同一个 thumbnail_id 的画面不变(跨 Vela 重启也不变),客户端可以按「编号 + 尺寸」长期缓存。
+  rpc Thumbnail(ThumbnailRequest) returns (ThumbnailReply);
+}
+
+message UploadRequest {
+  oneof part {
+    UploadHeader header = 1;  // 只在第一条
+    bytes chunk = 2;          // 文件内容,按次序;不超过 256 KiB
+  }
+}
+
+message UploadHeader {
+  // 客户端每选一个文件一个 UUID,重传时原样带上(只许 ASCII 字母、数字、连字符、下划线,1–64 个)
+  string client_upload_id = 1;
+  // 文件名。Mac 当外来文字收拾:只取最后一段,去掉路径分隔、看不见的字符与开头的点,太长截短;收拾完空了用「手机传来的文件」。
+  // 收拾后的名字在 UploadReply.name 里。不是路径,Mac 不照它决定写到哪
+  string name = 2;
+  // 手机报的 MIME 类型,可空。只是线索:名字没有后缀时按它补一个;是不是图片由 Mac 按内容认
+  string mime_type = 3;
+  // 总字节数;0 = 不知道(有的来源不报大小)。报了就必须分毫不差
+  int64 size_bytes = 4;
+}
+
+message UploadReply {
+  string attachment_id = 1;  // 不透明;发送时放进 SendRequest.attachment_ids,只对这份配对有效,只能用一次
+  string name = 2;           // Mac 上存下的名字(收拾过),照它显示
+  AttachmentKind kind = 3;   // Mac 按内容认的
+}
+
+message DiscardRequest {
+  string attachment_id = 1;
+}
+
+message DiscardReply {}
+
+message ThumbnailRequest {
+  string thumbnail_id = 1;  // Attachment.thumbnail_id,原样带回
+  // 最长边的像素数;0 = 默认 512,超过 2048 按 2048(Mac 存下的那份最长就是 2048),原图更小时不放大
+  int32 max_edge = 2;
+}
+
+message ThumbnailReply {
+  bytes jpeg = 1;  // 不超过 2 MiB
+}
+
+// 附件的种类
+enum AttachmentKind {
+  ATTACHMENT_KIND_UNSPECIFIED = 0;
+  ATTACHMENT_KIND_IMAGE = 1;   // 解得开的图片:画面随这句话给主 Agent 看
+  ATTACHMENT_KIND_FILE = 2;
+  ATTACHMENT_KIND_FOLDER = 3;  // 只有 Mac 上附的才有
+}
+
+// 对话列表里一句话带的一个附件。不带 Mac 上的路径
+message Attachment {
+  AttachmentKind kind = 1;
+  string name = 2;
+  // 取缩略图用的不透明编号;空 = 出不了缩略图(文件、文件夹、画面没带上的图、还没交给主 Agent 的那一行),画图标加名字
+  string thumbnail_id = 3;
+}

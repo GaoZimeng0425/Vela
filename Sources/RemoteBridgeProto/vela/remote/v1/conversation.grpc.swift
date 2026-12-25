@@ -157,10 +157,13 @@ extension Vela_Remote_V1_ConversationService {
         /// > 发一句话:同对话窗口打字,进主 Agent 的插队格,受权限档管;来源由服务端定为「手机」,客户端不报。
         /// > 「$名字」点名 skill 照原文发,服务端解析。返回 = 入口收下(启动期两类 Agent 还没接上时先攒着,列表上标「待发送」);
         /// > 那句话随后以行的插入出现在流上,客户端返回即撤本地占位,不按文字去对。
-        /// > 同一个 client_request_id 在 10 分钟内去重:文字与第一次相同 → 不再执行,等第一次出结果后回同一个回复
-        /// > (超时重发、同一句连点都不会发出两句);文字不同 → 不执行,回 INVALID_ARGUMENT(bad_request)——
-        /// > 同编号配不同文字说明客户端有 bug,照第一次的回成功会把它盖住。
-        /// > 空的(或只有空白)、client_request_id 为空 → INVALID_ARGUMENT(bad_request)。
+        /// > 可以带附件(先经 AttachmentService.Upload 传好),也可以只有附件没有字;附件与话一起收下,不会只到一半。
+        /// > 有一个编号用不了 → FAILED_PRECONDITION(attachment_unavailable),整句没有执行,别的附件还留着;
+        /// > 重传用不了的那几个,换上新编号,用同一个 client_request_id 再发。
+        /// > 同一个 client_request_id 在 10 分钟内去重:文字与附件编号(连同次序)都与第一次相同 → 不再执行,等第一次出结果后回同一个回复
+        /// > (超时重发、同一句连点都不会发出两句);不同 → 不执行,回 INVALID_ARGUMENT(bad_request)——
+        /// > 同编号配不同内容说明客户端有 bug,照第一次的回成功会把它盖住。被拒的不算「第一次」。
+        /// > 没带附件又是空的(或只有空白)、client_request_id 为空、附件超过 10 个或有重复 → INVALID_ARGUMENT(bad_request)。
         ///
         /// - Parameters:
         ///   - request: A streaming request of `Vela_Remote_V1_SendRequest` messages.
@@ -252,10 +255,13 @@ extension Vela_Remote_V1_ConversationService {
         /// > 发一句话:同对话窗口打字,进主 Agent 的插队格,受权限档管;来源由服务端定为「手机」,客户端不报。
         /// > 「$名字」点名 skill 照原文发,服务端解析。返回 = 入口收下(启动期两类 Agent 还没接上时先攒着,列表上标「待发送」);
         /// > 那句话随后以行的插入出现在流上,客户端返回即撤本地占位,不按文字去对。
-        /// > 同一个 client_request_id 在 10 分钟内去重:文字与第一次相同 → 不再执行,等第一次出结果后回同一个回复
-        /// > (超时重发、同一句连点都不会发出两句);文字不同 → 不执行,回 INVALID_ARGUMENT(bad_request)——
-        /// > 同编号配不同文字说明客户端有 bug,照第一次的回成功会把它盖住。
-        /// > 空的(或只有空白)、client_request_id 为空 → INVALID_ARGUMENT(bad_request)。
+        /// > 可以带附件(先经 AttachmentService.Upload 传好),也可以只有附件没有字;附件与话一起收下,不会只到一半。
+        /// > 有一个编号用不了 → FAILED_PRECONDITION(attachment_unavailable),整句没有执行,别的附件还留着;
+        /// > 重传用不了的那几个,换上新编号,用同一个 client_request_id 再发。
+        /// > 同一个 client_request_id 在 10 分钟内去重:文字与附件编号(连同次序)都与第一次相同 → 不再执行,等第一次出结果后回同一个回复
+        /// > (超时重发、同一句连点都不会发出两句);不同 → 不执行,回 INVALID_ARGUMENT(bad_request)——
+        /// > 同编号配不同内容说明客户端有 bug,照第一次的回成功会把它盖住。被拒的不算「第一次」。
+        /// > 没带附件又是空的(或只有空白)、client_request_id 为空、附件超过 10 个或有重复 → INVALID_ARGUMENT(bad_request)。
         ///
         /// - Parameters:
         ///   - request: A request containing a single `Vela_Remote_V1_SendRequest` message.
@@ -346,10 +352,13 @@ extension Vela_Remote_V1_ConversationService {
         /// > 发一句话:同对话窗口打字,进主 Agent 的插队格,受权限档管;来源由服务端定为「手机」,客户端不报。
         /// > 「$名字」点名 skill 照原文发,服务端解析。返回 = 入口收下(启动期两类 Agent 还没接上时先攒着,列表上标「待发送」);
         /// > 那句话随后以行的插入出现在流上,客户端返回即撤本地占位,不按文字去对。
-        /// > 同一个 client_request_id 在 10 分钟内去重:文字与第一次相同 → 不再执行,等第一次出结果后回同一个回复
-        /// > (超时重发、同一句连点都不会发出两句);文字不同 → 不执行,回 INVALID_ARGUMENT(bad_request)——
-        /// > 同编号配不同文字说明客户端有 bug,照第一次的回成功会把它盖住。
-        /// > 空的(或只有空白)、client_request_id 为空 → INVALID_ARGUMENT(bad_request)。
+        /// > 可以带附件(先经 AttachmentService.Upload 传好),也可以只有附件没有字;附件与话一起收下,不会只到一半。
+        /// > 有一个编号用不了 → FAILED_PRECONDITION(attachment_unavailable),整句没有执行,别的附件还留着;
+        /// > 重传用不了的那几个,换上新编号,用同一个 client_request_id 再发。
+        /// > 同一个 client_request_id 在 10 分钟内去重:文字与附件编号(连同次序)都与第一次相同 → 不再执行,等第一次出结果后回同一个回复
+        /// > (超时重发、同一句连点都不会发出两句);不同 → 不执行,回 INVALID_ARGUMENT(bad_request)——
+        /// > 同编号配不同内容说明客户端有 bug,照第一次的回成功会把它盖住。被拒的不算「第一次」。
+        /// > 没带附件又是空的(或只有空白)、client_request_id 为空、附件超过 10 个或有重复 → INVALID_ARGUMENT(bad_request)。
         ///
         /// - Parameters:
         ///   - request: A `Vela_Remote_V1_SendRequest` message.
@@ -612,10 +621,13 @@ extension Vela_Remote_V1_ConversationService {
         /// > 发一句话:同对话窗口打字,进主 Agent 的插队格,受权限档管;来源由服务端定为「手机」,客户端不报。
         /// > 「$名字」点名 skill 照原文发,服务端解析。返回 = 入口收下(启动期两类 Agent 还没接上时先攒着,列表上标「待发送」);
         /// > 那句话随后以行的插入出现在流上,客户端返回即撤本地占位,不按文字去对。
-        /// > 同一个 client_request_id 在 10 分钟内去重:文字与第一次相同 → 不再执行,等第一次出结果后回同一个回复
-        /// > (超时重发、同一句连点都不会发出两句);文字不同 → 不执行,回 INVALID_ARGUMENT(bad_request)——
-        /// > 同编号配不同文字说明客户端有 bug,照第一次的回成功会把它盖住。
-        /// > 空的(或只有空白)、client_request_id 为空 → INVALID_ARGUMENT(bad_request)。
+        /// > 可以带附件(先经 AttachmentService.Upload 传好),也可以只有附件没有字;附件与话一起收下,不会只到一半。
+        /// > 有一个编号用不了 → FAILED_PRECONDITION(attachment_unavailable),整句没有执行,别的附件还留着;
+        /// > 重传用不了的那几个,换上新编号,用同一个 client_request_id 再发。
+        /// > 同一个 client_request_id 在 10 分钟内去重:文字与附件编号(连同次序)都与第一次相同 → 不再执行,等第一次出结果后回同一个回复
+        /// > (超时重发、同一句连点都不会发出两句);不同 → 不执行,回 INVALID_ARGUMENT(bad_request)——
+        /// > 同编号配不同内容说明客户端有 bug,照第一次的回成功会把它盖住。被拒的不算「第一次」。
+        /// > 没带附件又是空的(或只有空白)、client_request_id 为空、附件超过 10 个或有重复 → INVALID_ARGUMENT(bad_request)。
         ///
         /// - Parameters:
         ///   - request: A request containing a single `Vela_Remote_V1_SendRequest` message.
@@ -755,10 +767,13 @@ extension Vela_Remote_V1_ConversationService {
         /// > 发一句话:同对话窗口打字,进主 Agent 的插队格,受权限档管;来源由服务端定为「手机」,客户端不报。
         /// > 「$名字」点名 skill 照原文发,服务端解析。返回 = 入口收下(启动期两类 Agent 还没接上时先攒着,列表上标「待发送」);
         /// > 那句话随后以行的插入出现在流上,客户端返回即撤本地占位,不按文字去对。
-        /// > 同一个 client_request_id 在 10 分钟内去重:文字与第一次相同 → 不再执行,等第一次出结果后回同一个回复
-        /// > (超时重发、同一句连点都不会发出两句);文字不同 → 不执行,回 INVALID_ARGUMENT(bad_request)——
-        /// > 同编号配不同文字说明客户端有 bug,照第一次的回成功会把它盖住。
-        /// > 空的(或只有空白)、client_request_id 为空 → INVALID_ARGUMENT(bad_request)。
+        /// > 可以带附件(先经 AttachmentService.Upload 传好),也可以只有附件没有字;附件与话一起收下,不会只到一半。
+        /// > 有一个编号用不了 → FAILED_PRECONDITION(attachment_unavailable),整句没有执行,别的附件还留着;
+        /// > 重传用不了的那几个,换上新编号,用同一个 client_request_id 再发。
+        /// > 同一个 client_request_id 在 10 分钟内去重:文字与附件编号(连同次序)都与第一次相同 → 不再执行,等第一次出结果后回同一个回复
+        /// > (超时重发、同一句连点都不会发出两句);不同 → 不执行,回 INVALID_ARGUMENT(bad_request)——
+        /// > 同编号配不同内容说明客户端有 bug,照第一次的回成功会把它盖住。被拒的不算「第一次」。
+        /// > 没带附件又是空的(或只有空白)、client_request_id 为空、附件超过 10 个或有重复 → INVALID_ARGUMENT(bad_request)。
         ///
         /// - Parameters:
         ///   - request: A request containing a single `Vela_Remote_V1_SendRequest` message.
@@ -898,10 +913,13 @@ extension Vela_Remote_V1_ConversationService.ClientProtocol {
     /// > 发一句话:同对话窗口打字,进主 Agent 的插队格,受权限档管;来源由服务端定为「手机」,客户端不报。
     /// > 「$名字」点名 skill 照原文发,服务端解析。返回 = 入口收下(启动期两类 Agent 还没接上时先攒着,列表上标「待发送」);
     /// > 那句话随后以行的插入出现在流上,客户端返回即撤本地占位,不按文字去对。
-    /// > 同一个 client_request_id 在 10 分钟内去重:文字与第一次相同 → 不再执行,等第一次出结果后回同一个回复
-    /// > (超时重发、同一句连点都不会发出两句);文字不同 → 不执行,回 INVALID_ARGUMENT(bad_request)——
-    /// > 同编号配不同文字说明客户端有 bug,照第一次的回成功会把它盖住。
-    /// > 空的(或只有空白)、client_request_id 为空 → INVALID_ARGUMENT(bad_request)。
+    /// > 可以带附件(先经 AttachmentService.Upload 传好),也可以只有附件没有字;附件与话一起收下,不会只到一半。
+    /// > 有一个编号用不了 → FAILED_PRECONDITION(attachment_unavailable),整句没有执行,别的附件还留着;
+    /// > 重传用不了的那几个,换上新编号,用同一个 client_request_id 再发。
+    /// > 同一个 client_request_id 在 10 分钟内去重:文字与附件编号(连同次序)都与第一次相同 → 不再执行,等第一次出结果后回同一个回复
+    /// > (超时重发、同一句连点都不会发出两句);不同 → 不执行,回 INVALID_ARGUMENT(bad_request)——
+    /// > 同编号配不同内容说明客户端有 bug,照第一次的回成功会把它盖住。被拒的不算「第一次」。
+    /// > 没带附件又是空的(或只有空白)、client_request_id 为空、附件超过 10 个或有重复 → INVALID_ARGUMENT(bad_request)。
     ///
     /// - Parameters:
     ///   - request: A request containing a single `Vela_Remote_V1_SendRequest` message.
@@ -1038,10 +1056,13 @@ extension Vela_Remote_V1_ConversationService.ClientProtocol {
     /// > 发一句话:同对话窗口打字,进主 Agent 的插队格,受权限档管;来源由服务端定为「手机」,客户端不报。
     /// > 「$名字」点名 skill 照原文发,服务端解析。返回 = 入口收下(启动期两类 Agent 还没接上时先攒着,列表上标「待发送」);
     /// > 那句话随后以行的插入出现在流上,客户端返回即撤本地占位,不按文字去对。
-    /// > 同一个 client_request_id 在 10 分钟内去重:文字与第一次相同 → 不再执行,等第一次出结果后回同一个回复
-    /// > (超时重发、同一句连点都不会发出两句);文字不同 → 不执行,回 INVALID_ARGUMENT(bad_request)——
-    /// > 同编号配不同文字说明客户端有 bug,照第一次的回成功会把它盖住。
-    /// > 空的(或只有空白)、client_request_id 为空 → INVALID_ARGUMENT(bad_request)。
+    /// > 可以带附件(先经 AttachmentService.Upload 传好),也可以只有附件没有字;附件与话一起收下,不会只到一半。
+    /// > 有一个编号用不了 → FAILED_PRECONDITION(attachment_unavailable),整句没有执行,别的附件还留着;
+    /// > 重传用不了的那几个,换上新编号,用同一个 client_request_id 再发。
+    /// > 同一个 client_request_id 在 10 分钟内去重:文字与附件编号(连同次序)都与第一次相同 → 不再执行,等第一次出结果后回同一个回复
+    /// > (超时重发、同一句连点都不会发出两句);不同 → 不执行,回 INVALID_ARGUMENT(bad_request)——
+    /// > 同编号配不同内容说明客户端有 bug,照第一次的回成功会把它盖住。被拒的不算「第一次」。
+    /// > 没带附件又是空的(或只有空白)、client_request_id 为空、附件超过 10 个或有重复 → INVALID_ARGUMENT(bad_request)。
     ///
     /// - Parameters:
     ///   - message: request message to send.
