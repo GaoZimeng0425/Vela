@@ -27,13 +27,17 @@ public struct ChatRow: Sendable, Equatable, Codable {
     public var seq: Int?
     /// 那条事件的时刻(Unix 毫秒):用户的话是收下时,回复是写完时;读不到为 nil
     public var time: Int64?
+    /// 用户的话带的附件。可选类型:旧缓存行没有这个键,默认空数组的话会解不开
+    public var attachments: [ChatAttachment]?
 
-    public init(id: Int, kind: ChatFeed.Kind, inputID: String? = nil, seq: Int? = nil, time: Int64? = nil) {
+    public init(id: Int, kind: ChatFeed.Kind, inputID: String? = nil, seq: Int? = nil, time: Int64? = nil,
+                attachments: [ChatAttachment]? = nil) {
         self.id = id
         self.kind = kind
         self.inputID = inputID
         self.seq = seq
         self.time = time
+        self.attachments = attachments
     }
 }
 
@@ -113,7 +117,8 @@ public struct ChatProjection: SessionProjectionWiring {
             guard !splice.inserted.isEmpty else { return state }
             var next = state
             for message in splice.inserted where next.inputRow[message.id] == nil {
-                next.append(Self.kind(for: SessionRequestAssembly.text(of: message.content)), inputID: message.id, from: event)
+                next.append(Self.kind(for: SessionRequestAssembly.text(of: message.content)), inputID: message.id, from: event,
+                            attachments: Self.attachments(of: message.content))
             }
             return next
         case .userMessage(let message):
@@ -177,6 +182,11 @@ public struct ChatProjection: SessionProjectionWiring {
         ChatView(rows: state.rows, latestUsage: state.latestUsage, recordedInputs: state.recordedInputs)
     }
 
+    private static func attachments(of content: [ContentBlock]) -> [ChatAttachment]? {
+        let found = content.compactMap(ChatAttachment.init)
+        return found.isEmpty ? nil : found
+    }
+
     /// 一句用户的话在列表里是哪一种行:「用户说:「…」」是用户行;带事件来源标签的,人说的还是用户行,其余出来源标签行;
     /// 别的(挂钩追加的话)去掉〔〕当提示行
     static func kind(for text: String) -> ChatFeed.Kind {
@@ -199,8 +209,10 @@ extension ChatState {
 
     /// 接在末尾,记下它来自哪条事件、那条事件的时刻(不是正数的当读不到,不记);返回行号
     @discardableResult
-    mutating func append(_ kind: ChatFeed.Kind, inputID: String? = nil, from event: SessionEvent) -> Int {
-        let row = ChatRow(id: nextID, kind: kind, inputID: inputID, seq: event.seq.value, time: event.time > 0 ? event.time : nil)
+    mutating func append(_ kind: ChatFeed.Kind, inputID: String? = nil, from event: SessionEvent,
+                         attachments: [ChatAttachment]? = nil) -> Int {
+        let row = ChatRow(id: nextID, kind: kind, inputID: inputID, seq: event.seq.value, time: event.time > 0 ? event.time : nil,
+                          attachments: attachments)
         nextID += 1
         rows.append(row)
         if let inputID { inputRow[inputID] = row.id }

@@ -12,6 +12,8 @@ import SessionCore
 public protocol SessionImageStoring: Sendable {
     /// 存一份 JPEG,返回日志里记的名字。
     func put(_ jpeg: Data, session: SessionId, seq: Int) throws -> String
+    /// 按调用方给的名字存一份(用户附的图);存不下就抛,绝不假装存了。
+    func put(_ jpeg: Data, session: SessionId, name: String) throws
     /// 按名字取回;没有为 nil。
     func get(_ name: String, session: SessionId) -> Data?
 }
@@ -20,6 +22,7 @@ public protocol SessionImageStoring: Sendable {
 public struct NoSessionImages: SessionImageStoring {
     public init() {}
     public func put(_ jpeg: Data, session: SessionId, seq: Int) throws -> String { "tool-\(seq).jpg" }
+    public func put(_ jpeg: Data, session: SessionId, name: String) throws { throw SessionImagesUnavailable() }
     public func get(_ name: String, session: SessionId) -> Data? { nil }
 }
 
@@ -35,9 +38,18 @@ public final class InMemorySessionImages: SessionImageStoring, @unchecked Sendab
         return name
     }
 
+    public func put(_ jpeg: Data, session: SessionId, name: String) throws {
+        lock.withLock { files[session + "/" + name] = jpeg }
+    }
+
     public func get(_ name: String, session: SessionId) -> Data? {
         lock.withLock { files[session + "/" + name] }
     }
+}
+
+/// 这里存不了图(不落盘,或目录建不出来)。
+public struct SessionImagesUnavailable: Error {
+    public init() {}
 }
 
 // MARK: - 派生历史
@@ -111,6 +123,9 @@ extension ConversationItem {
 
 /// 事件日志与请求之间的换算。
 public enum SessionRequestAssembly {
+    /// 历史里最多带几张用户附的图(观察图不占名额)
+    public static let userImageLimit = 8
+
     /// 从一场活日志折出给模型的历史。
     public static func history(of session: SessionLog, images: any SessionImageStoring) throws -> SessionHistory {
         let nodes = try session.surface().nodes
@@ -147,7 +162,7 @@ public enum SessionRequestAssembly {
                     items.append(.observation(selfObservation(message: m, event: events[node.value], events: events,
                                                               session: session.id, images: images)))
                 } else {
-                    items.append(.user(body))
+                    items.append(userItem(body, content: m.content))
                 }
                 seqs.append(node)
             case .assistant(let m):
@@ -158,6 +173,7 @@ public enum SessionRequestAssembly {
                 seqs.append(node)
             }
         }
+        items = limitingUserImages(items) { images.get($0, session: session.id) }
         return SessionHistory(system: system, items: items, seqs: seqs, latestObservation: latestObservation,
                               usedCallIDs: Set(names.keys))
     }
@@ -191,7 +207,7 @@ public enum SessionRequestAssembly {
                     guard seq == retained else { continue }
                     items.append(.observation(Observation(text: text(of: m.content))))
                 } else {
-                    items.append(.user(text(of: m.content)))
+                    items.append(userItem(text(of: m.content), content: m.content))
                 }
             case .assistantMessage(let data):
                 items.append(.assistant(reply(from: data.message.content)))
@@ -201,7 +217,26 @@ public enum SessionRequestAssembly {
                 break
             }
         }
-        return items
+        return limitingUserImages(items) { _ in nil }
+    }
+
+    /// 一条用户的话:有图时带上图名,字节留给 `limitingUserImages` 取。
+    private static func userItem(_ body: String, content: [ContentBlock]) -> ConversationItem {
+        let names = imageNames(of: content)
+        return names.isEmpty ? .user(body) : .userWithImages(body, names.map { UserImage(name: $0, jpeg: nil) })
+    }
+
+    /// 只留最后 `userImageLimit` 张用户附图,并只给留下的取字节:超出的不进条目,记账与实发才一致。
+    private static func limitingUserImages(_ items: [ConversationItem], load: (String) -> Data?) -> [ConversationItem] {
+        var remaining = userImageLimit
+        var result = items
+        for index in result.indices.reversed() {
+            guard case .userWithImages(let body, let images) = result[index] else { continue }
+            let kept = images.suffix(remaining).map { UserImage(name: $0.name, jpeg: load($0.name)) }
+            remaining -= kept.count
+            result[index] = kept.isEmpty ? .user(body) : .userWithImages(body, kept)
+        }
+        return result
     }
 
     /// 这条事件是不是面上的一条消息(替换事件的 `sourceEventSeqs` 里混着压缩的开始与摘要,它们不在面上)。
@@ -223,7 +258,8 @@ public enum SessionRequestAssembly {
         switch event.data {
         case .userMessage(let m):
             if case .runtimeContext = m.source { return .observation(Observation(text: text(of: m.content))) }
-            return .user(text(of: m.content))
+            // 单条没有上下文,不截张数;只记账,不取字节
+            return userItem(text(of: m.content), content: m.content)
         case .assistantMessage(let data):
             return .assistant(reply(from: data.message.content))
         case .toolResult(let data):
@@ -345,6 +381,11 @@ public enum SessionRequestAssembly {
             if case .image(let image) = block { return image.attachment.attachmentId }
         }
         return nil
+    }
+
+    /// 一条消息里全部外存图的文件名,按内容块次序。
+    static func imageNames(of blocks: [ContentBlock]) -> [String] {
+        blocks.compactMap { if case .image(let image) = $0 { image.attachment.attachmentId } else { nil } }
     }
 
     /// 观察在日志里的内容块:有图时图在前(与请求里图的次序一致),文字在后。

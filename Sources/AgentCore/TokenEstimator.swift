@@ -58,6 +58,9 @@ public struct TokenEstimator: Sendable, Equatable {
         switch item {
         case .user(let text):
             body = tokens(of: text)
+        case .userWithImages(let text, let images):
+            // 按张数算,不看字节:瘦身与校准那两条路都不取图
+            body = tokens(of: text) + images.count * imageTokens
         case .observation(let observation):
             body = tokens(of: observation.text) + (observation.imageJPEG == nil ? 0 : imageTokens)
         case .assistant(let message):

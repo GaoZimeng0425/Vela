@@ -225,6 +225,8 @@ public final class AgentInbox: Sendable {
     private nonisolated(unsafe) var claimDiscarded = false
 
     private let session: SessionLog
+    /// 这个收件口记在哪一场会话里(换对话搬没读的输入时,图要跟着从这一场的目录搬到那一场)
+    public var sessionID: SessionId { session.id }
     private let readState: @Sendable () throws -> InboxProjectionState
     private let notifications: AgentInboxNotifications
 

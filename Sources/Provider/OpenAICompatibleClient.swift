@@ -236,8 +236,10 @@ public struct OpenAICompatibleClient: LanguageModel {
             switch item {
             case .user(let text):
                 messages.append(["role": "user", "content": text])
+            case .userWithImages(let text, let images):
+                messages.append(userMessage(text: text, jpegs: images.compactMap(\.jpeg)))
             case .observation(let observation):
-                messages.append(userMessage(text: observation.text, jpeg: observation.imageJPEG))
+                messages.append(userMessage(text: observation.text, jpegs: [observation.imageJPEG].compactMap { $0 }))
             case .assistant(let reply):
                 messages.append(assistantMessage(reply, carryingReasoning: carryReasoning))
             case .toolResult(let callID, let name, let result):
@@ -257,16 +259,13 @@ public struct OpenAICompatibleClient: LanguageModel {
         return messages
     }
 
-    /// user 消息:有图 → content 数组(image_url + text);无图 → 纯文本。
-    static func userMessage(text: String, jpeg: Data?) -> [String: Any] {
-        guard let jpeg else { return ["role": "user", "content": text] }
-        return [
-            "role": "user",
-            "content": [
-                ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + jpeg.base64EncodedString()]],
-                ["type": "text", "text": text],
-            ],
-        ]
+    /// user 消息:有图 → content 数组(image_url 依次在前、text 在后);无图 → 纯文本。
+    static func userMessage(text: String, jpegs: [Data]) -> [String: Any] {
+        guard !jpegs.isEmpty else { return ["role": "user", "content": text] }
+        let images: [[String: Any]] = jpegs.map {
+            ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + $0.base64EncodedString()]]
+        }
+        return ["role": "user", "content": images + [["type": "text", "text": text]]]
     }
 
     static func assistantMessage(_ reply: AssistantMessage, carryingReasoning: Bool) -> [String: Any] {

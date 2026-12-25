@@ -85,8 +85,7 @@ final class MainAgentPort {
     }
 
     func receive(_ event: SubscriberEvent, emit: EmitHandle) async throws {
-        guard let input = try await input(for: event) else { return }
-        // 上次进程留下的(ADR-0024 4.4 第 9 条):只有任务结果是既成的事实,没进过收件口也照常收下转述。
+        guard let input = try await input(for: event) else { return } // 上次进程留下的(ADR-0024 4.4 第 9 条):只有任务结果是既成的事实,没进过收件口也照常收下转述。
         // 用户的话、Webhook、定时没进过收件口的不自动跑:上次待取的(还没交到主 Agent 手上进程就退出了)在消息列表上补一行
         // 「未处理」,投递记出错;已经进了收件口的由运行器接着处理,下面只回执
         if event.seq <= startupBoundary, input.source != .task, !runner.hasReceived(input.id) {
@@ -116,9 +115,13 @@ final class MainAgentPort {
                            omittedSelectionLength: body["selectionOmitted"].flatMap { Int($0) } ?? 0)
         case "input.typed":
             let text = body["text"] ?? event.summary
+            // 重投的、上次进程留下的不转图:前者收件口里已经有了,后者只会标「未处理」
+            let fresh = event.seq > startupBoundary && !runner.hasReceived(id)
+            let attachments = await Self.prepared(Self.attachments(in: event.body), converting: fresh)
             // `via` 是事件体里自报的来路:只定来源标签,不参与信任与路由(来源章已由 hub 盖了,ADR-0036 第 3.4 节)
             let source: ChatFeed.Source = body["via"] == InputEntries.phoneVia ? .phone : .text
-            return .person(id: id, source: source, transcript: text, skillNote: await skillNote(for: text))
+            return .person(id: id, source: source, transcript: text, skillNote: await skillNote(for: text),
+                           attachments: attachments)
         case "task.completed", "task.failed", "task.undelivered":
             // 写了收件任务的是干活 Agent 派的活,不归主 Agent(ADR-0044)
             guard ResultAddress(event.body) == nil,

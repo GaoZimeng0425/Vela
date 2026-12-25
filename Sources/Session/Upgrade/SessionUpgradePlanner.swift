@@ -403,7 +403,7 @@ enum SessionUpgradePlanner {
                 return
             }
             switch record.item {
-            case .user(let text):
+            case .user(let text), .userWithImages(let text, _):
                 try handleUserItem(record: record, text: text, time: time, segmentID: segmentID, lineIndex: lineIndex)
             case .observation(let observation):
                 openStepIfNeeded(at: time)
@@ -657,7 +657,7 @@ enum SessionUpgradePlanner {
                 throw SessionUpgradePlanner.ConversionError.assistantReplacement(ledgerSeq: ledgerSeq)
             }
             switch item {
-            case .user(let text):
+            case .user(let text), .userWithImages(let text, _):
                 // 检查点正文(压缩的摘要)或作废说明(修复替换),模型看它就是一条 user 消息。
                 return UpgradePlannedEvent(
                     data: .userMessage(UserMessage(id: messageID,

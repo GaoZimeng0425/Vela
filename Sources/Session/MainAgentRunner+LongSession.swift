@@ -189,8 +189,11 @@ extension MainAgentRunner {
         let unread = ((try? old.nextTurn) ?? []) + ((try? old.nextStep) ?? [])
         // 一句一句搬:先进新的一场,再从旧的那场里作废这一句。先清后搬的话,搬一半出错,那句就两头都没有了
         for message in unread {
+            // 图在旧会话的目录里,跟着搬(同步做:换对话这一段不许有等待)
+            let moved = Self.moving(message, load: { sessions.images.get($0, session: old.sessionID) },
+                                    save: { try sessions.images.put($0, session: fresh.sessionID, name: $1) })
             do {
-                try fresh.append(.nextTurn, message)
+                try fresh.append(.nextTurn, moved)
                 try old.remove(messageId: message.id)
             } catch {
                 DebugLog.write("换对话时旧的一场没收完的输入没带过去(\(message.id)):\(error)")

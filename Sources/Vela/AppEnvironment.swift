@@ -653,8 +653,8 @@ final class AppEnvironment: ObservableObject {
     // MARK: - 对话窗口
 
     /// 对话窗口发来的文字(见 `InputEntries.sendTyped`)
-    func sendTyped(_ text: String) {
-        agents.entries.sendTyped(text)
+    func sendTyped(_ text: String, attachments: [InputAttachment] = []) {
+        agents.entries.sendTyped(text, attachments: attachments)
     }
 
     /// Esc / 点按热键(ADR-0024 4.4 第 6、7 条):收音中的会话作废,主 Agent 停当前这一轮;不碰任务

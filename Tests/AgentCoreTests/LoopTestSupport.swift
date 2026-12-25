@@ -403,7 +403,7 @@ extension SessionLog {
         var step = 0
         for item in items {
             switch item {
-            case .user(let text):
+            case .user(let text), .userWithImages(let text, _):
                 try append(.userMessage(UserMessage(id: UUID().uuidString, content: [.text(TextBlock(text: text))], source: .user)),
                            surfaceOp: .append)
             case .observation(let observation):

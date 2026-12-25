@@ -204,13 +204,19 @@ public final class AgentSessions: Sendable {
         for row in view.rows {
             switch row.kind {
             case .user(let text, _):
-                if firstSaid == nil { firstSaid = text }
+                // 只附了文件没打字的:标题写附了什么
+                if firstSaid == nil { firstSaid = text.isEmpty ? Self.attachmentTitle(row.attachments) : text }
                 count += 1
             case .assistant, .eventLabel: count += 1
             case .tool, .task, .notice: break
             }
         }
         return ResumableConversation(id: snapshot.header.id, lastAt: Self.lastActivity(snapshot), firstSaid: firstSaid, messageCount: count)
+    }
+
+    private static func attachmentTitle(_ attachments: [ChatAttachment]?) -> String {
+        guard let attachments, !attachments.isEmpty else { return "" }
+        return "附件:" + attachments.map(\.file.name).joined(separator: "、")
     }
 
     /// 启动时接回的那一场:最近改动过、有内容的一场主 Agent 对话;一场都没有为 nil。
@@ -305,6 +311,12 @@ public final class AgentSessions: Sendable {
     /// 不落盘的只留名字、取不回(请求里就不带图)
     public var images: any SessionImageStoring { FileSessionImages(sessions: self) }
 
+    /// 会话附件目录里一张图的位置(消息列表的缩略图用);不落盘、名字或会话 id 不对时为 nil
+    public func imageURL(name: String, session: String) -> URL? {
+        guard let root, Self.isWellFormedID(session), !name.contains("/") else { return nil }
+        return root.appendingPathComponent(session, isDirectory: true).appendingPathComponent(name)
+    }
+
     /// 听写的原始录音存成这场会话附件目录里的 `utterance-<序号>.wav`;不落盘、没有采样、写不进去时为 nil
     public func saveAudio(_ audio: RecordedAudio, session: SessionLog) -> String? {
         guard root != nil, !audio.samples.isEmpty, let directory = attachments(of: session.id) else { return nil }
@@ -347,8 +359,12 @@ private struct FileSessionImages: SessionImageStoring {
         return name
     }
 
+    func put(_ jpeg: Data, session: SessionId, name: String) throws {
+        guard !name.contains("/"), let directory = sessions.attachments(of: session) else { throw SessionImagesUnavailable() }
+        try jpeg.write(to: directory.appendingPathComponent(name), options: .atomic)
+    }
+
     func get(_ name: String, session: SessionId) -> Data? {
-        guard let root = sessions.directory, AgentSessions.isWellFormedID(session), !name.contains("/") else { return nil }
-        return try? Data(contentsOf: root.appendingPathComponent(session, isDirectory: true).appendingPathComponent(name))
+        sessions.imageURL(name: name, session: session).flatMap { try? Data(contentsOf: $0) }
     }
 }
