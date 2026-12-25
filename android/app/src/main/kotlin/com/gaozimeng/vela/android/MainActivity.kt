@@ -102,6 +102,12 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra(ApprovalWatchService.EXTRA_APPROVAL_ID)?.let(model::onApprovalTapped)
     }
 
+    /** 切到后台、锁屏、关掉之前:还能撤回的放行立刻发出(转屏不算离开) */
+    override fun onStop() {
+        if (!isChangingConfigurations) (application as VelaApplication).approvals.flush()
+        super.onStop()
+    }
+
     private fun ensureNotificationPermission() {
         if (notificationsAsked) return
         notificationsAsked = true
@@ -134,7 +140,7 @@ fun VelaApp(
 ) {
     val page by model.page.collectAsStateWithLifecycle()
     val pairing by model.pairing.collectAsStateWithLifecycle()
-    val approvalState by approvals.state.collectAsStateWithLifecycle()
+    val approvalState by approvals.visible.collectAsStateWithLifecycle()
     // 对话列表里的任务卡按任务号到这里取(与看板同一份数据):没结束的、最近结束的、翻出来的更早的
     val taskState by tasks.tasks.collectAsStateWithLifecycle()
     val taskDetails by tasks.details.collectAsStateWithLifecycle()
@@ -193,7 +199,7 @@ fun VelaApp(
         // 结局在哪儿出,看它最后挂在哪儿:挂回自己任务卡上的、回对话页出的,底部都不再冒那一句
         if (onDock) dockShown -= onCards else dockShown.clear()
         val dock = approvalState.forDock(onCards, dockShown)
-        if (onDock) dockShown += dock.pending.map { it.requestId }
+        if (onDock) dockShown += dock.pending.map { it.requestId } + dock.held.map { it.card.requestId }
         ApprovalDock(
             state = dock,
             visible = onDock,
@@ -245,7 +251,7 @@ private fun VelaPage(
     onBack: () -> Unit,
 ) {
     val linkState by model.linkState.collectAsStateWithLifecycle()
-    val approvalState by approvals.state.collectAsStateWithLifecycle()
+    val approvalState by approvals.visible.collectAsStateWithLifecycle()
     val answering by approvals.answering.collectAsStateWithLifecycle()
     when (page) {
         Page.Loading -> Unit

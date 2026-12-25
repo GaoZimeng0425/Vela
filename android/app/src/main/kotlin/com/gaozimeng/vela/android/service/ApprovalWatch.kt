@@ -9,10 +9,13 @@ import com.gaozimeng.vela.android.net.RemoteLink
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -21,11 +24,17 @@ interface ApprovalsNotifier {
     /** 来了一张卡、App 又不在前台:弹一张通知(点开直达那张卡) */
     fun show(request: ApprovalRequest)
 
+    /** 在 App 里点过、没送到的那张:通知写明没送到 */
+    fun showUndelivered(request: ApprovalRequest) = show(request)
+
     /** 一张卡结束了:撤掉它的通知 */
     fun withdraw(requestId: String)
 
     /** 回前台(卡在眼前)或收摊:全撤 */
     fun withdrawAll()
+
+    /** 常驻那条换成现在的进度;null = 没任务在跑 */
+    fun progress(progress: WatcherProgress?) = Unit
 }
 
 /**
@@ -35,7 +44,8 @@ interface ApprovalsNotifier {
  * ADR-0036 第 3.8 节);解除配对或用户点了「断开」才收摊。
  *
  * 通知跟着 [ApprovalCenter.state] 走:来一张卡且 [foreground] 为假时弹一张;卡撤了撤通知;
- * 回前台把已弹的全撤(卡已经在眼前)。通知里不写命令与令牌,只有任务说明、问的话的头一行与「点开处理」。
+ * 回前台把已弹的全撤(卡已经在眼前)。App 里点过放行(含还能撤回的)的那张不弹。
+ * 常驻那条跟着任务流写进度([progress])。
  */
 class ApprovalWatch(
     private val scope: CoroutineScope,
@@ -48,10 +58,14 @@ class ApprovalWatch(
     private val linkFactory: (CoroutineScope) -> RemoteLink,
     /** 在连接上开放行流;测试换小时间参数 */
     private val streamFactory: (CoroutineScope, RemoteLink) -> ApprovalStream,
+    /** 同一条连接上的任务进度(已经限过频) */
+    private val progressFactory: (CoroutineScope, RemoteLink) -> Flow<WatcherProgress?> = { _, _ -> emptyFlow() },
 ) {
     private class Current(
         val link: RemoteLink,
         val cardsJob: Job,
+        /** 任务流与进度的作用域:换连接时一起收 */
+        val progressScope: CoroutineScope,
     )
 
     private var mainJob: Job? = null
@@ -91,13 +105,16 @@ class ApprovalWatch(
         link.start(pairing)
         center.attach(streamFactory(scope, link))
         Log.i(TAG, "配对着${pairing.macName?.let { " $it" } ?: " Mac"},放行流接进了放行中心")
-        current = Current(link, scope.launch { watchCards() })
+        val progressScope = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext[Job]))
+        progressScope.launch { progressFactory(progressScope, link).collect(notifier::progress) }
+        current = Current(link, scope.launch { watchCards() }, progressScope)
     }
 
     private fun stopCurrent() {
         val old = current ?: return
         current = null
         old.cardsJob.cancel()
+        old.progressScope.cancel()
         center.detach()
         synchronized(shownLock) { shown.clear() }
         notifier.withdrawAll()
@@ -109,7 +126,8 @@ class ApprovalWatch(
         combine(
             center.state.map { state -> state.pending.map { it.requestId } },
             foreground,
-        ) { ids, fg -> ids to fg }
+            center.committed,
+        ) { ids, fg, committed -> (ids - committed) to fg }
             .distinctUntilChanged()
             .collect { (ids, fg) ->
                 synchronized(shownLock) {
@@ -121,7 +139,9 @@ class ApprovalWatch(
                         }
                     } else {
                         ids.filter { it !in shown }.forEach { id ->
-                            center.state.value.pending.firstOrNull { it.requestId == id }?.let(notifier::show)
+                            center.state.value.pending.firstOrNull { it.requestId == id }?.let { card ->
+                                if (id in center.undelivered.value) notifier.showUndelivered(card) else notifier.show(card)
+                            }
                             shown += id
                         }
                         shown.filter { it !in ids }.forEach { id ->

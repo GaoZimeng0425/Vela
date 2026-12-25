@@ -3,11 +3,22 @@
     <string name="app_name">Vela</string>
 
     <!-- 放行的通知(文案放这里,好换语言):
-         卡通知 = 任务说明一行 + 问的话的头一行 +「点开处理」;任务说明读不出时用「读不出」。
-         常驻那条是前台服务自己的,最低调。 -->
+         卡通知 = 任务说明 + 问的话与原命令 + 拒绝、放行两粒;任务说明读不出时用「读不出」。
+         常驻那条是前台服务自己的:有任务写进度,没任务最低调。 -->
     <string name="notification_channel_approvals">有要放行的</string>
     <string name="notification_channel_watcher">守放行</string>
     <string name="notification_task_unknown">读不出</string>
-    <string name="notification_approvals_open">点开处理</string>
+    <string name="notification_channel_progress">在做的事</string>
+    <string name="notification_approval_allow">放行</string>
+    <string name="notification_approval_deny">拒绝</string>
+    <string name="notification_approval_too_long">命令太长,这里显示不全。点开看全了再放行。</string>
+    <string name="notification_approval_sending">正在发给 Mac…</string>
+    <string name="notification_approval_allowed">已放行,接着干了</string>
+    <string name="notification_approval_denied">已拒绝</string>
+    <string name="notification_approval_ended">这件事已经结束了</string>
+    <string name="notification_approval_expired">超时了,没有放行</string>
+    <string name="notification_approval_gone">没有发出:这件事已经结束,或者手机还没连上 Mac。点开看看。</string>
+    <string name="notification_approval_changed">没有发出:内容变了,看清再点。</string>
+    <string name="notification_approval_undelivered">没送到:连不上 Mac。可以再点。</string>
     <string name="notification_watcher_text">配对着 Mac,有要放行的会提醒</string>
 </resources>

@@ -13,6 +13,7 @@ import com.gaozimeng.vela.android.net.approvalRequest
 import com.gaozimeng.vela.android.net.pendingEvent
 import com.gaozimeng.vela.android.net.resolvedEvent
 import com.gaozimeng.vela.android.net.snapshotEvent
+import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalEvent
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import io.grpc.Server
@@ -27,6 +28,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -98,9 +100,19 @@ class ApprovalWatchTest {
                         endingDisplayMs = 300,
                     )
                 },
+                progressFactory = { _, _ -> flowOf(WatcherProgress("在做 1 件", "整理下载")) },
             )
         watch.start()
     }
+
+    /** 同一条连接上的进度交给通知 */
+    @Test
+    fun progressGoesToTheNotifier() =
+        runBlocking {
+            pairUp()
+
+            awaitUntil { notifier.progressed.lastOrNull()?.title == "在做 1 件" }
+        }
 
     @After
     fun stopEverything() {
@@ -183,6 +195,20 @@ class ApprovalWatchTest {
             assertEquals(listOf("b"), notifier.shown.map { it.requestId })
         }
 
+    /** App 里点了放行、还在撤回时限里就退到后台:不为它弹通知 */
+    @Test
+    fun aCardAlreadyAnsweredInTheAppRaisesNothing() =
+        runBlocking {
+            foreground.value = true
+            pairUp(approvalRequest("a"))
+            center.answer("a", ApprovalDecision.APPROVAL_DECISION_ALLOW)
+
+            foreground.value = false
+
+            delay(200)
+            assertEquals(0, notifier.shownTotal)
+        }
+
     /** 解除配对:收摊——状态回空、通知全撤、自己那条连接停 */
     @Test
     fun unpairingDetachesAndWithdrawsEverything() =
@@ -232,6 +258,12 @@ class ApprovalWatchTest {
         val shown = CopyOnWriteArrayList<ApprovalRequest>()
         val withdrawn = CopyOnWriteArrayList<String>()
         var withdrawnAll = 0
+
+        val progressed = CopyOnWriteArrayList<WatcherProgress?>()
+
+        override fun progress(progress: WatcherProgress?) {
+            progressed += progress
+        }
 
         /** 累计弹过几张(撤掉的也数在内) */
         var shownTotal = 0
