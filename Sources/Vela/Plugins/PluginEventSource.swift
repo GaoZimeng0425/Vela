@@ -15,7 +15,7 @@ final class PluginEventSource: @unchecked Sendable {
     private static let holdMargin: TimeInterval = 5
     /// 没认出令牌的连接至多几条、读头限几秒;认出的每把令牌至多几条
     private static let unidentifiedSlots = 32
-    private static let identifyTimeout: TimeInterval = 2
+    static let identifyTimeout: TimeInterval = 2
     private static let slotsPerToken = 4
     /// 一个插件没处理完的报事至多几条;全部插件加起来的上限放宽,一个堵着时别的还有地方
     private static let pendingPerPlugin = 8
@@ -37,12 +37,13 @@ final class PluginEventSource: @unchecked Sendable {
 
     /// instruction:用户给某个插件写的「报来的事怎么处理」。presence、instruction 在入口的队列上同步调,不做重活。
     /// deliver:交给 hub(组装根传 `{ await hub.submit($0, from: 插件节点) }`)
-    init(exchange: any PluginActionExchange, readTimeout: TimeInterval = 10, handOverTimeout: TimeInterval = 30,
+    init(exchange: any PluginActionExchange, readTimeout: TimeInterval = 10,
+         identifyTimeout: TimeInterval = PluginEventSource.identifyTimeout, handOverTimeout: TimeInterval = 30,
          pollWait: Duration = PluginEventSource.pollWait, now: @escaping @Sendable () -> Date = Date.init,
          instruction: @escaping @Sendable (String) -> String = { _ in PluginEventSource.defaultInstruction },
          presence: @escaping @Sendable (PluginPresence) -> Void = { _ in },
          deliver: @escaping @Sendable (SourceEvent) async -> IntakeOutcome) {
-        let slots = LocalHTTPIntake.Slots(unidentified: Self.unidentifiedSlots, identifyTimeout: Self.identifyTimeout,
+        let slots = LocalHTTPIntake.Slots(unidentified: Self.unidentifiedSlots, identifyTimeout: identifyTimeout,
                                           perOwner: Self.slotsPerToken)
         intake = LocalHTTPIntake(label: "vela.plugin-events", readTimeout: readTimeout, handOverTimeout: handOverTimeout,
                                  slots: slots, maxPending: Self.pendingTotal, perLane: Self.pendingPerPlugin)

@@ -50,14 +50,16 @@ struct PluginEventSourceTests {
         }
     }
 
-    private func withRig(hub: EventHub? = nil, pollWait: Duration = .seconds(20),
+    /// 读头时限默认放到 30 秒:测试是先连上再发,线程被别的测试占满超过 2 秒就会先吃到 408
+    private func withRig(hub: EventHub? = nil, pollWait: Duration = .seconds(20), identifyTimeout: TimeInterval = 30,
                          _ body: (Rig) async throws -> Void) async throws {
         let store = EventStore.inMemory()
         let hub = hub ?? EventHub(store: store, routes: Self.routes)
         let exchange = FakeExchange()
         let clock = FakeClock()
         let presence = PresenceLog()
-        let source = PluginEventSource(exchange: exchange, pollWait: pollWait, now: { clock.now },
+        let source = PluginEventSource(exchange: exchange, readTimeout: 30, identifyTimeout: identifyTimeout,
+                                       pollWait: pollWait, now: { clock.now },
                                        presence: { presence.add($0) }) { await hub.submit($0, from: "plugin") }
         defer { source.stop() }
         let port = try await source.start(port: 0)
@@ -136,7 +138,7 @@ struct PluginEventSourceTests {
             for item in cases {
                 let client = try await rig.raw(item.lines, body: item.body)
                 let reply = await client.readAll()
-                #expect(reply.hasPrefix("HTTP/1.1 \(item.status) "), "\(item.lines)")
+                #expect(reply.hasPrefix("HTTP/1.1 \(item.status) "), "\(item.lines) → \(reply)")
             }
             #expect(try rig.store.events(ofType: "plugin.*").events.isEmpty)
         }
@@ -219,7 +221,8 @@ struct PluginEventSourceTests {
         try await withRig { rig in
             let client = try await rig.raw(["POST /events HTTP/1.1", "Host: 127.0.0.1",
                                             "Authorization: Bearer " + rig.token, "Content-Length: 131073"])
-            #expect(await client.readAll().hasPrefix("HTTP/1.1 413 "))
+            let tooLong = await client.readAll()
+            #expect(tooLong.hasPrefix("HTTP/1.1 413 "), "\(tooLong)")
             let foreign = try await rig.raw(["GET /events HTTP/1.1", "Host: abc.ngrok.app"])
             let reply = await foreign.readAll()
             #expect(reply.hasPrefix("HTTP/1.1 421 ") && reply.contains("只收本机的请求") && !reply.contains("triggers.json"))
@@ -240,7 +243,7 @@ struct PluginEventSourceTests {
                 let fifth = try await rig.raw(Array(head.dropLast()) + ["Content-Length: \(body.utf8.count)"], body: body)
                 reply = await fifth.readAll()
             }
-            #expect(reply.hasPrefix("HTTP/1.1 503 ") && reply.contains("Retry-After: 5"))
+            #expect(reply.hasPrefix("HTTP/1.1 503 ") && reply.contains("Retry-After: 5"), "\(reply)")
             let other = rig.source.issueToken(for: PluginProcessID(plugin: "other", service: "s"))
             #expect(try await rig.code(body: report("1"), token: other) == 202)
             stalled.forEach { $0.cancel() }
@@ -249,7 +252,7 @@ struct PluginEventSourceTests {
 
     @Test("认不出的连接另算一池:不挤占别人,2 秒没读完就断")
     func anonymousPool() async throws {
-        try await withRig { rig in
+        try await withRig(identifyTimeout: PluginEventSource.identifyTimeout) { rig in
             var silent: [RawClient] = []
             for _ in 0..<12 { silent.append(try await RawClient.connect(rig.port)) }
             #expect(try await rig.code(body: report("1")) == 202)
