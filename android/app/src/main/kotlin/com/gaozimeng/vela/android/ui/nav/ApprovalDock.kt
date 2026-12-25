@@ -2,24 +2,26 @@ package com.gaozimeng.vela.android.ui.nav
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import com.gaozimeng.vela.android.Page
 import com.gaozimeng.vela.android.approvals.ApprovalNotice
 import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
+import com.gaozimeng.vela.android.ui.ApprovalRoom
 import com.gaozimeng.vela.android.ui.ApprovalStack
 import com.gaozimeng.vela.android.ui.components.BottomPanel
 import com.gaozimeng.vela.android.ui.theme.PROGRESS_THRESHOLD
@@ -33,6 +35,7 @@ import com.gaozimeng.vela.android.ui.theme.velaSpatial
 /**
  * 停在 [page] 上时,已经挂在自己那张任务卡上的那些放行(编号):不在底部再出一遍。
  * 看板与详情上一件任务一次只挂一张(最早的那张),同一件任务后面的照样从底部出。
+ * 看板上不挂在任何任务卡上的(主 Agent 自己在问的),面板的「等你」里摆着,也算。
  * [onBoard] 是看板上有卡的任务号,[known] 是详情页拿得出卡的任务号(还在读取的不算)。
  */
 internal fun approvalsOnOwnCards(
@@ -43,7 +46,7 @@ internal fun approvalsOnOwnCards(
 ): Set<String> {
     val firsts = pending.distinctBy { it.taskId }
     return when (page) {
-        is Page.Board -> firsts.filter { it.taskId in onBoard }
+        is Page.Board -> firsts.filter { it.taskId in onBoard } + pending.filter { it.taskId !in onBoard }
         is Page.TaskDetail -> firsts.filter { it.taskId == page.taskId && it.taskId in known }
         else -> emptyList()
     }.mapTo(HashSet()) { it.requestId }
@@ -66,6 +69,7 @@ internal fun ApprovalState.forDock(
 ): ApprovalState =
     copy(
         pending = pending.filter { it.requestId !in onCards },
+        held = held.filter { it.card.requestId !in onCards },
         endings = endings.filter { it.resolved.requestId in shown },
     )
 
@@ -83,7 +87,8 @@ internal fun ApprovalDock(
     highlightId: String? = null,
     now: Long = System.currentTimeMillis(),
 ) {
-    val wanted = visible && (state.pending.isNotEmpty() || state.endings.isNotEmpty() || notice != null)
+    val wanted =
+        visible && (state.pending.isNotEmpty() || state.held.isNotEmpty() || state.endings.isNotEmpty() || notice != null)
     // 往下落的时候状态里多半已经空了:留着最后的样子落完
     val last = remember { LastShown() }
     if (wanted) {
@@ -93,14 +98,22 @@ internal fun ApprovalDock(
     val risen by animateFloatAsState(if (wanted) 1f else 0f, velaSpatial(), PROGRESS_THRESHOLD, label = "approvalDock")
     if (!wanted && risen <= 0f) return
 
-    BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        val tallest = maxHeight * DOCK_MAX_FRACTION
+    // 垫起键盘的高度;不替人收键盘,打到一半的字还在
+    BoxWithConstraints(modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.BottomCenter) {
+        // 键盘升着时上面已经不剩多少,整块都给它
+        val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val tallest = if (typing) maxHeight else maxHeight * DOCK_MAX_FRACTION
         BottomPanel(
             // 面板自己的地方接住点击,不漏给底下的页
             modifier = Modifier.pointerInput(Unit) { detectTapGestures {} }.testTag("approval-dock"),
             risen = { risen },
         ) {
-            Box(Modifier.heightIn(max = tallest).verticalScroll(rememberScrollState())) {
+            ApprovalRoom(
+                ids = last.state.pending.map { it.requestId },
+                talking = false,
+                modifier = Modifier.heightIn(max = tallest),
+                foldWhileTyping = true,
+            ) {
                 ApprovalStack(
                     state = last.state,
                     answeringIds = answeringIds,

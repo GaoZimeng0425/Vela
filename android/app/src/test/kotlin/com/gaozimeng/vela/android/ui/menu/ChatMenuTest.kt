@@ -27,7 +27,7 @@ class ChatMenuTest {
             VelaTheme {
                 ChatMenuButton(
                     deviceDetail = "测试的 Mac · 在线",
-                    onOpenBoard = { picked += "看板" },
+                    onOpenTasks = { picked += "看板" },
                     onOpenConversations = { picked += "会话" },
                     onOpenDevices = { picked += "设备" },
                     onStartOver = { picked += "重新开始" },
@@ -45,7 +45,7 @@ class ChatMenuTest {
         compose.onNodeWithText("会话").performClick()
         compose.waitForIdle()
         assertEquals(listOf("会话"), picked)
-        compose.onNodeWithText("任务看板").assertDoesNotExist()
+        compose.onNodeWithText("任务").assertDoesNotExist()
     }
 
     @Test

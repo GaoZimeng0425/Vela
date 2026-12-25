@@ -118,6 +118,20 @@ class ChatLegibilityTest {
         assertTrue("中间的消息没画出来,最亮 ${full.brightest(message)}", full.brightest(message) > 200)
     }
 
+    /** 有系统模糊的那条路:替身里画不出模糊,正好是「模糊没生效」的样子;底色要自己够实,身后的字只剩看不清的一点影 */
+    @Test
+    @Config(sdk = [35])
+    fun onAndroid12AndUpTheVeilAloneKeepsTheHeaderReadable() {
+        setPage()
+        val title = compose.onNodeWithText(MAC_NAME, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val full = shoot()
+        val empty = show(chatWith(scope, ConversationState()))
+
+        val header = Rect(0f, 0f, full.width.toFloat(), title.bottom + title.height * 0.7f)
+        val worst = worstDifference(full, empty, header)
+        assertTrue("顶栏上透出了身后的字,最多差 $worst", worst <= VEIL_TOLERANCE)
+    }
+
     @Test
     fun scrolledPageOnAndroid11() {
         setPage()
@@ -130,5 +144,8 @@ class ChatLegibilityTest {
 
         /** 抗锯齿与取整的零头 */
         const val TOLERANCE = 2
+
+        /** 白字压在黑底上透过实底剩下的影子:再亮就看得出是字了 */
+        const val VEIL_TOLERANCE = 12
     }
 }

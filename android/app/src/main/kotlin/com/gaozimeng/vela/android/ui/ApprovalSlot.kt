@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.approvals.ApprovalEnding
+import com.gaozimeng.vela.android.approvals.ApprovalHold
 import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
@@ -45,6 +46,7 @@ internal class ApprovalSlot(
 ) {
     var card by mutableStateOf(card)
     var ending by mutableStateOf(ending)
+    var hold by mutableStateOf<ApprovalHold?>(null)
     val shown = MutableTransitionState(settled).apply { targetState = true }
 }
 
@@ -52,7 +54,7 @@ internal class ApprovalSlot(
 @Composable
 internal fun rememberApprovalSlots(state: ApprovalState): MutableList<ApprovalSlot> {
     val slots = remember { mutableStateListOf<ApprovalSlot>().apply { place(state, settled = true) } }
-    LaunchedEffect(state.pending, state.endings) { slots.place(state, settled = false) }
+    LaunchedEffect(state.pending, state.endings, state.held) { slots.place(state, settled = false) }
     return slots
 }
 
@@ -62,26 +64,47 @@ private fun MutableList<ApprovalSlot>.place(
 ) {
     val pending = state.pending.associateBy { it.requestId }
     val endings = state.endings.associateBy { it.resolved.requestId }
+    val held = state.held.associateBy { it.card.requestId }
     for (slot in this) {
         val card = pending[slot.id]
         val ending = endings[slot.id]
         if (card != null) slot.card = card
         // 同一张卡又挂了出来(流重开后的整份):结局那句不作数了
+        val hold = held[slot.id]
         if (card != null || ending != null) slot.ending = if (card != null) null else ending
-        slot.shown.targetState = card != null || ending != null
+        if (card != null || ending != null || hold != null) slot.hold = hold
+        slot.shown.targetState = card != null || ending != null || hold != null
     }
     val known = mapTo(HashSet()) { it.id }
     state.pending.filter { it.requestId !in known }.forEach { add(ApprovalSlot(it.requestId, it, null, settled)) }
     state.endings
         .filter { it.resolved.requestId !in known && it.resolved.requestId !in pending }
         .forEach { add(ApprovalSlot(it.resolved.requestId, null, it, settled)) }
+    // 别的页刚点了放行、这一叠才摆出来的:直接是「撤回」那一行
+    state.held
+        .filter { it.card.requestId !in known }
+        .forEach { hold -> add(ApprovalSlot(hold.card.requestId, hold.card, null, settled).also { it.hold = hold }) }
 }
 
-/** 画一格;[content] 给的是结局(没有就是卡还在等) */
+/** 一格此刻的样子:有结局出结局;否则点过放行出撤回那一行;都没有是在等的卡 */
+internal data class ApprovalFace(
+    val ending: ApprovalEnding?,
+    val hold: ApprovalHold?,
+) {
+    val kind
+        get() =
+            when {
+                ending != null -> 2
+                hold != null -> 1
+                else -> 0
+            }
+}
+
+/** 画一格 */
 @Composable
 internal fun MutableList<ApprovalSlot>.SlotView(
     slot: ApprovalSlot,
-    content: @Composable (ApprovalEnding?) -> Unit,
+    content: @Composable (ApprovalFace) -> Unit,
 ) {
     key(slot.id) {
         AnimatedVisibility(
@@ -92,8 +115,8 @@ internal fun MutableList<ApprovalSlot>.SlotView(
             // 格与格之间的空当算在格子里:收回去时一起收,底下那张不跳
             Box(Modifier.padding(top = DesignTokens.Spacing.sm.dp)) {
                 AnimatedContent(
-                    targetState = slot.ending,
-                    contentKey = { it != null },
+                    targetState = ApprovalFace(slot.ending, slot.hold),
+                    contentKey = { it.kind },
                     transitionSpec = {
                         fadeIn(velaEffects()) togetherWith fadeOut(velaEffects()) using
                             SizeTransform(clip = false) { _, _ -> velaSpatial() }

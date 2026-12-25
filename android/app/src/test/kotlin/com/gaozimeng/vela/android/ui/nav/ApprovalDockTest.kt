@@ -104,10 +104,11 @@ class ApprovalDockTest {
         compose.onNodeWithTag(DOCK).assertDoesNotExist()
         compose.onAllNodesWithText("放行").assertCountEquals(1)
 
-        // 不属于看板上任何任务的那种,从底部出
+        // 不属于看板上任何任务的那种,面板的「等你」里摆着,底部也不出
         app.ask(request("r1", task = "t1"), request("r2", task = "", question = "另一件事,可以吗?"))
         compose.waitForIdle()
-        compose.onNode(hasText("另一件事,可以吗?") and hasAnyAncestor(hasTestTag(DOCK))).assertIsDisplayed()
+        compose.onNodeWithTag(DOCK).assertDoesNotExist()
+        compose.onAllNodesWithText("另一件事,可以吗?").assertCountEquals(1)
         compose.onAllNodesWithText("要跑一条命令,可以吗?").assertCountEquals(1)
     }
 
