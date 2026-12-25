@@ -32,6 +32,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowToast
 
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @RunWith(RobolectricTestRunner::class)
@@ -41,11 +42,13 @@ class MarkdownRenderTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val opened = mutableListOf<String>()
+    private var failToOpen = false
 
     private fun render(markdown: String) {
         val handler =
             object : UriHandler {
                 override fun openUri(uri: String) {
+                    require(!failToOpen) { "no activity" }
                     opened += uri
                 }
             }
@@ -139,5 +142,15 @@ class MarkdownRenderTest {
         render("> | a | b |\n> |---|---|\n> | c | d |")
 
         compose.onNodeWithText("d").assertIsDisplayed()
+    }
+
+    @Test
+    fun aLinkNoAppCanOpenSaysSo() {
+        failToOpen = true
+        render("[文档](https://example.com/a)")
+
+        compose.onNodeWithText("文档 (example.com)").performTouchInput { click(centerLeft.copy(x = 8f)) }
+
+        compose.runOnIdle { assertEquals("手机上没有能打开这个链接的应用", ShadowToast.getTextOfLatestToast()) }
     }
 }

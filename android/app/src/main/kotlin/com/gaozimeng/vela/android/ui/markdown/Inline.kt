@@ -40,7 +40,7 @@ private fun AnnotatedString.Builder.appendChildren(
     var child = node.firstChild
     while (child != null) {
         if (child is Text) {
-            plain.append(child.literal)
+            plain.append(child.literal.withoutDirectionControls())
         } else {
             appendPlain(plain.toString(), linkify)
             plain.clear()

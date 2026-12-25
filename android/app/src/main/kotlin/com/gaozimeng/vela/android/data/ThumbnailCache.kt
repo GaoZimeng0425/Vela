@@ -48,9 +48,10 @@ class ThumbnailCache(
     }
 
     private fun trim() {
-        val files = dir.listFiles().orEmpty().sortedByDescending { it.lastModified() }
+        // 时间先取出来再排:排序途中时间变了,比较器会抛
+        val files = dir.listFiles().orEmpty().map { it to it.lastModified() }.sortedByDescending { it.second }
         var total = 0L
-        for (file in files) {
+        for ((file, _) in files) {
             total += file.length()
             if (total > maxBytes) file.delete()
         }

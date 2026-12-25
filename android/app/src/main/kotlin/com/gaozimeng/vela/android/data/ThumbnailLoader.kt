@@ -36,7 +36,7 @@ sealed interface Thumbnail {
 /**
  * 缩略图:内存里一份解好的,缓存目录里一份原样的,都没有才去 Mac 取([fetch])。同一张同时只取一次,
  * 全机同时最多取 [PARALLEL] 张;要它的协程取消了(滑出屏外),在途的调用跟着取消。
- * [online] 是连接的会话:换了就值得把没取到的再要一次。换 Mac、解除配对时 [clear]。
+ * [online] 是连接的会话:换了就把记下的「取不到」作废。换 Mac、解除配对时 [clear]。
  */
 class ThumbnailLoader(
     private val fetch: suspend (id: String, edge: Int) -> ThumbnailFetch,
@@ -51,7 +51,15 @@ class ThumbnailLoader(
                 value: Bitmap,
             ): Int = value.allocationByteCount
         }
-    private val gone: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** 取不到的那些,记着是哪个会话里说的 */
+    private val gone = ConcurrentHashMap<String, Miss>()
+
+    /** 写盘与清盘用的锁,只在 [io] 上拿:主线程要的那把不陪着等磁盘 */
+    private val disk = Any()
+
+    private data class Miss(val session: Any?)
+
     private val locks = ConcurrentHashMap<String, Mutex>()
     private val permits = Semaphore(PARALLEL)
 
@@ -65,6 +73,12 @@ class ThumbnailLoader(
         edge: Int,
     ): Bitmap? = memory.get(key(id, edge))
 
+    /** 手上现成的:内存里的,或缓存目录里的;不向 Mac 要 */
+    suspend fun stored(
+        id: String,
+        edge: Int,
+    ): Bitmap? = cached(id, edge) ?: (fromDisk(key(id, edge), edge) as? Thumbnail.Image)?.bitmap
+
     suspend fun load(
         id: String,
         edge: Int,
@@ -72,7 +86,7 @@ class ThumbnailLoader(
         val key = key(id, edge)
         return locks.getOrPut(key) { Mutex() }.withLock {
             memory.get(key)?.let { Thumbnail.Image(it) }
-                ?: if (key in gone) Thumbnail.Gone else fromDisk(key, edge) ?: fromMac(id, edge, key)
+                ?: if (gone[key] == Miss(online.value)) Thumbnail.Gone else fromDisk(key, edge) ?: fromMac(id, edge, key)
         }
     }
 
@@ -82,7 +96,7 @@ class ThumbnailLoader(
             memory.evictAll()
             gone.clear()
         }
-        withContext(io) { cache.clear() }
+        withContext(io) { synchronized(disk) { cache.clear() } }
     }
 
     private suspend fun fromDisk(
@@ -106,7 +120,7 @@ class ThumbnailLoader(
                 if (bitmap == null) {
                     missing(key)
                 } else {
-                    withContext(io) { synchronized(this@ThumbnailLoader) { if (started == era) cache.write(key, got.jpeg) } }
+                    withContext(io) { synchronized(disk) { if (started == era) cache.write(key, got.jpeg) } }
                     keep(started, key, bitmap)
                 }
             }
@@ -118,7 +132,7 @@ class ThumbnailLoader(
     }
 
     private fun missing(key: String): Thumbnail {
-        gone += key
+        gone[key] = Miss(online.value)
         return Thumbnail.Gone
     }
 

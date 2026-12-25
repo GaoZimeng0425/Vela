@@ -70,15 +70,15 @@ internal fun MessageAttachments(attachments: List<Attachment>) {
     }
 }
 
-/** 这张缩略图现在的样子;连接换了而还没取到的,再要一次。离开屏幕时协程取消,在途的调用跟着停 */
+/** 这张缩略图现在的样子,null 是还在取;连接换了而还没取到的,再要一次。离开屏幕时协程取消,在途的调用跟着停 */
 @Composable
 internal fun rememberThumbnail(
     loader: ThumbnailLoader,
     id: String,
     edge: Int,
-): Thumbnail {
+): Thumbnail? {
     var thumbnail by remember(loader, id, edge) {
-        mutableStateOf(loader.cached(id, edge)?.let { Thumbnail.Image(it) } ?: Thumbnail.Later)
+        mutableStateOf<Thumbnail?>(loader.cached(id, edge)?.let { Thumbnail.Image(it) })
     }
     val session by loader.online.collectAsStateWithLifecycle()
     LaunchedEffect(loader, id, edge, session) {

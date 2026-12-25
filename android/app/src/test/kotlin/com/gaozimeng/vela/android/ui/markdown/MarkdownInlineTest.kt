@@ -5,8 +5,11 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.style.TextDecoration
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
 /** 链接、裸网址、删除线的读法,与流式写到一半时先扣下什么 */
+@RunWith(RobolectricTestRunner::class)
 class MarkdownInlineTest {
     private fun inline(markdown: String): AnnotatedString = inlineText(parseMarkdown(markdown).firstChild)
 
@@ -91,5 +94,71 @@ class MarkdownInlineTest {
         assertEquals(code, stableDraft(code))
         val prose = "用 a | b 表示或"
         assertEquals(prose, stableDraft(prose))
+    }
+
+    private fun AnnotatedString.opens() = urls().single()
+
+    /** 显示的主机与交给浏览器的是同一串,按浏览器的映射(UTS46 非过渡)算 */
+    @Test
+    fun theHostShownIsTheHostOpened() {
+        for ((host, ascii) in listOf(
+            "faß.de" to "xn--fa-hia.de",
+            "βόλος.com" to "xn--nxasmm1c.com",
+            "аррӏе.com" to "xn--80ak6aa92e.com",
+            "evil。com" to "evil.com",
+            "evil．com" to "evil.com",
+        )) {
+            val text = inline("[$host](https://$host/login)")
+
+            assertEquals(host, "https://$ascii/login", text.opens())
+            assertEquals(host, "$host ($ascii)", text.text)
+        }
+    }
+
+    @Test
+    fun aHostTheBrowserWouldRefuseIsNotALink() {
+        for (url in listOf("https://xn--a.com", "https://a..b.com", "https://ab／c.com", "https://a.com:8x", "https://אa.com")) {
+            assertEquals(url, emptyList<String>(), inline("[点]($url)").urls())
+        }
+        // 两个连字符在三四位是常见的真主机
+        assertEquals("https://r3---sn-a.example.com", inline("[看](https://r3---sn-a.example.com)").opens())
+    }
+
+    @Test
+    fun theSchemeIsLowercasedAndPortAndPathAreKept() {
+        assertEquals("https://user@example.com:8443/A?b=C#D", inline("[点](<HTTPS://user@Example.COM:8443/A?b=C#D>)").opens())
+        assertEquals("http://[::1]:80/", inline("[点](<Http://[::1]:80/>)").opens())
+    }
+
+    /** 裸网址断在字母上是半截主机,整段不做链接;断在中文与全角标点上、或已经进了路径的照旧 */
+    @Test
+    fun aBareUrlCutInsideItsHostIsNotALink() {
+        for (text in listOf("https://faß.de/login", "https://gοogle.com", "https://paypaӏ.com", "https://examplé.com")) {
+            assertEquals(text, emptyList<String>(), inline(text).urls())
+            assertEquals(text, inline(text).text)
+        }
+        assertEquals(listOf("https://a.cn"), inline("https://a.cn打开看看").urls())
+        assertEquals(listOf("https://a.cn"), inline("https://a.cn。好").urls())
+        assertEquals(listOf("https://a.cn/x"), inline("https://a.cn/xß").urls())
+    }
+
+    @Test
+    fun directionOverridesAreDroppedFromTheWholeReply() {
+        val text = inline("前\u202E文 [看\u2066这](https://a.com) 与 `co\u202Dde`")
+
+        assertEquals("前文 看这 (a.com) 与 code", text.text)
+    }
+
+    @Test
+    fun aTableThatNeverMatchesIsNotHiddenForGood() {
+        for (draft in listOf(
+            "| a | b |\n|---|---\n| 1 | 2",
+            "| a \\| b | c |\n|---|---|\n| 1",
+            "| a | b |\n|---|\n",
+            "| a | b |\n| 不是分隔行",
+            "| a |\n| b |\n| c |",
+        )) {
+            assertEquals(draft, draft, stableDraft(draft))
+        }
     }
 }

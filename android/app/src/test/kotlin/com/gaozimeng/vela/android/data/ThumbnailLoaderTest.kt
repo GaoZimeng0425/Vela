@@ -30,6 +30,7 @@ class ThumbnailLoaderTest {
     val tmp = TemporaryFolder()
 
     private val asked = mutableListOf<Pair<String, Int>>()
+    private val session = MutableStateFlow<Any?>("first")
     private var answer: suspend (String) -> ThumbnailFetch = { ThumbnailFetch.Got(jpeg(1000, 500)) }
 
     private fun jpeg(
@@ -47,7 +48,7 @@ class ThumbnailLoaderTest {
                 answer(id)
             },
             cache = ThumbnailCache(File(tmp.root, "thumbs"), cap),
-            online = MutableStateFlow<Any?>(Unit),
+            online = session,
             io = Dispatchers.Unconfined,
         )
 
@@ -57,12 +58,31 @@ class ThumbnailLoaderTest {
     fun theSamePictureIsFetchedOnceAndSurvivesARestart() =
         runBlocking {
             val first = loader()
-            listOf(async { first.load("a", 512) }, async { first.load("a", 512) }).awaitAll()
+            val mac = CompletableDeferred<ThumbnailFetch>()
+            answer = { mac.await() }
+            val both = listOf(async { first.load("a", 512) }, async { first.load("a", 512) })
+            // 两边都走到等结果那一步再放行
+            repeat(5) { yield() }
+            mac.complete(ThumbnailFetch.Got(jpeg(1000, 500)))
+            both.awaitAll()
             assertTrue(first.cached("a", 512) != null)
 
             assertTrue(loader().load("a", 512) is Thumbnail.Image)
 
             assertEquals(listOf("a" to 512), asked)
+        }
+
+    @Test
+    fun aNewSessionAsksAgainForWhatWasMissing() =
+        runBlocking {
+            val loader = loader()
+            answer = { ThumbnailFetch.Gone }
+            loader.load("a", 512)
+
+            session.value = "another"
+            answer = { ThumbnailFetch.Got(jpeg(10, 10)) }
+
+            assertTrue(loader.load("a", 512) is Thumbnail.Image)
         }
 
     @Test

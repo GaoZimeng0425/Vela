@@ -47,7 +47,12 @@ import org.commonmark.parser.Parser
 private val parser: Parser =
     Parser.builder().extensions(listOf(TablesExtension.create(), StrikethroughExtension.create())).build()
 
-fun parseMarkdown(text: String): Node = parser.parse(text)
+fun parseMarkdown(text: String): Node = parser.parse(text.withoutDirectionControls())
+
+/** 方向控制符能把后面的主机名倒着排,整段回复(连代码块)都不留 */
+internal fun String.withoutDirectionControls(): String = replace(DirectionControls, "")
+
+private val DirectionControls = Regex("[\\u202A-\\u202E\\u2066-\\u2069]")
 
 /** 渲染一段 markdown 正文 */
 @Composable
@@ -56,8 +61,10 @@ fun MarkdownText(
     modifier: Modifier = Modifier,
 ) {
     val root = remember(text) { parseMarkdown(text) }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-        renderBlocks(root, VelaColors.primary)
+    SafeLinks {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
+            renderBlocks(root, VelaColors.primary)
+        }
     }
 }
 
