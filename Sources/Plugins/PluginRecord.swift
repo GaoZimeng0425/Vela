@@ -47,9 +47,7 @@ extension PluginRecord {
         }
         guard PluginJSON.number(object["version"]) == 1 else { throw PluginRecordError(reason: "version 只认得 1") }
         guard let enabled = PluginJSON.bool(object["enabled"]) else { throw PluginRecordError(reason: "缺 enabled") }
-        guard let source = (object["source"] as? [String: Any]).flatMap(PluginSource.init(json:)) else {
-            throw PluginRecordError(reason: "source 写得不对")
-        }
+        let source = try source(object["source"])
         guard let raw = (object["values"] ?? [String: Any]()) as? [String: Any] else {
             throw PluginRecordError(reason: "values 要是一个对象")
         }
@@ -58,10 +56,36 @@ extension PluginRecord {
             guard let value = PluginValue(json: item) else { throw PluginRecordError(reason: "values.\(key) 的值认不得") }
             values[key] = value
         }
-        return PluginRecord(
-            title: object["title"] as? String, source: source, installedAt: object["installedAt"] as? String,
-            enabled: enabled, values: values, reportInstruction: object["reportInstruction"] as? String
+        return try PluginRecord(
+            title: text(object, "title"), source: source, installedAt: text(object, "installedAt"),
+            enabled: enabled, values: values, reportInstruction: text(object, "reportInstruction")
         )
+    }
+
+    /// 可不写;写了就要是文字。当没写的话,下次保存原文就没了
+    private static func text(_ object: [String: Any], _ key: String, in place: String = "") throws(PluginRecordError) -> String? {
+        guard let value = object[key] else { return nil }
+        guard let text = value as? String else { throw PluginRecordError(reason: "\(place)\(key) 要是文字") }
+        return text
+    }
+
+    private static func source(_ value: Any?) throws(PluginRecordError) -> PluginSource {
+        let wrong = PluginRecordError(reason: "source 写得不对")
+        guard let object = value as? [String: Any] else { throw wrong }
+        let known: [String]
+        switch object["kind"] as? String {
+        case "folder": known = ["kind", "path"]
+        case "github": known = ["kind", "repo", "path", "ref", "commit"]
+        default: throw wrong
+        }
+        if let field = object.keys.sorted().first(where: { !known.contains($0) }) {
+            throw PluginRecordError(reason: "source 里有不认识的字段「\(field)」")
+        }
+        for key in known {
+            _ = try text(object, key, in: "source.")
+        }
+        guard let source = PluginSource(json: object) else { throw wrong }
+        return source
     }
 
     func encoded() throws -> Data {

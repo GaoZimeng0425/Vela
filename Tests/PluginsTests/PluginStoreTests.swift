@@ -107,6 +107,17 @@ struct PluginStoreTests {
         (#"{"version": 1, "enabled": true, "source": {"kind": "folder", "path": "/x"}, "permissions": {}}"#,
          "state.json 读不出:有不认识的字段「permissions」"),
         (#"{"version": 1, "enabled": true, "source": {"kind": "ftp"}}"#, "state.json 读不出:source 写得不对"),
+        (#"{"version": 1, "enabled": true, "title": 1, "source": {"kind": "folder", "path": "/x"}}"#, "state.json 读不出:title 要是文字"),
+        (#"{"version": 1, "enabled": true, "installedAt": 1, "source": {"kind": "folder", "path": "/x"}}"#,
+         "state.json 读不出:installedAt 要是文字"),
+        (#"{"version": 1, "enabled": true, "reportInstruction": ["a"], "source": {"kind": "folder", "path": "/x"}}"#,
+         "state.json 读不出:reportInstruction 要是文字"),
+        (#"{"version": 1, "enabled": true, "source": {"kind": "folder", "path": "/x", "ref": "main"}}"#,
+         "state.json 读不出:source 里有不认识的字段「ref」"),
+        (#"{"version": 1, "enabled": true, "source": {"kind": "github", "repo": "o/r", "branch": "x"}}"#,
+         "state.json 读不出:source 里有不认识的字段「branch」"),
+        (#"{"version": 1, "enabled": true, "source": {"kind": "github", "repo": "o/r", "commit": 7}}"#,
+         "state.json 读不出:source.commit 要是文字"),
     ])
     func brokenStateStopsOnlyThatPlugin(text: String, problem: String) async throws {
         let fixture = try Fixture()
