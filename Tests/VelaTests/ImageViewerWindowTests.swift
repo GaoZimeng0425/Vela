@@ -17,10 +17,10 @@ struct ImageViewerWindowTests {
         var revealed: [URL] = []
     }
 
-    private func file(_ name: String) throws -> URL {
+    private func file(_ name: String, width: Int = 200) throws -> URL {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let url = root.appendingPathComponent(name)
-        let bitmap = NSBitmapImageRep(cgImage: try ViewerImages.bitmap(width: 200, height: 100))
+        let bitmap = NSBitmapImageRep(cgImage: try ViewerImages.bitmap(width: width, height: 100))
         try #require(bitmap.representation(using: .png, properties: [:])).write(to: url)
         return url
     }
@@ -28,7 +28,8 @@ struct ImageViewerWindowTests {
     /// 草稿里放几张图,等缩略图都登记好
     private func drafting(_ names: [String], _ body: @MainActor (ChatWindowApprovalProbe, Record, [AttachmentPlace]) async throws -> Void) async throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        let files = try names.map(file)
+        // 名字带「宽」的那张是很宽的图
+        let files = try names.map { try file($0, width: $0.hasPrefix("宽") ? 2_000 : 200) }
         try await ChatWindowApprovalProbe.run { probe in
             let record = Record()
             probe.controller.yieldEscape = { record.yields.append($0) }
@@ -52,6 +53,43 @@ struct ImageViewerWindowTests {
             try await probe.clickWhenReady("移除 一.png")
             await probe.settles { probe.controller.input.attachments.count == 1 }
             #expect(!probe.controller.viewer.isPresented)
+        }
+    }
+
+    @Test("后一张是很宽的图:点前一张的右半边开的是前一张,前一张的移除键点得到")
+    func wideNeighbor() async throws {
+        try await drafting(["一.png", "宽.png"]) { probe, _, places in
+            await probe.settles { probe.item("一.png") != nil && probe.item("移除 一.png") != nil }
+            let chip = try #require(probe.item("一.png")).frame
+            // 移除键骑在右上角,取右半边靠下的地方
+            let right = CGRect(x: chip.minX + 40, y: chip.minY + 40, width: 2, height: 2)
+            probe.click(.init(text: "", frame: right, isEnabled: true))
+            await probe.settles { probe.controller.viewer.isPresented }
+            #expect(probe.controller.viewer.model?.current.place == places[0])
+            probe.controller.viewer.dismissNow()
+            try await probe.clickWhenReady("移除 一.png")
+            await probe.settles { probe.controller.input.attachments.map(\.attachment.name) == ["宽.png"] }
+        }
+    }
+
+    @Test("窗口没了键盘就还 Esc,回来再让;收掉时只在让着时还")
+    func yieldsOnlyWhileKey() async throws {
+        try await drafting(["一.png"]) { probe, record, places in
+            let note = Notification(name: NSWindow.didResignKeyNotification, object: probe.window)
+            probe.controller.windowDidBecomeKey(note)
+            #expect(record.yields.isEmpty)
+            probe.controller.gallery.open(places[0])
+            probe.controller.windowDidResignKey(note)
+            #expect(record.yields == [true, false])
+            probe.controller.windowDidBecomeKey(note)
+            probe.controller.windowDidBecomeKey(note)
+            #expect(record.yields == [true, false, true])
+            probe.controller.viewer.dismissNow()
+            #expect(record.yields == [true, false, true, false])
+            probe.controller.gallery.open(places[0])
+            probe.controller.windowDidResignKey(note)
+            probe.controller.viewer.dismissNow()
+            #expect(record.yields == [true, false, true, false, true, false])
         }
     }
 

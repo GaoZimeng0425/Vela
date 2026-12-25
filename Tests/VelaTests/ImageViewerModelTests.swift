@@ -135,6 +135,36 @@ struct ImageViewerModelTests {
         #expect(stage.center.model === second && stage.yields == [true, false, true])
     }
 
+    @Test("收掉后整个状态放得掉:直接收与带动画收两条路")
+    func released() async throws {
+        for animated in [false, true] {
+            let stage = try Stage(count: 1)
+            defer { stage.close() }
+            weak var model = stage.center.model
+            stage.forgetModel()
+            if animated { _ = stage.press(.escape) } else { stage.center.dismissNow() }
+            await wait { !stage.center.isPresented && model == nil }
+            #expect(model == nil, "带动画:\(animated)")
+        }
+    }
+
+    @Test("换了对话:有原位也不飞过去,原地淡出")
+    func fadesWithoutLanding() throws {
+        let stage = try Stage(count: 1)
+        defer { stage.close() }
+        stage.center.close(lands: false)
+        #expect(stage.model.frame(ofPage: 0) == CGRect(x: 0, y: 100, width: 1000, height: 500))
+        #expect(stage.model.imageOpacity == 0)
+    }
+
+    @Test("改草稿的 ⌘X、⌘Z、⇧⌘Z 同 ⌘V 一样吃掉")
+    func editingKeys() throws {
+        let stage = try Stage(count: 1)
+        defer { stage.close() }
+        #expect(stage.press(.cut, modifiers: .command) && stage.press(.undo, modifiers: .command))
+        #expect(stage.press(.undo, modifiers: [.command, .shift]))
+    }
+
     @Test("单键与 ⌘V 归大图,别的 ⌘ 组合键照常走菜单")
     func keys() throws {
         let stage = try Stage(count: 1)
@@ -170,6 +200,8 @@ private final class Stage {
         case escape = "\u{1B}"
         case letter = "a"
         case paste = "v"
+        case cut = "x"
+        case undo = "z"
     }
 
     let window: NSWindow
@@ -181,6 +213,8 @@ private final class Stage {
     private var opened: ImageViewerModel?
 
     var model: ImageViewerModel { opened! }
+
+    func forgetModel() { opened = nil }
 
     init(count: Int, failures: Int = 0, reducesMotion: Bool = false, arrives: Bool = true) throws {
         _ = NSApplication.shared
