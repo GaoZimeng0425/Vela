@@ -15,12 +15,13 @@ final class PhoneUploadFile: RemoteAttachmentFile {
     init(name: String, store: AttachmentStore) throws {
         self.name = name
         self.store = store
-        file = try store.makeDirectory().appendingPathComponent(name, isDirectory: false)
+        let directory = try store.makeDirectory()
+        file = directory.appendingPathComponent(name, isDirectory: false)
         // 已有同名的、是链接的都不开:只写自己刚建的
         let descriptor = open(file.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else {
             let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-            store.discard(file)
+            rmdir(directory.path) // 刚建的、空的;名字怪的时候(比如空的)从文件倒推不出它
             throw error
         }
         handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)

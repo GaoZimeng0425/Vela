@@ -10,19 +10,35 @@ enum PhoneAttachmentName {
     static let maxBytes = 200
 
     static func clean(_ raw: String, mimeType: String = "") -> String {
-        // 按 Unicode 标量切:「/」后面跟一个组合记号会并成一个字,按字比认不出,写进路径里却还是分隔
-        let last = raw.unicodeScalars.split { $0 == "/" || $0 == "\\" }.last ?? []
-        // 冒号在访达里就是「/」
-        let visible = String(String.UnicodeScalarView(last.map { $0 == ":" ? "-" : $0 }))
+        // 先换成标准写法:希腊问号、希腊重音符看着是别的字,系统取文件路径时会换成真的 ; 和反引号。
+        // 再按 Unicode 标量切:「/」后面跟一个组合记号会并成一个字,按字比认不出,写进路径里却还是分隔
+        let last = raw.precomposedStringWithCanonicalMapping.unicodeScalars.split { $0 == "/" || $0 == "\\" }.last ?? []
+        let visible = String(String.UnicodeScalarView(last.map(replaced)))
             .filter { InputAttachment.isAcceptable(String($0)) }
-        // 开头的点:「..」与隐藏文件
-        let trimmed = visible.drop { $0 == "." || $0.isWhitespace }.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty, InputAttachment.isAcceptable(trimmed) else {
-            return fallback + suffix(for: mimeType)
-        }
+        // 开头的点:「..」与隐藏文件。同样按标量去,连着落单的组合记号一起
+        let trimmed = String(visible.unicodeScalars.drop { $0 == "." || $0.properties.isWhitespace || isMark($0) })
+            .trimmingCharacters(in: .whitespaces)
         let ending = (trimmed as NSString).pathExtension
-        guard !ending.isEmpty, ending.utf8.count <= 16 else { return shortened(trimmed, keeping: suffix(for: mimeType)) }
-        return shortened((trimmed as NSString).deletingPathExtension, keeping: ".\(ending)")
+        let hasEnding = !ending.isEmpty && ending.utf8.count <= 16
+        let suffix = hasEnding ? ".\(ending)" : suffix(for: mimeType)
+        let name = shortened(hasEnding ? (trimmed as NSString).deletingPathExtension : trimmed, keeping: suffix)
+        // 截短后再查一遍:第一个字就放不下的,截完只剩后缀
+        guard let first = name.unicodeScalars.first, first != ".", InputAttachment.isAcceptable(name) else { return fallback + suffix }
+        return name
+    }
+
+    /// 命令行里有特殊意思的符号:名字是别人起的,主 Agent 拼命令时引号写错就会执行。反斜杠已经当分隔切掉;
+    /// 括号不换,「照片 (1).jpg」太常见
+    private static let shellMarks: Set<Unicode.Scalar> = ["$", "`", "'", "\"", ";", "&", "|", "<", ">"]
+
+    /// 冒号在访达里就是「/」
+    private static func replaced(_ scalar: Unicode.Scalar) -> Unicode.Scalar {
+        if scalar == ":" { return "-" }
+        return shellMarks.contains(scalar) ? "_" : scalar
+    }
+
+    private static func isMark(_ scalar: Unicode.Scalar) -> Bool {
+        [.nonspacingMark, .spacingMark, .enclosingMark].contains(scalar.properties.generalCategory)
     }
 
     /// 主名截到放得下,后缀留全

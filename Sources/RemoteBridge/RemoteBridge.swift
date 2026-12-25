@@ -52,8 +52,13 @@ public final class RemoteBridge: RemoteServing {
     private var connectedWhenReported: Set<String> = []
     /// 地址变化的通知一次只判一件:判的时候(跑 tailscale 子进程、起服务端)又来了通知,合并成「判完再判一遍」
     private let addressChanges = Coalescer()
-    /// 读进内存的令牌(监听期间用);落盘的原文在 `tokenURL`
-    private var token: String?
+    /// 读进内存的令牌(监听期间用,关掉就清);落盘的原文在 `tokenURL`。一变就告诉各服务现在认哪份配对
+    private var token: String? {
+        didSet {
+            let pairing = token.map { RemoteCaller.pairing(of: $0) }
+            for case let service as any RemoteServiceLifecycle in extraServices() { service.pairingChanged(to: pairing) }
+        }
+    }
 
     public init(
         version: AppVersion,
@@ -108,6 +113,7 @@ public final class RemoteBridge: RemoteServing {
             sweepTask?.cancel()
             sweepTask = nil
             currentPlan = nil
+            token = nil
             endpoints.forEach { $0.stop() }
             endpoints = []
             setStatus(.off) // peers 清空

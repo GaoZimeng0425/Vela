@@ -174,16 +174,21 @@ struct RemoteAttachmentServiceTests {
         }
     }
 
-    @Test("停机:在传的以 stream_cancelled 收尾、清掉半截;传好的留着")
+    @Test("停掉服务端:在传的、连文件信息都还没发的,都以 stream_cancelled 收尾,清掉半截;传好的留着")
     func shutdown() async throws {
         try await withRig { rig in
             let done = try await rig.upload(chunks: [Data([1])])
-            let running = rig.hang(id: "half")
-            #expect(await TestWaits.until { rig.files.contents.count == 2 })
-            rig.service.shutdown()
-            await rig.expect("unavailable stream_cancelled") { try await TestWaits.result(running, within: .seconds(20)) }
+            let stuck = [rig.hang(id: "half"), rig.hang(id: nil)]
+            #expect(await TestWaits.until { rig.files.contents.count == 2 && rig.service.uploads.open == 2 })
+            rig.stop()
+            // 停机口是同步的:这一刻就已经叫停。库自己也会报取消,但要晚一会儿,光看收尾的错分不出走的是哪条
+            #expect(rig.service.uploads.open == 0)
+            for task in stuck {
+                await rig.expect("unavailable stream_cancelled") { try await TestWaits.result(task, within: .seconds(20)) }
+            }
             #expect(rig.files.contents.count == 1)
-            try await rig.send("重连后照发", files: [done.attachmentID])
+            let kept = try RemoteCaller.$pairing.withValue(RemoteCaller.pairing(of: rig.token)) { try rig.service.claim([done.attachmentID]) }
+            #expect(kept.map(\.id) == [done.attachmentID])
         }
     }
 
@@ -254,6 +259,15 @@ struct RemoteAttachmentServiceTests {
         try await withRig(limits: limits) { rig in
             await rig.expect("resourceExhausted too_many_requests") { try await rig.thumbnail("ok", edge: 0) }
         }
+        // 只有一个名额:取完、没取到都要还
+        limits.thumbnails = 1
+        try await withRig(limits: limits) { rig in
+            rig.files.pictures = ["ok": Data([7])]
+            for _ in 0..<2 {
+                try await rig.thumbnail("ok", edge: 0)
+                await rig.expect("notFound thumbnail_unavailable") { try await rig.thumbnail("没有", edge: 0) }
+            }
+        }
     }
 }
 
@@ -270,7 +284,8 @@ final class FakeAttachments: RemoteAttachmentSource, @unchecked Sendable {
 
         func write(_ chunk: Data) { owner.change { $0[url, default: Data()] += chunk } }
         func finish() -> RemoteStoredAttachment {
-            RemoteStoredAttachment(file: url, name: url.lastPathComponent, isImage: url.pathExtension == "jpg")
+            owner.beforeFinish?()
+            return RemoteStoredAttachment(file: url, name: url.lastPathComponent, isImage: url.pathExtension == "jpg")
         }
 
         func discard() { owner.change { $0[url] = nil } }
@@ -281,6 +296,7 @@ final class FakeAttachments: RemoteAttachmentSource, @unchecked Sendable {
     private var openedCount = 0
     private var thumbnails: [String: Data] = [:]
     private var askedEdges: [Int] = []
+    private var finishing: (@Sendable () -> Void)?
 
     /// 名字 → 内容(名字撞了就只剩一个:测试里各用各的名字)
     var contents: [String: Data] {
@@ -292,6 +308,12 @@ final class FakeAttachments: RemoteAttachmentSource, @unchecked Sendable {
     var pictures: [String: Data] {
         get { lock.withLock { thumbnails } }
         set { lock.withLock { thumbnails = newValue } }
+    }
+
+    /// 文件写完、还没记上账的那一刻要做的事
+    var beforeFinish: (@Sendable () -> Void)? {
+        get { lock.withLock { finishing } }
+        set { lock.withLock { finishing = newValue } }
     }
 
     private func change(_ body: (inout [URL: Data]) -> Void) { lock.withLock { body(&stored) } }
@@ -325,10 +347,13 @@ extension RemoteAttachmentServiceTests {
         let clock: TestClock
         let port: Int
         let client: GRPCClient<HTTP2ClientTransport.Posix>
+        var token = "test-token"
+        /// 停掉服务端
+        var stop: @Sendable () -> Void = {}
 
         /// 同一台服务端,换一条连接
         func over(_ client: GRPCClient<HTTP2ClientTransport.Posix>) -> Rig {
-            Rig(files: files, service: service, chat: chat, clock: clock, port: port, client: client)
+            Rig(files: files, service: service, chat: chat, clock: clock, port: port, client: client, token: token, stop: stop)
         }
 
         static func metadata(_ token: String) -> Metadata { ["authorization": .string(token)] }
@@ -341,28 +366,30 @@ extension RemoteAttachmentServiceTests {
 
         @discardableResult
         func upload(id: String = UUID().uuidString, name: String = "x.jpg", size: Int64? = nil, chunks: [Data],
-                    token: String = "test-token") async throws -> Vela_Remote_V1_UploadReply {
+                    token: String? = nil) async throws -> Vela_Remote_V1_UploadReply {
             // 名字各不相同,假件按名字数得清
             let name = name == "x.jpg" ? "\(id.prefix(8)).jpg" : name
             let total = size ?? Int64(chunks.reduce(0) { $0 + $1.count })
-            return try await Uploads(wrapping: client).upload(metadata: Self.metadata(token), options: options) { writer in
+            return try await Uploads(wrapping: client).upload(metadata: Self.metadata(token ?? self.token), options: options) { writer in
                 try await writer.write(.with { $0.header = .with { $0.clientUploadID = id; $0.name = name; $0.sizeBytes = total } })
                 for chunk in chunks { try await writer.write(.with { $0.chunk = chunk }) }
             }
         }
 
         func uploadWithoutHeader() async throws {
-            _ = try await Uploads(wrapping: client).upload(metadata: Self.metadata("test-token"), options: options) { writer in
+            _ = try await Uploads(wrapping: client).upload(metadata: Self.metadata(token), options: options) { writer in
                 try await writer.write(.with { $0.chunk = Data([1]) })
             }
         }
 
-        /// 传了三个字节就挂着(或一直一个字节一个字节地挤),最多 30 秒
-        func hang(id: String, size: Int64 = 0, dripping: Bool = false) -> Task<Vela_Remote_V1_UploadReply, any Error> {
+        /// 传了三个字节就挂着(或一直一个字节一个字节地挤),最多 30 秒。没给编号的连文件信息都不发
+        func hang(id: String?, size: Int64 = 0, dripping: Bool = false) -> Task<Vela_Remote_V1_UploadReply, any Error> {
             Task {
-                try await Uploads(wrapping: client).upload(metadata: Self.metadata("test-token"), options: options) { writer in
-                    try await writer.write(.with { $0.header = .with { $0.clientUploadID = id; $0.name = "\(id).jpg"; $0.sizeBytes = size } })
-                    try await writer.write(.with { $0.chunk = Data([1, 2, 3]) })
+                try await Uploads(wrapping: client).upload(metadata: Self.metadata(token), options: options) { writer in
+                    if let id {
+                        try await writer.write(.with { $0.header = .with { $0.clientUploadID = id; $0.name = "\(id).jpg"; $0.sizeBytes = size } })
+                        try await writer.write(.with { $0.chunk = Data([1, 2, 3]) })
+                    }
                     for _ in 0..<300 {
                         try await Task.sleep(for: .milliseconds(100))
                         if dripping { try await writer.write(.with { $0.chunk = Data([0]) }) }
@@ -371,20 +398,22 @@ extension RemoteAttachmentServiceTests {
             }
         }
 
-        func discard(_ id: String) async throws {
-            _ = try await Uploads(wrapping: client).discard(.with { $0.attachmentID = id }, metadata: Self.metadata("test-token"), options: options)
+        func discard(_ id: String) async throws { try await discard(.attachmentID(id)) }
+
+        func discard(_ target: Vela_Remote_V1_DiscardRequest.OneOf_Target?) async throws {
+            _ = try await Uploads(wrapping: client).discard(.with { $0.target = target }, metadata: Self.metadata(token), options: options)
         }
 
         @discardableResult
         func thumbnail(_ id: String, edge: Int32) async throws -> Data {
             try await Uploads(wrapping: client).thumbnail(.with { $0.thumbnailID = id; $0.maxEdge = edge },
-                                                          metadata: Self.metadata("test-token"), options: options).jpeg
+                                                          metadata: Self.metadata(token), options: options).jpeg
         }
 
         func send(_ text: String, files: [String] = [], id: String = UUID().uuidString) async throws {
             _ = try await Chats(wrapping: client).send(
                 .with { $0.text = text; $0.clientRequestID = id; $0.attachmentIds = files },
-                metadata: Self.metadata("test-token"), options: options)
+                metadata: Self.metadata(token), options: options)
         }
 
         /// 要以「状态码 原因」这种错收场。闭包不写进 `#expect` 里:同一个测试里宏里宏外各有一个同类型的闭包时,
@@ -419,9 +448,10 @@ extension RemoteAttachmentServiceTests {
             host: "127.0.0.1", port: 0, services: [conversation, service],
             auth: AuthServerInterceptor.Config(token: "test-token", admission: OpenAdmission()))
         defer { server.stop() }
+        service.pairingChanged(to: RemoteCaller.pairing(of: "test-token")) // 应用里由 RemoteBridge 告诉
         let port = server.port
         try await Self.withClient(port: port) {
-            try await body(Rig(files: files, service: service, chat: chat, clock: clock, port: port, client: $0))
+            try await body(Rig(files: files, service: service, chat: chat, clock: clock, port: port, client: $0, stop: { server.stop() }))
         }
     }
 

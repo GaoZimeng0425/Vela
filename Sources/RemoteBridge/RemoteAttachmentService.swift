@@ -29,19 +29,20 @@ public final class RemoteAttachmentService: Vela_Remote_V1_AttachmentService.Sim
         request: RPCAsyncSequence<Vela_Remote_V1_UploadRequest, any Error>,
         context: ServerContext
     ) async throws -> Vela_Remote_V1_UploadReply {
-        let pairing = try Self.pairing()
         let failure = RemoteStreamFailure()
         let (aborted, stop) = AsyncStream.makeStream(of: Never.self)
         let abort: @Sendable (RPCError) -> Void = {
             failure.fail($0)
             stop.finish()
         }
+        let ticket = try uploads.enter(pairing: Self.pairing(), abort: abort)
+        defer { uploads.leave(ticket) }
         let pace = UploadPace()
         do {
             return try await withRPCCancellationHandler {
                 try await withThrowingTaskGroup(of: Vela_Remote_V1_UploadReply?.self) { group in
                     defer { group.cancelAll() }
-                    group.addTask { try await self.receive(request, pairing: pairing, pace: pace, context: context, abort: abort) }
+                    group.addTask { try await self.receive(request, ticket: ticket, pace: pace, context: context) }
                     group.addTask { try await pace.watch(idle: self.limits.idle, total: self.limits.total) }
                     group.addTask {
                         for await _ in aborted {}
@@ -60,17 +61,13 @@ public final class RemoteAttachmentService: Vela_Remote_V1_AttachmentService.Sim
         }
     }
 
-    /// 收一件:头 → 块 → 收好。半路出了任何错,写了一半的删掉、名额让出来再抛
-    private func receive(_ messages: Messages, pairing: String, pace: UploadPace, context: ServerContext,
-                         abort: @escaping @Sendable (RPCError) -> Void) async throws -> Vela_Remote_V1_UploadReply {
+    /// 收一件:头 → 块 → 收好。半路出了任何错,写了一半的删掉再抛
+    private func receive(_ messages: Messages, ticket: UUID, pace: UploadPace,
+                         context: ServerContext) async throws -> Vela_Remote_V1_UploadReply {
         var iterator = messages.makeAsyncIterator()
         guard case .header(let header)? = try await iterator.next()?.part else { throw Self.bad("第一条要是文件信息") }
         let request = try Self.request(from: header, limits: limits)
-        let ticket: UUID
-        switch try uploads.begin(request, pairing: pairing, abort: abort) {
-        case .finished(let done): return Self.reply(done)
-        case .started(let started): ticket = started
-        }
+        if let done = try uploads.begin(ticket, request) { return Self.reply(done) }
         var file: (any RemoteAttachmentFile)?
         do {
             let opened = try source.begin(name: header.name, mimeType: header.mimeType)
@@ -95,7 +92,6 @@ public final class RemoteAttachmentService: Vela_Remote_V1_AttachmentService.Sim
             return Self.reply(held)
         } catch {
             file?.discard()
-            uploads.drop(ticket)
             throw error
         }
     }
@@ -112,7 +108,12 @@ public final class RemoteAttachmentService: Vela_Remote_V1_AttachmentService.Sim
     // MARK: - Discard、Thumbnail
 
     public func discard(request: Vela_Remote_V1_DiscardRequest, context: ServerContext) async throws -> Vela_Remote_V1_DiscardReply {
-        uploads.discard(request.attachmentID, pairing: try Self.pairing())
+        let target: RemoteUploads.Target = switch request.target {
+        case .attachmentID(let id): .attachment(id)
+        case .clientUploadID(let id): .client(id)
+        case nil: throw Self.bad("没说要删哪一个")
+        }
+        uploads.discard(target, pairing: try Self.pairing(), stopping: remoteRejection(.uploadSuperseded, detail: "这个文件不要了"))
         return Vela_Remote_V1_DiscardReply()
     }
 
@@ -154,6 +155,11 @@ public final class RemoteAttachmentService: Vela_Remote_V1_AttachmentService.Sim
     /// 在传的以 `UNAVAILABLE`(stream_cancelled)收尾;传好的留着。幂等
     public func shutdown() {
         uploads.abortAll(remoteRejection(.streamCancelled, detail: "服务端停机,请重连"))
+    }
+
+    /// 旧配对传的全部作废;没在听时不收新的
+    func pairingChanged(to pairing: String?) {
+        uploads.setPairing(pairing, stopping: remoteRejection(.streamCancelled, detail: "Mac 换了令牌或关了监听,请重连"))
     }
 
     // MARK: - 参数与错

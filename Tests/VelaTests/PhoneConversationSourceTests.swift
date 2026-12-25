@@ -219,9 +219,10 @@ struct PhoneConversationSourceTests {
                      InputAttachment(path: "/b.pdf", name: "b.pdf", kind: .file)]
         rig.feed.addUnsentInput(id: "1", text: "看", source: .phone, attachments: files)
         rig.feed.addUnsentInput(id: "2", text: "", source: .phone, attachments: [files[0]])
+        rig.feed.addUnsentInput(id: "3", text: "没带", source: .phone, attachments: [])
         let said = rig.source.snapshot().rows.map(\.user)
-        #expect(said.map(\.text) == ["看\n附件:a.png、b.pdf", "附件:a.png"])
-        #expect(said.map(\.plainText) == ["看", ""])
+        #expect(said.map(\.text) == ["看\n附件:a.png、b.pdf", "附件:a.png", "没带"])
+        #expect(said.map(\.plainText) == ["看", "", ""]) // 没带附件的不另发一份原话
         #expect(said[0].attachments.map(\.name) == ["a.png", "b.pdf"] && said[0].attachments.map(\.kind) == [.image, .file])
         #expect(said[0].attachments.map(\.thumbnailID) == ["", ""]) // 画面还没存进会话目录
         let sent = try rig.source.snapshot().rows.map { try $0.jsonString() }.joined()
@@ -249,7 +250,7 @@ struct PhoneConversationSourceTests {
         try rig.splice(id: "e1", text: Rig.phoneSaid("e1", "看"), attachments: [photo.block(image: "e1-1.jpg")])
         #expect(await TestWaits.untilOnMain { rig.feed.messages.first?.attachments.count == 1 })
         let id = try #require(rig.source.snapshot().rows.first?.user.attachments.first?.thumbnailID)
-        #expect(id.count == 32 && !id.contains("e1"))
+        #expect(id.count == 32 && id.allSatisfy(\.isHexDigit)) // 只有散列,没有文件名
         #expect(rig.source.picture(id) == sandbox.files.appendingPathComponent("e1-1.jpg"))
         for other in ["", "e1-1.jpg", "../e1-1.jpg", String(id.reversed())] { #expect(rig.source.picture(other) == nil, "\(other)") }
         try rig.followAnother()

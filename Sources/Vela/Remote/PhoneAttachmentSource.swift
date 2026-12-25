@@ -69,8 +69,9 @@ extension AttachmentStore {
             }
         } catch {
             for (from, to) in moved {
-                try? manager.moveItem(at: to, to: from)
-                discard(to)
+                // 退不回去的留在这里,到保留期再清:这时候删,文件就没了
+                guard (try? manager.moveItem(at: to, to: from)) != nil else { continue }
+                discard(to) // 只剩空目录
             }
             throw error
         }
