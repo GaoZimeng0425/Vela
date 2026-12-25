@@ -10,6 +10,7 @@ import com.gaozimeng.vela.android.data.describePairCode
 import com.gaozimeng.vela.android.data.parsePairPayload
 import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.net.RemoteLink
+import com.gaozimeng.vela.android.net.steady
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -22,6 +23,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -41,7 +44,7 @@ sealed interface Page {
     /** 配对过了:对话页是主页(第 4 步起) */
     data class Chat(val pairing: Pairing) : Page
 
-    /** 连接状态:从对话页顶栏进的次级页 */
+    /** 连接设备:从对话页顶栏进的次级页 */
     data class Status(val pairing: Pairing) : Page
 
     /** 任务看板:从对话页顶栏进的次级页(第 7 步接进导航) */
@@ -68,8 +71,8 @@ enum class ScanNotice {
 
 /**
  * 整个应用的状态:配对在哪一页、连接是什么状态。
- * 页面由两样东西定:有没有配对、是不是正在扫码。扫成了就自动翻到连接状态页,解除了就回到开始页。
- * 连接只在有配对、又在前台时才连;两样里任何一样后到,都由后到的那个补上。
+ * 页面由两样东西定:有没有配对、是不是正在扫码。扫成了就翻到对话页,解除了就回到开始页。
+ * 连接只在有配对、没点「断开」、又在前台时才连;两样里任何一样后到,都由后到的那个补上。
  * 前后台标记与放行服务共用([foreground],放行通知看它);点开放行通知要亮的卡在 [highlight] 里。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -78,13 +81,14 @@ class AppViewModel(
     private val link: RemoteLink,
     /** 与放行服务共用的前后台标记:回前台连、退后台停,同处更新 */
     private val foreground: MutableStateFlow<Boolean> = MutableStateFlow(false),
+    now: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
     /** 盘上的配对;`loaded` 之前不知道有没有 */
     private data class Stored(val loaded: Boolean = false, val pairing: Pairing? = null)
 
     private val scanning = MutableStateFlow(false)
 
-    /** 连接状态页开着吗(从对话页顶栏进,返回回对话页) */
+    /** 「连接设备」页开着吗(从对话页顶栏进,返回回对话页) */
     private val statusOpen = MutableStateFlow(false)
 
     /** 任务看板开着吗(从对话页顶栏进,返回回对话页) */
@@ -127,8 +131,16 @@ class AppViewModel(
 
     val notice: StateFlow<ScanNotice?> = _notice.asStateFlow()
 
-    val linkState: StateFlow<LinkState>
-        get() = link.state
+    /**
+     * 给界面看的连接状态:断开着就是「已断开」,不管连接那头在干什么;其余照连接报的捋一遍([steady])。
+     * 换了一台 Mac 从头捋:上一台几分钟前在不在线,与这一台无关
+     */
+    val linkState: StateFlow<LinkState> =
+        stored
+            .map { it.pairing }
+            .distinctUntilChangedBy { it?.token to it?.paused }
+            .flatMapLatest { if (it?.paused == true) flowOf(LinkState.Disconnected) else link.state.steady(now) }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, link.state.value)
 
     private var lastCode: String? = null
     private var lastCodeAt = 0L
@@ -150,12 +162,16 @@ class AppViewModel(
                 .map { it.pairing }
                 // 去重要把「没有配对」也算进去:解除配对发的是空值,不清掉去重的键,
                 // 之后重扫同一台 Mac(令牌、地址都没变)会被当成没变、不去连
-                .distinctUntilChangedBy { it?.token to it?.hosts?.toSet() }
+                .distinctUntilChangedBy { Triple(it?.token, it?.hosts?.toSet(), it?.paused) }
                 .filterNotNull()
                 .collect { pairing ->
                     // 不记令牌;地址只记个数(地址可以是内网信息,机器名是给人看的)
                     Log.i(PAIR_TAG, "配对读出:${pairing.macName ?: "Mac"},${pairing.hosts.size} 个地址")
-                    if (foreground.value) link.start(pairing)
+                    if (pairing.paused) {
+                        link.stop()
+                    } else if (foreground.value) {
+                        link.start(pairing)
+                    }
                 }
         }
     }
@@ -165,12 +181,12 @@ class AppViewModel(
         scanning.value = true
     }
 
-    /** 从对话页顶栏进连接状态页 */
+    /** 从对话页顶栏进「连接设备」页 */
     fun openStatus() {
         statusOpen.value = true
     }
 
-    /** 从连接状态页回到对话页 */
+    /** 从「连接设备」页回到对话页 */
     fun closeStatus() {
         statusOpen.value = false
     }
@@ -224,6 +240,8 @@ class AppViewModel(
                     Log.i(PAIR_TAG, "配对已存盘")
                     _notice.value = null
                     scanning.value = false
+                    // 换了一台 Mac,盖着的那几页还是上一台的:回对话页
+                    backToChat()
                 } else {
                     Log.w(PAIR_TAG, "配对没存进盘")
                     _notice.value = ScanNotice.NotSaved
@@ -250,7 +268,12 @@ class AppViewModel(
     fun onForeground() {
         Log.i(PAIR_TAG, "回到前台,连")
         foreground.value = true
-        stored.value.pairing?.let(link::start)
+        connectIfWanted()
+    }
+
+    /** 有配对、又没断开着,就连(已经在连时等于立刻重来) */
+    private fun connectIfWanted() {
+        stored.value.pairing?.takeUnless { it.paused }?.let(link::start)
     }
 
     /** 退到后台:不占着连接 */
@@ -260,9 +283,11 @@ class AppViewModel(
         link.stop()
     }
 
-    /** 点开了放行通知:把那张卡亮出来,亮几秒没人理就收 */
+    /** 点开了放行通知:不管停在哪一页都回到对话页,把那张卡亮出来,亮几秒没人理就收 */
     fun onApprovalTapped(requestId: String) {
-        Log.i(PAIR_TAG, "点开放行通知,亮那张卡")
+        Log.i(PAIR_TAG, "点开放行通知,回对话页亮那张卡")
+        closeScanner()
+        backToChat()
         _highlight.value = requestId
         highlightJob?.cancel()
         highlightJob =
@@ -274,18 +299,40 @@ class AppViewModel(
 
     /** 立刻重来一次,重试的间隔从头算 */
     fun retry() {
-        stored.value.pairing?.let(link::start)
+        connectIfWanted()
+    }
+
+    /**
+     * 断开:配对留着,但停掉连接与放行服务,不再自己连回去,直到 [connect]。
+     * 停连接由上面守着配对的那一段做,放行服务由应用那头跟着配对停([VelaApplication])
+     */
+    fun disconnect() {
+        viewModelScope.launch {
+            if (!store.setPaused(true)) Log.w(PAIR_TAG, "断开没存进盘,照旧连着")
+        }
+    }
+
+    /** 从「已断开」连回去 */
+    fun connect() {
+        viewModelScope.launch {
+            if (!store.setPaused(false)) Log.w(PAIR_TAG, "连上没存进盘,还断着")
+        }
     }
 
     fun unpair() {
         viewModelScope.launch {
             link.stop()
-            statusOpen.value = false
-            boardOpen.value = false
-            openTaskId.value = null
+            backToChat()
             // 没删掉(盘写不进去):配对还在,就照旧连着,别停在一次也不会发的「连接中」
-            if (store.clear()) scanning.value = false else stored.value.pairing?.let(link::start)
+            if (store.clear()) scanning.value = false else connectIfWanted()
         }
+    }
+
+    /** 收起盖在对话页上的那几页 */
+    private fun backToChat() {
+        statusOpen.value = false
+        boardOpen.value = false
+        openTaskId.value = null
     }
 
     private var noticeTicket = 0

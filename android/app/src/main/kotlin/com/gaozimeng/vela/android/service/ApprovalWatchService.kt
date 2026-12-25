@@ -27,7 +27,7 @@ import kotlinx.coroutines.cancel
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * 放行的前台服务(ADR-0036 第 3.8 节):配对过就起着、解除配对才停,常驻一条到 Mac 的连接与放行流。
+ * 放行的前台服务(ADR-0036 第 3.8 节):配对过就起着,解除配对或点了「断开」才停,常驻一条到 Mac 的连接与放行流。
  * 服务只是壳:逻辑都在 [ApprovalWatch](不依赖 Android 框架,好做 JVM 单元测试)。
  *
  * 前台类型用 `remoteMessaging`:设备之间传消息的连续性,没有时限(`dataSync` 在 Android 15 上

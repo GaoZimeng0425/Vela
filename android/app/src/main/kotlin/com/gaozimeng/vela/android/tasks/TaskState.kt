@@ -91,7 +91,7 @@ private fun TaskState.applyCard(card: TaskCard): TaskState {
     return copy(cards = cards + card)
 }
 
-private fun TaskColumn.isFinished(): Boolean =
+internal fun TaskColumn.isFinished(): Boolean =
     this == TaskColumn.TASK_COLUMN_COMPLETED ||
         this == TaskColumn.TASK_COLUMN_FAILED ||
         this == TaskColumn.TASK_COLUMN_STOPPED

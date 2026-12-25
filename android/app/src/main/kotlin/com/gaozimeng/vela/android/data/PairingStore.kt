@@ -3,6 +3,7 @@ package com.gaozimeng.vela.android.data
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
@@ -17,6 +18,8 @@ data class Pairing(
     val hosts: List<String>,
     /** 机器名,只用来显示 */
     val macName: String? = null,
+    /** 用户点了「断开」:配对留着,但不连、不守放行,直到点「连上」。重开应用、重启手机都还断着 */
+    val paused: Boolean = false,
 )
 
 /** 一个地址的两半 */
@@ -42,6 +45,9 @@ interface PairingStore {
     /** 解除配对。删不掉返回 false,配对还在 */
     suspend fun clear(): Boolean
 
+    /** 断开(true)与连上(false)。写不进盘返回 false,原来是什么还是什么 */
+    suspend fun setPaused(paused: Boolean): Boolean
+
     /** 记下这个地址连上过:下次它排第一。记不住就算了 */
     suspend fun rememberHost(address: String)
 }
@@ -49,6 +55,7 @@ interface PairingStore {
 private val tokenKey = stringPreferencesKey("token")
 private val hostsKey = stringPreferencesKey("hosts")
 private val nameKey = stringPreferencesKey("name")
+private val pausedKey = booleanPreferencesKey("paused")
 
 /** 地址清单在 Preferences 里的存法:一行一个(地址里没有换行) */
 fun encodeAddresses(addresses: List<String>): String = addresses.joinToString("\n")
@@ -69,7 +76,7 @@ fun Preferences.toPairing(): Pairing? {
     val token = this[tokenKey]?.trim().orEmpty()
     val hosts = decodeAddresses(this[hostsKey].orEmpty())
     if (token.isEmpty() || hosts.isEmpty()) return null
-    return Pairing(token, hosts, this[nameKey]?.trim()?.takeIf { it.isNotEmpty() })
+    return Pairing(token, hosts, this[nameKey]?.trim()?.takeIf { it.isNotEmpty() }, this[pausedKey] == true)
 }
 
 /** 配对存在 DataStore Preferences 里(自 herdr 的 BridgePrefs.kt 搬来):应用私有目录、不允许系统备份,不另加密 */
@@ -81,6 +88,8 @@ class PreferencesPairingStore(private val prefs: DataStore<Preferences>) : Pairi
             it[tokenKey] = pairing.token
             it[hostsKey] = encodeAddresses(pairing.hosts)
             if (pairing.macName == null) it.remove(nameKey) else it[nameKey] = pairing.macName
+            // 扫了码就是要连:上一份配对断开着的话,不带过来
+            if (pairing.paused) it[pausedKey] = true else it.remove(pausedKey)
         }
 
     override suspend fun clear(): Boolean =
@@ -88,7 +97,11 @@ class PreferencesPairingStore(private val prefs: DataStore<Preferences>) : Pairi
             it.remove(tokenKey)
             it.remove(hostsKey)
             it.remove(nameKey)
+            it.remove(pausedKey)
         }
+
+    override suspend fun setPaused(paused: Boolean): Boolean =
+        write { if (paused) it[pausedKey] = true else it.remove(pausedKey) }
 
     override suspend fun rememberHost(address: String) {
         try {

@@ -56,7 +56,7 @@
             </intent-filter>
         </activity>
 
-        <!-- 放行的常驻前台服务:配对过就起着、解除配对才停;点通知直达那张卡。
+        <!-- 放行的常驻前台服务:配对过就起着,解除配对或点了「断开」才停;点通知直达那张卡。
              不导出:只有应用自己起它。 -->
         <service
             android:name=".service.ApprovalWatchService"

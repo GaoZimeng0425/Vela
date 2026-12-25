@@ -2,6 +2,7 @@ package com.gaozimeng.vela.android.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -18,6 +19,8 @@ import com.gaozimeng.vela.android.R
 import com.gaozimeng.vela.android.ScanNotice
 import com.gaozimeng.vela.android.chat.ChatModel
 import com.gaozimeng.vela.android.chat.ConversationState
+import com.gaozimeng.vela.android.chat.PendingSend
+import com.gaozimeng.vela.android.chat.SendState
 import com.gaozimeng.vela.android.data.Pairing
 import com.gaozimeng.vela.android.net.ConversationStream
 import com.gaozimeng.vela.android.net.LinkState
@@ -99,11 +102,12 @@ internal fun StatusConnectedPreview() {
 internal fun StatusUnreachablePreview() {
     VelaTheme {
         StatusScreen(
-            state = LinkState.Unreachable(tried = 2),
+            state = LinkState.Unreachable(tried = 2, lastOnlineAt = SINCE),
             macName = "测试的 Mac",
             onScanAgain = {},
             onRetry = {},
             onUnpair = {},
+            now = SINCE + 180_000L,
         )
     }
 }
@@ -136,7 +140,40 @@ internal fun StatusRefusedPreview() {
     }
 }
 
-/** 连接状态页作为次级页(从对话页顶栏进来):左上角有返回 */
+/** 用户点了「断开」:只有一粒「连上」 */
+@Preview(name = "Status · Paused", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
+@Composable
+internal fun StatusPausedPreview() {
+    VelaTheme {
+        StatusScreen(
+            state = LinkState.Disconnected,
+            macName = "测试的 Mac",
+            onScanAgain = {},
+            onRetry = {},
+            onUnpair = {},
+            onBack = {},
+        )
+    }
+}
+
+/** 「诊断」展开着:页面能滚,这里取高一点好把它整张画出来 */
+@Preview(name = "Status · Diagnostics", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = 960)
+@Composable
+internal fun StatusDiagnosticsPreview() {
+    VelaTheme {
+        StatusScreen(
+            state = LinkState.Connected("100.119.43.15:7791", version, SINCE, SINCE),
+            macName = "测试的 Mac",
+            onScanAgain = {},
+            onRetry = {},
+            onUnpair = {},
+            onBack = {},
+            diagnosticsOpen = true,
+        )
+    }
+}
+
+/** 「连接设备」页作为次级页(从对话页顶栏进来):左上角有返回 */
 @Preview(name = "Status · Secondary with back", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
 @Composable
 internal fun StatusSecondaryPreview() {
@@ -299,7 +336,7 @@ private fun historyState(): ConversationState {
 internal fun ChatEmptyPreview() {
     VelaTheme {
         ChatScreen(
-            chat = seededChat(ConversationState()),
+            chat = seededChat(ConversationState(generation = previewGeneration)),
             linkState = LinkState.Connected("100.119.43.15:7791", version, SINCE, SINCE),
             macName = "测试的 Mac",
             onOpenStatus = {},
@@ -401,10 +438,29 @@ internal fun ChatDisconnectedPreview() {
     VelaTheme {
         ChatScreen(
             chat = seededChat(historyState()),
-            linkState = LinkState.Unreachable(tried = 2),
+            linkState = LinkState.Unreachable(tried = 2, lastOnlineAt = SINCE),
             macName = "测试的 Mac",
             onOpenStatus = {},
+            now = SINCE + 180_000L,
         )
+    }
+}
+
+/** 没送到的话的几种样子 */
+@Preview(name = "Chat · Unsent", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
+@Composable
+internal fun ChatUnsentPreview() {
+    VelaTheme {
+        Column(Modifier.fillMaxSize().padding(DesignTokens.Spacing.lg.dp)) {
+            listOf(
+                PendingSend("1", "把评审挪到明天", state = SendState.Sending),
+                PendingSend("2", "再提醒我带电脑"),
+                PendingSend("3", "周报先发给我看", firstSentAt = SINCE),
+                PendingSend("4", "晚上七点叫我", state = SendState.Stale),
+                PendingSend("5", "把那封邮件发出去", firstSentAt = SINCE, state = SendState.Unsure),
+                PendingSend("6", "看看今天的安排", state = SendState.Rejected, reason = "话与编号都不能为空"),
+            ).forEach { PendingBubble(it, onResend = {}, onDiscard = {}) }
+        }
     }
 }
 

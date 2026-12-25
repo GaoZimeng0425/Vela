@@ -164,7 +164,7 @@ fun ChatScreen(
             // 居中在浮层(顶栏、放行卡与输入条)身后的那块空间里,不放行卡压在字上
             Box(Modifier.fillMaxSize().then(behindPicker).padding(bottom = bottomClear)) {
                 Text(
-                    text = "还没有消息。在 Mac 上说一句,或在这里说一句,就开始了。",
+                    text = emptyChatText(chatState.known, linkState),
                     style = VelaType.body,
                     color = VelaColors.textSecondary,
                     textAlign = TextAlign.Center,
@@ -180,6 +180,8 @@ fun ChatScreen(
             onLoadOlder = chat::loadOlder,
             onToggle = chat::toggle,
             onDismissNotice = chat::dismissNotice,
+            onResend = chat::resend,
+            onDiscard = chat::discard,
             now = now,
             taskCard = taskCard,
             onOpenTask = onOpenTask,
@@ -336,6 +338,8 @@ private fun FeedList(
     onLoadOlder: () -> Unit,
     onToggle: (Long) -> Unit,
     onDismissNotice: () -> Unit,
+    onResend: (String) -> Unit,
+    onDiscard: (String) -> Unit,
     modifier: Modifier = Modifier,
     now: Long = System.currentTimeMillis(),
     taskCard: (String) -> TaskCard? = { null },
@@ -374,6 +378,8 @@ private fun FeedList(
                 // 点「进行中」那行:滚回底(用户点头的,带动画)
                 onResumeFollow = { scope.launch { listState.animateScrollToItem(0) } },
                 onDismissNotice = onDismissNotice,
+                onResend = onResend,
+                onDiscard = onDiscard,
                 now = now,
                 taskCard = taskCard,
                 onOpenTask = onOpenTask,

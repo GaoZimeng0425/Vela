@@ -37,7 +37,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 - `data/`:配对(`Pairing`)、配对码怎么解(`PairPayload`)、配对存在哪(`PairingStore`,实现在 DataStore Preferences)。
 - `net/`:到 Mac 的连接(`RemoteLink` 与它的实现 `GrpcRemoteLink`,状态是 `LinkState`)、通道与令牌 metadata(`Transport`)、二维码解码(`QrDecode`)。
-- `ui/`:开始、扫码配对、连接状态三个页面,把连接状态翻成话的 `LinkLabel`,`Screenshots.kt` 是给截图回归用的预览。
+- `ui/`:开始、扫码配对、连接设备三个页面,把连接状态翻成话的 `LinkLabel`,`Screenshots.kt` 是给截图回归用的预览。
   - `theme/`:`DesignTokens.kt` 是仓库根 `DESIGN.md` 生成的,不手改;`VelaTheme.kt` 包在它外面,界面只从这里取颜色、字号、间距与动效。
   - `components/`:胶囊按钮、图标按钮、状态点、玻璃卡、按下反馈。
   - `icons/`:Material Symbols 导出的图标与帆形标记。

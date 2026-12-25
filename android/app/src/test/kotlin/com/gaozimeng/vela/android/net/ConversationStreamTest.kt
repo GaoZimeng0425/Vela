@@ -382,7 +382,7 @@ class ConversationStreamTest {
 
             val outcome = stream.send("", "req-1")
 
-            assertEquals(ConversationStream.SendOutcome.Rejected, outcome)
+            assertTrue(outcome is ConversationStream.SendOutcome.Rejected)
             assertEquals("拒了就不重发", 1, mac.sendRequests.size)
         }
 

@@ -75,6 +75,29 @@ class PairingStoreTest {
             assertNull(store.pairing.first())
         }
 
+    /** 断开写在盘上,配对的其余部分不动;重新扫码就是要连,不带着断开 */
+    @Test
+    fun pausingIsRememberedUntilConnectedOrPairedAgain() =
+        runBlocking {
+            val pairing = Pairing("ab12", listOf("a:1", "b:2"), "测试的 Mac")
+            store.save(pairing)
+
+            assertTrue(store.setPaused(true))
+            assertEquals(pairing.copy(paused = true), store.pairing.first())
+
+            assertTrue(store.setPaused(false))
+            assertEquals(pairing, store.pairing.first())
+
+            store.setPaused(true)
+            store.save(pairing)
+            assertEquals(pairing, store.pairing.first())
+
+            store.setPaused(true)
+            store.clear()
+            store.save(pairing)
+            assertEquals(pairing, store.pairing.first())
+        }
+
     @Test
     fun theAddressThatWorkedComesFirstNextTime() =
         runBlocking {

@@ -8,9 +8,14 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.gaozimeng.vela.android.approvals.ApprovalCenter
 import com.gaozimeng.vela.android.chat.ChatModel
 import com.gaozimeng.vela.android.chat.ChatNotice
+import com.gaozimeng.vela.android.chat.Outbox
+import com.gaozimeng.vela.android.chat.encodeOutbox
 import com.gaozimeng.vela.android.commands.CommandModel
+import com.gaozimeng.vela.android.data.ArchiveKeeper
+import com.gaozimeng.vela.android.data.LocalArchive
 import com.gaozimeng.vela.android.data.PairingStore
 import com.gaozimeng.vela.android.data.PreferencesPairingStore
+import com.gaozimeng.vela.android.data.archiveOwner
 import com.gaozimeng.vela.android.net.CommandClient
 import com.gaozimeng.vela.android.net.ConversationStream
 import com.gaozimeng.vela.android.net.GrpcRemoteLink
@@ -26,6 +31,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import java.io.File
 
 private val Context.dataStore by preferencesDataStore(name = "vela")
 
@@ -43,11 +49,27 @@ class VelaApplication : Application() {
         )
     }
 
+    /** 手机上存的那一份:上次的对话、任务卡、还没送到的话 */
+    private val archive by lazy { LocalArchive(File(filesDir, "archive")) }
+
+    private val conversationStream by lazy { ConversationStream(appScope, link) }
+
+    private val taskStream by lazy { TaskStream(appScope, link) }
+
+    private val outbox by lazy {
+        Outbox(
+            scope = appScope,
+            live = conversationStream.live,
+            deliver = { item, mac -> conversationStream.send(item.text, item.requestId, mac.token) },
+            save = { token, items -> archive.write(LocalArchive.Slot.Outbox, archiveOwner(token), encodeOutbox(items)) },
+        )
+    }
+
     /** 对话流跟着连接的会话走(会话来了开流,会话没了收尾);对话页要的东西在 ChatModel 上 */
-    val chat: ChatModel by lazy { ChatModel(appScope, ConversationStream(appScope, link)) }
+    val chat: ChatModel by lazy { ChatModel(appScope, conversationStream, outbox) }
 
     /** 任务流同一条会话上开(连接开着就跟着走);看板页要的东西在 TaskBoardModel 上 */
-    val taskBoard: TaskBoardModel by lazy { TaskBoardModel(appScope, TaskStream(appScope, link)) }
+    val taskBoard: TaskBoardModel by lazy { TaskBoardModel(appScope, taskStream) }
 
     /**
      * 命令(/ 与 $ 的弹窗、权限档、思考强度)。结果的话(/compact 回的那句、错误的人话)
@@ -64,20 +86,33 @@ class VelaApplication : Application() {
     /** App 在不在前台:放行通知看它(前台不弹通知,卡在眼前);对话页与放行服务共用 */
     val foreground = MutableStateFlow(false)
 
-    /** 配对着没有:前台服务只配对着才起 */
-    private val paired = MutableStateFlow(false)
+    /** 该不该守着放行:配对着、又没点「断开」 */
+    private val watching = MutableStateFlow(false)
 
     override fun onCreate() {
         super.onCreate()
-        // 配对过了起放行的前台服务,解除配对才停;服务的连接与流都归服务自己管
+        ArchiveKeeper(
+            scope = appScope,
+            archive = archive,
+            pairing = pairingStore.pairing,
+            conversation = conversationStream,
+            tasks = taskStream,
+            outbox = outbox,
+            onLeaveMac = {
+                chat.dismissNotice()
+                taskBoard.forget()
+                commands.forget()
+            },
+        ).start()
+        // 配对过了起放行的前台服务,解除配对或点了「断开」才停;服务的连接与流都归服务自己管
         appScope.launch {
             pairingStore.pairing
-                .map { it != null }
+                .map { it != null && !it.paused }
                 .distinctUntilChanged()
-                .collect { nowPaired ->
-                    paired.value = nowPaired
+                .collect { wanted ->
+                    watching.value = wanted
                     val intent = Intent(this@VelaApplication, ApprovalWatchService::class.java)
-                    if (nowPaired) {
+                    if (wanted) {
                         startApprovals()
                     } else {
                         Log.i(APPROVAL_TAG, "停放行服务")
@@ -100,7 +135,7 @@ class VelaApplication : Application() {
 
     /** 回到前台时补一次:后台起服务被拒过的话,这里把它补上 */
     fun pulseApprovals() {
-        if (paired.value) startApprovals()
+        if (watching.value) startApprovals()
     }
 
     private companion object {

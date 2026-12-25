@@ -197,6 +197,9 @@ fun VelaApp(
                     onRetry = model::retry,
                     onUnpair = model::unpair,
                     onBack = model::closeStatus,
+                    onDisconnect = model::disconnect,
+                    onConnect = model::connect,
+                    hosts = current.pairing.hosts,
                 )
 
             // 任务看板(从对话页顶栏进):在等的放行卡按任务号对到卡上,回答走放行中心

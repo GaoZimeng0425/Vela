@@ -47,6 +47,12 @@ class AppViewModelTest {
             return true
         }
 
+        override suspend fun setPaused(paused: Boolean): Boolean {
+            if (failWrites) return false
+            current.value = current.value?.copy(paused = paused)
+            return true
+        }
+
         override suspend fun rememberHost(address: String) = Unit
     }
 
@@ -374,12 +380,107 @@ class AppViewModelTest {
 
                     override suspend fun clear(): Boolean = true
 
+                    override suspend fun setPaused(paused: Boolean): Boolean = true
+
                     override suspend fun rememberHost(address: String) = Unit
                 }
 
             val model = AppViewModel(broken, FakeLink())
 
             assertEquals(Page.Start, model.page.value)
+        }
+
+    /** 断开:停掉连接、说「已断开」,回到前台、点重试都不会自己连回去;点「连上」才连 */
+    @Test
+    fun disconnectingStaysDisconnectedUntilConnectIsTapped() =
+        runTest {
+            useTestMain()
+            val store = FakeStore(pairing)
+            val link = FakeLink()
+            val model = AppViewModel(store, link)
+            model.onForeground()
+
+            model.disconnect()
+            assertEquals(1, link.stopped)
+            assertEquals(LinkState.Disconnected, model.linkState.value)
+
+            model.onBackground()
+            model.onForeground()
+            model.retry()
+            assertEquals("没有再连", 1, link.started.size)
+
+            model.connect()
+            assertEquals(2, link.started.size)
+            assertEquals(link.state.value, model.linkState.value)
+        }
+
+    /** 断开着关掉应用,再打开还断着 */
+    @Test
+    fun aPausedPairingOpensDisconnected() =
+        runTest {
+            useTestMain()
+            val link = FakeLink()
+            val model = AppViewModel(FakeStore(pairing.copy(paused = true)), link)
+
+            model.onForeground()
+
+            assertEquals(emptyList<Pairing>(), link.started)
+            assertEquals(LinkState.Disconnected, model.linkState.value)
+        }
+
+    /** 断开没存进盘:照旧连着,不假装断了 */
+    @Test
+    fun aDisconnectThatCannotBeSavedLeavesTheLinkAlone() =
+        runTest {
+            useTestMain()
+            val link = FakeLink()
+            val model = AppViewModel(FakeStore(pairing).apply { failWrites = true }, link)
+            model.onForeground()
+
+            model.disconnect()
+
+            assertEquals(0, link.stopped)
+            assertEquals(LinkState.Unpaired, model.linkState.value)
+        }
+
+    /** 从「连接设备」页扫码换一台:换成了回到对话页 */
+    @Test
+    fun scanningAnotherMacFromTheDevicePageLandsOnTheChat() =
+        runTest {
+            useTestMain()
+            val model = AppViewModel(FakeStore(pairing.copy(token = "another")), FakeLink())
+            model.openStatus()
+            model.openScanner()
+
+            model.onPairCode(golden)
+
+            assertEquals(Page.Chat(pairing), model.page.value)
+        }
+
+    /** 点开放行通知:不管停在哪一页,都回到对话页亮那张卡 */
+    @Test
+    fun aTappedApprovalComesBackToTheChatFromEveryPage() =
+        runTest {
+            useTestMain()
+            val model = AppViewModel(FakeStore(pairing), FakeLink())
+            val places =
+                mapOf<String, () -> Unit>(
+                    "看板" to { model.openBoard() },
+                    "任务页" to {
+                        model.openBoard()
+                        model.openTask("t-1")
+                    },
+                    "连接设备页" to { model.openStatus() },
+                    "扫码页" to { model.openScanner() },
+                )
+
+            for ((place, open) in places) {
+                open()
+                model.onApprovalTapped("req-1")
+
+                assertEquals(place, Page.Chat(pairing), model.page.value)
+                assertEquals(place, "req-1", model.highlight.value)
+            }
         }
 
     /** 点开了放行通知:那张卡亮出来,亮几秒没人理就收 */
