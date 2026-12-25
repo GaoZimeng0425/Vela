@@ -27,6 +27,7 @@ let package = Package(
         .library(name: "Memory", targets: ["Memory"]),
         .library(name: "SecretVault", targets: ["SecretVault"]),
         .library(name: "MCPServer", targets: ["MCPServer"]),
+        .library(name: "Plugins", targets: ["Plugins"]),
         .library(name: "RemoteBridgeProto", targets: ["RemoteBridgeProto"]),
         .library(name: "RemoteBridge", targets: ["RemoteBridge"]),
     ],
@@ -96,6 +97,8 @@ let package = Package(
         // MCP 客户端(ADR-0018、ADR-0022 第 1 条:自带进程与网络两块基座,自成模块):官方 swift-sdk + 自管 server 进程,
         // server 的工具投影成 ToolSpec,与内建工具目录并列合成一份,不进注册表;只在组装根接线,Session 与 AgentCore 不认识它
         .target(name: "MCPServer", dependencies: ["AgentCore", .product(name: "MCP", package: "swift-sdk")]),
+        // 插件的清单、参数、目录与地址(ADR-0045):叶子,只依赖 Foundation,不认识 Session、AgentCore、MCPServer
+        .target(name: "Plugins"),
         // 手机遥控的契约(ADR-0036 第 3.1 节):proto 生成的 Swift,单独一个 target,生成文件提交进仓(scripts/gen-proto.sh 重新生成)
         .target(name: "RemoteBridgeProto", dependencies: [
             .product(name: "GRPCCore", package: "grpc-swift-2"),
@@ -152,6 +155,8 @@ let package = Package(
         .testTarget(name: "MemoryTests", dependencies: ["Memory", "TestTempRoot"]),
         .testTarget(name: "SecretVaultTests", dependencies: ["SecretVault"]),
         .testTarget(name: "MCPServerTests", dependencies: ["MCPServer", "MCPLabServer", "TestWaits", "TestTempRoot"]),
+        // Fixtures 是官方插件清单的原文,测试按路径读
+        .testTarget(name: "PluginsTests", dependencies: ["Plugins", "TestTempRoot"], exclude: ["Fixtures"]),
         // 测试用的 MCP server(客户端的端到端测试拿它当对端):stdio 与极简 HTTP 两种模式
         .executableTarget(name: "MCPLabServer", dependencies: [.product(name: "MCP", package: "swift-sdk")],
                           path: "Tests/Fixtures/MCPLabServer"),

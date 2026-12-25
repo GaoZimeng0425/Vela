@@ -1,0 +1,104 @@
+import Foundation
+
+/// 一个插件的 state.json:Vela 写的,从哪来、开没开、参数(设计 b.2)
+public struct PluginRecord: Sendable, Equatable {
+    public let title: String?
+    public let source: PluginSource
+    public let installedAt: String?
+    public let enabled: Bool
+    /// 密钥的值写成 ${keychain},这个模块原样带着
+    public let values: [String: PluginValue]
+    public let reportInstruction: String?
+
+    public init(title: String? = nil, source: PluginSource, installedAt: String? = nil, enabled: Bool,
+                values: [String: PluginValue] = [:], reportInstruction: String? = nil) {
+        self.title = title
+        self.source = source
+        self.installedAt = installedAt
+        self.enabled = enabled
+        self.values = values
+        self.reportInstruction = reportInstruction
+    }
+
+    func with(enabled: Bool? = nil, values: [String: PluginValue]? = nil) -> PluginRecord {
+        PluginRecord(title: title, source: source, installedAt: installedAt, enabled: enabled ?? self.enabled,
+                     values: values ?? self.values, reportInstruction: reportInstruction)
+    }
+}
+
+/// state.json 读不出的原因
+struct PluginRecordError: Error {
+    let reason: String
+}
+
+extension PluginRecord {
+    private static let fields = ["version", "title", "source", "installedAt", "enabled", "values", "reportInstruction"]
+
+    /// 认不得的字段算读不出:写了却没人理的设定(例如这一版还不管的权限)不能当没看见
+    static func decode(_ data: Data) throws(PluginRecordError) -> PluginRecord {
+        let object: [String: Any]
+        do {
+            object = try PluginJSON.object(data, file: "state.json")
+        } catch {
+            throw PluginRecordError(reason: error.message)
+        }
+        if let field = object.keys.sorted().first(where: { !fields.contains($0) }) {
+            throw PluginRecordError(reason: "有不认识的字段「\(field)」")
+        }
+        guard PluginJSON.number(object["version"]) == 1 else { throw PluginRecordError(reason: "version 只认得 1") }
+        guard let enabled = PluginJSON.bool(object["enabled"]) else { throw PluginRecordError(reason: "缺 enabled") }
+        guard let source = (object["source"] as? [String: Any]).flatMap(PluginSource.init(json:)) else {
+            throw PluginRecordError(reason: "source 写得不对")
+        }
+        guard let raw = (object["values"] ?? [String: Any]()) as? [String: Any] else {
+            throw PluginRecordError(reason: "values 要是一个对象")
+        }
+        var values: [String: PluginValue] = [:]
+        for (key, item) in raw {
+            guard let value = PluginValue(json: item) else { throw PluginRecordError(reason: "values.\(key) 的值认不得") }
+            values[key] = value
+        }
+        return PluginRecord(
+            title: object["title"] as? String, source: source, installedAt: object["installedAt"] as? String,
+            enabled: enabled, values: values, reportInstruction: object["reportInstruction"] as? String
+        )
+    }
+
+    func encoded() throws -> Data {
+        var object: [String: Any] = [
+            "version": 1, "source": source.json, "enabled": enabled, "values": values.mapValues(\.json),
+        ]
+        object["title"] = title
+        object["installedAt"] = installedAt
+        object["reportInstruction"] = reportInstruction
+        return try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+    }
+}
+
+extension PluginSource {
+    init?(json: [String: Any]) {
+        switch json["kind"] as? String {
+        case "folder":
+            guard let path = json["path"] as? String, path.hasPrefix("/") else { return nil }
+            self = .folder(path)
+        case "github":
+            guard let repo = json["repo"] as? String else { return nil }
+            self = .github(GitHub(repo: repo, path: json["path"] as? String ?? "",
+                                  ref: json["ref"] as? String, commit: json["commit"] as? String))
+        default:
+            return nil
+        }
+    }
+
+    var json: [String: Any] {
+        switch self {
+        case let .folder(path):
+            return ["kind": "folder", "path": path]
+        case let .github(source):
+            var object: [String: Any] = ["kind": "github", "repo": source.repo, "path": source.path]
+            object["ref"] = source.ref
+            object["commit"] = source.commit
+            return object
+        }
+    }
+}
