@@ -27,6 +27,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.gaozimeng.vela.android.approvals.ApprovalCenter
+import com.gaozimeng.vela.android.attach.GrpcAttachmentUploader
 import com.gaozimeng.vela.android.chat.ChatModel
 import com.gaozimeng.vela.android.commands.CommandModel
 import com.gaozimeng.vela.android.net.LinkState
@@ -81,6 +82,7 @@ class MainActivity : ComponentActivity() {
                     chat = app.chat,
                     tasks = app.taskBoard,
                     commands = app.commands,
+                    attachments = app.attachments,
                     approvals = app.approvals,
                     onChatPage = { ensureNotificationPermission() },
                     onPulseApprovals = app::pulseApprovals,
@@ -131,6 +133,8 @@ fun VelaApp(
     approvals: ApprovalCenter,
     onChatPage: () -> Unit = {},
     onPulseApprovals: () -> Unit = {},
+    /** 附件通道;null = 没接上(测试) */
+    attachments: GrpcAttachmentUploader? = null,
 ) {
     val page by model.page.collectAsStateWithLifecycle()
     val pairing by model.pairing.collectAsStateWithLifecycle()
@@ -175,6 +179,7 @@ fun VelaApp(
                 chat = chat,
                 tasks = tasks,
                 commands = commands,
+                attachments = attachments,
                 approvals = approvals,
                 onBack = goBack,
             )
@@ -240,6 +245,7 @@ private fun VelaPage(
     chat: ChatModel,
     tasks: TaskBoardModel,
     commands: CommandModel,
+    attachments: GrpcAttachmentUploader?,
     approvals: ApprovalCenter,
     onBack: () -> Unit,
 ) {
@@ -266,6 +272,7 @@ private fun VelaPage(
                 chat = chat,
                 tasks = tasks,
                 commands = commands,
+                attachments = attachments,
                 approvals = approvals,
             )
 

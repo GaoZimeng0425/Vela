@@ -226,7 +226,7 @@ internal fun PlusMenuPop(
         }
     PopFromBar(visible = visible, origin = PickerOrigin) {
         PlusMenu(
-            pickers = pickers?.let { AttachmentPickers(closing(it.photos), closing(it.camera), closing(it.files)) },
+            pickers = pickers?.let { it.copy(photos = closing(it.photos), camera = closing(it.camera), files = closing(it.files)) },
             onCommands = onCommands,
             onSkills = onSkills,
             modifier = Modifier.padding(bottom = DesignTokens.Spacing.sm.dp),

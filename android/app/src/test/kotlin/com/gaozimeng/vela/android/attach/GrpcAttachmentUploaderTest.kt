@@ -1,0 +1,183 @@
+package com.gaozimeng.vela.android.attach
+
+import android.net.Uri
+import com.gaozimeng.vela.android.chat.PendingAttachment
+import com.gaozimeng.vela.android.chat.PendingSend
+import com.gaozimeng.vela.android.chat.Uploaded
+import com.gaozimeng.vela.android.net.AttachmentClient
+import com.gaozimeng.vela.android.net.FakeAttachmentMac
+import com.gaozimeng.vela.android.net.RemoteSession
+import io.grpc.Server
+import io.grpc.inprocess.InProcessChannelBuilder
+import io.grpc.inprocess.InProcessServerBuilder
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.io.File
+
+/** 草稿里的附件:选了就拷一份进私有目录、连着就传;移除、换 Mac 都清干净 */
+@RunWith(RobolectricTestRunner::class)
+class GrpcAttachmentUploaderTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private val name = InProcessServerBuilder.generateName()
+    private val mac = FakeAttachmentMac()
+    private lateinit var server: Server
+    private val channel by lazy { InProcessChannelBuilder.forName(name).build() }
+    private val session = MutableStateFlow<RemoteSession?>(null)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val dir get() = File(tmp.root, "outgoing")
+    private val files by lazy { AttachmentFiles(dir, open = { File(it.path!!).inputStream() }, maxFileBytes = 100, maxTotalBytes = 150) }
+    private val uploader by lazy {
+        GrpcAttachmentUploader(
+            scope = scope,
+            files = files,
+            client = AttachmentClient(session, macRevision = { 2 }, backoffMs = 1),
+            describe = { Described(it.lastPathSegment!!, "image/png", isImage = true) },
+        )
+    }
+
+    @Before
+    fun start() {
+        server = InProcessServerBuilder.forName(name).addService(mac).build().start()
+        session.value = RemoteSession(channel, "token")
+    }
+
+    @After
+    fun stop() {
+        scope.cancel()
+        channel.shutdownNow()
+        server.shutdownNow()
+    }
+
+    private fun pick(
+        fileName: String,
+        size: Int,
+    ): Uri = Uri.fromFile(tmp.newFile(fileName).apply { writeBytes(ByteArray(size) { 7 }) })
+
+    private suspend fun awaitUntil(predicate: () -> Boolean) {
+        withTimeout(5_000) { while (!predicate()) delay(10) }
+    }
+
+    private val drafts get() = uploader.state.value
+
+    private fun settled() = drafts.isNotEmpty() && drafts.none { it.state is UploadState.Uploading }
+
+    @Test
+    fun aPickedFileIsCopiedAndUploaded() =
+        runBlocking {
+            uploader.add(listOf(pick("a.png", 10)))
+            awaitUntil { settled() }
+
+            val draft = drafts.single()
+            assertEquals(UploadState.Ready, draft.state)
+            assertEquals("a.png", draft.name)
+            assertEquals(draft.id, mac.uploads.single().uploadId)
+            val handed = uploader.handOff(listOf(draft.id)).single()
+            assertEquals("att-1", handed.attachmentId)
+            assertTrue(File(handed.path).exists())
+
+            uploader.consume(setOf(draft.id))
+
+            assertTrue(drafts.isEmpty())
+            assertTrue("交给发件箱的文件还在", File(handed.path).exists())
+        }
+
+    @Test
+    fun removingDiscardsOnTheMacAndDeletesTheCopy() =
+        runBlocking {
+            uploader.add(listOf(pick("a.png", 10)))
+            awaitUntil { settled() }
+            val id = drafts.single().id
+
+            uploader.remove(id)
+            awaitUntil { mac.discarded.isNotEmpty() }
+
+            assertEquals(listOf("att-1"), mac.discarded)
+            assertFalse(File(dir, id).exists())
+        }
+
+    @Test
+    fun overTheLimitIsStoppedOnThePhone() =
+        runBlocking {
+            uploader.add(listOf(pick("big.bin", 101)))
+            awaitUntil { settled() }
+
+            assertEquals(UploadState.Failed("超过 50 MB,传不了"), drafts.single().state)
+            assertTrue(mac.uploads.isEmpty())
+            assertTrue(dir.listFiles().orEmpty().isEmpty())
+        }
+
+    @Test
+    fun theCopiesOnThePhoneAreCapped() =
+        runBlocking {
+            uploader.add(listOf(pick("a.bin", 90)))
+            awaitUntil { settled() }
+            uploader.add(listOf(pick("b.bin", 90)))
+            awaitUntil { drafts.size == 2 && settled() }
+
+            assertTrue(drafts.last().state is UploadState.Failed)
+            assertEquals(1, dir.listFiles().orEmpty().size)
+        }
+
+    @Test
+    fun offlineItIsKeptAndUploadedWhenTheMessageGoesOut() =
+        runBlocking {
+            session.value = null
+            uploader.add(listOf(pick("a.png", 10)))
+            awaitUntil { settled() }
+            assertEquals(UploadState.Ready, drafts.single().state)
+            val handed = uploader.handOff(listOf(drafts.single().id))
+            assertEquals("", handed.single().attachmentId)
+            val item = PendingSend("r", "看", attachments = handed)
+            assertEquals(Uploaded.Later, uploader.upload(item))
+
+            session.value = RemoteSession(channel, "token")
+            val done = uploader.upload(item) as Uploaded.Done
+
+            assertEquals("att-1", done.attachments.single().attachmentId)
+        }
+
+    @Test
+    fun leavingTheMacClearsEverything() =
+        runBlocking {
+            uploader.add(listOf(pick("a.png", 10)))
+            awaitUntil { settled() }
+
+            uploader.forget()
+
+            assertTrue(drafts.isEmpty())
+            assertTrue(dir.listFiles().orEmpty().isEmpty())
+        }
+
+    @Test
+    fun sweepingKeepsWhatIsStillQueuedAndWhatIsNew() {
+        dir.mkdirs()
+        val queued = File(dir, "queued").apply { writeText("q") }
+        val orphan = File(dir, "orphan").apply { writeText("o") }
+        val fresh = File(dir, "fresh").apply { writeText("f") }
+        queued.setLastModified(1_000)
+        orphan.setLastModified(1_000)
+
+        files.sweep(keep = setOf(PendingAttachment("queued", "q", path = queued.path).uploadId), before = 2_000)
+
+        assertTrue(queued.exists() && fresh.exists())
+        assertFalse(orphan.exists())
+    }
+}

@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import com.gaozimeng.vela.android.attach.AttachmentOffer
 import com.gaozimeng.vela.android.attach.ComposerAttachments
 import com.gaozimeng.vela.android.attach.DraftAttachment
 import com.gaozimeng.vela.android.attach.FakeUploader
@@ -55,6 +56,7 @@ class ComposerPlusTest {
     private fun setBar(
         uploader: FakeUploader? = null,
         initialText: String = "",
+        offer: AttachmentOffer = AttachmentOffer.Offered,
     ) {
         compose.setContent {
             val dictation = remember { DictationController(FakeDictationEngine()) }
@@ -76,13 +78,30 @@ class ComposerPlusTest {
                     onPickPermission = {},
                     onPickEffort = {},
                     initialText = initialText,
-                    attachments = uploader?.let { ComposerAttachments(it) { text, files -> sentFiles += text to files } },
+                    attachments = uploader?.let { ComposerAttachments(it, offer) { text, files -> sentFiles += text to files } },
                 )
             }
         }
     }
 
     private fun tap(tag: String) = compose.onNodeWithTag(tag).performClick()
+
+    @Test
+    fun anOldMacGetsNoAttachmentRowsAndSaysWhy() {
+        setBar(FakeUploader(), offer = AttachmentOffer.OldMac)
+        tap("composer-plus")
+        compose.onNodeWithTag("menu-照片").assertDoesNotExist()
+        compose.onNodeWithText("更新 Mac 上的 Vela 后能发附件").assertIsDisplayed()
+    }
+
+    @Test
+    fun offlineTheDraftStaysButNothingNewIsOffered() {
+        setBar(FakeUploader(listOf(draft("a"))), offer = AttachmentOffer.Hidden)
+        compose.onNodeWithTag("attachment-a").assertExists()
+        tap("composer-plus")
+        compose.onNodeWithTag("menu-照片").assertDoesNotExist()
+        compose.onNodeWithText("更新 Mac 上的 Vela 后能发附件").assertDoesNotExist()
+    }
 
     @Test
     fun withoutAChannelThereAreNoAttachmentRows() {

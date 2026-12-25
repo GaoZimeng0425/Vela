@@ -45,7 +45,9 @@ internal fun PendingBubble(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-        UserBubble(text = send.text, sourceLabel = null, markLabel = null)
+        if (send.attachments.isNotEmpty()) PendingAttachments(send.attachments)
+        // 只附了文件没打字的不画空气泡
+        if (send.text.isNotEmpty()) UserBubble(text = send.text, sourceLabel = null, markLabel = null)
         Row(
             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp),
             verticalAlignment = Alignment.CenterVertically,

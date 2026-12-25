@@ -44,10 +44,22 @@ interface AttachmentUploader {
     fun consume(ids: Set<String>)
 }
 
-/** 附件通道接上时输入条要的两样。没接上(null)时「照片」「拍照」「文件」不显示 */
+/** 「+」菜单里附件那三项给不给 */
+enum class AttachmentOffer {
+    Offered,
+
+    /** 连着的 Mac 太旧:不给,菜单里说一句为什么 */
+    OldMac,
+
+    /** 没连着,不知道 Mac 认不认:不给也不说 */
+    Hidden,
+}
+
+/** 附件通道接上时输入条要的几样。没接上(null)时「照片」「拍照」「文件」不显示 */
 class ComposerAttachments(
     val uploader: AttachmentUploader,
-    /** 带附件的一句话发出去(字可能是空的);只会带传好了的。发完输入条调 [AttachmentUploader.consume] */
+    val offer: AttachmentOffer = AttachmentOffer.Offered,
+    /** 带附件的一句话发出去(字可能是空的);只会带准备好了的。发完输入条调 [AttachmentUploader.consume] */
     val send: (String, List<DraftAttachment>) -> Unit,
 )
 
@@ -70,9 +82,10 @@ fun admit(
 }
 
 /** 现在为什么发不出去;null = 能发 */
-fun sendBlocker(attachments: List<DraftAttachment>): String? =
-    when {
-        attachments.any { it.state is UploadState.Uploading } -> "附件还在传,传完才能发"
-        attachments.any { it.state is UploadState.Failed } -> "有附件没传上,重试或移除后再发"
-        else -> null
-    }
+fun sendBlocker(attachments: List<DraftAttachment>): String? {
+    if (attachments.any { it.state is UploadState.Uploading }) return "附件还在传,传完才能发"
+    val failed = attachments.firstOrNull { it.state is UploadState.Failed } ?: return null
+    val reason = (failed.state as UploadState.Failed).reason
+    if (reason.isEmpty()) return "有附件没传上,重试或移除后再发"
+    return "${failed.name} 没传上:$reason。重试或移除后再发"
+}

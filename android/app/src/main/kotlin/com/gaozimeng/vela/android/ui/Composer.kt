@@ -169,7 +169,7 @@ internal fun ComposerBar(
         if (!pickerOpen && card != ComposerCard.Picker) stage = SheetStage.Commands
     }
     val tray = attachments?.let { rememberDraftAttachments(it.uploader, onDictationFailed) }.orEmpty()
-    val pickers = attachments?.let { rememberAttachmentPickers(it.uploader, onDictationFailed) }
+    val pickers = attachments?.let { rememberAttachmentPickers(it.uploader, onDictationFailed).copy(offer = it.offer) }
 
     // 发一句话(键盘上的发送与按住说话松手都走这里);回假 = 附件还没准备好,什么都没发
     val submit: (String) -> Boolean = { said ->

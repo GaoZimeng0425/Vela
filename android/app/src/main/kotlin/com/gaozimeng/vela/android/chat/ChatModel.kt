@@ -55,11 +55,14 @@ class ChatModel(
     }
 
     /** 发一句话:输入框清空之后调。气泡先上,Mac 收下就撤;连不上就排着,连上再发 */
-    fun send(rawText: String) {
+    fun send(
+        rawText: String,
+        attachments: List<PendingAttachment> = emptyList(),
+    ) {
         val text = rawText.trim()
-        if (text.isEmpty()) return
+        if (text.isEmpty() && attachments.isEmpty()) return
         _notice.value = null
-        outbox.send(text)
+        outbox.send(text, attachments)
     }
 
     /** 点了没送到的那句:再发一次 */

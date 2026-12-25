@@ -86,6 +86,9 @@ class ConversationStream(
         /** 没连着,或者 Mac 在门口就挡下了:肯定没有执行 */
         data object NotSent : SendOutcome
 
+        /** 带的附件编号里有用不了的([ids];空 = 没说是哪几个),整句没有执行 */
+        data class AttachmentsGone(val ids: Set<String>) : SendOutcome
+
         /** 发了没等到回执(超时重发一次也没成):送没送到说不准 */
         data object Failed : SendOutcome
     }
@@ -408,6 +411,7 @@ class ConversationStream(
         clientRequestId: String,
         token: String? = null,
         once: Boolean = false,
+        attachmentIds: List<String> = emptyList(),
     ): SendOutcome {
         val session = link.session.value ?: return SendOutcome.NotSent
         if (token != null && session.token != token) return SendOutcome.NotSent
@@ -416,6 +420,7 @@ class ConversationStream(
                 .newBuilder()
                 .setText(text)
                 .setClientRequestId(clientRequestId)
+                .addAllAttachmentIds(attachmentIds)
                 .build()
         // 超时或 UNAVAILABLE 用同一个编号重发,最多一次(服务端按编号去重)
         repeat(if (once) 1 else 2) { round ->
@@ -433,6 +438,12 @@ class ConversationStream(
                             .substringAfter(':', "")
                             .trim(),
                     )
+                }
+
+                errorReason(result.status, result.trailers) == "attachment_unavailable" -> {
+                    Log.w(TAG, "附件编号用不了:$clientRequestId")
+                    val gone = errorInfo(result.status, result.trailers)?.metadataMap?.get("attachment_ids").orEmpty()
+                    return SendOutcome.AttachmentsGone(gone.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet())
                 }
 
                 // 令牌、来源在门口就被挡下,没有执行;第二回才被挡的说不准(第一回可能已经送到)

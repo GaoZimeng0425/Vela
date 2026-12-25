@@ -125,7 +125,7 @@ private fun AttachmentTile(
     ) {
         when {
             failed != null -> FailedBody(item.name, failed.reason, onRetry)
-            thumbnail -> Thumbnail(item)
+            thumbnail -> Thumbnail(item.uri, item.name)
             else -> FileBody(item.name)
         }
         (item.state as? UploadState.Uploading)?.let { Progress(it.progress) }
@@ -134,17 +134,20 @@ private fun AttachmentTile(
 }
 
 @Composable
-private fun Thumbnail(item: DraftAttachment) {
+internal fun Thumbnail(
+    uri: Uri,
+    name: String,
+) {
     val context = LocalContext.current
     val pixels = with(LocalDensity.current) { TileSize.roundToPx() }
-    val image by produceState<ImageBitmap?>(null, item.uri) {
-        value = withContext(Dispatchers.IO) { context.decodeThumbnail(item.uri, pixels) }
+    val image by produceState<ImageBitmap?>(null, uri) {
+        value = withContext(Dispatchers.IO) { context.decodeThumbnail(uri, pixels) }
     }
     val bitmap = image
     if (bitmap == null) {
-        FileBody(item.name, showName = false)
+        FileBody(name, showName = false)
     } else {
-        Image(bitmap, contentDescription = item.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        Image(bitmap, contentDescription = name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
     }
 }
 
@@ -163,7 +166,7 @@ private fun Context.decodeThumbnail(
 
 /** 图标加文件名;右上角让给移除键 */
 @Composable
-private fun FileBody(
+internal fun FileBody(
     name: String,
     showName: Boolean = true,
 ) {
@@ -243,10 +246,10 @@ private fun RemoveKey(
 }
 
 /** 一个附件块多高、图片块多宽 */
-private val TileSize: Dp = TouchTarget + DesignTokens.Spacing.lg.dp
+internal val TileSize: Dp = TouchTarget + DesignTokens.Spacing.lg.dp
 
 /** 带文件名的块多宽 */
-private val WideTileWidth: Dp = TouchTarget * 3
+internal val WideTileWidth: Dp = TouchTarget * 3
 
 /** 移除键画出来多大 */
 private val RemoveSize: Dp = DesignTokens.Spacing.xl.dp

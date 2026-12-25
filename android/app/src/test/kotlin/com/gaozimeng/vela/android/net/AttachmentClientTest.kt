@@ -1,0 +1,132 @@
+package com.gaozimeng.vela.android.net
+
+import io.grpc.Server
+import io.grpc.Status
+import io.grpc.inprocess.InProcessChannelBuilder
+import io.grpc.inprocess.InProcessServerBuilder
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+/** 上传的传法与重试规矩(attachments.proto、common.proto 错误表),对着进程内的假 Mac */
+class AttachmentClientTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private val name = InProcessServerBuilder.generateName()
+    private val mac = FakeAttachmentMac()
+    private lateinit var server: Server
+    private val channel by lazy { InProcessChannelBuilder.forName(name).build() }
+    private val session = MutableStateFlow<RemoteSession?>(null)
+    private var revision: Int? = 2
+    private val client by lazy {
+        AttachmentClient(session = session, macRevision = { revision }, backoffMs = 1, maxBackoffMs = 4)
+    }
+
+    @Before
+    fun start() {
+        server = InProcessServerBuilder.forName(name).addService(mac).build().start()
+        session.value = RemoteSession(channel, "token")
+    }
+
+    @After
+    fun stop() {
+        channel.shutdownNow()
+        server.shutdownNow()
+    }
+
+    private fun source(bytes: ByteArray): UploadSource {
+        val file = File(tmp.root, "u1").apply { writeBytes(bytes) }
+        return UploadSource("u1", "报价单.pdf", "application/pdf", file)
+    }
+
+    private fun failure(
+        status: Status,
+        message: String,
+    ) = status.withDescription(message)
+
+    @Test
+    fun sendsAHeaderThenChunksOfAtMost256KiB() =
+        runBlocking {
+            val bytes = ByteArray(600 * 1024) { (it % 251).toByte() }
+            val progress = mutableListOf<Float>()
+
+            val result = client.upload(source(bytes)) { progress += it }
+
+            assertEquals(UploadResult.Done("att-1", "报价单.pdf"), result)
+            val received = mac.uploads.single()
+            assertEquals("u1", received.uploadId)
+            assertEquals(bytes.size.toLong(), received.size)
+            assertArrayEquals(bytes, received.bytes.toByteArray())
+            assertTrue(received.chunkSizes.all { it <= 256 * 1024 })
+            assertEquals(1f, progress.last(), 0.001f)
+        }
+
+    @Test
+    fun aStalledUploadStartsOverWithTheSameId() =
+        runBlocking {
+            mac.failures += failure(Status.UNAVAILABLE, "upload_stalled: 太慢")
+
+            val result = client.upload(source(byteArrayOf(1, 2, 3))) {}
+
+            assertTrue(result is UploadResult.Done)
+            assertEquals(listOf("u1", "u1"), mac.uploads.map { it.uploadId })
+        }
+
+    @Test
+    fun tooManyRequestsBacksOffAndTriesAgain() =
+        runBlocking {
+            repeat(4) { mac.failures += failure(Status.RESOURCE_EXHAUSTED, "too_many_requests: 忙") }
+
+            assertTrue(client.upload(source(byteArrayOf(1))) {} is UploadResult.Done)
+            assertEquals(5, mac.uploads.size)
+        }
+
+    @Test
+    fun retriesAreBounded() =
+        runBlocking {
+            repeat(20) { mac.failures += failure(Status.UNAVAILABLE, "upload_stalled: 太慢") }
+
+            assertEquals(UploadResult.Later, client.upload(source(byteArrayOf(1))) {})
+            assertEquals(3, mac.uploads.size)
+        }
+
+    @Test
+    fun refusalsAreNotRetriedAndKeepTheReason() =
+        runBlocking {
+            mac.failures += failure(Status.RESOURCE_EXHAUSTED, "attachment_space_full: 待发的附件满了")
+            assertEquals(UploadResult.Refused("待发的附件满了"), client.upload(source(byteArrayOf(1))) {})
+            mac.failures += failure(Status.INVALID_ARGUMENT, "bad_request: 文件是空的")
+            assertEquals(UploadResult.Refused("文件是空的"), client.upload(source(byteArrayOf(1))) {})
+            mac.failures += failure(Status.ABORTED, "upload_superseded: 另开了一次")
+            assertEquals(UploadResult.Superseded, client.upload(source(byteArrayOf(1))) {})
+            assertEquals(3, mac.uploads.size)
+        }
+
+    @Test
+    fun anOldMacOrNoSessionSendsNothing() =
+        runBlocking {
+            revision = 1
+            assertEquals(UploadResult.Refused(OLD_MAC_HINT), client.upload(source(byteArrayOf(1))) {})
+            revision = 2
+            session.value = null
+            assertEquals(UploadResult.Later, client.upload(source(byteArrayOf(1))) {})
+            assertTrue(mac.uploads.isEmpty())
+        }
+
+    @Test
+    fun discardTellsTheMac() =
+        runBlocking {
+            client.discard("att-9")
+
+            assertEquals(listOf("att-9"), mac.discarded)
+        }
+}

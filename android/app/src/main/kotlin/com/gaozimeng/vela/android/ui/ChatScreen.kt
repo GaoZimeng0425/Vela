@@ -278,7 +278,7 @@ fun ChatScreen(
                         onPickEffort = { commands?.setEffort(it) },
                         attachments =
                         attachments?.let { real ->
-                            ComposerAttachments(real.uploader) { text, files ->
+                            ComposerAttachments(real.uploader, real.offer) { text, files ->
                                 scroll.returnToLatest()
                                 real.send(text, files)
                             }

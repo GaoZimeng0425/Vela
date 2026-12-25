@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.gaozimeng.vela.android.attach.AttachmentOffer
 import com.gaozimeng.vela.android.attach.AttachmentUploader
 import com.gaozimeng.vela.android.attach.DraftAttachment
 import com.gaozimeng.vela.android.attach.MAX_ATTACHMENTS
@@ -29,11 +30,12 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
-/** 三个入口:选照片、拍照、选文件 */
-internal class AttachmentPickers(
+/** 三个入口:选照片、拍照、选文件;[offer] 是这会儿给不给 */
+internal data class AttachmentPickers(
     val photos: () -> Unit,
     val camera: () -> Unit,
     val files: () -> Unit,
+    val offer: AttachmentOffer = AttachmentOffer.Offered,
 )
 
 /**
