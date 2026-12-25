@@ -45,6 +45,7 @@ struct ConversationSection: View {
                 HStack(spacing: DesignTokens.Spacing.sm) {
                     Image(systemName: entry.allowed ? "checkmark.bubble" : "xmark")
                         .foregroundStyle(SurfaceColors.secondaryText)
+                        .frame(width: DesignTokens.Spacing.xl) // 两种图标宽窄不一,定宽才对得齐文字
                     Text(entry.title)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: DesignTokens.Spacing.sm)
