@@ -29,6 +29,22 @@ internal class NotificationAnswers(
         }
     }
 
+    /** 没发出去:在那张卡的通知上说明,按钮还在;卡已经不在的不再贴回按钮 */
+    fun notSent(
+        requestId: String,
+        reason: Int,
+    ) {
+        if (requestId in NotificationClaims) return
+        val card = waiting(requestId)
+        if (card != null) {
+            notifier.post(card, text(reason))
+        } else if (notifier.isShowing(requestId)) {
+            notifier.result(requestId, text(R.string.notification_approval_gone))
+        }
+    }
+
+    private fun waiting(requestId: String) = center.state.value.pending.firstOrNull { it.requestId == requestId }
+
     /** 返回值:通知上摆着结果,卡撤下时别跟着撤 */
     private suspend fun deliver(action: ApprovalAction): Boolean {
         val id = action.requestId
@@ -60,17 +76,25 @@ internal class NotificationAnswers(
 
             AnswerOutcome.Resolved -> notifier.result(id, text(R.string.notification_approval_ended), RESULT_SHOWN_MS)
 
-            AnswerOutcome.Failed, AnswerOutcome.NotOffered -> {
-                notifier.post(card, text(R.string.notification_approval_undelivered))
-                return false
-            }
+            AnswerOutcome.Failed, AnswerOutcome.NotOffered -> return putBack(id, text(R.string.notification_approval_undelivered))
 
             // 没发:App 里正在答同一张,结局那边说
-            null -> {
-                notifier.post(card, reason = null)
-                return false
-            }
+            null -> return putBack(id, reason = null)
         }
+        return true
+    }
+
+    /** 把卡的通知连按钮贴回去。发的这会儿卡可能已经结束了(撤通知那次被占着跳过了):那就只说一句、到点收走 */
+    private fun putBack(
+        requestId: String,
+        reason: String?,
+    ): Boolean {
+        val card = waiting(requestId)
+        if (card != null) {
+            notifier.post(card, reason)
+            return false
+        }
+        notifier.result(requestId, text(R.string.notification_approval_ended), RESULT_SHOWN_MS)
         return true
     }
 
@@ -83,9 +107,19 @@ internal class NotificationAnswers(
     }
 }
 
+private fun Context.notificationAnswers(): NotificationAnswers {
+    val app = applicationContext as VelaApplication
+    return NotificationAnswers(app, app.approvals, AndroidApprovalsNotifier(app))
+}
+
 /** 在应用级的作用域里发:接收器与解锁页随时会没,发送不跟着它们取消 */
 internal fun Context.answerFromNotification(action: ApprovalAction): Job {
-    val app = applicationContext as VelaApplication
-    val answers = NotificationAnswers(app, app.approvals, AndroidApprovalsNotifier(app))
-    return app.appScope.launch { answers.answer(action) }
+    val answers = notificationAnswers()
+    return (applicationContext as VelaApplication).appScope.launch { answers.answer(action) }
 }
+
+/** 点了通知上的按钮却没发,在通知上说一句为什么 */
+internal fun Context.sayNotSent(
+    requestId: String,
+    reason: Int,
+) = notificationAnswers().notSent(requestId, reason)

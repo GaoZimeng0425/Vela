@@ -15,7 +15,6 @@ import com.gaozimeng.vela.android.R
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * 正从通知上答、或刚答完正摆着结果的那些编号(进程级):这时卡从流上撤下,通知不跟着撤,
@@ -41,38 +40,47 @@ internal object NotificationClaims {
 class AndroidApprovalsNotifier(
     private val context: Context,
 ) : ApprovalsNotifier {
-    private val shown = CopyOnWriteArrayList<String>()
-
     override fun show(request: ApprovalRequest) = post(request, reason = null)
 
     override fun showUndelivered(request: ApprovalRequest) =
         post(request, context.getString(R.string.notification_approval_undelivered))
 
-    /** 那张卡的通知;[reason] 是上回点了没成的原因,写在最前面 */
+    /**
+     * 那张卡的通知;[reason] 是上回点了没成的原因,顶在标题上。收起样式与横幅只有一行正文,放的是命令
+     * (没有命令放问的话)。「放行」只在整段看得全时给:展开的看得全;Android 12 起不能从按钮再开页面,
+     * 还要收起那一行也放得下(更早的版本由 [ApprovalUnlockActivity] 在解着锁时改开 App)。
+     */
     fun post(
         request: ApprovalRequest,
         reason: String?,
     ) {
-        val question = request.question.trim()
-        val whole = fitsNotification(request)
-        val big =
+        val instruction = request.taskInstruction.ifBlank { context.getString(R.string.notification_task_unknown) }
+        val asked = askedText(request)
+        val shownText =
             listOfNotNull(
-                reason,
-                context.getString(R.string.notification_approval_too_long).takeUnless { whole },
-                question,
+                instruction.takeIf { reason != null },
+                request.question.trim(),
                 request.command.ifBlank { null },
             ).joinToString("\n")
+        val whole =
+            fitsExpanded(context, shownText) &&
+                (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || fitsOneLine(context, asked))
+        val big = if (whole) shownText else context.getString(R.string.notification_approval_too_long) + "\n" + shownText
         val builder =
             base(request.requestId)
-                .setContentTitle(request.taskInstruction.ifBlank { context.getString(R.string.notification_task_unknown) })
-                .setContentText(reason ?: question.lineSequence().first())
+                .setContentTitle(reason ?: instruction)
+                .setContentText(asked.lineSequence().first())
                 .setStyle(NotificationCompat.BigTextStyle().bigText(big))
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                // 同一张卡带着原因贴回来,不再响一次
+                .setOnlyAlertOnce(reason != null)
                 .addAction(action(request, ApprovalDecision.APPROVAL_DECISION_DENY))
-        // 显示不全的命令不让在通知上放行
         if (whole) builder.addAction(action(request, ApprovalDecision.APPROVAL_DECISION_ALLOW))
         notify(request.requestId, builder.build())
     }
+
+    /** 这张卡的通知现在还挂着没有(按系统里的算,别的实例发的也在) */
+    fun isShowing(requestId: String): Boolean = active().any { it.id == requestId.hashCode() }
 
     /** 通知换成一句结果,没有按钮;[timeoutMs] 到了系统自己收走,0 = 留着 */
     fun result(
@@ -92,14 +100,20 @@ class AndroidApprovalsNotifier(
     }
 
     override fun withdraw(requestId: String) {
-        shown -= requestId
         if (requestId !in NotificationClaims) cancel(requestId)
     }
 
+    /** 撤系统里现有的每一张卡通知:接收器发的、上一个进程留下的都算 */
     override fun withdrawAll() {
-        shown.forEach(::cancel)
-        shown.clear()
+        val manager = NotificationManagerCompat.from(context)
+        active().forEach { manager.cancel(TAG, it.id) }
     }
+
+    private fun active() =
+        context
+            .getSystemService(NotificationManager::class.java)
+            .activeNotifications
+            .filter { it.tag == TAG }
 
     override fun progress(progress: WatcherProgress?) = postWatcher(context, progress)
 
@@ -154,7 +168,6 @@ class AndroidApprovalsNotifier(
         if (!manager.areNotificationsEnabled()) return
         try {
             manager.notify(TAG, requestId.hashCode(), notification)
-            if (requestId !in shown) shown += requestId
         } catch (e: SecurityException) {
             Log.w(TAG, "通知弹不出(没有权限):${e.javaClass.simpleName}")
         }
@@ -166,19 +179,8 @@ class AndroidApprovalsNotifier(
     }
 }
 
-/**
- * 通知展开后能不能把问的话与命令整段显示出来:系统最多露十来行,超了就截。
- * 按半角宽估行数(汉字算两格),宁可估多。
- */
-internal fun fitsNotification(request: ApprovalRequest): Boolean {
-    val lines = "${request.question.trim()}\n${request.command}".trimEnd().split('\n')
-    val rows = lines.sumOf { line -> (line.sumOf { if (it.code >= WIDE_FROM) 2L else 1L } / ROW_WIDTH + 1).toInt() }
-    return rows <= MAX_ROWS
-}
-
-private const val WIDE_FROM = 0x2E80
-private const val ROW_WIDTH = 36
-private const val MAX_ROWS = 8
+/** 要放行的那件事本身:有命令看命令,没有看问的话 */
+internal fun askedText(request: ApprovalRequest): String = request.command.ifBlank { request.question }.trim()
 
 /** 三路通知:要放行的是高优先级;常驻那条有任务时用低优先级写进度,没任务时最低调 */
 internal fun openChannels(context: Context) {

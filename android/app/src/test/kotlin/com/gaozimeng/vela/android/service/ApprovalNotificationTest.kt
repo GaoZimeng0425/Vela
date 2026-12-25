@@ -1,21 +1,9 @@
 package com.gaozimeng.vela.android.service
 
-import android.app.KeyguardManager
 import android.app.Notification
-import android.app.NotificationManager
-import android.content.Context
 import android.content.Intent
-import android.os.Looper
-import androidx.test.core.app.ApplicationProvider
-import com.gaozimeng.vela.android.VelaApplication
-import com.gaozimeng.vela.android.approvals.ApprovalAnswerer
-import com.gaozimeng.vela.android.approvals.ApprovalState
+import android.content.pm.ActivityInfo
 import com.gaozimeng.vela.android.net.ApprovalStream.AnswerOutcome
-import com.gaozimeng.vela.android.net.approvalRequest
-import com.gaozimeng.vela.android.proto.ApprovalDecision
-import com.gaozimeng.vela.android.proto.ApprovalRequest
-import kotlinx.coroutines.flow.MutableStateFlow
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -23,88 +11,16 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-
-private val ALLOW = ApprovalDecision.APPROVAL_DECISION_ALLOW
-private val DENY = ApprovalDecision.APPROVAL_DECISION_DENY
+import org.robolectric.annotation.GraphicsMode
 
 /** 锁屏上的放行通知:按钮绑死那张卡,放行要先解锁,拒绝不用 */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [30])
-class ApprovalNotificationTest {
-    private class Answerer : ApprovalAnswerer {
-        override val state = MutableStateFlow(ApprovalState())
-        val answers = mutableListOf<Pair<String, ApprovalDecision>>()
-        var outcome = AnswerOutcome.Delivered
-
-        override suspend fun answer(
-            requestId: String,
-            decision: ApprovalDecision,
-        ): AnswerOutcome {
-            answers += requestId to decision
-            return outcome
-        }
-    }
-
-    private val app = ApplicationProvider.getApplicationContext<VelaApplication>()
-    private val answerer = Answerer()
-    private val notifier = AndroidApprovalsNotifier(app)
-    private val manager = app.getSystemService(NotificationManager::class.java)
-    private val keyguard = shadowOf(app.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager)
-
-    private val deadline = System.currentTimeMillis() + 30 * 60_000
-
-    @After
-    fun tearDown() {
-        app.approvals.detach()
-        NotificationClaims.clear()
-        manager.cancelAll()
-    }
-
-    private fun card(
-        id: String,
-        command: String = "git push origin develop",
-    ) = approvalRequest(id)
-        .toBuilder()
-        .setTaskInstruction("推送代码")
-        .setQuestion("要跑一条命令,可以吗?")
-        .setCommand(command)
-        .setDeadlineMs(deadline)
-        .build()
-
-    private fun ask(vararg cards: ApprovalRequest) {
-        answerer.state.value = ApprovalState(pending = cards.toList())
-        app.approvals.attach(answerer)
-        idle()
-    }
-
-    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
-
-    private fun posted(): List<Notification> = shadowOf(manager).allNotifications
-
-    private fun Notification.action(label: String) = actions.single { it.title.toString() == label }.actionIntent
-
-    private fun Notification.text(key: String) = extras.getCharSequence(key)?.toString().orEmpty()
-
-    private fun saved(pendingIntent: android.app.PendingIntent): Intent = shadowOf(pendingIntent).savedIntent
-
-    private fun lock(secure: Boolean = true) {
-        keyguard.setIsDeviceSecure(secure)
-        keyguard.setIsDeviceLocked(secure)
-        keyguard.setKeyguardLocked(true)
-    }
-
-    private fun unlockScreen(intent: Intent) =
-        Robolectric.buildActivity(ApprovalUnlockActivity::class.java, intent).setup().also { idle() }
-
-    private fun receive(intent: Intent) {
-        ApprovalActionReceiver().onReceive(app, intent)
-        idle()
-    }
-
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [30], qualifiers = "w432dp-h936dp-400dpi")
+class ApprovalNotificationTest : ApprovalNotificationRig() {
     @Test
     fun theNotificationSaysWhatAndShowsTheCommandWithTwoButtons() {
         notifier.show(card("a"))
@@ -134,7 +50,7 @@ class ApprovalNotificationTest {
         assertEquals(4, intents.map { saved(it).dataString }.distinct().size)
         intents.forEach { assertTrue(shadowOf(it).isImmutable) }
         ask(card("a"), card("b"))
-        val first = posted().first { "a" == parseApprovalAction(saved(it.action("拒绝")))?.requestId }
+        val first = posted().first { "a" == ApprovalAction.from(saved(it.action("拒绝")))?.requestId }
         receive(saved(first.action("拒绝")))
         assertEquals(listOf("a" to DENY), answerer.answers)
     }
@@ -167,7 +83,7 @@ class ApprovalNotificationTest {
         unlockScreen(real)
 
         assertEquals(emptyList<Any>(), answerer.answers)
-        assertTrue("内容变了" in posted().single().text(Notification.EXTRA_BIG_TEXT))
+        assertTrue("内容变了" in posted().single().text(Notification.EXTRA_TITLE))
     }
 
     @Test
@@ -211,7 +127,7 @@ class ApprovalNotificationTest {
         lock()
         val activity = unlockScreen(saved(posted().single().action("放行")))
 
-        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMinutes(2))
+        idleFor(120)
         assertTrue(activity.get().isFinishing)
         keyguard.setIsDeviceLocked(false)
         keyguard.setKeyguardLocked(false)
@@ -256,7 +172,9 @@ class ApprovalNotificationTest {
 
         lock()
         receive(saved(allow.actionIntent))
+        idleFor(10)
         assertEquals(emptyList<Any>(), answerer.answers)
+        assertTrue("还没解锁" in posted().single().text(Notification.EXTRA_TITLE))
 
         keyguard.setIsDeviceLocked(false)
         receive(saved(allow.actionIntent))
@@ -272,7 +190,7 @@ class ApprovalNotificationTest {
         receive(saved(posted().single().action("拒绝")))
 
         val n = posted().single()
-        assertTrue("没送到" in n.text(Notification.EXTRA_BIG_TEXT))
+        assertTrue("没送到" in n.text(Notification.EXTRA_TITLE))
         assertEquals(listOf("拒绝", "放行"), n.actions.map { it.title.toString() })
         assertEquals(0L, n.timeoutAfter)
         // 之后在 Mac 上答了:照旧撤掉
@@ -285,6 +203,8 @@ class ApprovalNotificationTest {
         val info = app.packageManager.getPackageInfo(app.packageName, 0x1 or 0x2)
         assertFalse(info.activities!!.single { it.name == ApprovalUnlockActivity::class.java.name }.exported)
         assertFalse(info.receivers!!.single { it.name == ApprovalActionReceiver::class.java.name }.exported)
-        assertNotEquals(0, info.activities!!.size)
+        // 解锁页不进最近任务:免得从那里再翻出一次「放行」
+        val unlock = info.activities!!.single { it.name == ApprovalUnlockActivity::class.java.name }
+        assertNotEquals(0, unlock.flags and ActivityInfo.FLAG_EXCLUDE_FROM_RECENTS)
     }
 }

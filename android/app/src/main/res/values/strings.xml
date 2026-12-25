@@ -15,10 +15,13 @@
     <string name="notification_approval_sending">正在发给 Mac…</string>
     <string name="notification_approval_allowed">已放行,接着干了</string>
     <string name="notification_approval_denied">已拒绝</string>
-    <string name="notification_approval_ended">这件事已经结束了</string>
+    <string name="notification_approval_ended">这件事已经有结果了,点开看看</string>
     <string name="notification_approval_expired">超时了,没有放行</string>
     <string name="notification_approval_gone">没有发出:这件事已经结束,或者手机还没连上 Mac。点开看看。</string>
     <string name="notification_approval_changed">没有发出:内容变了,看清再点。</string>
+    <string name="notification_approval_locked">没有放行:手机还没解锁。可以再点。</string>
+    <string name="notification_approval_not_unlocked">没有放行:没有解锁。可以再点。</string>
+    <string name="notification_approval_look">没有放行:在 App 里看全了再点。</string>
     <string name="notification_approval_undelivered">没送到:连不上 Mac。可以再点。</string>
     <string name="notification_watcher_text">配对着 Mac,有要放行的会提醒</string>
 </resources>

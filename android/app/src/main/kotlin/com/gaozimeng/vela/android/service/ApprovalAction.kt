@@ -44,8 +44,6 @@ data class ApprovalAction(
     }
 }
 
-internal fun parseApprovalAction(intent: Intent?): ApprovalAction? = ApprovalAction.from(intent)
-
 /** 卡上内容的指纹:点按钮时内容和做按钮时不一样就不发 */
 internal fun fingerprintOf(card: ApprovalRequest): String =
     MessageDigest
