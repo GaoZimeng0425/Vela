@@ -55,7 +55,7 @@ public struct GateChain: Sendable {
         let detail = asks.lazy.compactMap(\.detail).first
         var scope = unique(asks.map(\.kind.scope)).joined(separator: "、")
         let foreground = asks.contains { $0.refusal != nil }
-        if foreground, asks.count > 1 { scope += "。放行:前台记到这场对话,其余只这一次" }
+        if foreground, asks.count > 1 { scope += "。点「放行」:前台整场都同意,其余只这一次" }
         let always = asks.compactMap(\.always)
         return Card(reason: detail.map { "\(question)\n\($0)" } ?? question,
                     conversationScope: scope,

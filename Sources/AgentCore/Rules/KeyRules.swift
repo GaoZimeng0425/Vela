@@ -89,5 +89,5 @@ public struct QuitKeyRule: GateRule {
 
 extension GateClass {
     /// ⌘Q 与 quit_app 同一类
-    static let quit = GateClass(key: "quit", scope: "退出应用,不分哪个")
+    static let quit = GateClass(key: "quit", scope: "退出任何应用")
 }

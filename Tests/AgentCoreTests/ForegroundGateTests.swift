@@ -31,7 +31,7 @@ struct ForegroundGateTests {
         }
         #expect(ruleID == "foreground")
         #expect(reason.contains("备忘录") && reason.contains("键盘鼠标") && !reason.contains("\n"))
-        #expect(gate.ask(front)?.always == AlwaysRule(key: "foreground", scope: "用前台,不分应用"))
+        #expect(gate.ask(front)?.always == AlwaysRule(key: "foreground", scope: "任何应用的前台操作"))
         #expect(gate.ask(front)?.kind.key == "foreground")
         #expect(gate.verdict(for: ToolCall(name: "press_key", args: ["key": "enter"]), frontmostBundleID: nil) == .pass)
     }

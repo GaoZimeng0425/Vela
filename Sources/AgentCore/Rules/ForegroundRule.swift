@@ -32,7 +32,7 @@ public enum ForegroundRequest {
 /// 「动没动过手」每条执行器链记一份
 public struct ForegroundRule: GateRule {
     static let key = "foreground"
-    static let scope = "用前台,不分应用"
+    static let scope = "任何应用的前台操作"
 
     private let shown: ShownMark
     private let hands = Hands()

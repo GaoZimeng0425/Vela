@@ -65,7 +65,7 @@ struct ForegroundApprovalTests {
 
     private let front = ToolCall(name: "press_key", args: ["key": "tab", "foreground": "true"])
 
-    private let asked = "ask:用前台,不分应用"
+    private let asked = "ask:任何应用的前台操作"
 
     @Test("放行才动手;一场对话只问一次,换应用也不再问")
     func allowedOncePerConversation() async throws {
@@ -95,7 +95,7 @@ struct ForegroundApprovalTests {
         let enter = ToolCall(name: "press_key", args: ["key": "enter", "foreground": "true"])
         let both = Log()
         _ = try await chain(both, permissions: PermissionState(), bundleID: "com.apple.Terminal").execute(enter)
-        #expect(both.all == ["ask:在终端里按回车、用前台,不分应用。放行:前台记到这场对话,其余只这一次", "run:press_key"])
+        #expect(both.all == ["ask:在终端里按回车、任何应用的前台操作。点「放行」:前台整场都同意,其余只这一次", "run:press_key"])
 
         let listed = Log()
         let permissions = PermissionState()

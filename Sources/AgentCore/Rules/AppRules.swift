@@ -80,7 +80,7 @@ public struct ReadImageRule: GateRule {
         }
         let folder = url.deletingLastPathComponent().path
         let id = Self.prefix + folder
-        return .ask([GateAsk(ruleID: id, kind: GateClass(key: "read-image", scope: "读图片,不分文件夹"),
+        return .ask([GateAsk(ruleID: id, kind: GateClass(key: "read-image", scope: "读任何文件夹的图片"),
                              always: AlwaysRule(key: id, scope: "读图文件夹「\(folder)」"),
                              question: "把这张图片发给视觉模型识别?", detail: path)])
     }
