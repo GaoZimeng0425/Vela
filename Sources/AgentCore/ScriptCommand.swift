@@ -98,6 +98,34 @@ public enum ScriptCommand {
         }
     }
 
+    /// 除了打开东西,这一条是不是还跑别处的代码:脚本文件、解释器跑文件、构建
+    static func runsOtherCode(_ words: [String]) -> Bool {
+        guard let first = words.first else { return false }
+        let program = CommandSegment.name(first)
+        let arguments = words.dropFirst()
+        if builders.contains(program) { return true }
+        if let verbs = buildVerbs[program], arguments.contains(where: verbs.contains) { return true }
+        if CommandSegment.shells.contains(program) || ["source", ".", "swift"].contains(program) {
+            return arguments.contains { !$0.hasPrefix("-") && !$0.contains(">") }
+        }
+        if CommandSegment.isInterpreter(program) {
+            // 就地写的代码、`-m 模块` 不算跑文件
+            let file = arguments.first { ["-c", "-e", "-p", "-m", "--eval"].contains($0) || !($0.hasPrefix("-") || $0.contains(">")) }
+            return file.map { !$0.hasPrefix("-") } == true
+        }
+        return first.contains("/") && !readers.contains(program) && !launchers.contains(program)
+    }
+
+    private static let launchers: Set<String> = ["open", "osascript", "automator", "shortcuts", "gh", "code", "cursor"]
+    private static let builders: Set<String> = [
+        "make", "gmake", "just", "rake", "ninja", "cmake", "xcodebuild", "mvn", "gradle", "tox", "pytest",
+    ]
+    private static let packageVerbs: Set<String> = ["run", "run-script", "test", "start", "build", "install", "ci", "exec", "i"]
+    private static let buildVerbs: [String: Set<String>] = [
+        "npm": packageVerbs, "pnpm": packageVerbs, "yarn": packageVerbs, "bun": packageVerbs,
+        "cargo": ["build", "run", "test", "bench"], "go": ["build", "run", "test", "generate"],
+    ]
+
     /// 命令里有没有直接写着要打开应用、网页(带不带 `-g` 都算),或跑界面脚本(目标应用没开着要先拉起来):
     /// 这样的走过了审批,沙箱不拦 LaunchServices
     public static func launchesApps(_ command: String) -> Bool {
@@ -117,14 +145,44 @@ public enum ScriptCommand {
         needsForeground(command) && runsInterfaceScript(command)
     }
 
+    /// 只读名单里「会替人跑程序」的参数:带上了就不再当文字看
+    private static let runnerOptions: [String: Set<String>] = [
+        "git": ["-c", "--exec", "-x", "run", "foreach"], "find": ["-exec", "-execdir", "-ok", "-okdir"],
+        "rg": ["--pre"], "man": ["-P"],
+    ]
+
+    private static func onlyReads(_ words: [String]) -> Bool {
+        let program = words.first.map(CommandSegment.name) ?? ""
+        guard readers.contains(program) else { return false }
+        let options = runnerOptions[program] ?? []
+        return !words.dropFirst().contains { word in
+            options.contains(String(word.prefix { $0 != "=" })) || (program == "man" && word.hasPrefix("-P"))
+        }
+    }
+
+    /// 能把文件或喂进来的字当代码跑的:shell、解释器、按路径起的程序
+    private static func mayRunWrittenCode(_ words: [String]) -> Bool {
+        let first = words.first ?? ""
+        let program = CommandSegment.name(first)
+        return CommandSegment.shells.contains(program) || CommandSegment.isInterpreter(program)
+            || ["source", "."].contains(program) || (first.contains("/") && !readers.contains(program))
+    }
+
     /// 界面脚本是真要跑,还是只提到了名字
     private static func runsInterfaceScript(_ command: String) -> Bool {
-        ExecutedCommands.list(command).contains { words in
+        // 引号切不齐(`$'a\'b'` 之类),下面的切法就不可信
+        if !ShellWords.commands(in: CommitMessages.strip(command)).closed { return true }
+        let commands = ExecutedCommands.list(command)
+        // 写进文件再跑、heredoc 喂给解释器:提到的名字可能就是要跑的
+        let writes = command.contains("<<") || command.contains(">")
+            || commands.contains { $0.first.map(CommandSegment.name) == "tee" }
+        if writes, commands.contains(where: mayRunWrittenCode) { return true }
+        return commands.contains { words in
             let program = words.first.map(CommandSegment.name) ?? ""
             // 程序名是变量拼的;或 shell 从管道、重定向读脚本
             if program.contains("$") { return true }
             if CommandSegment.shells.contains(program), words.dropFirst().allSatisfy({ $0.hasPrefix("-") }) { return true }
-            if readers.contains(program), !words.contains(where: { $0.hasPrefix("-exec") }) { return false }
+            if onlyReads(words) { return false }
             return drivesUI(words.joined(separator: " "))
         }
     }

@@ -130,6 +130,20 @@ struct ScriptSandboxTests {
         #expect(try String(contentsOf: plist, encoding: .utf8) == "old")
     }
 
+    @Test("~/Library 与 Preferences 改不了名(否则能绕开偏好文件的封写),里面照常写")
+    func preferenceFoldersStay() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let library = home.appendingPathComponent("Library")
+        try FileManager.default.createDirectory(at: library.appendingPathComponent("Preferences"), withIntermediateDirectories: true)
+        let runner = sandboxedRunner(home: home)
+        for command in ["mv \(library.path)/Preferences \(library.path)/P", "mv \(library.path) \(home.path)/L"] {
+            #expect(try await run(command, on: runner).exitCode != 0, "应拦住:\(command)")
+        }
+        let inside = "touch \(library.path)/a \(library.path)/Preferences/other.plist"
+        #expect(try await run(inside, on: runner).exitCode == 0)
+    }
+
     @Test("别的目录照常写:临时主目录下的工作目录与 /tmp 都写得进")
     func otherWritesWork() async throws {
         let (home, base) = try makeTempHome()

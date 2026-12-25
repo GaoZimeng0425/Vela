@@ -17,9 +17,15 @@ extension RiskyCommand {
 
     private static let ghReading: Set<String> = ["list", "view", "download"]
 
+    /// 改远端的「对象 动词」;删除与 release 另算
+    private static let ghWriting: [String: Set<String>] = [
+        "pr": ["merge", "close"], "issue": ["close"], "repo": ["edit", "archive", "rename"],
+        "secret": ["set"], "variable": ["set"], "workflow": ["run"],
+    ]
+
     private static func ghChangesRemote(_ named: [String]) -> Bool {
         if named.prefix(3).contains(where: { $0 == "delete" || $0.hasPrefix("delete-") }) { return true }
-        if ghVerb("pr", named) == "merge" { return true }
+        if ghWriting.contains(where: { object, verbs in ghVerb(object, named).map(verbs.contains) == true }) { return true }
         return ghVerb("release", named).map { !ghReading.contains($0) } == true
     }
 

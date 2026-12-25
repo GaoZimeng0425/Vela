@@ -129,6 +129,29 @@ extension RiskyCommand {
         return arguments.contains { $0 == "--privileged" || $0.hasPrefix("-v") || $0.hasPrefix("--volume") }
     }
 
+    // MARK: 借放开的 LaunchServices 出沙箱
+
+    /// 直接写了 open 的整行都放开 LaunchServices:同一行还跑别的代码,或打开什么在命令里看不见
+    static func borrowsLaunch(_ command: String) -> Bool {
+        guard ScriptCommand.launchesApps(command) else { return false }
+        let commands = ExecutedCommands.list(command)
+        if commands.contains(where: ScriptCommand.runsOtherCode) { return true }
+        // 名字从命令替换、xargs 来的
+        let fed = CommandSegments.split(command).contains { segment in
+            segment.program == "open" && (segment.substitution || segment.words.contains("xargs"))
+        }
+        return fed || commands.contains { words in
+            words.first.map(CommandSegment.name) == "open" && words.dropFirst().contains(where: isExpanded)
+        }
+    }
+
+    /// shell 会展开的词;网址里的 `?`、`[` 变不出应用来
+    private static func isExpanded(_ word: String) -> Bool {
+        let lower = word.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") { return false }
+        return word.contains { "$`*?[".contains($0) }
+    }
+
     // MARK: 操作别的应用
 
     static func drivesOtherApps(_ command: String, _ segments: [CommandSegment]) -> Bool {

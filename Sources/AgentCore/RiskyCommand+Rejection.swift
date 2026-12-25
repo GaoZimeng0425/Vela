@@ -2,9 +2,9 @@ import Foundation
 
 /// 给自己放行的写法:直接拒(ADR-0025 第 9 节第 8 条)
 extension RiskyCommand {
-    /// nil = 不拒
-    public static func rejection(of command: String) -> String? {
-        if command.contains("remote-token") {
+    /// nil = 不拒。往终端打字没有沙箱兜着,令牌那条只看文件名
+    public static func rejection(of command: String, typedIntoTerminal: Bool = false) -> String? {
+        if namesToken(command, typedIntoTerminal) {
             return "这条命令要碰 Vela 的远程连接令牌,已拒绝"
         }
         let stripped = CommitMessages.strip(command)
@@ -12,10 +12,40 @@ extension RiskyCommand {
         if (CommandSegments.split(stripped) + quoted).contains(where: writesOwnPreferences) {
             return "这条命令要改 Vela 自己的偏好设置(权限档就存在那里),已拒绝"
         }
-        if ScriptCommand.drivesUI(command), namesOwnApp(command) {
+        if ScriptCommand.drivesUI(command), namesOwnApp(command), !onlyShowsNotices(command) {
             return "脚本要操作 Vela 自己,已拒绝"
         }
-        return embeddedCommands(stripped, quoted).lazy.compactMap(rejection(of:)).first
+        return embeddedCommands(stripped, quoted).lazy.compactMap { inner in
+            rejection(of: inner, typedIntoTerminal: typedIntoTerminal)
+        }.first
+    }
+
+    /// run_script 读令牌另有沙箱封着,这里只拒写明了位置的;搜源码、提交说明里提到不算
+    private static func namesToken(_ command: String, _ typed: Bool) -> Bool {
+        if typed { return command.contains("remote-token") }
+        let stripped = CommitMessages.strip(command)
+        return stripped.contains("remote-token") && stripped.contains(".vela")
+    }
+
+    /// 动界面的只有「弹一条通知 / 对话框」的 osascript:文字里提到 Vela 不算点名操作它
+    private static func onlyShowsNotices(_ command: String) -> Bool {
+        if command.contains("<<") { return false }
+        let driving = ExecutedCommands.list(command).filter { ScriptCommand.drivesUI($0.joined(separator: " ")) }
+        return !driving.isEmpty && driving.allSatisfy(isNotice)
+    }
+
+    private static func isNotice(_ words: [String]) -> Bool {
+        let arguments = Array(words.dropFirst())
+        guard words.first.map(CommandSegment.name) == "osascript", !arguments.isEmpty, arguments.count % 2 == 0 else {
+            return false
+        }
+        return stride(from: 0, to: arguments.count, by: 2).allSatisfy { index in
+            let script = arguments[index + 1].lowercased()
+            let more = #"\btell\b|do\s+shell\s+script|run\s+script|load\s+script|\bactivate\b"#
+            return arguments[index] == "-e"
+                && script.range(of: #"^\s*display\s+(notification|dialog)\b"#, options: .regularExpression) != nil
+                && script.range(of: more, options: .regularExpression) == nil
+        }
     }
 
     // MARK: - 直接拒

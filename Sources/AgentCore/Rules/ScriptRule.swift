@@ -35,7 +35,7 @@ public struct ScriptRule: GateRule {
     private func terminalText(_ call: ToolCall) -> GateJudgement {
         let text = (call.string("text") ?? "").replacingOccurrences(of: "\r", with: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if let problem = RiskyCommand.rejection(of: text) { return .reject(problem) }
+        if let problem = RiskyCommand.rejection(of: text, typedIntoTerminal: true) { return .reject(problem) }
         let risks = Self.ordered(RiskyCommand.risks(in: text))
         guard !risks.isEmpty else { return .pass }
         // 打字是一次打完的,太长不拒:卡上只显示开头

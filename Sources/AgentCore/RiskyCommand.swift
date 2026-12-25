@@ -14,7 +14,9 @@ public enum RiskyCommand {
         var risks = segments.reduce(into: Set<CommandRisk>()) { $0.formUnion(Self.risks(of: $1)) }
         risks.formUnion(launchRisks(quoted))
         if ScriptCommand.drivesUI(stripped) || drivesOtherApps(stripped, segments) { risks.insert(.ui) }
-        if quoted.contains(where: isUnseenProgram) || runsDownload(loose) { risks.insert(.opaque) }
+        if quoted.contains(where: isUnseenProgram) || runsDownload(loose) || borrowsLaunch(command) {
+            risks.insert(.opaque)
+        }
         if deletesInCode(stripped, segments) { risks.insert(.delete) }
         // 密钥标记看原文:写在提交说明里的也会换成真密钥
         if command.contains("⟦secret:") { risks.insert(.exfil) }
@@ -103,7 +105,11 @@ public enum RiskyCommand {
         guard segments.contains(where: { CommandSegment.isInterpreter($0.program) }) else { return false }
         let calls = #"os\.(remove|unlink|rmdir)|shutil\.rmtree|\bfs(\.promises)?\.(rm|unlink)|(rm|unlink|rmdir)Sync"#
             + #"|\.unlink\(|File\.delete"#
-        return command.range(of: calls, options: .regularExpression) != nil
+        if command.range(of: calls, options: .regularExpression) != nil { return true }
+        // 代码里起子进程跑 rm
+        let spawns = #"subprocess|os\.(system|popen|exec|spawn)|\bsystem\b|\bspawn\b"#
+        let removes = #"(^|["'\s;&|(\[])(/bin/)?rm(dir)?["'\s]"#
+        return [spawns, removes].allSatisfy { command.range(of: $0, options: .regularExpression) != nil }
     }
 
     // MARK: 引号里、别处执行的命令

@@ -131,6 +131,9 @@ final class ScriptSandbox: @unchecked Sendable {
                                  // 权限档存在这里
                                  "Library/Preferences/com.gaozimeng.vela.plist"]
 
+    /// 只封自身(改名、删除),里面照常写:把上层目录改个名就绕开了偏好文件的封写
+    static let protectedContainers = ["Library", "Library/Preferences"]
+
     /// 连读都封的:手机遥控的令牌,读到就能替用户点审批
     static let protectedSecrets = [".vela/remote-token"]
 
@@ -147,6 +150,9 @@ final class ScriptSandbox: @unchecked Sendable {
         let root = canonicalPath(of: raw)
         var lines: [String] = [literalLine(root)]
         if raw != root { lines.append(literalLine(raw)) }
+        for name in protectedContainers {
+            lines.append(contentsOf: entryLines("literal", root + "/" + name))
+        }
         for name in protectedDirectories {
             lines.append(contentsOf: entryLines("subpath", root + "/" + name))
         }
