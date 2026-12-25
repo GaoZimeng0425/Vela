@@ -98,34 +98,100 @@ class NowBarTest {
         var cards by mutableStateOf(listOf(stepping("a", "甲 0", 2), stepping("b", "乙 0", 1)))
         showCards { cards }
         var shownTask = "任务 a"
-        var switches = 0
-        fun run(steps: IntRange) {
-            for (i in steps) {
-                val at = 10L + i
-                change {
-                    cards =
-                        if (i % 2 == 0) {
-                            listOf(stepping("a", "甲 $i", at), cards[1])
-                        } else {
-                            listOf(cards[0], stepping("b", "乙 $i", at))
-                        }
-                }
+        val switchedAt = mutableListOf<Long>()
+        // 每 300 毫秒一步,每 100 毫秒看一眼条上写的是哪件
+        for (i in 1..150) {
+            val at = 10L + i
+            change {
+                cards =
+                    if (i % 2 == 0) {
+                        listOf(stepping("a", "甲 $i", at), cards[1])
+                    } else {
+                        listOf(cards[0], stepping("b", "乙 $i", at))
+                    }
+            }
+            repeat(3) {
                 compose.mainClock.advanceTimeBy(100)
                 val other = if (shownTask == "任务 a") "任务 b" else "任务 a"
                 if (shows(other) && !shows(shownTask)) {
                     shownTask = other
-                    switches += 1
+                    switchedAt += compose.mainClock.currentTime
                 }
             }
         }
-        run(1..30)
-        // 一共 4 秒多,没到轮换的时候
-        assertEquals(0, switches)
-        // 再走 12 秒:5 秒一轮,最多换两三次,不是每步都换
-        run(31..150)
-        assertTrue("switches=$switches", switches <= 3)
+        // 几十秒里换过几次件,但两次之间至少隔 5 秒
+        val gaps = switchedAt.zipWithNext { from, to -> to - from }
+        assertTrue("switched at $switchedAt", switchedAt.size >= 2 && gaps.all { it >= 5_000 })
         compose.mainClock.advanceTimeBy(1_500)
         assertTrue(shows(if (shownTask == "任务 a") "甲 150" else "乙 149"))
+    }
+
+    @Test
+    fun anotherTaskAlsoWaitsOutTheSecond() {
+        var shown by mutableStateOf(line("第一步"))
+        showLine { shown }
+        change { shown = line("第二步") }
+        compose.mainClock.advanceTimeBy(300)
+
+        change { shown = NowLine("b", "月报", "另一件", NowTone.Working, "2 件") }
+        compose.mainClock.advanceTimeBy(100)
+        assertTrue(!shows("另一件"))
+        compose.mainClock.advanceTimeBy(1_200)
+        assertTrue(shows("另一件"))
+    }
+
+    @Test
+    fun waitingForYouDoesNotWaitOutTheSecond() {
+        var shown by mutableStateOf(line("第一步"))
+        showLine { shown }
+        change { shown = line("第二步") }
+        compose.mainClock.advanceTimeBy(300)
+
+        change { shown = NowLine("a", "周报", "可以吗", NowTone.Waiting, "等你 1") }
+        compose.mainClock.advanceTimeBy(100)
+        assertTrue(shows("可以吗"))
+    }
+
+    @Test
+    fun afterFiveSecondsTheOtherTaskGetsItsTurn() {
+        var cards by mutableStateOf(listOf(stepping("a", "甲 0", 2), stepping("b", "乙 0", 1)))
+        showCards { cards }
+        change { cards = listOf(cards[0], stepping("b", "乙 1", 20)) }
+        compose.mainClock.advanceTimeBy(1_500)
+        assertTrue("没到点不换", shows("任务 a"))
+        compose.mainClock.advanceTimeBy(4_000)
+        assertTrue(shows("乙 1"))
+    }
+
+    @Test
+    fun theSameTaskIsHeldAgainWhenItsTurnRunsOut() {
+        var cards by mutableStateOf(listOf(stepping("a", "甲 0", 2), stepping("b", "乙 0", 1)))
+        showCards { cards }
+        // 盯满 5 秒时走得最近的还是它:重新盯上、重新计时
+        compose.mainClock.advanceTimeBy(5_000)
+        change { cards = listOf(cards[0], stepping("b", "乙 1", 20)) }
+        compose.mainClock.advanceTimeBy(1_500)
+        assertTrue(shows("任务 a") && !shows("任务 b"))
+    }
+
+    @Test
+    fun aTaskTakenUpAgainDropsItsConclusion() {
+        var cards by mutableStateOf(listOf(stepping("a", "写着", 2)))
+        showCards { cards }
+        change {
+            cards = listOf(card("a", TaskColumn.TASK_COLUMN_COMPLETED, "完成", "任务 a", "desktop", version = 9, conclusion = "写好了"))
+        }
+        compose.mainClock.advanceTimeBy(500)
+        change { cards = listOf(stepping("a", "接着改", 20)) }
+        compose.mainClock.advanceTimeBy(1_500)
+        assertTrue(shows("接着改"))
+        assertTrue(!shows("写好了"))
+    }
+
+    private fun showLine(line: () -> NowLine) {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { VelaTheme { NowBar(line = line(), onOpen = {}) } }
+        compose.mainClock.advanceTimeBy(1_200)
     }
 
     @Test

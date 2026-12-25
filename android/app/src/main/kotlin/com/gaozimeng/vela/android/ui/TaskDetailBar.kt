@@ -53,7 +53,8 @@ internal fun noteMessage(
 ): String {
     // 只带名字的话,开头相同的几件会捎错:带长一段说明,再加派出的时刻
     val sent = if (card.dispatchedAtMs > 0) "(${instantText(card.dispatchedAtMs)} 派出)" else ""
-    return "给任务「${taskExcerpt(card)}」${sent}捎句话:${note.trim()}"
+    // 自己的话放最前:气泡里先看到说了什么,是哪件任务放后面一行
+    return "捎句话:${note.trim()}\n给任务「${taskExcerpt(card)}」$sent"
 }
 
 /**

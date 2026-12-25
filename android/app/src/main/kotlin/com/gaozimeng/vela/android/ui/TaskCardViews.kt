@@ -33,6 +33,7 @@ import com.gaozimeng.vela.android.proto.TaskHandling
 import com.gaozimeng.vela.android.proto.TaskStep
 import com.gaozimeng.vela.android.tasks.TaskKinship
 import com.gaozimeng.vela.android.tasks.TaskNotice
+import com.gaozimeng.vela.android.tasks.actorLabel
 import com.gaozimeng.vela.android.tasks.currentStepText
 import com.gaozimeng.vela.android.tasks.instantText
 import com.gaozimeng.vela.android.tasks.stepLine
@@ -313,8 +314,9 @@ fun TaskHandlingRow(
             color = VelaColors.textSecondary,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-            if (handling.actor.isNotEmpty()) {
-                Text(text = handling.actor, style = VelaType.caption, color = VelaColors.textTertiary)
+            val actor = actorLabel(handling.actor)
+            if (actor.isNotEmpty()) {
+                Text(text = actor, style = VelaType.caption, color = VelaColors.textTertiary)
             }
             if (handling.atMs > 0) {
                 Text(text = instantText(handling.atMs), style = VelaType.caption, color = VelaColors.textTertiary)

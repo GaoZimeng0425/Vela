@@ -339,6 +339,20 @@ fun taskKindLabel(kind: String): String =
         else -> ""
     }
 
+/**
+ * 经手那一笔的「谁」:卡上给的是事件来源的节点名。主 Agent 写「Vela」,干活的沿用种类的叫法,
+ * 几个入口照 Mac 的来源标签;认不得的不写。
+ */
+fun actorLabel(actor: String): String =
+    when (actor) {
+        "main" -> "Vela"
+        "voice" -> "语音"
+        "keyboard" -> "打字"
+        "schedule" -> "定时"
+        "webhook" -> "Webhook"
+        else -> taskKindLabel(actor)
+    }
+
 /** 卡的元信息一行:第几轮(接着做过的)· 类型 · 步数 · 用时(空的字段略去) */
 fun taskMetaLine(
     card: TaskCard,

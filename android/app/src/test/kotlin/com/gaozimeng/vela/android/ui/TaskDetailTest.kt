@@ -73,7 +73,7 @@ class TaskDetailTest {
         compose.onNodeWithText("捎句话").performClick()
         compose.onNodeWithTag("note-field").performTextInput("  照片别动  ")
         compose.onNodeWithText("发出").performClick()
-        assertEquals(listOf("给任务「整理下载目录。按月分开」捎句话:照片别动"), notes)
+        assertEquals(listOf("捎句话:照片别动\n给任务「整理下载目录。按月分开」"), notes)
         compose.onNodeWithText("交给 Vela 了,由它转给这件任务").assertExists()
         compose.onNodeWithTag("note-field").assertDoesNotExist()
     }

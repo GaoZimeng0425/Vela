@@ -1,7 +1,10 @@
 package com.gaozimeng.vela.android.ui.now
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
@@ -17,10 +20,13 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import com.gaozimeng.vela.android.Page
 import com.gaozimeng.vela.android.VelaApp
+import com.gaozimeng.vela.android.net.LinkState
+import com.gaozimeng.vela.android.net.VersionInfo
 import com.gaozimeng.vela.android.proto.TaskColumn
 import com.gaozimeng.vela.android.tasks.TaskState
 import com.gaozimeng.vela.android.ui.card
 import com.gaozimeng.vela.android.ui.nav.VelaAppFixture
+import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaTheme
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -122,6 +128,37 @@ class NowPanelRoutesTest {
         compose.mainClock.advanceTimeBy(50)
         panel.assertExists()
         compose.onNodeWithContentDescription("收起").assertDoesNotExist()
+    }
+
+    @Test
+    fun afterDisconnectingANoteSaysToConnectFirst() {
+        val app = show()
+        app.link.state.value = LinkState.Disconnected
+        app.model.openTask("a")
+        compose.waitForIdle()
+        compose.onNodeWithText("捎句话").performClick()
+        compose.onNodeWithTag("note-field").performTextInput("照片别动")
+        compose.onNodeWithText("发出").performClick()
+        compose.onNodeWithText("已断开,点「连上」后发").assertExists()
+    }
+
+    @Test
+    fun theDotOnTheBarIsBlueWhileWorking() {
+        val version = VersionInfo("0.9.0", "42", "vela.remote.v1", 1)
+        show().link.state.value = LinkState.Connected("a:1", version, 0, 0)
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1_500)
+        compose.waitForIdle()
+        val bar = compose.onNodeWithTag("now-bar").fetchSemanticsNode().boundsInWindow
+        val window = compose.activity.window.decorView
+        val image = Bitmap.createBitmap(window.width, window.height, Bitmap.Config.ARGB_8888)
+        compose.runOnUiThread { window.draw(Canvas(image)) }
+        val colors = mutableSetOf<Int>()
+        for (x in bar.left.toInt() until bar.right.toInt()) {
+            for (y in bar.top.toInt() until bar.bottom.toInt()) colors += image.getPixel(x, y)
+        }
+        assertTrue(VelaColors.blue.toArgb() in colors)
+        assertTrue(VelaColors.orange.toArgb() !in colors)
     }
 
     @Test

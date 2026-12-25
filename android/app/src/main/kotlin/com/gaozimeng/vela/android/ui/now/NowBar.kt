@@ -82,7 +82,8 @@ internal fun rememberNowLine(
     LaunchedEffect(onScreen, focus) { if (onScreen != null) focus = onScreen }
     LaunchedEffect(focus) {
         if (focus == null) return@LaunchedEffect
-        delay(FOCUS_HOLD_MS)
+        // 条上换行最多晚一拍([STEP_HOLD_MS]):多留这一拍,看得见的两次换件才隔得够 [FOCUS_HOLD_MS]
+        delay(FOCUS_HOLD_MS + STEP_HOLD_MS)
         focus = null
     }
     return line

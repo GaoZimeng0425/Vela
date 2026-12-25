@@ -143,7 +143,7 @@ internal fun step(
 private fun handling(
     seq: Long,
     text: String,
-    actor: String = "手机",
+    actor: String = "keyboard",
     atMs: Long = NOW,
     action: TaskHandlingAction = TaskHandlingAction.TASK_HANDLING_ACTION_MOVED,
 ): TaskHandling =
@@ -185,15 +185,15 @@ internal fun NowPanelPreview() {
                     "等放行",
                     "清一圈缓存,把角落的临时文件也扫掉",
                     "清理",
-                    worker = "worker-tidy",
+                    worker = "desktop",
                     dispatchedAtMs = NOW - 240_000,
                     startedAtMs = NOW - 200_000,
                     stepCount = 3,
                     handlings =
                     listOf(
-                        handling(1, "推到「已派」", actor = "定时", action = TaskHandlingAction.TASK_HANDLING_ACTION_MOVED),
-                        handling(2, "推到「进行中」", actor = "worker-tidy", action = TaskHandlingAction.TASK_HANDLING_ACTION_MOVED),
-                        handling(3, "走了一步", actor = "worker-tidy", action = TaskHandlingAction.TASK_HANDLING_ACTION_STEPPED),
+                        handling(1, "推到「已派」", actor = "schedule", action = TaskHandlingAction.TASK_HANDLING_ACTION_MOVED),
+                        handling(2, "推到「进行中」", actor = "desktop", action = TaskHandlingAction.TASK_HANDLING_ACTION_MOVED),
+                        handling(3, "走了一步", actor = "desktop", action = TaskHandlingAction.TASK_HANDLING_ACTION_STEPPED),
                     ),
                 ),
                 card(
@@ -240,7 +240,7 @@ internal fun NowPanelPreview() {
                     "失败",
                     "把这三张表整理成一个文件",
                     "整理",
-                    worker = "worker-tidy",
+                    worker = "desktop",
                     dispatchedAtMs = NOW - 7_200_000,
                     startedAtMs = NOW - 7_100_000,
                     endedAtMs = NOW - 7_000_000,
@@ -255,7 +255,7 @@ internal fun NowPanelPreview() {
                     "已停止",
                     "把相册里的截图都归档",
                     "整理",
-                    worker = "worker-tidy",
+                    worker = "desktop",
                     dispatchedAtMs = NOW - 10_800_000,
                     startedAtMs = NOW - 10_700_000,
                     endedAtMs = NOW - 10_650_000,
@@ -344,16 +344,16 @@ internal fun TaskDetailApprovalPreview() {
             "等放行",
             "清一圈缓存,把角落的临时文件也扫掉",
             "清理",
-            worker = "worker-tidy",
+            worker = "desktop",
             dispatchedAtMs = NOW - 240_000,
             startedAtMs = NOW - 200_000,
             stepCount = 3,
             handlings =
             listOf(
-                handling(1, "推到「已派」", actor = "定时", atMs = NOW - 240_000),
-                handling(2, "推到「进行中」", actor = "worker-tidy", atMs = NOW - 200_000),
-                handling(3, "走了一步", actor = "worker-tidy", atMs = NOW - 120_000, action = TaskHandlingAction.TASK_HANDLING_ACTION_STEPPED),
-                handling(4, "捎话没送到", actor = "定时", atMs = NOW - 60_000, action = TaskHandlingAction.TASK_HANDLING_ACTION_UNDELIVERED),
+                handling(1, "推到「已派」", actor = "schedule", atMs = NOW - 240_000),
+                handling(2, "推到「进行中」", actor = "desktop", atMs = NOW - 200_000),
+                handling(3, "走了一步", actor = "desktop", atMs = NOW - 120_000, action = TaskHandlingAction.TASK_HANDLING_ACTION_STEPPED),
+                handling(4, "捎话没送到", actor = "schedule", atMs = NOW - 60_000, action = TaskHandlingAction.TASK_HANDLING_ACTION_UNDELIVERED),
             ),
         ).toBuilder()
             .addSteps(
@@ -419,7 +419,7 @@ internal fun TaskDetailFailedPreview() {
             "失败",
             "把这三张表整理成一个文件",
             "整理",
-            worker = "worker-tidy",
+            worker = "desktop",
             dispatchedAtMs = NOW - 7_200_000,
             startedAtMs = NOW - 7_100_000,
             endedAtMs = NOW - 7_000_000,
@@ -429,8 +429,8 @@ internal fun TaskDetailFailedPreview() {
             usageOutput = 8_400,
             handlings =
             listOf(
-                handling(1, "推到「已派」", actor = "手机", atMs = NOW - 7_200_000),
-                handling(2, "推到「进行中」", actor = "worker-tidy", atMs = NOW - 7_100_000),
+                handling(1, "推到「已派」", actor = "keyboard", atMs = NOW - 7_200_000),
+                handling(2, "推到「进行中」", actor = "desktop", atMs = NOW - 7_100_000),
             ),
         ).toBuilder()
             .addSteps(step(11, "look", "看屏幕", "第三张表的表头", atMs = NOW - 7_010_000).setCallId("call-11"))
