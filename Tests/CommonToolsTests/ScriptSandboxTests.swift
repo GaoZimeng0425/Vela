@@ -105,10 +105,13 @@ struct ScriptSandboxTests {
         func profile(_ command: String) async throws -> String {
             try await sandbox.launch(of: "/bin/zsh", command: command).arguments[1]
         }
-        for command in ["sh build.sh", "git status", "python3 x.py"] {
+        for command in ["sh build.sh", "git status", "python3 x.py", "rg osascript Sources"] {
             #expect(try await profile(command).contains("(deny lsopen)"), "\(command)")
         }
-        for command in ["open -g a.txt", "open https://a.b", "cd d && open .", "gh pr view --web"] {
+        for command in [
+            "open -g a.txt", "open https://a.b", "cd d && open .", "gh pr view --web",
+            #"osascript -e 'tell application "Music" to play'"#, "shortcuts run 早安",
+        ] {
             #expect(try await !profile(command).contains("lsopen"), "\(command)")
         }
         // 多出来的这一行内核认:命令照常跑

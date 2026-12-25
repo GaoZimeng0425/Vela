@@ -20,9 +20,9 @@ public enum ScriptCommand {
     /// 这类经 open 转手的——open 本身太常见,按它切前台会误伤普通命令
     public static func drivesUI(_ command: String) -> Bool {
         let patterns = [
-            #"(^|[\s;&|(`$/"'])(osascript|automator)([\s;&|)"'`]|$)"#,
-            #"(^|[\s;&|(`$/"'])shortcuts\s+run([\s;&|)"'`]|$)"#,
-            #"\.(scpt|scptd|applescript)([\s;&|)"'`]|$)"#,
+            #"(^|[\s;&|<>(`$/"'])(osascript|automator)([\s;&|<>)"'`]|$)"#,
+            #"(^|[\s;&|<>(`$/"'])shortcuts\s+run([\s;&|<>)"'`]|$)"#,
+            #"\.(scpt|scptd|applescript)([\s;&|<>)"'`]|$)"#,
         ]
         return patterns.contains { command.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
     }
@@ -98,9 +98,11 @@ public enum ScriptCommand {
         }
     }
 
-    /// 命令里有没有直接写着要打开应用或网页(带不带 `-g` 都算):这样的走过了审批,沙箱不拦 LaunchServices
+    /// 命令里有没有直接写着要打开应用、网页(带不带 `-g` 都算),或跑界面脚本(目标应用没开着要先拉起来):
+    /// 这样的走过了审批,沙箱不拦 LaunchServices
     public static func launchesApps(_ command: String) -> Bool {
-        opensInFront(command) || ExecutedCommands.list(command).contains { $0.first.map(CommandSegment.name) == "open" }
+        opensInFront(command) || (drivesUI(command) && runsInterfaceScript(command))
+            || ExecutedCommands.list(command).contains { $0.first.map(CommandSegment.name) == "open" }
     }
 
     /// 只拿别人的名字当文字看的程序:参数里出现 osascript 不等于要跑它
@@ -112,8 +114,12 @@ public enum ScriptCommand {
     /// 门控与工具认「这条脚本要不要前台」的那一处:`needsForeground` 认字面,提到就算;
     /// 这里再看一眼是不是真要跑(`rg osascript` 不算)。拿不准算要
     public static func usesForeground(_ command: String) -> Bool {
-        guard needsForeground(command) else { return false }
-        return ExecutedCommands.list(command).contains { words in
+        needsForeground(command) && runsInterfaceScript(command)
+    }
+
+    /// 界面脚本是真要跑,还是只提到了名字
+    private static func runsInterfaceScript(_ command: String) -> Bool {
+        ExecutedCommands.list(command).contains { words in
             let program = words.first.map(CommandSegment.name) ?? ""
             // 程序名是变量拼的;或 shell 从管道、重定向读脚本
             if program.contains("$") { return true }

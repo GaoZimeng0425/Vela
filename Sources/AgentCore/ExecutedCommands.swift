@@ -11,8 +11,8 @@ enum ExecutedCommands {
         guard depth < maxDepth else { return [] }
         let (code, substitutions) = scan(command.replacingOccurrences(of: "\\\n", with: ""))
         var result: [[String]] = []
-        for ranges in CommitMessages.simpleCommands(in: code) {
-            let words = ranges.map { unquoted(code[$0]) }.filter { !$0.isEmpty }
+        for simple in ShellWords.commands(in: code).list {
+            let words = simple.words.map { unquoted(code[$0]) }.filter { !$0.isEmpty }
             let segment = CommandSegment(words: words, piped: false, hereString: false, processInput: false,
                                          substitution: false, substitutedProgram: false).command
             guard let first = segment.first else { continue }
