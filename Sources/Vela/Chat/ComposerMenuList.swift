@@ -6,11 +6,12 @@ import SwiftUI
 struct ComposerMenuList: View {
     @ObservedObject var model: ComposerMenuModel
     var maxHeight = ComposerPopup.maxHeight
+    @State private var pointed = PointedRow<String>()
 
     var body: some View {
         let state = model.state
         let selectedID = state.selected?.id
-        ComposerPopupShell(selection: selectedID, maxHeight: maxHeight) {
+        ComposerPopupShell(selection: selectedID, maxHeight: maxHeight, pointed: pointed) {
             ForEach(state.sections, id: \.kind) { section in
                 Text(section.title)
                     .font(DesignTokens.Typography.caption)
@@ -26,7 +27,7 @@ struct ComposerMenuList: View {
                         .padding(.vertical, 6)
                 }
                 ForEach(section.items) { item in
-                    row(item, highlighted: item.id == selectedID).id(item.id)
+                    row(item, highlighted: item.id == selectedID).id(item.id).scrollFadeTarget(item.id)
                 }
             }
         }
@@ -59,7 +60,11 @@ struct ComposerMenuList: View {
         .composerPopupRow()
         .onTapGesture { model.pick(item) }
         .background(MenuRowHighlight(isOn: highlighted))
-        .onHover { over in if over { model.hover(item) } }
+        .onHover { over in
+            guard over else { return }
+            pointed.id = item.id
+            model.hover(item)
+        }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { model.pick(item) }

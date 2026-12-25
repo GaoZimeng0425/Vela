@@ -45,6 +45,7 @@ struct ChatInputField: NSViewRepresentable {
         textView.textContainerInset = NSSize(width: 0, height: 4)
         textView.setAccessibilityLabel("给 Vela 发消息")
         context.coordinator.textView = textView
+        context.coordinator.fade = ClipViewFade(scroll) { [weak textView] in textView.flatMap(Self.typingRect) }
         return scroll
     }
 
@@ -71,10 +72,28 @@ struct ChatInputField: NSViewRepresentable {
         textView.needsDisplay = true
     }
 
+    /// 正在打字的那几行(文档坐标):光标所在行,输入法组字时是组着的那一段。选中一段文字时不算在打字,返回 nil
+    static func typingRect(in textView: NSTextView) -> NSRect? {
+        guard let layout = textView.layoutManager else { return nil }
+        let range = textView.hasMarkedText() ? textView.markedRange() : textView.selectedRange()
+        guard textView.hasMarkedText() || range.length == 0 else { return nil }
+        let string = textView.string as NSString
+        let line: (Int) -> NSRect = { index in
+            // 停在末尾换行之后的光标在那个多出来的空行上
+            if index >= string.length, string.length == 0 || string.hasSuffix("\n") { return layout.extraLineFragmentRect }
+            let glyph = layout.glyphIndexForCharacter(at: min(index, string.length - 1))
+            return layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        }
+        let rect = line(range.location).union(line(NSMaxRange(range)))
+        return rect.offsetBy(dx: textView.textContainerOrigin.x, dy: textView.textContainerOrigin.y)
+    }
+
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ChatInputField
         weak var textView: NSTextView?
+        /// 超过 6 行时上下边的渐隐
+        var fade: ClipViewFade?
         var lastFocusToken = -1
         /// 正在由程序改字(updateNSView):这期间的文字、光标变化不上报给命令弹窗
         var isProgrammatic = false
@@ -116,10 +135,12 @@ struct ChatInputField: NSViewRepresentable {
             guard let textView else { return }
             parent.text = textView.string
             recalculateHeight()
+            fade?.refresh()
             if !isProgrammatic { parent.menu?.textChanged(in: textView) }
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
+            fade?.refresh()
             guard let textView, !isProgrammatic else { return }
             parent.menu?.textChanged(in: textView)
         }

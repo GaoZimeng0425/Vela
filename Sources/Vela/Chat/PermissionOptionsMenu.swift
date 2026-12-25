@@ -61,9 +61,10 @@ struct PermissionMenuList: View {
     @Binding var highlighted: Int
     var maxHeight = ComposerPopup.maxHeight
     let pick: (PermissionMode) -> Void
+    @State private var pointed = PointedRow<Int>()
 
     var body: some View {
-        ComposerPopupShell(selection: highlighted, maxHeight: maxHeight) {
+        ComposerPopupShell(selection: highlighted, maxHeight: maxHeight, pointed: pointed) {
             ForEach(Array(PermissionMode.allCases.enumerated()), id: \.offset) { index, mode in
                 Button { pick(mode) } label: {
                     HStack(alignment: .top, spacing: ComposerPopup.rowSpacing) {
@@ -87,8 +88,13 @@ struct PermissionMenuList: View {
                 }
                 .buttonStyle(.plain)
                 .background(MenuRowHighlight(isOn: highlighted == index))
-                .onHover { over in if over { highlighted = index } }
+                .onHover { over in
+                    guard over else { return }
+                    pointed.id = index
+                    highlighted = index
+                }
                 .id(index)
+                .scrollFadeTarget(index)
             }
         }
     }

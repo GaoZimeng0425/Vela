@@ -30,6 +30,8 @@ enum ComposerPopup {
 struct ComposerPopupShell<Selection: Hashable, Rows: View>: View {
     let selection: Selection?
     let maxHeight: CGFloat
+    /// 指针正指着的那一行:跟着指针走的选中不滚(那一行就在指针下面,一滚指针又落到下一行,停不下来)
+    let pointed: PointedRow<Selection>
     @ViewBuilder let rows: Rows
 
     var body: some View {
@@ -39,8 +41,12 @@ struct ComposerPopupShell<Selection: Hashable, Rows: View>: View {
                     .padding(ComposerPopup.inset)
             }
             .scrollIndicators(.automatic)
+            .scrollFade()
             .onChange(of: selection) { _, id in
-                if let id { proxy.scrollTo(id) } // 不加锚点:已经看得见就不动,看不见才挪到最近的一边
+                let byPointer = pointed.id == id
+                pointed.id = nil
+                // 不加锚点:已经看得清就不动,否则挪到最近的一边、让开渐隐
+                if let id, !byPointer { proxy.scrollTo(ScrollFadeTarget(id)) }
             }
         }
         .frame(maxHeight: maxHeight)
@@ -50,6 +56,12 @@ struct ComposerPopupShell<Selection: Hashable, Rows: View>: View {
         .modifier(RaisedGlassCard())
         .contentShape(RaisedGlassCard.shape) // 行与行之间的空也算在弹窗上:点那儿不当成「点别处」
     }
+}
+
+/// 指针指着哪一行。放引用类型里:记一笔不该让弹窗重算
+@MainActor
+final class PointedRow<ID: Hashable> {
+    var id: ID?
 }
 
 /// 弹窗里一行的高亮底(悬停与上下键共用同一行)
