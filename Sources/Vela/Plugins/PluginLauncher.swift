@@ -8,12 +8,12 @@ import Synchronization
 struct PluginLauncher: PluginConnecting {
     let plugin: String
     let folder: URL
-    let code: URL
-    let data: URL
     let host: PluginHost
 
     func spawn(_ spec: PluginProcessSpec, onExit: @escaping @Sendable (String) -> Void) async throws -> any PluginRunning {
-        try prepareData()
+        let data = try prepareData()
+        // 代码目录每次拉起都从定义里取:来源改了地方,重起就在新地方跑
+        let code = spec.environment["CLAUDE_PLUGIN_ROOT"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? folder
         let process = PluginProcessID(plugin: plugin, service: spec.name)
         let endpoint = try await host.endpoint(process)
         let token = endpoint.token
@@ -25,11 +25,11 @@ struct PluginLauncher: PluginConnecting {
         }
         do {
             var environment = await host.environment()
-            let command = try await resolve(spec.command, environment: environment)
+            let command = try await resolve(spec.command, in: code, environment: environment)
             environment.merge(spec.environment) { _, declared in declared }
             environment["VELA_EVENT_URL"] = endpoint.url
             environment["VELA_EVENT_TOKEN"] = token
-            let (executable, arguments) = await sandboxed(command, spec.arguments)
+            let (executable, arguments) = await sandboxed(command, spec.arguments, allowing: data)
             let label = "插件 \(plugin)/\(spec.name)"
             let child = PluginChild(release: release, forget: host.leftovers.forget)
             let process = try PluginProcess(
@@ -53,27 +53,44 @@ struct PluginLauncher: PluginConnecting {
         }
     }
 
-    /// 插件写得进的只有这个目录:它指到插件目录外面就不起(放行会跟着指过去)
-    private func prepareData() throws {
-        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        guard data.resolvingSymlinksInPath().path.hasPrefix(folder.resolvingSymlinksInPath().path + "/") else {
-            throw PluginLaunchError("data 目录指到了插件目录外面")
-        }
+    /// 插件写得进的只有这个目录,所以它得是插件目录里的真目录,不能是链接(放行会跟着指过去)。
+    /// 返回解析好的路径:放行就用这一份,不再解析第二回,之后被换成链接也放不到别处
+    private func prepareData() throws -> String {
+        guard let resolved = realpath(folder.path, nil) else { throw PluginLaunchError("插件目录不见了") }
+        defer { free(resolved) }
+        let path = String(cString: resolved) + "/data"
+        let failed = mkdir(path, 0o700) != 0 && errno != EEXIST
+        var info = stat()
+        guard !failed, lstat(path, &info) == 0 else { throw PluginLaunchError("data 目录建不出来") }
+        guard info.st_mode & S_IFMT == S_IFDIR else { throw PluginLaunchError("data 不是一个真目录(不能是链接)") }
+        return path
     }
 
-    private func resolve(_ command: String, environment: [String: String]) async throws -> String {
+    private func resolve(_ command: String, in code: URL, environment: [String: String]) async throws -> String {
         let path = command.contains("/") && !command.hasPrefix("/") ? code.appendingPathComponent(command).path : command
         do {
             return try await LoginShellPath.shared.resolve(path, environment: environment)
-        } catch {
-            throw PluginLaunchError(error.localizedDescription)
+        } catch MCPClientError.commandNotFound(_, let searched) {
+            throw PluginLaunchError(Self.notFound(command, at: path, searched: searched))
+        } catch MCPClientError.timedOut {
+            throw PluginLaunchError("取登录 shell 的 PATH 超时,没法找命令「\(command)」")
+        } catch MCPClientError.launchFailed(let reason) {
+            throw PluginLaunchError(reason)
         }
     }
 
-    private func sandboxed(_ command: String, _ arguments: [String]) async -> (String, [String]) {
-        let profile = WriteSandbox.profile(home: host.home, denying: [folder.deletingLastPathComponent(), folder],
-                                           allowing: [data])
+    private static func notFound(_ command: String, at path: String, searched: String) -> String {
+        guard path.contains("/") else { return "在 PATH 里找不到命令「\(command)」(找过:\(searched))" }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return "「\(command)」不存在" }
+        return isDirectory.boolValue ? "「\(command)」是个目录" : "「\(command)」没有执行权限"
+    }
+
+    private func sandboxed(_ command: String, _ arguments: [String], allowing data: String) async -> (String, [String]) {
+        let literal = data.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        // 后写的规则盖过先写的
+        let profile = WriteSandbox.profile(home: host.home, denying: [folder.deletingLastPathComponent(), folder])
+            + "\n(allow file-write* (subpath \"\(literal)\"))"
         let usable = await host.sandboxUsable(profile)
         host.sandboxed(plugin, usable)
         guard usable else { return (command, arguments) }

@@ -56,6 +56,8 @@ actor PluginMounting {
     private var plans: [String: PluginPlan] = [:]
     private var listening: Task<(source: PluginEventSource, port: UInt16), Error>?
     private var tail: Task<String?, Never>?
+    /// `start()` 清完残留之前不起进程:早起的会被当成上次残留收掉
+    private var started = false
 
     init(_ parts: Parts) {
         self.parts = parts
@@ -75,11 +77,13 @@ actor PluginMounting {
     /// 启动时一次:先清掉上次残留的进程,再起开着的
     func start() async {
         leftovers.clean()
+        started = true
         _ = await reload()
     }
 
     /// 重扫目录:新开的起、关了删了的停、定义变了或停下了的重起。返回给用户看的一段;一个插件也没有为 nil
     func reload() async -> String? {
+        guard started else { return nil }
         let previous = tail
         let next = Task {
             _ = await previous?.value
@@ -102,6 +106,9 @@ actor PluginMounting {
         }
         shared.processes.terminateAll()
     }
+
+    /// /events 入口;还没开过为 nil
+    nonisolated var eventSource: PluginEventSource? { shared.board.withLock { $0.events } }
 
     // MARK: - 动作
 
@@ -141,7 +148,8 @@ actor PluginMounting {
 
     private func rescan() async -> String? {
         let installed = await store.installed()
-        let system = await parts.environment()
+        // 一个插件也没有就不取环境变量:头一次取要起一个登录 shell
+        let system = installed.isEmpty ? [:] : await parts.environment()
         let previous = plans
         plans = Dictionary(uniqueKeysWithValues: installed.map { ($0.name, PluginPlan.make($0, system: system)) })
         shared.board.withLock { board in
@@ -227,12 +235,12 @@ actor PluginMounting {
 
     private func launch(_ name: String) -> PluginService {
         let folder = parts.root.appendingPathComponent(name, isDirectory: true)
-        let launcher = PluginLauncher(plugin: name, folder: folder, code: codeDirectory(of: name),
-                                      data: folder.appendingPathComponent("data", isDirectory: true), host: host())
+        let launcher = PluginLauncher(plugin: name, folder: folder, host: host())
         let notice = notice
         let service = PluginService(
             launch: { [weak self] in try await self?.current(name) ?? .services([]) },
             connection: launcher,
+            clock: parts.clock,
             onDisconnected: { [ledger] process in
                 Task { await ledger.disconnected(PluginProcessID(plugin: name, service: process)) }
             },
@@ -243,13 +251,6 @@ actor PluginMounting {
         shared.board.withLock { $0.services[name] = service }
         service.start()
         return service
-    }
-
-    private func codeDirectory(of name: String) -> URL {
-        if case .ready(let specs) = plans[name]?.verdict, let root = specs.first?.environment["CLAUDE_PLUGIN_ROOT"] {
-            return URL(fileURLWithPath: root, isDirectory: true)
-        }
-        return parts.root.appendingPathComponent(name, isDirectory: true)
     }
 
     /// 启动时现取的定义(最近一次扫出来的那份)
@@ -326,7 +327,7 @@ actor PluginMounting {
     }
 
     /// 监听中途断了:先用原端口重开;拿不回来就换一个,插件都重起一遍
-    private func listenerFailed() async {
+    func listenerFailed() async {
         guard let listening, let old = try? await listening.value else { return }
         if (try? await old.source.start(port: old.port, onFailed: onListenerFailure)) != nil { return }
         parts.log("插件:/events 的端口 \(old.port) 拿不回来了,换一个,插件重起")
