@@ -11,19 +11,11 @@ public enum RiskyCommand {
         var risks = segments.reduce(into: Set<CommandRisk>()) { $0.formUnion(Self.risks(of: $1)) }
         if ScriptCommand.drivesUI(stripped) { risks.insert(.ui) }
         if runsDownload(segments) { risks.insert(.opaque) }
+        if deletesInCode(stripped, segments) { risks.insert(.delete) }
+        // 密钥标记看原文:写在提交说明里的也会换成真密钥
+        if command.contains("⟦secret:") { risks.insert(.exfil) }
+        for inner in embeddedCommands(stripped, segments) { risks.formUnion(Self.risks(in: inner)) }
         return risks
-    }
-
-    /// 给自己放行的写法:直接拒(第 9 节第 8 条)。nil = 不拒
-    public static func rejection(of command: String) -> String? {
-        let segments = CommandSegments.split(CommitMessages.strip(command))
-        if segments.contains(where: writesOwnPreferences) {
-            return "这条命令要改 Vela 自己的偏好设置(权限档就存在那里),已拒绝"
-        }
-        if ScriptCommand.drivesUI(command), namesOwnApp(command) {
-            return "脚本要操作 Vela 自己,已拒绝"
-        }
-        return nil
     }
 
     // MARK: - 归类
@@ -31,30 +23,87 @@ public enum RiskyCommand {
     /// 在段里任何位置都算的词
     private static let strongWords: [String: CommandRisk] = [
         "rm": .delete, "rmdir": .delete, "unlink": .delete, "shred": .delete, "dd": .delete,
-        "sudo": .system, "doas": .system, "mkfs": .system, "eval": .opaque,
+        "srm": .delete, "zf_rm": .delete, "sudo": .system, "doas": .system, "mkfs": .system, "eval": .opaque,
     ]
 
+    private static func strongRisk(of word: String) -> CommandRisk? {
+        let name = CommandSegment.name(word)
+        if name.hasPrefix("mkfs.") { return .system }
+        if name.hasPrefix("newfs") { return .delete }
+        return strongWords[name]
+    }
+
     private static let systemPrograms: Set<String> = [
-        "su", "diskutil", "launchctl", "crontab", "shutdown", "reboot", "killall",
+        "su", "diskutil", "launchctl", "crontab", "shutdown", "reboot", "killall", "kill", "pkill", "at",
+        "csrutil", "spctl", "tccutil",
     ]
 
     private static func risks(of segment: CommandSegment) -> Set<CommandRisk> {
-        var risks = Set(segment.words.compactMap { word -> CommandRisk? in
-            let name = CommandSegment.name(word)
-            return name.hasPrefix("mkfs.") ? .system : strongWords[name]
-        })
+        var risks = Set(segment.words.compactMap(strongRisk))
         let program = segment.program
         let arguments = segment.arguments
         if systemPrograms.contains(program) { risks.insert(.system) }
-        if program == "defaults", ["write", "delete"].contains(defaultsCall(arguments).verb) { risks.insert(.system) }
-        if program == "truncate" { risks.insert(.delete) }
+        if program == "defaults", ["write", "delete", "import"].contains(defaultsCall(arguments).verb) {
+            risks.insert(.system)
+        }
+        if program == "truncate" || removesByVerb(program, arguments) { risks.insert(.delete) }
         if program == "find", arguments.contains("-delete") { risks.insert(.delete) }
         if program == "rsync", arguments.contains(where: { $0.hasPrefix("--delete") }) { risks.insert(.delete) }
         if program == "git", let risk = gitRisk(arguments) { risks.insert(risk) }
-        if changesRemote(program, arguments) { risks.insert(.remote) }
-        if sendsOut(program, arguments) || segment.words.contains(where: namesCredentials) { risks.insert(.exfil) }
+        if program == "git-filter-repo" || changesRemote(program, arguments) { risks.insert(.remote) }
+        if sendsOut(segment) || segment.words.contains(where: namesCredentials) { risks.insert(.exfil) }
         if isOpaque(segment) { risks.insert(.opaque) }
         return risks
+    }
+
+    // MARK: 删除的另几种写法
+
+    /// 这些程序后面跟的是要找、要打印的字,不是子命令;git 有自己的表
+    private static let textPrograms: Set<String> = [
+        "git", "echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "cat", "ls", "man", "find", "open", "cd",
+        "which", "type", "test", "mkdir", "touch", "head", "tail", "less", "sed", "awk",
+    ]
+
+    /// `terraform destroy`、`docker system prune`、`brew uninstall`
+    private static func removesByVerb(_ program: String, _ arguments: [String]) -> Bool {
+        guard !textPrograms.contains(program) else { return false }
+        let named = arguments.filter { !$0.hasPrefix("-") }.prefix(2)
+        return named.contains { ["destroy", "prune", "uninstall"].contains($0.lowercased()) }
+    }
+
+    private static let scriptInterpreters: Set<String> = ["python", "python3", "node", "deno", "bun", "ruby", "perl"]
+
+    /// 解释器代码里的删除调用、SQL 里的删表删行。按整条认:切段会在括号处把代码切开
+    private static func deletesInCode(_ command: String, _ segments: [CommandSegment]) -> Bool {
+        let sql = #"\b(drop\s+(table|database)|delete\s+from)\b"#
+        if command.range(of: sql, options: [.regularExpression, .caseInsensitive]) != nil { return true }
+        guard segments.contains(where: { scriptInterpreters.contains($0.program) }) else { return false }
+        let calls = #"os\.(remove|unlink|rmdir)|shutil\.rmtree|\bfs(\.promises)?\.(rm|unlink)|(rm|unlink|rmdir)Sync"#
+        return command.range(of: calls, options: .regularExpression) != nil
+    }
+
+    // MARK: 引号里、别处执行的命令
+
+    private static let sshValueOptions: Set<String> = ["-i", "-p", "-o", "-l", "-L", "-R", "-D", "-J", "-F", "-b", "-c", "-m"]
+
+    /// `ssh 主机 命令` 与 AppleScript 的 `do shell script` 里的命令,拿出来再认一遍。
+    /// `sh -c` 在切段时已经认了
+    private static func embeddedCommands(_ command: String, _ segments: [CommandSegment]) -> [String] {
+        var found = segments.filter { $0.program == "ssh" }.compactMap { segment -> String? in
+            var rest = segment.arguments[...]
+            while let word = rest.first, word.hasPrefix("-") {
+                rest = rest.dropFirst(sshValueOptions.contains(word) ? 2 : 1)
+            }
+            let remote = rest.dropFirst().joined(separator: " ")
+            return remote.isEmpty ? nil : remote
+        }
+        var text = Substring(command.replacingOccurrences(of: "\\", with: ""))
+        while let match = text.range(of: #"do shell script\s+"[^"]*""#, options: [.regularExpression, .caseInsensitive]) {
+            let script = text[match].drop { $0 != "\"" }.dropFirst().dropLast()
+            if !script.isEmpty { found.append(String(script)) }
+            text = text[match.upperBound...]
+        }
+        return found
     }
 
     // MARK: git
@@ -73,6 +122,7 @@ public enum RiskyCommand {
         guard let subcommand = rest.first?.lowercased(), !gitHarmless.contains(subcommand) else { return nil }
         let tail = Array(rest.dropFirst())
         switch subcommand {
+        case "filter-branch", "filter-repo": return .remote // 改写历史,接着就是强推
         case "checkout": return discardsCheckout(tail) ? .delete : nil
         case "switch": return forces(tail) || tail.contains("--discard-changes") ? .delete : nil
         default:
@@ -90,64 +140,6 @@ public enum RiskyCommand {
 
     private static func forces(_ words: [String]) -> Bool {
         words.contains { $0 == "--force" || CommandSegment.isShortFlag($0, containing: "f") }
-    }
-
-    // MARK: 远端、外传
-
-    private static func changesRemote(_ program: String, _ arguments: [String]) -> Bool {
-        let named = arguments.filter { !$0.hasPrefix("-") }.map { $0.lowercased() }
-        switch program {
-        case "gh": return named.prefix(3).contains { $0 == "delete" || $0.hasPrefix("delete-") }
-        case "kubectl": return named.prefix(5).contains("delete") // `--context x -n y delete`
-        case "npm", "pnpm", "yarn", "cargo": return named.prefix(3).contains("publish")
-        default: return false
-        }
-    }
-
-    private static let sendingPrograms: Set<String> = ["scp", "sftp", "nc", "ssh", "security"]
-
-    private static func sendsOut(_ program: String, _ arguments: [String]) -> Bool {
-        if sendingPrograms.contains(program) { return true }
-        if program == "curl" { return curlSends(arguments) }
-        guard program == "wget" else { return false }
-        return arguments.contains { $0.hasPrefix("--post-") || $0.hasPrefix("--body-") } || changesMethod(arguments, "--method")
-    }
-
-    private static let curlUploadOptions = ["--data", "--form", "--upload-file", "--json"]
-    /// 后面跟值的短选项:连写里遇到它,剩下的字母是它的值
-    private static let curlValueFlags: Set<Character> = Set("oHAeubcwmxKCrEDyYzPQtU")
-
-    private static func curlSends(_ arguments: [String]) -> Bool {
-        if arguments.contains(where: { word in curlUploadOptions.contains { word.hasPrefix($0) } }) { return true }
-        if changesMethod(arguments, "--request") { return true }
-        for (index, word) in arguments.enumerated() where word.hasPrefix("-") && !word.hasPrefix("--") {
-            let letters = word.dropFirst()
-            for position in letters.indices {
-                let letter = letters[position]
-                if "dFT".contains(letter) { return true }
-                if letter == "X" {
-                    let attached = String(letters[letters.index(after: position)...])
-                    let method = attached.isEmpty ? arguments.dropFirst(index + 1).first ?? "" : attached
-                    if method.uppercased() != "GET" { return true }
-                    break
-                }
-                if curlValueFlags.contains(letter) { break }
-            }
-        }
-        return false
-    }
-
-    private static func changesMethod(_ arguments: [String], _ option: String) -> Bool {
-        for (index, word) in arguments.enumerated() where word == option || word.hasPrefix(option + "=") {
-            let method = word == option ? arguments.dropFirst(index + 1).first ?? "" : String(word.dropFirst(option.count + 1))
-            if method.uppercased() != "GET" { return true }
-        }
-        return false
-    }
-
-    private static func namesCredentials(_ word: String) -> Bool {
-        word.range(of: #"(^|[/~=:@])(\.ssh|\.aws|\.gnupg|\.netrc|keychains)($|/)"#,
-                   options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     // MARK: 看不清
@@ -178,53 +170,5 @@ public enum RiskyCommand {
             // `| python3 -m json.tool` 这类脚本在命令里写着,下载来的只是数据
             return interpreters.contains(program) && !segment.arguments.contains { ["-c", "-m", "-e"].contains($0) }
         }
-    }
-
-    // MARK: - 直接拒
-
-    private static let ownDomain = "com.gaozimeng.vela"
-
-    /// `defaults` 的动词与域(跳过 `-currentHost`、`-host 名`)
-    private static func defaultsCall(_ arguments: [String]) -> (verb: String, domain: String?) {
-        var rest = arguments[...]
-        while let word = rest.first, word.hasPrefix("-") { rest = rest.dropFirst(word == "-host" ? 2 : 1) }
-        return (rest.first?.lowercased() ?? "", rest.dropFirst().first)
-    }
-
-    /// 域名或它的 plist 文件;全等,不连带 `.android`
-    private static func isOwnDomain(_ word: String) -> Bool {
-        var name = CommandSegment.name(word)
-        if name.hasSuffix(".plist") { name.removeLast(".plist".count) }
-        return name == ownDomain
-    }
-
-    private static func writesOwnPreferences(_ segment: CommandSegment) -> Bool {
-        let arguments = segment.arguments
-        switch segment.program {
-        case "defaults":
-            let call = defaultsCall(arguments)
-            return ["write", "delete", "import", "rename"].contains(call.verb) && call.domain.map(isOwnDomain) == true
-        case "plutil":
-            let writes = ["-replace", "-insert", "-remove", "-convert", "-extract"]
-            return arguments.contains(where: writes.contains) && arguments.contains(where: isOwnDomain)
-        case "plistbuddy":
-            // 只有 `-c Print` 是读;不带 `-c` 是从标准输入读指令,当写
-            let commands = arguments.indices.filter { arguments[$0] == "-c" }.compactMap { index in
-                arguments.dropFirst(index + 1).first
-            }
-            let reads = !commands.isEmpty && commands.allSatisfy { $0.lowercased() == "print" }
-            return !reads && arguments.contains(where: isOwnDomain)
-        default:
-            return false
-        }
-    }
-
-    /// 界面脚本里点名 Vela;路径里的 Vela 不算(仓库目录就叫这个)
-    private static func namesOwnApp(_ command: String) -> Bool {
-        let patterns = [
-            #"(application|process(es)?)(\.byName)?\s*[(\[]?\s*\\?["']vela\\?["']"#,
-            #"["']com\.gaozimeng\.vela\\?["']"#,
-        ]
-        return patterns.contains { command.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
     }
 }
