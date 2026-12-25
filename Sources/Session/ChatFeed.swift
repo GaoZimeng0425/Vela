@@ -358,6 +358,18 @@ public final class ChatFeed: ObservableObject {
         render()
     }
 
+    /// 还在备料(转图)的话:先上屏标「待处理」,返回行号;收下或放弃时用 `removeLocalRow` 拿掉
+    func addPreparingInput(text: String, source: Source, attachments: [InputAttachment]) -> Int {
+        let id = nextLocalID
+        addLocal(.user(text, source), mark: .pending, time: now(), attachments: attachments)
+        return id
+    }
+
+    func removeLocalRow(_ id: Int) {
+        local.removeAll { $0.id == id }
+        render()
+    }
+
     /// 启动期入口攒着的话:先上屏标「待发送」,`id` 是入口自己的编号
     public func addUnsentInput(id: String, text: String, source: Source, attachments: [InputAttachment] = []) {
         addLocal(.user(text, source), mark: .unsent, key: id, time: now(), attachments: attachments)
@@ -392,9 +404,11 @@ public final class ChatFeed: ObservableObject {
 
     /// 「用户说:「…」」消息里的原话(可多行;去掉其后的「用户指了」段落);不是这种格式返回 nil。
     nonisolated static func said(in text: String) -> String? {
-        let heads = [MainAgentInput.attachmentHeader, MainAgentInput.skillHeader, MainAgentInput.selectionHeader]
-        let cut = (["\n用户指了"] + heads.map { "\n" + $0 }).compactMap { text.range(of: $0)?.lowerBound }.min()
-        let body = cut.map { String(text[..<$0]) } ?? text
+        let heads = [MainAgentInput.skillHeader, MainAgentInput.selectionHeader]
+        var cuts = (["\n用户指了"] + heads.map { "\n" + $0 }).compactMap { text.range(of: $0)?.lowerBound }
+        // 附件那段认整段段头(连着原话的「」」与冒号):用户自己的话里可以有一行以这几个字开头
+        if let attached = text.range(of: "」\n\(MainAgentInput.attachmentHeader):") { cuts.append(text.index(after: attached.lowerBound)) }
+        let body = cuts.min().map { String(text[..<$0]) } ?? text
         let prefix = "用户说:「", suffix = "」"
         guard body.hasPrefix(prefix), body.hasSuffix(suffix), body.count >= prefix.count + suffix.count else { return nil }
         return String(body.dropFirst(prefix.count).dropLast(suffix.count))

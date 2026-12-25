@@ -94,6 +94,8 @@ final class InputEntries {
                    altered: (String) -> Bool = { _ in false }) {
         let ready = store.cleanedForSending(attachments, altered: altered)
         ready.notices.forEach { feed?.addNotice($0) }
+        // 只带了附件、又一件都没能带上:没有话可发
+        if ready.attachments.isEmpty, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
         typed(text, attachments: ready.attachments)
     }
 

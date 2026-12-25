@@ -1,3 +1,4 @@
+import CommonTools
 import EventCore
 import Foundation
 import Session
@@ -37,6 +38,9 @@ final class MainAgentPort {
     private var lastHandle: EmitHandle?
     /// 用户说话了(语音、打字、手机):任务池的「被别的任务叫醒几次」从头数(ADR-0043)
     var onUserInput: (@MainActor () -> Void)?
+    /// 附图怎么读、一句话里读图总共等多久(测试换掉)
+    var loadImage: @Sendable (URL) -> ImageFileLoader.Load = { ImageFileLoader.jpeg($0) }
+    var imageDeadline: Duration = .seconds(30)
     /// skill 库:用户的话里 `$名字` 点名的,正文附进这条输入的账(ADR-0030);nil = 不认点名
     private let skills: MainAgentSkills?
 
@@ -85,7 +89,10 @@ final class MainAgentPort {
     }
 
     func receive(_ event: SubscriberEvent, emit: EmitHandle) async throws {
+        let interruptions = runner.interruptions
         guard let input = try await input(for: event) else { return }
+        // 收下或放弃之后才拿掉备料时的临时行,列表里这句话不断
+        defer { runner.endPreparing(input.id) }
         // 上次进程留下的(ADR-0024 4.4 第 9 条):只有任务结果是既成的事实,没进过收件口也照常收下转述。
         // 用户的话、Webhook、定时没进过收件口的不自动跑:上次待取的(还没交到主 Agent 手上进程就退出了)在消息列表上补一行
         // 「未处理」,投递记出错;已经进了收件口的由运行器接着处理,下面只回执
@@ -93,6 +100,11 @@ final class MainAgentPort {
             guard pendingAtStartup.contains(event.seq) else { return }
             runner.showUnprocessed(input, recordedAt: event.recordedAt)
             throw WorkerDeliveryRejected.discardedOnRestart
+        }
+        // 转图期间按了停止或换了对话:这句还没进收件口,那一下清不到它,这里自己放弃
+        if input.source.isPerson, runner.interruptions != interruptions {
+            runner.drop(input, recordedAt: event.recordedAt)
+            return
         }
         // 放进收件口(或开新运行)是同步的;等这条落了盘才回 hub(ADR-0033 第 11.4 节)——hub 一记「已取」,日志里已有它,
         // 这之后进程退出,重启接得回它。同一条已在收件口里(上次进程收下、没回执就退出的):只回执,不重复登记句柄
@@ -118,9 +130,11 @@ final class MainAgentPort {
             let text = body["text"] ?? event.summary
             // 重投的、上次进程留下的不转图:前者收件口里已经有了,后者只会标「未处理」
             let fresh = event.seq > startupBoundary && !runner.hasReceived(id)
-            let attachments = await Self.prepared(Self.attachments(in: event.body), converting: fresh)
+            let listed = Self.attachments(in: event.body)
             // `via` 是事件体里自报的来路:只定来源标签,不参与信任与路由(来源章已由 hub 盖了,ADR-0036 第 3.4 节)
             let source: ChatFeed.Source = body["via"] == InputEntries.phoneVia ? .phone : .text
+            if fresh, !listed.isEmpty { runner.beginPreparing(id: id, text: text, source: source, attachments: listed) }
+            let attachments = await Self.prepared(listed, converting: fresh, deadline: imageDeadline, load: loadImage)
             return .person(id: id, source: source, transcript: text, skillNote: await skillNote(for: text),
                            attachments: attachments)
         case "task.completed", "task.failed", "task.undelivered":

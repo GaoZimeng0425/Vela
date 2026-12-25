@@ -236,7 +236,7 @@ struct AgentCommandsTests {
     func compactDone() async throws {
         let draft = CheckpointTemplate.sections.enumerated().map { "## \($0.offset + 1). \($0.element)\n无" }.joined(separator: "\n")
         let summarizer = Model([WorkerAgentPoolTests.say(draft)])
-        let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 10_000)),
+        let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 12_000)),
                                            model: summarizer)
         let panel = Panel()
         let main = MainAgentRunner(model: Model([WorkerAgentPoolTests.say("好")]), tools: WorkerAgentPoolTests.Tools(), status: panel,
@@ -244,9 +244,9 @@ struct AgentCommandsTests {
         let commands = AgentCommands(coordinator: SessionCoordinator(dictation: AgentAssemblyTests.HoldingDictation(),
                                                                      agent: AgentAssemblyTests.HoldingDictation()),
                                      main: main, status: panel, setEscape: { _ in })
-        // 窗口 10000(理由与实测数字见 MainAgentManualCompactTests 开头):实测窗口 8000 时,主 Agent 的提示词加一条规则之后
-        // 例行压缩就抢在 /compact 之前发生(摘要请求多了一次,手动那次反而报「检查点不比被压的原文小」);10000 下不发生。
-        // 这里一句长话 2400 字,账上约 4800 token;保留尾部是窗口的 16%(1600),装不下一句,有东西可压
+        // 窗口 12000(理由与实测数字见 MainAgentManualCompactTests 开头):实测窗口 8000 时,主 Agent 的提示词加一条规则之后
+        // 例行压缩就抢在 /compact 之前发生(摘要请求多了一次,手动那次反而报「检查点不比被压的原文小」);提示词后来又长过一次,现在用 12000。
+        // 这里一句长话 2400 字,账上约 4800 token;保留尾部是窗口的 16%(1920),装不下一句,有东西可压
         let long = String(repeating: "话", count: 2_400)
         for n in 1...2 {
             main.receive(.person(id: "typed:\(n)", source: .text, transcript: "第\(n)句" + long))
@@ -263,7 +263,7 @@ struct AgentCommandsTests {
         let signal = ChangeSignal()
         let summarizer = Model([WorkerAgentPoolTests.say(draft)], holding: [1])
         summarizer.notify(signal)
-        let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 10_000)),
+        let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 12_000)),
                                            model: summarizer)
         let panel = Panel()
         let main = MainAgentRunner(model: Model([WorkerAgentPoolTests.say("好")]), tools: WorkerAgentPoolTests.Tools(), status: panel,

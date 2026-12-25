@@ -194,6 +194,12 @@ public final class MainAgentRunner {
     private var turnOpeners: [String: MainAgentInput] = [:]
     /// 有运行在跑
     public var isRunning: Bool { active != nil }
+    /// 手动停止与换对话的次数:收输入的一方在备料前后比对
+    public internal(set) var interruptions = 0
+    /// 备料中的话:输入 id → 临时那一行的行号
+    var preparing: [String: Int] = [:]
+    /// 现在带图的请求有没有地方看(组装根接线;没接按看得见)
+    public var seesImages: @MainActor () -> Bool = { true }
     /// 忙闲变化:开始跑 true、全部收尾 false(组装根据此在运行期占用 Esc 当停止键)
     public var onRunningChanged: (@MainActor (Bool) -> Void)?
     /// 输入那一轮结束(读进账的那一轮收尾,或被手动停止作废):组装根据此释放它的产出句柄
@@ -320,8 +326,7 @@ public final class MainAgentRunner {
             feed?.addNotice("这条输入没收下:\(error.localizedDescription)")
             return false
         }
-        let unsaved = Self.unsavedImages(of: input, in: content)
-        if unsaved > 0 { feed?.addNotice("有 \(unsaved) 张图的画面没带上:没存下。话照常发了") }
+        noticePictures(of: input, in: content)
         _ = remember(input.id)
         queued[input.id] = input
         if input.source.isPerson {
@@ -387,6 +392,7 @@ public final class MainAgentRunner {
     /// 手动停止(Esc / 点按热键,ADR-0024 4.4 第 7 条):当场作废两格里没读的、取消这次运行,在途的手动压缩也取消;
     /// 在跑的任务不受影响。之后来的话开新的一轮,不落进要作废的格子
     public func stop() {
+        interrupt()
         if let inbox {
             let discarded = ((try? inbox.nextStep) ?? []) + ((try? inbox.nextTurn) ?? [])
             do {
@@ -727,8 +733,8 @@ public final class MainAgentRunner {
     }
 
     /// 这一轮在回应用户的话,或还有收下了、没轮到的用户的话
-    private func refreshAnsweringPerson() {
-        let answering = turnAnswersPerson || !waitingPersonInputIDs.isEmpty
+    func refreshAnsweringPerson() {
+        let answering = turnAnswersPerson || !waitingPersonInputIDs.isEmpty || !preparing.isEmpty
         guard isAnsweringPerson != answering else { return }
         isAnsweringPerson = answering
         onAnsweringPersonChanged?(answering)

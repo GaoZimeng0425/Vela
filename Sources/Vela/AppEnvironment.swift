@@ -481,6 +481,7 @@ final class AppEnvironment: ObservableObject {
             // MCP 的钩子(ADR-0028 第 12 节):每轮开头挂;规则表换了版就摘掉重挂
             mountHooks: { events in await hooks.mount(events) },
             desktop: desktop, backgroundScripts: makeScripts)
+        main.seesImages = { [models] in models.runtime.seesImages }
         self.main = main
         // 设置页存下就换上:下一次请求用新的客户端,在途的用旧的跑完
         modelSettings = models.settings(announce: { notice.announce(.error($0, area: .node)) },

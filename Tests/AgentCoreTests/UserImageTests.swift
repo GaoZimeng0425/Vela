@@ -44,6 +44,29 @@ struct UserImageTests {
         #expect(before == [.user("第一句"), .userWithImages("第二句", kept.map { UserImage(name: $0.name, jpeg: nil) })])
     }
 
+    @Test("总字节到上限:新的带上,装不下的那张往前全不带;复原旧请求同一批", arguments: [false, true])
+    func keepsWithinByteLimit(oneTooBig: Bool) throws {
+        let session = try SessionLog(id: "bytes")
+        let big = SessionRequestAssembly.userImageByteLimit
+        func block(_ name: String, _ bytes: Int) -> ContentBlock {
+            .image(ImageBlock(attachment: ImageAttachmentRef(attachmentId: name, mediaType: "image/jpeg", bytes: bytes,
+                                                             width: 0, height: 0)))
+        }
+        let newest = oneTooBig ? big + 1 : big / 2
+        for (text, blocks) in [("旧", [block("a", 1)]), ("中", [block("b", big / 2 + 1)]), ("新", [block("c", newest)])] {
+            try session.append(.userMessage(UserMessage(id: text, content: [.text(TextBlock(text: text))] + blocks,
+                                                        source: .user)), surfaceOp: .append)
+        }
+        let history = try SessionRequestAssembly.history(of: session, images: try store(["a", "b", "c"], session: session))
+        let kept: [ConversationItem] = oneTooBig ? [.user("旧"), .user("中"), .user("新")]
+            : [.user("旧"), .user("中"), .userWithImages("新", [UserImage(name: "c", jpeg: Data("c".utf8))])]
+        #expect(history.items == kept)
+        let before = try SessionRequestAssembly.items(before: try SessionSeq(session.seq.value), in: session)
+        // 复原的是最后那条之前的请求:那时最新的是「中」
+        #expect(before == [.userWithImages("旧", [UserImage(name: "a", jpeg: nil)]),
+                           .userWithImages("中", [UserImage(name: "b", jpeg: nil)])])
+    }
+
     @Test("观察的图不占用户附图的名额")
     func observationDoesNotCount() throws {
         let session = try SessionLog(id: "observation-slot")

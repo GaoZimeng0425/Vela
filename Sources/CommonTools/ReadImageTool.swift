@@ -71,15 +71,24 @@ public enum ImageFileLoader {
     /// 原图像素上限:缩略图会先整张解码,再大的内存可能冲到 GB 级,如实拒绝
     public static let maxSourcePixels = 200_000_000
 
+    /// 读不出来的固定开头(括号里是系统给的原因)与没有权限时的整句
+    public static let unreadable = "读不了这个文件"
+    public static let noPermission = "读不了这个文件(没有权限,要在系统设置里给 Vela 文件访问权限)"
+
     @Sendable public static func jpeg(_ url: URL) -> Load {
+        // 先认是不是普通文件:管道这类打开就会一直等到有人写
+        var info = stat()
+        if stat(url.path, &info) == 0, info.st_mode & S_IFMT != S_IFREG { return .failed("不是普通文件") }
         // 先试读:没有文件访问权限(桌面、文稿、下载要系统授权)时 ImageIO 只会读不出类型,别说成「不是图片」
         do {
-            try FileHandle(forReadingFrom: url).close()
+            // 不阻塞地开:上面认过之后路径被换成管道也不卡住
+            let descriptor = open(url.path, O_RDONLY | O_NONBLOCK)
+            guard descriptor >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+            close(descriptor)
         } catch {
             let code = ((error as NSError).underlyingErrors.first as NSError? ?? error as NSError).code
             let denied = [Int(EACCES), Int(EPERM), NSFileReadNoPermissionError].contains(code)
-            return .failed(denied ? "读不了这个文件(没有权限,要在系统设置里给 Vela 文件访问权限)"
-                : "读不了这个文件(\(error.localizedDescription))")
+            return .failed(denied ? noPermission : "\(unreadable)(\(error.localizedDescription))")
         }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               CGImageSourceGetType(source) != nil, CGImageSourceGetCount(source) > 0 else {

@@ -31,7 +31,11 @@ public struct PreparedAttachment: Sendable, Equatable {
     /// 画面没带上的原因,写在那一行末尾
     public let problem: String?
 
-    public init(attachment: InputAttachment, jpeg: Data? = nil, problem: String? = nil) {
+    /// 路径是一条指向原件的链接:正文那一行要写明,别让模型当副本改
+    public let isLink: Bool
+
+    public init(attachment: InputAttachment, jpeg: Data? = nil, problem: String? = nil, isLink: Bool = false) {
+        self.isLink = isLink
         self.attachment = attachment
         self.jpeg = jpeg
         self.problem = problem
@@ -71,12 +75,13 @@ extension InputAttachment {
     }
 
     /// 正文里给模型看的那一行:种类与绝对路径
-    func line(problem: String?) -> String {
+    func line(problem: String?, isLink: Bool = false) -> String {
         let label = switch kind {
         case .image: "图片"
         case .file: "文件"
         case .folder: "文件夹"
         }
-        return "- \(label) \(path)" + (problem.map { "(\($0))" } ?? "")
+        let notes = [isLink ? "这是指向原件的链接,改它就是改原件" : nil, problem].compactMap { $0 }
+        return "- \(label) \(path)" + (notes.isEmpty ? "" : "(\(notes.joined(separator: ";")))")
     }
 }

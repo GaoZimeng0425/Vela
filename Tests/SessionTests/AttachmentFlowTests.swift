@@ -66,7 +66,7 @@ struct AttachmentFlowTests {
         await runner.settle()
         #expect(Self.firstImages(model.requests.first) == nil)
         #expect(Self.firstText(model.requests.first)?.hasSuffix("- 图片 /tmp/a.png(画面没带上:图没存下)") == true)
-        #expect(feed.messages.contains { $0.kind == .notice("有 1 张图的画面没带上:没存下。话照常发了") })
+        #expect(feed.messages.contains { $0.kind == .notice("画面没带上:a.png(图没存下)。话照常发了") })
     }
 
     @Test("画面没取出来的:原因写在那一行末尾")
@@ -77,7 +77,7 @@ struct AttachmentFlowTests {
         #expect(SessionRequestAssembly.imageName(of: content) == nil)
     }
 
-    @Test("换对话时没读的输入带着图搬过去;读不到旧图时话照搬,写明要读哪个文件,后面的也不落下", arguments: [true, false])
+    @Test("换对话时没读的输入带着图搬过去;读不到旧图时话照搬,写明要读哪个文件", arguments: [true, false])
     func imagesMoveWithUnreadInputs(copies: Bool) throws {
         let input = Self.input(1, "看图", [Self.attachment("/tmp/a.png")])
         let message = UserMessage(id: input.id, content: MainAgentRunner.content(of: input) { _, _ in }, source: .user)
@@ -92,6 +92,69 @@ struct AttachmentFlowTests {
             #expect(SessionRequestAssembly.text(of: moved.content).hasSuffix("- 画面没带过来,要看用 read_image 读:/tmp/a.png"))
             #expect(saved.isEmpty)
         }
+    }
+
+    @Test("换对话时旧图读不到:这句和后面几句都搬过去")
+    func startOverCarriesPastALostImage() async throws {
+        let (sessions, root) = try tempSessions("attach-carry-lost")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = LedgerScriptedModel([AssistantMessage(text: "旧"), AssistantMessage(text: "新"), AssistantMessage(text: "再")])
+        let runner = makeMainRunner(model, sessions: sessions)
+        runner.receive(Self.input(1, "旧话", []))
+        await runner.settle()
+        let old = try #require(runner.session)
+        runner.onStartOverClaimed = {
+            runner.receive(Self.input(2, "看图", [Self.attachment("/tmp/a.png")]))
+            runner.receive(Self.input(3, "后面那句", []))
+            let image = sessions.imageURL(name: "event-2-1.jpg", session: old.id)
+            if let image { try? FileManager.default.removeItem(at: image) }
+        }
+        #expect(await runner.startOver() == .done)
+        await runner.settle()
+        let fresh = try #require(runner.session)
+        let carried = fresh.snapshotEvents().compactMap { event -> UserMessage? in
+            if case .userMessage(let message) = event.data, message.source == .user { return message }
+            return nil
+        }
+        #expect(carried.map(\.id) == ["event:2", "event:3"])
+        let first = try #require(carried.first)
+        #expect(SessionRequestAssembly.text(of: first.content).hasSuffix("要看用 read_image 读:/tmp/a.png"))
+    }
+
+    @Test("重启后没读的带图输入仍进请求")
+    func unreadImageSurvivesRestart() async throws {
+        let (sessions, root) = try tempSessions("attach-restart")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = makeMainRunner(LedgerScriptedModel([AssistantMessage(text: "好")]), sessions: sessions)
+        first.receive(Self.input(1, "旧话", []))
+        await first.settle()
+        // 收下了、没读到进程就没了:直接放进收件口,不开运行
+        let session = try #require(first.session)
+        let content = MainAgentRunner.content(of: Self.input(2, "看图", [Self.attachment("/tmp/a.png")])) {
+            _ = try sessions.images.put($0, session: session.id, name: $1)
+        }
+        try #require(first.inbox).append(.nextTurn, UserMessage(id: "event:2", content: content, source: .user))
+        await first.flush()
+        await sessions.retire(session) // 落盘并放开(模拟进程退出)
+        let model = LedgerScriptedModel([AssistantMessage(text: "看到了")])
+        let second = makeMainRunner(model, sessions: try AgentSessions(root: root) { _ in })
+        await second.recover()
+        second.beginServing()
+        await second.settle()
+        let items = try #require(model.requests.last).items
+        let images = items.flatMap { item -> [UserImage] in
+            if case .userWithImages(_, let images) = item { return images }
+            return []
+        }
+        #expect(images.map(\.jpeg) == [Self.jpeg])
+    }
+
+    @Test("附件块经 JSON 编解码读得回来", arguments: [String?.some("event-1-1.jpg"), nil])
+    func blockRoundTrips(image: String?) throws {
+        let attachment = InputAttachment(path: "/tmp/a.png", name: "a.png", kind: .image)
+        let data = try JSONEncoder().encode(attachment.block(image: image))
+        #expect(ChatAttachment(try JSONDecoder().decode(ContentBlock.self, from: data))
+            == ChatAttachment(file: attachment, image: image))
     }
 
     @Test("换对话的间隙里来的带图的话:图跟着搬到新的一场,仍进请求")

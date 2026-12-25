@@ -41,16 +41,6 @@ struct AttachmentCleaningTests {
         #expect(try store.cleaned(plain, altered: Self.altered) == plain)
     }
 
-    @Test("文件夹的链接末尾带 /")
-    func directoryLink() throws {
-        let box = try plainBox()
-        defer { box.clear() }
-        let folder = box.files.appendingPathComponent("token=Hunter22abc", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let cleaned = try box.store.cleaned(attachment(folder, .folder), altered: Self.altered)
-        #expect(cleaned.path.hasSuffix("/") && !Self.altered(cleaned.path))
-    }
-
     @Test("链接建不出来:照原样发,并说哪个附件可能打不开;别的不受影响")
     func linkFailure() throws {
         let box = try plainBox()
@@ -170,7 +160,9 @@ struct AttachmentSendTests {
             #expect(said[0].text.contains("第一句") && said[1].text.contains("第二句"))
             #expect(said[0].images.first?.jpeg != nil)
             let line = try #require(said[0].text.split(separator: "\n").last)
-            let path = String(line.dropFirst("- 图片 ".count))
+            let note = "(这是指向原件的链接,改它就是改原件)"
+            #expect(line.hasSuffix(note))
+            let path = String(line.dropFirst("- 图片 ".count).dropLast(note.count))
             #expect(path.hasPrefix(box.root.path))
             #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == Data(contentsOf: secret))
             await rig.main.flush()

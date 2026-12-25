@@ -173,6 +173,7 @@ extension MainAgentRunner {
     /// 重新开始不会被悄悄撤销
     public func startOver() async -> StartOverOutcome {
         guard !ledgerBusy else { return .busy }
+        interrupt()
         startOverPending = true
         let work = enqueue { [weak self] () -> StartOverOutcome in
             guard let self else { return .done }
