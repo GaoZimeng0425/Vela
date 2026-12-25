@@ -68,9 +68,14 @@ struct ScrollFadeInputTests {
             field.caret(atLine: line)
             #expect(field.typingIsClear, "第 \(line) 行:\(field.fade.amounts)")
         }
-        // 光标在第 0 行,把视图滚到中间:光标不在眼前,两边都照常渐隐
+    }
+
+    @Test("光标行滚出眼前:两边照常渐隐,不因为它在上面或下面就变回硬切", arguments: [0, 19])
+    func caretOutOfSight(line: Int) throws {
+        let field = try field(lines: 20)
+        field.caret(atLine: line)
         field.scroll.contentView.scroll(to: NSPoint(x: 0, y: 100))
-        #expect(field.fade.amounts.bottom == ScrollFade.length)
+        #expect(field.fade.amounts == ScrollFadeAmounts(top: ScrollFade.length, bottom: ScrollFade.length))
         #expect(field.scroll.contentView.layer?.mask != nil)
     }
 

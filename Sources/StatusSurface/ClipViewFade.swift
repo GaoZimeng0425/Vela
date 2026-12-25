@@ -22,11 +22,14 @@ public final class ClipViewFade: NSObject {
         clip.wantsLayer = true
         clip.postsBoundsChangedNotifications = true
         clip.postsFrameChangedNotifications = true
-        scroll.documentView?.postsFrameChangedNotifications = true
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(refresh), name: NSView.boundsDidChangeNotification, object: clip)
         center.addObserver(self, selector: #selector(refresh), name: NSView.frameDidChangeNotification, object: clip)
-        center.addObserver(self, selector: #selector(refresh), name: NSView.frameDidChangeNotification, object: scroll.documentView)
+        // 没有内容视图时不听:object 给 nil 会听到全应用每一个视图的尺寸变化
+        if let document = scroll.documentView {
+            document.postsFrameChangedNotifications = true
+            center.addObserver(self, selector: #selector(refresh), name: NSView.frameDidChangeNotification, object: document)
+        }
     }
 
     @objc public func refresh() {
@@ -34,9 +37,10 @@ public final class ClipViewFade: NSObject {
         let visible = clip.bounds
         var next = ScrollFadeAmounts(offset: visible.origin, content: document.frame.size, container: visible.size,
                                      insets: .init(), length: ScrollFade.length)
+        // 只让开眼前看得见的:那一块整个滚出去了,它那一侧照常渐隐
         if let kept = clear() {
-            next.top = min(next.top, max(0, kept.minY - visible.minY).rounded(.down))
-            next.bottom = min(next.bottom, max(0, visible.maxY - kept.maxY).rounded(.down))
+            if kept.maxY > visible.minY { next.top = min(next.top, max(0, kept.minY - visible.minY).rounded(.down)) }
+            if kept.minY < visible.maxY { next.bottom = min(next.bottom, max(0, visible.maxY - kept.maxY).rounded(.down)) }
         }
         amounts = next
         apply(to: clip)

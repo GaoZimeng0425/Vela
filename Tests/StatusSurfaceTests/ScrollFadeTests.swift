@@ -38,13 +38,82 @@ struct ScrollFadeTests {
         #expect(amounts(offset: 860, content: 1000) == ScrollFadeAmounts(top: length))
     }
 
-    @Test("内容长高、缩短,量跟着变;安全区的内缩算进滚得到的范围")
-    func contentResizesAndInsets() {
+    @Test("内容长高、缩短,量跟着变")
+    func contentResizes() {
         #expect(amounts(offset: 0, content: 180).bottom == 0)
         #expect(amounts(offset: 0, content: 210).bottom == 10)
-        let insets = EdgeInsets(top: 52, leading: 0, bottom: 0, trailing: 0)
-        #expect(amounts(offset: -52, content: 1000, insets: insets) == ScrollFadeAmounts(bottom: length))
-        #expect(amounts(offset: 800, content: 1000, insets: insets) == ScrollFadeAmounts(top: length))
+    }
+
+    /// 实测的 ScrollGeometry:containerSize 是扣掉内缩后看得清的那一块,offset 从 -insets.top 走到 content - container - insets.top
+    @Test("有内缩:停在头、停在尾都只有另一边;放得下时两边都没有", arguments: [(52.0, 0.0), (0.0, 40.0), (52.0, 40.0)])
+    func insets(top: CGFloat, bottom: CGFloat) {
+        let insets = EdgeInsets(top: top, leading: 0, bottom: bottom, trailing: 0)
+        let container = 200 - top - bottom
+        #expect(amounts(offset: -top, content: 1000, container: container, insets: insets) == ScrollFadeAmounts(bottom: length))
+        #expect(amounts(offset: 1000 - container - top, content: 1000, container: container, insets: insets)
+            == ScrollFadeAmounts(top: length))
+        #expect(amounts(offset: -top, content: container - 1, container: container, insets: insets) == ScrollFadeAmounts())
+        let sideways = ScrollFadeAmounts(offset: CGPoint(x: 1000 - container - top, y: 0), content: CGSize(width: 1000, height: 40),
+                                         container: CGSize(width: container, height: 40),
+                                         insets: EdgeInsets(top: 0, leading: top, bottom: 0, trailing: bottom), length: length)
+        #expect(sideways == ScrollFadeAmounts(leading: length))
+    }
+
+    /// 同一个视图套与不套渐隐各画一张,滚到 `end`,返回最下面 `band` 点里正中一列两张图各有多亮
+    private func bottomBand(_ view: some View, faded: some View, toEnd: Bool, band: Int = 30) async throws -> ([Double], [Double]) {
+        func draw(_ root: some View) async throws -> [Double] {
+            _ = NSApplication.shared
+            let host = NSHostingView(rootView: root.environment(\.colorScheme, .light))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 240),
+                                  styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.titlebarAppearsTransparent = true
+            window.contentView = host
+            window.setContentSize(NSSize(width: 200, height: 240))
+            defer { window.close() }
+            host.layoutSubtreeIfNeeded()
+            let scroll = try #require(Self.scrollView(in: host))
+            #expect(await TestWaits.untilOnMain { (scroll.documentView?.frame.height ?? 0) > 500 })
+            let clip = scroll.contentView
+            let target = NSRect(origin: NSPoint(x: 0, y: toEnd ? 100_000 : -100_000), size: clip.bounds.size)
+            clip.scroll(to: clip.constrainBoundsRect(target).origin)
+            scroll.reflectScrolledClipView(clip)
+            try await Task.sleep(for: .milliseconds(300)) // 遮罩在下一拍跟上,没有信号可等
+            host.layoutSubtreeIfNeeded()
+            let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: image)
+            let scale = CGFloat(image.pixelsHigh) / host.bounds.height
+            return (240 - band..<240).map { row in
+                Double(image.colorAt(x: image.pixelsWide / 2, y: Int(CGFloat(row) * scale))?.alphaComponent ?? 0)
+            }
+        }
+        return try await (draw(view), draw(faded))
+    }
+
+    @Test("画出来:有安全区内缩的滚动区滚到底,末行是完整的")
+    func insetEndIsWhole() async throws {
+        let list = ScrollView { Color.black.frame(height: 800) }.scrollIndicators(.never)
+        let (plain, faded) = try await bottomBand(list.safeAreaPadding(.top, 52),
+                                                  faded: list.scrollFade().safeAreaPadding(.top, 52), toEnd: true)
+        #expect(plain.allSatisfy { $0 > 0.95 }, "\(plain)")
+        #expect(faded == plain, "\(faded)")
+    }
+
+    @Test("画出来:照设置页的写法(表单 + 条底下的过渡),滚到底与不套渐隐一样,停在头下边是淡的")
+    func settingsFormEndIsWhole() async throws {
+        let form = Form {
+            ForEach(0..<30) { _ in Color.black.frame(height: 24) }
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .contentMargins(.bottom, 0, for: .scrollContent) // 末行贴到底,渐隐盖没盖到它看得出来
+        .scrollIndicators(.never)
+        let plain = form.modifier(BarFade())
+        let faded = form.scrollFade(.bottom).modifier(BarFade())
+        let end = try await bottomBand(plain, faded: faded, toEnd: true)
+        #expect(end.1 == end.0, "\(end)")
+        let head = try await bottomBand(plain, faded: faded, toEnd: false)
+        #expect(head.1 != head.0, "停在头还有没露出来的,下边该是淡的")
     }
 
     @Test("横向同一套;地方太矮时每边最多占三分之一")

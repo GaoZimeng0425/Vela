@@ -65,15 +65,17 @@ public struct ScrollFadeAmounts: Equatable, Sendable {
         self.trailing = trailing
     }
 
-    /// 由滚动的位置算:那一边外面还有多少没露出来,就渐隐多长,最多 `length`,地方太矮时最多占三分之一
+    /// 由滚动的位置算:那一边外面还有多少没露出来,就渐隐多长,最多 `length`,地方太矮时最多占三分之一。
+    /// `container` 是扣掉内缩后看得清的那一块(ScrollGeometry.containerSize 就是,实测):
+    /// `offset` 从 `-insets.top` 走到 `content - container - insets.top`,所以下边不看 `insets.bottom`,右边同理
     public init(offset: CGPoint, content: CGSize, container: CGSize, insets: EdgeInsets, length: CGFloat) {
         func amount(_ hidden: CGFloat, within visible: CGFloat) -> CGFloat {
             max(0, min(hidden, length, visible / 3)).rounded()
         }
         top = amount(offset.y + insets.top, within: container.height)
-        bottom = amount(content.height + insets.bottom - offset.y - container.height, within: container.height)
+        bottom = amount(content.height - offset.y - container.height - insets.top, within: container.height)
         leading = amount(offset.x + insets.leading, within: container.width)
-        trailing = amount(content.width + insets.trailing - offset.x - container.width, within: container.width)
+        trailing = amount(content.width - offset.x - container.width - insets.leading, within: container.width)
     }
 
     init(_ geometry: ScrollGeometry, length: CGFloat) {
