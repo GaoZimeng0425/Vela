@@ -48,6 +48,8 @@ colors:
     orange-light-contrast: "#6E2B00"
     blue-light: "#0A54B8"
     blue-light-contrast: "#063A82"
+    viewer-ground: "#000000"
+    viewer-scrim: "rgba(0, 0, 0, 0.60)"
 typography:
   caption:
     fontFamily: -apple-system
