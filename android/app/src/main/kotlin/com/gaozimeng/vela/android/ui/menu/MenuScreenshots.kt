@@ -55,7 +55,7 @@ internal fun ChatMenuPreview() {
             )
             ChatMenuPanel(
                 deviceDetail = "测试的 Mac · 连不上 · 3 分钟前还在线",
-                onOpenBoard = {},
+                onOpenTasks = {},
                 onOpenConversations = {},
                 onOpenDevices = {},
                 onStartOver = {},

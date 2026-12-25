@@ -361,8 +361,10 @@ class TaskBoardModelTest {
     /** 卡的元信息一行:空的字段略去 */
     @Test
     fun theMetaLineSkipsEmptyFields() {
-        assertEquals("写作 · 3 步", taskMetaLine(taskCard("t1", kind = "写作", stepCount = 3), 0))
-        assertEquals("写作 · worker-a · 3 步", taskMetaLine(taskCard("t1", kind = "写作", stepCount = 3, worker = "worker-a"), 0))
+        assertEquals("操作电脑 · 3 步", taskMetaLine(taskCard("t1", kind = "desktop", stepCount = 3), 0))
+        assertEquals("改写选中文字 · 3 步", taskMetaLine(taskCard("t1", kind = "rewrite", stepCount = 3, worker = "worker-a"), 0))
+        // 认不得的种类不写,不露内部名
+        assertEquals("3 步", taskMetaLine(taskCard("t1", kind = "tidy", stepCount = 3, worker = "worker-a"), 0))
     }
 
     /** 流上的事件照契约在归约里走:一份更新的版本更大才被详情吸收(其余口径在 TaskStateTest) */

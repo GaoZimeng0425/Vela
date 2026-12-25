@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.approvals.ApprovalEnding
+import com.gaozimeng.vela.android.approvals.ApprovalHold
 import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.chat.ChatModel
 import com.gaozimeng.vela.android.chat.ConversationState
@@ -16,6 +17,7 @@ import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.net.RemoteLink
 import com.gaozimeng.vela.android.net.RemoteSession
 import com.gaozimeng.vela.android.net.VersionInfo
+import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import com.gaozimeng.vela.android.proto.ApprovalResolved
 import com.gaozimeng.vela.android.ui.nav.ApprovalDock
@@ -245,6 +247,27 @@ internal fun ApprovalDockPreview() {
                 visible = true,
                 answeringIds = emptySet(),
                 notice = null,
+                onAnswer = { _, _ -> },
+                onDismissNotice = {},
+                now = NOW,
+            )
+        }
+    }
+}
+
+@Preview(name = "Approval · Allowed, undoable", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
+@Composable
+internal fun ApprovalHeldPreview() {
+    val held =
+        listOf(
+            ApprovalHold(card("h1", "要跑一条命令,可以吗?", "git push origin develop"), ApprovalDecision.APPROVAL_DECISION_ALLOW, sending = false),
+            ApprovalHold(card("h2", "要改一个文件,可以吗?"), ApprovalDecision.APPROVAL_DECISION_ALWAYS, sending = true),
+        )
+    VelaTheme {
+        Box(Modifier.padding(DesignTokens.Spacing.lg.dp)) {
+            ApprovalStack(
+                state = ApprovalState(held = held, serverOffsetMs = OFFSET_MS),
+                answeringIds = emptySet(),
                 onAnswer = { _, _ -> },
                 onDismissNotice = {},
                 now = NOW,

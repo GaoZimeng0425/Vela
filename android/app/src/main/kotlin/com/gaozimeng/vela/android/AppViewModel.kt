@@ -48,13 +48,13 @@ sealed interface Page {
     /** 连接设备:从对话页顶栏进的次级页 */
     data class Status(val pairing: Pairing) : Page
 
-    /** 任务看板:从对话页右上角的菜单进的次级页 */
+    /** 「现在」面板开着:盖在对话页上,点「现在」条或右上角菜单的「任务」进 */
     data class Board(val pairing: Pairing) : Page
 
     /** 会话:以前的对话,从对话页右上角的菜单进的次级页 */
     data class Conversations(val pairing: Pairing) : Page
 
-    /** 一件任务的卡详情:从看板的卡上点进去,返回回看板 */
+    /** 一件任务的卡详情:从「现在」面板或对话里的卡点进去,返回回到来处 */
     data class TaskDetail(
         val pairing: Pairing,
         val taskId: String,
@@ -138,6 +138,9 @@ class AppViewModel(
 
     val notice: StateFlow<ScanNotice?> = _notice.asStateFlow()
 
+    /** 「现在」面板开着没有;盖着它的详情页开着时照旧是开着的 */
+    val nowOpen: StateFlow<Boolean> = over.map { it.board }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     /**
      * 给界面看的连接状态:断开着就是「已断开」,不管连接那头在干什么;其余照连接报的捋一遍([steady])。
      * 换了一台 Mac 从头捋:上一台几分钟前在不在线,与这一台无关
@@ -198,12 +201,12 @@ class AppViewModel(
         over.update { it.copy(status = false) }
     }
 
-    /** 从对话页的菜单进任务看板 */
+    /** 拉出「现在」面板 */
     fun openBoard() {
         over.update { it.copy(board = true) }
     }
 
-    /** 从任务看板回到对话页 */
+    /** 收起「现在」面板 */
     fun closeBoard() {
         over.update { it.copy(board = false, taskId = null) }
     }
@@ -218,12 +221,12 @@ class AppViewModel(
         over.update { it.copy(conversations = false) }
     }
 
-    /** 看板里点开一张卡:进卡详情 */
+    /** 点开一张任务卡:进卡详情 */
     fun openTask(taskId: String) {
         over.update { it.copy(taskId = taskId) }
     }
 
-    /** 从卡详情回到看板 */
+    /** 关掉卡详情,回到来处 */
     fun closeTask() {
         over.update { it.copy(taskId = null) }
     }

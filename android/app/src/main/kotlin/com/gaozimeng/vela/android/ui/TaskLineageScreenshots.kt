@@ -3,15 +3,19 @@ package com.gaozimeng.vela.android.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.proto.TaskCard
 import com.gaozimeng.vela.android.proto.TaskColumn
 import com.gaozimeng.vela.android.proto.TaskFailure
 import com.gaozimeng.vela.android.proto.TaskStepState
 import com.gaozimeng.vela.android.tasks.TaskLineage
 import com.gaozimeng.vela.android.tasks.TaskState
+import com.gaozimeng.vela.android.ui.now.NowList
+import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaTheme
 
@@ -22,9 +26,9 @@ private const val PHONE_HEIGHT_DP = 760
 private const val NOW = 1_766_300_000_000L
 
 /** 看板 · 一对在等的上下级:上级写在等哪几件,下级写由谁派出 */
-@Preview(name = "Tasks · Board waiting", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
+@Preview(name = "Tasks · Now panel waiting", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
 @Composable
-internal fun TaskBoardWaitingPreview() {
+internal fun NowPanelWaitingPreview() {
     fun child(
         id: String,
         instruction: String,
@@ -59,7 +63,16 @@ internal fun TaskBoardWaitingPreview() {
     val state =
         TaskState(cards = listOf(parent, child("t-a", "查三家竞品的定价", NOW - 120_000), child("t-b", "整理销售表", NOW - 100_000)))
     VelaTheme {
-        TaskBoardScreen(model = seededTasks(state), macName = "测试的 Mac", now = NOW)
+        Box(Modifier.fillMaxSize().background(VelaColors.backdrop)) {
+            NowList(
+                state = state,
+                now = NOW,
+                onOpenTask = {},
+                onStopTask = {},
+                onLoadOlder = {},
+                modifier = Modifier.padding(horizontal = DesignTokens.Spacing.lg.dp),
+            )
+        }
     }
 }
 

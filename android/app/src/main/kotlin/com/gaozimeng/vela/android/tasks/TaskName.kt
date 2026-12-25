@@ -9,11 +9,18 @@ import com.gaozimeng.vela.android.proto.TaskCard
 fun taskName(card: TaskCard): String {
     val head = card.instruction.takeCodePoints(SOURCE_LIMIT)
     val folded = visible(firstSentence(head)).split(' ').filter { it.isNotEmpty() }.joinToString(" ")
-    val name = if (folded.codePoints().allMatch(::isInvisible)) card.kind.ifEmpty { "任务" } else folded
-    return clipped(name)
+    val name = if (folded.codePoints().allMatch(::isInvisible)) taskKindLabel(card.kind).ifEmpty { "任务" } else folded
+    return clipped(name, NAME_LIMIT)
+}
+
+/** 说明开头的一长段(不止第一句),空白并成一个:捎话时靠它认出是哪一件 */
+fun taskExcerpt(card: TaskCard): String {
+    val folded = visible(card.instruction.takeCodePoints(SOURCE_LIMIT)).split(' ').filter { it.isNotEmpty() }.joinToString(" ")
+    return clipped(folded, EXCERPT_LIMIT).ifEmpty { taskName(card) }
 }
 
 private const val NAME_LIMIT = 24
+private const val EXCERPT_LIMIT = 80
 private const val SOURCE_LIMIT = 500
 private const val MARK_LIMIT = 4
 private const val ZWNJ = 0x200C
@@ -88,10 +95,13 @@ private fun visible(text: String): String {
     return kept.toString()
 }
 
-/** 超过 [NAME_LIMIT] 个字就截;按看得见的一个个字数,不把表情、代理对切开 */
-private fun clipped(name: String): String {
+/** 超过 [limit] 个字就截;按看得见的一个个字数,不把表情、代理对切开 */
+private fun clipped(
+    name: String,
+    limit: Int,
+): String {
     val starts = clusterStarts(name)
-    return if (starts.size <= NAME_LIMIT) name else name.substring(0, starts[NAME_LIMIT - 1]) + "…"
+    return if (starts.size <= limit) name else name.substring(0, starts[limit - 1]) + "…"
 }
 
 /** 每个「字」的起点:附加符号、连接符前后、肤色、成对的国旗字母并进前一个 */
