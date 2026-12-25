@@ -156,6 +156,25 @@ struct ComposerAttachmentReceivingTests {
         }
     }
 
+    @Test("点掉「正在接收」只管没到的:之前收下的(还在草稿里的、已经发出去的)文件都还在")
+    func abandonKeepsEarlier() async throws {
+        try await withInput { input, _, _ in
+            var kept: [URL] = []
+            for name in ["发出去的.txt", "草稿里的.txt"] {
+                input.attachments = [] // 发送就是把草稿清空,文件留给收下的一方
+                let promise = FakePromise()
+                input.receive([promise])
+                kept.append(try promise.deliver(name))
+                #expect(await settled(input))
+                #expect(await TestWaits.untilOnMain(within: .seconds(20)) { names(input) == [name] })
+            }
+            input.receive([FakePromise()])
+            input.abandonIntakes()
+            for url in kept { #expect(FileManager.default.fileExists(atPath: url.path), "\(url.lastPathComponent) 被删了") }
+            #expect(names(input) == ["草稿里的.txt"])
+        }
+    }
+
     @Test("放弃时正在存盘的那一批:不进草稿,存下的删掉,原文件不动")
     func abandonLocal() async throws {
         try await withInput { input, sandbox, _ in
