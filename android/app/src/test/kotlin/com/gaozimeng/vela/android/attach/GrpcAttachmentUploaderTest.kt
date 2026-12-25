@@ -213,6 +213,65 @@ class GrpcAttachmentUploaderTest {
             assertTrue(dir.listFiles().orEmpty().isEmpty())
         }
 
+    private val hang = CountDownLatch(1)
+
+    /** 名字带 stuck 的那个:交出 [first] 个字节之后再也不返回(卡住的云盘文件),关流也叫不醒 */
+    private fun stuckAfter(first: Int) {
+        reading = { file ->
+            if (!file.name.startsWith("stuck")) {
+                file.inputStream()
+            } else {
+                object : InputStream() {
+                    var given = false
+
+                    override fun read(): Int = -1
+
+                    override fun read(b: ByteArray): Int {
+                        if (!given && first > 0) {
+                            given = true
+                            return first
+                        }
+                        hang.await(20, TimeUnit.SECONDS)
+                        return -1
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aSourceThatNeverReturnsDoesNotHoldUpTheNextPick() =
+        runBlocking {
+            stuckAfter(first = 0)
+
+            uploader.add(listOf(pick("stuck.bin", 1)))
+            uploader.add(listOf(pick("b.bin", 50)))
+
+            awaitUntil { drafts.size == 2 && drafts.last().state == UploadState.Ready }
+            hang.countDown()
+        }
+
+    /** 卡着的那个占着的额度,移除之后马上还回来,也不留文件 */
+    @Test
+    fun removingAStuckPickGivesItsRoomBack() =
+        runBlocking {
+            stuckAfter(first = 90)
+            uploader.add(listOf(pick("stuck.bin", 1)))
+            val stuck = drafts.single().id
+            awaitUntil { File(dir, stuck).length() == 90L }
+            uploader.add(listOf(pick("b.bin", 90)))
+            awaitUntil { drafts.size == 2 && drafts.last().state is UploadState.Failed }
+
+            uploader.remove(stuck)
+            awaitUntil { !File(dir, stuck).exists() }
+            uploader.add(listOf(pick("c.bin", 90)))
+
+            awaitUntil { drafts.size == 2 && drafts.last().state == UploadState.Ready }
+            hang.countDown()
+            delay(200)
+            assertFalse(File(dir, stuck).exists())
+        }
+
     @Test
     fun overTheLimitIsStoppedOnThePhone() =
         runBlocking {

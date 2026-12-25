@@ -12,11 +12,14 @@ import com.gaozimeng.vela.android.net.OLD_MAC_HINT
 import com.gaozimeng.vela.android.net.TOO_LARGE_HINT
 import com.gaozimeng.vela.android.net.UploadResult
 import com.gaozimeng.vela.android.net.UploadSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
@@ -26,6 +29,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
@@ -64,15 +69,12 @@ class GrpcAttachmentUploader(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** 现在或上次连着的那台 Mac 的契约修订号;从没连上过是 null。没连着时给不给附件入口看它 */
     val macRevision: StateFlow<Int?> = MutableStateFlow(null),
-    /** 草稿用不着这个地址了:是自己拍的照片就删掉。在盘上的那条队里调 */
+    /** 草稿用不着这个地址了:是自己拍的照片就删掉。在 [io] 上调 */
     private val dispose: (Uri) -> Unit = {},
 ) : AttachmentUploader,
     OutboxAttachments {
-    /**
-     * 拷贝与删除排一条队,一件一件做:一起拷的绕不过合计上限;拷到一半移除的,删排在拷完之后,不留文件;
-     * 主线程上也就不碰盘
-     */
-    private val disk = io.limitedParallelism(1)
+    /** 同时最多拷这么几件:卡住一两个来源,后选的照样往下走 */
+    private val copying = Semaphore(COPIES)
 
     private val _state = MutableStateFlow<List<DraftAttachment>>(emptyList())
     override val state: StateFlow<List<DraftAttachment>> = _state.asStateFlow()
@@ -199,8 +201,25 @@ class GrpcAttachmentUploader(
     }
 
     private fun onDisk(work: () -> Unit) {
-        scope.launch(disk) { work() }
+        scope.launch(io) { work() }
     }
+
+    /**
+     * 拷一份进来。读来源的那一下可能一直不返回、也取消不掉,所以放在外面读、这里只等结果:
+     * 移除时马上撒手,名额、额度与文件当场收回
+     */
+    private suspend fun import(
+        id: String,
+        uri: Uri,
+    ): AttachmentFiles.Imported =
+        copying.withPermit {
+            try {
+                scope.async(io) { files.import(id, uri) }.await()
+            } catch (e: CancellationException) {
+                withContext(NonCancellable + io) { files.delete(id) }
+                throw e
+            }
+        }
 
     private fun run(
         id: String,
@@ -217,7 +236,7 @@ class GrpcAttachmentUploader(
     ) {
         val what = withContext(io) { describe(uri) }
         change(id) { it.copy(name = what.name, isImage = what.isImage) }
-        val imported = withContext(disk) { files.import(id, uri) }
+        val imported = import(id, uri)
         when (imported) {
             is AttachmentFiles.Imported.Ok -> {
                 copies[id] = PendingAttachment(id, what.name, what.isImage, what.mimeType, imported.file.path)
@@ -266,3 +285,4 @@ class GrpcAttachmentUploader(
 }
 
 private const val PERCENT = 100
+private const val COPIES = 4
