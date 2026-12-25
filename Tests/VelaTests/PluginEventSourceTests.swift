@@ -152,12 +152,30 @@ struct PluginEventSourceTests {
         }
     }
 
-    @Test("限速在解析之前:不合规的正文也占名额")
+    @Test("限速在解析之前:不合规的正文也占名额,一口气 40 条")
     func rateLimitBeforeParse() async throws {
         try await withRig { rig in
             var statuses: [Int] = []
-            for _ in 0..<22 { statuses.append(try await rig.code(body: "{}")) }
-            #expect(statuses == Array(repeating: 400, count: 20) + [429, 429])
+            for _ in 0..<42 { statuses.append(try await rig.code(body: "{}")) }
+            #expect(statuses == Array(repeating: 400, count: 40) + [429, 429])
+        }
+    }
+
+    @Test("限速按插件算:换令牌、多写一个进程都不多给;报事用完了结果照收")
+    func rateLimitPerPlugin() async throws {
+        try await withRig { rig in
+            var first: [Int] = []
+            for index in 0..<20 { first.append(try await rig.code(body: report("\(index)"))) }
+            let second = rig.source.issueToken(for: PluginProcessID(plugin: "slack", service: "second"))
+            let fromSecond = try await rig.code(body: report("a"), token: second)
+            let fresh = rig.source.issueToken(for: Self.slack)
+            let fromFresh = try await rig.code(body: report("b"), token: fresh)
+            let result = #"{"action":"k1","ok":true,"content":"x"}"#
+            let answered = try await rig.code(body: result, token: fresh)
+            let other = rig.source.issueToken(for: PluginProcessID(plugin: "mail", service: "watch"))
+            let fromOther = try await rig.code(body: report("c"), token: other)
+            #expect(first == Array(repeating: 202, count: 20))
+            #expect(fromSecond == 429 && fromFresh == 429 && answered != 429 && fromOther == 202)
         }
     }
 

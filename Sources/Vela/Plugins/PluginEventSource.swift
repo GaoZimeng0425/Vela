@@ -28,8 +28,9 @@ final class PluginEventSource: @unchecked Sendable {
     // 以下只在 intake 的队列上读写
     /// 令牌哈希 → 进程
     private var grants: [String: PluginProcessID] = [:]
-    /// 令牌哈希 → 限速
-    private var limits: [String: PluginRateLimit] = [:]
+    /// 插件名 → 限速:所有 POST 一层,报事一层
+    private var posts: [String: PluginRateLimit] = [:]
+    private var reports: [String: PluginRateLimit] = [:]
 
     /// instruction:用户给某个插件写的「报来的事怎么处理」。presence、instruction 在入口的队列上同步调,不做重活。
     /// deliver:交给 hub(组装根传 `{ await hub.submit($0, from: 插件节点) }`)
@@ -78,10 +79,7 @@ final class PluginEventSource: @unchecked Sendable {
     func revoke(_ process: PluginProcessID) {
         let revoked = intake.onQueue { () -> [String] in
             let keys = grants.filter { $0.value == process }.map(\.key)
-            for key in keys {
-                grants[key] = nil
-                limits[key] = nil
-            }
+            for key in keys { grants[key] = nil }
             return keys
         }
         revoked.forEach(intake.release)
@@ -90,10 +88,7 @@ final class PluginEventSource: @unchecked Sendable {
     /// 只作废这一把:进程退出的消息可能比同一个进程的新令牌到得晚。内部 queue.sync
     func revoke(token: String) {
         let key = Self.digest(token)
-        intake.onQueue {
-            grants[key] = nil
-            limits[key] = nil
-        }
+        intake.onQueue { grants[key] = nil }
         intake.release(key)
     }
 
@@ -147,15 +142,16 @@ final class PluginEventSource: @unchecked Sendable {
         guard let key, let process = grants[key] else { return .reply(.unknownToken) }
         // 限速在解析之前:不合规的正文解起来一样费事
         let time = now()
-        let (limit, retryAfter) = (limits[key] ?? PluginRateLimit(now: time)).taking(now: time)
-        limits[key] = limit
-        if let retryAfter {
-            return .reply(WebhookResponse(status: 429, message: "发得太快", retryAfter: retryAfter))
-        }
+        let (limit, retryAfter) = (posts[process.plugin] ?? PluginRateLimit(.posts, now: time)).taking(now: time)
+        posts[process.plugin] = limit
+        if let retryAfter { return .reply(.tooFast(retryAfter)) }
         switch PluginEventRequest.parse(body) {
         case .failure(let response):
             return .reply(response)
         case .success(.report(let report)):
+            let (limit, retryAfter) = (reports[process.plugin] ?? PluginRateLimit(.reports, now: time)).taking(now: time)
+            reports[process.plugin] = limit
+            if let retryAfter { return .reply(.tooFast(retryAfter)) }
             return take(report, from: process, at: time)
         case .success(.result(let number, let ok, let content)):
             presence(.posted(process))
@@ -209,4 +205,8 @@ final class PluginEventSource: @unchecked Sendable {
 private extension WebhookResponse {
     static let localOnly = WebhookResponse(status: 421, message: "只收本机的请求")
     static let unknownToken = WebhookResponse(status: 401, message: "令牌不认得或已经作废")
+
+    static func tooFast(_ retryAfter: Int) -> WebhookResponse {
+        WebhookResponse(status: 429, message: "发得太快", retryAfter: retryAfter)
+    }
 }

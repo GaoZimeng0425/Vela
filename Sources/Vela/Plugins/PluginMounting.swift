@@ -1,4 +1,5 @@
 import AgentCore
+import CommonTools
 import EventCore
 import Foundation
 import Plugins
@@ -24,6 +25,10 @@ actor PluginMounting {
         var reveal: @Sendable (Data) async -> Result<Data, PluginRevealFailure> = { .success($0) }
         /// 服务回的话先过密钥那一层
         var screen: @Sendable (String) async -> String = { $0 }
+        /// 沙箱的探针
+        var sandboxUsable: @Sendable (String) async -> Bool = { await WriteSandbox.isUsable($0) }
+        /// 给用户看的字(提示、/reload 摘要)先抹过密钥
+        var redact: @Sendable (String) -> String = { $0 }
     }
 
     /// 别的线程要碰的:入口看到的动静找到插件,退出时收进程
@@ -33,6 +38,9 @@ actor PluginMounting {
         /// 开着、起得来的插件里能给 agent 用的动作
         var actions: [String: [PluginActionEntry]] = [:]
         var events: PluginEventSource?
+        /// 这次起来没套上沙箱的;提示过的另记,重起不再弹
+        var unsandboxed: Set<String> = []
+        var warned: Set<String> = []
     }
 
     private final class Shared: Sendable {
@@ -157,10 +165,35 @@ actor PluginMounting {
         }
         for service in running { await service.settled() }
         guard !installed.isEmpty else { return nil }
+        let unsandboxed = shared.board.withLock { $0.unsandboxed }
         let lines = installed.map { plugin in
-            plans[plugin.name, default: PluginPlan(verdict: .off)].line(plugin.name, state: state(of: plugin.name))
+            let plan = plans[plugin.name, default: PluginPlan(verdict: .off)]
+            let line = plan.line(plugin.name, state: state(of: plugin.name))
+            guard case .ready = plan.verdict, unsandboxed.contains(plugin.name) else { return line }
+            return line + "(没套上沙箱)"
         }
-        return "插件:" + lines.joined(separator: ";")
+        return parts.redact("插件:" + lines.joined(separator: ";"))
+    }
+
+    /// 给用户看的一行提示:原因里可能带着清单代进来的参数,先抹过密钥
+    private var notice: @Sendable (String) -> Void {
+        let (show, redact) = (parts.notice, parts.redact)
+        return { show(redact($0)) }
+    }
+
+    private var sandboxed: @Sendable (String, Bool) -> Void {
+        let (shared, notice) = (shared, notice)
+        return { name, applied in
+            let first = shared.board.withLock { board in
+                guard !applied else {
+                    board.unsandboxed.remove(name)
+                    return false
+                }
+                board.unsandboxed.insert(name)
+                return board.warned.insert(name).inserted
+            }
+            if first { notice("插件「\(name)」没套上沙箱,照常运行") }
+        }
     }
 
     /// 作者建议每次都问、或不允许的,这一版做不到照办:先不给 agent 用
@@ -194,7 +227,7 @@ actor PluginMounting {
         let folder = parts.root.appendingPathComponent(name, isDirectory: true)
         let launcher = PluginLauncher(plugin: name, folder: folder, code: codeDirectory(of: name),
                                       data: folder.appendingPathComponent("data", isDirectory: true), host: host())
-        let notice = parts.notice
+        let notice = notice
         let service = PluginService(
             launch: { [weak self] in try await self?.current(name) ?? .services([]) },
             connection: launcher,
@@ -234,9 +267,10 @@ actor PluginMounting {
                 guard let self else { throw PluginLaunchError("Vela 正在退出") }
                 return try await self.endpoint(for: process)
             },
-            watch: parts.watch, unwatch: parts.unwatch, log: parts.log, notice: parts.notice,
+            watch: parts.watch, unwatch: parts.unwatch, log: parts.log, notice: notice,
             leftovers: leftovers, processes: shared.processes,
-            lost: { [ledger] process in Task { await ledger.lose(process) } })
+            lost: { [ledger] process in Task { await ledger.lose(process) } },
+            sandboxUsable: parts.sandboxUsable, sandboxed: sandboxed)
     }
 
     // MARK: - /events 入口

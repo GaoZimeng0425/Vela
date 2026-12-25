@@ -22,7 +22,8 @@ struct PluginActionFlowTests {
       n=$(printf %s "$job" | sed -n 's/.*"action":"\\([a-z0-9]*\\)".*/\\1/p')
       [ -n "$n" ] || continue
       ok=true
-      case "$job" in *slow*) sleep 1 ;; esac
+      # 问出去的那句要晚一点回:回得太快会在问它的这一轮里就读到,测不到「叫醒」
+      case "$job" in *slow*|*list_files*) sleep 1 ;; esac
       case "$job" in *bad*) ok=false ;; esac
       body="{\\"action\\":\\"$n\\",\\"ok\\":$ok,\\"content\\":\\"回话-$n\\"}"
       curl -s -m 5 -H "Authorization: Bearer $VELA_EVENT_TOKEN" -d "$body" "$VELA_EVENT_URL" >/dev/null

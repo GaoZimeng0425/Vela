@@ -74,10 +74,9 @@ struct PluginLauncher: PluginConnecting {
     private func sandboxed(_ command: String, _ arguments: [String]) async -> (String, [String]) {
         let profile = WriteSandbox.profile(home: host.home, denying: [folder.deletingLastPathComponent(), folder],
                                            allowing: [data])
-        guard await WriteSandbox.isUsable(profile) else {
-            host.notice("插件「\(plugin)」这次没套上沙箱,照常运行")
-            return (command, arguments)
-        }
+        let usable = await host.sandboxUsable(profile)
+        host.sandboxed(plugin, usable)
+        guard usable else { return (command, arguments) }
         return (WriteSandbox.executable, ["-p", profile, command] + arguments)
     }
 }
@@ -104,6 +103,10 @@ struct PluginHost: Sendable {
     let processes: PluginProcesses
     /// 这个进程没了:它手上的动作要有个交代
     var lost: @Sendable (PluginProcessID) -> Void = { _ in }
+    /// 这份沙箱规则起得来吗
+    var sandboxUsable: @Sendable (String) async -> Bool = { await WriteSandbox.isUsable($0) }
+    /// 这个插件的进程这次套没套上沙箱
+    var sandboxed: @Sendable (String, Bool) -> Void = { _, _ in }
 }
 
 /// 在跑的进程名册:应用退出时一次收完。收过之后不让新的进来

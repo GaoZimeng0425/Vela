@@ -38,7 +38,7 @@ enum PluginEventRequest: Sendable, Equatable {
 
     /// 不合规回 400,正文写哪里不对
     static func parse(_ body: Data) -> Result<PluginEventRequest, WebhookResponse> {
-        guard !JSONDepth.exceedsLimit(body) else { return .failure(JSONDepth.refusal) }
+        if let response = JSONDepth.refusal(for: body) { return .failure(response) }
         guard case .object(let fields)? = try? JSONDecoder().decode(JSON.self, from: body) else {
             return refuse("正文要是一个 JSON 对象")
         }

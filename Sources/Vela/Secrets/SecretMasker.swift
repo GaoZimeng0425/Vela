@@ -32,6 +32,8 @@ actor SecretMasker {
     /// 还没存、不知道几号的密钥先拿它占位;金库发不到这么大的号
     private static let standIn = SecretRef.openingMark + String(repeating: "9", count: 18) + SecretRef.closingMark
 
+    var cachedCount: Int { cache.count }
+
     init(vault: any SecretVault) {
         self.vault = vault
     }
@@ -55,6 +57,24 @@ actor SecretMasker {
     /// 把认得出的密钥换成引用;存不进金库的换成占位符——宁可模型用不了,也不把真值发出去
     /// `bulk`:这段文字是外面送来的,里面认出的新密钥一律当成批的——名单满了先忘它们,挤不掉用户自己的
     func mask(_ text: String, bulk: Bool = false) async -> String {
+        await mask(text, bulk: bulk, allowance: Allowance(Self.newPerText), caching: true)
+    }
+
+    /// 还能新存几条密钥:一条事件的几百个字符串合用一份
+    final class Allowance: Sendable {
+        private let left: Mutex<Int>
+
+        init(_ count: Int) { left = Mutex(count) }
+
+        var count: Int { left.withLock { $0 } }
+        func take(_ used: Int) { left.withLock { $0 -= used } }
+    }
+
+    /// 事件的那一份额度
+    static func eventAllowance() -> Allowance { Allowance(newPerText) }
+
+    /// `caching`:换过的结果要不要留着(事件只来一次,几百个碎字符串只会把历史挤出去)
+    func mask(_ text: String, bulk: Bool, allowance: Allowance, caching: Bool) async -> String {
         guard !text.isEmpty else { return text }
         if known.watchRevision != cacheRevision {
             cache = [:]
@@ -62,18 +82,17 @@ actor SecretMasker {
         }
         if let known = cache[text] { return known }
         var stored = true
-        var budget = Self.newPerText
         for _ in 0..<Self.passLimit {
-            let (result, unknown) = scan(text, taking: budget)
+            let (result, unknown) = scan(text, taking: allowance.count)
             if unknown.isEmpty {
-                remember(result, for: text)
+                if caching { remember(result, for: text) }
                 return result
             }
             for value in unknown {
                 guard await store(value, bulk: bulk || unknown.count >= Self.bulkFrom) else { stored = false; break }
             }
             guard stored else { break }
-            budget -= unknown.count
+            allowance.take(unknown.count)
         }
         return known.replacingBare(in: SecretRedactor.replacingSecrets(in: text, minimumConfidence: .high) { [known] value in
             Self.readsVariable(value) ? nil : known[value]?.text ?? SecretRedactor.placeholder
@@ -106,7 +125,8 @@ actor SecretMasker {
 
     /// 整个值就是 `$VELA_SECRET_1`:这是取密钥的写法,不是密钥。值里还有别的字就不算
     private static func readsVariable(_ value: String) -> Bool {
-        value.wholeMatch(of: /["']?((Bearer|Basic) )?\$\{?VELA_SECRET_[0-9]{1,18}\}?["']?/) != nil
+        // 先查字面:成千上万个值逐个跑正则很慢
+        value.contains("VELA_SECRET_") && value.wholeMatch(of: /["']?((Bearer|Basic) )?\$\{?VELA_SECRET_[0-9]{1,18}\}?["']?/) != nil
     }
 
     private func store(_ value: String, bulk: Bool) async -> Bool {

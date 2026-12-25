@@ -1,5 +1,6 @@
 import Foundation
 import ProcessRunner
+import Synchronization
 
 /// 给别的常驻子进程(插件的 `services`,ADR-0045)套的同一张封写表:跑脚本的沙箱封什么这里就封什么,
 /// 外加调用方指定的几处,再在里面放行几个目录(后写的规则盖过先写的)。
@@ -16,8 +17,17 @@ public enum WriteSandbox {
         return ([ScriptSandbox.profile(home: home)] + rules).joined(separator: "\n")
     }
 
-    /// 这份规则起得来一条命令吗(起不来就只能不套)
+    private static let probed = Mutex<[String: Bool]>([:])
+
+    /// 这份规则起得来一条命令吗(起不来就只能不套)。同一份规则按进程只探一次;探到一半被取消的不记
     public static func isUsable(_ profile: String) async -> Bool {
+        if let known = probed.withLock({ $0[profile] }) { return known }
+        let usable = await probe(profile)
+        if !Task.isCancelled { probed.withLock { $0[profile] = usable } }
+        return usable
+    }
+
+    private static func probe(_ profile: String) async -> Bool {
         guard FileManager.default.isExecutableFile(atPath: executable),
               let probe = try? SystemProcess(executable: executable, arguments: ["-p", profile, "/usr/bin/true"],
                                              mergeOutput: true),

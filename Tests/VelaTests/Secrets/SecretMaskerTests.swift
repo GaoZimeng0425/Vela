@@ -126,9 +126,42 @@ struct SecretMaskerTests {
     func eventSecretsAreBulk() async {
         let masker = SecretMasker(vault: InMemoryVault())
         _ = await masker.mask("password=Tr0ub4dor-3x")
-        let strings = (0..<250).map { JSON.string("password=Zx81-real-pw\($0)") }
-        _ = await masker.mask(SourceEvent(id: "1", type: "plugin.a", body: .array(strings)))
+        await Self.flood(masker)
         #expect(await masker.mask("echo 3: Tr0ub4dor-3x") == "echo 3: ⟦secret:1⟧")
+    }
+
+    /// 外来的 250 个假密钥,分 5 条事件(一条最多记 50 个)
+    private static func flood(_ masker: SecretMasker) async {
+        for round in 0..<5 {
+            let strings = (0..<50).map { JSON.string("password=Zx81-real-pw\(round)x\($0)") }
+            _ = await masker.mask(SourceEvent(id: "\(round)", type: "plugin.a", body: .array(strings)))
+        }
+    }
+
+    @Test("打字、语音、定时事件里认出的是用户自己的:不算成批", arguments: ["input.typed", "input.utterance", "schedule.daily"])
+    func ownInputIsNotBulk(type: String) async {
+        let masker = SecretMasker(vault: InMemoryVault())
+        _ = await masker.mask(SourceEvent(id: "a", type: type, body: .string("password=Tr0ub4dor-3x")))
+        await Self.flood(masker)
+        #expect(await masker.mask("echo: Tr0ub4dor-3x") == "echo: ⟦secret:1⟧")
+        // 名单里已经是 200 条不成批的:新打的这条也不能当场被忘掉
+        let full = SecretMasker(vault: InMemoryVault())
+        for index in 0..<200 { _ = await full.mask("password=Own7-secret-\(index)x") }
+        _ = await full.mask(SourceEvent(id: "b", type: type, body: .string("password=Zx81-new-typed")))
+        #expect(await !full.mask("echo: Zx81-new-typed").contains("Zx81-new-typed"))
+    }
+
+    @Test("一条事件里几百个字符串各带一个密钥:整条最多记 50 个,其余换占位符,事件的文字不进缓存")
+    func secretsPerEvent() async throws {
+        let vault = InMemoryVault()
+        let masker = SecretMasker(vault: vault)
+        let strings = (0..<999).map { JSON.string("password=Zx81-real-pw\($0)") }
+        let masked = await masker.mask(SourceEvent(id: "1", type: "plugin.a", summary: "x", body: .array(strings)))
+        guard case .array(let items) = masked.body else { return }
+        #expect(!items.contains { "\($0)".contains("Zx81-real-pw") })
+        #expect(try await vault.resolve(#require(SecretRef(id: 50))) != nil)
+        #expect(try await vault.resolve(#require(SecretRef(id: 51))) == nil)
+        #expect(await masker.cachedCount == 0)
     }
 
     @Test("撤掉盯着的:之后冒出来不再当密钥;再盯别的照样认")

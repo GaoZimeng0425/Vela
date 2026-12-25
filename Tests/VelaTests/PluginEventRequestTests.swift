@@ -68,6 +68,29 @@ struct PluginEventRequestTests {
         #expect(refusal(#"{"id":"1","content":"\"\#(String(repeating: "[{", count: 200))"}"#) == nil)
     }
 
+    @Test("UTF-16、UTF-32(带不带 BOM)都 400:限深按 UTF-8 数,别的编码里引号字节能让后面的括号不数;UTF-8 带 BOM 照收",
+          arguments: [String.Encoding.utf16LittleEndian, .utf16BigEndian, .utf16, .utf32LittleEndian, .utf32BigEndian, .utf32])
+    func otherEncodings(encoding: String.Encoding) throws {
+        let deep = String(repeating: "[", count: 200) + String(repeating: "]", count: 200)
+        let body = try #require("{\"id\":\"1\",\"content\":\"∀\",\"x\":\(deep)}".data(using: encoding))
+        guard case .failure(let response) = PluginEventRequest.parse(body) else {
+            Issue.record("收下了")
+            return
+        }
+        #expect(response.status == 400)
+    }
+
+    @Test("UTF-8 带 BOM 照收;BOM 或空白后面的深嵌套照拦")
+    func byteOrderMark() {
+        let bom = Data([0xEF, 0xBB, 0xBF])
+        guard case .success = PluginEventRequest.parse(bom + Data(#"{"id":"1","content":"x"}"#.utf8)) else {
+            Issue.record("没收")
+            return
+        }
+        let deep = Data((String(repeating: "[", count: 5000) + String(repeating: "]", count: 5000)).utf8)
+        #expect(JSONDepth.refusal(for: bom + Data(" \n".utf8) + deep) != nil)
+    }
+
     @Test("回结果:action、ok、content 都要")
     func resultFields() {
         #expect(refusal(#"{"action":"k1","content":"x"}"#) == 400)

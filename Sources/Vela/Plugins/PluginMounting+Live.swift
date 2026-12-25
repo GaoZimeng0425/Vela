@@ -23,7 +23,8 @@ extension PluginMounting {
             log: { DebugLog.write(secrets.redactForDisk($0)) },
             notice: chat,
             reveal: { await reveal($0, with: secrets) },
-            screen: { await screen($0, with: secrets) }))
+            screen: { await screen($0, with: secrets) },
+            redact: { secrets.redactForDisk($0) }))
     }
 
     /// 交给服务之前把参数里的密钥引用换成真值;缺一个就不交

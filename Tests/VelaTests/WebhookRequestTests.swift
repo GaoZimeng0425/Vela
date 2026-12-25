@@ -28,6 +28,19 @@ struct WebhookRequestTests {
         #expect(WebhookResponse.busy.retryAfter != nil && WebhookResponse.unavailable.retryAfter != nil)
     }
 
+    @Test("纯文本正文里没配对的括号不算嵌套,照字符串收;带 0x00 的 400")
+    func plainTextBrackets() throws {
+        func response(_ body: Data) throws -> Int {
+            let parsed = try WebhookRequest.parseHead(head(signedLines(body))).get()
+            let prepared = try WebhookRequest.prepare(parsed, webhooks: webhooks).get()
+            if case .failure(let response) = WebhookRequest.event(prepared, body: body, now: Date()) { return response.status }
+            return 202
+        }
+        #expect(try response(Data(("日志: " + String(repeating: "[{", count: 200)).utf8)) == 202)
+        #expect(try response(Data((" \n" + String(repeating: "[", count: 200)).utf8)) == 400)
+        #expect(try response(try #require("[1]".data(using: .utf16LittleEndian))) == 400)
+    }
+
     private func signedLines(_ body: Data, delivery: String = "d-1") -> [String] {
         ["Host: 127.0.0.1", "Content-Length: \(body.count)", "X-Vela-Delivery: \(delivery)",
          "X-Vela-Signature: \(WebhookSignature.header(body: body, secret: Self.secret))"]

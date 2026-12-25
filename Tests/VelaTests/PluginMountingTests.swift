@@ -25,20 +25,24 @@ private struct Fixture {
     let notices = Collected<String>()
     let mounting: PluginMounting
 
-    init() throws {
+    init(sandbox: (@Sendable (String) async -> Bool)? = nil,
+         redact: @escaping @Sendable (String) -> String = { $0 }) throws {
         base = TestTempRoot.url.appendingPathComponent("plugin-mounting-\(UUID().uuidString)")
         root = base.appendingPathComponent("plugins")
         code = base.appendingPathComponent("code/folder-watch")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let (delivered, watched, unwatched, logs, notices) = (delivered, watched, unwatched, logs, notices)
-        mounting = PluginMounting(.init(
+        var parts = PluginMounting.Parts(
             root: root, home: base,
             environment: { ["HOME": "/nowhere", "PATH": "/usr/bin:/bin"] },
             deliver: { event in
                 delivered.add(event)
                 return .duplicate
             },
-            watch: watched.add, unwatch: unwatched.add, log: logs.add, notice: notices.add))
+            watch: watched.add, unwatch: unwatched.add, log: logs.add, notice: notices.add)
+        if let sandbox { parts.sandboxUsable = sandbox }
+        parts.redact = redact
+        mounting = PluginMounting(parts)
     }
 
     func install(_ name: String = "folder-watch", script: String, enabled: Bool = true, extra: String = "") throws {
@@ -89,6 +93,22 @@ struct PluginMountingTests {
             try? await Task.sleep(for: .milliseconds(10))
         }
         return false
+    }
+
+    @Test("沙箱套不上:照常跑,摘要里一直写着;连着重起只提示一次;提示与摘要都抹过密钥")
+    func unsandboxed() async throws {
+        let fixture = try Fixture(sandbox: { _ in false },
+                                  redact: { $0.replacingOccurrences(of: "folder-watch", with: "[抹]") })
+        try fixture.install(script: "cat > /dev/null")
+        let first = try #require(await fixture.mounting.reload())
+        #expect(first.contains("没套上沙箱") && !first.contains("folder-watch"))
+        #expect(fixture.running().count == 1)
+        try fixture.install(script: "cat > /dev/null", extra: #","env":{"A":"1"}"#)
+        #expect(try #require(await fixture.mounting.reload()).contains("没套上沙箱"))
+        #expect(try #require(await fixture.mounting.reload()).contains("没套上沙箱"))
+        #expect(fixture.notices.all.filter { $0.contains("没套上沙箱") }.count == 1)
+        #expect(!fixture.notices.all.contains { $0.contains("folder-watch") })
+        await fixture.finish()
     }
 
     @Test("一个插件也没有:摘要里没有它,什么也不起")

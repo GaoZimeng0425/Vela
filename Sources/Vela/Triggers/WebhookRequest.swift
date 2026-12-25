@@ -205,7 +205,7 @@ enum WebhookRequest {
         guard WebhookSignature.isValid(prepared.signature, body: body, secret: secret) else {
             return .failure(WebhookResponse(status: 401, message: "签名不对"))
         }
-        guard !JSONDepth.exceedsLimit(body) else { return .failure(JSONDepth.refusal) }
+        if let response = JSONDepth.refusal(for: body) { return .failure(response) }
         let trigger = prepared.trigger
         let payload = (try? JSONDecoder().decode(JSON.self, from: body)) ?? .string(String(decoding: body, as: UTF8.self))
         return .success(SourceEvent(
