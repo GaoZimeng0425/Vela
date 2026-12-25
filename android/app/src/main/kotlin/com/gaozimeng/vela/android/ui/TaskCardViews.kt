@@ -25,6 +25,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.gaozimeng.vela.android.approvals.ApprovalHold
+import com.gaozimeng.vela.android.approvals.withVisibleMarks
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import com.gaozimeng.vela.android.proto.TaskCard
@@ -113,10 +115,31 @@ fun TaskApprovalBar(
                 )
                 ApprovalMore(request = request, open = moreOpen, onToggle = { moreOpen = !moreOpen })
             }
-            Text(text = request.question, style = VelaType.body, color = VelaColors.primary)
+            Text(text = request.question.withVisibleMarks(), style = VelaType.body, color = VelaColors.primary)
             ApprovalCommand(request.command)
             ApprovalActions(request = request, moreOpen = moreOpen, enabled = !answering, onAnswer = onAnswer)
         }
+    }
+}
+
+/** 任务卡上放行那一格:点过放行是撤回那一行(与对话页同一份 [ApprovalHeldCard]),还在等是放行条 */
+@Composable
+internal fun CardApproval(
+    taskId: String,
+    hold: ApprovalHold?,
+    pending: ApprovalRequest?,
+    now: Long,
+    onAnswer: ((ApprovalDecision) -> Unit)?,
+    answering: Boolean,
+) {
+    val held = hold?.takeIf { it.card.taskId == taskId }
+    val asked = pending?.takeIf { it.taskId == taskId && onAnswer != null }
+    if (held == null && asked == null) return
+    Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
+    if (held != null) {
+        ApprovalHeldCard(held)
+    } else if (asked != null && onAnswer != null) {
+        TaskApprovalBar(request = asked, now = now, onAnswer = onAnswer, answering = answering)
     }
 }
 
@@ -150,6 +173,8 @@ fun TaskCardView(
     stopping: Boolean = false,
     answering: Boolean = false,
     showUsage: Boolean = true,
+    /** 点过放行的那张:卡上换成「撤回」那一行 */
+    hold: ApprovalHold? = null,
 ) {
     val stopStep = rememberTwoStep()
     PressTarget(onClick = onOpen, modifier = modifier.fillMaxWidth()) {
@@ -222,10 +247,7 @@ fun TaskCardView(
                 )
             }
             // 等放行:卡上出放行条(同一件任务一次只挂一张,按任务号对上)
-            if (pendingApproval != null && onAnswerApproval != null && pendingApproval.taskId == card.taskId) {
-                Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
-                TaskApprovalBar(request = pendingApproval, now = now, onAnswer = onAnswerApproval, answering = answering)
-            }
+            CardApproval(card.taskId, hold, pendingApproval, now, onAnswerApproval, answering)
         }
     }
 }

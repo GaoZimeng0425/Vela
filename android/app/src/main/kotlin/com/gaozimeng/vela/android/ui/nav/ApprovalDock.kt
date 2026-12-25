@@ -66,6 +66,7 @@ internal fun ApprovalState.forDock(
 ): ApprovalState =
     copy(
         pending = pending.filter { it.requestId !in onCards },
+        held = held.filter { it.card.requestId !in onCards },
         endings = endings.filter { it.resolved.requestId in shown },
     )
 
@@ -83,7 +84,8 @@ internal fun ApprovalDock(
     highlightId: String? = null,
     now: Long = System.currentTimeMillis(),
 ) {
-    val wanted = visible && (state.pending.isNotEmpty() || state.endings.isNotEmpty() || notice != null)
+    val wanted =
+        visible && (state.pending.isNotEmpty() || state.held.isNotEmpty() || state.endings.isNotEmpty() || notice != null)
     // 往下落的时候状态里多半已经空了:留着最后的样子落完
     val last = remember { LastShown() }
     if (wanted) {

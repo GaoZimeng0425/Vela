@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.gaozimeng.vela.android.approvals.ApprovalHold
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import com.gaozimeng.vela.android.proto.TaskCard
@@ -56,6 +57,7 @@ fun TaskDetailScreen(
     onBack: (() -> Unit)? = null,
     pendingApproval: ApprovalRequest? = null,
     onAnswerApproval: ((ApprovalDecision) -> Unit)? = null,
+    hold: ApprovalHold? = null,
     /** 点「由…派出」与「它派出的」那几行:进那件的详情 */
     onOpenTask: (String) -> Unit = {},
     answering: Boolean = false,
@@ -103,6 +105,7 @@ fun TaskDetailScreen(
                         loadFailed = loadFailed,
                         pendingApproval = pendingApproval,
                         onAnswerApproval = onAnswerApproval,
+                        hold = hold,
                         onStop = { model.stop(taskId) },
                         onOpenStep = { callId -> model.openStep(taskId, callId) },
                         modifier = Modifier.weight(1f),
@@ -157,6 +160,7 @@ internal fun TaskDetailList(
     disconnected: Boolean = false,
     onNote: ((String) -> Unit)? = null,
     onTop: Boolean = true,
+    hold: ApprovalHold? = null,
 ) {
     var expanded by rememberSaveable(card.taskId) { mutableStateOf(false) }
     Column(modifier.fillMaxWidth()) {
@@ -202,10 +206,7 @@ internal fun TaskDetailList(
                         Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
                         Text(text = taskUsageLine(card.usage), style = VelaType.caption, color = VelaColors.textTertiary)
                     }
-                    if (pendingApproval != null && onAnswerApproval != null && pendingApproval.taskId == card.taskId) {
-                        Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
-                        TaskApprovalBar(request = pendingApproval, now = now, onAnswer = onAnswerApproval, answering = answering)
-                    }
+                    CardApproval(card.taskId, hold, pendingApproval, now, onAnswerApproval, answering)
                 }
             }
             // 整份还没到、流上的卡又只带了部分步进:说一声(取不到就照实说)

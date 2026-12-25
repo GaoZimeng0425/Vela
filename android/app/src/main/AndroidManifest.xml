@@ -62,6 +62,22 @@
             android:name=".service.ApprovalWatchService"
             android:exported="false"
             android:foregroundServiceType="remoteMessaging" />
+
+        <!-- 通知上「拒绝」「放行」两粒按钮。都不导出:只有应用自己发出的 PendingIntent 进得来 -->
+        <receiver
+            android:name=".service.ApprovalActionReceiver"
+            android:exported="false" />
+
+        <!-- Android 11 上放行先解锁:透明的一页,盖在锁屏上请系统解锁(service/ApprovalUnlockActivity.kt)。
+             单独一个任务栈、不进最近任务;转屏之类不重建,免得解锁的回调丢在旧页上 -->
+        <activity
+            android:name=".service.ApprovalUnlockActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|fontScale|density"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     </application>
 
 </manifest>

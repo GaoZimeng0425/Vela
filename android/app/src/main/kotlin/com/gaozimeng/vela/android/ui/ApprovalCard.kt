@@ -28,6 +28,7 @@ import com.gaozimeng.vela.android.approvals.ApprovalNotice
 import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.approvals.ENDING_DISPLAY_MS
 import com.gaozimeng.vela.android.approvals.approvalRemainingText
+import com.gaozimeng.vela.android.approvals.withVisibleMarks
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import com.gaozimeng.vela.android.ui.components.GlassCard
@@ -55,6 +56,9 @@ fun approvalNoticeText(notice: ApprovalNotice): String =
     when (notice) {
         ApprovalNotice.AlwaysNotOffered -> "这次说不清「始终允许」的范围,请选放行或拒绝"
         ApprovalNotice.AnswerFailed -> "没答上,请再试一次"
+        ApprovalNotice.Ended -> "这件事已经结束,没有发出"
+        ApprovalNotice.Expired -> "超时了,没有放行"
+        ApprovalNotice.Changed -> "内容变了,没有发出,请再看一眼"
     }
 
 @Composable
@@ -100,9 +104,13 @@ fun ApprovalStack(
             }
         }
         slots.forEach { slot ->
-            slots.SlotView(slot) { ending ->
+            slots.SlotView(slot) { face ->
+                val ending = face.ending
+                val hold = face.hold
                 if (ending != null) {
                     ApprovalEndingCard(ending)
+                } else if (hold != null) {
+                    ApprovalHeldCard(hold)
                 } else {
                     val card = slot.card ?: return@SlotView
                     ApprovalCard(
@@ -172,7 +180,7 @@ fun ApprovalCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(text = card.question, style = VelaType.body, color = VelaColors.primary)
+            Text(text = card.question.withVisibleMarks(), style = VelaType.body, color = VelaColors.primary)
             ApprovalCommand(card.command)
             ApprovalActions(
                 request = card,

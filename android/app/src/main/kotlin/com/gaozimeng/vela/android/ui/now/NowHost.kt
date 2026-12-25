@@ -6,15 +6,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.gaozimeng.vela.android.approvals.ApprovalHold
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
+import com.gaozimeng.vela.android.tasks.answeredTasks
 import com.gaozimeng.vela.android.ui.TaskNoticeBar
 
 /**
@@ -29,6 +32,8 @@ internal fun NowHost(
     onClose: () -> Unit,
     onOpenTask: (String) -> Unit,
     pendings: List<ApprovalRequest>,
+    /** 点过放行、还能撤回或正在发的几张 */
+    holds: List<ApprovalHold>,
     answeringIds: Set<String>,
     onAnswer: (String, ApprovalDecision) -> Unit,
     /** 连不上:条上写停在几点的进度 */
@@ -45,7 +50,13 @@ internal fun NowHost(
     val sheet = rememberNowSheetState(open)
     val focus = LocalFocusManager.current
     LaunchedEffect(open) { if (open) focus.clearFocus() }
-    val line = rememberNowLine(state.cards, pendings, offline)
+    // 与这一帧的卡一起算出来:晚一帧条会闪一下
+    val past = remember { Answered() }
+    val answered =
+        remember(state.cards, pendings, holds) {
+            answeredTasks(past.ids, state.cards, pendings, holds.map { it.card }).also { past.ids = it }
+        }
+    val line = rememberNowLine(state.cards, pendings, offline, answered)
 
     Box(modifier.fillMaxSize().onSizeChanged { sheet.height = (it.height * HEIGHT_FRACTION).toInt() }) {
         Box(if (open) Modifier.clearAndSetSemantics {} else Modifier) {
@@ -63,6 +74,8 @@ internal fun NowHost(
                     onStopTask = tasks::stop,
                     onLoadOlder = tasks::loadOlderFinished,
                     pendings = pendings,
+                    holds = holds,
+                    answered = answered,
                     onAnswer = { request, decision -> onAnswer(request.requestId, decision) },
                     stopping = stopping,
                     answeringIds = answeringIds,
@@ -73,4 +86,8 @@ internal fun NowHost(
             }
         }
     }
+}
+
+private class Answered {
+    var ids: Set<String> = emptySet()
 }

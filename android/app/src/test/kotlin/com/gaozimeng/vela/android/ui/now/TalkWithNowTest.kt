@@ -71,8 +71,10 @@ class TalkWithNowTest {
         shadowOf(application.packageManager).addResolveInfoForIntent(Intent(RecognitionService.SERVICE_INTERFACE), info)
     }
 
+    private var holdMs = 0L
+
     private fun show(): VelaAppFixture {
-        val app = VelaAppFixture(rows = 6, tasks = tasks)
+        val app = VelaAppFixture(rows = 6, tasks = tasks, holdMs = holdMs)
         compose.setContent { VelaTheme { VelaApp(app.model, app.chat, app.tasks, app.commands, app.approvals) } }
         compose.waitForIdle()
         return app
@@ -179,6 +181,42 @@ class TalkWithNowTest {
 
         compose.onNodeWithTag("composer-field", useUnmergedTree = true).assertTextContains("主框里的半句")
         compose.onNodeWithText("捎话里的半句").assertDoesNotExist()
+    }
+
+    @Test
+    fun aNewApprovalCardInterruptsAndSendsNothing() {
+        val app = show()
+        holdAndSay("说到一半")
+
+        app.ask(request("r", task = "a"))
+        compose.waitForIdle()
+        liftAndSettle()
+
+        assertStoppedAndKept(app, "说到一半")
+    }
+
+    /** 撤回把卡放回来:说着话的这一次照被打断处理,撤回照样算数 */
+    @Test
+    fun takingAnAllowBackWhileTalkingDoesBothCleanly() {
+        holdMs = 60_000
+        val app = show()
+        app.ask(request("r", task = "a"))
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("放行").performClick()
+        compose.waitForIdle()
+        holdAndSay("说到一半")
+
+        compose.onNodeWithText("撤回").performTouchInput {
+            down(1, center)
+            up(1)
+        }
+        compose.waitForIdle()
+        liftAndSettle()
+
+        assertStoppedAndKept(app, "说到一半")
+        compose.onNodeWithText("放行").assertExists()
+        assertEquals(emptyList<Any>(), app.answerer.answers)
     }
 
     /** 最挤的样子:小屏、大字,放行卡、「现在」条、听写面板叠在一起。截图入基线 */

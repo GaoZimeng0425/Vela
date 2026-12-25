@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.gaozimeng.vela.android.approvals.ApprovalHold
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import com.gaozimeng.vela.android.proto.TaskCard
@@ -46,13 +47,19 @@ internal fun NowList(
     onAnswer: (ApprovalRequest, ApprovalDecision) -> Unit = { _, _ -> },
     stopping: Set<String> = emptySet(),
     answeringIds: Set<String> = emptySet(),
+    holds: List<ApprovalHold> = emptyList(),
+    answered: Set<String> = emptySet(),
 ) {
     if (state.cards.isEmpty() && state.olderFinished.isEmpty()) {
         EmptyNow(modifier)
         return
     }
     val lineage = remember(state.cards, state.olderFinished) { TaskLineage(state) }
-    val sections = remember(state.cards, pendings) { nowSections(state.cards, pendings.mapTo(HashSet()) { it.taskId }) }
+    // 点过放行的那张留在原处,「撤回」不从手指底下跑掉;只是不再算进「等你」的数
+    val sections =
+        remember(state.cards, pendings, holds, answered) {
+            nowSections(state.cards, pendings.map { it.taskId }.toSet() + holds.map { it.card.taskId } + answered)
+        }
     val card: @Composable (TaskCard) -> Unit = { card ->
         val pending = pendings.firstOrNull { it.taskId == card.taskId }
         TaskCardView(
@@ -65,6 +72,7 @@ internal fun NowList(
             stopping = card.taskId in stopping,
             answering = pending?.requestId in answeringIds,
             pendingApproval = pending,
+            hold = holds.firstOrNull { it.card.taskId == card.taskId },
             onAnswerApproval = pending?.let { request -> { decision -> onAnswer(request, decision) } },
             showUsage = false,
         )
@@ -74,7 +82,7 @@ internal fun NowList(
         contentPadding = PaddingValues(vertical = DesignTokens.Spacing.sm.dp),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp),
     ) {
-        section("等你", sections.waiting, card)
+        section("等你", sections.waiting, card, count = sections.waiting.count { it.taskId !in answered })
         section("在做", sections.working, card)
         section("刚做完", sections.done, card)
         section("更早的", state.olderFinished, card)
@@ -89,9 +97,10 @@ private fun LazyListScope.section(
     title: String,
     cards: List<TaskCard>,
     content: @Composable (TaskCard) -> Unit,
+    count: Int = cards.size,
 ) {
     if (cards.isEmpty()) return
-    item(key = "header-$title") { TaskSectionHeader(text = title, count = cards.size) }
+    item(key = "header-$title") { TaskSectionHeader(text = title, count = count.takeIf { it > 0 }) }
     items(cards, key = { it.taskId }) { content(it) }
 }
 

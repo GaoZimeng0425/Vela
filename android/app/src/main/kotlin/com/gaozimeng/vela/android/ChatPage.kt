@@ -30,7 +30,8 @@ internal fun ChatPage(
 ) {
     val linkState by model.linkState.collectAsStateWithLifecycle()
     val nowOpen by model.nowOpen.collectAsStateWithLifecycle()
-    val approvalState by approvals.state.collectAsStateWithLifecycle()
+    // 界面看的那一份:点过放行的卡挪到 held,发出去之前能撤回
+    val approvalState by approvals.visible.collectAsStateWithLifecycle()
     val answering by approvals.answering.collectAsStateWithLifecycle()
     val approvalNotice by approvals.notice.collectAsStateWithLifecycle()
     val highlight by model.highlight.collectAsStateWithLifecycle()
@@ -46,6 +47,7 @@ internal fun ChatPage(
             onClose = model::closeBoard,
             onOpenTask = model::openTask,
             pendings = approvalState.pending,
+            holds = approvalState.held,
             answeringIds = answering,
             onAnswer = approvals::answer,
             offline = linkState !is LinkState.Connected,

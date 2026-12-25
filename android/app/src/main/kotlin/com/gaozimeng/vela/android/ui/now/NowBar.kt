@@ -62,6 +62,7 @@ internal fun rememberNowLine(
     cards: List<TaskCard>,
     pending: List<ApprovalRequest>,
     offline: Boolean,
+    answered: Set<String> = emptySet(),
 ): NowLine? {
     // 刚做完的那件与卡在同一次计算里给出:晚一帧的话,条会先闪一下收起或别的任务
     val watched = remember { Watched() }
@@ -76,7 +77,10 @@ internal fun rememberNowLine(
 
     // 几件一起在做时盯住一件,走一步就换的话条会来回跳;盯满 [FOCUS_HOLD_MS] 才轮到别的
     var focus by remember { mutableStateOf<String?>(null) }
-    val line = remember(cards, pending, offline, finished, focus) { nowLine(cards, pending, offline, finished, focus) }
+    val line =
+        remember(cards, pending, offline, finished, focus, answered) {
+            nowLine(cards, pending, offline, finished, focus, answered)
+        }
     val onScreen = line?.takeIf { it.tone == NowTone.Working || it.tone == NowTone.Stalled }?.taskId
     // 到点放开后哪怕还是同一件,也要重新盯上、重新计时
     LaunchedEffect(onScreen, focus) { if (onScreen != null) focus = onScreen }

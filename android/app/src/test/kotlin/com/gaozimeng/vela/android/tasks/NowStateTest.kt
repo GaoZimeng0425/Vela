@@ -91,4 +91,22 @@ class NowStateTest {
         val odd = card("odd", TaskColumn.TASK_COLUMN_UNSPECIFIED, "未知", "认不得的列", "desktop")
         assertEquals(listOf("odd"), nowSections(listOf(odd), emptySet()).working.map { it.taskId })
     }
+
+    @Test
+    fun anAllowedCardStopsCountingUntilItIsTakenBack() {
+        val awaiting = card("a", TaskColumn.TASK_COLUMN_AWAITING_APPROVAL, "等放行", "清缓存", "desktop")
+        val asked = ApprovalRequest.newBuilder().setRequestId("r").setTaskId("a").build()
+
+        val held = answeredTasks(emptySet(), listOf(awaiting), emptyList(), listOf(asked))
+        assertEquals("1 件", nowLine(listOf(awaiting), emptyList(), answered = held)!!.badge)
+        // 发出去、结局先到:卡还没挪走,照样不算
+        val sent = answeredTasks(held, listOf(awaiting), emptyList(), emptyList())
+        assertEquals(setOf("a"), sent)
+        // 撤回:又挂回来
+        val undone = answeredTasks(held, listOf(awaiting), listOf(asked), emptyList())
+        assertEquals("等你 1", nowLine(listOf(awaiting), listOf(asked), answered = undone)!!.badge)
+        // 卡挪走了就忘掉:这件下次再等放行照样算
+        val moved = card("a", TaskColumn.TASK_COLUMN_RUNNING, "进行中", "清缓存", "desktop")
+        assertEquals(emptySet<String>(), answeredTasks(sent, listOf(moved), emptyList(), emptyList()))
+    }
 }
