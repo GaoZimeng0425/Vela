@@ -52,24 +52,24 @@ class StopConfirmTest {
     @Test
     fun theSecondTapStopsIt() {
         showDetail()
-        compose.onNodeWithText("停止这件任务").performClick()
+        compose.onNodeWithText("停下").performClick()
         compose.mainClock.advanceTimeBy(600)
         assertEquals(0, stops)
         compose.onNodeWithText(STOP_FOR_REAL).performClick()
         compose.mainClock.advanceTimeBy(600)
         assertEquals(1, stops)
-        compose.onNodeWithText("停止这件任务").assertExists()
+        compose.onNodeWithText("停下").assertExists()
     }
 
     @Test
     fun itTurnsBackAfterTwoSeconds() {
         showDetail()
-        compose.onNodeWithText("停止这件任务").performClick()
+        compose.onNodeWithText("停下").performClick()
         compose.mainClock.advanceTimeBy(1_500)
         compose.onNodeWithText(STOP_FOR_REAL).assertExists()
         compose.mainClock.advanceTimeBy(1_500)
         compose.onNodeWithText(STOP_FOR_REAL).assertDoesNotExist()
-        compose.onNodeWithText("停止这件任务").assertExists()
+        compose.onNodeWithText("停下").assertExists()
         assertEquals(0, stops)
     }
 
@@ -130,7 +130,7 @@ class StopConfirmTest {
             }
         }
         compose.mainClock.autoAdvance = false
-        compose.onNodeWithText("停止这件任务").performClick()
+        compose.onNodeWithText("停下").performClick()
         compose.mainClock.advanceTimeBy(600)
         compose.runOnUiThread { shown = card("q", TaskColumn.TASK_COLUMN_RUNNING, "进行中", "另一件", "desktop") }
         compose.waitForIdle()

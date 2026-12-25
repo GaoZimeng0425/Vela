@@ -327,6 +327,7 @@ internal fun TaskDetailRunningPreview() {
                 onAnswerApproval = null,
                 onStop = {},
                 onOpenStep = {},
+                onNote = {},
             )
         }
     }
@@ -379,6 +380,7 @@ internal fun TaskDetailApprovalPreview() {
                 onAnswerApproval = {},
                 onStop = {},
                 onOpenStep = {},
+                onNote = {},
             )
         }
     }
@@ -445,6 +447,7 @@ internal fun TaskDetailFailedPreview() {
                 onAnswerApproval = null,
                 onStop = null,
                 onOpenStep = {},
+                onNote = {},
             )
         }
     }

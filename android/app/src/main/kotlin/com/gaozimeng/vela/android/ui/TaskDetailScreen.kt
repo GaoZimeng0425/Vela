@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,7 +19,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,17 +35,16 @@ import com.gaozimeng.vela.android.tasks.TaskKinship
 import com.gaozimeng.vela.android.tasks.TaskLineage
 import com.gaozimeng.vela.android.tasks.taskMetaLine
 import com.gaozimeng.vela.android.tasks.taskUsageLine
-import com.gaozimeng.vela.android.ui.components.CapsuleButton
 import com.gaozimeng.vela.android.ui.components.GlassCard
 import com.gaozimeng.vela.android.ui.components.PageHeader
-import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
+import com.gaozimeng.vela.android.ui.theme.TouchTarget
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
 
 /**
- * 卡详情(整页):说明与元信息、在跑或排队的卡上的「停止」、等放行时的放行条、全部步进(旧 → 新,
- * 带 call_id 的可点开全文)、经手记录。点开时取整份(GetTask,流上只有最近 20 步);取到之前先用
+ * 卡详情(整页):最上面「现在」这一步,再是说明与元信息、等放行时的放行条;步骤收成几句,点开才逐步列
+ * (带 call_id 的可点开全文,经手记录跟在后面);底下「停下」与「捎句话」([TaskDetailBar])。点开时取整份(GetTask,流上只有最近 20 步);取到之前先用
  * 流上的卡垫着,没垫的就「读取中」。
  */
 @Composable
@@ -61,6 +61,10 @@ fun TaskDetailScreen(
     answering: Boolean = false,
     /** 是不是最上面那页:一步的全文与本地提示只有它出(一叠详情共用一份状态) */
     onTop: Boolean = true,
+    /** 连着 Mac 没有:只决定捎话发出后那一声怎么说 */
+    online: Boolean = true,
+    /** 捎话:交给对话页那条发话;null 就不出「捎句话」 */
+    onNote: ((String) -> Unit)? = null,
 ) {
     LaunchedEffect(taskId) { model.openTask(taskId) }
     val state by model.tasks.collectAsStateWithLifecycle()
@@ -78,7 +82,7 @@ fun TaskDetailScreen(
     Box(modifier.fillMaxSize().background(VelaColors.backdrop)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             PageHeader(
-                title = card?.instruction?.ifBlank { taskId } ?: taskId,
+                title = "任务",
                 onBack = onBack,
             )
             if (card == null) {
@@ -105,6 +109,9 @@ fun TaskDetailScreen(
                         onOpenTask = onOpenTask,
                         stopping = taskId in stopping,
                         answering = answering,
+                        online = online,
+                        onNote = onNote,
+                        onTop = onTop,
                     )
                 }
             }
@@ -118,6 +125,8 @@ fun TaskDetailScreen(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
+                    // 让出底下那一排按钮
+                    .padding(bottom = TouchTarget + DesignTokens.Spacing.lg.dp)
                     .padding(DesignTokens.Spacing.lg.dp),
             )
         }
@@ -142,117 +151,115 @@ internal fun TaskDetailList(
     onOpenTask: (String) -> Unit = {},
     stopping: Boolean = false,
     answering: Boolean = false,
+    online: Boolean = true,
+    onNote: ((String) -> Unit)? = null,
+    onTop: Boolean = true,
 ) {
-    LazyColumn(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding =
-        PaddingValues(
-            start = DesignTokens.Spacing.lg.dp,
-            end = DesignTokens.Spacing.lg.dp,
-            top = DesignTokens.Spacing.xs.dp,
-            bottom = DesignTokens.Spacing.xxl.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp),
-    ) {
-        item(key = "head") {
-            GlassCard(Modifier.fillMaxWidth()) {
-                Text(
-                    text = card.instruction.ifBlank { card.taskId },
-                    style = VelaType.bodyStrong,
-                    color = VelaColors.primary,
-                )
-                Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
-                Text(
-                    text = taskMetaLine(card, now),
-                    style = VelaType.caption,
-                    color = VelaColors.textSecondary,
-                )
-                kinship.dispatcherLine?.let { line ->
-                    Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
-                    val parent = kinship.dispatcherId
-                    TaskKinshipLine(
-                        text = line,
-                        color = if (parent == null) VelaColors.textSecondary else VelaColors.primary,
-                        onClick = parent?.let { { onOpenTask(it) } },
+    var expanded by rememberSaveable(card.taskId) { mutableStateOf(false) }
+    Column(modifier.fillMaxWidth()) {
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding =
+            PaddingValues(
+                start = DesignTokens.Spacing.lg.dp,
+                end = DesignTokens.Spacing.lg.dp,
+                top = DesignTokens.Spacing.xs.dp,
+                bottom = DesignTokens.Spacing.xxl.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp),
+        ) {
+            item(key = "now") { TaskNowCard(card, kinship) }
+            item(key = "head") {
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Text(
+                        text = card.instruction.ifBlank { card.taskId },
+                        style = VelaType.bodyStrong,
+                        color = VelaColors.primary,
                     )
-                }
-                kinship.waitingLine?.let {
                     Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
-                    TaskKinshipLine(it)
-                }
-                if (kinship.leftoverLine != null) {
-                    Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
-                    key(card.taskId) { TaskLeftover(kinship, onStop, stopping = stopping) }
-                }
-                if (card.hasUsage()) {
-                    Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
-                    Text(text = taskUsageLine(card.usage), style = VelaType.caption, color = VelaColors.textTertiary)
-                }
-                if (isUnfinished(card.column) && onStop != null) {
-                    Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-                        val stopStep = key(card.taskId) { rememberTwoStep() }
-                        StopTwice(step = stopStep, enabled = !stopping, onStop = onStop, icon = MaterialSymbols.StopCircle) { press ->
-                            CapsuleButton(text = "停止这件任务", onClick = press, enabled = !stopping, icon = MaterialSymbols.StopCircle)
-                        }
+                    Text(
+                        text = taskMetaLine(card, now),
+                        style = VelaType.caption,
+                        color = VelaColors.textSecondary,
+                    )
+                    kinship.dispatcherLine?.let { line ->
+                        Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
+                        val parent = kinship.dispatcherId
+                        TaskKinshipLine(
+                            text = line,
+                            color = if (parent == null) VelaColors.textSecondary else VelaColors.primary,
+                            onClick = parent?.let { { onOpenTask(it) } },
+                        )
+                    }
+                    if (kinship.leftoverLine != null) {
+                        Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
+                        key(card.taskId) { TaskLeftover(kinship, onStop, stopping = stopping) }
+                    }
+                    if (card.hasUsage()) {
+                        Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
+                        Text(text = taskUsageLine(card.usage), style = VelaType.caption, color = VelaColors.textTertiary)
+                    }
+                    if (pendingApproval != null && onAnswerApproval != null && pendingApproval.taskId == card.taskId) {
+                        Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
+                        TaskApprovalBar(request = pendingApproval, now = now, onAnswer = onAnswerApproval, answering = answering)
                     }
                 }
-                if (pendingApproval != null && onAnswerApproval != null && pendingApproval.taskId == card.taskId) {
-                    Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
-                    TaskApprovalBar(request = pendingApproval, now = now, onAnswer = onAnswerApproval, answering = answering)
+            }
+            // 整份还没到、流上的卡又只带了部分步进:说一声(取不到就照实说)
+            if (!loadedFull && card.stepsList.size < card.stepCount) {
+                item(key = "loading-steps") {
+                    Text(
+                        text = if (loadFailed) "整份没取到,这里只有流上最近的步骤。" else "正在取全部步骤…",
+                        style = VelaType.caption,
+                        color = VelaColors.textTertiary,
+                    )
+                }
+            }
+            kinship.sectionTitle?.let { title ->
+                item(key = "children-header") {
+                    Text(text = title, style = VelaType.label, color = VelaColors.textSecondary)
+                }
+                items(kinship.listed, key = { "c-${it.taskId}" }) { child ->
+                    TaskChildRow(child = child, onOpen = { onOpenTask(child.taskId) })
+                }
+                kinship.moreLine?.let { more ->
+                    item(key = "children-more") {
+                        Text(text = more, style = VelaType.caption, color = VelaColors.textTertiary)
+                    }
+                }
+            }
+            if (card.stepsList.isEmpty() && card.handlingsList.isEmpty()) {
+                item(key = "steps-empty") {
+                    Text(text = "还没有步骤。", style = VelaType.caption, color = VelaColors.textTertiary)
+                }
+            } else {
+                item(key = "steps-summary") { TaskStepsCard(card, expanded = expanded, onToggle = { expanded = !expanded }) }
+            }
+            if (expanded) {
+                items(card.stepsList, key = { "s-${it.seq}" }) { step ->
+                    val callId = step.callId
+                    TaskStepRow(
+                        step = step,
+                        onOpen = if (callId.isNotEmpty()) {
+                            { onOpenStep(callId) }
+                        } else {
+                            null
+                        },
+                    )
+                }
+                if (card.handlingsList.isNotEmpty()) {
+                    item(key = "handlings-header") {
+                        Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
+                        TaskSectionHeader(text = "经手", count = card.handlingsList.size)
+                    }
+                    items(card.handlingsList, key = { "h-${it.seq}" }) { handling ->
+                        TaskHandlingRow(handling = handling)
+                    }
                 }
             }
         }
-        // 整份还没到、流上的卡又只带了部分步进:说一声(取不到就照实说)
-        if (!loadedFull && card.stepsList.size < card.stepCount) {
-            item(key = "loading-steps") {
-                Text(
-                    text = if (loadFailed) "整份没取到,这里只有流上最近的步骤。" else "正在取全部步骤…",
-                    style = VelaType.caption,
-                    color = VelaColors.textTertiary,
-                )
-            }
-        }
-        kinship.sectionTitle?.let { title ->
-            item(key = "children-header") {
-                Text(text = title, style = VelaType.label, color = VelaColors.textSecondary)
-            }
-            items(kinship.listed, key = { "c-${it.taskId}" }) { child ->
-                TaskChildRow(child = child, onOpen = { onOpenTask(child.taskId) })
-            }
-            kinship.moreLine?.let { more ->
-                item(key = "children-more") {
-                    Text(text = more, style = VelaType.caption, color = VelaColors.textTertiary)
-                }
-            }
-        }
-        item(key = "steps-header") {
-            TaskSectionHeader(text = "步骤", count = card.stepCount)
-        }
-        if (card.stepsList.isEmpty()) {
-            item(key = "steps-empty") {
-                Text(text = "还没有步骤。", style = VelaType.caption, color = VelaColors.textTertiary)
-            }
-        }
-        items(card.stepsList, key = { "s-${it.seq}" }) { step ->
-            val callId = step.callId
-            TaskStepRow(
-                step = step,
-                onOpen = if (callId.isNotEmpty()) {
-                    { onOpenStep(callId) }
-                } else {
-                    null
-                },
-            )
-        }
-        if (card.handlingsList.isNotEmpty()) {
-            item(key = "handlings-header") {
-                Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
-                TaskSectionHeader(text = "经手", count = card.handlingsList.size)
-            }
-            items(card.handlingsList, key = { "h-${it.seq}" }) { handling ->
-                TaskHandlingRow(handling = handling)
-            }
+        key(card.taskId) {
+            TaskDetailBar(card = card, onStop = onStop, stopping = stopping, online = online, onNote = onNote, onTop = onTop)
         }
     }
 }

@@ -29,6 +29,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.gaozimeng.vela.android.approvals.ApprovalCenter
 import com.gaozimeng.vela.android.chat.ChatModel
 import com.gaozimeng.vela.android.commands.CommandModel
+import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.service.ApprovalWatchService
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
@@ -289,6 +290,8 @@ private fun VelaPage(
                 },
                 answering = pending?.requestId in answering,
                 onTop = onTop,
+                online = linkState is LinkState.Connected,
+                onNote = chat::send,
             )
         }
 
