@@ -515,7 +515,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 **状态的字色**:底固定是深的,状态的字照旧与图标同色。「Colors」的「字不染色」,连同「Components」里胶囊按钮、徽标、权限档选择器几条的「字是主色」「颜色只给图标」,都只管 Mac;那几个组件条目里的字色也是 Mac 的。手机上:放行的字是 {colors.green},始终允许与「待放行」是 {colors.amber},「已派」「进行中」是 {colors.blue},「完成」是 {colors.green},「失败」是 {colors.red},拒绝是 {colors.primary};权限档胶囊与面板里的档名,标准档是 {colors.primary},自动放行档是 {colors.orange},只读规划档是 {colors.blue}。
 
-**次级页的页头**:从对话页进去的页(连接状态、任务看板、卡详情、会话、扫码)用同一副页头:左边是返回({components.icon-button}),中间是标题({components.window-title})与一行说明(说明文字的灰,{typography.caption};没有说明就不出这一行),右边可以放一个动作({components.icon-button});左右留 {spacing.lg},页头下面的字与卡都对着这条线。对话页是主页,顶栏是另一副(见 `docs/design/chat-window.md`)。
+**次级页的页头**:从对话页进去的页(连接设备、任务看板、卡详情、会话、扫码)用同一副页头:左边是返回({components.icon-button}),中间是标题({components.window-title})与一行说明(说明文字的灰,{typography.caption};没有说明就不出这一行),右边可以放一个动作({components.icon-button});左右留 {spacing.lg},页头下面的字与卡都对着这条线。对话页是主页,顶栏是另一副(见 `docs/design/chat-window.md`)。
 
 **触控**:画出来的样子照刻度,点得到的范围不小于 48dp(Android 的无障碍准则)。图形不到 48dp 的(图标按钮、胶囊按钮、权限档选择器)往外扩一圈透明的触控区,不把图形放大;相邻两个能点的东西之间至少留 {spacing.sm}。
 

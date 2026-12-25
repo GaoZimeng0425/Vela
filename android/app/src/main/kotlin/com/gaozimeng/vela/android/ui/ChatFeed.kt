@@ -53,8 +53,6 @@ import com.gaozimeng.vela.android.ui.theme.velaSpatialFast
 /** 本地提示的一句话(空与错:说出了什么,DESIGN.md「Voice & Content Strategy」) */
 fun noticeText(notice: ChatNotice): String =
     when (notice) {
-        ChatNotice.SendFailed -> "没发出去,请再说一次"
-        ChatNotice.SendRejected -> "出错:这句话没发出去,请再说一次"
         ChatNotice.StopFailed -> "没停下来,再试一次"
         is ChatNotice.Text -> notice.text
     }
@@ -71,6 +69,8 @@ fun FeedItemView(
     taskCard: (String) -> TaskCard? = { null },
     onOpenTask: (String) -> Unit = {},
     taskKinship: (TaskCard) -> TaskKinship = { TaskKinship.None },
+    onResend: (String) -> Unit = {},
+    onDiscard: (String) -> Unit = {},
 ) {
     when (item) {
         is FeedItem.RowItem -> RowView(item.row, modifier, now, taskCard, onOpenTask, taskKinship)
@@ -100,14 +100,8 @@ fun FeedItemView(
                 }
             }
 
-        // 本地占位:发出去还没等到回的那句,标「待发送」
-        is FeedItem.Pending ->
-            UserBubble(
-                text = item.send.text,
-                sourceLabel = null,
-                markLabel = "待发送",
-                modifier = modifier,
-            )
+        // 说了、还没送到的那句
+        is FeedItem.Pending -> PendingBubble(item.send, onResend, onDiscard, modifier)
 
         is FeedItem.Notice ->
             PressTarget(onClick = onDismissNotice, modifier = modifier.fillMaxWidth()) {
@@ -209,7 +203,7 @@ private fun markLabelOf(row: Row): String? =
 
 /** 用户话的气泡:靠右,底下挂来源与标记(照 Mac:ChatBubble) */
 @Composable
-private fun UserBubble(
+internal fun UserBubble(
     text: String,
     sourceLabel: String?,
     markLabel: String?,

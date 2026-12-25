@@ -52,6 +52,11 @@ internal class VelaAppFixture(
             return true
         }
 
+        override suspend fun setPaused(paused: Boolean): Boolean {
+            current.value = current.value?.copy(paused = paused)
+            return true
+        }
+
         override suspend fun rememberHost(address: String) = Unit
     }
 
@@ -80,7 +85,7 @@ internal class VelaAppFixture(
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val link = IdleLink()
+    val link = IdleLink()
     val store = FakeStore(pairing)
     val model = AppViewModel(store, link)
     val chat =

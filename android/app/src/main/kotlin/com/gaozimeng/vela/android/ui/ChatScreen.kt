@@ -65,11 +65,12 @@ import kotlinx.coroutines.launch
 
 /**
  * 对话页:配对过之后的主页(第 4 步起)。消息列表按轮分组铺满整屏,顶栏与输入条浮在它上面
- * (照 Mac 对话窗口的拼法,docs/design/chat-window.md);点顶栏进连接状态页,看板与会话从右上角的菜单进。
+ * (照 Mac 对话窗口的拼法,docs/design/chat-window.md);点顶栏进「连接设备」页,看板与会话从右上角的菜单进。
  *
  * 输入条([ComposerBar])的上方出一叠放行卡([ApprovalStack],docs/design/chat-window.md「手机上的对话页」):
  * 状态由进程级的放行中心镜像前台服务那条流,这里只读。输入条打「/」或「$」浮出命令弹窗;
  * 听写只写进输入框、发送才发出;点消息列表退出编辑。换挡在输入条左边的胶囊上,小卡从它往上弹出,点外面这一页来收。
+ * 用户点了「断开」时输入条换成「已断开」与一粒「连上」([ComposerSlot]);只是连不上的时候照旧能打字,发出的话排着队。
  * 底下这一整叠(放行卡与输入条)怎么浮在键盘上见 [ChatBottomDock]。
  *
  * 列表里的任务卡与看板上是同一张(docs/design/chat-window.md「消息列表」):数据按任务号从任务流取([taskCard]),
@@ -100,8 +101,10 @@ fun ChatScreen(
     taskKinship: (TaskCard) -> TaskKinship = { TaskKinship.None },
     /** 被别的页盖着(对话页一直留在底下,见 ui/nav/PageStack.kt):听写停掉,听到的留在输入框里 */
     covered: Boolean = false,
-    /** 顶栏右边那几粒:「⋯」菜单(ui/menu/ChatMenu.kt)。点它们不进连接状态页 */
+    /** 顶栏右边那几粒:「⋯」菜单(ui/menu/ChatMenu.kt)。点它们不进「连接设备」页 */
     topBarActions: @Composable RowScope.() -> Unit = {},
+    /** 断开着时输入条换成的那一条([DisconnectedBar])上点了「连上」 */
+    onConnect: () -> Unit = {},
 ) {
     val chatState by chat.chat.collectAsStateWithLifecycle()
     val pending by chat.pending.collectAsStateWithLifecycle()
@@ -123,6 +126,15 @@ fun ChatScreen(
     // 退出编辑(点消息列表收起键盘)见 ComposerBar 的说明;返回键收小卡也在那里
     val focusManager = LocalFocusManager.current
     var pickerOpen by remember { mutableStateOf(false) }
+
+    // 用户点了「断开」:输入条让给「已断开」那一条,跟着它的几样一起收
+    val disconnected = linkState == LinkState.Disconnected
+    LaunchedEffect(disconnected) {
+        if (!disconnected) return@LaunchedEffect
+        pickerOpen = false
+        dictation.stop()
+        focusManager.clearFocus()
+    }
 
     // 小卡开着时身后的列表、顶栏与放行卡对读屏不存在:它看得见的只有小卡、输入条与「关闭」
     val behindPicker = if (pickerOpen) Modifier.clearAndSetSemantics {} else Modifier
@@ -151,7 +163,7 @@ fun ChatScreen(
             // 居中在浮层(顶栏、放行卡与输入条)身后的那块空间里,不放行卡压在字上
             Box(Modifier.fillMaxSize().then(behindPicker).padding(bottom = bottomClear)) {
                 Text(
-                    text = "还没有消息。在 Mac 上说一句,或在这里说一句,就开始了。",
+                    text = emptyChatText(chatState.known, linkState),
                     style = VelaType.body,
                     color = VelaColors.textSecondary,
                     textAlign = TextAlign.Center,
@@ -168,6 +180,8 @@ fun ChatScreen(
             onLoadOlder = chat::loadOlder,
             onToggle = chat::toggle,
             onDismissNotice = chat::dismissNotice,
+            onResend = chat::resend,
+            onDiscard = chat::discard,
             now = now,
             taskCard = taskCard,
             onOpenTask = onOpenTask,
@@ -228,25 +242,27 @@ fun ChatScreen(
             },
             cover = { PickerBackdrop(visible = pickerOpen, onClose = { pickerOpen = false }) },
             input = {
-                ComposerBar(
-                    running = chatState.running,
-                    mode = chatState.permissionMode,
-                    permissionOptions = chatState.permissionModes,
-                    effort = chatState.effort,
-                    efforts = chatState.efforts,
-                    commands = commands,
-                    dictation = dictation,
-                    onDictationFailed = chat::announce,
-                    onSend = {
-                        scroll.returnToLatest()
-                        chat.send(it)
-                    },
-                    onStop = chat::stop,
-                    pickerOpen = pickerOpen,
-                    onPickerOpenChange = { pickerOpen = it },
-                    onPickPermission = { commands?.setPermissionMode(it) },
-                    onPickEffort = { commands?.setEffort(it) },
-                )
+                ComposerSlot(disconnected = disconnected, onConnect = onConnect) {
+                    ComposerBar(
+                        running = chatState.running,
+                        mode = chatState.permissionMode,
+                        permissionOptions = chatState.permissionModes,
+                        effort = chatState.effort,
+                        efforts = chatState.efforts,
+                        commands = commands,
+                        dictation = dictation,
+                        onDictationFailed = chat::announce,
+                        onSend = {
+                            scroll.returnToLatest()
+                            chat.send(it)
+                        },
+                        onStop = chat::stop,
+                        pickerOpen = pickerOpen,
+                        onPickerOpenChange = { pickerOpen = it },
+                        onPickPermission = { commands?.setPermissionMode(it) },
+                        onPickEffort = { commands?.setEffort(it) },
+                    )
+                }
             },
         )
     }

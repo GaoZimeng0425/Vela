@@ -11,6 +11,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -19,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
@@ -70,20 +72,7 @@ internal fun ComposerSurface(
     val shape = RoundedCornerShape(corner)
     Box(
         modifier
-            .clip(shape)
-            .background(VelaColors.backdrop)
-            .background(VelaColors.fill)
-            .border(Hairline, VelaColors.glassEdge, shape)
-            .drawBehind {
-                // 卡顶受光那一条(GlassCard 同一张方子)
-                val inset = HighlightInset.toPx()
-                drawLine(
-                    color = VelaColors.glassHighlight,
-                    start = Offset(inset, Hairline.toPx() / 2),
-                    end = Offset(size.width - inset, Hairline.toPx() / 2),
-                    strokeWidth = Hairline.toPx(),
-                )
-            }
+            .barSurface(shape)
             .testTag("composer-surface")
             // 高度一步到位地量、连着变地画:换行、收起几行字也走同一条弹簧。贴着底长,按钮那一行不动
             .animateContentSize(velaSpatial(), alignment = Alignment.BottomStart),
@@ -123,6 +112,32 @@ internal fun ComposerSurface(
         }
     }
 }
+
+/** 底部那一条(输入条、断开时顶替它的那一条)离屏幕两边、离键盘各留多少;上面叠着放行卡时隔开一档 */
+internal val BottomBarMargins =
+    PaddingValues(
+        start = DesignTokens.Spacing.lg.dp,
+        end = DesignTokens.Spacing.lg.dp,
+        top = DesignTokens.Spacing.sm.dp,
+        bottom = DesignTokens.Spacing.lg.dp,
+    )
+
+/** 底部那一条的外壳:实底、描边、顶上受光 */
+internal fun Modifier.barSurface(shape: Shape): Modifier =
+    clip(shape)
+        .background(VelaColors.backdrop)
+        .background(VelaColors.fill)
+        .border(Hairline, VelaColors.glassEdge, shape)
+        .drawBehind {
+            // 卡顶受光那一条(GlassCard 同一张方子)
+            val inset = HighlightInset.toPx()
+            drawLine(
+                color = VelaColors.glassHighlight,
+                start = Offset(inset, Hairline.toPx() / 2),
+                end = Offset(size.width - inset, Hairline.toPx() / 2),
+                strokeWidth = Hairline.toPx(),
+            )
+        }
 
 /**
  * 从输入条往上长出来的小卡(命令弹窗、换挡的小卡)的开合:从 [origin] 那一角长出来、缩回去,半路能折返。

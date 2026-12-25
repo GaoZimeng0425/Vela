@@ -1,6 +1,5 @@
 package com.gaozimeng.vela.android.ui.nav
 
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
@@ -38,8 +37,6 @@ class ApprovalDockTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private val conversationsOpen = mutableStateOf(false)
-
     private fun show(app: VelaAppFixture) {
         compose.setContent {
             VelaTheme {
@@ -49,7 +46,6 @@ class ApprovalDockTest {
                     tasks = app.tasks,
                     commands = app.commands,
                     approvals = app.approvals,
-                    conversationsOpen = conversationsOpen,
                 )
             }
         }
@@ -84,11 +80,11 @@ class ApprovalDockTest {
         val app = VelaAppFixture()
         show(app)
         app.ask(request("r1"))
-        conversationsOpen.value = true
+        app.model.openConversations()
         compose.waitForIdle()
         compose.onNodeWithTag(DOCK).assertIsDisplayed()
 
-        conversationsOpen.value = false
+        app.model.closeConversations()
         compose.waitForIdle()
         compose.onNodeWithTag(DOCK).assertDoesNotExist()
 

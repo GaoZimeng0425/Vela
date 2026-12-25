@@ -222,7 +222,7 @@ internal fun ApprovalMoreOpenPreview() {
     }
 }
 
-/** 连接状态页 · 来了放行:同一叠从屏幕底升起,上面还露得出原来那一页 */
+/** 「连接设备」页 · 来了放行:同一叠从屏幕底升起,上面还露得出原来那一页 */
 @Preview(name = "Approval · Dock on status page", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
 @Composable
 internal fun ApprovalDockPreview() {

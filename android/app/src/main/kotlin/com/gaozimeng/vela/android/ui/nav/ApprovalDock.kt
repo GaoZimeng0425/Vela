@@ -15,7 +15,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
-import com.gaozimeng.vela.android.ConversationsPage
 import com.gaozimeng.vela.android.Page
 import com.gaozimeng.vela.android.approvals.ApprovalNotice
 import com.gaozimeng.vela.android.approvals.ApprovalState
@@ -54,7 +53,7 @@ internal fun approvalsOnOwnCards(
 internal fun hasOwnApprovals(page: Page): Boolean =
     when (page) {
         Page.Loading, Page.Start, is Page.Chat -> true
-        Page.Scan, is Page.Status, is Page.Board, is Page.TaskDetail, is ConversationsPage -> false
+        Page.Scan, is Page.Status, is Page.Board, is Page.TaskDetail, is Page.Conversations -> false
     }
 
 /**

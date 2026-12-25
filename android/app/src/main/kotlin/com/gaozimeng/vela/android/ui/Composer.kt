@@ -312,17 +312,7 @@ internal fun ComposerBar(
 
     // 键盘让出的那一段不在这里垫:整叠(放行卡、命令弹窗、输入条)由 ChatBottomDock 一起垫在键盘之上。
     // 底下留一档 lg,离键盘(或屏幕底)这么远
-    Column(
-        modifier
-            .fillMaxWidth()
-            .padding(
-                start = DesignTokens.Spacing.lg.dp,
-                end = DesignTokens.Spacing.lg.dp,
-                // 上面叠着放行卡时隔开一档
-                top = DesignTokens.Spacing.sm.dp,
-                bottom = DesignTokens.Spacing.lg.dp,
-            ),
-    ) {
+    Column(modifier.fillMaxWidth().padding(BottomBarMargins)) {
         // 命令弹窗与换挡的小卡摆在输入条正上方,不占高度(floatAbove):开合时输入条和身后的消息都不挪位。
         // 高度不够时输入条先拿够自己的(它不带 weight),小卡用剩下的、在里面滚
         Box(Modifier.weight(1f, fill = false).floatAbove()) {

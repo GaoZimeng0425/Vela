@@ -243,7 +243,7 @@ class FeedTest {
                 running = true,
                 draft = "正在写",
                 pending = listOf(PendingSend("req-1", "插队的话")),
-                notice = ChatNotice.SendFailed,
+                notice = ChatNotice.StopFailed,
                 expanded = emptySet(),
             )
 
@@ -253,7 +253,7 @@ class FeedTest {
                 FeedItem.Running,
                 FeedItem.Draft("正在写"),
                 FeedItem.Pending(PendingSend("req-1", "插队的话")),
-                FeedItem.Notice(ChatNotice.SendFailed),
+                FeedItem.Notice(ChatNotice.StopFailed),
             ),
             items,
         )

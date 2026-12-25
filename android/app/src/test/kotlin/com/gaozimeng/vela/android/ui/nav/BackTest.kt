@@ -1,7 +1,6 @@
 package com.gaozimeng.vela.android.ui.nav
 
 import androidx.activity.ComponentActivity
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -29,8 +28,6 @@ class BackTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private val conversationsOpen = mutableStateOf(false)
-
     private fun show(app: VelaAppFixture) {
         compose.setContent {
             VelaTheme {
@@ -40,7 +37,6 @@ class BackTest {
                     tasks = app.tasks,
                     commands = app.commands,
                     approvals = app.approvals,
-                    conversationsOpen = conversationsOpen,
                 )
             }
         }
@@ -88,9 +84,11 @@ class BackTest {
 
     @Test
     fun theConversationsPageClosesToo() {
-        show(VelaAppFixture())
-        go { conversationsOpen.value = true }
+        val app = VelaAppFixture()
+        show(app)
+        go(app.model::openConversations)
+        assertTrue(app.model.page.value is Page.Conversations)
         back()
-        assertEquals(false, conversationsOpen.value)
+        assertTrue(app.model.page.value is Page.Chat)
     }
 }

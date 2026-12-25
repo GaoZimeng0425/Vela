@@ -5,20 +5,8 @@ import com.gaozimeng.vela.android.proto.RowPlacement
 import com.gaozimeng.vela.android.proto.ToolCategory
 import com.gaozimeng.vela.android.proto.TurnHeader
 
-/** 发出去、还没等到 `Send` 回来的那句:列表末尾的本地占位,不在 [ConversationState] 的行序列里 */
-data class PendingSend(
-    val requestId: String,
-    val text: String,
-)
-
 /** 本地提示(列表末尾出的一行,与流上的提示行不同) */
 sealed interface ChatNotice {
-    /** 没发出去(超时重发一次也不成) */
-    data object SendFailed : ChatNotice
-
-    /** 服务端拒了(空话、编号对不上):原文不发 */
-    data object SendRejected : ChatNotice
-
     /** 没停成 */
     data object StopFailed : ChatNotice
 
@@ -54,7 +42,7 @@ sealed interface FeedItem {
     /** 有一轮正在进行 */
     data object Running : FeedItem
 
-    /** 本地占位:发出去还没等到回的那句 */
+    /** 还没送到的那句([Outbox]) */
     data class Pending(val send: PendingSend) : FeedItem
 
     /** 本地提示 */

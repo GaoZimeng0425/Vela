@@ -67,6 +67,8 @@ internal fun FeedList(
     onLoadOlder: () -> Unit,
     onToggle: (Long) -> Unit,
     onDismissNotice: () -> Unit,
+    onResend: (String) -> Unit,
+    onDiscard: (String) -> Unit,
     modifier: Modifier = Modifier,
     now: Long = System.currentTimeMillis(),
     taskCard: (String) -> TaskCard? = { null },
@@ -121,6 +123,8 @@ internal fun FeedList(
                     // 点「进行中」那行:滚回底
                     onResumeFollow = { scope.launch { scroll.glideToLatest() } },
                     onDismissNotice = onDismissNotice,
+                    onResend = onResend,
+                    onDiscard = onDiscard,
                     now = now,
                     taskCard = taskCard,
                     onOpenTask = onOpenTask,

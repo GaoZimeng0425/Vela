@@ -4,6 +4,7 @@ import android.util.Log
 import com.gaozimeng.vela.android.chat.ConversationState
 import com.gaozimeng.vela.android.chat.applyHistory
 import com.gaozimeng.vela.android.chat.reduce
+import com.gaozimeng.vela.android.proto.ConversationEvent
 import com.gaozimeng.vela.android.proto.ConversationServiceGrpc
 import com.gaozimeng.vela.android.proto.HistoryRequest
 import com.gaozimeng.vela.android.proto.OpenConversationRequest
@@ -34,7 +35,7 @@ import kotlin.coroutines.coroutineContext
 /**
  * 对话流:在连接的会话([RemoteSession],同一条通道与令牌)上开一条服务端流。
  *
- * 首条必为整份([com.gaozimeng.vela.android.proto.ConversationEvent] 的 snapshot),之后增量按产出先后到达,
+ * 首条必为整份([ConversationEvent] 的 snapshot),之后增量按产出先后到达,
  * 每条都收进 [chat](纯函数归约)。流式调用不设截止时间,自己加「首个事件 [firstEventTimeoutMs]」闸门,
  * 到点没等到就取消并按断开处理。收尾的读法照 `common.proto` 的错误表:
  * UNAVAILABLE(`conversation_switched`)立即重开;其余断开按退避重开(重开 = 重新拿首条整份);
@@ -75,16 +76,25 @@ class ConversationStream(
     }
 
     /** 一次发话的结局 */
-    enum class SendOutcome {
+    sealed interface SendOutcome {
         /** 入口收下了;那句话随后以行的插入从流上来 */
-        Delivered,
+        data object Delivered : SendOutcome
 
-        /** 服务端拒了(`bad_request`):空话或编号对不上,原文不发,客户端如实提示 */
-        Rejected,
+        /** 服务端拒了(`bad_request`):空话或编号对不上,没有执行。原因是 Mac 给的那句 */
+        data class Rejected(val reason: String) : SendOutcome
 
-        /** 超时重发一次也没成 */
-        Failed,
+        /** 没连着,或者 Mac 在门口就挡下了:肯定没有执行 */
+        data object NotSent : SendOutcome
+
+        /** 发了没等到回执(超时重发一次也没成):送没送到说不准 */
+        data object Failed : SendOutcome
     }
+
+    /** 对话已经接上的那台 Mac:配对令牌,与 Vela 这次启动的编号(它一重启,发话的去重记录就没了) */
+    data class LiveMac(
+        val token: String,
+        val bootId: String,
+    )
 
     /** 一条流收尾的读法 */
     private sealed interface StreamOutcome {
@@ -114,6 +124,21 @@ class ConversationStream(
     @Volatile
     private var currentCall: ClientCall<*, *>? = null
 
+    /** 手里这份是哪台 Mac 的(配对令牌);改动与 [chat] 同一把锁 */
+    private var owner: String? = null
+
+    /** 手里这份是连着时收到的,不是上次存的;与 [chat] 同一把锁 */
+    private var fresh = false
+
+    /** 首条整份已经到了的那个会话:没到之前手里是上次存的,拿它的行号去翻页对不上 */
+    @Volatile
+    private var liveSession: RemoteSession? = null
+
+    private val _live = MutableStateFlow<LiveMac?>(null)
+
+    /** 首条整份已经到了的那台 Mac;没连上、流断着都是 null。翻页与发话的排队看它 */
+    val live: StateFlow<LiveMac?> = _live.asStateFlow()
+
     /** 翻页一次只翻一页 */
     private val historyInFlight = AtomicBoolean(false)
 
@@ -121,6 +146,32 @@ class ConversationStream(
         // 会话来了开流,会话没了收尾(前后台的规矩由连接管:回到前台才连、退到后台就断)
         scope.launch { watch() }
     }
+
+    /** 手里的不是 [token] 这台 Mac 的就清掉(换了一台、解除了配对) */
+    fun forgetOthers(token: String?) {
+        synchronized(chatLock) {
+            if (token != null && owner == token) return
+            owner = null
+            fresh = false
+            _chat.value = ConversationState()
+        }
+    }
+
+    /** 先摆上 [token] 这台 Mac 上次存的那份;它已经给了新的就不动,别拿旧的盖新的 */
+    fun stage(
+        token: String,
+        saved: ConversationState?,
+    ) {
+        synchronized(chatLock) {
+            if (owner == token && fresh) return
+            owner = token
+            fresh = false
+            if (saved != null) _chat.value = saved
+        }
+    }
+
+    /** 手里这份,是连着 [token] 这台 Mac 时收到的才给(存盘用) */
+    fun contentOf(token: String): ConversationState? = synchronized(chatLock) { _chat.value.takeIf { fresh && owner == token } }
 
     private suspend fun watch() {
         coroutineScope {
@@ -192,13 +243,13 @@ class ConversationStream(
         try {
             return suspendCancellableCoroutine { cont ->
                 call.start(
-                    object : ClientCall.Listener<com.gaozimeng.vela.android.proto.ConversationEvent>() {
-                        override fun onMessage(message: com.gaozimeng.vela.android.proto.ConversationEvent) {
+                    object : ClientCall.Listener<ConversationEvent>() {
+                        override fun onMessage(message: ConversationEvent) {
+                            receive(session, message)
                             if (gotFirst.compareAndSet(false, true)) {
                                 Log.i(TAG, "首条事件到达,距开流 ${(System.nanoTime() - startedAtNanos) / 1_000_000} 毫秒")
                                 if (link.session.value === session) _health.value = Health.Live
                             }
-                            updateChat { it.reduce(message) }
                             // 底层接口要自己要消息:不 request 的话只送来第一条
                             call.request(1)
                         }
@@ -218,10 +269,34 @@ class ConversationStream(
         } finally {
             gate.cancel()
             if (currentCall === call) currentCall = null
+            synchronized(chatLock) {
+                liveSession = null
+                _live.value = null
+            }
         }
     }
 
-    /** chat 的一处改动(流上的归约、翻页的插入) */
+    /** 流上来的一条。会话已经换掉的(晚到的)不收:别把上一台 Mac 的写进来 */
+    private fun receive(
+        session: RemoteSession,
+        event: ConversationEvent,
+    ) {
+        synchronized(chatLock) {
+            if (link.session.value !== session) return
+            val snapshot = event.kindCase == ConversationEvent.KindCase.SNAPSHOT
+            // 手里刚换成别的 Mac 的(或清空了):零碎的改动没有可接的底,只认整份
+            if (owner != session.token && !snapshot) return
+            _chat.value = _chat.value.reduce(event)
+            if (snapshot) {
+                owner = session.token
+                fresh = true
+                liveSession = session
+                _live.value = LiveMac(session.token, event.snapshot.generation.bootId)
+            }
+        }
+    }
+
+    /** chat 的一处改动(翻页的插入) */
     private fun updateChat(change: (ConversationState) -> ConversationState) {
         synchronized(chatLock) { _chat.value = change(_chat.value) }
     }
@@ -288,6 +363,7 @@ class ConversationStream(
         if (!historyInFlight.compareAndSet(false, true)) return false
         try {
             val session = link.session.value ?: return false
+            if (liveSession !== session) return false
             val state = chat.value
             val firstId = state.rows.firstOrNull()?.id ?: return false
             if (!state.more) return false
@@ -323,12 +399,18 @@ class ConversationStream(
         }
     }
 
-    /** 发一句话:入口收下即撤本地占位;那句话随后以行的插入从流上来 */
+    /**
+     * 发一句话:入口收下就算送到;那句话随后以行的插入从流上来。给了 [token] 就只发给那台 Mac。
+     * [once]:没等到回执也不自己重发(Mac 可能正要忘掉这个编号,再发会执行第二回)
+     */
     suspend fun send(
         text: String,
         clientRequestId: String,
+        token: String? = null,
+        once: Boolean = false,
     ): SendOutcome {
-        val session = link.session.value ?: return SendOutcome.Failed
+        val session = link.session.value ?: return SendOutcome.NotSent
+        if (token != null && session.token != token) return SendOutcome.NotSent
         val request =
             SendRequest
                 .newBuilder()
@@ -336,7 +418,7 @@ class ConversationStream(
                 .setClientRequestId(clientRequestId)
                 .build()
         // 超时或 UNAVAILABLE 用同一个编号重发,最多一次(服务端按编号去重)
-        repeat(2) {
+        repeat(if (once) 1 else 2) { round ->
             val result = unaryCall(session, ConversationServiceGrpc.getSendMethod(), request)
             when {
                 result.status.isOk -> {
@@ -345,11 +427,19 @@ class ConversationStream(
                 }
                 result.status.code == Status.Code.INVALID_ARGUMENT -> {
                     Log.w(TAG, "发话被拒(bad_request):$clientRequestId")
-                    return SendOutcome.Rejected
+                    return SendOutcome.Rejected(
+                        result.status.description
+                            .orEmpty()
+                            .substringAfter(':', "")
+                            .trim(),
+                    )
                 }
+
+                // 令牌、来源在门口就被挡下,没有执行;第二回才被挡的说不准(第一回可能已经送到)
+                round == 0 && result.status.code in TURNED_AWAY -> return SendOutcome.NotSent
             }
         }
-        Log.w(TAG, "发话没发出去(超时重发过一次):$clientRequestId")
+        Log.w(TAG, "发话没等到回执:$clientRequestId")
         return SendOutcome.Failed
     }
 
@@ -417,6 +507,9 @@ class ConversationStream(
 
         /** 一元调用的截止时间(与对版本的 8 秒同量级) */
         const val CALL_TIMEOUT_MS = 8_000L
+
+        /** Mac 在门口就挡下、没有执行的两种:令牌不对、来源不在准入网段(common.proto 的错误表) */
+        val TURNED_AWAY = setOf(Status.Code.UNAUTHENTICATED, Status.Code.PERMISSION_DENIED)
 
         /** 诊断日志的 tag */
         const val TAG = "VelaChat"

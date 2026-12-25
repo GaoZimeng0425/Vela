@@ -146,8 +146,9 @@ class ChatFeedMotionTest {
         compose.onNodeWithTag("composer-send").performClick()
         compose.waitForIdle()
 
-        // 这台没连 Mac:占位撤下,最末一行换成「没发出去」。看得见它就是回到底了
-        compose.onNodeWithText("没发出去,请再说一次").assertIsDisplayed()
+        // 这台没连 Mac:那句话留在最末,底下写着「连上就发」。看得见它就是回到底了
+        compose.onNodeWithText("把周报写了吧").assertIsDisplayed()
+        compose.onNodeWithText("连上就发").assertIsDisplayed()
         compose.onNodeWithTag("feed-latest").assertDoesNotExist()
     }
 
@@ -182,6 +183,8 @@ class ChatFeedMotionTest {
                 onLoadOlder = {},
                 onToggle = {},
                 onDismissNotice = {},
+                onResend = {},
+                onDiscard = {},
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -211,6 +214,8 @@ class ChatFeedMotionTest {
                 onLoadOlder = {},
                 onToggle = {},
                 onDismissNotice = {},
+                onResend = {},
+                onDiscard = {},
                 modifier = Modifier.fillMaxSize(),
             )
         }

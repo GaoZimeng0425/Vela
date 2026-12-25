@@ -16,9 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -75,8 +73,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val app = application as VelaApplication
-        // 点开通知(冷启动):带着请求编号进来,对话页把那张卡亮出来
-        intent?.getStringExtra(ApprovalWatchService.EXTRA_APPROVAL_ID)?.let(model::onApprovalTapped)
+        // 点开通知(冷启动):带着请求编号进来,对话页把那张卡亮出来。
+        // 转屏之类的重建还带着原来的 intent,那不是又点了一次;应用开着时点的走 onNewIntent
+        if (savedInstanceState == null) {
+            intent?.getStringExtra(ApprovalWatchService.EXTRA_APPROVAL_ID)?.let(model::onApprovalTapped)
+        }
         setContent {
             VelaTheme {
                 VelaApp(
@@ -128,8 +129,6 @@ fun VelaApp(
     approvals: ApprovalCenter,
     onChatPage: () -> Unit = {},
     onPulseApprovals: () -> Unit = {},
-    /** 「会话」页开着吗:从对话页右上角的菜单打开(菜单是 ui/menu/ChatMenu.kt 的 ChatMenuButton) */
-    conversationsOpen: MutableState<Boolean> = rememberSaveable { mutableStateOf(false) },
 ) {
     val page by model.page.collectAsStateWithLifecycle()
     val pairing by model.pairing.collectAsStateWithLifecycle()
@@ -144,20 +143,15 @@ fun VelaApp(
     LaunchedEffect(page is Page.Chat) {
         if (page is Page.Chat) onChatPage()
     }
-    // 去了别的页、或者解除了配对:「会话」页不留着等回来
-    LaunchedEffect(page) {
-        if (page !is Page.Chat && page !is Page.Loading) conversationsOpen.value = false
-    }
 
-    val shown = (page as? Page.Chat)?.takeIf { conversationsOpen.value }?.let { ConversationsPage(it.pairing) } ?: page
     val trail = rememberSaveable(saver = PageTrail.Saver) { PageTrail() }
-    val keys = remember(shown, pairing != null) { trail.goTo(shown, paired = pairing != null) }
-    val stack = remember(keys, shown, pairing) { stackOf(keys, shown, pairing) }
+    val keys = remember(page, pairing != null) { trail.goTo(page, paired = pairing != null) }
+    val stack = remember(keys, page, pairing) { stackOf(keys, page, pairing) }
 
     // 页头的返回、系统的返回键、往右拖回去,都走这一个
     val goBack: () -> Unit = {
-        when (shown) {
-            is ConversationsPage -> conversationsOpen.value = false
+        when (page) {
+            is Page.Conversations -> model.closeConversations()
             Page.Scan -> model.closeScanner()
             is Page.Status -> model.closeStatus()
             is Page.Board -> model.closeBoard()
@@ -179,15 +173,14 @@ fun VelaApp(
                 approvals = approvals,
                 taskState = taskState,
                 onBack = goBack,
-                onOpenConversations = { conversationsOpen.value = true },
             )
         }
 
         val dockShown = remember { mutableSetOf<String>() }
-        val onDock = !hasOwnApprovals(shown)
+        val onDock = !hasOwnApprovals(page)
         val onCards =
             approvalsOnOwnCards(
-                page = shown,
+                page = page,
                 pending = approvalState.pending,
                 onBoard = taskState.cards.mapTo(HashSet()) { it.taskId },
                 known = taskDetails.keys + (taskState.cards + taskState.olderFinished).map { it.taskId },
@@ -245,7 +238,6 @@ private fun VelaPage(
     approvals: ApprovalCenter,
     taskState: TaskState,
     onBack: () -> Unit,
-    onOpenConversations: () -> Unit,
 ) {
     val linkState by model.linkState.collectAsStateWithLifecycle()
     val approvalState by approvals.state.collectAsStateWithLifecycle()
@@ -286,11 +278,12 @@ private fun VelaPage(
                 // 从对话页点进卡详情:返回键回到对话页(看板没开着,关掉详情就落回对话页)
                 onOpenTask = model::openTask,
                 covered = !onTop,
+                onConnect = model::connect,
                 topBarActions = {
                     ChatMenuButton(
-                        deviceDetail = "${page.pairing.macName ?: "Mac"} · ${chatStatusLabel(linkState, health).title}",
+                        deviceDetail = "${page.pairing.macName ?: "Mac"} · ${chatStatusLabel(linkState, health).detail}",
                         onOpenBoard = model::openBoard,
-                        onOpenConversations = onOpenConversations,
+                        onOpenConversations = model::openConversations,
                         onOpenDevices = model::openStatus,
                         onStartOver = commands::startOver,
                     )
@@ -306,6 +299,9 @@ private fun VelaPage(
                 onRetry = model::retry,
                 onUnpair = model::unpair,
                 onBack = onBack,
+                onDisconnect = model::disconnect,
+                onConnect = model::connect,
+                hosts = page.pairing.hosts,
             )
 
         // 任务看板(从对话页右上角的菜单进):在等的放行卡按任务号对到卡上,回答走放行中心
@@ -339,7 +335,7 @@ private fun VelaPage(
             )
         }
 
-        is ConversationsPage ->
+        is Page.Conversations ->
             ConversationsRoute(
                 commands = commands,
                 macName = page.pairing.macName,

@@ -54,7 +54,7 @@ internal fun ChatMenuPreview() {
                 color = VelaColors.primary,
             )
             ChatMenuPanel(
-                deviceDetail = "测试的 Mac · 在线",
+                deviceDetail = "测试的 Mac · 连不上 · 3 分钟前还在线",
                 onOpenBoard = {},
                 onOpenConversations = {},
                 onOpenDevices = {},

@@ -14,9 +14,6 @@ import com.gaozimeng.vela.android.ui.nav.StackedPage
  * 于是从一件任务的详情点进它的上级、下级,返回是一件一件退回来,不是一下子回到看板。
  */
 
-/** 「会话」页:以前的对话,从对话页右上角的菜单进。视图模型不管它的开合,由 [VelaApp] 自己记 */
-data class ConversationsPage(val pairing: Pairing) : Page
-
 /** 走过来的路,记在组合里;[goTo] 走到一页,返回之后的路 */
 internal class PageTrail(private var keys: List<String> = emptyList()) {
     fun goTo(
@@ -49,7 +46,7 @@ internal val Page.trailKey: String
             is Page.Status -> KEY_STATUS
             is Page.Board -> KEY_BOARD
             is Page.TaskDetail -> KEY_TASK_PREFIX + taskId
-            is ConversationsPage -> KEY_CONVERSATIONS
+            is Page.Conversations -> KEY_CONVERSATIONS
         }
 
 /** 走到 [page] 之后的路 */
@@ -86,7 +83,7 @@ private val Page.motion: PageMotion
         when (this) {
             Page.Loading, Page.Start, is Page.Chat -> PageMotion.Base
             Page.Scan -> PageMotion.Fade
-            is Page.Status, is Page.Board, is Page.TaskDetail, is ConversationsPage -> PageMotion.Slide
+            is Page.Status, is Page.Board, is Page.TaskDetail, is Page.Conversations -> PageMotion.Slide
         }
 
 private fun pageFor(
@@ -101,7 +98,7 @@ private fun pageFor(
         key == KEY_CHAT -> Page.Chat(pairing)
         key == KEY_STATUS -> Page.Status(pairing)
         key == KEY_BOARD -> Page.Board(pairing)
-        key == KEY_CONVERSATIONS -> ConversationsPage(pairing)
+        key == KEY_CONVERSATIONS -> Page.Conversations(pairing)
         key.startsWith(KEY_TASK_PREFIX) -> Page.TaskDetail(pairing, key.removePrefix(KEY_TASK_PREFIX))
         else -> null
     }

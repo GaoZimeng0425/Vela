@@ -27,8 +27,8 @@ import com.gaozimeng.vela.android.ui.theme.VelaType
 import com.gaozimeng.vela.android.ui.theme.iconSize
 
 /**
- * 顶栏:帆形标记、机器名、状态点与一句话;整条点得动,进连接状态页。
- * 右边由 [actions] 给(「⋯」菜单),点它不进连接状态页。
+ * 顶栏:帆形标记、机器名、状态点与一句话;整条点得动,进「连接设备」页。
+ * 右边由 [actions] 给(「⋯」菜单),点它不进「连接设备」页。
  */
 @Composable
 internal fun ChatTopBar(
@@ -42,7 +42,7 @@ internal fun ChatTopBar(
 ) {
     val label = chatStatusLabel(linkState, health, now)
     Box(modifier.fillMaxWidth().statusBarsPadding()) {
-        PressTarget(onClick = onOpenStatus, modifier = Modifier.fillMaxWidth(), onClickLabel = "连接状态") {
+        PressTarget(onClick = onOpenStatus, modifier = Modifier.fillMaxWidth(), onClickLabel = "连接设备") {
             Row(
                 Modifier
                     .fillMaxWidth()

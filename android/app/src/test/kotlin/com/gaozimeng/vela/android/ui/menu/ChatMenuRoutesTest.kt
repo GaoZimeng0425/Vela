@@ -1,6 +1,9 @@
 package com.gaozimeng.vela.android.ui.menu
 
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -29,7 +32,6 @@ class ChatMenuRoutesTest {
     val compose = createComposeRule()
 
     private val app = VelaAppFixture()
-    private val conversationsOpen = mutableStateOf(false)
 
     @Before
     fun show() {
@@ -41,7 +43,6 @@ class ChatMenuRoutesTest {
                     tasks = app.tasks,
                     commands = app.commands,
                     approvals = app.approvals,
-                    conversationsOpen = conversationsOpen,
                 )
             }
         }
@@ -64,7 +65,7 @@ class ChatMenuRoutesTest {
     @Test
     fun theConversationsRowOpensTheConversations() {
         pick("会话")
-        assertTrue(conversationsOpen.value)
+        assertTrue(app.model.page.value is Page.Conversations)
         compose.onNodeWithText("会话").assertIsDisplayed()
     }
 
@@ -89,8 +90,24 @@ class ChatMenuRoutesTest {
         assertEquals(1, app.notices.size)
     }
 
+    /** 「连接设备」那一行与顶栏说的是同一句 */
+    @Test
+    fun theDevicesRowSaysWhatTheTopBarSays() {
+        compose.onNodeWithContentDescription("菜单").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("正在连接…").assertExists()
+        compose.onNodeWithText("测试的 Mac · 正在连接…").assertIsDisplayed()
+
+        compose.runOnUiThread { app.model.disconnect() }
+        compose.waitForIdle()
+        compose.onNodeWithText("测试的 Mac · 已断开").assertIsDisplayed()
+    }
+
     @Test
     fun theRestOfTheTopBarStillOpensTheLinkPage() {
+        compose.onNodeWithText("测试的 Mac").assert(
+            SemanticsMatcher("点了去「连接设备」") { it.config.getOrNull(SemanticsActions.OnClick)?.label == "连接设备" },
+        )
         compose.onNodeWithText("测试的 Mac").performClick()
         compose.waitForIdle()
         assertTrue(app.model.page.value is Page.Status)

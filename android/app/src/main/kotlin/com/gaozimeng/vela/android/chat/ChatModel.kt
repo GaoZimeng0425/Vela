@@ -7,19 +7,22 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import java.util.UUID
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 对话页要的东西,都在对话流([ConversationStream])之上:
- * 发话的本地占位与本地提示、轮与工具组的展开状态,以及几个动作。
+ * 还没送到的话([Outbox])与本地提示、轮与工具组的展开状态,以及几个动作。
  * 列表状态与流本身在 [chat] 与 [health] 里,视图只读。
  */
 class ChatModel(
     private val scope: CoroutineScope,
     private val stream: ConversationStream,
+    private val outbox: Outbox =
+        Outbox(scope, stream.live, deliver = { item, mac -> stream.send(item.text, item.requestId, mac.token, once = item.onlyOnce) }),
 ) {
     /** 对话页的列表状态(整份,旧 → 新) */
     val chat: StateFlow<ConversationState> get() = stream.chat
@@ -27,10 +30,8 @@ class ChatModel(
     /** 对话流的健康度(顶栏用) */
     val health: StateFlow<ConversationStream.Health> get() = stream.health
 
-    private val _pending = MutableStateFlow<List<PendingSend>>(emptyList())
-
-    /** 发出去、还没等到回的那几句(最晚的在后) */
-    val pending: StateFlow<List<PendingSend>> = _pending.asStateFlow()
+    /** 说了、还没送到的那几句(最晚的在后) */
+    val pending: StateFlow<List<PendingSend>> get() = outbox.pending
 
     private val _notice = MutableStateFlow<ChatNotice?>(null)
 
@@ -53,29 +54,19 @@ class ChatModel(
         }
     }
 
-    /** 发一句话:输入框清空之后调,本地占位先上,`Send` 回来就撤 */
+    /** 发一句话:输入框清空之后调。气泡先上,Mac 收下就撤;连不上就排着,连上再发 */
     fun send(rawText: String) {
         val text = rawText.trim()
         if (text.isEmpty()) return
         _notice.value = null
-        val requestId = UUID.randomUUID().toString()
-        _pending.value = _pending.value + PendingSend(requestId, text)
-        scope.launch {
-            when (stream.send(text, requestId)) {
-                ConversationStream.SendOutcome.Delivered -> withdraw(requestId)
-
-                ConversationStream.SendOutcome.Rejected -> {
-                    withdraw(requestId)
-                    _notice.value = ChatNotice.SendRejected
-                }
-
-                ConversationStream.SendOutcome.Failed -> {
-                    withdraw(requestId)
-                    _notice.value = ChatNotice.SendFailed
-                }
-            }
-        }
+        outbox.send(text)
     }
+
+    /** 点了没送到的那句:再发一次 */
+    fun resend(requestId: String) = outbox.resend(requestId)
+
+    /** 删掉没送到的那句 */
+    fun discard(requestId: String) = outbox.discard(requestId)
 
     /** 停止,等于 Mac 上按 Esc;没停成给一句提示 */
     fun stop() {
@@ -87,12 +78,12 @@ class ChatModel(
 
     private val loadingHistory = AtomicBoolean(false)
 
-    /** 列表滚到接近顶部时往前翻一页;翻页期间不重复触发 */
+    /** 列表滚到接近顶部时往前翻一页;翻页期间不重复触发。摆着的还是上次存的那份时,等对话接上再翻 */
     fun loadOlder() {
         if (!loadingHistory.compareAndSet(false, true)) return
         scope.launch {
             try {
-                stream.loadOlder()
+                if (withTimeoutOrNull(HISTORY_WAIT_MS) { stream.live.first { it != null } } != null) stream.loadOlder()
             } finally {
                 loadingHistory.set(false)
             }
@@ -124,7 +115,8 @@ class ChatModel(
         showNotice(ChatNotice.Text(text))
     }
 
-    private fun withdraw(requestId: String) {
-        _pending.value = _pending.value.filterNot { it.requestId == requestId }
+    private companion object {
+        /** 翻页最多等对话接上这么久;过了就算了,再滚到顶会再来 */
+        const val HISTORY_WAIT_MS = 30_000L
     }
 }
