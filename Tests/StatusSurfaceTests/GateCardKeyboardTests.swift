@@ -26,7 +26,7 @@ struct GateCardKeyboardTests {
         let controller = StatusPanelController(scheduler: ManualScheduler(), factory: factory, targetFrame: { PanelRequest.primaryScreen()?.visibleFrame })
         controller.announce = { _ in }
         var decisions: [Bool] = []
-        controller.onGateDecision = { decisions.append($0) }
+        controller.gateChoices = choices(deny: { decisions.append(false) }, approve: { decisions.append(true) })
         controller.show(.awaitingApproval(.one(reason: "执行命令?\nls")))
         let panel = try #require(factory.panel)
         defer { panel.orderOut(nil) }

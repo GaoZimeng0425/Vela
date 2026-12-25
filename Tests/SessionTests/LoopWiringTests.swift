@@ -117,7 +117,7 @@ struct LoopWiringTests {
     }
 
     final class Panel: StatusPresenting {
-        var onGateDecision: (@MainActor (Bool) -> Void)?
+        var gateChoices: GateChoices?
         var shown: [SessionPhase] = []
         func show(_ phase: SessionPhase) { shown.append(phase) }
     }

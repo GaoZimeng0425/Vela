@@ -13,7 +13,7 @@ import TestWaits
 @Suite("主 Agent 自己动手", .timeLimit(.minutes(1)))
 struct MainAgentDesktopTests {
     final class Panel: StatusPresenting {
-        var onGateDecision: (@MainActor (Bool) -> Void)?
+        var gateChoices: GateChoices?
         func show(_ phase: SessionPhase) {}
         func showHeard(_ text: String?) {}
     }

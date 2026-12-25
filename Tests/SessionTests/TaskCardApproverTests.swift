@@ -13,8 +13,7 @@ import TestWaits
 @Suite("TaskCardApprover", .timeLimit(.minutes(1)))
 struct TaskCardApproverTests {
     final class Panel: StatusPresenting, ObservableObject {
-        var onGateDecision: (@MainActor (Bool) -> Void)?
-        var onGateAlways: GateAlwaysOption?
+        var gateChoices: GateChoices?
         @Published var shown: [SessionPhase] = []
         func show(_ phase: SessionPhase) { shown.append(phase) }
     }
@@ -103,7 +102,7 @@ struct TaskCardApproverTests {
         decide(center, taskID: "a", approved: true)
         #expect(await TestWaits.value(a) == .allowed)
         #expect(panel.shown.last == .awaitingApproval(.one(reason: "rb")))
-        panel.onGateDecision?(true)
+        panel.gateChoices?.approve?()
         #expect(await TestWaits.value(b) == .allowed)
         #expect(panel.shown.suffix(2) == [.awaitingApproval(.one(reason: "rb")), .idle])
     }
@@ -114,8 +113,7 @@ struct TaskCardApproverTests {
         let center = TaskCardApprover(timeout: .milliseconds(20), status: panel)
         let a = Task { await center.approver(for: "a").approve(reason: "r", alwaysRule: Self.always) }
         #expect(await TestWaits.value(a) == .expired)
-        #expect(panel.onGateDecision == nil)
-        #expect(panel.onGateAlways == nil)
+        #expect(panel.gateChoices == nil)
         #expect(panel.shown.last == .idle)
         let stopped = Panel()
         let other = TaskCardApprover(status: stopped)
@@ -124,8 +122,7 @@ struct TaskCardApproverTests {
         waiting.cancel()
         #expect(await TestWaits.value(waiting) == .expired)
         await TestWaits.first(of: stopped.$shown) { $0.last == .idle }
-        #expect(stopped.onGateDecision == nil)
-        #expect(stopped.onGateAlways == nil)
+        #expect(stopped.gateChoices == nil)
     }
 
     @Test("运行被停止:在等的放行立即以拒绝返回")
@@ -147,13 +144,13 @@ struct TaskCardApproverTests {
         #expect(panel.shown.last == .awaitingApproval(.one(reason: "执行命令?ls")))
         let b = Task { await center.approver(for: "b").approve(reason: "r2", alwaysRule: Self.always) }
         await TestWaits.first(of: center.$pending) { $0.count == 2 }
-        #expect(panel.onGateDecision == nil)
+        #expect(panel.gateChoices == nil)
         #expect(panel.shown.last == .awaitingApproval(.several(count: 2)))
         decide(center, taskID: "b", approved: false)
         #expect(await TestWaits.value(b) == .denied)
-        panel.onGateDecision?(true) // 只剩 a:浮窗按钮放的是 a
+        panel.gateChoices?.approve?() // 只剩 a:浮窗按钮放的是 a
         #expect(await TestWaits.value(a) == .allowed)
-        #expect(panel.onGateDecision == nil)
+        #expect(panel.gateChoices == nil)
     }
 
     // MARK: - 始终允许(ADR-0025)
@@ -166,11 +163,11 @@ struct TaskCardApproverTests {
         await TestWaits.first(of: center.$pending) { $0.count == 1 }
         #expect(center.pending.first?.alwaysScope == "命令头「git status」")
         // 浮窗上显示的是整条命令;交给它的范围说明说的是记住的那一条
-        #expect(panel.onGateAlways?.scope == "命令头「git status」")
-        panel.onGateAlways?.choose()
+        #expect(panel.gateChoices?.always?.scope == "命令头「git status」")
+        panel.gateChoices?.always?.choose()
         #expect(await TestWaits.value(a) == .always)
         #expect(center.pending.isEmpty)
-        #expect(panel.onGateAlways == nil)
+        #expect(panel.gateChoices?.always == nil)
         #expect(panel.shown == [.awaitingApproval(.one(reason: "执行命令?\ngit status -s")), .idle])
     }
 
@@ -182,7 +179,7 @@ struct TaskCardApproverTests {
         arbiter.presenter(for: .mainAgent).show(.thinking(detail: "想"))
         let a = Task { await center.approver(for: "a").approve(reason: "ra", alwaysRule: nil) }
         _ = await TestWaits.first(of: center.$pending) { $0.count == 1 }
-        panel.onGateDecision?(true)
+        panel.gateChoices?.approve?()
         #expect(await TestWaits.value(a) == .allowed)
         #expect(panel.shown == [.thinking(detail: "想"), .awaitingApproval(.one(reason: "ra")), .thinking(detail: "想")])
     }
@@ -203,7 +200,7 @@ struct TaskCardApproverTests {
         let a = Task { await center.approver(for: "a").approve(reason: "执行命令?\ngit status; rm -rf ~", alwaysRule: nil) }
         await TestWaits.first(of: center.$pending) { $0.count == 1 }
         #expect(center.pending.first?.alwaysScope == nil)
-        #expect(panel.onGateAlways == nil)
+        #expect(panel.gateChoices?.always == nil)
         // 编号不认识:回没生效
         #expect(center.answer(requestID: "不认识的编号", decision: .allowed, from: .mac) == .notPending)
         // 没有可记范围的卡答「始终允许」:回 alwaysNotOffered,请求仍挂着
@@ -220,14 +217,14 @@ struct TaskCardApproverTests {
         let center = TaskCardApprover(status: panel)
         let compound = Task { await center.approver(for: "compound").approve(reason: "rc", alwaysRule: nil) }
         await TestWaits.first(of: center.$pending) { $0.count == 1 }
-        #expect(panel.onGateAlways == nil)
+        #expect(panel.gateChoices?.always == nil)
         let listed = Task { await center.approver(for: "listed").approve(reason: "rl", alwaysRule: Self.always) }
         await TestWaits.first(of: center.$pending) { $0.count == 2 }
-        #expect(panel.onGateAlways == nil) // 两件在等:浮窗只提示去卡上
+        #expect(panel.gateChoices?.always == nil) // 两件在等:浮窗只提示去卡上
         decide(center, taskID: "compound", approved: false)
         #expect(await TestWaits.value(compound) == .denied)
-        #expect(panel.onGateAlways != nil) // 只剩能始终允许的那件
-        panel.onGateAlways?.choose()
+        #expect(panel.gateChoices?.always != nil) // 只剩能始终允许的那件
+        panel.gateChoices?.always?.choose()
         #expect(await TestWaits.value(listed) == .always)
         // 反过来:剩下的是不能始终允许的那件,按钮收起
         let plain = Task { await center.approver(for: "plain").approve(reason: "rp", alwaysRule: nil) }
@@ -235,8 +232,8 @@ struct TaskCardApproverTests {
         await TestWaits.first(of: center.$pending) { $0.count == 2 }
         decide(center, taskID: "other", approved: true)
         #expect(await TestWaits.value(other) == .allowed)
-        #expect(panel.onGateAlways == nil)
-        panel.onGateDecision?(true)
+        #expect(panel.gateChoices?.always == nil)
+        panel.gateChoices?.approve?()
         #expect(await TestWaits.value(plain) == .allowed)
     }
 

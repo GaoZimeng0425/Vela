@@ -254,27 +254,25 @@ public final class TaskCardApprover: ObservableObject {
         guard let status else { return }
         switch pending.count {
         case 0:
-            status.onGateDecision = nil
-            status.onGateAlways = nil
+            status.gateChoices = nil
             guard panelShowsApprovals else { return }
             panelShowsApprovals = false
             status.show(.idle)
         case 1:
             let only = pending[0]
-            status.onGateDecision = { [weak self] approved in
-                _ = self?.answer(requestID: only.requestID, decision: approved ? .allowed : .denied, from: .mac)
+            let answering: (Approval) -> @MainActor () -> Void = { [weak self] decision in
+                { _ = self?.answer(requestID: only.requestID, decision: decision, from: .mac) }
             }
             // 范围说明跟着按钮一起交给浮窗:浮窗上显示的是整条命令,记住的可能只是命令头
-            status.onGateAlways = only.alwaysScope.map { scope in
-                GateAlwaysOption(scope: scope) { [weak self] in
-                    _ = self?.answer(requestID: only.requestID, decision: .always, from: .mac)
-                }
-            }
+            status.gateChoices = GateChoices(
+                deny: answering(.denied),
+                always: only.alwaysScope.map { GateAlwaysOption(scope: $0, choose: answering(.always)) },
+                conversation: nil,
+                approve: answering(.allowed))
             status.show(.awaitingApproval(.one(reason: only.reason)))
             panelShowsApprovals = true
         default:
-            status.onGateDecision = nil
-            status.onGateAlways = nil
+            status.gateChoices = nil
             status.show(.awaitingApproval(.several(count: waitingCount)))
             panelShowsApprovals = true
         }

@@ -65,10 +65,10 @@ public struct ScriptRule: GateRule {
 
     private static func kind(_ risk: CommandRisk) -> GateClass {
         let scope = switch risk {
-        case .delete: "删除、覆盖文件的命令"
-        case .system: "提权、改系统的命令"
+        case .delete: "删除或覆盖文件的命令"
+        case .system: "提权或改系统的命令"
         case .remote: "改写远端的命令"
-        case .exfil: "往外传、碰凭据的命令"
+        case .exfil: "往外传或碰凭据的命令"
         case .opaque: "看不清做什么的命令"
         case .ui: "能操作别的应用的脚本"
         }

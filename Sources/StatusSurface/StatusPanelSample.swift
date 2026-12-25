@@ -16,7 +16,7 @@ public struct StatusPanelSample: View {
         let model = CaptionModel()
         model.show(phase)
         model.heard = heard
-        model.alwaysOption = alwaysScope.map { GateAlwaysOption(scope: $0) {} }
+        model.choices = GateChoices(deny: {}, always: alwaysScope.map { GateAlwaysOption(scope: $0) {} }, conversation: nil, approve: {})
         model.fit(maxWidth: maxWidth)
         _model = State(initialValue: model)
         self.isOnScreen = isOnScreen

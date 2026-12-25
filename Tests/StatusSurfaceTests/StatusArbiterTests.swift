@@ -7,8 +7,7 @@ import TestWaits
 @Suite("StatusArbiter", .timeLimit(.minutes(1)))
 struct StatusArbiterTests {
     final class Panel: StatusPresenting {
-        var onGateDecision: (@MainActor (Bool) -> Void)?
-        var onGateAlways: GateAlwaysOption?
+        var gateChoices: GateChoices?
         var shown: [SessionPhase] = [] { didSet { wake() } }
         var heard: [String?] = []
         private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -54,18 +53,16 @@ struct StatusArbiterTests {
         let arbiter = StatusArbiter(panel: panel)
         let approval = arbiter.presenter(for: .approval)
         let capture = arbiter.presenter(for: .capture)
-        approval.onGateDecision = { _ in }
-        approval.onGateAlways = GateAlwaysOption(scope: "命令头「git status」") {}
+        approval.gateChoices = GateChoices(deny: {}, always: GateAlwaysOption(scope: "命令头「git status」") {}, conversation: nil, approve: {})
         approval.show(.awaitingApproval(.one(reason: "执行命令?")))
         capture.show(.dictating(partial: "说"))
         capture.show(.idle)
         #expect(panel.shown == [.awaitingApproval(.one(reason: "执行命令?"))])
-        #expect(panel.onGateDecision != nil)
+        #expect(panel.gateChoices != nil)
         // 范围说明原样带到浮窗
-        #expect(panel.onGateAlways?.scope == "命令头「git status」")
+        #expect(panel.gateChoices?.always?.scope == "命令头「git status」")
         capture.show(.dictating(partial: "又说"))
-        approval.onGateDecision = nil
-        approval.onGateAlways = nil
+        approval.gateChoices = nil
         approval.show(.idle)
         #expect(panel.shown == [.awaitingApproval(.one(reason: "执行命令?")), .dictating(partial: "又说")])
         #expect(arbiter.leadingSource == .capture)
@@ -117,11 +114,11 @@ struct StatusArbiterTests {
         let panel = Panel()
         let arbiter = StatusArbiter(panel: panel)
         let approval = arbiter.presenter(for: .approval)
-        approval.onGateDecision = { _ in }
+        approval.gateChoices = GateChoices(deny: {}, always: nil, conversation: nil, approve: {})
         approval.show(.awaitingApproval(.one(reason: "等放行")))
         arbiter.notice("路由表有错")
         #expect(panel.shown == [.awaitingApproval(.one(reason: "等放行"))])
-        #expect(panel.onGateDecision != nil)
+        #expect(panel.gateChoices != nil)
         #expect(arbiter.pendingError == "路由表有错")
         approval.show(.idle)
         #expect(panel.shown.last == .error("路由表有错"))

@@ -265,7 +265,7 @@ struct AppearanceSnapshotTests {
         _ = NSApplication.shared
         let factory = HiddenPanelFactory()
         let controller = StatusPanelController(scheduler: MainQueueDelayScheduler(), factory: factory)
-        controller.onGateAlways = GateAlwaysOption(scope: "命令头「git status」") {}
+        controller.gateChoices = GateChoices(deny: {}, always: GateAlwaysOption(scope: "命令头「git status」") {}, conversation: nil, approve: {})
         controller.show(gate ? .awaitingApproval(.one(reason: "执行命令?\ngit status -s")) : .dictating(partial: "把昨天的周报发到群里"))
         let window = try #require(factory.window)
         defer { window.close() }
