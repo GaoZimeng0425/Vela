@@ -167,7 +167,7 @@ final class ScriptSandbox: @unchecked Sendable {
     }
 
     /// SBPL 字面量转义:反斜杠与双引号都是转义字符(C 风格),不转义会把路径读歪(本机实测)
-    private static func escaped(_ path: String) -> String {
+    static func escaped(_ path: String) -> String {
         path.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
     }

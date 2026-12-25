@@ -90,6 +90,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 还在跑的脚本命令连同子进程一起终止,最多等 1 秒再强杀,没有就不等(ADR-0039)。
         // 放最前:自动重启(scripts/build-app.sh)最多等它 8 秒就 pkill,排在后面可能轮不到
         ShellScriptRunner.stopForExit()
+        // 插件:先关 /events 入口,再收它们的进程(关 stdin 与 SIGTERM 一起发,1 秒不退强杀)
+        AppEnvironment.shared.plugins.stopForExit()
         AppEnvironment.shared.agents.waitForMemoryWrites(timeout: .seconds(2))
         // 放掉防睡保跑的电源断言(ADR-0017 第 5 条前半句:绝不常驻)
         AppEnvironment.shared.agents.releasePowerForExit()

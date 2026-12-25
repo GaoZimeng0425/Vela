@@ -7,7 +7,7 @@ import TestTempRoot
 private let dirty = #"a\u0007\u202Eb\u2066"#
 private let cannotInstall = "里有控制字符或双向文字控制符,不能装。"
 
-private func temporaryDirectory() throws -> URL {
+private func scratchDirectory() throws -> URL {
     let url = TestTempRoot.url.appendingPathComponent("plugins-\(UUID().uuidString.prefix(8))", isDirectory: true)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
@@ -118,7 +118,7 @@ struct PluginManifestHardeningTests {
 
     @Test(arguments: [".claude-plugin/plugin.json", ".mcp.json"])
     func oversizedFilesAreReported(path: String) throws {
-        let root = try temporaryDirectory()
+        let root = try scratchDirectory()
         try put(String(repeating: " ", count: PluginDirectory.fileLimit + 1), at: path, in: root)
         if path != ".mcp.json" {
             try put(#"{"mcpServers": {"a": {"command": "x"}}}"#, at: ".mcp.json", in: root)
@@ -223,7 +223,7 @@ struct PluginManifestHardeningTests {
 
 struct PluginStoreHardeningTests {
     @Test func failedAddLeavesNothingBehind() async throws {
-        let root = try temporaryDirectory()
+        let root = try scratchDirectory()
         let store = PluginStore(root: root)
         let huge = plain(["a": .string(String(repeating: "x", count: PluginDirectory.fileLimit))])
         await #expect(throws: PluginStoreError.self) { try await store.add("watch", record: huge) }
@@ -234,7 +234,7 @@ struct PluginStoreHardeningTests {
     }
 
     @Test func existingPermissionsAreTightened() async throws {
-        let root = try temporaryDirectory().appendingPathComponent("plugins")
+        let root = try scratchDirectory().appendingPathComponent("plugins")
         let state = root.appendingPathComponent("watch/state.json")
         try put(#"{"version": 1, "enabled": true, "source": {"kind": "folder", "path": "/x"}}"#, at: "watch/state.json", in: root)
         for (url, mode) in [(root, 0o755), (state.deletingLastPathComponent(), 0o755), (state, 0o644)] {
@@ -248,13 +248,13 @@ struct PluginStoreHardeningTests {
 
     @Test(arguments: [Double.nan, .infinity])
     func unwritableNumbersDoNotCrash(number: Double) async throws {
-        let store = try PluginStore(root: temporaryDirectory())
+        let store = try PluginStore(root: scratchDirectory())
         await #expect(throws: PluginStoreError.self) { try await store.add("watch", record: plain(["n": .number(number)])) }
         #expect(await store.installed().isEmpty)
     }
 
     @Test func changesKeepTitleAndInstallTime() async throws {
-        let store = try PluginStore(root: temporaryDirectory())
+        let store = try PluginStore(root: scratchDirectory())
         let record = PluginRecord(title: "盯", source: .folder("/x"), installedAt: "2026-12-25T12:00:00+08:00", enabled: true)
         try await store.add("watch", record: record)
         try await store.setEnabled(false, for: "watch")
@@ -264,7 +264,7 @@ struct PluginStoreHardeningTests {
     }
 
     @Test func changesRefuseNamesThatEscape() async throws {
-        let base = try temporaryDirectory()
+        let base = try scratchDirectory()
         let text = #"{"version": 1, "enabled": true, "source": {"kind": "folder", "path": "/x"}}"#
         try put(text, at: "x/state.json", in: base)
         try put("", at: "plugins/keep", in: base)
@@ -274,7 +274,7 @@ struct PluginStoreHardeningTests {
     }
 
     @Test func directoryLinksCannotLeadOutside() throws {
-        let base = try temporaryDirectory()
+        let base = try scratchDirectory()
         let inside = base.appendingPathComponent("inside")
         try put("secret", at: "outside/file.txt", in: base)
         try put("ok", at: "sub/file.txt", in: inside)

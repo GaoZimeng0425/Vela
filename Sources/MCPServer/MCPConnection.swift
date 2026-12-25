@@ -1,6 +1,7 @@
 import AgentCore
 import Foundation
 import MCP
+import ProcessRunner
 import System
 
 // MARK: - 一次连接
@@ -65,14 +66,19 @@ struct SDKConnector: MCPConnecting {
             let path = await searchPath(inherited)
             if !path.isEmpty { inherited["PATH"] = path }
             // 进程退出:让 SDK 立刻结束在途的请求(不然要等到调用超时),再告诉会话层对端没了
-            let endpoints = try started.start(
-                command: executable, arguments: arguments,
-                environment: try server.environment(inheriting: inherited, named: namedVariables,
-                                                    stored: { try storedValue(server, $0) }), currentDirectory: workingDirectory,
-                onExit: { _ in
-                    Task.detached { await client.disconnect() }
-                    onClosed()
-                })
+            let variables = try server.environment(inheriting: inherited, named: namedVariables,
+                                                   stored: { try storedValue(server, $0) })
+            let endpoints: StdioServerProcess.Endpoints
+            do {
+                endpoints = try started.start(
+                    command: executable, arguments: arguments, environment: variables, currentDirectory: workingDirectory,
+                    onExit: { _ in
+                        Task.detached { await client.disconnect() }
+                        onClosed()
+                    })
+            } catch ProcessRunError.launchFailed(let reason) {
+                throw MCPClientError.launchFailed(reason)
+            }
             process = started
             // SDK 的 StdioTransport 只收现成的文件描述符:读 server 的 stdout,写 server 的 stdin
             transport = StdioTransport(input: FileDescriptor(rawValue: endpoints.output.fileDescriptor),

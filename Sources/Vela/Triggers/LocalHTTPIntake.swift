@@ -101,7 +101,9 @@ final class LocalHTTPIntake: @unchecked Sendable {
 
     /// 开始监听 127.0.0.1:port(0 = 由系统挑);返回实际端口。已在监听的先停掉。
     /// 端口被占等失败抛错,不自动换端口。内部 queue.sync:不可在主线程上调
-    func start(port: UInt16, router: @escaping Router) async throws -> UInt16 {
+    /// `onFailed`:就绪之后监听又出错(在本队列上调一次);不给 = 不管
+    func start(port: UInt16, router: @escaping Router,
+               onFailed: (@Sendable () -> Void)? = nil) async throws -> UInt16 {
         stop()
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: port) ?? .any)
@@ -115,7 +117,8 @@ final class LocalHTTPIntake: @unchecked Sendable {
                 listener.stateUpdateHandler = { state in
                     switch state {
                     case .ready: ready.finish(.success(listener.port?.rawValue ?? 0))
-                    case .failed(let error): ready.finish(.failure(error))
+                    case .failed(let error):
+                        if !ready.finish(.failure(error)) { onFailed?() }
                     case .cancelled: ready.finish(.failure(CancellationError()))
                     default: break
                     }
@@ -338,13 +341,16 @@ private final class ReadyOnce: @unchecked Sendable {
         if let early { continuation.resume(with: early) }
     }
 
-    func finish(_ outcome: Result<UInt16, Error>) {
-        let pending = lock.withLock { () -> CheckedContinuation<UInt16, Error>? in
-            guard result == nil else { return nil }
+    /// 是头一个结果返回 true
+    @discardableResult
+    func finish(_ outcome: Result<UInt16, Error>) -> Bool {
+        let (first, pending) = lock.withLock { () -> (Bool, CheckedContinuation<UInt16, Error>?) in
+            guard result == nil else { return (false, nil) }
             result = outcome
             defer { continuation = nil }
-            return continuation
+            return (true, continuation)
         }
         pending?.resume(with: outcome)
+        return first
     }
 }

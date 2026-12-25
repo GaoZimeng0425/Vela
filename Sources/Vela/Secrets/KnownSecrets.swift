@@ -34,8 +34,19 @@ struct KnownSecrets {
     private(set) var watched: [String] = []
     /// 盯过的不会被忘掉
     private var pinned: Set<String> = []
-    /// 又盯上了几条:换过的文本要重算
-    var watchRevision: Int { pinned.count }
+    /// 又盯上了几条:换过的文本要重算。只增:撤掉一条再盯一条,条数一样,旧的缓存却不能用
+    private(set) var watchRevision = 0
+
+    /// 盯着的条数
+    var watchCount: Int { pinned.count }
+
+    func unwatching(_ value: String) -> KnownSecrets {
+        guard pinned.contains(value) else { return self }
+        var next = self
+        next.pinned.remove(value)
+        next.watched.removeAll { $0 == value }
+        return next
+    }
 
     subscript(value: String) -> SecretRef? { refs[value] }
 
@@ -44,6 +55,7 @@ struct KnownSecrets {
         guard Self.standsOut(value), !pinned.contains(value) else { return self }
         var next = self
         next.pinned.insert(value)
+        next.watchRevision += 1
         if refs[value] == nil { next.watched.append(value) }
         return next
     }

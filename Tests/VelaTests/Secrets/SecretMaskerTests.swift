@@ -131,6 +131,17 @@ struct SecretMaskerTests {
         #expect(await masker.mask("echo 3: Tr0ub4dor-3x") == "echo 3: ⟦secret:1⟧")
     }
 
+    @Test("撤掉盯着的:之后冒出来不再当密钥;再盯别的照样认")
+    func unwatch() async {
+        let masker = SecretMasker(vault: InMemoryVault())
+        masker.watch("Ab3token-for-plugin-0001")
+        _ = await masker.mask("nothing here")
+        masker.unwatch("Ab3token-for-plugin-0001")
+        #expect(await masker.mask("got Ab3token-for-plugin-0001") == "got Ab3token-for-plugin-0001")
+        masker.watch("Cd4token-for-plugin-0002")
+        #expect(await masker.mask("got Cd4token-for-plugin-0002") == "got ⟦secret:1⟧")
+    }
+
     @Test("真值与变量写在一起:真值照样换掉", arguments: [
         #"PASSWORD="Real9secret-$VELA_SECRET_1""#, #"{"password": "Real9secret words $VELA_SECRET_1"}"#,
         "-----BEGIN OPENSSH PRIVATE KEY-----\nReal9secret\n$VELA_SECRET_1",

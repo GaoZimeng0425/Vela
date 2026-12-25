@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// 一个本地 MCP server 进程(ADR-0018 第 2 条):Foundation 的 Process 拉起,三路管道。
+/// 一个常驻的子进程(本地 MCP server:ADR-0018 第 2 条;插件的 `services`:ADR-0045):Foundation 的 Process 拉起,三路管道。
 /// server 的 stdout、stdin 交给 SDK 的 StdioTransport,这里只管拉起、收尾与 stderr;
 /// stderr 逐行收进环形缓冲,出事时带着最后几行报上去(全量不进日志:有的 server 一启动就刷几百行)。
 ///
@@ -10,19 +10,19 @@ import Foundation
 ///   但再碰 `pipe.fileHandleForWriting` 会抛 ObjC 异常,Swift 接不住——所以拉起前先把父进程这一侧的句柄取出来
 /// - 读端关了以后再写,SIGPIPE 会把整个进程杀掉(探针的退出码是 141)。server 死掉后 SDK 的传输再写它的 stdin 就是这条路,
 ///   所以拉起第一个进程时把 SIGPIPE 设成忽略:写失败变成错误返回,由会话层按「server 已退出」处理
-final class StdioServerProcess: @unchecked Sendable {
-    struct Endpoints: Sendable {
+public final class StdioServerProcess: @unchecked Sendable {
+    public struct Endpoints: Sendable {
         /// server 的输出(本进程读它)
-        let output: FileHandle
+        public let output: FileHandle
         /// server 的输入(本进程往它写)
-        let input: FileHandle
+        public let input: FileHandle
     }
 
-    struct Exit: Sendable, Equatable {
+    public struct Exit: Sendable, Equatable {
         /// 退出码;被信号终止时是信号号(Process 的 terminationStatus 两种情况都是它)
-        let status: Int32
+        public let status: Int32
         /// 被信号终止时的信号号,正常退出为 nil
-        let signal: Int32?
+        public let signal: Int32?
     }
 
     /// stderr 留多少行
@@ -39,21 +39,32 @@ final class StdioServerProcess: @unchecked Sendable {
     private var exit: Exit?
     /// 信号发给谁:Foundation 让子进程自成一组 → 负的组号(整组,shell 起的子孙进程一起收到);否则只发给它本身
     private var signalTarget: pid_t = 0
+    /// 整组(连子孙):组长退了也还能收
+    private var group: ProcessGroup?
+    private let leaderExit = ExitMark()
+    private let onLine: (@Sendable (String) -> Void)?
     private var stderrLines: [String] = []
     private var stderrDropped = 0
     private var stderrTask: Task<Void, Never>?
 
-    init() {}
+    /// `onLine`:每读到一行日志调一次
+    public init(onLine: (@Sendable (String) -> Void)? = nil) {
+        self.onLine = onLine
+    }
+
+    /// 进程号;没拉起为 0
+    public var processID: pid_t { lock.withLock { launched?.processIdentifier ?? 0 } }
 
     /// 进程退了没有
-    var hasExited: Bool { lock.withLock { exit != nil } }
+    public var hasExited: Bool { lock.withLock { exit != nil } }
 
-    var exitValue: Exit? { lock.withLock { exit } }
+    public var exitValue: Exit? { lock.withLock { exit } }
 
     /// 拉起。`command` 要是可执行文件的完整路径(由调用方先解析好)。
     /// `onExit`:进程退出、stderr 也读完之后调(系统线程上起的任务里调;本进程自己收尾时也会调)——拉起之前就挂好,秒退的进程才不会漏通知
-    func start(command: String, arguments: [String], environment: [String: String], currentDirectory: URL?,
-               onExit: @escaping @Sendable (Exit) -> Void) throws -> Endpoints {
+    /// `mergesOutput`:stdout 不是协议通道(插件),和 stderr 一起当日志读;这时返回的 `output` 读不到东西
+    public func start(command: String, arguments: [String], environment: [String: String], currentDirectory: URL?,
+                      mergesOutput: Bool = false, onExit: @escaping @Sendable (Exit) -> Void) throws -> Endpoints {
         signal(SIGPIPE, SIG_IGN)
         let process = Process()
         let toServer = Pipe(), fromServer = Pipe(), toUs = Pipe()
@@ -62,12 +73,12 @@ final class StdioServerProcess: @unchecked Sendable {
         process.environment = environment
         process.currentDirectoryURL = currentDirectory
         process.standardInput = toServer
-        process.standardOutput = fromServer
+        process.standardOutput = mergesOutput ? toUs : fromServer
         process.standardError = toUs
         do {
             try process.run()
         } catch {
-            throw MCPClientError.launchFailed("拉不起 \(command):\(error.localizedDescription)")
+            throw ProcessRunError.launchFailed("拉不起 \(command):\(error.localizedDescription)")
         }
         // 拉起后再取子端的句柄会抛异常,这里只取父进程这一侧的
         let endpoints = Endpoints(output: fromServer.fileHandleForReading, input: toServer.fileHandleForWriting)
@@ -78,10 +89,12 @@ final class StdioServerProcess: @unchecked Sendable {
             launched = process
             self.input = endpoints.input
             signalTarget = target
+            group = ProcessGroup(leader: pid, leaderExit: leaderExit)
         }
         process.terminationHandler = { [weak self] process in
             let signalled = process.terminationReason == .uncaughtSignal
             let exit = Exit(status: process.terminationStatus, signal: signalled ? process.terminationStatus : nil)
+            self?.leaderExit.set()
             guard let self, self.record(exit) else { return }
             // 进程一退这个回调就来了,stderr 多半还没读完:读完再通知,出事的说明里才有最后几行
             Task.detached(priority: .utility) {
@@ -104,7 +117,7 @@ final class StdioServerProcess: @unchecked Sendable {
 
     /// 收尾:先关 stdin(server 读到 EOF 多半自己退)→ 等一小会 → 整组 SIGTERM → 再等 → 整组 SIGKILL。
     /// 已经退了的什么都不发
-    func stop() async {
+    public func stop() async {
         let input = lock.withLock { self.input }
         try? input?.close()
         lock.withLock { self.input = nil }
@@ -116,19 +129,36 @@ final class StdioServerProcess: @unchecked Sendable {
         await waitForStderr(for: Self.stderrDrain)
     }
 
+    /// 短时限的收尾(插件:退出时外层只等得起一两秒):关 stdin 与整组 SIGTERM 一起发,不等。随后用 `groupIsAlive`、`killGroup`
+    public func terminate() {
+        let input = lock.withLock {
+            defer { self.input = nil }
+            return self.input
+        }
+        try? input?.close()
+        lock.withLock { group }?.signal(SIGTERM)
+    }
+
+    /// 组里还有没有活着的(组长或它起的子孙)
+    public var groupIsAlive: Bool { lock.withLock { group }?.isAlive ?? false }
+
+    public func killGroup() {
+        lock.withLock { group }?.signal(SIGKILL)
+    }
+
     /// 等 stderr 读完(进程退出后写端就关了,读到 EOF 就完),最多等 `timeout`
-    func waitForStderr(for timeout: Duration) async {
+    public func waitForStderr(for timeout: Duration) async {
         guard let task = lock.withLock({ stderrTask }) else { return }
-        _ = try? await withTimeout({ await task.value }, within: timeout)
+        _ = await task.value(within: timeout)
     }
 
     /// stderr 的最后几行
-    func stderrTail(_ limit: Int = 20) -> [String] {
+    public func stderrTail(_ limit: Int = 20) -> [String] {
         lock.withLock { Array(stderrLines.suffix(limit)) }
     }
 
     /// 退出前 stderr 攒下了多少行没留(只留最后几行)
-    var stderrOverflow: Int { lock.withLock { stderrDropped } }
+    public var stderrOverflow: Int { lock.withLock { stderrDropped } }
 
     /// 给整个进程组发信号(已退出就不发:进程号可能已经被别的进程用上)
     private func signalGroup(_ signal: Int32) {
@@ -150,6 +180,7 @@ final class StdioServerProcess: @unchecked Sendable {
 
     private func append(_ line: String) {
         let kept = line.count > Self.lineLimit ? String(line.prefix(Self.lineLimit)) + "…" : line
+        onLine?(kept)
         lock.withLock {
             stderrLines.append(kept)
             if stderrLines.count > Self.keptLines {

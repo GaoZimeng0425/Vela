@@ -9,7 +9,7 @@ extension ConfigReloader {
     static func live(mcp: MCPMounting, hooks: HookMounting,
                      makeWorker: @escaping @MainActor (AgentProfile) -> WorkerAgentRunner,
                      agents: AgentAssembly, mainLocal: any ToolExecuting, triggers: TriggerSources,
-                     routes: RouteTableLoader) -> ConfigReloader {
+                     routes: RouteTableLoader, plugins: PluginMounting) -> ConfigReloader {
         ConfigReloader(.init(
             agentsDirectory: VelaHome.url("agents"), skillsDirectory: VelaHome.url("skills"),
             reloadMCP: { await mcp.reload() },
@@ -29,6 +29,7 @@ extension ConfigReloader {
                 }
                 return (swap, routeProblem)
             },
-            replaceMain: { profile in agents.main.replace(profile) { mcp.tools(for: $0, local: mainLocal) } }))
+            replaceMain: { profile in agents.main.replace(profile) { mcp.tools(for: $0, local: mainLocal) } },
+            reloadPlugins: { await plugins.reload() }))
     }
 }

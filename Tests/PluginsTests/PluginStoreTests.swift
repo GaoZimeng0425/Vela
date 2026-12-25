@@ -3,7 +3,7 @@ import Testing
 import TestTempRoot
 @testable import Plugins
 
-private func temporaryDirectory() throws -> URL {
+private func scratchDirectory() throws -> URL {
     let url = TestTempRoot.url.appendingPathComponent("plugins-\(UUID().uuidString.prefix(8))", isDirectory: true)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
@@ -27,7 +27,7 @@ private struct Fixture {
     let store: PluginStore
 
     init() throws {
-        let base = try temporaryDirectory()
+        let base = try scratchDirectory()
         root = base.appendingPathComponent("plugins")
         folder = base.appendingPathComponent("source")
         try put(watchManifest, at: ".claude-plugin/plugin.json", in: folder)
@@ -150,7 +150,7 @@ struct PluginStoreTests {
     }
 
     @Test func directoryReaderStaysInsideAndHasSizeLimit() throws {
-        let base = try temporaryDirectory()
+        let base = try scratchDirectory()
         let inside = base.appendingPathComponent("inside")
         try put("secret", at: "outside.txt", in: base)
         try put("ok", at: "a.txt", in: inside)

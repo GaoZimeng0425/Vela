@@ -18,6 +18,8 @@ final class ConfigReloader {
         let replaceWorkers: @MainActor ([WorkerAgentRunner]) async -> (swap: AgentAssembly.WorkerSwap, routeProblem: String?)
         /// 换主 Agent 的配置(ADR-0037 第 8 条,下一轮生效);交回与之前的是不是不一样
         let replaceMain: @MainActor (AgentProfile) async -> Bool
+        /// 插件目录重扫、该起的起该停的停;返回摘要里的那一段,一个插件也没有为 nil
+        var reloadPlugins: @MainActor () async -> String? = { nil }
     }
 
     private let parts: Parts
@@ -51,8 +53,10 @@ final class ConfigReloader {
         let hooks = await parts.reloadHooks()
         let (swap, routeProblem) = await parts.replaceWorkers(agents.profiles.map(parts.makeWorker))
         let mainChanged = await parts.replaceMain(agents.main)
-        let text = Self.summary(mcp: mcp, hooks: hooks, skills: skills, agentProblems: agents.problems, swap: swap,
-                                routeProblem: routeProblem, mainChanged: mainChanged)
+        let plugins = await parts.reloadPlugins()
+        let summary = Self.summary(mcp: mcp, hooks: hooks, skills: skills, agentProblems: agents.problems, swap: swap,
+                                   routeProblem: routeProblem, mainChanged: mainChanged)
+        let text = [summary, plugins].compactMap(\.self).joined(separator: ";")
         DebugLog.write(text)
         return text
     }

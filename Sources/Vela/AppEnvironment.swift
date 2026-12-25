@@ -115,6 +115,8 @@ final class AppEnvironment: ObservableObject {
     let skills: SkillMount
     /// MCP 的钩子(ADR-0028 第 12 节):读 ~/.vela/hooks.json,把规则挂到主 Agent 与每个干活 Agent 的事件实例上
     let hooks: HookMounting
+    /// 插件(ADR-0045):启动时起开着的,/reload 时重扫,退出时收进程
+    let plugins: PluginMounting
     /// 权限档与「始终允许」清单(ADR-0025):对话窗口上选档、设置页里撤销都经它;干活 Agent 读的是它手里的 `state`
     let permissionOptions: PermissionOptions
     /// 运行中重新加载配置(/reload):见 reloadConfiguration
@@ -546,8 +548,12 @@ final class AppEnvironment: ObservableObject {
         self.commands = commands
         // 运行中重新加载(/reload,ADR-0031):MCP 重连、skill 重扫、干活 Agent 换 profile 与路由、主 Agent 换配置(下一轮生效)
         // 建在手机遥控的接线之前:手机来的 /reload 也走它
+        let plugins = PluginMounting.live(hub: eventHub, secrets: secrets) { [chatFeed] text in
+            Task { @MainActor in chatFeed.addNotice(text) }
+        }
+        self.plugins = plugins
         let configReloader = ConfigReloader.live(mcp: mcp, hooks: hooks, makeWorker: makeWorker, agents: agents,
-                                                 mainLocal: mainLocal, triggers: triggers, routes: routeLoader)
+                                                 mainLocal: mainLocal, triggers: triggers, routes: routeLoader, plugins: plugins)
         self.configReloader = configReloader
         // 手机遥控(ADR-0036):令牌落在这里,第一次打开「手机」页的开关才生成;上次退出时开着,启动就把监听打开。
         // 对话服务经 extraServices 注册:发话走打字入口(带 via,ADR-0036 第 3.4 节),停止走上面那条 Esc 路
@@ -596,12 +602,14 @@ final class AppEnvironment: ObservableObject {
             phoneCommandSource.forgetSkills()
             return summary
         }
-        Task { @MainActor [agents, taskBoardStartup, hooks] in
+        Task { @MainActor [agents, taskBoardStartup, hooks, plugins] in
             await triggers.startWatching()
             // hooks.json 的自动重读(ADR-0028 第 14 节):文件被外部改了不用再手动 /reload
             hooks.startWatching()
             await agents.start(after: taskBoardStartup)
             triggers.start()
+            // 插件报来的事要等两类 Agent 接上了才收(设计 c.5)
+            await plugins.start()
         }
         // Esc / 点按热键 = 停:收音中的会话关麦作废,主 Agent 停当前这一轮、清空两格;在跑的任务不受影响(4.4 第 7 条)
         // 装填着指点工具的时候 Esc 先卸下装填、不打断这一句(ADR-0019「Esc → 卸下」);没装填才是停

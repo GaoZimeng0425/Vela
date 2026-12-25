@@ -51,10 +51,10 @@ final class PluginEventSource: @unchecked Sendable {
     }
 
     /// 监听 127.0.0.1:port(0 = 由系统挑);返回实际端口。内部 queue.sync:不可在主线程上调
-    func start(port: UInt16) async throws -> UInt16 {
-        try await intake.start(port: port) { [weak self] head in
+    func start(port: UInt16, onFailed: (@Sendable () -> Void)? = nil) async throws -> UInt16 {
+        try await intake.start(port: port, router: { [weak self] head in
             self?.route(head) ?? .reply(.unavailable)
-        }
+        }, onFailed: onFailed)
     }
 
     func stop() {
@@ -85,6 +85,16 @@ final class PluginEventSource: @unchecked Sendable {
             return keys
         }
         revoked.forEach(intake.release)
+    }
+
+    /// 只作废这一把:进程退出的消息可能比同一个进程的新令牌到得晚。内部 queue.sync
+    func revoke(token: String) {
+        let key = Self.digest(token)
+        intake.onQueue {
+            grants[key] = nil
+            limits[key] = nil
+        }
+        intake.release(key)
     }
 
     // MARK: - 请求(都在 intake 的队列上)

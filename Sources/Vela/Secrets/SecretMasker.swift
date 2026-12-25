@@ -43,6 +43,13 @@ actor SecretMasker {
         }
     }
 
+    /// 不再盯这一条(插件进程退了,它的令牌作废):露过面、有了引用的照旧记着,但名单满了可以忘它
+    nonisolated func unwatch(_ value: String) {
+        shared.withLock { known in
+            known = value.split(separator: " ").reduce(known) { $0.unwatching(String($1)) }
+        }
+    }
+
     // MARK: - 真值 → 引用
 
     /// 把认得出的密钥换成引用;存不进金库的换成占位符——宁可模型用不了,也不把真值发出去
