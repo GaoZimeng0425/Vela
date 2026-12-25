@@ -273,6 +273,16 @@ extension WorkerAgentPool {
         if !push(message, to: recipient, emit: emit) { forward(source, emit: emit, past: recipient) }
     }
 
+    /// 问出去的那件不会有回话了(没发出去,或结果记不下来):在等且没别的可等的叫起来
+    func dropQuestion(_ number: String, of taskID: String) {
+        delegations.questions[taskID]?.remove(number)
+        guard suspended[taskID] != nil, outstanding(taskID) == 0 else { return }
+        let text = EventInputLabel.render(source: .plugin, title: "动作 \(number) 的结果记不下来",
+                                          body: "不确定做没做,也不会再有回话。接着做完手上的事")
+        wake(taskID, [UserMessage(id: "\(Self.resultMessagePrefix)lost-\(number)",
+                                  content: [.text(TextBlock(text: text))], source: .user)])
+    }
+
     /// 插件的结果往上交:干活 Agent 节点发不了 `outcome.*`,由插件节点的名义补一条
     private func forwardOutcome(_ event: SourceEvent, emit: EmitHandle, past recipient: String) {
         guard case .object(var body) = event.body else { return }

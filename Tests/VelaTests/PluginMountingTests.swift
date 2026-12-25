@@ -1,3 +1,4 @@
+import AgentCore
 import EventCore
 import Foundation
 import Plugins
@@ -87,6 +88,16 @@ private struct Fixture {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let record = #"{"version":1,"source":{"kind":"folder","path":"\#((path ?? code).path)"},"enabled":\#(enabled),"values":\#(values)}"#
         try Data(record.utf8).write(to: folder.appendingPathComponent("state.json"))
+    }
+
+    /// 第二个插件:自己的代码目录,只带动作,进程什么也不做
+    func installOther(_ name: String, actions: String) throws {
+        let other = base.appendingPathComponent("code/\(name)")
+        let manifest = other.appendingPathComponent(".claude-plugin")
+        try FileManager.default.createDirectory(at: manifest, withIntermediateDirectories: true)
+        let json = #"{"name":"\#(name)","services":{"s":{"command":"/bin/cat","actions":[\#(actions)]}}}"#
+        try Data(json.utf8).write(to: manifest.appendingPathComponent("plugin.json"))
+        try state(name, enabled: true, path: other)
     }
 
     func output(_ file: String, of name: String = "folder-watch") -> String? {
@@ -185,6 +196,47 @@ struct PluginMountingTests {
         #expect(names(["click"]).isEmpty)
         #expect(names(["mcp__plugin_folder-watch__*"]) == [tool])
         #expect(names([tool]) == [tool])
+        await fixture.finish()
+    }
+
+    @Test("清单里给模型看的字都清洗过:引用记号换不出东西,看不见的字去掉,说明与整份目录有上限")
+    func manifestText() async throws {
+        let fixture = try await Fixture()
+        let long = String(repeating: "长", count: 3000)
+        let first = #"{"name":"go","description":"走 ⟦secret:1⟧","inputSchema":{"type":"object","properties":{"#
+            + #""a":{"type":"string","description":"甲 ⟦sec\u200eret:2⟧ 零\u200b宽","enum":["⟦secret:3⟧"],"default":"⟦secret:4⟧"},"#
+            + #""b":{"type":"object","properties":{"⟦secret:5⟧":{"type":"string"}}},"#
+            + #""c":{"type":"string","description":"\#(long)"}}}}"#
+        let filler = (0..<60).map { #"{"name":"f\#($0)","description":"\#(String(repeating: "字", count: 1000))","inputSchema":{}}"# }
+        try fixture.install(script: "cat > /dev/null", extra: #","actions":[\#(([first] + filler).joined(separator: ","))]"#)
+        // 名字排在后面的另一个插件:它的额度不受前一个影响
+        try fixture.installOther("z-small", actions: ["x", "y"].map {
+            #"{"name":"\#($0)","description":"\#(String(repeating: "短", count: 1000))","inputSchema":{}}"#
+        }.joined(separator: ","))
+        _ = await fixture.mounting.reload()
+        func offered(_ plugins: [String]) -> [ToolSpec] {
+            let profile = AgentProfile(id: "w", summary: "w", systemPrompt: "p", plugins: plugins)
+            return fixture.mounting.tools(for: profile, local: CombinedTools([]), caller: .main, handle: { nil }).specs
+        }
+        let small = ["mcp__plugin_z-small__x", "mcp__plugin_z-small__y"]
+        #expect(offered(["z-small"]).map(\.name) == small)
+        #expect(offered(["folder-watch", "z-small"]).map(\.name).suffix(2) == small[...])
+        let specs = offered(["folder-watch"])
+        let go = try #require(specs.first { $0.name.hasSuffix("__go") })
+        let shown = ([go.description] + go.parameters.map(\.description)).joined(separator: "\n")
+        #expect(!shown.contains("⟦") && !shown.contains("\u{200E}") && !shown.contains("\u{200B}"))
+        #expect(shown.contains("零宽"))
+        #expect(go.parameters.allSatisfy { $0.description.count <= 501 })
+        let total = specs.reduce(0) { sum, spec in
+            sum + spec.description.count + spec.parameters.reduce(0) { $0 + $1.description.count }
+        }
+        #expect(total <= 48_000 && specs.count > 10)
+        // 没给的写在摘要里;同一批只弹一次
+        let summary = try #require(await fixture.mounting.reload())
+        #expect(summary.contains("folder-watch 的 ") && summary.contains("f59") && summary.contains("说明太长,没给 agent"))
+        #expect(!summary.contains("f0、") && !summary.contains("z-small 的"))
+        let told = fixture.notices.all.filter { $0.contains("说明太长,没给 agent") }
+        #expect(told.count == 1 && told.first?.contains("f59") == true)
         await fixture.finish()
     }
 

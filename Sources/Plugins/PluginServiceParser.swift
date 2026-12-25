@@ -68,9 +68,18 @@ enum PluginServiceParser {
     private static func schema(_ value: Any?, action: String) throws(PluginManifestError) -> Data {
         guard var object = value as? [String: Any] else { throw .actionSchema(action) }
         if object.isEmpty { object = ["type": "object", "properties": [String: Any]()] }
+        let names = (object["properties"] as? [String: Any])?.keys.sorted() ?? []
+        if let bad = names.first(where: { !isParameterName($0) }) {
+            throw .malformed(place: "动作「\(action)」", reason: "参数名「\(PluginText.line(String(bad.prefix(64))))」"
+                + "只能是字母、数字、下划线、连字符和点,1 到 64 个")
+        }
         guard object["type"] as? String == "object",
               let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
         else { throw .actionSchema(action) }
         return data
+    }
+
+    private static func isParameterName(_ name: String) -> Bool {
+        (1...64).contains(name.utf8.count) && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "_-.".contains($0)) }
     }
 }

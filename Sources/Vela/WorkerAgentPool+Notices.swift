@@ -18,12 +18,14 @@ extension WorkerAgentPool {
         runner.stepNotes = { [weak self] taskID in await self?.plugins?.notes(for: .task(taskID)) ?? [] }
         runner.extraTools = { [weak self] taskID, given in
             let base = self?.plugins?.tools(
-                for: profile, local: given, caller: .task(taskID), handle: { self?.dispatchHandle(of: taskID) },
+                for: profile, local: given, caller: .task(taskID),
+                // 在等的任务也算没收工
+                handle: { self?.dispatchHandle(of: taskID) ?? self?.suspended[taskID]?.dispatch },
                 asked: { number, waiting in
                     if waiting {
                         self?.delegations.questions[taskID, default: []].insert(number)
                     } else {
-                        self?.delegations.questions[taskID]?.remove(number)
+                        self?.dropQuestion(number, of: taskID)
                     }
                 }) ?? given
             let tool = WorkerDispatchTool(kinds: self?.dispatchKinds() ?? [], allowed: allowed) { [weak self] call in

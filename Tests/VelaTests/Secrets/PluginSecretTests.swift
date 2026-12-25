@@ -28,4 +28,26 @@ struct PluginSecretTests {
         #expect(!text.contains(key) && text.contains("〔secret:1⟧"))
         #expect(SecretRef.all(in: text).count == 1)
     }
+
+    @Test("记号中间夹看不见的字、控制字符,清洗后也拼不回引用")
+    func hiddenMarks() async {
+        let masker = SecretMasker(vault: InMemoryVault())
+        for hidden in ["\u{200E}", "\u{2066}", "\u{7}", "\r", "\u{200B}"] {
+            let text = await PluginMounting.screen("拿 ⟦sec\(hidden)ret:1⟧ 去发", with: masker)
+            #expect(SecretRef.all(in: EntryEventText.sanitized(text)).isEmpty)
+            #expect(!text.contains("⟦"))
+        }
+    }
+
+    @Test("JSON 的键名也换、也认密钥")
+    func keys() async throws {
+        let masker = SecretMasker(vault: InMemoryVault())
+        let masked = await masker.mask(SourceEvent(id: "1", type: "webhook.x", summary: "", body: .object([
+            "⟦secret:1⟧": .string("v"), key: .object(["⟦sec\u{7}ret:2⟧": .array([.object(["⟦secret:3⟧": .null])])]),
+        ])))
+        let encoded = String(decoding: try JSONEncoder().encode(masked.body), as: UTF8.self)
+        #expect(!encoded.contains(key))
+        #expect(SecretRef.all(in: EntryEventText.sanitized(encoded.replacingOccurrences(of: "\\u0007", with: "\u{7}"))).count <= 1)
+        #expect(!encoded.contains("⟦secret:2") && !encoded.contains("⟦secret:3") && !encoded.contains("\\u0007"))
+    }
 }

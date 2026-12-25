@@ -56,6 +56,8 @@ actor PluginMounting {
     private var plans: [String: PluginPlan] = [:]
     private var listening: Task<(source: PluginEventSource, port: UInt16), Error>?
     private var tail: Task<String?, Never>?
+    /// 工具目录装不下、没给 agent 的动作(插件 → 动作名);同一批只提示一次
+    private var omitted: [String: [String]] = [:]
     /// `start()` 清完残留之前不起进程:早起的会被当成上次残留收掉
     private var started = false
 
@@ -71,7 +73,8 @@ actor PluginMounting {
                 guard let service = shared.board.withLock({ $0.services[process.plugin] }) else { return .off }
                 return service.isConnected(process.service) ? .ready : .notReady
             },
-            reveal: parts.reveal, screen: parts.screen))
+            reveal: parts.reveal, screen: parts.screen,
+            longChain: { parts.notice("插件这件事已经来回 \($0) 次了,还在继续。不想让它再做,停掉当前这一轮。") }))
     }
 
     /// 启动时一次:先清掉上次残留的进程,再起开着的
@@ -160,18 +163,25 @@ actor PluginMounting {
         let actions = plans.mapValues { plan -> [PluginProcessSpec] in
             if case .ready(let specs) = plan.verdict { specs } else { [] }
         }
-        shared.board.withLock { board in
-            board.actions = Dictionary(uniqueKeysWithValues: actions.map { ($0.key, Self.usable($0.value, plugin: $0.key)) })
-        }
+        let catalog = PluginActionTools.fit(Dictionary(uniqueKeysWithValues: actions.map {
+            ($0.key, Self.usable($0.value, plugin: $0.key))
+        }))
+        shared.board.withLock { $0.actions = catalog.kept }
+        tellOmitted(catalog.omitted)
         await stopUnwanted()
-        let running = plans.compactMap { name, plan -> PluginService? in
-            guard case .ready = plan.verdict else { return nil }
+        var running: [PluginService] = []
+        for (name, plan) in plans {
+            guard case .ready = plan.verdict else { continue }
             plan.secrets.forEach(parts.watch)
-            if let service = shared.board.withLock({ $0.services[name] }) {
-                if previous[name]?.verdict != plan.verdict || isStopped(service) { service.restart() }
-                return service
+            guard let service = shared.board.withLock({ $0.services[name] }) else {
+                running.append(launch(name))
+                continue
             }
-            return launch(name)
+            if previous[name]?.verdict != plan.verdict || isStopped(service) {
+                await ledger.drain(name, limit: .seconds(3))
+                service.restart()
+            }
+            running.append(service)
         }
         for service in running { await service.settled() }
         guard !installed.isEmpty else { return nil }
@@ -179,6 +189,7 @@ actor PluginMounting {
         let lines = installed.map { plugin in
             let plan = plans[plugin.name, default: PluginPlan(verdict: .off)]
             let line = plan.line(plugin.name, state: state(of: plugin.name))
+                + (omitted[plugin.name].map { "(\(Self.omission(plugin.name, $0)))" } ?? "")
             guard case .ready = plan.verdict, unsandboxed.contains(plugin.name) else { return line }
             return line + "(没套上沙箱)"
         }
@@ -212,6 +223,16 @@ actor PluginMounting {
             spec.actions.filter { $0.suggested != .ask && $0.suggested != .deny }
                 .map { PluginActionEntry(process: PluginProcessID(plugin: plugin, service: spec.name), action: $0) }
         }
+    }
+
+    private func tellOmitted(_ now: [String: [String]]) {
+        defer { omitted = now }
+        guard !now.isEmpty, now != omitted else { return }
+        notice(now.sorted { $0.key < $1.key }.map { Self.omission($0.key, $0.value) }.joined(separator: ";"))
+    }
+
+    private static func omission(_ plugin: String, _ actions: [String]) -> String {
+        "\(plugin) 的 \(actions.joined(separator: "、")) 说明太长,没给 agent"
     }
 
     private func isStopped(_ service: PluginService) -> Bool {

@@ -18,6 +18,13 @@ enum PluginCaller: Sendable, Hashable {
     }
 }
 
+/// 叫它的那一方还在不在、结果永远到不了时告诉它(干活 Agent 那件任务用;主 Agent 一直在)
+struct PluginCallerWatch: Sendable {
+    var stillOpen: @MainActor @Sendable () -> Bool = { true }
+    /// 这件的结果记不下来,不会送到了
+    var lost: @MainActor @Sendable (_ number: String) -> Void = { _ in }
+}
+
 /// 做成了、还没告诉过叫它的 agent 的一件(没写 `answers` 的)
 struct PluginCompletion: Sendable, Equatable {
     let number: String
@@ -27,6 +34,8 @@ struct PluginCompletion: Sendable, Equatable {
     let content: String
     /// 之前说过「不确定做没做」
     let late: Bool
+    /// 记到别人名下时,原来是哪件任务叫的
+    var task: String?
 }
 
 enum PluginActionRefusal: Error, Equatable {
@@ -58,7 +67,13 @@ actor PluginActionLedger: PluginActionExchange {
         var reveal: @Sendable (Data) async -> Result<Data, PluginRevealFailure> = { .success($0) }
         /// 服务回的话先过密钥那一层
         var screen: @Sendable (String) async -> String = { $0 }
+        /// 同一句话引出的动作满 `chainReminderCount` 次,提醒一次
+        var longChain: @Sendable (_ count: Int) -> Void = { _ in }
+        /// 测试用:失败那条落库之前停一下
+        var beforeRecordingFailure: @Sendable () async -> Void = {}
     }
+
+    static let chainReminderCount = 20
 
     private enum State: Equatable {
         /// 记下了,事件还没到插件节点
@@ -79,6 +94,7 @@ actor PluginActionLedger: PluginActionExchange {
         /// 插件节点收下那条事件的句柄:结果经它发
         var handle: EmitHandle?
         var state: State = .entered
+        var watch = PluginCallerWatch()
 
         var isOpen: Bool {
             if case .finished = state { false } else { true }
@@ -89,6 +105,8 @@ actor PluginActionLedger: PluginActionExchange {
     private var entries: [String: Entry] = [:]
     private var order = 0
     private var completions: [PluginCaller: [PluginCompletion]] = [:]
+    /// 每句话(根事件序号)引出了几件动作
+    private var rounds: [Int: Int] = [:]
     /// 挂着领动作的:有新的就叫一声
     private var waiters: [PluginProcessID: AsyncStream<Void>.Continuation] = [:]
     private var timer: (deadline: Date, task: Task<Void, Never>)?
@@ -101,9 +119,12 @@ actor PluginActionLedger: PluginActionExchange {
 
     /// 记下参数原文,给一个动作号
     func enter(process: PluginProcessID, action: String, answers: Bool, arguments: Data,
-               by caller: PluginCaller) -> Result<String, PluginActionRefusal> {
+               by caller: PluginCaller, watch: PluginCallerWatch = .init()) -> Result<String, PluginActionRefusal> {
         let open = entries.filter { $0.value.isOpen && $0.value.process.plugin == process.plugin }
-        if let same = open.first(where: { $0.value.action == action && $0.value.arguments == arguments }) {
+        // 问话各问各的(内容只送给问的那一方);会改东西的不管谁叫的都算同一件
+        if let same = open.first(where: {
+            $0.value.action == action && $0.value.arguments == arguments && (!answers || $0.value.caller == caller)
+        }) {
             return .failure(.duplicate(number: same.key))
         }
         let unclaimed = open.values.filter {
@@ -113,7 +134,7 @@ actor PluginActionLedger: PluginActionExchange {
         order += 1
         let number = Self.randomNumber()
         entries[number] = Entry(order: order, process: process, action: action, answers: answers,
-                                arguments: arguments, caller: caller)
+                                arguments: arguments, caller: caller, watch: watch)
         return .success(number)
     }
 
@@ -142,7 +163,10 @@ actor PluginActionLedger: PluginActionExchange {
         }
         entry.state = failure == nil ? .queued(deadline: parts.clock.now() + Self.unclaimedLimit) : .finished(unsure: false)
         entries[number] = entry
-        if failure == nil { waiters[entry.process]?.yield() }
+        if failure == nil {
+            waiters[entry.process]?.yield()
+            count(round: handle.event.rootSeq)
+        }
         arm()
         return failure
     }
@@ -172,6 +196,8 @@ actor PluginActionLedger: PluginActionExchange {
             arm()
             switch await parts.reveal(entry.arguments) {
             case .success(let arguments):
+                // 换密钥的工夫它可能已经被撤下了
+                guard entries[number].map(isClaimed) == true else { continue }
                 return PluginJob(number: number, name: entry.action, arguments: arguments)
             case .failure(let failure):
                 await fail(number, .notDone(failure.reason))
@@ -199,11 +225,12 @@ actor PluginActionLedger: PluginActionExchange {
             kind, for: handle.event, number: number, sure: true, message: message, content: text, late: late))
         if outcome == .refused {
             entries[number]?.state = entry.state
+            arm()
             return outcome
         }
         if kind == .completed {
-            completions[entry.caller, default: []].append(PluginCompletion(
-                number: number, plugin: process.plugin, action: entry.action, content: text, late: late))
+            await file(PluginCompletion(number: number, plugin: process.plugin, action: entry.action, content: text,
+                                        late: late), for: entry)
         }
         trim()
         arm()
@@ -215,11 +242,12 @@ actor PluginActionLedger: PluginActionExchange {
     /// 进程退了或被停:没领走的算没做,领走没回的算不确定
     func lose(_ process: PluginProcessID) async {
         let gone = "插件「\(process.plugin)」的进程停了,"
-        for (number, entry) in ordered(where: { $0.process == process }) {
-            switch entry.state {
+        // 记一条要等落库,这中间别的件可能被领走:每件轮到时按当时的样子判
+        for number in numbers(where: { $0.process == process }) {
+            switch entries[number]?.state {
             case .queued: await fail(number, .notDone(gone + "这件没有做,已经撤下。"))
             case .claimed: await fail(number, .unknown(gone + "它拿走了这件但没回话,不确定做没做。先问用户要不要重来。"))
-            case .entered, .finished: break
+            case .entered, .finished, nil: break
             }
         }
     }
@@ -227,25 +255,30 @@ actor PluginActionLedger: PluginActionExchange {
     /// 断开了:没领走的撤下。手上正做着一件的不算(只是忙)
     func disconnected(_ process: PluginProcessID) async {
         guard !isBusy(process) else { return }
-        for (number, _) in queued(for: process) {
-            await fail(number, .notDone("插件「\(process.plugin)」断开了,没有做,已经撤下。"))
-        }
+        await withdrawQueued(where: { $0.process == process },
+                             "插件「\(process.plugin)」断开了,没有做,已经撤下。")
     }
 
-    /// 要关这个插件:没领走的当场撤下,领走的最多等 `limit`,没等到的由随后的 `lose` 判
+    /// 要关这个插件、让它重起:没领走的当场撤下,领走的最多等 `limit`,没等到的由随后的 `lose` 判
     func drain(_ plugin: String, limit: Duration) async {
-        for (number, _) in ordered(where: { $0.process.plugin == plugin && self.isQueued($0) }) {
-            await fail(number, .notDone("插件「\(plugin)」关了,没有做,已经撤下。"))
-        }
+        await withdrawQueued(where: { $0.process.plugin == plugin }, "插件「\(plugin)」关了,没有做,已经撤下。")
         let deadline = ContinuousClock.now + limit
         while ContinuousClock.now < deadline, entries.values.contains(where: { $0.process.plugin == plugin && isClaimed($0) }) {
             try? await Task.sleep(for: .milliseconds(50))
         }
     }
 
+    private func withdrawQueued(where matches: (Entry) -> Bool, _ message: String) async {
+        for number in numbers(where: { matches($0) && self.isQueued($0) }) {
+            guard entries[number].map(isQueued) == true else { continue }
+            await fail(number, .notDone(message))
+        }
+    }
+
     private func expire() async {
         let now = parts.clock.now()
-        for (number, entry) in ordered(where: { _ in true }) {
+        for number in numbers(where: { _ in true }) {
+            guard let entry = entries[number] else { continue }
             let plugin = entry.process.plugin
             switch entry.state {
             case .queued(let deadline) where deadline <= now:
@@ -263,9 +296,29 @@ actor PluginActionLedger: PluginActionExchange {
         guard let entry = entries[number], entry.isOpen, let handle = entry.handle else { return }
         let unsure = if case .unknown = failure { true } else { false }
         entries[number]?.state = .finished(unsure: unsure)
+        await parts.beforeRecordingFailure()
         let outcome = await handle.submit(PluginOutcome.failed(handle.event, number: number, failure: failure))
-        if outcome == .refused { DebugLog.write("插件:动作 \(number) 的失败没能记下") }
+        if outcome == .refused {
+            DebugLog.write("插件:动作 \(number) 的失败没能记下")
+            await entry.watch.lost(number)
+        }
         trim()
+    }
+
+    /// 做成了的那一行记给谁:更正来时叫它的任务已经收工了,记到主 Agent 名下
+    private func file(_ done: PluginCompletion, for entry: Entry) async {
+        guard done.late, case .task(let id) = entry.caller, await !entry.watch.stillOpen() else {
+            completions[entry.caller, default: []].append(done)
+            return
+        }
+        var moved = done
+        moved.task = id
+        completions[.main, default: []].append(moved)
+    }
+
+    private func count(round root: Int) {
+        rounds[root, default: 0] += 1
+        if rounds[root] == Self.chainReminderCount { parts.longChain(Self.chainReminderCount) }
     }
 
     private func arm() {
@@ -294,6 +347,10 @@ actor PluginActionLedger: PluginActionExchange {
 
     private func ordered(where matches: (Entry) -> Bool) -> [(String, Entry)] {
         entries.filter { matches($0.value) }.map { ($0.key, $0.value) }.sorted { $0.1.order < $1.1.order }
+    }
+
+    private func numbers(where matches: (Entry) -> Bool) -> [String] {
+        ordered(where: matches).map(\.0)
     }
 
     private func queued(for process: PluginProcessID) -> [(String, Entry)] {

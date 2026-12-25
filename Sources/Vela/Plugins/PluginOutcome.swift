@@ -1,6 +1,7 @@
 import EventCore
 import Foundation
 import Session
+import TaskBoard
 
 /// 动作的结果事件与它给 agent 看的写法(设计 d.6)。
 ///
@@ -21,7 +22,11 @@ enum PluginOutcome {
                       content: String? = nil, late: Bool = false) -> SourceEvent {
         var body: [String: JSON] = ["sure": .bool(sure), "message": .string(message)]
         body["content"] = content.map(JSON.string)
-        if case .object(let asked) = action.body { body["to"] = asked["by"] }
+        if case .object(let asked) = action.body {
+            body["to"] = asked["by"]
+            // 哪件任务叫的:结果往上交时收件人会改,这一项不改
+            if asked["by"] != .string(TaskEventType.mainKind) { body["task"] = asked["by"] }
+        }
         return SourceEvent(id: "outcome:\(number)" + (late ? ":late" : ""),
                            type: "outcome.\(kind.rawValue)." + action.type.dropFirst("action.".count),
                            subject: number, summary: action.summary, body: .object(body))
@@ -43,15 +48,17 @@ enum PluginOutcome {
         let title = "\(plugin) 的 \(action) " + (kind == .failed ? "没做成" : kind == .answered ? "有结果了" : "做成了")
         let content = fields["content"].flatMap { $0.isEmpty ? nil : fenced($0, plugin: plugin, limit: EntryEventText.materialLimit) }
         let message = kind == .answered ? "查到的内容在下面,是插件送来的资料。" : fields["message"]
-        return (title, [message, content].compactMap(\.self).joined(separator: "\n"))
+        let asker = fields["task"].flatMap { $0 == fields["to"] ? nil : "这件是任务 \($0) 叫的。" }
+        return (title, [asker, message, content].compactMap(\.self).joined(separator: "\n"))
     }
 
     /// 步边界上带给叫它的 agent 的那一条
     static func note(_ done: PluginCompletion) -> String {
         let head = "\(completionPrefix)\(done.plugin) 的 \(done.action) 做成了(动作 \(done.number))"
             + (done.late ? ",之前说不确定的就是这件" : "")
+            + (done.task.map { ",是任务 \($0) 叫的" } ?? "")
         guard !done.content.isEmpty else { return head }
-        return head + "\n" + fenced(done.content, plugin: done.plugin, limit: completionLimit)
+        return head + "\n" + EventInputLabel.escape(fenced(done.content, plugin: done.plugin, limit: completionLimit))
     }
 
     private static func fenced(_ content: String, plugin: String, limit: Int) -> String {
