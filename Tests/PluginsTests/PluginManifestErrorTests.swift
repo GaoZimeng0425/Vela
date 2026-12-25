@@ -12,6 +12,17 @@ private func action(_ fields: String) -> String? {
 
 /// 设计 b.5:每条文案一个用例。参数填错那一行在 PluginParameterTests
 struct PluginManifestErrorTests {
+    @Test func parameterNames() {
+        func install(_ name: String) -> String? {
+            action(#""name": "a", "description": "d", "inputSchema": {"type": "object", "properties": {"\#(name)": {}}}"#)
+        }
+        #expect(install("a.b-c_D1") == nil)
+        #expect(install(String(repeating: "a", count: 64)) == nil)
+        for bad in ["a b", "名字", "⟦secret:1⟧", "a\\nb", "", String(repeating: "a", count: 65)] {
+            #expect(install(bad) != nil, "\(bad)")
+        }
+    }
+
     @Test func nothingThere() {
         #expect(message(FakeFolder(files: ["README.md": ""]).parse())
             == "这里没有插件:找不到 .claude-plugin/plugin.json,也没有 .mcp.json。")

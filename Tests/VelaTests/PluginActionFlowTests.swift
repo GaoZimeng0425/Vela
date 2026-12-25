@@ -23,7 +23,7 @@ struct PluginActionFlowTests {
       [ -n "$n" ] || continue
       ok=true
       # 问出去的那句要晚一点回:回得太快会在问它的这一轮里就读到,测不到「叫醒」
-      case "$job" in *slow*|*list_files*) sleep 1 ;; esac
+      case "$job" in *fast*) ;; *slow*|*list_files*) sleep 1 ;; esac
       case "$job" in *bad*) ok=false ;; esac
       body="{\\"action\\":\\"$n\\",\\"ok\\":$ok,\\"content\\":\\"回话-$n\\"}"
       curl -s -m 5 -H "Authorization: Bearer $VELA_EVENT_TOKEN" -d "$body" "$VELA_EVENT_URL" >/dev/null
@@ -48,7 +48,7 @@ struct PluginActionFlowTests {
 
     private static let actions = #"""
     ,"actions":[{"name":"rename_file","description":"改名","inputSchema":{"type":"object","properties":{"name":{"type":"string"}}}},
-    {"name":"list_files","description":"列文件","answers":true,"inputSchema":{"type":"object","properties":{}}},
+    {"name":"list_files","description":"列文件","answers":true,"inputSchema":{"type":"object","properties":{"name":{"type":"string"}}}},
     {"name":"wipe","description":"清空","permission":"ask","inputSchema":{"type":"object","properties":{}}}]
     """#
 
@@ -65,11 +65,11 @@ struct PluginActionFlowTests {
         try Data(state.utf8).write(to: folder.appendingPathComponent("state.json"))
     }
 
-    private func makeRig(main mainModel: Model, worker workerModel: Model, workerPlugins: [String] = []) async throws -> Rig {
+    private func makeRig(main mainModel: Model, worker workerModel: Model, workerPlugins: [String] = [],
+                         store: EventStore = .inMemory(), routes: RouteTable = BuiltinRoutes.table) async throws -> Rig {
         let base = TestTempRoot.url.appendingPathComponent("plugin-flow-\(UUID().uuidString)")
         try install(base)
-        let store = EventStore.inMemory()
-        let hub = EventHub(store: store, routes: BuiltinRoutes.table)
+        let hub = EventHub(store: store, routes: routes)
         let plugins = PluginMounting(.init(
             root: base.appendingPathComponent("plugins"), home: base,
             environment: { ["HOME": base.path, "PATH": "/usr/bin:/bin"] },
@@ -177,6 +177,121 @@ struct PluginActionFlowTests {
         rig.agents.entries.typed("改个名")
         #expect(await wait { texts(mainModel).contains { $0.contains("box 的 rename_file 没做成") } })
         #expect(try rig.store.events(ofType: "outcome.*").events.count == 2)
+    }
+
+    /// 动作事件记下以后再等一下,让服务领走
+    private func claimed(_ rig: Rig) async throws {
+        #expect(await wait { (try? rig.store.events(ofType: "action.*").events.count) == 1 })
+        try await Task.sleep(for: .milliseconds(300))
+    }
+
+    private func sure(_ rig: Rig) -> String? {
+        (try? rig.store.events(ofType: "outcome.*").events.first).flatMap { MainAgentPort.fields($0.body)["sure"] }
+    }
+
+    private func slowRename() -> Model {
+        Model([call("mcp__plugin_box__rename_file", ["name": "slow"]), WorkerAgentPoolTests.say("交给插件了"),
+               WorkerAgentPoolTests.say("知道了")])
+    }
+
+    @Test("做到一半进程被杀:说不确定做没做")
+    func processKilled() async throws {
+        let rig = try await makeRig(main: slowRename(), worker: Model([WorkerAgentPoolTests.say("x")]))
+        defer { finish(rig) }
+        rig.agents.entries.typed("改个名")
+        try await claimed(rig)
+        for entry in PluginLeftovers(file: rig.base.appendingPathComponent("plugins/.running.json")).read() {
+            kill(entry.pid, SIGKILL)
+        }
+        #expect(await wait { sure(rig) == "false" })
+    }
+
+    @Test("关插件、改定义重起:先等手上那件回话", arguments: [false, true])
+    func drainsFirst(changed: Bool) async throws {
+        let rig = try await makeRig(main: slowRename(), worker: Model([WorkerAgentPoolTests.say("x")]))
+        defer { finish(rig) }
+        rig.agents.entries.typed("改个名")
+        try await claimed(rig)
+        if changed {
+            let file = rig.base.appendingPathComponent("code/.claude-plugin/plugin.json")
+            let manifest = try String(contentsOf: file, encoding: .utf8)
+            try Data(manifest.replacingOccurrences(of: #""command":"/bin/sh","#, with: #""command":"/bin/sh","env":{"A":"1"},"#).utf8)
+                .write(to: file)
+        } else {
+            let file = rig.base.appendingPathComponent("plugins/box/state.json")
+            let state = try String(contentsOf: file, encoding: .utf8)
+            try Data(state.replacingOccurrences(of: #""enabled":true"#, with: #""enabled":false"#).utf8).write(to: file)
+        }
+        _ = await rig.plugins.reload()
+        #expect(try rig.store.events(ofType: "outcome.*").events.map(\.type) == ["outcome.completed.box.rename_file"])
+    }
+
+    @Test("重启前没结果的:启动时补一条,主 Agent 当既成的事收下")
+    func restartRecovery() async throws {
+        let url = TestTempRoot.url.appendingPathComponent("plugin-restart-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        do {
+            let hub = EventHub(store: try EventStore(url: url), routes: BuiltinRoutes.table)
+            _ = await hub.submit(SourceEvent(id: "action:k1", type: "action.box.rename_file", subject: "k1", summary: "box",
+                                             body: .object(["by": .string("main")])), from: "main")
+        }
+        let model = Model([WorkerAgentPoolTests.say("知道了")])
+        let rig = try await makeRig(main: model, worker: Model([WorkerAgentPoolTests.say("x")]), store: try EventStore(url: url))
+        defer { finish(rig) }
+        #expect(await wait { texts(model).contains { $0.contains("Vela 重启了") } })
+    }
+
+    @Test("服务马上回话:内容恰好读到一次")
+    func fastReplyReadOnce() async throws {
+        let model = Model([call("mcp__plugin_box__list_files", ["name": "fast"]), WorkerAgentPoolTests.say("在查"),
+                           WorkerAgentPoolTests.say("查到了"), WorkerAgentPoolTests.say("嗯"), WorkerAgentPoolTests.say("嗯")])
+        let rig = try await makeRig(main: model, worker: Model([WorkerAgentPoolTests.say("x")]))
+        defer { finish(rig) }
+        rig.agents.entries.typed("有哪些文件")
+        #expect(await wait { texts(model).contains { $0.contains("回话-") } })
+        #expect(await wait { !rig.main.isRunning })
+        let before = model.requests.count
+        rig.agents.entries.typed("还有吗")
+        #expect(await wait { model.requests.count > before && !rig.main.isRunning })
+        let last = try #require(model.requests.last)
+        #expect(last.items.filter { "\($0)".contains("回话-") }.count == 1)
+    }
+
+    @Test("干活 Agent:做成了那一行在下一个步边界带给它,不带给主 Agent")
+    func workerStepNote() async throws {
+        let mainModel = Model([call("dispatch_task", ["kind": "desktop", "instruction": "改名再数"]),
+                               WorkerAgentPoolTests.say("派了"), WorkerAgentPoolTests.say("好")])
+        let worker = Model([call("mcp__plugin_box__rename_file", ["name": "a"]), call("mcp__plugin_box__list_files"),
+                            WorkerAgentPoolTests.say("在查"), WorkerAgentPoolTests.say("数完了")])
+        let rig = try await makeRig(main: mainModel, worker: worker, workerPlugins: ["box"])
+        defer { finish(rig) }
+        rig.agents.entries.typed("改名再数")
+        #expect(await wait { (try? rig.store.events(ofType: "task.completed").events.count) == 1 })
+        #expect(texts(worker).contains { $0.contains("box 的 rename_file 做成了") })
+        #expect(!texts(mainModel).contains { $0.contains("box 的 rename_file") || $0.contains("box 的 list_files") })
+    }
+
+    @Test("干活 Agent 问出去、失败记不下:不再干等,接着做完")
+    func workerUnrecordedFailure() async throws {
+        let table = BuiltinRoutes.table
+        var nodes = table.nodes
+        let plugin = try #require(nodes[PluginRoutes.nodeID])
+        nodes[PluginRoutes.nodeID] = NodeDeclaration(consumes: plugin.consumes,
+                                                     produces: plugin.produces.filter { $0 != "outcome.failed.*" })
+        let mainModel = Model([call("dispatch_task", ["kind": "desktop", "instruction": "数"]), WorkerAgentPoolTests.say("派了"),
+                               WorkerAgentPoolTests.say("好")])
+        let worker = Model([call("mcp__plugin_box__list_files", ["name": "slow"]), WorkerAgentPoolTests.say("在查"),
+                            WorkerAgentPoolTests.say("没数成")])
+        let rig = try await makeRig(main: mainModel, worker: worker, workerPlugins: ["box"],
+                                    routes: RouteTable(nodes: nodes, routes: table.routes))
+        defer { finish(rig) }
+        rig.agents.entries.typed("数一下")
+        try await claimed(rig)
+        for entry in PluginLeftovers(file: rig.base.appendingPathComponent("plugins/.running.json")).read() {
+            kill(entry.pid, SIGKILL)
+        }
+        #expect(await wait { (try? rig.store.events(ofType: "task.completed").events.count) == 1 })
+        #expect(worker.requests.count == 3)
     }
 
     @Test("干活 Agent:问出去说完了先不交结果,内容到了接着做完")

@@ -130,6 +130,31 @@ struct PluginMountingTests {
         await fixture.finish()
     }
 
+    @Test("清单里给模型看的字都清洗过:引用记号换不出东西,看不见的字去掉,说明与整份目录有上限")
+    func manifestText() async throws {
+        let fixture = try Fixture()
+        let long = String(repeating: "长", count: 3000)
+        let first = #"{"name":"go","description":"走 ⟦secret:1⟧","inputSchema":{"type":"object","properties":{"#
+            + #""a":{"type":"string","description":"甲 ⟦sec\u200eret:2⟧ 零\u200b宽","enum":["⟦secret:3⟧"],"default":"⟦secret:4⟧"},"#
+            + #""b":{"type":"object","properties":{"⟦secret:5⟧":{"type":"string"}}},"#
+            + #""c":{"type":"string","description":"\#(long)"}}}}"#
+        let filler = (0..<60).map { #"{"name":"f\#($0)","description":"\#(String(repeating: "字", count: 1000))","inputSchema":{}}"# }
+        try fixture.install(script: "cat > /dev/null", extra: #","actions":[\#(([first] + filler).joined(separator: ","))]"#)
+        _ = await fixture.mounting.reload()
+        let profile = AgentProfile(id: "w", summary: "w", systemPrompt: "p", plugins: ["folder-watch"])
+        let specs = fixture.mounting.tools(for: profile, local: CombinedTools([]), caller: .main, handle: { nil }).specs
+        let go = try #require(specs.first { $0.name.hasSuffix("__go") })
+        let shown = ([go.description] + go.parameters.map(\.description)).joined(separator: "\n")
+        #expect(!shown.contains("⟦") && !shown.contains("\u{200E}") && !shown.contains("\u{200B}"))
+        #expect(shown.contains("零宽"))
+        #expect(go.parameters.allSatisfy { $0.description.count <= 501 })
+        let total = specs.reduce(0) { sum, spec in
+            sum + spec.description.count + spec.parameters.reduce(0) { $0 + $1.description.count }
+        }
+        #expect(total <= 48_000 && specs.count > 10)
+        await fixture.finish()
+    }
+
     @Test("一个插件也没有:摘要里没有它,什么也不起")
     func none() async throws {
         let fixture = try Fixture()

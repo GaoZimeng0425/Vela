@@ -9,6 +9,25 @@ import Session
 struct PluginActionEntry: Sendable, Equatable {
     let process: PluginProcessID
     let action: PluginAction
+    /// 清单里给模型看的字(动作说明与参数结构里的键、值),清洗过的
+    let summary: String
+    let inputSchema: Data
+
+    init(process: PluginProcessID, action: PluginAction) {
+        self.process = process
+        self.action = action
+        summary = Self.shown(action.summary)
+        let schema = try? JSONDecoder().decode(JSON.self, from: action.inputSchema)
+        inputSchema = schema.flatMap { try? JSONEncoder().encode($0.mappingStrings(keys: true, Self.shown)) } ?? Data("{}".utf8)
+    }
+
+    /// 清单也是外来文字,另外去掉看不见的字
+    private static func shown(_ text: String) -> String {
+        let visible = text.unicodeScalars.filter {
+            $0.properties.generalCategory != .format && !$0.properties.isDefaultIgnorableCodePoint
+        }
+        return EntryEventText.foreign(String(String.UnicodeScalarView(visible)))
+    }
 
     var toolName: String {
         MCPToolName.make(server: "plugin_" + process.plugin, tool: action.name)
@@ -29,12 +48,30 @@ struct PluginActionTools: ToolExecuting {
     /// 问出去了一件要等回话的(干活 Agent 等到内容再收口);没发出去的再说一声 false
     var asked: @MainActor @Sendable (_ number: String, _ waiting: Bool) -> Void = { _, _ in }
 
+    /// 一个参数的说明最多这么多字;插件工具整份目录的说明加起来最多这么多字,装不下的不给
+    static let parameterLimit = 500
+    static let catalogLimit = 48_000
+
     var specs: [ToolSpec] {
-        actions().map { entry in
-            let base = schema(entry).spec
-            let note = entry.action.answers ? Self.asking : Self.handedOver
-            return ToolSpec(name: base.name, description: base.description + "\n" + note, parameters: base.parameters)
+        var used = 0
+        return actions().compactMap { entry in
+            let spec = spec(entry)
+            let size = spec.parameters.reduce(spec.description.count) { $0 + $1.name.count + $1.description.count }
+            guard used + size <= Self.catalogLimit else { return nil }
+            used += size
+            return spec
         }
+    }
+
+    private func spec(_ entry: PluginActionEntry) -> ToolSpec {
+        let base = schema(entry).spec
+        let note = entry.action.answers ? Self.asking : Self.handedOver
+        let parameters = base.parameters.map { parameter in
+            let text = parameter.description
+            let kept = text.count > Self.parameterLimit ? String(text.prefix(Self.parameterLimit)) + "…" : text
+            return ToolParam(type: parameter.type, name: parameter.name, description: kept, required: parameter.required)
+        }
+        return ToolSpec(name: base.name, description: base.description + "\n" + note, parameters: parameters)
     }
 
     func execute(_ call: ToolCall) async throws -> ToolResult {
@@ -48,7 +85,7 @@ struct PluginActionTools: ToolExecuting {
     }
 
     private func schema(_ entry: PluginActionEntry) -> ActionSchema {
-        ActionSchema(name: entry.toolName, description: entry.action.summary, schema: entry.action.inputSchema)
+        ActionSchema(name: entry.toolName, description: entry.summary, schema: entry.inputSchema)
     }
 
     private func send(_ entry: PluginActionEntry, _ arguments: Data) async -> ToolResult {
@@ -56,13 +93,9 @@ struct PluginActionTools: ToolExecuting {
         let type = "action.\(plugin).\(entry.action.name)"
         let refused = { (reason: String) in ToolResult(effect: .rejected, detail: "没有交出去:\(reason)。") }
         guard let handle = await handle() else { return refused("现在发不了事件") }
-        let failed = "outcome.failed.\(plugin).\(entry.action.name)"
-        guard await handle.canDeliver(type: type, to: PluginRoutes.nodeID),
-              await handle.delivers(type: failed, from: PluginRoutes.nodeID, to: handle.nodeID) else {
-            return refused("路由表里没有插件动作的去路与回路")
-        }
+        guard await routed(entry, type: type, handle: handle) else { return refused("路由表里没有插件动作的去路与回路") }
         let entered = await ledger.enter(process: entry.process, action: entry.action.name, answers: entry.action.answers,
-                                         arguments: arguments, by: caller)
+                                         arguments: arguments, by: caller, watch: watch(entry))
         let number: String
         switch entered {
         case .success(let given): number = given
@@ -81,5 +114,20 @@ struct PluginActionTools: ToolExecuting {
             return refused("事件没记下")
         }
         return .success("交给插件「\(plugin)」了(动作 \(number)),还没有结果。")
+    }
+
+    /// 去路,和要叫醒叫它的那一方的回路:要回话的两条都得通,不然在等的会一直等
+    private func routed(_ entry: PluginActionEntry, type: String, handle: EmitHandle) async -> Bool {
+        guard await handle.canDeliver(type: type, to: PluginRoutes.nodeID) else { return false }
+        for kind in entry.action.answers ? ["failed", "answered"] : ["failed"] {
+            let result = "outcome.\(kind).\(entry.process.plugin).\(entry.action.name)"
+            guard await handle.delivers(type: result, from: PluginRoutes.nodeID, to: handle.nodeID) else { return false }
+        }
+        return true
+    }
+
+    private func watch(_ entry: PluginActionEntry) -> PluginCallerWatch {
+        let (handle, asked, answers) = (handle, asked, entry.action.answers)
+        return PluginCallerWatch(stillOpen: { handle() != nil }, lost: { if answers { asked($0, false) } })
     }
 }

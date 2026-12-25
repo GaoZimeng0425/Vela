@@ -69,7 +69,8 @@ actor PluginMounting {
                 guard let service = shared.board.withLock({ $0.services[process.plugin] }) else { return .off }
                 return service.isConnected(process.service) ? .ready : .notReady
             },
-            reveal: parts.reveal, screen: parts.screen))
+            reveal: parts.reveal, screen: parts.screen,
+            longChain: { parts.notice("插件这件事已经来回 \($0) 次了,还在继续。不想让它再做,停掉当前这一轮。") }))
     }
 
     /// 启动时一次:先清掉上次残留的进程,再起开着的
@@ -156,14 +157,19 @@ actor PluginMounting {
             board.actions = Dictionary(uniqueKeysWithValues: actions.map { ($0.key, Self.usable($0.value, plugin: $0.key)) })
         }
         await stopUnwanted()
-        let running = plans.compactMap { name, plan -> PluginService? in
-            guard case .ready = plan.verdict else { return nil }
+        var running: [PluginService] = []
+        for (name, plan) in plans {
+            guard case .ready = plan.verdict else { continue }
             plan.secrets.forEach(parts.watch)
-            if let service = shared.board.withLock({ $0.services[name] }) {
-                if previous[name]?.verdict != plan.verdict || isStopped(service) { service.restart() }
-                return service
+            guard let service = shared.board.withLock({ $0.services[name] }) else {
+                running.append(launch(name))
+                continue
             }
-            return launch(name)
+            if previous[name]?.verdict != plan.verdict || isStopped(service) {
+                await ledger.drain(name, limit: .seconds(3))
+                service.restart()
+            }
+            running.append(service)
         }
         for service in running { await service.settled() }
         guard !installed.isEmpty else { return nil }

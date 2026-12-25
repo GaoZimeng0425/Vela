@@ -105,6 +105,13 @@ enum EntryEventText {
         return String(scalars)
     }
 
+    /// 外来文字(Webhook、插件、插件清单)交给模型之前只走这一处:先清洗,再把 `⟦` 换掉,之后才认密钥。
+    /// 换的是整个左括号:记号中间夹什么看不见的字都一样,后面哪一层再删什么也拼不回引用
+    static func foreign(_ text: String) -> String {
+        let scalars = sanitized(text).unicodeScalars.map { $0 == "⟦" ? "〔" : $0 }
+        return String(String.UnicodeScalarView(scalars))
+    }
+
     /// 按 UTF-8 字节截到 limit 以内(不切断字符);返回留下的与省略的字节数
     static func truncated(_ text: String, limit: Int) -> (String, omitted: Int) {
         let total = text.utf8.count
