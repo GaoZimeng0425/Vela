@@ -55,6 +55,7 @@ public struct MCPConfig: Sendable, Equatable {
                 if case .string(let name)? = item["name"], MCPServerConfig.isValidName(name) {
                     at += "(\(name))"
                     if !seen.insert(name).inserted { problems.append("\(at) 名字「\(name)」重复了") }
+                    if name.hasPrefix("plugin_") { problems.append("\(at) plugin_ 开头的名字留给插件") }
                 }
                 let parsed = MCPServerConfig.parse(item, at: at)
                 if let server = parsed.server { servers.append(server) }

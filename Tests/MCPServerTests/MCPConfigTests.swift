@@ -174,4 +174,14 @@ struct MCPConfigTests {
             _ = try remote.resolvedHeaders(in: environment)
         }
     }
+
+    @Test("plugin_ 开头的名字留给插件")
+    func pluginPrefixReserved() {
+        let parsed = MCPConfig.parse(Data(#"{"servers":[{"name":"plugin_slack","command":"x"}]}"#.utf8))
+        guard case .failure(let errors) = parsed else {
+            Issue.record("收下了")
+            return
+        }
+        #expect(errors.problems.contains { $0.contains("plugin_ 开头的名字留给插件") })
+    }
 }

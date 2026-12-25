@@ -14,7 +14,20 @@ extension WorkerAgentPool {
     /// 给运行器挂上派活、捎话与停止;配置里写了工具名单又没写的不给(ADR-0037)
     func equip(_ runner: WorkerAgentRunner) {
         let allowed = runner.profile.toolNames
-        runner.extraTools = { [weak self] taskID, base in
+        let profile = runner.profile
+        runner.stepNotes = { [weak self] taskID in await self?.plugins?.notes(for: .task(taskID)) ?? [] }
+        runner.extraTools = { [weak self] taskID, given in
+            let base = self?.plugins?.tools(
+                for: profile, local: given, caller: .task(taskID),
+                // 在等的任务也算没收工
+                handle: { self?.dispatchHandle(of: taskID) ?? self?.suspended[taskID]?.dispatch },
+                asked: { number, waiting in
+                    if waiting {
+                        self?.delegations.questions[taskID, default: []].insert(number)
+                    } else {
+                        self?.dropQuestion(number, of: taskID)
+                    }
+                }) ?? given
             let tool = WorkerDispatchTool(kinds: self?.dispatchKinds() ?? [], allowed: allowed) { [weak self] call in
                 await self?.perform(call, by: taskID) ?? .failure("现在发不了事件")
             }

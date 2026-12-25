@@ -34,8 +34,19 @@ struct KnownSecrets {
     private(set) var watched: [String] = []
     /// 盯过的不会被忘掉
     private var pinned: Set<String> = []
-    /// 又盯上了几条:换过的文本要重算
-    var watchRevision: Int { pinned.count }
+    /// 又盯上了几条:换过的文本要重算。只增:撤掉一条再盯一条,条数一样,旧的缓存却不能用
+    private(set) var watchRevision = 0
+
+    /// 盯着的条数
+    var watchCount: Int { pinned.count }
+
+    func unwatching(_ value: String) -> KnownSecrets {
+        guard pinned.contains(value) else { return self }
+        var next = self
+        next.pinned.remove(value)
+        next.watched.removeAll { $0 == value }
+        return next
+    }
 
     subscript(value: String) -> SecretRef? { refs[value] }
 
@@ -44,6 +55,7 @@ struct KnownSecrets {
         guard Self.standsOut(value), !pinned.contains(value) else { return self }
         var next = self
         next.pinned.insert(value)
+        next.watchRevision += 1
         if refs[value] == nil { next.watched.append(value) }
         return next
     }
@@ -120,11 +132,12 @@ struct KnownSecrets {
         }
     }
 
-    /// 整条的全换完再找截短的:两条密钥开头相同时,先找截短的会把另一条整的咬掉一半
+    /// 整条的全换完再找截短的:两条密钥开头相同时,先找截短的会把另一条整的咬掉一半。
+    /// 正文能被引用切成几千小段,每段都要对一遍名单:这一段里没有的先按字节筛掉
     private static func replace(_ needles: [(text: String, mark: String)], in text: String) -> String {
         guard !text.isEmpty else { return text }
-        let whole = needles.reduce(text) { replaceWhole($1.text, with: $1.mark, in: $0) }
-        return needles.reduce(whole) { replaceFragments(of: $1.text, in: $0) }
+        let whole = needles.reduce(text) { has($1.text, in: $0) ? replaceWhole($1.text, with: $1.mark, in: $0) : $0 }
+        return needles.reduce(whole) { has(form: $1.text, in: $0) ? replaceFragments(of: $1.text, in: $0) : $0 }
     }
 
     /// 值里字母数字都有才像密钥;只带一个数字又没有大写的(`us-east-1`、`parts[1]`)、路径与网址也常是这样,但它们是正常内容
@@ -157,18 +170,38 @@ struct KnownSecrets {
         character == "_" || (character.isASCII && (character.isLetter || character.isNumber))
     }
 
-    private static func replaceFragments(of value: String, in text: String) -> String {
+    static func replaceFragments(of value: String, in text: String) -> String {
         guard value.count > fragmentMinimum, hasDistinctEnds(value) else { return text }
-        var current = text
-        // 换进去的占位符不含密钥的字,每换一处就少一处,循环一定停
-        while let head = current.range(of: String(value.prefix(fragmentMinimum)), options: .literal) {
-            let length = zip(current[head.lowerBound...], value).prefix { $0 == $1 }.count
-            current.replaceSubrange(head.lowerBound..<current.index(head.lowerBound, offsetBy: length), with: SecretRedactor.placeholder)
+        let head = String(value.prefix(fragmentMinimum))
+        let tail = String(value.suffix(fragmentMinimum))
+        // 按标量数,不按字:后面紧贴组合符、零宽连接符时找到的边界落在一个字中间,按字退会退过开头(越界就崩)
+        let headless = replacingEach(head, in: text) { rest, found in
+            let length = zip(rest.unicodeScalars[found.lowerBound...], value.unicodeScalars).prefix { $0 == $1 }.count
+            return found.lowerBound..<rest.unicodeScalars.index(found.lowerBound, offsetBy: length)
         }
-        while let tail = current.range(of: String(value.suffix(fragmentMinimum)), options: .literal) {
-            let length = zip(current[..<tail.upperBound].reversed(), value.reversed()).prefix { $0 == $1 }.count
-            current.replaceSubrange(current.index(tail.upperBound, offsetBy: -length)..<tail.upperBound, with: SecretRedactor.placeholder)
+        return replacingEach(tail, in: headless) { rest, found in
+            let length = zip(rest.unicodeScalars[..<found.upperBound].reversed(), value.unicodeScalars.reversed()).prefix { $0 == $1 }.count
+            return rest.unicodeScalars.index(found.upperBound, offsetBy: -length)..<found.upperBound
         }
-        return current
+    }
+
+    /// 每找到一处 `needle`,把 `extent` 圈出的那段换成占位符。从换到的地方往后接着找,不从头:
+    /// 换进去的占位符不含密钥的字,它和它前面的部分不会再配上(密钥里恰好有占位符的字时照旧从头找)
+    private static func replacingEach(_ needle: String, in text: String,
+                                      extent: (Substring, Range<String.Index>) -> Range<String.Index>) -> String {
+        let restart = needle.contains(where: SecretRedactor.placeholder.contains)
+        var done = ""
+        var rest = text[...]
+        while let found = rest.range(of: needle, options: .literal) {
+            let replaced = extent(rest, found)
+            if restart {
+                rest = (rest[..<replaced.lowerBound] + SecretRedactor.placeholder + rest[replaced.upperBound...])[...]
+                continue
+            }
+            done += rest[..<replaced.lowerBound]
+            done += SecretRedactor.placeholder
+            rest = rest[replaced.upperBound...]
+        }
+        return done.isEmpty ? String(rest) : done + rest
     }
 }

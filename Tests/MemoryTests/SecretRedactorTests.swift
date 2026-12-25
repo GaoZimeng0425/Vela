@@ -321,6 +321,15 @@ struct SecretRedactorWorkloadTests {
         }
     }
 
+    @Test("同一个换进去的串只记一次:每换一处追加一次的话,判受保护就成了平方级")
+    func insertionsAreDeduplicated() {
+        let inserted = SecretRedactor.Insertions()
+        for _ in 0..<1000 { inserted.insert("⟦secret:1⟧") }
+        inserted.insert("⟦secret:2⟧")
+        #expect(inserted.count == 2)
+        #expect(inserted.protects("⟦secret:2⟧"))
+    }
+
     @Test("计数器只记在它所在的任务上:没挂计数器时不记")
     func countsOnlyWhenAttached() {
         let counter = Self.workload("password=Hunter22abc")

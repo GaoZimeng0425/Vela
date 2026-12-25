@@ -120,6 +120,10 @@ final class WorkerAgentPool {
     var recordedChildren: @MainActor () -> [String: [String]]
     /// 本节点交不出去的失败由组装根代发(`AgentAssembly.appFailureReissue`);没接时不补
     var reissueFailure: AppFailureReissue?
+    /// 插件的结果没人收时往上交(组装根接;没接时不补)
+    var reissueOutcome: (@Sendable (SourceEvent, SubscriberEvent) async -> Void)?
+    /// 插件的接线(ADR-0045):干活 Agent 的动作工具与「做成了」那一行从它来;nil = 不接
+    var plugins: PluginMounting?
     /// 测试用:捎话查过路由、事件还没交出
     var beforeNoticeEmit: (@MainActor () async -> Void)?
     /// 测试用闸门:任务池派活、停任务、交结果时,事件交给 hub 之前与之后各调一次(换路由表用)
@@ -177,6 +181,7 @@ final class WorkerAgentPool {
     // MARK: - 收事件
 
     func receive(_ event: SubscriberEvent, emit: EmitHandle, node: String) throws {
+        if event.type.hasPrefix("outcome.") { return receiveOutcome(event, emit: emit, node: node) }
         // 结果三类各节点都收得到,按收件的任务认领(上次进程留下的也要往上交,不按丢弃算)
         if let type = TaskEventType(event.type), type.isResult || type == .undelivered {
             return receiveResult(event, emit: emit, node: node)
@@ -362,7 +367,8 @@ final class WorkerAgentPool {
         // 这一轮没人读到的:插队格里剩的、没放进去的、会话没打开攒下的
         let unread = settled.unread + run.late.compactMap(\.message) + run.unstarted.map(\.message)
         // 派过活的任务做完了还有没读的、没回来的:不交结果,接着做或等着;要它停的就当停下了
-        if case .completed = settled.outcome, delegations.children[taskID] != nil {
+        if case .completed = settled.outcome,
+           delegations.children[taskID] != nil || delegations.questions[taskID] != nil {
             if !stopAsked, holdBack(run, result: settled, mail: unread) { return }
             if stopAsked, run.stoppedWhileWaiting || outstanding(taskID) > 0 || !unread.isEmpty { settled = Self.stopped(settled) }
         }

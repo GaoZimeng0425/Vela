@@ -1,15 +1,22 @@
 import EventCore
 import Foundation
+import Plugins
 
-/// Webhook 的一个回包(状态码 + 一句给调用方看的说明)。HTTP/1.1,每次回完就关连接。
+/// 本机 HTTP 入口(Webhook、插件)的一个回包:状态码 + 一句给调用方看的说明,或一段 JSON。HTTP/1.1,每次回完就关连接。
 struct WebhookResponse: Error, Sendable, Equatable {
     let status: Int
     let message: String
+    /// 带上 `Retry-After`(秒)
+    var retryAfter: Int?
+    /// 有就拿它当正文,不发 `message`
+    var json: Data?
 
     static let accepted = WebhookResponse(status: 202, message: "已收下")
     static let duplicate = WebhookResponse(status: 200, message: "这次投递之前已收下")
-    static let unavailable = WebhookResponse(status: 503, message: "事件日志没收下,稍后重发")
-    static let busy = WebhookResponse(status: 503, message: "同时连接太多,稍后重发")
+    static let unavailable = WebhookResponse(status: 503, message: "事件日志没收下,稍后重发", retryAfter: retrySeconds)
+    static let busy = WebhookResponse(status: 503, message: "同时连接太多,稍后重发", retryAfter: retrySeconds)
+    /// 503 叫对方过几秒再来
+    static let retrySeconds = 5
     static let continueBody = WebhookResponse(status: 100, message: "")
 
     var reason: String {
@@ -17,6 +24,7 @@ struct WebhookResponse: Error, Sendable, Equatable {
         case 100: "Continue"
         case 200: "OK"
         case 202: "Accepted"
+        case 204: "No Content"
         case 400: "Bad Request"
         case 401: "Unauthorized"
         case 404: "Not Found"
@@ -25,6 +33,7 @@ struct WebhookResponse: Error, Sendable, Equatable {
         case 411: "Length Required"
         case 413: "Content Too Large"
         case 421: "Misdirected Request"
+        case 429: "Too Many Requests"
         case 431: "Request Header Fields Too Large"
         default: "Service Unavailable"
         }
@@ -33,8 +42,11 @@ struct WebhookResponse: Error, Sendable, Equatable {
     /// 写回连接的字节
     var bytes: Data {
         if status == 100 { return Data("HTTP/1.1 100 Continue\r\n\r\n".utf8) }
-        let body = Data((message + "\n").utf8)
-        let head = "HTTP/1.1 \(status) \(reason)\r\nContent-Type: text/plain; charset=utf-8\r\n"
+        let retry = retryAfter.map { "Retry-After: \($0)\r\n" } ?? ""
+        guard status != 204 else { return Data("HTTP/1.1 204 \(reason)\r\n\(retry)Connection: close\r\n\r\n".utf8) }
+        let body = json ?? Data((message + "\n").utf8)
+        let type = json == nil ? "text/plain" : "application/json"
+        let head = "HTTP/1.1 \(status) \(reason)\r\nContent-Type: \(type); charset=utf-8\r\n\(retry)"
             + "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
         return Data(head.utf8) + body
     }
@@ -122,32 +134,15 @@ enum WebhookRequest {
     static func prepare(_ head: WebhookHead, webhooks: [String: WebhookTrigger],
                         hosts: [String] = []) -> Result<Prepared, WebhookResponse> {
         guard head.method == "POST" else { return .failure(WebhookResponse(status: 405, message: "只收 POST")) }
-        switch head.single("host") {
-        case .failure(let response): return .failure(response)
-        case .success(nil): return .failure(WebhookResponse(status: 400, message: "要带 Host"))
-        case .success(let host?):
-            // 提示里不回显请求的 Host
-            guard isAllowedHost(host, hosts: hosts) else { return .failure(misdirected) }
-        }
+        if let response = hostProblem(head, hosts: hosts) { return .failure(response) }
         let prefix = "/webhook/"
         guard head.target.hasPrefix(prefix), let trigger = webhooks[String(head.target.dropFirst(prefix.count))] else {
             return .failure(WebhookResponse(status: 404, message: "没有这个 webhook"))
         }
-        if head.fields["transfer-encoding"] != nil {
-            return .failure(WebhookResponse(status: 400, message: "不收 Transfer-Encoding,请带 Content-Length"))
-        }
         let length: Int
-        switch head.single("content-length") {
+        switch bodyLength(of: head) {
         case .failure(let response): return .failure(response)
-        case .success(nil): return .failure(WebhookResponse(status: 411, message: "要带 Content-Length"))
-        case .success(let text?):
-            guard !text.isEmpty, text.count <= 10, text.allSatisfy({ $0.isASCII && $0.isNumber }), let value = Int(text) else {
-                return .failure(WebhookResponse(status: 400, message: "Content-Length 写法不对"))
-            }
-            guard value <= maxBodyBytes else {
-                return .failure(WebhookResponse(status: 413, message: "正文超过 \(maxBodyBytes / 1024) KiB"))
-            }
-            length = value
+        case .success(let value): length = value
         }
         let deliveryID: String
         switch firstOf(deliveryFields, in: head) {
@@ -173,15 +168,45 @@ enum WebhookRequest {
                                  expectsContinue: expects))
     }
 
+    /// Host 要带,且是本机或 hosts 里的;提示里不回显请求的 Host
+    static func hostProblem(_ head: WebhookHead, hosts: [String]) -> WebhookResponse? {
+        switch head.single("host") {
+        case .failure(let response): response
+        case .success(nil): WebhookResponse(status: 400, message: "要带 Host")
+        case .success(let host?): isAllowedHost(host, hosts: hosts) ? nil : misdirected
+        }
+    }
+
+    /// 正文多长:只认有且唯一、不超过 `limit` 的 Content-Length,不收分块
+    static func bodyLength(of head: WebhookHead, limit: Int = maxBodyBytes) -> Result<Int, WebhookResponse> {
+        if head.fields["transfer-encoding"] != nil {
+            return .failure(WebhookResponse(status: 400, message: "不收 Transfer-Encoding,请带 Content-Length"))
+        }
+        switch head.single("content-length") {
+        case .failure(let response): return .failure(response)
+        case .success(nil): return .failure(WebhookResponse(status: 411, message: "要带 Content-Length"))
+        case .success(let text?):
+            guard !text.isEmpty, text.count <= 10, text.allSatisfy({ $0.isASCII && $0.isNumber }), let value = Int(text) else {
+                return .failure(WebhookResponse(status: 400, message: "Content-Length 写法不对"))
+            }
+            guard value <= limit else {
+                return .failure(WebhookResponse(status: 413, message: "正文超过 \(limit / 1024) KiB"))
+            }
+            return .success(value)
+        }
+    }
+
     /// 读满正文后:验签,过了产生事件。正文是 JSON 就原样放进 payload,不是就当字符串;不放密钥与签名
     static func event(_ prepared: Prepared, body: Data, now: Date) -> Result<SourceEvent, WebhookResponse> {
         // 入口源拿到的都换成了真值(TriggerSources);没换成的是钥匙串读不出来,不验也不放行
         guard case .plain(let secret) = prepared.trigger.key else {
-            return .failure(WebhookResponse(status: 503, message: "这个 webhook 的密钥读不出来"))
+            return .failure(WebhookResponse(status: 503, message: "这个 webhook 的密钥读不出来",
+                                            retryAfter: WebhookResponse.retrySeconds))
         }
         guard WebhookSignature.isValid(prepared.signature, body: body, secret: secret) else {
             return .failure(WebhookResponse(status: 401, message: "签名不对"))
         }
+        if let response = JSONDepth.refusal(for: body) { return .failure(response) }
         let trigger = prepared.trigger
         let payload = (try? JSONDecoder().decode(JSON.self, from: body)) ?? .string(String(decoding: body, as: UTF8.self))
         return .success(SourceEvent(

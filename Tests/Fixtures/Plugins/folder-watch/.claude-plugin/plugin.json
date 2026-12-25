@@ -1,0 +1,43 @@
+{
+  "name": "folder-watch",
+  "displayName": "文件夹",
+  "author": {"name": "example"},
+  "version": "0.2.0",
+  "description": "盯着一个文件夹,来了新文件就告诉你;也能列出、改名里面的文件。",
+  "userConfig": {
+    "folder": { "type": "directory", "title": "文件夹", "description": "盯哪个文件夹(不含子文件夹)", "required": true },
+    "suffix": { "type": "string", "title": "只看这种后缀", "description": "例如 .pdf;不填就全看", "default": "" },
+    "interval": { "type": "number", "title": "多久看一次(秒)", "description": "5 到 3600", "default": 15, "min": 5, "max": 3600 }
+  },
+  "services": {
+    "watch": {
+      "command": "/usr/bin/python3",
+      "args": ["-u", "${CLAUDE_PLUGIN_ROOT}/watch.py"],
+      "env": {
+        "WATCH_FOLDER": "${user_config.folder}",
+        "WATCH_SUFFIX": "${user_config.suffix}",
+        "WATCH_INTERVAL": "${user_config.interval}"
+      },
+      "actions": [
+        {
+          "name": "rename_file",
+          "description": "给被盯着的文件夹里的一个文件改名",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string", "description": "现在的文件名,不带路径" },
+              "new_name": { "type": "string", "description": "新的文件名,带后缀,不带路径" }
+            },
+            "required": ["name", "new_name"]
+          }
+        },
+        {
+          "name": "list_files",
+          "description": "列出被盯着的文件夹里的文件,新的在前,最多 100 个",
+          "answers": true,
+          "inputSchema": { "type": "object", "properties": {} }
+        }
+      ]
+    }
+  }
+}

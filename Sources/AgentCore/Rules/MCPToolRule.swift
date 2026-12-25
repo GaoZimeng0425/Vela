@@ -21,7 +21,10 @@ public struct MCPToolRule: GateRule {
             return .reject("MCP 工具的参数里有不可见或双向控制字符,放行卡显示会与实际执行不一致,已拒绝")
         }
         let id = Self.prefix + "\(parts.server)/\(parts.tool)"
-        return .ask([GateAsk(ruleID: id, kind: GateClass(key: id, scope: "「\(parts.server)」的工具「\(parts.tool)」"),
-                             question: "调用 MCP 工具「\(parts.server) / \(parts.tool)」?", detail: "参数:\(arguments)")])
+        // 插件的动作用同一个前缀(ADR-0045);mcp.json 里不许有 plugin_ 开头的名字
+        let plugin = parts.server.hasPrefix("plugin_") ? parts.server.dropFirst("plugin_".count) : nil
+        let scope = plugin.map { "插件「\($0)」的「\(parts.tool)」" } ?? "「\(parts.server)」的工具「\(parts.tool)」"
+        let question = plugin.map { "让插件「\($0)」做「\(parts.tool)」?" } ?? "调用 MCP 工具「\(parts.server) / \(parts.tool)」?"
+        return .ask([GateAsk(ruleID: id, kind: GateClass(key: id, scope: scope), question: question, detail: "参数:\(arguments)")])
     }
 }

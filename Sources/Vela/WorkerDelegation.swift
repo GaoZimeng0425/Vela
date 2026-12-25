@@ -16,6 +16,8 @@ struct WorkerDelegations {
     var peerNoticesInTransit: [String: Int] = [:]
     /// 发给某个派活方、还没送到的结果与「没送到」
     var resultsInTransit: [String: Int] = [:]
+    /// 问插件问出去、还没回话的动作号(ADR-0045):回来之前不交结果
+    var questions: [String: Set<String>] = [:]
     /// 交给派活方、它可能还没读到的结果(消息 id → 原事件):它收场了就把没读的往上交
     var delivered: [String: [String: (event: SourceEvent, emit: EmitHandle)]] = [:]
     /// 每件任务这一轮身上的停止记号;开新一轮时整条丢掉,不用到处记着清

@@ -91,7 +91,9 @@ public struct ChatView: Sendable, Equatable, Codable {
 /// `chat` 投影:把消息事件与收件口的改动折成消息列表的行
 public struct ChatProjection: SessionProjectionWiring {
     public static let key = "chat"
-    public static let stateVersion = 4
+    public static let stateVersion = 5
+    /// 插件动作「做成了」那一条话的开头(Vela 的 `PluginOutcome` 照它写)
+    public static let pluginResultPrefix = "〔插件结果〕"
     /// 消息列表不进会话摘要
     public static let summary = false
     public typealias State = ChatState
@@ -190,6 +192,10 @@ public struct ChatProjection: SessionProjectionWiring {
     /// 一句用户的话在列表里是哪一种行:「用户说:「…」」是用户行;带事件来源标签的,人说的还是用户行,其余出来源标签行;
     /// 别的(挂钩追加的话)去掉〔〕当提示行
     static func kind(for text: String) -> ChatFeed.Kind {
+        // 插件动作做成了的那一条:只显示头一行,下面是给模型看的资料
+        if text.hasPrefix(pluginResultPrefix) {
+            return .notice(String(text.dropFirst(pluginResultPrefix.count).prefix { !$0.isNewline }))
+        }
         if let said = ChatFeed.said(in: text) {
             return .user(said, .voice)
         }

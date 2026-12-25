@@ -19,6 +19,8 @@ struct AgentProfileDraft: Equatable {
     var toolNames = ""
     var skills: Set<String> = []
     var servers: Set<String> = []
+    /// 表单里还没有勾选插件的地方:原样带着,保存时不丢
+    var plugins: [String] = []
     var observesScreen = ScreenObservation.everyStep
     var usesScreen = true
     var maxConcurrent = "1"
@@ -36,6 +38,7 @@ struct AgentProfileDraft: Equatable {
         systemPrompt = profile?.systemPrompt ?? ""
         skills = Set(profile?.skillNames ?? [])
         servers = Set(profile?.mcpServers ?? [])
+        plugins = profile?.plugins ?? []
         observesScreen = profile?.observesScreen ?? .everyStep
         usesScreen = profile?.usesScreen ?? true
         maxConcurrent = String(profile?.maxConcurrent ?? 1)
@@ -56,6 +59,7 @@ struct AgentProfileDraft: Equatable {
         return AgentProfileFile.Draft(
             summary: summary, systemPrompt: systemPrompt, tools: written,
             skills: Self.ordered(skills, catalog: skillCatalog), mcp: Self.ordered(servers, catalog: serverCatalog),
+            plugins: plugins,
             observesScreen: observesScreen, usesScreen: usesScreen, maxConcurrent: Int(maxConcurrent) ?? 1, base: base)
     }
 

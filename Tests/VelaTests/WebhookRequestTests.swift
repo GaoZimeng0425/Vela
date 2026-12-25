@@ -15,6 +15,32 @@ struct WebhookRequestTests {
         Data(([request] + lines).joined(separator: "\r\n").utf8 + Data("\r\n\r\n".utf8))
     }
 
+    @Test("正文嵌套超过 64 层:400,不解码")
+    func deepBody() throws {
+        let body = Data((String(repeating: "[", count: 5000) + String(repeating: "]", count: 5000)).utf8)
+        let parsed = try WebhookRequest.parseHead(head(signedLines(body))).get()
+        let prepared = try WebhookRequest.prepare(parsed, webhooks: webhooks).get()
+        guard case .failure(let response) = WebhookRequest.event(prepared, body: body, now: Date()) else {
+            Issue.record("收下了")
+            return
+        }
+        #expect(response.status == 400)
+        #expect(WebhookResponse.busy.retryAfter != nil && WebhookResponse.unavailable.retryAfter != nil)
+    }
+
+    @Test("纯文本正文里没配对的括号不算嵌套,照字符串收;带 0x00 的 400")
+    func plainTextBrackets() throws {
+        func response(_ body: Data) throws -> Int {
+            let parsed = try WebhookRequest.parseHead(head(signedLines(body))).get()
+            let prepared = try WebhookRequest.prepare(parsed, webhooks: webhooks).get()
+            if case .failure(let response) = WebhookRequest.event(prepared, body: body, now: Date()) { return response.status }
+            return 202
+        }
+        #expect(try response(Data(("日志: " + String(repeating: "[{", count: 200)).utf8)) == 202)
+        #expect(try response(Data((" \n" + String(repeating: "[", count: 200)).utf8)) == 400)
+        #expect(try response(try #require("[1]".data(using: .utf16LittleEndian))) == 400)
+    }
+
     private func signedLines(_ body: Data, delivery: String = "d-1") -> [String] {
         ["Host: 127.0.0.1", "Content-Length: \(body.count)", "X-Vela-Delivery: \(delivery)",
          "X-Vela-Signature: \(WebhookSignature.header(body: body, secret: Self.secret))"]

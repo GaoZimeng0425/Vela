@@ -98,7 +98,9 @@ final class MainAgentPort {
         // 上次进程留下的(ADR-0024 4.4 第 9 条):只有任务结果是既成的事实,没进过收件口也照常收下转述。
         // 用户的话、Webhook、定时没进过收件口的不自动跑:上次待取的(还没交到主 Agent 手上进程就退出了)在消息列表上补一行
         // 「未处理」,投递记出错;已经进了收件口的由运行器接着处理,下面只回执
-        if event.seq <= startupBoundary, input.source != .task, !runner.hasReceived(input.id) {
+        // 插件动作的结果和任务结果一样是既成的事实
+        let settled = input.source == .task || event.type.hasPrefix("outcome.")
+        if event.seq <= startupBoundary, !settled, !runner.hasReceived(input.id) {
             guard pendingAtStartup.contains(event.seq) else { return }
             runner.showUnprocessed(input, recordedAt: event.recordedAt)
             throw WorkerDeliveryRejected.discardedOnRestart
@@ -156,6 +158,12 @@ final class MainAgentPort {
             let speaks = event.rootSeq == event.seq ? false : await typeOfEvent(event.rootSeq) == "input.utterance"
             return .event(id: id, source: .task, title: EventInputLabel.peerTitle(AgentNotice.sender(of: event)),
                           body: EntryEventText.sanitized(body["text"] ?? event.summary), speaks: speaks)
+        case let type where type.hasPrefix("outcome."):
+            // 发给干活 Agent 那件任务的不归主 Agent
+            guard (body["to"] ?? TaskEventType.mainKind) == TaskEventType.mainKind,
+                  let (title, text) = PluginOutcome.text(type: type, body: event.body) else { return nil }
+            let speaks = event.rootSeq == event.seq ? false : await typeOfEvent(event.rootSeq) == "input.utterance"
+            return .event(id: id, source: .plugin, title: title, body: text, speaks: speaks)
         case let type where EntryEventText.source(of: type) != nil:
             // 任务说明在围栏外,Webhook 正文按资料夹进围栏(EntryEventText)
             return .event(id: id, source: EntryEventText.source(of: type) ?? .webhook, title: EntryEventText.title(event),
@@ -217,7 +225,7 @@ final class MainAgentPort {
     }
 
     /// 正文对象里的标量字段(数字写成整数文字)
-    static func fields(_ body: JSON) -> [String: String] {
+    nonisolated static func fields(_ body: JSON) -> [String: String] {
         guard case .object(let object) = body else { return [:] }
         return object.compactMapValues { value in
             switch value {

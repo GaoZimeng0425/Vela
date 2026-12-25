@@ -1,0 +1,47 @@
+import Foundation
+
+/// 外来 JSON 解码之前先数嵌套层数:解码器与之后的编码都是递归的,几百层就能让整个进程崩掉(不到 3 KB)。
+/// 按字节数,字符串里的括号不算;不合法的 JSON 也照数,交给解码器去报。
+/// 按字节数只对 UTF-8 成立,而解码器还认 UTF-16 / UTF-32:调用方另把带 0x00 字节的挡掉(UTF-8 的 JSON 里不会有)
+public enum JSONDepth {
+    public static let limit = 64
+
+    /// 嵌套超过上限。只有对象与数组会递归:头一个有内容的字节不是 [ 或 { 的纯文本,里面没配对的括号不算
+    public static func isTooDeep(_ data: Data) -> Bool {
+        opensContainer(data) && exceedsLimit(data)
+    }
+
+    private static func exceedsLimit(_ data: Data) -> Bool {
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for byte in data {
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if byte == UInt8(ascii: "\\") {
+                    escaped = true
+                } else if byte == UInt8(ascii: "\"") {
+                    inString = false
+                }
+                continue
+            }
+            switch byte {
+            case UInt8(ascii: "\""): inString = true
+            case UInt8(ascii: "["), UInt8(ascii: "{"):
+                depth += 1
+                if depth > limit { return true }
+            case UInt8(ascii: "]"), UInt8(ascii: "}"): depth -= 1
+            default: break
+            }
+        }
+        return false
+    }
+
+    /// 头一个有内容的字节(跳过空白与 UTF-8 BOM)是不是 [ 或 {
+    private static func opensContainer(_ data: Data) -> Bool {
+        let bom: Set<UInt8> = [0xEF, 0xBB, 0xBF]
+        let first = data.first { $0 > 0x20 && !bom.contains($0) }
+        return first == UInt8(ascii: "[") || first == UInt8(ascii: "{")
+    }
+}

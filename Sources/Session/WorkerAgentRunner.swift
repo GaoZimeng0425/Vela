@@ -37,6 +37,8 @@ public final class WorkerAgentRunner {
     private let status: (any StatusPresenting)?
     /// 内建挂钩都注册完之后调,往这次运行的事件实例上挂别的来源(MCP 的钩子,ADR-0028 第 12 节);不给就什么都不挂
     private let mountHooks: (@Sendable (LoopEvents) async -> Void)?
+    /// 步边界上要带给这件任务的几行(插件动作做成了;只在内存里,取走就没了)
+    public var stepNotes: (@MainActor @Sendable (_ taskID: String) async -> [String])?
     /// 后台命令的登记处(ADR-0039):每次运行新建一份(run_script 放后台的命令记在这里),运行结束全部终止;
     /// 不给 = 这次运行的 run_script 放不了后台
     private let backgroundScripts: (@Sendable () -> any BackgroundScripting)?
@@ -191,6 +193,13 @@ public final class WorkerAgentRunner {
         let (events, counter) = makeEvents(session: session, screen: screen, progress: progress)
         // 别的来源的挂钩排在内建之后(注册的先后就是收到的先后);每件任务开工时挂,随实例销毁
         await mountHooks?(events)
+        if let stepNotes {
+            let taskID = task.taskID
+            events.on("插件") { (event: StepBoundary) -> StepDecision in
+                guard !event.last else { return .noOpinion }
+                return StepDecision(added: AddedEntries(await stepNotes(taskID)))
+            }
+        }
 
         // 第一轮:日志第一条是任务说明,由循环入账(ADR-0028 第 1 节第 11 条);接着做的轮,入账的是捎来的话
         let opening = task.resumes == nil
@@ -447,19 +456,24 @@ struct KnownTools: ToolExecuting {
 
 /// 只放行 profile 列出的工具:目录只给这几个,别的调用以失败回喂(模型照目录调,通常碰不到)。
 /// 名字可以带尾部的 `*`(如 `mcp__github__*`):对上前缀就算——MCP server 有哪些工具要到拉起来才知道,白名单写不了全名
-struct AllowlistedTools: ToolExecuting {
+public struct AllowlistedTools: ToolExecuting {
     let inner: any ToolExecuting
     let names: Set<String>
 
-    var specs: [ToolSpec] { inner.specs.filter { allows($0.name) } }
+    public init(inner: any ToolExecuting, names: Set<String>) {
+        self.inner = inner
+        self.names = names
+    }
 
-    func execute(_ call: ToolCall) async throws -> ToolResult {
+    public var specs: [ToolSpec] { inner.specs.filter { allows($0.name) } }
+
+    public func execute(_ call: ToolCall) async throws -> ToolResult {
         guard allows(call.name) else { return .failure("这件任务用不了 \(call.name)") }
         return try await inner.execute(call)
     }
 
     /// 目录要到开工才定得下来的在内层:就绪交给它做
-    func prepare() async { await inner.prepare() }
+    public func prepare() async { await inner.prepare() }
 
     private func allows(_ name: String) -> Bool {
         names.contains { pattern in
