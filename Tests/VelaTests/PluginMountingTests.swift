@@ -152,6 +152,12 @@ struct PluginMountingTests {
             sum + spec.description.count + spec.parameters.reduce(0) { $0 + $1.description.count }
         }
         #expect(total <= 48_000 && specs.count > 10)
+        // 没给的写在摘要里;同一批只弹一次
+        let summary = try #require(await fixture.mounting.reload())
+        #expect(summary.contains("folder-watch 的 ") && summary.contains("f59") && summary.contains("说明太长,没给 agent"))
+        #expect(!summary.contains("f0、"))
+        let told = fixture.notices.all.filter { $0.contains("说明太长,没给 agent") }
+        #expect(told.count == 1 && told.first?.contains("f59") == true)
         await fixture.finish()
     }
 

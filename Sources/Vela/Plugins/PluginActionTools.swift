@@ -48,27 +48,39 @@ struct PluginActionTools: ToolExecuting {
     /// 问出去了一件要等回话的(干活 Agent 等到内容再收口);没发出去的再说一声 false
     var asked: @MainActor @Sendable (_ number: String, _ waiting: Bool) -> Void = { _, _ in }
 
-    /// 一个参数的说明最多这么多字;插件工具整份目录的说明加起来最多这么多字,装不下的不给
+    /// 一个参数的说明最多这么多字;插件工具整份目录的说明加起来最多这么多字
     static let parameterLimit = 500
     static let catalogLimit = 48_000
 
-    var specs: [ToolSpec] {
+    var specs: [ToolSpec] { actions().map(Self.spec) }
+
+    /// 按插件名的顺序装目录,装不下的不给 agent。返回留下的与每个插件没给的动作名
+    static func fit(_ actions: [String: [PluginActionEntry]])
+        -> (kept: [String: [PluginActionEntry]], omitted: [String: [String]]) {
         var used = 0
-        return actions().compactMap { entry in
-            let spec = spec(entry)
-            let size = spec.parameters.reduce(spec.description.count) { $0 + $1.name.count + $1.description.count }
-            guard used + size <= Self.catalogLimit else { return nil }
-            used += size
-            return spec
+        var kept: [String: [PluginActionEntry]] = [:]
+        var omitted: [String: [String]] = [:]
+        for (plugin, entries) in actions.sorted(by: { $0.key < $1.key }) {
+            kept[plugin] = entries.filter { entry in
+                let spec = Self.spec(entry)
+                let size = spec.parameters.reduce(spec.description.count) { $0 + $1.name.count + $1.description.count }
+                guard used + size <= catalogLimit else {
+                    omitted[plugin, default: []].append(entry.action.name)
+                    return false
+                }
+                used += size
+                return true
+            }
         }
+        return (kept, omitted)
     }
 
-    private func spec(_ entry: PluginActionEntry) -> ToolSpec {
+    private static func spec(_ entry: PluginActionEntry) -> ToolSpec {
         let base = schema(entry).spec
-        let note = entry.action.answers ? Self.asking : Self.handedOver
+        let note = entry.action.answers ? asking : handedOver
         let parameters = base.parameters.map { parameter in
             let text = parameter.description
-            let kept = text.count > Self.parameterLimit ? String(text.prefix(Self.parameterLimit)) + "…" : text
+            let kept = text.count > parameterLimit ? String(text.prefix(parameterLimit)) + "…" : text
             return ToolParam(type: parameter.type, name: parameter.name, description: kept, required: parameter.required)
         }
         return ToolSpec(name: base.name, description: base.description + "\n" + note, parameters: parameters)
@@ -78,13 +90,13 @@ struct PluginActionTools: ToolExecuting {
         guard let entry = actions().first(where: { $0.toolName == call.name }) else {
             return ToolResult(effect: .rejected, detail: "没有交出去:插件没开,或这个动作已经没有了。")
         }
-        switch schema(entry).arguments(for: call) {
+        switch Self.schema(entry).arguments(for: call) {
         case .success(let arguments): return await send(entry, arguments)
         case .failure(.invalidArguments(let reason)): return .failure(reason)
         }
     }
 
-    private func schema(_ entry: PluginActionEntry) -> ActionSchema {
+    private static func schema(_ entry: PluginActionEntry) -> ActionSchema {
         ActionSchema(name: entry.toolName, description: entry.summary, schema: entry.inputSchema)
     }
 

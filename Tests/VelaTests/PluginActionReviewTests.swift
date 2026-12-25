@@ -51,6 +51,31 @@ private final class StoppedClock: PluginClock {
     }
 }
 
+/// 头一个走到的停在这里,等 `open`;之后的直接过
+private final class Gate: Sendable {
+    private let arrived = AsyncStream.makeStream(of: Void.self)
+    private let released = AsyncStream.makeStream(of: Void.self)
+    private let armed = Mutex(true)
+
+    func pass() async {
+        let first = armed.withLock { armed in
+            defer { armed = false }
+            return armed
+        }
+        guard first else { return }
+        arrived.continuation.yield()
+        for await _ in released.stream { break }
+    }
+
+    func arrival() async {
+        for await _ in arrived.stream { break }
+    }
+
+    func open() {
+        released.continuation.yield()
+    }
+}
+
 /// 内置路由表里拿掉插件节点的几样产出:交这类结果会被拒(当成没能记下)
 private func routes(without types: [String]) -> RouteTable {
     let table = BuiltinRoutes.table
@@ -100,23 +125,54 @@ private struct Bench {
 
 @Suite("插件动作表:评审补的", .timeLimit(.minutes(1)))
 struct PluginActionReviewTests {
-    @Test("进程停的当口被领走的那件:按领走算,真结果不当重复丢掉")
+    /// 撤下两件的半路:第一件正在落库时让服务领走第二件,再放行。返回第二件回话时记成了什么
+    private func claimDuring(_ withdraw: @escaping @Sendable (Bench, StoppedClock) async -> Void) async throws
+        -> (Bench, String, IntakeOutcome?) {
+        let gate = Gate()
+        let clock = StoppedClock()
+        let bench = Bench(parts: .init(clock: clock, availability: { _ in .ready },
+                                       beforeRecordingFailure: { await gate.pass() }))
+        _ = try await bench.send("1")
+        let second = try await bench.send("2")
+        let withdrawing = Task { await withdraw(bench, clock) }
+        await gate.arrival()
+        let job = await bench.claim()
+        gate.open()
+        await withdrawing.value
+        #expect(job?.number == second)
+        // 到时限那一串是钟叫起来的另一个任务,等它走完
+        #expect(await TestWaits.until { (try? bench.failures().isEmpty) == false })
+        try await Task.sleep(for: .milliseconds(50))
+        return (bench, second, await bench.ledger.report(second, from: bench.process, ok: true, content: "做了"))
+    }
+
+    private func expectKeptClaimed(_ result: (Bench, String, IntakeOutcome?)) throws {
+        let (bench, second, reported) = result
+        #expect(reported?.recorded != nil)
+        #expect(try !bench.failures().contains { $0.subject == second })
+    }
+
+    @Test("当口被领走:进程停了按领走算说不确定,真结果晚到照收")
     func claimedWhileLosing() async throws {
-        var raced = 0
-        for round in 0..<200 {
-            let bench = Bench()
-            _ = try await bench.send("1")
-            let second = try await bench.send("2")
-            let losing = Task { await bench.ledger.lose(bench.process) }
-            // 让撤下那一串先走一步,再来领
-            try await Task.sleep(for: .microseconds(round % 40 * 5))
-            let job = await bench.claim()
-            await losing.value
-            guard job?.number == second else { continue }
-            raced += 1
-            #expect(await bench.ledger.report(second, from: bench.process, ok: true, content: "做了") != .duplicate)
-        }
-        #expect(raced > 0)
+        let (bench, second, reported) = try await claimDuring { bench, _ in await bench.ledger.lose(bench.process) }
+        #expect(reported?.recorded?.id == "outcome:\(second):late")
+        let failed = try #require(try bench.failures().first { $0.subject == second })
+        #expect(MainAgentPort.fields(failed.body)["sure"] == "false")
+    }
+
+    @Test("当口被领走:断开只撤还没领走的")
+    func claimedWhileDisconnecting() async throws {
+        try expectKeptClaimed(await claimDuring { bench, _ in await bench.ledger.disconnected(bench.process) })
+    }
+
+    @Test("当口被领走:关插件只撤还没领走的")
+    func claimedWhileDraining() async throws {
+        try expectKeptClaimed(await claimDuring { bench, _ in await bench.ledger.drain("slack", limit: .milliseconds(10)) })
+    }
+
+    @Test("当口被领走:没人领的时限不算到它头上")
+    func claimedWhileExpiring() async throws {
+        try expectKeptClaimed(await claimDuring { _, clock in clock.advance(PluginActionLedger.unclaimedLimit) })
     }
 
     @Test("要回话的按叫它的分开查重;会改东西的仍旧一起算")

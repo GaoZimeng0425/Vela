@@ -69,6 +69,8 @@ actor PluginActionLedger: PluginActionExchange {
         var screen: @Sendable (String) async -> String = { $0 }
         /// 同一句话引出的动作满 `chainReminderCount` 次,提醒一次
         var longChain: @Sendable (_ count: Int) -> Void = { _ in }
+        /// 测试用:失败那条落库之前停一下
+        var beforeRecordingFailure: @Sendable () async -> Void = {}
     }
 
     static let chainReminderCount = 20
@@ -294,6 +296,7 @@ actor PluginActionLedger: PluginActionExchange {
         guard let entry = entries[number], entry.isOpen, let handle = entry.handle else { return }
         let unsure = if case .unknown = failure { true } else { false }
         entries[number]?.state = .finished(unsure: unsure)
+        await parts.beforeRecordingFailure()
         let outcome = await handle.submit(PluginOutcome.failed(handle.event, number: number, failure: failure))
         if outcome == .refused {
             DebugLog.write("插件:动作 \(number) 的失败没能记下")
