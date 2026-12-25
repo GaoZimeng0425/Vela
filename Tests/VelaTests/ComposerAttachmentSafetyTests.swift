@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 @Suite("附件的上限与清理", .serialized, .timeLimit(.minutes(3)))
 struct ComposerAttachmentSafetyTests {
     /// 比像素上限(2 亿)多一点。1 位灰度现造:原始数据 25 MB,存出来几十 KB
-    private static func hugeImage(_ type: UTType) throws -> Data {
+    private nonisolated static func hugeImage(_ type: UTType) throws -> Data {
         let (width, height) = (20_001, 10_000)
         let row = (width + 7) / 8
         let provider = try #require(CGDataProvider(data: Data(count: row * height) as CFData))
@@ -21,12 +21,17 @@ struct ComposerAttachmentSafetyTests {
         return try encode(image, as: type)
     }
 
-    private static func encode(_ image: CGImage, as type: UTType, properties: [CFString: Any] = [:]) throws -> Data {
+    private nonisolated static func encode(_ image: CGImage, as type: UTType, properties: [CFString: Any] = [:]) throws -> Data {
         let data = NSMutableData()
         let destination = try #require(CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil))
         CGImageDestinationAddImage(destination, image, properties as CFDictionary)
         #expect(CGImageDestinationFinalize(destination))
         return data as Data
+    }
+
+    /// 现造放到后台:两亿像素的编码要占几秒,压在主线程上,同时在跑的别的窗口测试会等超时
+    private static func huge(_ type: UTType) async throws -> Data {
+        try await Task.detached { try hugeImage(type) }.value
     }
 
     private final class Notices { var all: [String] = [] }
@@ -49,7 +54,7 @@ struct ComposerAttachmentSafetyTests {
     @Test("超过像素上限的图不出缩略图")
     func hugeThumbnail() async throws {
         try await withInput { _, sandbox, _ in
-            let file = try sandbox.file("大.png", Self.hugeImage(.png))
+            let file = try await sandbox.file("大.png", Self.huge(.png))
             #expect(AttachmentIntake.thumbnail(of: file, maxPixel: 160) == nil)
         }
     }
@@ -57,7 +62,8 @@ struct ComposerAttachmentSafetyTests {
     @Test("粘贴超过像素上限的图:说图太大,不转码也不存", arguments: [UTType.tiff, .png])
     func hugePaste(type: UTType) async throws {
         try await withInput { input, sandbox, notices in
-            try await add([.imageData(Self.hugeImage(type), type: type, name: "粘贴的图片")], to: input)
+            let data = try await Self.huge(type)
+            await add([.imageData(data, type: type, name: "粘贴的图片")], to: input)
             #expect(input.attachments.isEmpty)
             #expect(notices.all.count == 1 && notices.all[0].contains("图太大"))
             #expect((try? FileManager.default.contentsOfDirectory(atPath: sandbox.root.path))?.isEmpty != false)
@@ -95,7 +101,7 @@ struct ComposerAttachmentSafetyTests {
     @Test("过大的图文件照样能附,缩略图退回文件图标")
     func hugeFileStillAttaches() async throws {
         try await withInput { input, sandbox, notices in
-            let file = try sandbox.file("大.png", Self.hugeImage(.png))
+            let file = try await sandbox.file("大.png", Self.huge(.png))
             await add([.file(file)], to: input)
             let item = try #require(input.attachments.first)
             #expect(await ThumbnailLoader.shared.thumbnail(of: file, maxPixel: 160) == nil)

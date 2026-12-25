@@ -1,5 +1,6 @@
 import AppKit
 import SessionCore
+import Testing
 import TestTempRoot
 @testable import Session
 @testable import Vela
@@ -53,6 +54,10 @@ enum ChatWindowFixture {
         defer { UserDefaults().removePersistentDomain(forName: suite) }
         let controller = ChatWindowController(feed: feed, voice: voice ?? makeVoice(), permissions: permissions, taskActions: taskActions,
                                               pinDefaults: UserDefaults(suiteName: suite)!, store: store, onSend: onSend)
+        controller.chooseFiles = { _, done in
+            Issue.record("测试里不开系统的选文件面板:要点附件按钮的用例自己换掉 chooseFiles")
+            done(nil)
+        }
         let window = controller.makeWindow()
         defer {
             window.close()

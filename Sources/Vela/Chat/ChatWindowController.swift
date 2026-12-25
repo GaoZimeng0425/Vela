@@ -15,10 +15,9 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     let input: ChatInputModel
     /// 选文件面板开着时让出全局的 Esc(不让的话面板收不到,按下去反而打断了 Agent)
     var yieldEscape: (Bool) -> Void = { $0 ? SessionEscape.beginYield() : SessionEscape.endYield() }
-    /// 把面板挂到窗口上(测试换掉,不真开系统面板)
-    var presentPanel: (NSOpenPanel, NSWindow, @escaping (NSApplication.ModalResponse) -> Void) -> Void = { panel, window, done in
-        panel.beginSheetModal(for: window) { done($0) }
-    }
+    /// 让用户选文件,回话带选中的几个,nil = 取消。测试一律换掉:NSOpenPanel 一建出来就连系统的面板服务,
+    /// 回调撞上测试进程的线程会让整个进程崩掉
+    var chooseFiles: @MainActor (NSWindow, @escaping @MainActor ([URL]?) -> Void) -> Void = ChatWindowController.openPanel
 
     private var isPickingFiles = false
 
@@ -57,22 +56,26 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         input.pickFiles = { [weak self] in self?.pickAttachments() }
     }
 
-    /// 选文件的面板挂成窗口的表单:对话窗口置顶时它也在上面,不会被自己挡住
     private func pickAttachments() {
         guard let window, window.attachedSheet == nil, !isPickingFiles, input.canAccept() else { return }
+        isPickingFiles = true
+        yieldEscape(true)
+        chooseFiles(window) { [weak self] urls in
+            self?.endPicking()
+            guard let self, let urls else { return }
+            input.add(urls.map { .file($0) })
+            input.focusToken += 1
+        }
+    }
+
+    /// 系统的选文件面板,挂成窗口的表单:对话窗口置顶时它也在上面,不会被自己挡住
+    private static func openPanel(for window: NSWindow, done: @escaping @MainActor ([URL]?) -> Void) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
         panel.prompt = "添加"
-        isPickingFiles = true
-        yieldEscape(true)
-        presentPanel(panel, window) { [weak self] response in
-            self?.endPicking()
-            guard let self, response == .OK else { return }
-            input.add(panel.urls.map { .file($0) })
-            input.focusToken += 1
-        }
+        panel.beginSheetModal(for: window) { done($0 == .OK ? panel.urls : nil) }
     }
 
     /// 与 `pickAttachments` 里让出的那一下配对;面板回话与关窗都走这里,只还一次

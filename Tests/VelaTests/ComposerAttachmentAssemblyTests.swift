@@ -48,7 +48,7 @@ struct ComposerAttachmentAssemblyTests {
     func coveredRefuses() async throws {
         try await ChatWindowApprovalProbe.run { probe in
             var presented = 0
-            probe.controller.presentPanel = { _, _, _ in presented += 1 }
+            probe.controller.chooseFiles = { _, _ in presented += 1 }
             #expect(probe.controller.input.canAccept())
             await probe.ask("t1")
             #expect(!probe.controller.input.canAccept())
@@ -72,23 +72,26 @@ struct ComposerAttachmentAssemblyTests {
         try await ChatWindowApprovalProbe.run { probe in
             let controller = probe.controller
             var yields: [Bool] = []
-            var done: ((NSApplication.ModalResponse) -> Void)?
+            var done: (@MainActor ([URL]?) -> Void)?
             controller.yieldEscape = { yields.append($0) }
-            controller.presentPanel = { _, _, completion in
+            controller.chooseFiles = { _, completion in
                 #expect(yields.last == true) // 面板出来之前就让开了
                 done = completion
             }
-            for response in [NSApplication.ModalResponse.cancel, .OK] {
+            let chosen = URL(fileURLWithPath: "/没有这个目录/选中的.txt")
+            for answer in [nil, [chosen]] {
                 yields = []
                 controller.input.pickFiles()
                 controller.input.pickFiles() // 开着时再点不再开一扇、不多让一次
-                done?(response)
+                done?(answer)
                 #expect(yields == [true, false])
             }
+            // 选中的走同一条添加路(这个路径不存在,落定后出提示、不进草稿)
+            await TestWaits.value(try #require(controller.input.intakeTail), within: .seconds(20))
             yields = []
             controller.input.pickFiles()
             controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
-            done?(.cancel)
+            done?(nil)
             #expect(yields == [true, false])
         }
     }
