@@ -126,7 +126,9 @@ final class AppEnvironment: ObservableObject {
     /// 对话窗口(菜单栏项与全局热键开关)
     lazy var chatWindow: ChatWindowController = ChatWindowController(
         feed: chatFeed, voice: chatVoice, clocks: turnClocks, permissions: permissionOptions, taskActions: agents.taskActions,
-        commands: composerCommands) { [weak self] text in
+        commands: composerCommands) { [weak self] text, _ in
+            // 合并时接上:第二个参数是附件,接到数据那一半的发送入口;接上之前只发字,只有附件的那句不发
+            guard !text.isEmpty else { return }
             self?.sendTyped(text)
         }
 
@@ -371,9 +373,11 @@ final class AppEnvironment: ObservableObject {
             _ = await upgrade.value
             sessions.excludeFromBackup()
             await sessions.prune(ensureArchived: ensureArchived)
+            AttachmentStore.standard.prune()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(86_400))
                 await sessions.prune(ensureArchived: ensureArchived)
+                AttachmentStore.standard.prune()
             }
         }
         // 两类 Agent(ADR-0024 第 6 节第 6 步):干活 Agent 一次性;主 Agent 是全机一份的长期会话,两类都能动手,

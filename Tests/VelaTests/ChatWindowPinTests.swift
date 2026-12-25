@@ -27,7 +27,7 @@ struct ChatWindowPinTests {
     /// 按设置里记的开关建一个窗口(不上屏)
     private func makeWindow(defaults: UserDefaults) -> (controller: ChatWindowController, window: NSWindow) {
         let controller = ChatWindowController(feed: ChatFeed(), voice: makeVoice(),
-                                              pinDefaults: defaults) { _ in }
+                                              pinDefaults: defaults) { _, _ in }
         return (controller, controller.makeWindow())
     }
 
@@ -83,7 +83,7 @@ struct ChatWindowPinTests {
     func togglingBeforeWindowExists() throws {
         try withDefaults { defaults in
             let controller = ChatWindowController(feed: ChatFeed(), voice: makeVoice(),
-                                                  pinDefaults: defaults) { _ in }
+                                                  pinDefaults: defaults) { _, _ in }
             controller.pin.toggle()
             #expect(controller.makeWindow().level == ChatWindowController.pinnedLevel)
         }
@@ -93,7 +93,7 @@ struct ChatWindowPinTests {
     func makeWindowIsIdempotent() throws {
         try withDefaults { defaults in
             let controller = ChatWindowController(feed: ChatFeed(), voice: makeVoice(),
-                                                  pinDefaults: defaults) { _ in }
+                                                  pinDefaults: defaults) { _, _ in }
             let first = controller.makeWindow()
             let second = controller.makeWindow()
             #expect(first === second)
@@ -118,7 +118,7 @@ struct ChatWindowPinTests {
         try withDefaults { defaults in
             let pin = ChatPinModel(defaults: defaults)
             let view = ChatView(feed: ChatFeed(), input: ChatInputModel(), pin: pin, voice: makeVoice(),
-                                onSend: { _ in })
+                                onSend: { _, _ in })
             let plain = size(view, width: 440).height
             pin.toggle()
             let pinned = size(view, width: 440).height

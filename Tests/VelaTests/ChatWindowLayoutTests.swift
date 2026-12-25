@@ -144,7 +144,7 @@ struct ChatWindowLayoutTests {
         defer { UserDefaults().removePersistentDomain(forName: suite) }
         let pin = ChatPinModel(defaults: UserDefaults(suiteName: suite)!)
         let host = NSHostingView(rootView: ChatView(feed: feed, input: ChatInputModel(), pin: pin, voice: makeVoice(),
-                                                    onSend: { _ in }).environment(\.colorScheme, .dark))
+                                                    onSend: { _, _ in }).environment(\.colorScheme, .dark))
         host.layoutSubtreeIfNeeded()
         return host.fittingSize.height
     }
@@ -266,7 +266,7 @@ struct ChatWindowLayoutTests {
         let suite = "vela.tests.chatLayout.\(UUID().uuidString)"
         defer { UserDefaults().removePersistentDomain(forName: suite) }
         let controller = ChatWindowController(feed: feed, voice: makeVoice(),
-                                              pinDefaults: UserDefaults(suiteName: suite)!) { _ in }
+                                              pinDefaults: UserDefaults(suiteName: suite)!) { _, _ in }
         let window = controller.makeWindow()
         defer {
             window.close()

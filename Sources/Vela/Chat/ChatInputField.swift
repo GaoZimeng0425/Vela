@@ -2,12 +2,35 @@ import AppKit
 import StatusSurface
 import SwiftUI
 
-/// 对话窗口的草稿(控制器持有:发送失败时把文字还回输入框)。
+/// 对话窗口的草稿(控制器持有)。
 @MainActor
 final class ChatInputModel: ObservableObject {
     @Published var draft = ""
     /// 请求输入框拿焦点(窗口打开时)
     @Published var focusToken = 0
+
+    /// 草稿里的附件;添加只走 `add`(ComposerAttachments)
+    @Published var attachments: [ComposerAttachment] = []
+    /// 还有几批附件没落定(在存盘、在等对方交文件):这期间不让发,免得话走了附件没跟上
+    @Published var pendingIntakes = 0
+    /// 正拖着能收的东西悬在窗口上
+    @Published private(set) var isDropTargeted = false
+    var intakeTail: Task<Void, Never>?
+    let store: AttachmentStore
+    /// 附件收不下时说一句(窗口控制器接到消息列表的提示行)
+    var notice: (String) -> Void = { _ in }
+    /// 现在收不收附件(审批卡盖着时不收)
+    var canAccept: () -> Bool = { true }
+    /// 打开选文件的面板(窗口控制器接)
+    var pickFiles: () -> Void = {}
+
+    init(store: AttachmentStore = .standard) {
+        self.store = store
+    }
+
+    func setDropTargeted(_ targeted: Bool) {
+        if isDropTargeted != targeted { isDropTargeted = targeted } // 拖动中每挪一下都报,没变不惊动视图
+    }
 }
 
 /// 多行输入框(NSTextView):回车发送、⇧回车在光标处换行,最多长到 6 行后滚动。
@@ -23,6 +46,8 @@ struct ChatInputField: NSViewRepresentable {
     /// 被审批卡盖着(ApprovalCover):不收键盘,文字、光标、撤销都留着;揭开后把焦点还给它(盖上之前有焦点才还)。
     /// 整张卡停用(界面预览里的样例)时也一样不收键盘、不抢焦点
     var isCovered = false
+    /// 附件进哪份草稿;nil = 拖放与粘贴按普通文字框处理
+    var attachmentInput: ChatInputModel?
 
     static let font = NSFont.systemFont(ofSize: DesignTokens.Typography.bodySize)
     static let maxLines: CGFloat = 6
@@ -30,7 +55,7 @@ struct ChatInputField: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSTextView.scrollableTextView()
+        let scroll = ComposerTextView.scrollableTextView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -44,6 +69,7 @@ struct ChatInputField: NSViewRepresentable {
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.textContainerInset = NSSize(width: 0, height: 4)
         textView.setAccessibilityLabel("给 Vela 发消息")
+        (textView as? ComposerTextView)?.input = attachmentInput
         context.coordinator.textView = textView
         return scroll
     }
