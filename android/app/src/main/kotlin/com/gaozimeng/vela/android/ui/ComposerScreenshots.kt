@@ -19,6 +19,7 @@ import com.gaozimeng.vela.android.ui.theme.VelaType
 import com.gaozimeng.vela.android.voice.DictationController
 import com.gaozimeng.vela.android.voice.DictationEngine
 import com.gaozimeng.vela.android.voice.DictationListener
+import com.gaozimeng.vela.android.voice.TalkSession
 
 /**
  * 输入条(Composer.kt)的四个样子给截图回归用:收起、展开、带草稿与在跑、在听;
@@ -31,6 +32,7 @@ private const val PHONE_HEIGHT_DP = 760
 private const val PICKER_BACKDROP_REPEAT = 200
 private const val NARROW_WIDTH_DP = 320
 private const val LARGE_TEXT = 1.3f
+private const val TALK_LEVEL = 0.7f
 
 private val modes =
     listOf(
@@ -138,6 +140,45 @@ internal fun ComposerListeningPreview() {
     }
 }
 
+/** 按住说话:输入条长成听写面板 */
+@Preview(name = "Composer · Holding to talk", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
+@Composable
+internal fun ComposerHoldingPreview() {
+    TalkPreview {}
+}
+
+/** 上滑过了线:松开就取消 */
+@Preview(name = "Composer · Release to cancel", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
+@Composable
+internal fun ComposerCancellingPreview() {
+    TalkPreview { it.slide(cancel = true, lock = false) }
+}
+
+/** 左滑锁住:手拿开了,面板给「取消」与「发出」 */
+@Preview(name = "Composer · Locked talk", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
+@Composable
+internal fun ComposerLockedPreview() {
+    TalkPreview { it.slide(cancel = false, lock = true) }
+}
+
+@Composable
+private fun TalkPreview(move: (TalkSession) -> Unit) {
+    ComposerAtBottom {
+        val engine = remember { PreviewDictationEngine() }
+        val dictation = remember { DictationController(engine) }
+        val talk =
+            remember {
+                TalkSession(dictation).also {
+                    it.press()
+                    it.held()
+                    move(it)
+                    engine.listener?.onLevel(TALK_LEVEL)
+                }
+            }
+        PreviewBar(dictation, talk = talk, initialText = "周报里把手机端的进展也写上")
+    }
+}
+
 /** 换挡的小卡:从左边的胶囊往上弹出,当前自动放行、高。身后垫满字:小卡的底要挡得住它们 */
 @Preview(name = "Composer · Permission and effort", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
 @Composable
@@ -165,6 +206,7 @@ private fun PreviewBar(
     pickerOpen: Boolean = false,
     autofocus: Boolean = false,
     initialText: String = "",
+    talk: TalkSession = remember(dictation) { TalkSession(dictation) },
 ) {
     ComposerBar(
         running = running,
@@ -174,6 +216,7 @@ private fun PreviewBar(
         efforts = efforts,
         commands = null,
         dictation = dictation,
+        talk = talk,
         onDictationFailed = {},
         onSend = {},
         onStop = {},
