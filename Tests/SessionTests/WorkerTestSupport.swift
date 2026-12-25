@@ -113,5 +113,8 @@ final class FakeWorkerTools: ToolExecuting, @unchecked Sendable {
 }
 
 struct BlankScreenSensor: Sensing {
-    func observe() async -> Observation { Observation(text: "【屏幕观察】空白") }
+    func observe() async -> Observation {
+        TaskTarget.current?.note(pid: 1, name: "测试应用") // 与真传感器一样:观察过就认下目标
+        return Observation(text: "【屏幕观察】空白")
+    }
 }
