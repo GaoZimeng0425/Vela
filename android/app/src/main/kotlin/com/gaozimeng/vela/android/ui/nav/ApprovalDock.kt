@@ -112,6 +112,7 @@ internal fun ApprovalDock(
                 ids = last.state.pending.map { it.requestId },
                 talking = false,
                 modifier = Modifier.heightIn(max = tallest),
+                foldWhileTyping = true,
             ) {
                 ApprovalStack(
                     state = last.state,

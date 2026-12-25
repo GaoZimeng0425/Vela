@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.VelaApp
 import com.gaozimeng.vela.android.approvals.ApprovalState
@@ -116,13 +118,29 @@ class ApprovalKeyboardTest {
 
     private fun bounds(text: String): Rect = compose.onNodeWithText(text).fetchSemanticsNode().boundsInRoot
 
+    /** 放得下也收成一行:升起来的卡正好压在「发出」那儿,手快会把放行当发出点了 */
     @Test
     @Config(sdk = [30], qualifiers = "w360dp-h760dp-port-xhdpi", fontScale = 1.0f)
-    fun theRisingCardStandsOnTopOfTheKeyboard() {
-        writeNote()
+    fun whileTypingTheRisingStackIsOneLineSoNothingCanBeAllowedByAccident() {
+        show()
+        compose.runOnUiThread { app.model.openTask("a") }
+        settle()
+        compose.onNodeWithText("捎句话").performClick()
+        compose.onNodeWithTag("note-field").performTextInput("捎话里的半句")
+        keyboard(visible = true)
+        val send = bounds("发出").center
+        ask(task = "别的任务")
 
+        val line = "有 1 件等你放行,收起键盘再看"
+        compose.onNodeWithText(line).assertIsDisplayed()
+        assertTrue("${bounds(line)}", bounds(line).bottom <= keyboardTop())
+        compose.onNodeWithText("放行").assertDoesNotExist()
+        compose.onRoot().performTouchInput { click(send) }
+        settle()
+        assertEquals(emptyList<Any>(), app.answerer.answers)
+
+        keyboard(visible = false)
         compose.onNodeWithText("放行").assertIsDisplayed()
-        assertTrue("${bounds("放行")}", bounds("放行").bottom <= keyboardTop())
         compose.onNodeWithTag("note-field").assertTextContains("捎话里的半句")
     }
 

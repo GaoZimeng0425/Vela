@@ -39,6 +39,7 @@ import com.gaozimeng.vela.android.ui.theme.VelaType
  *   回到顶,不停在上一张留下的位置上、只剩下一张的下半截。
  * - 按住说话时([talking])、键盘升着时放不下就收成一行,不带按钮;说完、收了键盘原样展开,按钮重新停稳才算数
  *   ([AnswerGate])。键盘的那一行点一下就收键盘;说话时的那一行不接点击。
+ * - 底部升起的那一叠([foldWhileTyping])键盘升着时一律收成一行:它正好压在别的页的「发出」上。
  *
  * [ids] 是在等的那几张的请求编号。
  */
@@ -47,12 +48,15 @@ internal fun ApprovalRoom(
     ids: List<String>,
     talking: Boolean,
     modifier: Modifier = Modifier,
+    /** 键盘升着就收,不看放不放得下:底部升起的那一叠压在别的页的按钮上(ui/nav/ApprovalDock.kt) */
+    foldWhileTyping: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scroll = rememberScrollState()
     LaunchedEffect(ids) { scroll.scrollTo(0) }
     val typing by rememberKeyboardUp()
-    val folded by rememberFolded(scroll, (talking || typing) && ids.isNotEmpty())
+    val crowded by rememberFolded(scroll, (talking || typing) && ids.isNotEmpty())
+    val folded = crowded || (foldWhileTyping && typing && ids.isNotEmpty())
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     Column(modifier) {
