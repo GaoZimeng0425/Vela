@@ -16,9 +16,12 @@ enum ScrollBarScroll {
     static let lineHeight = 16.0
     /// 读不到内容高度时,一行按总行程的多少算
     static let fallbackStep = 0.02
+    /// 设完位置等应用刷新的上限
+    static let settleLimit: Duration = .milliseconds(150)
+    static let pollStep: Duration = .milliseconds(15)
 
     /// nil = 这根滚动条读不了或设了没动,调用方换定向滚轮。dy 正 = 向上
-    static func scroll(_ bar: some ScrollBarAccessing, dyLines: Double) -> ToolResult? {
+    static func scroll(_ bar: some ScrollBarAccessing, dyLines: Double) async -> ToolResult? {
         guard let before = bar.value() else { return nil }
         let up = dyLines > 0
         if up ? before <= 0 : before >= 1 {
@@ -32,9 +35,20 @@ enum ScrollBarScroll {
         }
         let target = min(1, max(0, before - dyLines * step))
         bar.setValue(target)
-        guard let after = bar.value(), after != before else { return nil }
+        guard let after = await moved(bar, from: before) else { return nil }
         let end = after <= 0 ? ",到顶了" : (after >= 1 ? ",到底了" : "")
         return ToolResult(effect: .confirmed, detail: "已在后台滚动 \(Int(dyLines)) 行(位置 \(Int(after * 100))%\(end))")
+    }
+
+    /// 应用刷新位置可能慢一拍:有上限地等它变;到点没变 = nil。马上补滚轮的话会滚两次
+    private static func moved(_ bar: some ScrollBarAccessing, from before: Double) async -> Double? {
+        let deadline = ContinuousClock.now + settleLimit
+        while let now = bar.value() {
+            if now != before { return now }
+            guard ContinuousClock.now < deadline, !Task.isCancelled else { return nil }
+            try? await Task.sleep(for: pollStep)
+        }
+        return nil
     }
 }
 

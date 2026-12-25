@@ -149,13 +149,14 @@ struct BackgroundActionTests {
         let tool = OpenAppTool(readiness: { _, _ in .ready },
                                launch: { _, show in log.add("launch:\(show)"); return .opened(appPath: nil) },
                                runningApp: { _, _ in nil },
-                               frontmostApp: { log.add("front?"); return TaskTarget.App(pid: 9, name: "用户在用的") })
+                               frontmostApp: { log.add("front?"); return TaskTarget.App(pid: 9, name: "用户在用的") },
+                               awaitIdleInput: { true })
         let quiet = await TaskTarget.$current.withValue(target) {
             await tool.execute(ToolCall(name: "open_app", args: ["name": "Calculator"]))
         }
         #expect(log.all == ["launch:false"])
-        #expect(target.app == nil)
-        #expect(quiet.detail.contains("没有带到前面"))
+        #expect(target.app == nil && target.unknownName == "Calculator")
+        #expect(quiet.detail.contains("没认出它的进程"))
 
         let shown = await tool.execute(ToolCall(name: "open_app", args: ["name": "Calculator", "show": "true"]))
         #expect(shown.detail.contains("已带到前面"))

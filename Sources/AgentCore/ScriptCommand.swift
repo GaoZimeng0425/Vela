@@ -34,7 +34,9 @@ public enum ScriptCommand {
         func matches(_ pattern: String) -> Bool {
             command.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
         }
+        // activate / reopen / set frontmost:脚本自己就会抢前台,卡上同样要说
         let interfaceScript = #"system\s+events|keystroke|key\s*code|\bclick\b|axpress|perform\s*action"#
+            + #"|(?<![/\w-])(activate|reopen)\b|set\s+(the\s+)?frontmost"#
         let unseenFile = #"(^|[\s;&|(`$/"'])automator([\s;&|)"'`]|$)|\.(scpt|scptd|applescript|js)([\s;&|)"'`]|$)"#
         // -e 后面直接是变量或命令替换:脚本内容同样看不见
         let unseenInline = #"\s-e\s*["']?\$[({A-Za-z_]"#

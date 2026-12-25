@@ -75,7 +75,7 @@ public struct ScrollTool: AgentTool {
         case .background(let app):
             if let point, !windowCovers(app.pid, point) {
                 return ToolResult(effect: .rejected,
-                                  detail: "没有执行:(\(Int(point.x)),\(Int(point.y))) 不在目标应用自己的窗口里——重新 look 或用 ref")
+                                  detail: "没有执行:(\(Int(point.x)),\(Int(point.y))) 不在目标应用自己的窗口里——窗口可能最小化、在别的桌面或已经挪走;重新 look 或用 ref,确实只能前台做才带 foreground=true")
             }
             return await scrollQuietly(dy, point: point, pid: app.pid)
         }

@@ -19,7 +19,7 @@ struct ForegroundApprovalTests {
     struct Tools: ToolExecuting {
         let log: Log
         var specs: [ToolSpec] {
-            [ToolSpec(name: "press_key", description: "", parameters: []), ToolSpec(name: "click", description: "", parameters: [])]
+            ["press_key", "click", "type_text", "scroll", "open_app"].map { ToolSpec(name: $0, description: "", parameters: []) }
         }
 
         func execute(_ call: ToolCall) async -> ToolResult { log.add("run:\(call.name)"); return .success("ok") }
@@ -106,6 +106,41 @@ struct ForegroundApprovalTests {
         let log = Log()
         _ = try await chain(log, permissions: auto).execute(front)
         #expect(log.all == ["run:press_key"])
+    }
+
+    @Test("先打开给用户看不问;动过手之后再带到前面要放行")
+    func showAfterActing() async throws {
+        let log = Log()
+        let chain = try chain(log, permissions: PermissionState())
+        let show = ToolCall(name: "open_app", args: ["name": "微信", "show": "true"])
+        _ = try await chain.execute(show)
+        _ = try await chain.execute(ToolCall(name: "press_key", args: ["key": "tab"]))
+        _ = try await chain.execute(show)
+        #expect(log.all == ["run:open_app", "run:press_key", "ask:foreground:微信", "run:open_app"])
+    }
+
+    @Test("还不知道操作哪个应用:要了前台的也不弹卡、不执行")
+    func unknownTargetNeverAsks() async throws {
+        let log = Log()
+        let chain = try chain(log, permissions: PermissionState())
+        let empty = TaskTarget()
+        let unknown = TaskTarget()
+        unknown.noteUnknown(name: "Ghost")
+        let calls = [
+            front, ToolCall(name: "type_text", args: ["text": "x"]), ToolCall(name: "scroll", args: ["dy": "1"]),
+            ToolCall(name: "click", args: ["x": "1", "y": "2", "move_cursor": "true"]),
+        ]
+        for (target, words) in [(empty, "还没看过屏幕"), (unknown, "没认出它的进程")] {
+            for call in calls {
+                let result = try await TaskTarget.$current.withValue(target) { try await chain.execute(call) }
+                #expect(result.effect == .refused && result.detail.contains(words), "\(call.name) \(result.detail)")
+            }
+        }
+        #expect(log.all.isEmpty)
+        // 带 ref 的按元素属主走,不受影响
+        let byRef = ToolCall(name: "click", args: ["ref": "e1"])
+        _ = try await TaskTarget.$current.withValue(empty) { try await chain.execute(byRef) }
+        #expect(log.all == ["run:click"])
     }
 
     @Test("只读规划档:挡在门控外,不问")

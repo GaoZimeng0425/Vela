@@ -149,6 +149,10 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
             replaceTable([:])
             return AXSnapshot(appName: "(这件任务的目标应用「\(name ?? "未知")」已退出——用 open_app 重新打开要操作的应用)",
                               elements: pinnedElements(excluding: []))
+        case .unrecognized(let name):
+            replaceTable([:])
+            return AXSnapshot(appName: "(请求打开了「\(name)」但没认出它的进程——用 list_apps 看准确名字再 open_app)",
+                              elements: pinnedElements(excluding: []))
         case .none:
             replaceTable([:])
             return AXSnapshot(appName: "(未知)", elements: pinnedElements(excluding: []))

@@ -56,6 +56,43 @@ struct ForegroundGateTests {
         }
     }
 
+    private func show(_ name: String) -> ToolCall { ToolCall(name: "open_app", args: ["name": name, "show": "true"]) }
+
+    @Test("open_app show=true:还没动过手不问;动过手之后问,按参数里的名字;每条链各记各的")
+    func showAfterActing() {
+        for tool in ["click", "type_text", "press_key", "scroll"] {
+            let gate = ForegroundGateKeeper(appName: { "上一个目标" })
+            #expect(gate.verdict(for: show("微信"), frontmostBundleID: nil) == .pass)
+            _ = gate.verdict(for: ToolCall(name: tool, args: [:]), frontmostBundleID: nil)
+            guard case .confirm(let ruleID, let reason) = gate.verdict(for: show(" 微信 "), frontmostBundleID: nil) else {
+                Issue.record("\(tool) 之后应要放行")
+                continue
+            }
+            #expect(ruleID == "foreground:微信")
+            #expect(reason.hasPrefix("把「微信」带到前面?"))
+            #expect(gate.verdict(for: ToolCall(name: "open_app", args: ["name": "微信"]), frontmostBundleID: nil) == .pass)
+            #expect(ForegroundGateKeeper(appName: { nil }).verdict(for: show("微信"), frontmostBundleID: nil) == .pass)
+        }
+        let gate = ForegroundGateKeeper(appName: { nil })
+        _ = gate.verdict(for: ToolCall(name: "click", args: [:]), frontmostBundleID: nil)
+        for name in ["a\nb", "a\u{202E}b", String(repeating: "长", count: 81)] {
+            guard case .reject = gate.verdict(for: show(name), frontmostBundleID: nil) else {
+                Issue.record("应直接拒:\(name)")
+                continue
+            }
+        }
+    }
+
+    @Test("自己会抢前台的脚本(activate / reopen / set frontmost)也要前台")
+    func selfActivatingScripts() {
+        for command in [
+            "osascript -e 'tell application \"Safari\" to activate'",
+            "osascript -e 'tell application \"Mail\" to reopen'",
+            "osascript -e 'tell application \"Finder\" to set frontmost to true'",
+            "osascript -l JavaScript -e 'Application(\"Safari\").activate()'",
+        ] { #expect(ScriptCommand.needsForeground(command), "应要前台:\(command)") }
+    }
+
     @Test("脚本要不要前台:界面脚本与看不见内容的要,只问数据的内联脚本不要,拿不准算要")
     func scriptNeedsForeground() {
         let yes = [

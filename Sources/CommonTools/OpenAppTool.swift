@@ -10,7 +10,7 @@ public struct OpenAppTool: AgentTool {
     public let parameters: [ToolParam] = [
         ToolParam(type: "string", name: "name", description: "应用名,如 微信/Safari/备忘录"),
         ToolParam(type: "boolean", name: "show",
-                  description: "true=带到前面(只在用户明说要看到、要切到它时传);false=在后台打开"),
+                  description: "true=带到前面(只在用户明说要看到、要切到它时传;动过手之后再传会弹审批卡请用户放行);false=在后台打开"),
     ]
 
     /// 票 D4:启动就绪结果。ready = isFinishedLaunching 且过了宽限;stillLaunching = 等满
@@ -39,18 +39,23 @@ public struct OpenAppTool: AgentTool {
     /// 此刻的前台应用(不是 Vela 自己才算;注入点):launch 前记一次,查不到进程时只认换上来的新前台
     private let frontmostApp: @Sendable () async -> TaskTarget.App?
 
+    /// 带到前面之前等用户停手(注入点;默认与前台动作同一个等法);到上限还在操作返回 false
+    private let awaitIdleInput: @Sendable () async -> Bool
+
     public init(
         readiness: (@Sendable (String, String?) async -> Readiness?)? = nil,
         launch: (@Sendable (String, Bool) async -> Launch)? = nil,
         context: ContextState? = nil,
         runningApp: (@Sendable (String, String?) async -> TaskTarget.App?)? = nil,
-        frontmostApp: (@Sendable () async -> TaskTarget.App?)? = nil
+        frontmostApp: (@Sendable () async -> TaskTarget.App?)? = nil,
+        awaitIdleInput: (@Sendable () async -> Bool)? = nil
     ) {
         self.readiness = readiness ?? Self.waitForReadiness
         self.launch = launch ?? { await Self.open($0, show: $1) }
         self.context = context
         self.runningApp = runningApp ?? Self.findRunningApp
         self.frontmostApp = frontmostApp ?? Self.foreignFrontmostApp
+        self.awaitIdleInput = awaitIdleInput ?? { await ForegroundGuard.awaitIdleInput(limit: ForegroundGuard.inputWaitLimit) }
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
@@ -58,7 +63,10 @@ public struct OpenAppTool: AgentTool {
             return .failure("open_app 缺少应用名")
         }
         guard !name.contains("/") else { return .failure("应用名不合法") }
-        let show = call.bool("show") == true
+        let asked = ForegroundRequest.wantsShow(call)
+        // 用户还在打字点鼠标就不抢:改为后台打开,结果里说明
+        var show = false
+        if asked { show = await awaitIdleInput() }
         // 打开前的前台(只有带到前面且要记目标时才读):退路只认换上来的新前台。后台打开时前台是用户在用的应用,不能当目标
         let before = show && TaskTarget.current != nil ? await frontmostApp() : nil
         // 已打开 = open 命令退出码 0:进程已拉起但没核实到前台 → delivered;
@@ -75,13 +83,27 @@ public struct OpenAppTool: AgentTool {
         // 等 isFinishedLaunching + 宽限,让 open_app 之后的第一个观察就是真界面。
         let readied = await readiness(name, bundleID)
         // 打开即重新指定这件任务的目标:bundleID / 名字查运行中的进程;查不到退回打开后换上来的新前台
-        // (open 会把它带到前台;与打开前同一个不算,那多半是没切过来);仍认不出就清掉目标,下一次观察重新记
+        // (open 会把它带到前台;与打开前同一个不算,那多半是没切过来);仍认不出:带到前面的清掉目标、下一次观察重新记,
+        // 后台打开的记成目标未知(清掉的话下一次观察会记成用户在用的应用)
+        var unrecognized = false
         if let target = TaskTarget.current {
             var app = await runningApp(name, bundleID)
             if app == nil, show, let now = await frontmostApp(), now.pid != before?.pid { app = now }
-            if let app { target.note(pid: app.pid, name: app.name) } else { target.clear() }
+            if let app {
+                target.note(pid: app.pid, name: app.name)
+            } else if show {
+                target.clear()
+            } else {
+                target.noteUnknown(name: name)
+                unrecognized = true
+            }
         }
-        let place = show ? "已带到前面" : "在后台打开,没有带到前面"
+        if unrecognized {
+            return ToolResult(effect: .delivered,
+                              detail: "请求打开了「\(name)」但没认出它的进程,用 list_apps 看准确名字再 open_app")
+        }
+        let kept = asked ? "在后台打开,没有带到前面:用户还在操作键盘鼠标,不抢焦点" : "在后台打开,没有带到前面"
+        let place = show ? "已带到前面" : kept
         let state = switch readied {
         case .ready: "已就绪,"
         case .stillLaunching: "还在启动,界面可能要再等一下,"

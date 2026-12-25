@@ -115,7 +115,7 @@ public struct ClickTool: AgentTool {
         case .background(let app):
             guard windowCovers(app.pid, point) else {
                 return ToolResult(effect: .rejected,
-                                  detail: "没有执行:\(target) 不在目标应用自己的窗口里——重新 look 看它现在在哪,或用 ref")
+                                  detail: "没有执行:\(target) 不在目标应用自己的窗口里——窗口可能最小化、在别的桌面或已经挪走;重新 look 或用 ref,确实只能前台做才带 move_cursor=true")
             }
             return await quietClick(attempt, pid: app.pid, semantic: true)
         }

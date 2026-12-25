@@ -15,6 +15,8 @@ public struct ActionTarget: Sendable {
         case app(FrontmostApp)
         /// 元素属主或这件任务的目标已退出(名字取记下时的)
         case exited(name: String?)
+        /// open_app 打开了却认不出进程(`TaskTarget.unknownName`):绝不退到用户在用的应用
+        case unrecognized(name: String)
         /// 没有任务目标,也没有 Vela 以外最近在前台的应用
         case none
 
@@ -36,6 +38,7 @@ public struct ActionTarget: Sendable {
 
     public func resolve(owner: pid_t? = nil) -> Resolution {
         if let owner { return running(owner).map(Resolution.app) ?? .exited(name: nil) }
+        if let name = TaskTarget.current?.unknownName { return .unrecognized(name: name) }
         if let task = TaskTarget.current?.app {
             guard let live = running(task.pid) else { return .exited(name: task.name) }
             return .app(FrontmostApp(pid: live.pid, localizedName: live.localizedName ?? task.name, bundleID: live.bundleID))
@@ -52,7 +55,11 @@ public struct ActionTarget: Sendable {
     /// 确认门控用(终端回车等规则按它判;调用里就是落点应用)
     public var bundleID: String? { current().app?.bundleID }
     /// 前台操作放行卡用:这次调用的落点应用名
-    public var landingName: String? { current().app?.localizedName }
+    /// 没有本地化名的退回 bundleID:空名字会让所有无名应用共用一条放行记忆
+    public var landingName: String? {
+        current().app.flatMap { $0.localizedName ?? $0.bundleID }
+    }
+
     /// 状态块里的动作目标用
     public var name: String? { resolve().app?.localizedName }
 

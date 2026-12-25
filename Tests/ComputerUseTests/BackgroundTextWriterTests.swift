@@ -14,6 +14,12 @@ struct BackgroundTextWriterTests {
         var acceptsSelected = true
         var acceptsValue = true
         var acceptsKeys = true
+        /// 写选区 / 整写本身报失败(AXError 非 success)
+        var failsSelected = false
+        var failsValue = false
+        /// 第二次读值起变成它(应用自己改了内容)
+        var changesTo: String?
+        private var reads = 0
         /// 选区写入「慢半拍」:再读这么多次之后才看得见
         var lateReads = 0
         private var pending: String?
@@ -27,6 +33,8 @@ struct BackgroundTextWriterTests {
         func selectedText() -> String? { nil }
         func value() -> String? {
             lock.withLock {
+                reads += 1
+                if reads > 1, let changesTo { text = changesTo }
                 if let late = pending {
                     if lateReads == 0 {
                         text = late
@@ -39,18 +47,22 @@ struct BackgroundTextWriterTests {
             }
         }
 
-        func setSelectedText(_ new: String) {
+        func setSelectedText(_ new: String) -> Bool {
             lock.withLock {
                 writes.append("selected")
-                guard acceptsSelected else { return }
+                guard !failsSelected else { return false }
+                guard acceptsSelected else { return true }
                 if lateReads > 0 { pending = (text ?? "") + new } else { text = text.map { $0 + new } }
+                return true
             }
         }
 
-        func setValue(_ new: String) {
+        func setValue(_ new: String) -> Bool {
             lock.withLock {
                 writes.append("value")
+                guard !failsValue else { return false }
                 if acceptsValue { text = new }
+                return true
             }
         }
 
@@ -74,6 +86,7 @@ struct BackgroundTextWriterTests {
 
     struct Poster: EventSynthesizing {
         let field: Field?
+        var sends = true
         var secureInputActive: Bool { false }
         var canPostEvents: Bool { true }
         func pressKeyChord(_ key: String) async -> Bool { false }
@@ -81,13 +94,14 @@ struct BackgroundTextWriterTests {
         func moveMouse(x: Double, y: Double) async -> Bool { false }
         func scroll(dyLines: Double) async -> Bool { false }
         func targetedText(_ text: String, pid: pid_t) async -> Bool {
+            guard sends else { return false }
             field?.keys(text)
             return true
         }
     }
 
-    private func type(_ text: String, into field: Field?, hostile: Bool = false) async -> ToolResult {
-        await BackgroundTextWriter(system: System(field: field, hostile: hostile), poster: Poster(field: field))
+    private func type(_ text: String, into field: Field?, hostile: Bool = false, sends: Bool = true) async -> ToolResult {
+        await BackgroundTextWriter(system: System(field: field, hostile: hostile), poster: Poster(field: field, sends: sends))
             .type(text, pid: 1)
     }
 
@@ -131,7 +145,7 @@ struct BackgroundTextWriterTests {
         #expect(filled.writes == ["selected", "keys"])
     }
 
-    @Test("带换行不走键盘;键盘也没变内容:报没执行")
+    @Test("带换行不走键盘;键盘事件没发出去:报没执行")
     func notLanded() async {
         let newline = Field("x")
         newline.acceptsSelected = false
@@ -139,10 +153,42 @@ struct BackgroundTextWriterTests {
         #expect(refused.effect == .rejected)
         #expect(refused.detail.contains("foreground=true"))
         #expect(newline.writes == ["selected"])
+        let unsent = Field("x")
+        unsent.acceptsSelected = false
+        #expect(await type("ab", into: unsent, sends: false).effect == .rejected)
+    }
+
+    @Test("键盘事件发出去了但内容没变:说不准,不能报没执行(否则会再打一遍)")
+    func sentButUnchanged() async {
         let dead = Field("x")
         dead.acceptsSelected = false
         dead.acceptsKeys = false
-        #expect(await type("ab", into: dead).effect == .rejected)
+        let result = await type("ab", into: dead)
+        #expect(result.effect == .uncertain)
+        #expect(result.detail.contains("别直接再打一遍") && result.detail.contains("foreground=true"))
+    }
+
+    @Test("发键前补读在换行判断之前:前面的写已经落上就不报没执行")
+    func lateReadBeforeNewline() async {
+        let field = Field("x")
+        field.changesTo = "xa\nb"
+        #expect(await type("a\nb", into: field, hostile: true).effect == .confirmed)
+        #expect(field.writes.isEmpty)
+    }
+
+    @Test("写报失败 = 没落上,接着试下一步;键盘发了值读不到是没有回执,没发出去是没执行")
+    func failedWrites() async {
+        let empty = Field("")
+        empty.failsSelected = true
+        #expect(await type("ab", into: empty).effect == .confirmed)
+        #expect(empty.writes == ["selected", "value"])
+        let blind = Field(nil)
+        blind.failsSelected = true
+        #expect(await type("ab", into: blind).effect == .delivered)
+        #expect(blind.writes == ["selected", "keys"])
+        let lost = Field(nil)
+        lost.failsSelected = true
+        #expect(await type("ab", into: lost, sends: false).effect == .rejected)
     }
 
     @Test("AX 写会假成功的应用:直接走键盘")

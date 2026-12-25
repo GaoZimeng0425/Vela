@@ -83,6 +83,9 @@ public struct ForegroundGuard: Sendable {
         case .exited(let name):
             return .refused(ToolResult(effect: .refused,
                                        detail: "要操作的「\(name ?? "应用")」已经退出,这一步没有执行——先用 open_app 重新打开它"))
+        case .unrecognized(let name):
+            return .refused(ToolResult(effect: .refused,
+                                       detail: "请求打开了「\(name)」但没认出它的进程,这一步没有执行——用 list_apps 看准确名字再 open_app"))
         case .none:
             // 没有任务目标、也没有最近在前台的别的应用:前台不是 Vela 就照旧作用于前台
             guard front == Self.ownPID else { return .front }

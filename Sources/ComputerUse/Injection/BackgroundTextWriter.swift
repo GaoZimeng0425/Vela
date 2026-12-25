@@ -10,8 +10,9 @@ protocol BackgroundTextElement: Sendable {
     func subrole() -> String?
     func value() -> String?
     func selectedText() -> String?
-    func setSelectedText(_ text: String)
-    func setValue(_ text: String)
+    /// 写成没成功(AXError == .success)
+    func setSelectedText(_ text: String) -> Bool
+    func setValue(_ text: String) -> Bool
     func selectedRange() -> NSRange?
     func setSelectedRange(_ range: NSRange)
 }
@@ -57,13 +58,13 @@ public struct BackgroundTextWriter: Sendable {
         if !system.isAXHostile(pid: pid) {
             // 选区里本来就是这段文字:写上去值不变,也算落上了
             let alreadyThere = field.selectedText() == text
-            field.setSelectedText(text)
-            if let settled = await settle(field, from: before, text: text) { return settled }
-            if alreadyThere { return Self.done(text) }
-            if before == "" || before == "\n" {
-                field.setValue(text)
+            // 写报失败 = 没落上,接着试下一步;写成功才读回核对
+            if field.setSelectedText(text) {
                 if let settled = await settle(field, from: before, text: text) { return settled }
+                if alreadyThere { return Self.done(text) }
             }
+            if before == "" || before == "\n", field.setValue(text),
+               let settled = await settle(field, from: before, text: text) { return settled }
         }
         return await typeByKeys(text, pid: pid, field: field, before: before)
     }
@@ -89,6 +90,9 @@ public struct BackgroundTextWriter: Sendable {
     }
 
     private func typeByKeys(_ text: String, pid: pid_t, field: any BackgroundTextElement, before: String?) async -> ToolResult {
+        // 前面的写可能慢半拍才落上:先补读,再谈别的
+        let late = field.value()
+        if late != before { return late?.contains(text) == true ? Self.done(text) : Self.unverified(text) }
         guard !text.contains(where: \.isNewline) else {
             // 定向发回车在聊天软件里会提前发送
             return Self.notDone("带换行的文字在后台打不进去")
@@ -96,16 +100,16 @@ public struct BackgroundTextWriter: Sendable {
         guard poster.canPostEvents, !poster.secureInputActive else {
             return Self.notDone("发不了键盘事件(没有设备控制权限,或系统安全输入开启中)")
         }
-        // 前面的写可能慢半拍才落上:发键之前再读一次
-        let late = field.value()
-        if late != before { return late?.contains(text) == true ? Self.done(text) : Self.unverified(text) }
         let sent = await poster.targetedText(text, pid: pid)
         switch await poll(field, for: Self.keyWait, until: { $0 != before && $0.contains(text) }) {
         case .matched: return Self.done(text)
-        case .unreadable: return Self.unverified(text)
+        case .unreadable: return sent ? Self.unverified(text) : Self.notDone("键盘事件没发出去")
         case .timedOut:
             if field.value() != before { return Self.unverified(text) }
-            return Self.notDone(sent ? "键盘事件发过去了但输入框内容没变(看一眼下一轮观察,确认没有再换办法)" : "键盘事件没发出去")
+            guard sent else { return Self.notDone("键盘事件没发出去") }
+            // 事件已经出去了,应用可能只是还没处理:不能说没执行,否则会再打一遍
+            return ToolResult(effect: .uncertain,
+                              detail: "发过去了但看不出落没落上,看下一轮观察,别直接再打一遍;确认没有才带 foreground=true")
         }
     }
 
@@ -160,12 +164,12 @@ private struct LiveBackgroundTextElement: BackgroundTextElement, @unchecked Send
     func value() -> String? { AXRead.value(element, kAXValueAttribute) as? String }
     func selectedText() -> String? { AXRead.value(element, kAXSelectedTextAttribute) as? String }
 
-    func setSelectedText(_ text: String) {
-        AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString)
+    func setSelectedText(_ text: String) -> Bool {
+        AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFString) == .success
     }
 
-    func setValue(_ text: String) {
-        AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFString)
+    func setValue(_ text: String) -> Bool {
+        AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFString) == .success
     }
 
     func selectedRange() -> NSRange? {

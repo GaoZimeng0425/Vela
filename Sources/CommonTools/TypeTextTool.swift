@@ -55,16 +55,29 @@ public struct TypeTextTool: AgentTool {
                 if let refusal = await focus(handle, ref: ref, pid: handle.ownerPID) { return refusal }
                 await settle(on: handle.ownerPID)
             }
-            return await typing.type(text)
+            return await typeIfStillFront(text, owner: handle?.ownerPID)
         case .background(let app):
             if let ref, let handle, let refusal = await focus(handle, ref: ref, pid: app.pid) { return refusal }
             return await typing.type(text, inBackground: app.pid)
         }
     }
 
+    /// 注入之前再核一次:聚焦与等待的这段时间里用户可能已经切走,打进前台就打到别处了
+    private func typeIfStillFront(_ text: String, owner: pid_t?) async -> ToolResult {
+        switch await foreground.route(owner: owner) {
+        case .front: await typing.type(text)
+        case .background(let app): await typing.type(text, inBackground: app.pid)
+        case .refused(let refusal): refusal
+        }
+    }
+
     /// 聚焦输入框:AX 聚焦不行就定向点它中心再核对一次;还不行就不打(打进别处比打不进糟)。不动真鼠标
     private func focus(_ handle: any UIElementHandle, ref: String, pid: pid_t?) async -> ToolResult? {
         if handle.focus() { return nil }
+        // 不是输入框的不点:点下去是按它(按钮、链接),不是聚焦
+        guard handle.isTextInput else {
+            return ToolResult(effect: .rejected, detail: "没有执行:\(ref) 这不是输入框。换成输入框的编号,或先 click 到要打字的地方再不带 ref 打")
+        }
         guard let frame = handle.currentFrame() else { return ToolResult(effect: .rejected, detail: "\(ref) 已不在屏幕上") }
         guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
         var target = pid
@@ -88,7 +101,12 @@ public struct TypeTextTool: AgentTool {
             }
             await settle(on: handle.ownerPID)
         }
-        return await typing.type(text)
+        switch await foreground.route(owner: handle?.ownerPID) {
+        case .front: return await typing.type(text)
+        case .refused(let refusal): return refusal
+        case .background:
+            return ToolResult(effect: .refused, detail: "用户切走了,目标应用已经不在前台,文字没有打,这一步没有执行")
+        }
     }
 
     /// 票 D2(actionability 轮询代替固定睡):打字进的是前台应用,轮询等属主真到前台(≤1s,50ms 步)再注入。

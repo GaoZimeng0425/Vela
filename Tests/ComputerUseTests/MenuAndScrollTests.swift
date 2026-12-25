@@ -46,21 +46,46 @@ struct MenuAndScrollTests {
     final class Bar: ScrollBarAccessing, @unchecked Sendable {
         var position: Double
         var movable = true
+        /// 设完之后再读这么多次才看得见(应用异步刷新)
+        var lateReads = 0
+        private var pending: Double?
         init(_ position: Double) { self.position = position }
-        func value() -> Double? { position }
-        func setValue(_ value: Double) { if movable { position = value } }
+        func value() -> Double? {
+            if let late = pending {
+                if lateReads == 0 {
+                    position = late
+                    pending = nil
+                } else {
+                    lateReads -= 1
+                }
+            }
+            return position
+        }
+
+        func setValue(_ value: Double) {
+            guard movable else { return }
+            if lateReads > 0 { pending = value } else { position = value }
+        }
+
         func heights() -> (visible: Double, content: Double)? { (100, 260) }
     }
 
     @Test("按行数换算并读回;到头说出来;设了没动交给滚轮")
-    func scrollBar() {
+    func scrollBar() async {
         let bar = Bar(0.5)
-        #expect(ScrollBarScroll.scroll(bar, dyLines: -3)?.effect == .confirmed)
+        #expect(await ScrollBarScroll.scroll(bar, dyLines: -3)?.effect == .confirmed)
         #expect(abs(bar.position - 0.8) < 0.0001)
-        #expect(ScrollBarScroll.scroll(Bar(0), dyLines: 3)?.detail.contains("到顶") == true)
-        #expect(ScrollBarScroll.scroll(Bar(1), dyLines: -3)?.detail.contains("到底") == true)
+        #expect(await ScrollBarScroll.scroll(Bar(0), dyLines: 3)?.detail.contains("到顶") == true)
+        #expect(await ScrollBarScroll.scroll(Bar(1), dyLines: -3)?.detail.contains("到底") == true)
         let stuck = Bar(0.5)
         stuck.movable = false
-        #expect(ScrollBarScroll.scroll(stuck, dyLines: -3) == nil)
+        #expect(await ScrollBarScroll.scroll(stuck, dyLines: -3) == nil)
+    }
+
+    @Test("设了值慢半拍才动:等得到,不当成没动(否则会再补一次滚轮)")
+    func scrollBarLate() async {
+        let bar = Bar(0.5)
+        bar.lateReads = 3
+        #expect(await ScrollBarScroll.scroll(bar, dyLines: -3)?.effect == .confirmed)
     }
 }

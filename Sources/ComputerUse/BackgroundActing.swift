@@ -39,7 +39,8 @@ public struct LiveBackgroundActions: BackgroundActing {
     }
 
     public func scrollBar(pid: pid_t, at point: CGPoint, dyLines: Double) async -> ToolResult? {
-        LiveScrollBar.find(pid: pid, at: point).flatMap { ScrollBarScroll.scroll($0, dyLines: dyLines) }
+        guard let bar = LiveScrollBar.find(pid: pid, at: point) else { return nil }
+        return await ScrollBarScroll.scroll(bar, dyLines: dyLines)
     }
 
     public func focusedWindowCenter(pid: pid_t) async -> CGPoint? {

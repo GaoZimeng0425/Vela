@@ -154,6 +154,19 @@ struct ScreenClaimingExecutor: ToolExecuting {
     }
 }
 
+/// 说不出要操作哪个应用时,不带 ref 的动作当场不执行(`TargetlessAction`)。
+/// 包在占屏幕里面(这一步之后就看屏幕了,看过再做)、门控外面
+struct KnownTargetExecutor: ToolExecuting {
+    let inner: any ToolExecuting
+
+    var specs: [ToolSpec] { inner.specs }
+
+    func execute(_ call: ToolCall) async throws -> ToolResult {
+        if let refusal = TargetlessAction.refusal(for: call) { return ToolResult(effect: .refused, detail: refusal) }
+        return try await inner.execute(call)
+    }
+}
+
 /// 前台轨迹只在这次运行看着屏幕时记:状态块是全机一份的,没用屏幕的那一方(如只跑命令的主 Agent)
 /// 不往里写,免得改掉正在用屏幕的任务看到的动作目标
 struct WhileObservingExecutor: ToolExecuting {
@@ -169,7 +182,7 @@ struct WhileObservingExecutor: ToolExecuting {
 }
 
 /// 两类 Agent 的执行器链(ADR-0037 第 5、6 条),只有这一处:只读规划档(挡下的不到门控)→ 预算(拦连环 look)→ 占屏幕 →
-/// 前台轨迹(看屏幕的才有)→ 落点解析 → 目录核对(编出来的名字不到门控)→ 门控(放行挂任务卡;规则表一层、
+/// 前台轨迹(看屏幕的才有)→ 落点解析 → 目录核对(编出来的名字不到门控)→ 目标核对 → 门控(放行挂任务卡;规则表一层、
 /// 要前台的一层,两层各问各的,ADR-0015 第 6 条)→ 工具。
 /// 模型看到的目录每次现读(派活那几条定义会随重新加载换),所以另包一层:目录走不过门控的那份,调用走整条链
 @MainActor
@@ -185,7 +198,8 @@ func agentExecutorChain(tools: any ToolExecuting, desktop: DesktopAccess, screen
     }
     // 规则表在外:它直接拒的不会再问前台
     let gated = gate(gate(tools, by: ForegroundGateKeeper(appName: desktop.landingName)), by: rules)
-    let landed = desktop.landing(KnownTools(inner: gated)) // 门控按这次的落点应用判(带 ref 按元素属主)
+    // 还不知道操作谁的动作在门控前就挡掉:不让用户对着一张说不出应用的卡点放行
+    let landed = desktop.landing(KnownTools(inner: KnownTargetExecutor(inner: gated))) // 门控按这次的落点应用判(带 ref 按元素属主)
     let tracked: any ToolExecuting = (observesScreen ? desktop.context : nil).map {
         ContextTrackingExecutor(inner: landed, state: $0, frontmostName: desktop.frontmostName, targetName: desktop.targetName)
     } ?? landed

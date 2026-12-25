@@ -91,8 +91,9 @@ struct ForegroundGuardTests {
         let resolver = ActionTarget(recent: { target }, running: { pid in
             exited.contains(pid) ? nil : FrontmostApp(pid: pid, localizedName: pid == target?.pid ? target?.localizedName : nil)
         })
-        return ForegroundGuard(frontmostPID: { front }, target: resolver,
-                               activate: { pid in log.add("activate:\(pid)"); return activates },
+        let seen = FakeFront(front) // 激活成功后前台就是它:注入之前还会再核一次
+        return ForegroundGuard(frontmostPID: { seen.pid }, target: resolver,
+                               activate: { pid in log.add("activate:\(pid)"); if activates { seen.pid = pid }; return activates },
                                awaitIdleInput: { keyboardQuiet }, pointerOwnerPID: { pointerOwner })
     }
 
@@ -270,8 +271,9 @@ struct ForegroundGuardTests {
         let terminal = FrontmostApp(pid: 70, localizedName: "终端", bundleID: "com.apple.Terminal")
         let apps: [pid_t: FrontmostApp] = [55: notes, 70: terminal]
         let actionTarget = ActionTarget(recent: { notes }, running: { apps[$0] })
-        let guardian = ForegroundGuard(frontmostPID: { Self.ownPID }, target: actionTarget,
-                                       activate: { pid in log.add("activate:\(pid)"); return true },
+        let seen = FakeFront(Self.ownPID)
+        let guardian = ForegroundGuard(frontmostPID: { seen.pid }, target: actionTarget,
+                                       activate: { pid in log.add("activate:\(pid)"); seen.pid = pid; return true },
                                        pointerOwnerPID: { nil })
         let table = Elements(table: ["e3": Handle(log: log, isTextInput: true, ownerPID: 70)])
         let typing = TypeTextTool(typing: Typing(log: log), elements: table, poster: Poster(log: log),
@@ -345,7 +347,8 @@ struct ForegroundGuardTests {
         let target = TaskTarget()
         let fronts = Fronts([TaskTarget.App(pid: 10, name: "访达"), TaskTarget.App(pid: 44, name: "计算器")])
         let tool = OpenAppTool(readiness: { _, _ in .ready }, launch: { _, _ in .opened(appPath: nil) },
-                               runningApp: { _, _ in nil }, frontmostApp: { fronts.next() })
+                               runningApp: { _, _ in nil }, frontmostApp: { fronts.next() },
+                               awaitIdleInput: { true })
         _ = await TaskTarget.$current.withValue(target) {
             await tool.execute(ToolCall(name: "open_app", args: ["name": "Calculator", "show": "true"]))
         }
@@ -359,7 +362,8 @@ struct ForegroundGuardTests {
         let finder = TaskTarget.App(pid: 10, name: "访达")
         let fronts = Fronts([finder, finder])
         let tool = OpenAppTool(readiness: { _, _ in .ready }, launch: { _, _ in .opened(appPath: nil) },
-                               runningApp: { _, _ in nil }, frontmostApp: { fronts.next() })
+                               runningApp: { _, _ in nil }, frontmostApp: { fronts.next() },
+                               awaitIdleInput: { true })
         let result = await TaskTarget.$current.withValue(target) {
             await tool.execute(ToolCall(name: "open_app", args: ["name": "Calculator"]))
         }
