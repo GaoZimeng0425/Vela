@@ -142,7 +142,7 @@ struct ApprovalChainTests {
                     question: "要用前台操作「访达」吗?会占用你的键盘鼠标,同意后这场对话里不再问", refusal: "拒"),
             GateAsk(ruleID: "b", kind: GateClass(key: "b", scope: "删除"), question: "要删除吗?"),
         ])
-        #expect(card.offersOnce)
+        #expect(card.offersOnce && card.onceAlsoRemembers)
         #expect(card.reason.split(separator: "\n").first?.contains("同意后这场对话里不再问") == true)
     }
 

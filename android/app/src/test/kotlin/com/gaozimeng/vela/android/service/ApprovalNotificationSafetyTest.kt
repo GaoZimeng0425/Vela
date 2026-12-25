@@ -47,6 +47,18 @@ class ApprovalNotificationSafetyTest : ApprovalNotificationRig() {
         assertTrue(posted().single().text(Notification.EXTRA_BIG_TEXT).startsWith("要同意请点开"))
     }
 
+    /** 合卡含前台:「放行」会让前台整场都同意,收起的通知看不出来,同样只给「拒绝」 */
+    @Test
+    fun aCardWhoseAllowRemembersMoreCannotBeAllowedFromTheNotification() {
+        val combined = card("a", "git status").toBuilder().setOnceAlsoRemembers(true).build()
+        ask(combined)
+
+        notifier.show(combined)
+
+        assertEquals(listOf("拒绝"), labels())
+        assertTrue(posted().single().text(Notification.EXTRA_BIG_TEXT).startsWith("要同意请点开"))
+    }
+
     @Test
     fun theCollapsedTextIsTheCommand() {
         show("git push origin develop")

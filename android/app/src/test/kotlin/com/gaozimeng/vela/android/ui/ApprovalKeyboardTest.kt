@@ -42,6 +42,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowToast
 
 /** 整条命令没摆在眼前就点不到「放行」:键盘升着放不下、底部那一叠让开键盘、叠着时命令滚出去了的那张 */
 @RunWith(RobolectricTestRunner::class)
@@ -190,6 +191,8 @@ class ApprovalKeyboardTest {
         allow().performClick()
         settle()
         assertEquals(emptyList<String>(), answers)
+        // 挡下了要说一声,不能点了没反应
+        assertEquals("先看一眼上面的命令", ShadowToast.getTextOfLatestToast())
 
         scrollBy(-60f)
         allow().performClick()

@@ -1,5 +1,6 @@
 package com.gaozimeng.vela.android.approvals
 
+import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalEvent
 import com.gaozimeng.vela.android.proto.ApprovalEvent.KindCase
 import com.gaozimeng.vela.android.proto.ApprovalRequest
@@ -56,6 +57,7 @@ class ApprovalFixtureTest {
         val kinds = mutableSetOf<KindCase>()
         var secondOpen = false
         var ends = 0
+        val decisions = mutableSetOf<ApprovalDecision>()
         steps.forEachIndexed { index, step ->
             val note = step.getValue("note").jsonPrimitive.content
             fun <T> expect(what: String, expected: T, actual: T) =
@@ -85,6 +87,7 @@ class ApprovalFixtureTest {
                 when (event.kindCase) {
                     KindCase.SNAPSHOT -> event.snapshot.pendingList.forEach { seenCards[it.requestId] = it }
                     KindCase.PENDING -> seenCards[event.pending.requestId] = event.pending
+                    KindCase.RESOLVED -> decisions += event.resolved.decision
                     else -> Unit
                 }
                 // 收到时刻拨成 Mac 时刻 + 120(本机快 120 毫秒,校正后 serverOffsetMs 恒为 120)
@@ -126,5 +129,11 @@ class ApprovalFixtureTest {
             kinds,
         )
         assertEquals("停机收尾一次(两条流一起)", 1, ends)
+        // 带范围的几种卡与「本次一直同意」的结局都要在夹具里
+        val cards = seenCards.values
+        assertTrue("缺带范围的卡", cards.any { it.hasConversationScope() && !it.onceNotOffered })
+        assertTrue("缺只问一次的卡", cards.any { it.onceNotOffered })
+        assertTrue("缺含前台的合卡", cards.any { it.onceAlsoRemembers })
+        assertTrue("缺「本次一直同意」的结局", ApprovalDecision.APPROVAL_DECISION_ALLOW_CONVERSATION in decisions)
     }
 }

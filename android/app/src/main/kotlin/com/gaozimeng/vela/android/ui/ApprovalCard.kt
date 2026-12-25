@@ -177,7 +177,7 @@ fun ApprovalCard(
                 )
             }
             val sight = remember { CommandSight() }
-            ApprovalAsked(card.question, card.command, sight)
+            ApprovalAsked(card, sight)
             ApprovalActions(
                 sight = sight,
                 request = card,

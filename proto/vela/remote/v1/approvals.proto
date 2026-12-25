@@ -51,6 +51,9 @@ message ApprovalRequest {
   int64 deadline_ms = 9;    // 到这一刻没人答就按拒绝收尾(挂出后 30 分钟)
   optional string conversation_scope = 10;  // 「本次一直同意」管多大范围(整句显示);缺省 = 旧版 Mac,不出这个按钮
   bool once_not_offered = 11;  // true = 只问一次的卡(能不能用前台整场只问一次),不出「放行」
+  // true = 点「放行」还会把一部分记到这场对话(合在一张卡上的几件里有前台):看不到范围说明的地方
+  // (手机通知)不给「放行」;App 里的卡照旧出
+  bool once_also_remembers = 12;
 }
 
 message ApprovalResolved {

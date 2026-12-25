@@ -51,7 +51,8 @@ class AndroidApprovalsNotifier(
      * 那张卡的通知;[reason] 是上回点了没成的原因,顶在标题上。收起样式与横幅只有一行正文,放的是命令
      * (没有命令放问的话)。「放行」只在整段看得全时给:展开的看得全;Android 12 起不能从按钮再开页面,
      * 还要收起那一行也放得下(更早的版本由 [ApprovalUnlockActivity] 在解着锁时改开 App)。
-     * 只问一次的卡(once_not_offered)没有「只这一次」可给:通知上只有「拒绝」,同意要点开 App 看着范围选。
+     * 只问一次的卡(once_not_offered)没有「只这一次」可给,合卡含前台(once_also_remembers)的「放行」
+     * 管得比这一次宽:这两种通知上只有「拒绝」,同意要点开 App 看着范围选。
      */
     fun post(
         request: ApprovalRequest,
@@ -70,11 +71,12 @@ class AndroidApprovalsNotifier(
             !hidden &&
                 fitsExpanded(context, shownText) &&
                 (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || fitsOneLine(context, asked))
-        val allowable = whole && !request.onceNotOffered
+        val needsScope = request.onceNotOffered || request.onceAlsoRemembers
+        val allowable = whole && !needsScope
         val why =
             when {
                 hidden -> R.string.notification_approval_hidden
-                request.onceNotOffered -> R.string.notification_approval_open
+                needsScope -> R.string.notification_approval_open
                 else -> R.string.notification_approval_too_long
             }
         val big = if (allowable) shownText else context.getString(why) + "\n" + shownText

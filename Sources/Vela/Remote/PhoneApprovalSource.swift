@@ -125,6 +125,7 @@ final class PhoneApprovalSource: RemoteApprovalSource {
                 $0.conversationScope = GateScopeText.conversationLine(card.conversationScope)
             }
             $0.onceNotOffered = !card.offersOnce
+            $0.onceAlsoRemembers = card.onceAlsoRemembers
             $0.createdAtMs = milliseconds(card.createdAt)
             $0.deadlineMs = milliseconds(card.deadline)
         }

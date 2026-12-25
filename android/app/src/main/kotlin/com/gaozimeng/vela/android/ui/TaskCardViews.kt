@@ -124,7 +124,7 @@ fun TaskApprovalBar(
                 )
             }
             val sight = remember { CommandSight() }
-            ApprovalAsked(request.question, request.command, sight)
+            ApprovalAsked(request, sight)
             ApprovalActions(request = request, enabled = !answering, onAnswer = onAnswer, sight = sight)
         }
     }
