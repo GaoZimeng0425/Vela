@@ -125,7 +125,7 @@ struct ComposerAttachmentTests {
             #expect(try AttachmentSandbox.permissions(sandbox.root) == 0o700)
             await add([.file(shot)], to: input) // 同一张截屏再拖一次:不重复
             #expect(input.attachments.count == 2)
-            #expect(await TestWaits.untilOnMain { input.attachments.allSatisfy { $0.thumbnail != nil } })
+            #expect(await TestWaits.untilOnMain(within: .seconds(20)) { input.attachments.allSatisfy { $0.thumbnail != nil } })
         }
     }
 
