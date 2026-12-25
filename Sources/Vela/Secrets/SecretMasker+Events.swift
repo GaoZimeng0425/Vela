@@ -7,14 +7,14 @@ extension SecretMasker {
     }
 
     private func maskOnce(_ event: SourceEvent) async -> SourceEvent {
-        SourceEvent(id: event.id, type: event.type, subject: event.subject, summary: await mask(event.summary),
+        SourceEvent(id: event.id, type: event.type, subject: event.subject, summary: await mask(event.summary, bulk: true),
                     body: await mask(event.body), link: event.link, occurredAt: event.occurredAt)
     }
 
     private func mask(_ value: JSON) async -> JSON {
         switch value {
         case .string(let text):
-            return .string(await mask(text))
+            return .string(await mask(text, bulk: true))
         case .array(let values):
             var masked: [JSON] = []
             for value in values { masked.append(await mask(value)) }

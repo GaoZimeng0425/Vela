@@ -46,7 +46,8 @@ actor SecretMasker {
     // MARK: - 真值 → 引用
 
     /// 把认得出的密钥换成引用;存不进金库的换成占位符——宁可模型用不了,也不把真值发出去
-    func mask(_ text: String) async -> String {
+    /// `bulk`:这段文字是外面送来的,里面认出的新密钥一律当成批的——名单满了先忘它们,挤不掉用户自己的
+    func mask(_ text: String, bulk: Bool = false) async -> String {
         guard !text.isEmpty else { return text }
         if known.watchRevision != cacheRevision {
             cache = [:]
@@ -62,7 +63,7 @@ actor SecretMasker {
                 return result
             }
             for value in unknown {
-                guard await store(value, bulk: unknown.count >= Self.bulkFrom) else { stored = false; break }
+                guard await store(value, bulk: bulk || unknown.count >= Self.bulkFrom) else { stored = false; break }
             }
             guard stored else { break }
             budget -= unknown.count

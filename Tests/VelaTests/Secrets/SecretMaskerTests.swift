@@ -122,6 +122,15 @@ struct SecretMaskerTests {
         #expect(masker.redactForDisk("typed Tr0ub4dor-3x") == "typed ⟦secret:1⟧")
     }
 
+    @Test("外来事件里认出的密钥算成批:拆成几百个字符串也挤不掉用户自己的")
+    func eventSecretsAreBulk() async {
+        let masker = SecretMasker(vault: InMemoryVault())
+        _ = await masker.mask("password=Tr0ub4dor-3x")
+        let strings = (0..<250).map { JSON.string("password=Zx81-real-pw\($0)") }
+        _ = await masker.mask(SourceEvent(id: "1", type: "plugin.a", body: .array(strings)))
+        #expect(await masker.mask("echo 3: Tr0ub4dor-3x") == "echo 3: ⟦secret:1⟧")
+    }
+
     @Test("真值与变量写在一起:真值照样换掉", arguments: [
         #"PASSWORD="Real9secret-$VELA_SECRET_1""#, #"{"password": "Real9secret words $VELA_SECRET_1"}"#,
         "-----BEGIN OPENSSH PRIVATE KEY-----\nReal9secret\n$VELA_SECRET_1",
