@@ -86,6 +86,9 @@ private const val SILENT_SEGMENTS_LIMIT = 3
 
 private const val NOTHING_HEARD_TEXT = "没听清,再试一次"
 
+/** 紧接着已经在听下一句时用:别让人以为要重说的是这一句 */
+private const val PREVIOUS_LOST_TEXT = "上一句没听清"
+
 /** 按住说话要用到的输入框那几样 */
 interface TalkField {
     /** 此刻输入框里的字(草稿加听到的) */
@@ -268,8 +271,8 @@ class TalkSession(
         val phase = current
         when {
             phase is TalkPhase.Locked && phase.pressed -> go(TalkPhase.Locked())
-            phase is TalkPhase.Finishing && phase.waiter?.stopPressed == true ->
-                go(phase.copy(waiter = phase.waiter.copy(stopPressed = false)))
+            // 按着是要它别接着听:手势没了也撤掉等着的下一句,不能反倒开麦
+            phase is TalkPhase.Finishing && phase.waiter?.stopPressed == true -> go(phase.copy(waiter = null))
 
             else -> interrupt()
         }
@@ -385,6 +388,8 @@ class TalkSession(
 
     /** 开一次新的:先定状态再开麦,识别当场失败也落得到地方 */
     private fun open(next: TalkPhase) {
+        // 上一句还没出过一个字就被这一次顶掉:要说一声
+        if (dictation.awaitingWords) field?.fail(PREVIOUS_LOST_TEXT)
         draft = text
         silentSegments = 0
         go(next)
@@ -436,9 +441,9 @@ class TalkSession(
         go(TalkPhase.Idle)
         // 先作废再发:迟到的整句不能写回清空了的输入框
         if (end == null) dictation.discard()
-        val handled = sendOrSay(end)
-        val waiter = phase.waiter
-        if (waiter != null && phase.waiting) {
+        val waiter = phase.waiter?.takeIf { phase.waiting }
+        val handled = sendOrSay(end, another = waiter != null)
+        if (waiter != null) {
             open(phaseFor(waiter.downAt, waiter.locked, held = now() - waiter.downAt >= TALK_HOLD_MS))
         }
         return handled
@@ -456,7 +461,11 @@ class TalkSession(
             else -> TalkPhase.Pressing(downAt = downAt, keepOnTap = false)
         }
 
-    private fun sendOrSay(end: DictationEnd?): Boolean {
+    /** [another]:紧接着要听下一句 */
+    private fun sendOrSay(
+        end: DictationEnd?,
+        another: Boolean,
+    ): Boolean {
         // 停顿后刚换的那一段是空的,识别服务常对它报「客户端错」「正忙」:前面听到的照发。
         // 网络、音频、服务端的错说不准末段丢没丢话,不发,字留着、写明原因
         val harmless = end is DictationEnd.Failed && end.clientSide && text == segmentStart
@@ -466,9 +475,9 @@ class TalkSession(
                 field?.send()
                 true
             }
-            end is DictationEnd.Silent -> false
+            end is DictationEnd.Silent && !another -> false
             else -> {
-                field?.fail(NOTHING_HEARD_TEXT)
+                field?.fail(if (another) PREVIOUS_LOST_TEXT else NOTHING_HEARD_TEXT)
                 true
             }
         }

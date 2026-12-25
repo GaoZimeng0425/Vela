@@ -108,6 +108,57 @@ class TalkSessionTest {
     }
 
     @Test
+    fun losingTheGestureThatWasStoppingALockedWaitStartsNothing() {
+        rig.finishing()
+        rig.press()
+        talk.move(cancel = false, lock = true)
+        talk.release(0)
+        rig.press()
+
+        talk.lost()
+        lastPiece("话完")
+
+        assertEquals(1, engine.starts)
+        assertEquals(listOf("草 话完"), field.sent)
+    }
+
+    @Test
+    fun aSentenceGivenUpWithNoWordsIsSaidSoWhileTheNextOneStarts() {
+        rig.hold()
+        release()
+        rig.press()
+
+        rig.advance(TALK_WAITER_MS)
+
+        assertEquals(listOf("上一句没听清"), field.failures)
+        assertEquals(2, engine.starts)
+    }
+
+    @Test
+    fun aSilentLastSentenceIsNamedAsThePreviousOne() {
+        rig.hold()
+        release()
+        rig.press()
+
+        engine.listener!!.onSilence("没听到说话,再试一次")
+
+        assertEquals(listOf("上一句没听清"), field.failures)
+        assertEquals(2, engine.starts)
+    }
+
+    @Test
+    fun aTapStoppedSentenceReplacedBeforeAnyWordIsSaidSo() {
+        rig.dictation.toggle(field.text)
+        rig.dictation.stop()
+        rig.press(tapAllowed = false)
+
+        rig.advance(TALK_HOLD_MS)
+
+        assertEquals(listOf("上一句没听清"), field.failures)
+        assertEquals(2, engine.starts)
+    }
+
+    @Test
     fun theDeadlineIsFixedWhenWaitingStarts() {
         rig.finishing()
 

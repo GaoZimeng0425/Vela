@@ -320,7 +320,7 @@ class TalkSessionTableTest {
             Event.SlideLeft to same,
             Event.LiftShort to alone,
             Event.LiftLong to alone,
-            Event.Lost to "LockedWaiting||草 话|-|timer",
+            Event.Lost to "Finishing||草 话|-|timer",
             Event.SendButton to same,
             Event.CancelButton to alone,
             Event.SegmentDone to "Idle|草 话完||-|-",

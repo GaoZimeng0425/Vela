@@ -114,7 +114,7 @@ class ComposerHoldQueueTest : ComposerHoldHarness() {
 
         pass(700)
 
-        assertEquals(listOf("没听清,再试一次"), failures)
+        assertEquals(listOf("上一句没听清"), failures)
         assertEquals(2, engine.starts)
         assertEquals(TalkPhase.Holding(), talk.phase.value)
         lift()
