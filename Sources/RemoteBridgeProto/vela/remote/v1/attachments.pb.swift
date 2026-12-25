@@ -122,11 +122,12 @@ public nonisolated struct Vela_Remote_V1_UploadHeader: Sendable {
   /// 客户端每选一个文件一个 UUID,重传时原样带上(只许 ASCII 字母、数字、连字符、下划线,1–64 个)
   public var clientUploadID: String = String()
 
-  /// 文件名。Mac 当外来文字收拾:只取最后一段,去掉路径分隔、看不见的字符与开头的点,太长截短;收拾完空了用「手机传来的文件」。
+  /// 文件名,最多 4096 字节(UTF-8)。Mac 当外来文字收拾:只取最后一段,去掉路径分隔、看不见的字符与开头的点,
+  /// 命令行里有特殊意思的符号换成「_」,太长截短;收拾完空了用「手机传来的文件」。
   /// 收拾后的名字在 UploadReply.name 里。不是路径,Mac 不照它决定写到哪
   public var name: String = String()
 
-  /// 手机报的 MIME 类型,可空。只是线索:名字没有后缀时按它补一个;是不是图片由 Mac 按内容认
+  /// 手机报的 MIME 类型,可空,最多 255 字节。只是线索:名字没有后缀时按它补一个;是不是图片由 Mac 按内容认
   public var mimeType: String = String()
 
   /// 总字节数;0 = 不知道(有的来源不报大小)。报了就必须分毫不差
@@ -161,9 +162,35 @@ public nonisolated struct Vela_Remote_V1_DiscardRequest: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  public var attachmentID: String = String()
+  public var target: Vela_Remote_V1_DiscardRequest.OneOf_Target? = nil
+
+  /// UploadReply.attachment_id
+  public var attachmentID: String {
+    get {
+      if case .attachmentID(let v)? = target {return v}
+      return String()
+    }
+    set {target = .attachmentID(newValue)}
+  }
+
+  /// UploadHeader.client_upload_id
+  public var clientUploadID: String {
+    get {
+      if case .clientUploadID(let v)? = target {return v}
+      return String()
+    }
+    set {target = .clientUploadID(newValue)}
+  }
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public nonisolated enum OneOf_Target: Equatable, Sendable {
+    /// UploadReply.attachment_id
+    case attachmentID(String)
+    /// UploadHeader.client_upload_id
+    case clientUploadID(String)
+
+  }
 
   public init() {}
 }
@@ -382,7 +409,7 @@ nonisolated extension Vela_Remote_V1_UploadReply: SwiftProtobuf.Message, SwiftPr
 
 nonisolated extension Vela_Remote_V1_DiscardRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".DiscardRequest"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}attachment_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}attachment_id\0\u{3}client_upload_id\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -390,21 +417,48 @@ nonisolated extension Vela_Remote_V1_DiscardRequest: SwiftProtobuf.Message, Swif
       // allocates stack space for every case branch when no optimizations are
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
-      case 1: try { try decoder.decodeSingularStringField(value: &self.attachmentID) }()
+      case 1: try {
+        var v: String?
+        try decoder.decodeSingularStringField(value: &v)
+        if let v = v {
+          if self.target != nil {try decoder.handleConflictingOneOf()}
+          self.target = .attachmentID(v)
+        }
+      }()
+      case 2: try {
+        var v: String?
+        try decoder.decodeSingularStringField(value: &v)
+        if let v = v {
+          if self.target != nil {try decoder.handleConflictingOneOf()}
+          self.target = .clientUploadID(v)
+        }
+      }()
       default: break
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    if !self.attachmentID.isEmpty {
-      try visitor.visitSingularStringField(value: self.attachmentID, fieldNumber: 1)
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    switch self.target {
+    case .attachmentID?: try {
+      guard case .attachmentID(let v)? = self.target else { preconditionFailure() }
+      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+    }()
+    case .clientUploadID?: try {
+      guard case .clientUploadID(let v)? = self.target else { preconditionFailure() }
+      try visitor.visitSingularStringField(value: v, fieldNumber: 2)
+    }()
+    case nil: break
     }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Vela_Remote_V1_DiscardRequest, rhs: Vela_Remote_V1_DiscardRequest) -> Bool {
-    if lhs.attachmentID != rhs.attachmentID {return false}
+    if lhs.target != rhs.target {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

@@ -33,6 +33,8 @@ service ConversationService {
   // 同一个 client_request_id 在 10 分钟内去重:文字与附件编号(连同次序)都与第一次相同 → 不再执行,等第一次出结果后回同一个回复
   // (超时重发、同一句连点都不会发出两句);不同 → 不执行,回 INVALID_ARGUMENT(bad_request)——
   // 同编号配不同内容说明客户端有 bug,照第一次的回成功会把它盖住。被拒的不算「第一次」。
+  // 超时、连接断了:不知道收下没有,只能原样重发(同样的文字与附件编号),不要先重传附件——第一次要是收下了,附件已随话发走,
+  // 重传得到的是新编号,再发就成了「同编号配不同内容」。只有明确回了 attachment_unavailable 才重传。
   // 没带附件又是空的(或只有空白)、client_request_id 为空、附件超过 10 个或有重复 → INVALID_ARGUMENT(bad_request)。
   rpc Send(SendRequest) returns (SendReply);
 

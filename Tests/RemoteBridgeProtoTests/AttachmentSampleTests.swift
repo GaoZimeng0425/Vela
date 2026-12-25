@@ -47,6 +47,10 @@ struct AttachmentSampleTests {
             $0.name = "IMG_0412.jpg"
             $0.kind = .image
         }),
+        ("discard_by_attachment_id", Vela_Remote_V1_DiscardRequest.with { $0.attachmentID = "att-1" }),
+        ("discard_by_client_upload_id", Vela_Remote_V1_DiscardRequest.with {
+            $0.clientUploadID = "5f0c1b9e-2f7a-4a57-9b35-2d6f0f3a1c11"
+        }),
         ("send_only_attachments", Vela_Remote_V1_SendRequest.with {
             $0.clientRequestID = "0d1f6a52-6c0a-4a6e-8a55-8a0f4a1f7c22"
             $0.attachmentIds = ["att-1", "att-2"]

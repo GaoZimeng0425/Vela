@@ -36,6 +36,20 @@ enum RemoteErrorReason: String, Sendable {
     case approvalResolved = "approval_resolved"
     /// FAILED_PRECONDITION:这次放行说不清范围,没有「始终允许」;请求仍挂着
     case alwaysNotOffered = "always_not_offered"
+    /// FAILED_PRECONDITION:话里带的附件有用不了的(不认识、过期、换过配对、发出过);`ErrorInfo.metadata` 里点出是哪几个
+    case attachmentUnavailable = "attachment_unavailable"
+    /// INVALID_ARGUMENT:单个附件超过上限
+    case attachmentTooLarge = "attachment_too_large"
+    /// RESOURCE_EXHAUSTED:传好没发的太多(个数或总量)
+    case attachmentSpaceFull = "attachment_space_full"
+    /// RESOURCE_EXHAUSTED:同时在传的、同时在取的太多,等一会儿再来
+    case tooManyRequests = "too_many_requests"
+    /// UNAVAILABLE:上传太久没有新的一块,或总共传得太久
+    case uploadStalled = "upload_stalled"
+    /// ABORTED:同一个上传编号又开了一次,这一次作废
+    case uploadSuperseded = "upload_superseded"
+    /// NOT_FOUND:缩略图取不到(编号不在此刻的列表里、图不在了、太大不解码)
+    case thumbnailUnavailable = "thumbnail_unavailable"
     /// INTERNAL:兜底,其余没料到的错,原因在后
     case `internal`
 
@@ -57,6 +71,12 @@ enum RemoteErrorReason: String, Sendable {
         case .stepUnavailable: .failedPrecondition
         case .approvalResolved: .aborted
         case .alwaysNotOffered: .failedPrecondition
+        case .attachmentUnavailable: .failedPrecondition
+        case .attachmentTooLarge: .invalidArgument
+        case .attachmentSpaceFull, .tooManyRequests: .resourceExhausted
+        case .uploadStalled: .unavailable
+        case .uploadSuperseded: .aborted
+        case .thumbnailUnavailable: .notFound
         case .internal: .internalError
         }
     }
@@ -69,12 +89,12 @@ extension RemoteErrorReason {
 
 /// 按契约构造拒人的错:`message = "<前缀>: <给人看的原因>"`,grpc-status-details-bin 里
 /// 带一条 google.rpc.Status,details 里一条 ErrorInfo{reason = 前缀, domain = "vela.remote.v1"}。
-/// 抛出这个就能被 gRPC 框架照 metadata 送回到手机上。
-func remoteRejection(_ reason: RemoteErrorReason, detail: String) -> RPCError {
+/// 抛出这个就能被 gRPC 框架照 metadata 送回到手机上。`metadata`:这种错要多带的几项(契约的错误表里写明的)
+func remoteRejection(_ reason: RemoteErrorReason, detail: String, metadata: [String: String] = [:]) -> RPCError {
     RPCError(
         GoogleRPCStatus(
             code: reason.statusCode,
             message: "\(reason.rawValue): \(detail)",
-            details: .errorInfo(.init(reason: reason.rawValue, domain: RemoteErrorReason.domain))
+            details: .errorInfo(.init(reason: reason.rawValue, domain: RemoteErrorReason.domain, metadata: metadata))
         ))
 }

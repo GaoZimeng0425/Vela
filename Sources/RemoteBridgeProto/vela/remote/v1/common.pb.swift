@@ -51,7 +51,7 @@
 ///   attachment_space_full  → RESOURCE_EXHAUSTED  传好还没发出的到了上限(个数或总量):发掉或删掉一些再传,不自动重试
 ///   too_many_requests      → RESOURCE_EXHAUSTED  同时在传的文件、在取的缩略图太多:退避后可以自动再试
 ///   upload_stalled         → UNAVAILABLE         上传太慢:连着 30 秒没有新的一块,或一件传了 15 分钟还没完
-///   upload_superseded      → ABORTED             同一个 client_upload_id 另开了一次上传,这一次作废;不重试
+///   upload_superseded      → ABORTED             同一个 client_upload_id 另开了一次上传,或用户不要了(Discard),这一次作废;不重试
 ///   thumbnail_unavailable  → NOT_FOUND           缩略图取不到:编号不在此刻的对话列表里,或那张图不在、解不开
 ///   internal               → INTERNAL            兜底:其余没料到的错,原因在后
 /// 服务还没接上数据源(实施中途的版本)时那个服务整个不注册,调用得 UNIMPLEMENTED。
@@ -61,7 +61,7 @@
 /// 一元调用超时或 UNAVAILABLE 后:
 ///   - 可以自动重试:读类(GetVersion、History、GetTask、ListFinished、GetStepDetail、ListResumable、ListSkills)、
 ///     Stop、StopTask(重试遇 task_finished 当已停)、SetPermissionMode、SetEffort(都是幂等的);
-///     Send 用同一个 client_request_id 重发(服务端去重);Upload 用同一个 client_upload_id 从头再传;Discard、Thumbnail。
+///     Send 用同一个 client_request_id 原样重发(服务端去重;带附件的也不要先重传附件,见 Send);Upload 用同一个 client_upload_id 从头再传;Discard、Thumbnail。
 ///   - 不自动重试:StartOver、Resume、Compact、Reload——做没做成看对话流(换了对话会以 conversation_switched 收尾,
 ///     压缩、重读有提示行),由用户决定要不要再点。
 ///   - Answer 可以重试;遇 ABORTED(approval_resolved)不算失败,结局以放行流上的 resolved 为准。

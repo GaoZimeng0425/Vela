@@ -16,20 +16,25 @@ service AttachmentService {
   // 传好还没发出的加上在传的,合计 20 个、200 MiB(→ attachment_space_full,先发掉或删掉一些)。
   // 不设截止时间;服务端连着 30 秒没收到新的一块,或一件传了 15 分钟还没完 → UNAVAILABLE(upload_stalled)。
   // 服务端可能在客户端传完之前就以错误收尾(超长、超限、停机),客户端随时要能停。
-  // 断流、取消、出错的,Mac 上不留半截。
+  // 断流、取消、出错的,Mac 上不留半截。客户端读文件读到一半出错,要取消这次调用,不能照常收尾:
+  // 没报大小(size_bytes = 0)时,照常收尾就是传完了,Mac 分不出少了一截。
   //
   // 暂存的作废:传完 2 小时没发出、Vela 重启、「手机」页换过令牌。之后拿编号去发得 attachment_unavailable,重传即可。
   //
-  // 重试:带同一个 client_upload_id 从头再传(不续传)。上一次其实传完了、还没发出 → 直接回同一个编号,不再收块
-  // (名字与大小要与上一次一致,不一致 → bad_request);上一次还在传(手机换了网,旧连接还没断)→ 旧的那次以
-  // ABORTED(upload_superseded)收尾,新的这次从头收。
+  // 重试:带同一个 client_upload_id 从头再传(不续传)。上一次其实传完了、还没发出 → 直接回同一个编号,不再收块;
+  // 名字与大小要与上一次 header 里报的一样(报原来的名字,不是 UploadReply.name 里收拾过的那个),不一样 → bad_request。
+  // 上一次还在传(手机换了网,旧连接还没断)→ 旧的那次以 ABORTED(upload_superseded)收尾,新的这次从头收。
   //
   // 参数不对 → INVALID_ARGUMENT(bad_request),冒号后那句可以直接给用户看:第一条不是 header 或又来一条 header、
-  // client_upload_id 为空或格式不对、一块超过 256 KiB、实际字节数与 size_bytes 不符、文件是空的。
+  // client_upload_id 为空或格式不对、名字超过 4096 字节、类型超过 255 字节、一块超过 256 KiB、
+  // 实际字节数与 size_bytes 不符、文件是空的。
   rpc Upload(stream UploadRequest) returns (UploadReply);
 
-  // 不要了:删掉传好还没发出的一个(用户在输入框上点掉、清空草稿)。编号不认识、已经发出的也回成功,什么都不删。
-  // 正在传的不用它,取消那次 Upload 即可。
+  // 不要了:用户在输入框上点掉、清空草稿。手里有 attachment_id 就报它;没有(还在传、回复没收到)就报 client_upload_id——
+  // 点掉的那一刻 Mac 可能刚好存完,只取消那次 Upload 会留下一件手机不知道编号的,白占名额两小时。所以在传的点掉要两件都做:
+  // 取消那次 Upload,再按 client_upload_id 发一次 Discard。
+  // 还在传的叫停(那次 Upload 以 ABORTED(upload_superseded)收尾),传好没发的删掉;
+  // 不认识的、已经随话发出的也回成功,什么都不删。两个都没给 → INVALID_ARGUMENT(bad_request)。
   rpc Discard(DiscardRequest) returns (DiscardReply);
 
   // 取一张缩略图(JPEG)。只认此刻对话列表里的行带的 thumbnail_id;编号不在列表里、那张图不在了或解不开 →
@@ -48,10 +53,11 @@ message UploadRequest {
 message UploadHeader {
   // 客户端每选一个文件一个 UUID,重传时原样带上(只许 ASCII 字母、数字、连字符、下划线,1–64 个)
   string client_upload_id = 1;
-  // 文件名。Mac 当外来文字收拾:只取最后一段,去掉路径分隔、看不见的字符与开头的点,太长截短;收拾完空了用「手机传来的文件」。
+  // 文件名,最多 4096 字节(UTF-8)。Mac 当外来文字收拾:只取最后一段,去掉路径分隔、看不见的字符与开头的点,
+  // 命令行里有特殊意思的符号换成「_」,太长截短;收拾完空了用「手机传来的文件」。
   // 收拾后的名字在 UploadReply.name 里。不是路径,Mac 不照它决定写到哪
   string name = 2;
-  // 手机报的 MIME 类型,可空。只是线索:名字没有后缀时按它补一个;是不是图片由 Mac 按内容认
+  // 手机报的 MIME 类型,可空,最多 255 字节。只是线索:名字没有后缀时按它补一个;是不是图片由 Mac 按内容认
   string mime_type = 3;
   // 总字节数;0 = 不知道(有的来源不报大小)。报了就必须分毫不差
   int64 size_bytes = 4;
@@ -64,7 +70,10 @@ message UploadReply {
 }
 
 message DiscardRequest {
-  string attachment_id = 1;
+  oneof target {
+    string attachment_id = 1;     // UploadReply.attachment_id
+    string client_upload_id = 2;  // UploadHeader.client_upload_id
+  }
 }
 
 message DiscardReply {}
