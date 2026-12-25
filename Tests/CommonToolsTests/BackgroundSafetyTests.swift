@@ -162,7 +162,7 @@ struct BackgroundSafetyTests {
         let target = ActionTarget(recent: { FrontmostApp(pid: 77, localizedName: "备忘录") },
                                   running: { FrontmostApp(pid: $0, localizedName: "备忘录") })
         let covered = ForegroundGuard(frontmostPID: { 99 }, target: target, activate: { _ in true },
-                                      pointerOwnerPID: { nil }, windowOwner: { _ in Self.own })
+                                      pointerOwnerPID: { nil }, windowOwner: { _ in TopWindow(pid: Self.own) })
         let clicked = await ClickTool(poster: Fakes.Poster(log: log), screens: { .infinite }, physical: { 0 }, foreground: covered)
             .execute(ToolCall(name: "click", args: ["x": "1", "y": "2", "move_cursor": "true"]))
         let scrolled = await ScrollTool(poster: Fakes.Poster(log: log), screens: { .infinite }, foreground: covered)
@@ -177,11 +177,30 @@ struct BackgroundSafetyTests {
         let target = ActionTarget(recent: { FrontmostApp(pid: 77, localizedName: "备忘录") },
                                   running: { FrontmostApp(pid: $0, localizedName: "备忘录") })
         let covered = ForegroundGuard(frontmostPID: { 77 }, target: target, activate: { _ in true },
-                                      pointerOwnerPID: { nil }, windowOwner: { _ in Self.own })
+                                      pointerOwnerPID: { nil }, windowOwner: { _ in TopWindow(pid: Self.own) })
         let handle = Fakes.Handle(log: log, isTextInput: true, focusOK: false, ownerPID: 77)
         let result = await type(["text": "x", "ref": "e2", "foreground": "true"], log, covered, handle: handle)
         #expect(result.effect == .rejected)
         #expect(log.all == ["focus"])
+    }
+
+    @Test("真鼠标:菜单栏点得到;挡在 Dock 上的拒绝里说用 open_app")
+    func menuBarClickable() async {
+        func click(_ top: TopWindow) async -> (ToolResult, [String]) {
+            let log = Log()
+            let target = ActionTarget(recent: { FrontmostApp(pid: 77, localizedName: "备忘录") },
+                                      running: { FrontmostApp(pid: $0, localizedName: "备忘录") })
+            let guardian = ForegroundGuard(frontmostPID: { 77 }, target: target, activate: { _ in true },
+                                           pointerOwnerPID: { nil }, windowOwner: { _ in top })
+            let result = await ClickTool(poster: Fakes.Poster(log: log), screens: { .infinite }, physical: { 0 },
+                                         foreground: guardian)
+                .execute(ToolCall(name: "click", args: ["x": "40", "y": "10", "move_cursor": "true"]))
+            return (result, log.all)
+        }
+        let menu = await click(TopWindow(pid: 1, layer: 24, ownerName: "Window Server"))
+        #expect(menu.0.ok && menu.1 == ["click:40,10"])
+        let dock = await click(TopWindow(pid: 2, layer: 20, ownerName: "Dock"))
+        #expect(dock.0.effect == .rejected && dock.0.detail.contains("open_app") && dock.1.isEmpty)
     }
 
     struct Secure: BackgroundActing {

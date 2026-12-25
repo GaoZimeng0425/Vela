@@ -97,7 +97,7 @@ struct ForegroundGuardTests {
         return ForegroundGuard(frontmostPID: { seen.pid }, target: resolver,
                                activate: { pid in log.add("activate:\(pid)"); if activates { seen.pid = pid }; return activates },
                                awaitIdleInput: { keyboardQuiet }, pointerOwnerPID: { pointerOwner },
-                               windowOwner: { _ in seen.pid })
+                               windowOwner: { _ in seen.pid.map { TopWindow(pid: $0) } })
     }
 
     private func click(_ log: Log, _ guardian: ForegroundGuard, elements: [String: Handle] = [:]) -> ClickTool {

@@ -19,16 +19,38 @@ struct OwnProcessTests {
         #expect(ScreenCaptureKitCapturer.mayCapture(app: 1))
     }
 
-    private func window(_ pid: pid_t, number: CGWindowID, layer: Int = 0, alpha: Double = 1) -> [String: Any] {
-        [kCGWindowOwnerPID as String: pid, kCGWindowNumber as String: number, kCGWindowLayer as String: layer,
+    private func window(_ pid: pid_t, number: CGWindowID, layer: Int = 0, alpha: Double = 1,
+                        name: String = "某应用") -> [String: Any] {
+        [kCGWindowOwnerPID as String: pid, kCGWindowOwnerName as String: name, kCGWindowNumber as String: number, kCGWindowLayer as String: layer,
          kCGWindowAlpha as String: alpha, kCGWindowBounds as String: CGRect(x: 0, y: 0, width: 100, height: 100).dictionaryRepresentation]
+    }
+
+    @Test("菜单栏放行:Window Server 且层级是菜单栏两个都对上;其余照旧拒,自家哪一层都拒")
+    func menuBarAdmitted() {
+        func admits(_ pid: pid_t, layer: Int, name: String, target: pid_t = 7) -> Bool {
+            let top = PidWindows.topOwner(at: CGPoint(x: 10, y: 10),
+                                          in: [window(pid, number: 1, layer: layer, name: name), window(target, number: 2)],
+                                          clickThrough: [])
+            return top?.admitsClick(for: target) ?? false
+        }
+        #expect(Int(CGWindowLevelForKey(.mainMenuWindow)) == 24)
+        #expect(admits(1, layer: 24, name: "Window Server"))
+        #expect(admits(7, layer: 0, name: "某应用"))
+        #expect(!admits(own, layer: 24, name: "Vela"))
+        #expect(!admits(own, layer: 25, name: "Vela"))
+        #expect(!admits(own, layer: 24, name: "Window Server"))
+        #expect(!admits(own, layer: 0, name: "Vela", target: own))
+        #expect(!admits(8, layer: 25, name: "别的应用"))
+        #expect(!admits(8, layer: 24, name: "别的应用"))
+        #expect(!admits(2, layer: 20, name: "Dock"))
+        for layer in [0, 23, 25, 101] { #expect(!admits(1, layer: layer, name: "Window Server")) }
     }
 
     @Test("最上层不限层级,自家浮窗也算挡住;看不见的与点击穿过的越过")
     func topOwner() {
         let point = CGPoint(x: 10, y: 10)
         func top(_ windows: [[String: Any]], through: Set<CGWindowID> = []) -> pid_t? {
-            PidWindows.topOwner(at: point, in: windows, clickThrough: through)
+            PidWindows.topOwner(at: point, in: windows, clickThrough: through)?.pid
         }
         #expect(top([window(own, number: 1, layer: 25), window(7, number: 2)]) == own)
         #expect(top([window(8, number: 1, alpha: 0), window(7, number: 2)]) == 7)

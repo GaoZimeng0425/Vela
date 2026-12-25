@@ -4,12 +4,12 @@ import AppKit
 import Carbon.HIToolbox
 import Foundation
 
-/// 后台打字要读写的那个输入框(真机是目标应用的 AXFocusedUIElement;单测给内存假件)
 /// 一次 AX 写的结果。timedOut(kAXErrorCannotComplete)说的是等回话超时:应用可能晚一点才把它落上
 enum AXWriteResult: Sendable {
     case written, failed, timedOut
 }
 
+/// 后台打字要读写的那个输入框(真机是目标应用的 AXFocusedUIElement;单测给内存假件)
 protocol BackgroundTextElement: Sendable {
     func role() -> String?
     func subrole() -> String?

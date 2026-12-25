@@ -24,7 +24,7 @@ public struct ForegroundGuard: Sendable {
     private let activate: @Sendable (pid_t) async -> Bool
     private let awaitIdleInput: @Sendable () async -> Bool
     private let pointerOwnerPID: @Sendable () -> pid_t?
-    private let windowOwner: @Sendable (CGPoint) -> pid_t?
+    private let windowOwner: @Sendable (CGPoint) -> TopWindow?
 
     /// - frontmostPID: 此刻系统前台的进程(取不到 = nil)
     /// - target: 动作目标的统一解析
@@ -37,7 +37,7 @@ public struct ForegroundGuard: Sendable {
         activate: @escaping @Sendable (pid_t) async -> Bool,
         awaitIdleInput: @escaping @Sendable () async -> Bool = { true },
         pointerOwnerPID: @escaping @Sendable () -> pid_t?,
-        windowOwner: @escaping @Sendable (CGPoint) -> pid_t? = { _ in nil }
+        windowOwner: @escaping @Sendable (CGPoint) -> TopWindow? = { _ in nil }
     ) {
         self.init(enabled: true, frontmostPID: frontmostPID, target: target, activate: activate,
                   awaitIdleInput: awaitIdleInput, pointerOwnerPID: pointerOwnerPID, windowOwner: windowOwner)
@@ -47,7 +47,7 @@ public struct ForegroundGuard: Sendable {
                  activate: @escaping @Sendable (pid_t) async -> Bool,
                  awaitIdleInput: @escaping @Sendable () async -> Bool,
                  pointerOwnerPID: @escaping @Sendable () -> pid_t?,
-                 windowOwner: @escaping @Sendable (CGPoint) -> pid_t?) {
+                 windowOwner: @escaping @Sendable (CGPoint) -> TopWindow?) {
         self.windowOwner = windowOwner
         self.enabled = enabled
         self.frontmostPID = frontmostPID
@@ -129,12 +129,13 @@ public struct ForegroundGuard: Sendable {
         guard enabled else { return nil }
         let top = windowOwner(point)
         let app = landing(owner: owner).app
-        if let app, top == app.pid { return nil }
-        if app == nil, let top, !OwnProcess.owns(top) { return nil } // 没有可认的目标:点的是别的应用就照旧
+        if let app, top?.admitsClick(for: app.pid) == true { return nil }
+        if app == nil, let top, !OwnProcess.owns(top.pid) { return nil } // 没有可认的目标:点的是别的应用就照旧
         let name = app?.localizedName ?? "目标应用"
         return ToolResult(effect: .rejected,
                           detail: "没有执行:(\(Int(point.x)),\(Int(point.y))) 最上面的窗口不是「\(name)」的"
-                              + "(可能被别的窗口或 Vela 的浮窗挡住),没有动鼠标——重新 look 看它在哪")
+                              + "(可能被别的窗口或 Vela 的浮窗挡住),没有动鼠标——重新 look 看它在哪。"
+                              + "要切应用用 open_app,不用点 Dock")
     }
 
     /// 不指定位置的滚动滚的是鼠标下的区域:鼠标下的窗口不属于这一步的落点应用就不滚
