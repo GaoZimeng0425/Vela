@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -37,6 +38,7 @@ import com.gaozimeng.vela.android.ui.components.GlassCard
 import com.gaozimeng.vela.android.ui.components.PressTarget
 import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
 import com.gaozimeng.vela.android.ui.markdown.MarkdownText
+import com.gaozimeng.vela.android.ui.markdown.stableDraft
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.Hairline
 import com.gaozimeng.vela.android.ui.theme.VelaColors
@@ -81,7 +83,7 @@ fun FeedItemView(
 
         // 正在流式写的草稿:与写完之后同一个气泡,写完换成真行时字不挪位
         is FeedItem.Draft ->
-            ReplyBubble(text = item.text, modifier = modifier)
+            ReplyBubble(text = stableDraft(item.text), selectable = false, modifier = modifier)
 
         // 进行中:点它滚回底,与「滚回底部恢复跟随」同一件事
         FeedItem.Running ->
@@ -101,7 +103,7 @@ fun FeedItemView(
             }
 
         // 说了、还没送到的那句
-        is FeedItem.Pending -> PendingBubble(item.send, onResend, onDiscard, modifier)
+        is FeedItem.Pending -> PendingBubble(item.send, onResend, onDiscard, modifier.padding(top = TurnGap))
 
         is FeedItem.Notice ->
             PressTarget(onClick = onDismissNotice, modifier = modifier.fillMaxWidth()) {
@@ -137,12 +139,13 @@ private fun RowView(
                     row.user.sourceLabel
                 },
                 markLabel = markLabelOf(row),
-                modifier = modifier,
+                modifier = modifier.padding(top = TurnGap, bottom = DesignTokens.Spacing.xs.dp),
+                selectable = true,
             )
 
         // 回复占满宽度:手机本来就窄,再空出一截,一行放不下几个字
         Row.KindCase.ASSISTANT ->
-            ReplyBubble(text = row.assistant.markdown, modifier = modifier)
+            ReplyBubble(text = row.assistant.markdown, selectable = true, modifier = modifier)
 
         Row.KindCase.TOOL -> ToolRowView(row, modifier)
 
@@ -161,7 +164,7 @@ private fun RowView(
                 text = "${row.eventLabel.sourceLabel} · ${row.eventLabel.title}",
                 style = VelaType.caption,
                 color = VelaColors.textTertiary,
-                modifier = modifier.fillMaxWidth().padding(vertical = DesignTokens.Spacing.xs.dp),
+                modifier = modifier.fillMaxWidth().padding(top = TurnGap, bottom = DesignTokens.Spacing.xs.dp),
             )
 
         // 任务卡(docs/design/chat-window.md「消息列表」:任务以任务卡出现在列表里,与看板上同一张):
@@ -208,6 +211,7 @@ internal fun UserBubble(
     sourceLabel: String?,
     markLabel: String?,
     modifier: Modifier = Modifier,
+    selectable: Boolean = false,
 ) {
     Row(modifier.fillMaxWidth()) {
         Spacer(Modifier.weight(1f))
@@ -217,7 +221,7 @@ internal fun UserBubble(
             verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp),
         ) {
             Bubble(fill = VelaColors.fillActive, modifier = Modifier) {
-                Text(text = text, style = VelaType.body, color = VelaColors.primary)
+                Selectable(selectable) { Text(text = text, style = VelaType.body, color = VelaColors.primary) }
             }
             if (!sourceLabel.isNullOrBlank()) {
                 Text(text = sourceLabel, style = VelaType.caption, color = VelaColors.textTertiary)
@@ -233,12 +237,25 @@ internal fun UserBubble(
 @Composable
 private fun ReplyBubble(
     text: String,
+    selectable: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Bubble(fill = VelaColors.fill, modifier = modifier.fillMaxWidth().padding(vertical = DesignTokens.Spacing.xs.dp)) {
-        MarkdownText(text = text)
+        Selectable(selectable) { MarkdownText(text = text) }
     }
 }
+
+/** 写完的话长按能选、能复制(系统的选择菜单里「全选」再「复制」就是整条);还在写的不给选 */
+@Composable
+private fun Selectable(
+    enabled: Boolean,
+    content: @Composable () -> Unit,
+) {
+    if (enabled) SelectionContainer { content() } else content()
+}
+
+/** 一问一答算一轮:问话上面多让这么多,两轮之间比一轮里面远 */
+private val TurnGap = DesignTokens.Spacing.xl.dp
 
 /** 一个气泡:一层白阶、圆角 lg(DESIGN.md「消息气泡」) */
 @Composable
