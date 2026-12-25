@@ -18,6 +18,7 @@ import com.gaozimeng.vela.android.R
 import com.gaozimeng.vela.android.VelaApplication
 import com.gaozimeng.vela.android.net.ApprovalStream
 import com.gaozimeng.vela.android.net.GrpcRemoteLink
+import com.gaozimeng.vela.android.net.defaultNetworkChanges
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,7 +51,13 @@ class ApprovalWatchService : Service() {
                 center = app.approvals,
                 notifier = AndroidApprovalsNotifier(this),
                 foreground = app.foreground,
-                linkFactory = { watchScope -> GrpcRemoteLink(scope = watchScope, onAddressProven = app.pairingStore::rememberHost) },
+                linkFactory = { watchScope ->
+                    GrpcRemoteLink(
+                        scope = watchScope,
+                        onAddressProven = app.pairingStore::rememberHost,
+                        networkChanges = defaultNetworkChanges(app),
+                    )
+                },
                 streamFactory = { watchScope, link -> ApprovalStream(scope = watchScope, link = link) },
             )
         startAsForeground()

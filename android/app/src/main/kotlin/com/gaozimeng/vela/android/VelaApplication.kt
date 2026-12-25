@@ -16,6 +16,7 @@ import com.gaozimeng.vela.android.net.ConversationStream
 import com.gaozimeng.vela.android.net.GrpcRemoteLink
 import com.gaozimeng.vela.android.net.RemoteLink
 import com.gaozimeng.vela.android.net.TaskStream
+import com.gaozimeng.vela.android.net.defaultNetworkChanges
 import com.gaozimeng.vela.android.service.ApprovalWatchService
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
 import kotlinx.coroutines.CoroutineScope
@@ -35,7 +36,11 @@ class VelaApplication : Application() {
     val pairingStore: PairingStore by lazy { PreferencesPairingStore(applicationContext.dataStore) }
 
     val link: RemoteLink by lazy {
-        GrpcRemoteLink(scope = appScope, onAddressProven = { pairingStore.rememberHost(it) })
+        GrpcRemoteLink(
+            scope = appScope,
+            onAddressProven = { pairingStore.rememberHost(it) },
+            networkChanges = defaultNetworkChanges(this),
+        )
     }
 
     /** 对话流跟着连接的会话走(会话来了开流,会话没了收尾);对话页要的东西在 ChatModel 上 */
