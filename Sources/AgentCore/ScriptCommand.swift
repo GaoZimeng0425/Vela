@@ -20,9 +20,9 @@ public enum ScriptCommand {
     /// 这类经 open 转手的——open 本身太常见,按它切前台会误伤普通命令
     public static func drivesUI(_ command: String) -> Bool {
         let patterns = [
-            #"(^|[\s;&|(`$/"'])(osascript|automator)([\s;&|)"'`]|$)"#,
-            #"(^|[\s;&|(`$/"'])shortcuts\s+run([\s;&|)"'`]|$)"#,
-            #"\.(scpt|scptd|applescript)([\s;&|)"'`]|$)"#,
+            #"(^|[\s;&|<>(`$/"'])(osascript|automator)([\s;&|<>)"'`]|$)"#,
+            #"(^|[\s;&|<>(`$/"'])shortcuts\s+run([\s;&|<>)"'`]|$)"#,
+            #"\.(scpt|scptd|applescript)([\s;&|<>)"'`]|$)"#,
         ]
         return patterns.contains { command.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
     }

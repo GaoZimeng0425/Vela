@@ -31,11 +31,11 @@ struct ApprovalSurfaceTests {
         _ = try await chain.execute(script("ls -la"))
         #expect(approver.asked.count == 1) // 同一类不再问
         _ = try await chain.execute(script(onlyData))
-        _ = try await chain.execute(script("open -a Safari"))
+        _ = try await chain.execute(script("open notes.txt")) // `open -a` 另算看不清,这里只看前台
         #expect(approver.asked.count == 3)
         #expect(approver.asked[1].conversationScope.contains("能操作别的应用的脚本"))
         #expect(approver.asked[2].reason.contains("前台") && !approver.asked[2].offersOnce)
-        _ = try await chain.execute(script("open -g -a Safari"))
+        _ = try await chain.execute(script("open -g notes.txt"))
         #expect(approver.asked.count == 3 && tools.ran.count == 5)
     }
 

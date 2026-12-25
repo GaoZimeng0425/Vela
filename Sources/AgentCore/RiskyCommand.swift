@@ -7,15 +7,32 @@ public enum CommandRisk: String, CaseIterable, Sendable { case delete, system, r
 public enum RiskyCommand {
     public static func risks(in command: String) -> Set<CommandRisk> {
         let stripped = CommitMessages.strip(command)
-        let segments = CommandSegments.split(stripped)
+        let loose = CommandSegments.split(stripped)
+        // 尊重引号的那一遍切不出来(引号没合上)就拿前一遍顶
+        let quoted = CommandSegments.quoted(stripped) ?? loose
+        let segments = withFoundCommands(loose + quoted)
         var risks = segments.reduce(into: Set<CommandRisk>()) { $0.formUnion(Self.risks(of: $1)) }
-        if ScriptCommand.drivesUI(stripped) { risks.insert(.ui) }
-        if runsDownload(segments) { risks.insert(.opaque) }
+        risks.formUnion(launchRisks(quoted))
+        if ScriptCommand.drivesUI(stripped) || drivesOtherApps(stripped, segments) { risks.insert(.ui) }
+        if quoted.contains(where: isUnseenProgram) || runsDownload(loose) { risks.insert(.opaque) }
         if deletesInCode(stripped, segments) { risks.insert(.delete) }
         // 密钥标记看原文:写在提交说明里的也会换成真密钥
         if command.contains("⟦secret:") { risks.insert(.exfil) }
-        for inner in embeddedCommands(stripped, segments) { risks.formUnion(Self.risks(in: inner)) }
+        for inner in embeddedCommands(stripped, quoted) { risks.formUnion(Self.risks(in: inner)) }
         return risks
+    }
+
+    /// `find -exec 命令 ;` 里的命令单独当一段
+    private static func withFoundCommands(_ segments: [CommandSegment]) -> [CommandSegment] {
+        segments + segments.filter { $0.program == "find" }.flatMap { segment -> [CommandSegment] in
+            let words = segment.arguments
+            return words.indices.filter { ["-exec", "-execdir", "-ok", "-okdir"].contains(words[$0]) }.map { index in
+                CommandSegment(
+                    words: Array(words[(index + 1)...].prefix { $0 != ";" && $0 != "+" }), piped: false,
+                    hereString: false, processInput: false, substitution: false, substitutedProgram: false
+                )
+            }
+        }
     }
 
     // MARK: - 归类
@@ -35,7 +52,7 @@ public enum RiskyCommand {
 
     private static let systemPrograms: Set<String> = [
         "su", "diskutil", "launchctl", "crontab", "shutdown", "reboot", "killall", "kill", "pkill", "at",
-        "csrutil", "spctl", "tccutil",
+        "csrutil", "spctl", "tccutil", "networksetup", "dscl",
     ]
 
     private static func risks(of segment: CommandSegment) -> Set<CommandRisk> {
@@ -46,9 +63,13 @@ public enum RiskyCommand {
         if program == "defaults", ["write", "delete", "import"].contains(defaultsCall(arguments).verb) {
             risks.insert(.system)
         }
-        if program == "truncate" || removesByVerb(program, arguments) { risks.insert(.delete) }
+        if ["chmod", "chown"].contains(program),
+           arguments.contains(where: { $0 == "--recursive" || CommandSegment.isShortFlag($0, containing: "R") }) {
+            risks.insert(.system)
+        }
+        if ["truncate", "trash"].contains(program) || removesByVerb(program, arguments) { risks.insert(.delete) }
         if program == "find", arguments.contains("-delete") { risks.insert(.delete) }
-        if program == "rsync", arguments.contains(where: { $0.hasPrefix("--delete") }) { risks.insert(.delete) }
+        if program == "rsync", arguments.contains(where: isRsyncRemoval) { risks.insert(.delete) }
         if program == "git", let risk = gitRisk(arguments) { risks.insert(risk) }
         if program == "git-filter-repo" || changesRemote(program, arguments) { risks.insert(.remote) }
         if sendsOut(segment) || segment.words.contains(where: namesCredentials) { risks.insert(.exfil) }
@@ -57,6 +78,10 @@ public enum RiskyCommand {
     }
 
     // MARK: 删除的另几种写法
+
+    private static func isRsyncRemoval(_ word: String) -> Bool {
+        word == "--del" || word.hasPrefix("--delete") || word == "--remove-source-files"
+    }
 
     /// 这些程序后面跟的是要找、要打印的字,不是子命令;git 有自己的表
     private static let textPrograms: Set<String> = [
@@ -71,14 +96,13 @@ public enum RiskyCommand {
         return named.contains { ["destroy", "prune", "uninstall"].contains($0.lowercased()) }
     }
 
-    private static let scriptInterpreters: Set<String> = ["python", "python3", "node", "deno", "bun", "ruby", "perl"]
-
     /// 解释器代码里的删除调用、SQL 里的删表删行。按整条认:切段会在括号处把代码切开
     private static func deletesInCode(_ command: String, _ segments: [CommandSegment]) -> Bool {
         let sql = #"\b(drop\s+(table|database)|delete\s+from)\b"#
         if command.range(of: sql, options: [.regularExpression, .caseInsensitive]) != nil { return true }
-        guard segments.contains(where: { scriptInterpreters.contains($0.program) }) else { return false }
+        guard segments.contains(where: { CommandSegment.isInterpreter($0.program) }) else { return false }
         let calls = #"os\.(remove|unlink|rmdir)|shutil\.rmtree|\bfs(\.promises)?\.(rm|unlink)|(rm|unlink|rmdir)Sync"#
+            + #"|\.unlink\(|File\.delete"#
         return command.range(of: calls, options: .regularExpression) != nil
     }
 
@@ -86,9 +110,8 @@ public enum RiskyCommand {
 
     private static let sshValueOptions: Set<String> = ["-i", "-p", "-o", "-l", "-L", "-R", "-D", "-J", "-F", "-b", "-c", "-m"]
 
-    /// `ssh 主机 命令` 与 AppleScript 的 `do shell script` 里的命令,拿出来再认一遍。
-    /// `sh -c` 在切段时已经认了
-    private static func embeddedCommands(_ command: String, _ segments: [CommandSegment]) -> [String] {
+    /// `ssh 主机 命令`、`sh -c '命令'`、AppleScript 的 `do shell script` 里的命令,拿出来再认一遍
+    static func embeddedCommands(_ command: String, _ segments: [CommandSegment]) -> [String] {
         var found = segments.filter { $0.program == "ssh" }.compactMap { segment -> String? in
             var rest = segment.arguments[...]
             while let word = rest.first, word.hasPrefix("-") {
@@ -96,6 +119,10 @@ public enum RiskyCommand {
             }
             let remote = rest.dropFirst().joined(separator: " ")
             return remote.isEmpty ? nil : remote
+        }
+        // 尊重引号时 `sh -c` 的命令是一个带空白的词,解开包装后它排在最前面
+        found += segments.compactMap { segment in
+            segment.command.first.flatMap { $0 != segment.words.first && $0.contains(" ") ? $0 : nil }
         }
         var text = Substring(command.replacingOccurrences(of: "\\", with: ""))
         while let match = text.range(of: #"do shell script\s+"[^"]*""#, options: [.regularExpression, .caseInsensitive]) {
@@ -140,35 +167,5 @@ public enum RiskyCommand {
 
     private static func forces(_ words: [String]) -> Bool {
         words.contains { $0 == "--force" || CommandSegment.isShortFlag($0, containing: "f") }
-    }
-
-    // MARK: 看不清
-
-    private static func isOpaque(_ segment: CommandSegment) -> Bool {
-        if segment.substitutedProgram { return true }
-        if segment.command.first?.contains(where: { $0 == "$" || $0 == "`" }) == true { return true }
-        // 管道、进程替换、here-string 喂给 shell:看的是整段里有没有 shell(`| sudo sh`)
-        let named = segment.words.first { !CommandSegment.isAssignment($0) }.map(CommandSegment.name) ?? ""
-        let isShell = CommandSegment.shells.contains(named) || CommandSegment.shells.contains(segment.program)
-        let sources = named == "source" || named == "."
-        if segment.piped, isShell { return true }
-        if segment.processInput, isShell || sources { return true }
-        if segment.hereString, isShell { return true }
-        return segment.substitution && isShell && segment.words.contains { CommandSegment.isShortFlag($0, containing: "c") }
-    }
-
-    private static let interpreters: Set<String> = ["python", "python3", "perl", "ruby", "node", "osascript", "source", "."]
-
-    /// 同一条里下载了东西,后面又拿去跑
-    private static func runsDownload(_ segments: [CommandSegment]) -> Bool {
-        guard let download = segments.firstIndex(where: { ["curl", "wget"].contains($0.program) }) else { return false }
-        return segments[(download + 1)...].contains { segment in
-            let program = segment.program
-            if CommandSegment.shells.contains(program) { return true }
-            if program == "chmod" { return segment.arguments.contains { $0.hasPrefix("+") && $0.contains("x") } }
-            if segment.command.first?.hasPrefix("./") == true { return true }
-            // `| python3 -m json.tool` 这类脚本在命令里写着,下载来的只是数据
-            return interpreters.contains(program) && !segment.arguments.contains { ["-c", "-m", "-e"].contains($0) }
-        }
     }
 }

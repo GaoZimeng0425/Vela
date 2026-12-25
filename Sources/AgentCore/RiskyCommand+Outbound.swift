@@ -7,7 +7,10 @@ extension RiskyCommand {
         switch program {
         case "gh": return ghChangesRemote(named)
         case "kubectl": return named.prefix(5).contains("delete") // `--context x -n y delete`
-        case "npm", "pnpm", "yarn", "cargo": return named.prefix(3).contains("publish")
+        case "npm", "pnpm", "yarn", "cargo": return named.prefix(3).contains { $0 == "publish" || $0 == "unpublish" }
+        case "uv": return named.first == "publish"
+        case "twine": return named.first == "upload"
+        case "docker", "podman": return named.prefix(2).contains("push")
         default: return false
         }
     }
@@ -26,7 +29,7 @@ extension RiskyCommand {
         return named[index + 1]
     }
 
-    private static let sendingPrograms: Set<String> = ["scp", "sftp", "nc", "socat", "ssh", "security"]
+    private static let sendingPrograms: Set<String> = ["scp", "sftp", "nc", "ncat", "telnet", "socat", "ssh", "security"]
 
     static func sendsOut(_ segment: CommandSegment) -> Bool {
         let program = segment.program
@@ -39,9 +42,22 @@ extension RiskyCommand {
             return segment.substitution || changesMethod(arguments, "--method")
                 || arguments.contains { $0.hasPrefix("--post-") || $0.hasPrefix("--body-") }
         case "rsync": return arguments.contains(where: isRemotePath)
-        case "gh": return ghSends(arguments)
+        case "gh": return ghSends(arguments) || Array(arguments.prefix(2)) == ["auth", "token"]
+        case "aws": return arguments.first == "s3" && ["cp", "sync"].contains(arguments.dropFirst().first ?? "")
+        case "rclone": return ["copy", "sync"].contains(arguments.first ?? "")
+        case "http", "https": return httpieSends(arguments)
         default: return false
         }
+    }
+
+    /// httpie:写方法,或带了字段(`a=1`、`n:=1`、`f@路径`;`q==1` 是查询串)
+    private static func httpieSends(_ arguments: [String]) -> Bool {
+        var words = arguments.filter { !$0.hasPrefix("-") }
+        if let method = words.first?.uppercased(), ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"].contains(method) {
+            if ["POST", "PUT", "PATCH", "DELETE"].contains(method) { return true }
+            words.removeFirst()
+        }
+        return words.dropFirst().contains { $0.range(of: #"^[^=:@]*(:=|=(?!=)|@)"#, options: .regularExpression) != nil }
     }
 
     private static func isRemotePath(_ word: String) -> Bool {
@@ -98,6 +114,7 @@ extension RiskyCommand {
     static func namesCredentials(_ word: String) -> Bool {
         let folders = #"(^|[/~=:@])(\.ssh|\.aws|\.gnupg|\.netrc|keychains)($|/)"#
         let dotenv = #"(^|[/=:@])\.env(\.(?!example|sample|template)[A-Za-z0-9_-]+)*$"#
-        return [folders, dotenv].contains { word.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
+        let files = #"(^|[/~=:@])(\.kube/config|\.config/gh|\.npmrc|\.docker/config\.json)($|/)"#
+        return [folders, dotenv, files].contains { word.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
     }
 }
