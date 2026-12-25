@@ -50,7 +50,7 @@ struct PluginFolderWatchTests {
             mounting.stopForExit()
             try? FileManager.default.removeItem(at: base)
         }
-        _ = await mounting.reload()
+        await mounting.start()
         #expect(await wait { await mounting.state(of: "folder-watch") == .connected(services: 1) })
         // 头一次只记下已有的:等它记完再放新文件
         let seen = folder.appendingPathComponent("data/seen.json")
@@ -83,7 +83,7 @@ struct PluginFolderWatchTests {
             try? FileManager.default.removeItem(at: base)
         }
         await mounting.connect(to: hub, boundary: 0)
-        _ = await mounting.reload()
+        await mounting.start()
         #expect(await wait { await mounting.state(of: "folder-watch") == .connected(services: 1) })
 
         // 当作主 Agent 这一轮收下的那句话:工具用它的句柄发事件

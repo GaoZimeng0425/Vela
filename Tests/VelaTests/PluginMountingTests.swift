@@ -15,6 +15,18 @@ private final class Collected<Value: Sendable>: Sendable {
     func add(_ value: Value) { values.withLock { $0.append(value) } }
 }
 
+/// 不等人的钟:要睡到什么时候,就当已经到了
+private final class FastClock: PluginClock {
+    private let ahead = Mutex<TimeInterval>(0)
+
+    func now() -> Date { Date().addingTimeInterval(ahead.withLock { $0 }) }
+
+    func sleep(until deadline: Date) async {
+        ahead.withLock { $0 = max($0, deadline.timeIntervalSinceNow) }
+        await Task.yield()
+    }
+}
+
 /// 临时目录里的插件根与本机文件夹插件;进程是真的 /bin/sh,入口是真的端口
 private struct Fixture {
     let base: URL
@@ -25,18 +37,28 @@ private struct Fixture {
     let unwatched = Collected<String>()
     let logs = Collected<String>()
     let notices = Collected<String>()
+    /// 问过几次环境变量
+    let asked = Collected<Int>()
     let mounting: PluginMounting
 
+    /// `onAsk`:第几次问环境变量时插一手
     init(sandbox: (@Sendable (String) async -> Bool)? = nil,
-         redact: @escaping @Sendable (String) -> String = { $0 }) throws {
+         redact: @escaping @Sendable (String) -> String = { $0 },
+         clock: (any PluginClock)? = nil, started: Bool = true,
+         onAsk: @escaping @Sendable (Int, URL) -> Void = { _, _ in }) async throws {
         base = TestTempRoot.url.appendingPathComponent("plugin-mounting-\(UUID().uuidString)")
         root = base.appendingPathComponent("plugins")
         code = base.appendingPathComponent("code/folder-watch")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let (delivered, watched, unwatched, logs, notices) = (delivered, watched, unwatched, logs, notices)
+        let (asked, base) = (asked, base)
         var parts = PluginMounting.Parts(
             root: root, home: base,
-            environment: { ["HOME": "/nowhere", "PATH": "/usr/bin:/bin"] },
+            environment: {
+                asked.add(1)
+                onAsk(asked.all.count, base)
+                return ["HOME": "/nowhere", "PATH": "/usr/bin:/bin"]
+            },
             deliver: { event in
                 delivered.add(event)
                 return .duplicate
@@ -44,22 +66,27 @@ private struct Fixture {
             watch: watched.add, unwatch: unwatched.add, log: logs.add, notice: notices.add)
         if let sandbox { parts.sandboxUsable = sandbox }
         parts.redact = redact
+        if let clock { parts.clock = clock }
         mounting = PluginMounting(parts)
+        if started { await mounting.start() }
     }
 
-    func install(_ name: String = "folder-watch", script: String, enabled: Bool = true, extra: String = "") throws {
+    func install(_ name: String = "folder-watch", script: String, enabled: Bool = true, extra: String = "",
+                 command: String = "/bin/sh", top: String = "", values: String = "{}", in folder: URL? = nil) throws {
+        let code = folder ?? code
         let manifest = code.appendingPathComponent(".claude-plugin")
         try FileManager.default.createDirectory(at: manifest, withIntermediateDirectories: true)
-        let json = #"{"name":"\#(name)","services":{"watch":{"command":"/bin/sh","args":["${CLAUDE_PLUGIN_ROOT}/run.sh"]\#(extra)}}}"#
+        let service = #"{"command":"\#(command)","args":["${CLAUDE_PLUGIN_ROOT}/run.sh"]\#(extra)}"#
+        let json = #"{"name":"\#(name)",\#(top)"services":{"watch":\#(service)}}"#
         try Data(json.utf8).write(to: manifest.appendingPathComponent("plugin.json"))
         try Data(script.utf8).write(to: code.appendingPathComponent("run.sh"))
-        try state(name, enabled: enabled)
+        try state(name, enabled: enabled, values: values, path: code)
     }
 
-    func state(_ name: String = "folder-watch", enabled: Bool, path: URL? = nil) throws {
+    func state(_ name: String = "folder-watch", enabled: Bool, values: String = "{}", path: URL? = nil) throws {
         let folder = root.appendingPathComponent(name)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let record = #"{"version":1,"source":{"kind":"folder","path":"\#((path ?? code).path)"},"enabled":\#(enabled),"values":{}}"#
+        let record = #"{"version":1,"source":{"kind":"folder","path":"\#((path ?? code).path)"},"enabled":\#(enabled),"values":\#(values)}"#
         try Data(record.utf8).write(to: folder.appendingPathComponent("state.json"))
     }
 
@@ -87,6 +114,37 @@ private struct Fixture {
     }
 }
 
+/// 占住 127.0.0.1 的一个端口
+private struct Occupied: Sendable {
+    let descriptor: Int32
+
+    func release() { close(descriptor) }
+
+    /// 原来的监听放手要一会儿:最多试 5 秒
+    static func port(_ port: UInt16) async -> Occupied? {
+        for _ in 0..<250 {
+            let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+            // 旧连接还挂在 TIME_WAIT 上时也占得住
+            var reuse: Int32 = 1
+            setsockopt(descriptor, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+            var address = sockaddr_in()
+            address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_port = port.bigEndian
+            address.sin_addr.s_addr = inet_addr("127.0.0.1")
+            let bound = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            if bound == 0, listen(descriptor, 1) == 0 { return Occupied(descriptor: descriptor) }
+            close(descriptor)
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return nil
+    }
+}
+
 private let reporting = """
 cd "$CLAUDE_PLUGIN_DATA"
 env > env.txt
@@ -109,8 +167,8 @@ struct PluginMountingTests {
 
     @Test("沙箱套不上:照常跑,摘要里一直写着;连着重起只提示一次;提示与摘要都抹过密钥")
     func unsandboxed() async throws {
-        let fixture = try Fixture(sandbox: { _ in false },
-                                  redact: { $0.replacingOccurrences(of: "folder-watch", with: "[抹]") })
+        let fixture = try await Fixture(sandbox: { _ in false },
+                                        redact: { $0.replacingOccurrences(of: "folder-watch", with: "[抹]") })
         try fixture.install(script: "cat > /dev/null")
         let first = try #require(await fixture.mounting.reload())
         #expect(first.contains("没套上沙箱") && !first.contains("folder-watch"))
@@ -125,7 +183,7 @@ struct PluginMountingTests {
 
     @Test("写了工具名单的 agent,插件工具和 MCP 工具一样要在名单里")
     func toolAllowlist() async throws {
-        let fixture = try Fixture()
+        let fixture = try await Fixture()
         try fixture.install(script: "cat > /dev/null",
                             extra: #","actions":[{"name":"go","description":"走","inputSchema":{"type":"object","properties":{}}}]"#)
         _ = await fixture.mounting.reload()
@@ -143,7 +201,7 @@ struct PluginMountingTests {
 
     @Test("清单里给模型看的字都清洗过:引用记号换不出东西,看不见的字去掉,说明与整份目录有上限")
     func manifestText() async throws {
-        let fixture = try Fixture()
+        let fixture = try await Fixture()
         let long = String(repeating: "长", count: 3000)
         let first = #"{"name":"go","description":"走 ⟦secret:1⟧","inputSchema":{"type":"object","properties":{"#
             + #""a":{"type":"string","description":"甲 ⟦sec\u200eret:2⟧ 零\u200b宽","enum":["⟦secret:3⟧"],"default":"⟦secret:4⟧"},"#
@@ -184,7 +242,7 @@ struct PluginMountingTests {
 
     @Test("一个插件也没有:摘要里没有它,什么也不起")
     func none() async throws {
-        let fixture = try Fixture()
+        let fixture = try await Fixture()
         #expect(await fixture.mounting.reload() == nil)
         #expect(fixture.running().isEmpty)
         await fixture.finish()
@@ -192,7 +250,7 @@ struct PluginMountingTests {
 
     @Test("开着的起进程:拿得到地址与令牌,报得进事,改不了 state.json,不继承环境;关掉后进程与令牌都没了")
     func lifecycle() async throws {
-        let fixture = try Fixture()
+        let fixture = try await Fixture()
         try fixture.install(script: reporting)
         let summary = try #require(await fixture.mounting.reload())
         #expect(summary.hasPrefix("插件:folder-watch 已"))
@@ -218,7 +276,7 @@ struct PluginMountingTests {
 
     @Test("定义变了才重起;应用退出把进程收掉,之后不再起")
     func restartAndExit() async throws {
-        let fixture = try Fixture()
+        let fixture = try await Fixture()
         try fixture.install(script: "cat > /dev/null")
         _ = await fixture.mounting.reload()
         let first = try #require(fixture.running().first?.pid)
@@ -235,7 +293,7 @@ struct PluginMountingTests {
 
     @Test("起不了的写明原因;目录删掉了进程停")
     func blockedAndDeleted() async throws {
-        let fixture = try Fixture()
+        let fixture = try await Fixture()
         try fixture.install(script: "cat > /dev/null")
         _ = await fixture.mounting.reload()
         let pid = try #require(fixture.running().first?.pid)
@@ -244,6 +302,171 @@ struct PluginMountingTests {
         #expect(summary.contains("没启动") && summary.contains("找不到文件夹"))
         #expect(kill(pid, 0) != 0)
         await fixture.finish()
+    }
+
+    @Test("改了 source.path 再 /reload:在新文件夹里跑")
+    func movedSource() async throws {
+        let fixture = try await Fixture()
+        let script = #"pwd > "$CLAUDE_PLUGIN_DATA/where"; cat > /dev/null"#
+        try fixture.install(script: script)
+        _ = await fixture.mounting.reload()
+        #expect(await TestWaits.until { fixture.output("where")?.hasSuffix("/folder-watch\n") == true })
+        try fixture.install(script: script, in: fixture.base.appendingPathComponent("code/moved"))
+        _ = await fixture.mounting.reload()
+        #expect(await TestWaits.until { fixture.output("where")?.hasSuffix("/moved\n") == true })
+        await fixture.finish()
+    }
+
+    @Test("一个插件也没有:不取环境变量(取一次要起一回登录 shell)")
+    func nothingInstalled() async throws {
+        let fixture = try await Fixture()
+        _ = await fixture.mounting.reload()
+        #expect(fixture.asked.all.isEmpty)
+        await fixture.finish()
+    }
+
+    @Test("start 之前来的 /reload 不起进程;start 时先清上次残留的")
+    func reloadBeforeStart() async throws {
+        let fixture = try await Fixture(started: false)
+        try fixture.install(script: "cat > /dev/null")
+        let stale = Process()
+        stale.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        stale.arguments = ["30"]
+        try stale.run()
+        defer { stale.terminate() }
+        PluginLeftovers(file: fixture.root.appendingPathComponent(".running.json")).record(stale.processIdentifier, plugin: "old")
+        #expect(await fixture.mounting.reload() == nil)
+        #expect(await fixture.mounting.state(of: "folder-watch") == nil)
+        #expect(stale.isRunning)
+        await fixture.mounting.start()
+        #expect(await TestWaits.until { !stale.isRunning })
+        let pid = try #require(fixture.running().first?.pid)
+        #expect(fixture.running().count == 1 && kill(pid, 0) == 0)
+        await fixture.finish()
+    }
+
+    @Test("命令找不到:说人话", arguments: [
+        ("no-such-tool-xyz", "在 PATH 里找不到命令「no-such-tool-xyz」"),
+        ("./missing", "「./missing」不存在"),
+        ("./run.sh", "「./run.sh」没有执行权限"),
+    ])
+    func missingCommand(command: String, reason: String) async throws {
+        let fixture = try await Fixture()
+        try fixture.install(script: "cat > /dev/null", command: command)
+        let summary = await fixture.mounting.reload() ?? ""
+        #expect(summary.contains(reason), "\(summary)")
+        await fixture.finish()
+    }
+
+    @Test("data 是指到别处的链接:不起", arguments: ["elsewhere", "plugins/folder-watch/other"])
+    func linkedData(target: String) async throws {
+        let fixture = try await Fixture()
+        try fixture.install(script: #"echo x > "$CLAUDE_PLUGIN_DATA/ran"; cat > /dev/null"#)
+        let real = fixture.base.appendingPathComponent(target)
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: fixture.root.appendingPathComponent("folder-watch/data"),
+                                                   withDestinationURL: real)
+        let summary = await fixture.mounting.reload() ?? ""
+        #expect(summary.contains("data 不是一个真目录"), "\(summary)")
+        #expect(fixture.running().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: real.appendingPathComponent("ran").path))
+        await fixture.finish()
+    }
+
+    @Test("检查过之后 data 被换成链接:链接指到的地方照样写不进")
+    func swappedData() async throws {
+        // 第二次问环境变量是在拉起进程的路上
+        let fixture = try await Fixture(onAsk: { count, base in
+            guard count == 2 else { return }
+            let data = base.appendingPathComponent("plugins/folder-watch/data")
+            try? FileManager.default.removeItem(at: data)
+            try? FileManager.default.createSymbolicLink(at: data, withDestinationURL: base.appendingPathComponent(".ssh"))
+        })
+        let victim = fixture.base.appendingPathComponent(".ssh")
+        try FileManager.default.createDirectory(at: victim, withIntermediateDirectories: true)
+        try fixture.install(script: #"echo x > "$CLAUDE_PLUGIN_DATA/planted"; echo tried; cat > /dev/null"#)
+        _ = await fixture.mounting.reload()
+        _ = await TestWaits.until(within: .seconds(5)) { fixture.logs.all.contains { $0.contains("tried") } }
+        #expect(!FileManager.default.fileExists(atPath: victim.appendingPathComponent("planted").path))
+        await fixture.finish()
+    }
+
+    @Test("敏感参数交给遮盖层")
+    func secretsAreWatched() async throws {
+        let fixture = try await Fixture()
+        let parameter = #""userConfig":{"token":{"type":"string","title":"t","description":"d","sensitive":true}},"#
+        try fixture.install(script: "cat > /dev/null", top: parameter, values: #"{"token":"s3cret-value"}"#)
+        _ = await fixture.mounting.reload()
+        #expect(fixture.watched.all.contains("s3cret-value"))
+        await fixture.finish()
+    }
+
+    @Test("退到第 5 次停下的:/reload 能重起")
+    func reloadRevivesStopped() async throws {
+        let fixture = try await Fixture(clock: FastClock())
+        try fixture.install(script: #"echo x >> "$CLAUDE_PLUGIN_DATA/runs"; exit 1"#)
+        let first = await fixture.mounting.reload()
+        func runs() -> Int { fixture.output("runs")?.split(separator: "\n").count ?? 0 }
+        #expect(await TestWaits.until(within: .seconds(20)) { fixture.notices.all.contains { $0.contains("停下了") } })
+        let state = await fixture.mounting.state(of: "folder-watch")
+        print("DBG", first ?? "nil", runs(), fixture.notices.all, String(describing: state))
+        #expect(runs() == 5)
+        _ = await fixture.mounting.reload()
+        #expect(await TestWaits.until(within: .seconds(20)) { runs() == 10 })
+        await fixture.finish()
+    }
+
+    @Test("监听断了、原端口被人占了:换端口,插件重起后报得进事")
+    func listenerMovesPort() async throws {
+        let fixture = try await Fixture()
+        try fixture.install(script: #"""
+        echo "$VELA_EVENT_URL" >> "$CLAUDE_PLUGIN_DATA/urls"
+        curl -s -m 5 -H "Authorization: Bearer $VELA_EVENT_TOKEN" -d '{"id":"1","content":"x"}' "$VELA_EVENT_URL" > /dev/null
+        cat > /dev/null
+        """#)
+        _ = await fixture.mounting.reload()
+        func urls() -> [String] { fixture.output("urls")?.split(separator: "\n").map(String.init) ?? [] }
+        #expect(await TestWaits.until { fixture.delivered.all.count == 1 })
+        let port = try #require(urls().first.flatMap { URL(string: $0)?.port })
+        let source = try #require(fixture.mounting.eventSource)
+        source.stop()
+        let taken = try #require(await Occupied.port(UInt16(port)))
+        defer { taken.release() }
+        await fixture.mounting.listenerFailed()
+        #expect(await TestWaits.until { fixture.delivered.all.count == 2 })
+        #expect(urls().count == 2 && urls().last != urls().first)
+        await fixture.finish()
+    }
+
+    @Test("应用退出收过之后,名册不收新进程")
+    func rosterStaysClosed() throws {
+        let processes = PluginProcesses()
+        processes.terminateAll()
+        let late = try PluginProcess(.init(executable: "/bin/sleep", arguments: ["30"], environment: [:],
+                                           directory: URL(fileURLWithPath: "/tmp")), onLine: { _ in }, onExit: { _ in })
+        defer { PluginProcess.terminate([late]) }
+        #expect(!processes.add(late))
+    }
+
+    @Test("上次残留的:组长收到 SIGTERM 就退、子进程不理的,整组收掉")
+    func leftoverChildren() async throws {
+        let base = TestTempRoot.url.appendingPathComponent("plugin-leftovers-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let (leader, output) = (Process(), Pipe())
+        leader.executableURL = URL(fileURLWithPath: "/bin/sh")
+        leader.arguments = ["-c", "(trap '' TERM; exec sleep 30) >/dev/null 2>&1 & echo $!; exec sleep 30"]
+        leader.standardOutput = output
+        try leader.run()
+        let line = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
+        let child = try #require(pid_t(line.trimmingCharacters(in: .whitespacesAndNewlines)))
+        defer { kill(child, SIGKILL) }
+        // 等子进程装好 trap、换成 sleep
+        try await Task.sleep(for: .milliseconds(300))
+        let leftovers = PluginLeftovers(file: base.appendingPathComponent(".running.json"))
+        leftovers.record(leader.processIdentifier, plugin: "a")
+        leftovers.clean()
+        #expect(await TestWaits.until { kill(child, 0) != 0 })
     }
 
     @Test("上次残留的进程:号与启动时刻都对得上才收")

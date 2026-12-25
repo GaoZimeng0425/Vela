@@ -102,16 +102,14 @@ public final class StdioServerProcess: @unchecked Sendable {
                 onExit(exit)
             }
         }
-        // stderr 读到 EOF 为止(子进程退出后系统关了写端);异步读,不占线程
-        stderrTask = Task.detached(priority: .utility) { [weak self] in
-            do {
-                for try await line in errors.bytes.lines {
-                    self?.append(String(line))
-                }
-            } catch {
-                // 读不出就算了:进程退出时管道断开是常事
-            }
+        // stderr 读到 EOF 为止(子进程退出后系统关了写端)
+        let (ended, finish) = AsyncStream.makeStream(of: Never.self)
+        stderrTask = Task.detached(priority: .utility) {
+            for await _ in ended {}
         }
+        PipeLines.read(errors, characters: Self.lineLimit,
+                       onLine: { [weak self] in self?.append($0) },
+                       onEnd: { finish.finish() })
         return endpoints
     }
 
@@ -178,8 +176,7 @@ public final class StdioServerProcess: @unchecked Sendable {
         return exitValue
     }
 
-    private func append(_ line: String) {
-        let kept = line.count > Self.lineLimit ? String(line.prefix(Self.lineLimit)) + "…" : line
+    private func append(_ kept: String) {
         onLine?(kept)
         lock.withLock {
             stderrLines.append(kept)

@@ -43,6 +43,17 @@ struct PluginProcessTests {
         #expect(await TestWaits.until { !isAlive(child) && !isAlive(String(process.processID)) })
     }
 
+    @Test("停:组长自己退得快,它留下的子孙也收掉")
+    func stopKillsWhatTheLeaderLeaves() async throws {
+        let (lines, exits) = (Lines(), Lines())
+        let process = try start("trap '' TERM; sleep 30 >/dev/null 2>&1 & echo $!; cat >/dev/null", lines: lines, exits: exits)
+        #expect(await TestWaits.until { !lines.all.isEmpty })
+        let child = try #require(lines.all.first)
+        #expect(isAlive(child))
+        await process.stop()
+        #expect(await TestWaits.until { !isAlive(child) })
+    }
+
     @Test("关 stdin 就退的:停的时候自己退")
     func closesInput() async throws {
         let (lines, exits) = (Lines(), Lines())

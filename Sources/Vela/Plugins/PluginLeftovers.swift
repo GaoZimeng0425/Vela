@@ -36,10 +36,13 @@ final class PluginLeftovers: Sendable {
         let stale = read().filter { Self.startTime(of: $0.pid) == $0.started }
         for entry in stale { Self.signal(entry.pid, SIGTERM) }
         let deadline = Date().addingTimeInterval(Self.grace)
-        while stale.contains(where: { kill($0.pid, 0) == 0 }), Date() < deadline {
+        while stale.contains(where: { kill(-$0.pid, 0) == 0 || kill($0.pid, 0) == 0 }), Date() < deadline {
             Thread.sleep(forTimeInterval: 0.02)
         }
-        for entry in stale where Self.startTime(of: entry.pid) == entry.started { Self.signal(entry.pid, SIGKILL) }
+        // 组长已经退了(取不到启动时刻)的,组里还活着的照收:组没空之前这个号不会给别人
+        for entry in stale where [entry.started, nil].contains(Self.startTime(of: entry.pid)) {
+            Self.signal(entry.pid, SIGKILL)
+        }
         update { _ in [] }
     }
 
@@ -62,9 +65,9 @@ final class PluginLeftovers: Sendable {
         }
     }
 
-    /// 自成一组的整组发,不是组长的只发给它
+    /// 自成一组的整组发(组长退了也发得到),不是组长的只发给它
     private static func signal(_ pid: Int32, _ number: Int32) {
-        kill(getpgid(pid) == pid ? -pid : pid, number)
+        if kill(-pid, number) != 0 { kill(pid, number) }
     }
 
     static func startTime(of pid: Int32) -> Int64? {

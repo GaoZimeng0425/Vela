@@ -12,6 +12,8 @@ public final class PluginService: Sendable {
         var events: [Event] = []
         var state: PluginState = .off
         var connected: Set<String> = []
+        /// 每个进程现在是第几次拉起:动静按递进来那一刻记,旧进程的不算到新进程头上
+        var instances: [String: Int] = [:]
         /// 递进来几回、处理到第几回:`settled` 靠它
         var requested = 0
         var handled = 0
@@ -20,7 +22,7 @@ public final class PluginService: Sendable {
 
     private enum Event {
         case exited(service: String, instance: Int, reason: String)
-        case signal(PluginSignal, service: String)
+        case signal(PluginSignal, service: String, instance: Int?)
     }
 
     /// 只在循环里读写
@@ -89,7 +91,7 @@ public final class PluginService: Sendable {
     }
 
     public func note(_ signal: PluginSignal, service: String) {
-        submit { $0.events.append(.signal(signal, service: service)) }
+        submit { $0.events.append(.signal(signal, service: service, instance: $0.instances[service])) }
     }
 
     /// 等到此前递进来的都处理完(要停的停稳了、要起的拉起了)
@@ -134,7 +136,8 @@ public final class PluginService: Sendable {
 
     private func apply(_ event: Event, to machine: inout Machine) async {
         switch event {
-        case .signal(let signal, let service):
+        case .signal(let signal, let service, let instance):
+            guard machine.supervisions[service]?.instance == instance else { return }
             machine.supervisions[service]?.note(signal, at: clock.now())
         case .exited(let service, let instance, let reason):
             guard machine.supervisions[service]?.instance == instance else { return }
@@ -185,6 +188,7 @@ public final class PluginService: Sendable {
     private func spawn(_ spec: PluginProcessSpec, into machine: inout Machine) async {
         machine.instances += 1
         let (name, instance) = (spec.name, machine.instances)
+        inbox.withLock { $0.instances[name] = instance }
         do {
             let running = try await connection.spawn(spec) { [weak self] reason in
                 self?.submit { $0.events.append(.exited(service: name, instance: instance, reason: reason)) }
@@ -226,7 +230,10 @@ public final class PluginService: Sendable {
         machine.timer?.task.cancel()
         machine.timer = next.map { deadline in
             let task = Task { [weak self, clock] in
-                await clock.sleep(until: deadline)
+                // 睡的是单调时钟、比的是墙钟,可能早醒:没到点接着睡,不然这个时刻再没人来看
+                while !Task.isCancelled, clock.now() < deadline {
+                    await clock.sleep(until: deadline)
+                }
                 guard !Task.isCancelled else { return }
                 self?.submit { _ in }
             }

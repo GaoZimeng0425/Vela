@@ -42,11 +42,31 @@ private final class HandClock: PluginClock {
     }
 }
 
+/// 头一次睡会早醒(定时器按单调时钟走,能比墙钟早)
+private final class EarlyClock: PluginClock {
+    let hand = HandClock()
+    private let early = Mutex(true)
+
+    func now() -> Date { hand.now() }
+
+    func sleep(until deadline: Date) async {
+        let wakesEarly = early.withLock { early in
+            defer { early = false }
+            return early
+        }
+        if wakesEarly { return }
+        await hand.sleep(until: deadline)
+    }
+}
+
 private final class FakeConnection: PluginConnecting {
     struct Process: PluginRunning {
         let owner: FakeConnection
         let name: String
-        func stop() async { owner.log.withLock { $0.stopped.append(name) } }
+        func stop() async {
+            await owner.log.withLock { $0.duringStop }?()
+            owner.log.withLock { $0.stopped.append(name) }
+        }
     }
 
     struct Log {
@@ -54,6 +74,7 @@ private final class FakeConnection: PluginConnecting {
         var stopped: [String] = []
         var exits: [String: @Sendable (String) -> Void] = [:]
         var refusing = false
+        var duringStop: (@Sendable () async -> Void)?
     }
 
     let log = Mutex(Log())
@@ -190,6 +211,36 @@ struct PluginServiceTests {
         #expect(rig.failure?.attempt == 1)
     }
 
+    @Test("定时器比墙钟早醒:接着睡到点,照样重起")
+    func earlyWake() async {
+        let clock = EarlyClock()
+        let connection = FakeConnection()
+        let spec = PluginProcessSpec(name: "watch", command: "/bin/sh", arguments: [], environment: [:], actions: [])
+        let service = PluginService(launch: { .services([spec]) }, connection: connection, clock: clock)
+        service.start()
+        await service.settled()
+        connection.exit("watch")
+        await service.settled()
+        try? await Task.sleep(for: .milliseconds(100))
+        clock.hand.advance(2)
+        #expect(await TestWaits.until { connection.spawned.count == 2 })
+    }
+
+    @Test("停旧进程那几秒里旧进程的动静,不算到新进程头上")
+    func staleSignals() async {
+        let rig = await Rig().started()
+        let service = rig.service
+        rig.connection.log.withLock { $0.duringStop = { service.note(.posted, service: "watch") } }
+        rig.service.restart()
+        await rig.service.settled()
+        // 停的当中递进来的那一条排在下一圈,再等一次
+        await rig.service.settled()
+        #expect(rig.connection.spawned.count == 2)
+        #expect(rig.isLaunched)
+        await rig.note(.posted)
+        #expect(rig.service.state == .connected(services: 1))
+    }
+
     @Test("拉不起也照样退避")
     func spawnFails() async {
         let rig = Rig()
@@ -241,6 +292,8 @@ struct PluginServiceTests {
         let stale = rig.connection.log.withLock { $0.exits["b"] }
         await rig.exit("b")
         #expect(rig.failure?.reason.hasPrefix("「b」") == true)
+        // 组长退了,它起的子孙还要收
+        #expect(rig.connection.stopped == ["b"])
         await rig.advance(2)
         #expect(rig.connection.spawned == ["a", "b", "b"])
         stale?("退出码 1")
