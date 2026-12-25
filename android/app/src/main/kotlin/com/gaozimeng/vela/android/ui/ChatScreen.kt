@@ -115,6 +115,8 @@ fun ChatScreen(
     taskCard: (String) -> TaskCard? = { null },
     onOpenTask: (String) -> Unit = {},
     taskKinship: (TaskCard) -> TaskKinship = { TaskKinship.None },
+    /** 被别的页盖着(对话页一直留在底下,见 ui/nav/PageStack.kt):听写停掉,听到的留在输入框里 */
+    covered: Boolean = false,
 ) {
     val chatState by chat.chat.collectAsStateWithLifecycle()
     val pending by chat.pending.collectAsStateWithLifecycle()
@@ -128,6 +130,9 @@ fun ChatScreen(
         remember { DictationController(SystemDictationEngine(context.applicationContext)) }
     DisposableEffect(dictation) {
         onDispose { dictation.shutdown() }
+    }
+    LaunchedEffect(covered) {
+        if (covered) dictation.stop()
     }
 
     // 「权限与强度」面板盖住整屏,画在这一页的最上层;退出编辑(点消息列表收起键盘)见 ComposerBar 的说明

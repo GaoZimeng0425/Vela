@@ -85,6 +85,8 @@ fun ScanPairScreen(
     onBack: () -> Unit,
     onPairCode: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /** 还在最上面吗:返回了、认出来了,页还在淡出,相机这一刻就关 */
+    active: Boolean = true,
 ) {
     val context = LocalContext.current
     var permission by remember { mutableStateOf(cameraPermission(context)) }
@@ -108,6 +110,7 @@ fun ScanPairScreen(
 
     ScanPairLayout(
         camera = permission == CameraPermission.Granted,
+        paused = !active,
         notice = notice,
         onBack = onBack,
         onPairCode = onPairCode,
@@ -144,6 +147,7 @@ internal fun ScanPairLayout(
     onRetry: (() -> Unit)?,
     onOpenSettings: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    paused: Boolean = false,
 ) {
     val frameShape = RoundedCornerShape(DesignTokens.Radius.lg.dp)
 
@@ -166,7 +170,7 @@ internal fun ScanPairLayout(
                 contentAlignment = Alignment.Center,
             ) {
                 if (camera) {
-                    PairCamera(onPairCode = onPairCode, modifier = Modifier.fillMaxSize())
+                    if (!paused) PairCamera(onPairCode = onPairCode, modifier = Modifier.fillMaxSize())
                 } else {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(
