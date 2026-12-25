@@ -23,6 +23,8 @@ import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import com.gaozimeng.vela.android.ui.ApprovalStack
 import com.gaozimeng.vela.android.ui.components.BottomPanel
+import com.gaozimeng.vela.android.ui.theme.PROGRESS_THRESHOLD
+import com.gaozimeng.vela.android.ui.theme.velaSpatial
 
 /**
  * 放行到哪一页都看得见、答得了(docs/design/approval-card.md「手机上的放行卡」):对话页自己在输入条上方摆着那一叠;
@@ -89,7 +91,7 @@ internal fun ApprovalDock(
         last.state = state
         last.notice = notice
     }
-    val risen by animateFloatAsState(if (wanted) 1f else 0f, NavMotion.spatial(), NavMotion.FINE_THRESHOLD, label = "approvalDock")
+    val risen by animateFloatAsState(if (wanted) 1f else 0f, velaSpatial(), PROGRESS_THRESHOLD, label = "approvalDock")
     if (!wanted && risen <= 0f) return
 
     BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {

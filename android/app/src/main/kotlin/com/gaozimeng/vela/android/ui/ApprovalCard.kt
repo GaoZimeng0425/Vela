@@ -32,10 +32,11 @@ import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import com.gaozimeng.vela.android.ui.components.GlassCard
 import com.gaozimeng.vela.android.ui.components.PressTarget
-import com.gaozimeng.vela.android.ui.nav.NavMotion
+import com.gaozimeng.vela.android.ui.components.rememberHaptics
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
+import com.gaozimeng.vela.android.ui.theme.velaEffects
 import kotlinx.coroutines.delay
 
 /**
@@ -119,7 +120,7 @@ private fun NoticeEffects(
     alone: Boolean,
     onDismiss: () -> Unit,
 ) {
-    val haptics = rememberCardHaptics()
+    val haptics = rememberHaptics()
     LaunchedEffect(notice) {
         if (notice != null) haptics.reject()
     }
@@ -145,7 +146,7 @@ fun ApprovalCard(
     moreInitiallyOpen: Boolean = false,
 ) {
     var moreOpen by rememberSaveable(card.requestId) { mutableStateOf(moreInitiallyOpen) }
-    val fill by animateColorAsState(if (highlighted) VelaColors.fillActive else VelaColors.fill, NavMotion.effects(), label = "cardFill")
+    val fill by animateColorAsState(if (highlighted) VelaColors.fillActive else VelaColors.fill, velaEffects(), label = "cardFill")
     GlassCard(modifier = modifier.fillMaxWidth(), fill = fill) {
         Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {

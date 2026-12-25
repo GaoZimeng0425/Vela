@@ -4,28 +4,40 @@ import android.graphics.Shader
 import android.os.Build
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.ui.theme.GlassBlurRadius
+import com.gaozimeng.vela.android.ui.theme.SCRIM_VEIL_ALPHA
+import com.gaozimeng.vela.android.ui.theme.ScrimFade
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import kotlin.math.roundToInt
 
 /**
- * 浮在滚动内容上的层的身后(DESIGN.md「Mobile (Android)」的「墨玻璃」第 1 条):
- * Android 12(API 31)起把身后的内容真的糊开——列表先把每帧内容记进一个 [GraphicsLayer]
- * (见 [recordForScrim]),这一层照自己所在的位置把对应的那一块画出来,外面包系统的
- * RenderEffect 模糊;更早的系统没有模糊,退成「从透明到底色 backdrop 的短渐变」做过渡,
- * 叠色、边与光照旧,只是不糊。渐变的高度、模糊的半径在 `VelaTheme.kt` 的常量里。
+ * 浮在滚动内容上的层的身后(DESIGN.md「Mobile (Android)」的「墨玻璃」第 1 条)。
+ *
+ * 这一条自己的范围里,身后的字不许透上来和它的字叠在一起(2026-12-25 用户真机截图):
+ * - 没有系统模糊的(Android 11 及以下):铺实的底色;
+ * - Android 12(API 31)起:把身后的内容真的糊开——列表先把每帧内容记进一个 [GraphicsLayer]
+ *   (见 [recordForScrim]),这一层照自己所在的位置把对应的那一块画出来、外面包系统的 RenderEffect 模糊,
+ *   上面再压一层底色([SCRIM_VEIL_ALPHA])。
+ * 两种都只在朝着消息的外沿留 [ScrimFade] 高的一小段渐变,内容从这一段没进去。
  */
 fun Modifier.recordForScrim(
     layer: GraphicsLayer?,
@@ -43,25 +55,37 @@ fun Modifier.recordForScrim(
     }
 
 /**
- * 取层时整条录制层要往上挪多少。顶上的那条贴着屏幕顶,取层最上面这块,不用挪;底上的那条取层最下面这块。
- * 底上的那条不贴屏幕底时(对话页底部那一叠垫在键盘上,[bottomLift] 是它的底边离屏幕底多远),
- * 取层要跟着抬同样的距离:糊出来的才是它身后真正的那一块,不然糊到的是键盘底下的内容。
- * [boxHeight] 是画的时候量的,带小数;[layerHeight]、[bottomLift] 是整像素。
+ * 取层时整条录制层要往上挪多少:顶上的那条贴着屏幕顶,取层最上面这块,不用挪;底上的那条贴着屏幕底,取层最下面这块。
+ * [boxHeight] 是画的时候量的,带小数;[layerHeight] 是整像素。
  */
 internal fun scrimLayerOffsetY(
     fromTop: Boolean,
     layerHeight: Int,
     boxHeight: Float,
-    bottomLift: Int,
-): Float = if (fromTop) 0f else -(layerHeight - boxHeight - bottomLift)
+): Float = if (fromTop) 0f else -(layerHeight - boxHeight)
+
+/** 整条实、外沿一小段淡出:[fromTop] 的外沿在下,否则在上 */
+private fun DrawScope.scrimBrush(
+    fromTop: Boolean,
+    color: Color,
+): Brush {
+    val solid = if (size.height > 0f) (1f - ScrimFade.toPx() / size.height).coerceIn(0f, 1f) else 0f
+    val clear = color.copy(alpha = 0f)
+    return if (fromTop) {
+        Brush.verticalGradient(0f to color, solid to color, 1f to clear)
+    } else {
+        Brush.verticalGradient(0f to clear, 1f - solid to color, 1f to color)
+    }
+}
 
 /**
- * 一条浮层的身后:整条宽、贴着屏幕的一条。API 31+ 且 [blurEnabled](底下确实有内容)时,
- * 从 [layer] 里画出自己这块(整条在屏幕顶上取 `fromTop = true`,在底上取 `false`),糊开;
- * 否则画 [fromTop] 定向的短渐变。模糊只糊「身后」那一块:它是单独的一层,[content]
- * (浮层自己的叠色、边与光)画在它上面,不参与模糊。
+ * 一条浮层与它的身后:整条宽、贴着屏幕的一边(`fromTop = true` 贴顶,`false` 贴底——屏幕底,连键盘与导航栏
+ * 让出的那一段都在里面,由 [content] 自己垫)。[content] 之外往消息那边多出 [ScrimFade] 高的渐变,
+ * 这一段算在这一条的高度里:列表照它留白,停住时第一条、最后一条都不在渐变里。
  *
- * [bottomLift]:底上的那条离屏幕底多远(px),被键盘或别的东西垫起来时给;顶上的那条不用。
+ * 实底那一段也接住点击(渐变那一段不接):身后的消息看不见,就不该点得中。
+ *
+ * 这里不裁 [content]:命令弹窗、换挡的小卡从输入条往上长,会伸到这一条的外面。
  */
 @Composable
 fun ScrimBack(
@@ -69,45 +93,46 @@ fun ScrimBack(
     blurEnabled: Boolean,
     fromTop: Boolean,
     modifier: Modifier = Modifier,
-    bottomLift: Int = 0,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val blur = blurEnabled && layer != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    Box(modifier.clipToBounds()) {
+    Box(modifier) {
         if (blur) {
             Box(
                 Modifier
                     .matchParentSize()
-                    .graphicsLayer {
-                        val radius = GlassBlurRadius.toPx()
-                        renderEffect =
-                            android.graphics.RenderEffect
-                                .createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
-                                .asComposeRenderEffect()
-                    }
-                    .drawBehind {
-                        // 这一条贴着屏幕边:顶上的取层最上面这块,底下的取最下面这块;
-                        // 底下的那条被垫起来时(键盘),取层跟着抬,见 scrimLayerOffsetY
-                        val dy = scrimLayerOffsetY(fromTop, layer!!.size.height, size.height, bottomLift)
-                        translate(0f, dy) { drawLayer(layer) }
+                    // 糊开的那一块也要在外沿淡出:单独成一层再按渐变抠
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .clipToBounds()
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(scrimBrush(fromTop, Color.Black), blendMode = BlendMode.DstIn)
                     },
-            )
-        } else {
-            // 没有模糊的那一档:从透明到底色的短渐变
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .drawBehind {
-                        val brush =
-                            if (fromTop) {
-                                Brush.verticalGradient(listOf(VelaColors.backdrop, VelaColors.backdrop.copy(alpha = 0f)))
-                            } else {
-                                Brush.verticalGradient(listOf(VelaColors.backdrop.copy(alpha = 0f), VelaColors.backdrop))
-                            }
-                        drawRect(brush)
-                    },
-            )
+            ) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .graphicsLayer {
+                            val radius = GlassBlurRadius.toPx()
+                            renderEffect =
+                                android.graphics.RenderEffect
+                                    .createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
+                                    .asComposeRenderEffect()
+                        }
+                        .drawBehind {
+                            translate(0f, scrimLayerOffsetY(fromTop, layer!!.size.height, size.height)) { drawLayer(layer) }
+                        },
+                )
+            }
         }
-        content()
+        Box(
+            Modifier
+                .matchParentSize()
+                .drawBehind { drawRect(scrimBrush(fromTop, VelaColors.backdrop.copy(alpha = if (blur) SCRIM_VEIL_ALPHA else 1f))) },
+        )
+        val solid = Modifier.padding(top = if (fromTop) 0.dp else ScrimFade, bottom = if (fromTop) ScrimFade else 0.dp)
+        // 看不见的也点不中:实底把落在它上面的手指接住,不漏给身后的消息。渐变那一段还看得见底下,放过
+        Box(Modifier.matchParentSize().then(solid).pointerInput(Unit) {})
+        Box(solid, content = content)
     }
 }

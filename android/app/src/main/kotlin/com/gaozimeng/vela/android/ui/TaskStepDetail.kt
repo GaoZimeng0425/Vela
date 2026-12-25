@@ -31,10 +31,11 @@ import com.gaozimeng.vela.android.tasks.stepUsageLine
 import com.gaozimeng.vela.android.ui.components.BottomPanel
 import com.gaozimeng.vela.android.ui.components.IconAction
 import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
-import com.gaozimeng.vela.android.ui.nav.NavMotion
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
+import com.gaozimeng.vela.android.ui.theme.PROGRESS_THRESHOLD
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
+import com.gaozimeng.vela.android.ui.theme.velaSpatialSlow
 
 /**
  * 步全文的底部弹层:身后先压暗(玻璃的压暗那档),面板([BottomPanel])从底上升起;
@@ -93,7 +94,7 @@ internal fun TaskStepDetailHost(
 ) {
     val last = remember { mutableStateOf(detail) }
     if (detail != null) last.value = detail
-    val risen by animateFloatAsState(if (detail != null) 1f else 0f, NavMotion.page, NavMotion.FINE_THRESHOLD, label = "stepDetail")
+    val risen by animateFloatAsState(if (detail != null) 1f else 0f, velaSpatialSlow(), PROGRESS_THRESHOLD, label = "stepDetail")
     BackHandler(enabled = detail != null, onBack = onClose)
     val showing = last.value ?: return
     if (detail == null && risen <= 0f) return

@@ -2,6 +2,7 @@ package com.gaozimeng.vela.android.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -39,6 +40,7 @@ import com.gaozimeng.vela.android.proto.ToolCategory
 import com.gaozimeng.vela.android.proto.ToolGroup
 import com.gaozimeng.vela.android.proto.TurnHeader
 import com.gaozimeng.vela.android.proto.UserInput
+import com.gaozimeng.vela.android.ui.menu.ChatMenuButton
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.VelaTheme
 import kotlinx.coroutines.CoroutineScope
@@ -293,6 +295,11 @@ private fun historyState(): ConversationState {
     )
 }
 
+/** 对话页右上角的菜单,预览里只画、不接去处 */
+internal val previewMenu: @Composable RowScope.() -> Unit = {
+    ChatMenuButton(deviceDetail = "测试的 Mac", onOpenBoard = {}, onOpenConversations = {}, onOpenDevices = {}, onStartOver = {})
+}
+
 /** 对话页 · 空列表 */
 @Preview(name = "Chat · Empty", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
 @Composable
@@ -303,6 +310,7 @@ internal fun ChatEmptyPreview() {
             linkState = LinkState.Connected("100.119.43.15:7791", version, SINCE, SINCE),
             macName = "测试的 Mac",
             onOpenStatus = {},
+            topBarActions = previewMenu,
             now = SINCE + 125_000L,
         )
     }
@@ -318,6 +326,7 @@ internal fun ChatHistoryCollapsedPreview() {
             linkState = LinkState.Connected("100.119.43.15:7791", version, SINCE, SINCE),
             macName = "测试的 Mac",
             onOpenStatus = {},
+            topBarActions = previewMenu,
             now = SINCE + 125_000L,
         )
     }
@@ -335,6 +344,7 @@ internal fun ChatTurnExpandedPreview() {
             linkState = LinkState.Connected("100.119.43.15:7791", version, SINCE, SINCE),
             macName = "测试的 Mac",
             onOpenStatus = {},
+            topBarActions = previewMenu,
             now = SINCE + 125_000L,
         )
     }
@@ -353,6 +363,7 @@ internal fun ChatToolGroupExpandedPreview() {
             linkState = LinkState.Connected("100.119.43.15:7791", version, SINCE, SINCE),
             macName = "测试的 Mac",
             onOpenStatus = {},
+            topBarActions = previewMenu,
             now = SINCE + 125_000L,
         )
     }
@@ -389,6 +400,7 @@ internal fun ChatRunningDraftPreview() {
             linkState = LinkState.Connected("100.119.43.15:7791", version, SINCE, SINCE),
             macName = "测试的 Mac",
             onOpenStatus = {},
+            topBarActions = previewMenu,
             now = SINCE + 125_000L,
         )
     }
@@ -404,6 +416,7 @@ internal fun ChatDisconnectedPreview() {
             linkState = LinkState.Unreachable(tried = 2),
             macName = "测试的 Mac",
             onOpenStatus = {},
+            topBarActions = previewMenu,
         )
     }
 }

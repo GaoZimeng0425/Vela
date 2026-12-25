@@ -6,6 +6,7 @@ import com.gaozimeng.vela.android.approvals.ApprovalCenter
 import com.gaozimeng.vela.android.approvals.ApprovalEnding
 import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.chat.ChatModel
+import com.gaozimeng.vela.android.chat.ChatNotice
 import com.gaozimeng.vela.android.chat.ConversationState
 import com.gaozimeng.vela.android.commands.CommandModel
 import com.gaozimeng.vela.android.data.Pairing
@@ -88,7 +89,10 @@ internal class VelaAppFixture(
             ConversationStream(scope, link, initialState = ConversationState(rows = (1L..rows).map { said(it, "第 $it 句话") })),
         )
     val tasks = seededTasks(tasks)
-    val commands = CommandModel(scope, CommandClient(link), onNotice = {})
+
+    /** 命令没做成时说的话 */
+    val notices = mutableListOf<ChatNotice>()
+    val commands = CommandModel(scope, CommandClient(link), onNotice = { notices += it })
     val answerer = FakeAnswerer()
     val approvals = ApprovalCenter(scope).also { it.attach(answerer) }
 

@@ -42,6 +42,8 @@ import com.gaozimeng.vela.android.ui.StartScreen
 import com.gaozimeng.vela.android.ui.StatusScreen
 import com.gaozimeng.vela.android.ui.TaskBoardScreen
 import com.gaozimeng.vela.android.ui.TaskDetailScreen
+import com.gaozimeng.vela.android.ui.chatStatusLabel
+import com.gaozimeng.vela.android.ui.menu.ChatMenuButton
 import com.gaozimeng.vela.android.ui.menu.ConversationsRoute
 import com.gaozimeng.vela.android.ui.nav.ApprovalDock
 import com.gaozimeng.vela.android.ui.nav.PageStack
@@ -177,6 +179,7 @@ fun VelaApp(
                 approvals = approvals,
                 taskState = taskState,
                 onBack = goBack,
+                onOpenConversations = { conversationsOpen.value = true },
             )
         }
 
@@ -242,6 +245,7 @@ private fun VelaPage(
     approvals: ApprovalCenter,
     taskState: TaskState,
     onBack: () -> Unit,
+    onOpenConversations: () -> Unit,
 ) {
     val linkState by model.linkState.collectAsStateWithLifecycle()
     val approvalState by approvals.state.collectAsStateWithLifecycle()
@@ -260,12 +264,12 @@ private fun VelaPage(
         is Page.Chat -> {
             val approvalNotice by approvals.notice.collectAsStateWithLifecycle()
             val highlight by model.highlight.collectAsStateWithLifecycle()
+            val health by chat.health.collectAsStateWithLifecycle()
             ChatScreen(
                 chat = chat,
                 linkState = linkState,
                 macName = page.pairing.macName,
                 onOpenStatus = model::openStatus,
-                onOpenBoard = model::openBoard,
                 commands = commands,
                 approvals = approvalState,
                 answeringIds = answering,
@@ -282,6 +286,15 @@ private fun VelaPage(
                 // 从对话页点进卡详情:返回键回到对话页(看板没开着,关掉详情就落回对话页)
                 onOpenTask = model::openTask,
                 covered = !onTop,
+                topBarActions = {
+                    ChatMenuButton(
+                        deviceDetail = "${page.pairing.macName ?: "Mac"} · ${chatStatusLabel(linkState, health).title}",
+                        onOpenBoard = model::openBoard,
+                        onOpenConversations = onOpenConversations,
+                        onOpenDevices = model::openStatus,
+                        onStartOver = commands::startOver,
+                    )
+                },
             )
         }
 
@@ -295,7 +308,7 @@ private fun VelaPage(
                 onBack = onBack,
             )
 
-        // 任务看板(从对话页顶栏进):在等的放行卡按任务号对到卡上,回答走放行中心
+        // 任务看板(从对话页右上角的菜单进):在等的放行卡按任务号对到卡上,回答走放行中心
         is Page.Board ->
             TaskBoardScreen(
                 model = tasks,

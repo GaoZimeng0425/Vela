@@ -104,6 +104,7 @@ internal fun ApprovalPendingCommandPreview() {
             linkState = LinkState.Connected("100.119.43.15:7791", linkVersion, MAC_NOW, MAC_NOW),
             macName = "测试的 Mac",
             onOpenStatus = {},
+            topBarActions = previewMenu,
             now = NOW,
             approvals = approvalState(
                 pending =
@@ -130,6 +131,7 @@ internal fun ApprovalPendingMinimalPreview() {
             linkState = LinkState.Connected("100.119.43.15:7791", linkVersion, MAC_NOW, MAC_NOW),
             macName = "测试的 Mac",
             onOpenStatus = {},
+            topBarActions = previewMenu,
             now = NOW,
             approvals = approvalState(
                 pending = listOf(card("req-2", question = "要读一下当前的开发分支,可以吗?")),
@@ -148,6 +150,7 @@ internal fun ApprovalStackPreview() {
             linkState = LinkState.Connected("100.119.43.15:7791", linkVersion, MAC_NOW, MAC_NOW),
             macName = "测试的 Mac",
             onOpenStatus = {},
+            topBarActions = previewMenu,
             now = NOW,
             approvals = approvalState(
                 pending =
@@ -171,6 +174,7 @@ internal fun ApprovalEndingPreview() {
             linkState = LinkState.Connected("100.119.43.15:7791", linkVersion, MAC_NOW, MAC_NOW),
             macName = "测试的 Mac",
             onOpenStatus = {},
+            topBarActions = previewMenu,
             now = NOW,
             approvals = approvalState(endings = listOf(ending("req-5", "超时按拒绝"))),
         )

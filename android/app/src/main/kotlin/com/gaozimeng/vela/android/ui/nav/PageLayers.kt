@@ -7,6 +7,9 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.gaozimeng.vela.android.ui.theme.PROGRESS_THRESHOLD
+import com.gaozimeng.vela.android.ui.theme.velaEffects
+import com.gaozimeng.vela.android.ui.theme.velaSpatialSlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -47,7 +50,7 @@ internal class PageLayer<T>(
     /** 已经不在那条路上,正在退场;走完就撤掉 */
     var leaving by mutableStateOf(false)
 
-    private val spring = if (motion == PageMotion.Fade) NavMotion.effects() else NavMotion.page
+    private val spring = if (motion == PageMotion.Fade) velaEffects() else velaSpatialSlow(PROGRESS_THRESHOLD)
     private var velocity = 0f
     private var run: Job? = null
 

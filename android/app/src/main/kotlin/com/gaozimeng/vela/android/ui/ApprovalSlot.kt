@@ -27,8 +27,9 @@ import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.approvals.ApprovalEnding
 import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.proto.ApprovalRequest
-import com.gaozimeng.vela.android.ui.nav.NavMotion
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
+import com.gaozimeng.vela.android.ui.theme.velaEffects
+import com.gaozimeng.vela.android.ui.theme.velaSpatial
 import kotlinx.coroutines.flow.first
 
 /**
@@ -85,8 +86,8 @@ internal fun MutableList<ApprovalSlot>.SlotView(
     key(slot.id) {
         AnimatedVisibility(
             visibleState = slot.shown,
-            enter = expandVertically(NavMotion.spatial(), expandFrom = Alignment.Top) + fadeIn(NavMotion.effects()),
-            exit = shrinkVertically(NavMotion.spatial(), shrinkTowards = Alignment.Top) + fadeOut(NavMotion.effects()),
+            enter = expandVertically(velaSpatial(), expandFrom = Alignment.Top) + fadeIn(velaEffects()),
+            exit = shrinkVertically(velaSpatial(), shrinkTowards = Alignment.Top) + fadeOut(velaEffects()),
         ) {
             // 格与格之间的空当算在格子里:收回去时一起收,底下那张不跳
             Box(Modifier.padding(top = DesignTokens.Spacing.sm.dp)) {
@@ -94,8 +95,8 @@ internal fun MutableList<ApprovalSlot>.SlotView(
                     targetState = slot.ending,
                     contentKey = { it != null },
                     transitionSpec = {
-                        fadeIn(NavMotion.effects()) togetherWith fadeOut(NavMotion.effects()) using
-                            SizeTransform(clip = false) { _, _ -> NavMotion.spatial() }
+                        fadeIn(velaEffects()) togetherWith fadeOut(velaEffects()) using
+                            SizeTransform(clip = false) { _, _ -> velaSpatial() }
                     },
                     label = "approvalSlot",
                 ) { content(it) }

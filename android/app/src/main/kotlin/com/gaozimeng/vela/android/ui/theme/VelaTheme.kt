@@ -1,7 +1,9 @@
 package com.gaozimeng.vela.android.ui.theme
 
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
@@ -118,6 +120,31 @@ fun <T> motion(spec: DesignTokens.MotionSpec): TweenSpec<T> = tween(
     easing = CubicBezierEasing(spec.x1, spec.y1, spec.x2, spec.y2),
 )
 
+/**
+ * 手机上位移、变形、显隐用的弹簧(docs/research/mobile-prd.md 第 6 节,曲线取自 Material 3 的 Standard 一套):
+ * 不设固定时长,走到一半再碰就从当下的位置与速度接着走。系统关了动画时 Compose 自己让它们直接到位。
+ * 颜色、按下变淡这类小反馈照旧用 [motion]。
+ */
+
+/** 快速位移:按钮、徽标、提示、箭头 */
+fun <T> velaSpatialFast(): SpringSpec<T> = spring(dampingRatio = SPATIAL_DAMPING, stiffness = 1400f)
+
+/** 默认位移:气泡、条、卡片、输入条变形、展开收起 */
+fun <T> velaSpatial(): SpringSpec<T> = spring(dampingRatio = SPATIAL_DAMPING, stiffness = 700f)
+
+/** 慢速位移:面板、整页。[visibilityThreshold]:差多少算到位,拿 0 到 1 的进度去移一整屏时给 [PROGRESS_THRESHOLD] */
+fun <T> velaSpatialSlow(visibilityThreshold: T? = null): SpringSpec<T> =
+    spring(dampingRatio = SPATIAL_DAMPING, stiffness = 300f, visibilityThreshold = visibilityThreshold)
+
+/** 显隐:透明度 */
+fun <T> velaEffects(): SpringSpec<T> = spring(dampingRatio = 1f, stiffness = 1600f)
+
+/** 位移弹簧的阻尼:几乎不回弹 */
+private const val SPATIAL_DAMPING = 0.9f
+
+/** 进度从 0 走到 1 移的是一整屏:差不到半个像素才算到位(默认的 0.01 在满屏宽上是十来个像素,收尾会跳一下) */
+const val PROGRESS_THRESHOLD = 0.0004f
+
 /** 点得到的范围不小于这个数(DESIGN.md「Mobile (Android)」的「触控」;Android 的无障碍准则) */
 val TouchTarget: Dp = 48.dp
 
@@ -141,12 +168,13 @@ val HighlightInset: Dp = 10.dp
 val GlassBlurRadius: Dp = 20.dp
 
 /**
- * 没有模糊的那一档(API 30 及以下),浮层身后「从透明到底色 backdrop」的渐变高度:
- * 顶栏一档、输入条一档(输入条底下要垫得更深),都从间距刻度推出。
+ * 浮层外沿的那一小段渐变:浮层自己的身后是实的(有模糊的系统上是模糊上再压一层),
+ * 只在朝着消息的那一边留这么高的过渡,内容在这一段里没进去。取间距刻度最大的一档。
  */
-val TopFadeHeight: Dp = DesignTokens.Spacing.xxl.dp * 2
+val ScrimFade: Dp = DesignTokens.Spacing.xxl.dp
 
-val InputFadeHeight: Dp = DesignTokens.Spacing.xxl.dp * 3
+/** 有模糊的系统上,糊开的内容上面再压多实的一层底色:糊开的字仍有明暗,不压的话标题与占位字读着费劲 */
+const val SCRIM_VEIL_ALPHA = 0.72f
 
 private val VelaColorScheme: ColorScheme = darkColorScheme(
     primary = VelaColors.primary,

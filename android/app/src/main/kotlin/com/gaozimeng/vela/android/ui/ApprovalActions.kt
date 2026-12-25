@@ -20,11 +20,13 @@ import com.gaozimeng.vela.android.proto.ApprovalRequest
 import com.gaozimeng.vela.android.ui.components.CapsuleButton
 import com.gaozimeng.vela.android.ui.components.CodeBlock
 import com.gaozimeng.vela.android.ui.components.IconAction
+import com.gaozimeng.vela.android.ui.components.rememberHaptics
 import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
-import com.gaozimeng.vela.android.ui.nav.NavMotion
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
+import com.gaozimeng.vela.android.ui.theme.velaEffects
+import com.gaozimeng.vela.android.ui.theme.velaSpatial
 
 /**
  * 放行的几样零件,对话页的放行卡([ApprovalCard])与任务卡上的放行条([TaskApprovalBar])共用
@@ -69,7 +71,7 @@ internal fun ApprovalActions(
     onAnswer: (ApprovalDecision) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val haptics = rememberCardHaptics()
+    val haptics = rememberHaptics()
     val gate = rememberAnswerGate()
     val answer: (ApprovalDecision) -> Unit = { decision ->
         if (gate.counts) {
@@ -80,8 +82,8 @@ internal fun ApprovalActions(
     Column(modifier.fillMaxWidth().answerGate(gate)) {
         AnimatedVisibility(
             visible = moreOpen && request.hasAlwaysScope(),
-            enter = expandVertically(NavMotion.spatial()) + fadeIn(NavMotion.effects()),
-            exit = shrinkVertically(NavMotion.spatial()) + fadeOut(NavMotion.effects()),
+            enter = expandVertically(velaSpatial()) + fadeIn(velaEffects()),
+            exit = shrinkVertically(velaSpatial()) + fadeOut(velaEffects()),
         ) {
             Column(Modifier.padding(bottom = DesignTokens.Spacing.sm.dp)) {
                 Text(text = request.alwaysScope, style = VelaType.caption, color = VelaColors.textSecondary)

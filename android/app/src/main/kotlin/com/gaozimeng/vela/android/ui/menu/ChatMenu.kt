@@ -35,14 +35,14 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.gaozimeng.vela.android.ui.components.IconAction
 import com.gaozimeng.vela.android.ui.components.PressTarget
+import com.gaozimeng.vela.android.ui.components.rememberHaptics
 import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
-import com.gaozimeng.vela.android.ui.nav.NavMotion
-import com.gaozimeng.vela.android.ui.rememberCardHaptics
 import com.gaozimeng.vela.android.ui.rememberTwoStep
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.Hairline
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
+import com.gaozimeng.vela.android.ui.theme.velaSpatial
 
 /**
  * 对话页右上角的「⋯」与它往下拉出的菜单(docs/design/chat-window.md「手机上的对话页」的「右上角菜单」):
@@ -65,7 +65,7 @@ fun ChatMenuButton(
     Box(modifier) {
         IconAction(icon = MaterialSymbols.MoreHoriz, contentDescription = "菜单", onClick = { open.targetState = true })
         if (open.currentState || open.targetState) {
-            val shown by rememberTransition(open, label = "chatMenu").animateFloat({ NavMotion.spatial() }, label = "shown") { if (it) 1f else 0f }
+            val shown by rememberTransition(open, label = "chatMenu").animateFloat({ velaSpatial() }, label = "shown") { if (it) 1f else 0f }
             Popup(
                 popupPositionProvider = BelowEnd,
                 onDismissRequest = { open.targetState = false },
@@ -109,7 +109,7 @@ internal fun ChatMenuPanel(
 ) {
     val shape = RoundedCornerShape(DesignTokens.Radius.xl.dp)
     val startOver = rememberTwoStep()
-    val haptics = rememberCardHaptics()
+    val haptics = rememberHaptics()
     Column(
         modifier
             .width(IntrinsicSize.Max)

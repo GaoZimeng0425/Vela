@@ -16,8 +16,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.gaozimeng.vela.android.ui.components.CapsuleButton
-import com.gaozimeng.vela.android.ui.nav.NavMotion
+import com.gaozimeng.vela.android.ui.components.rememberHaptics
 import com.gaozimeng.vela.android.ui.theme.VelaColors
+import com.gaozimeng.vela.android.ui.theme.velaEffects
+import com.gaozimeng.vela.android.ui.theme.velaSpatialFast
 import kotlinx.coroutines.delay
 
 /** 停掉一件任务要点两下:第一下按钮就地变成这几个字 */
@@ -71,7 +73,7 @@ internal fun StopTwice(
     icon: ImageVector? = null,
     idle: @Composable (onPress: () -> Unit) -> Unit,
 ) {
-    val haptics = rememberCardHaptics()
+    val haptics = rememberHaptics()
     val press = {
         if (step.press()) {
             haptics.heavy()
@@ -85,8 +87,8 @@ internal fun StopTwice(
         modifier = modifier,
         contentAlignment = Alignment.CenterEnd,
         transitionSpec = {
-            fadeIn(NavMotion.effects()) togetherWith fadeOut(NavMotion.effects()) using
-                SizeTransform(clip = false) { _, _ -> NavMotion.spatialFast() }
+            fadeIn(velaEffects()) togetherWith fadeOut(velaEffects()) using
+                SizeTransform(clip = false) { _, _ -> velaSpatialFast() }
         },
         label = "stopTwice",
     ) { armed ->
