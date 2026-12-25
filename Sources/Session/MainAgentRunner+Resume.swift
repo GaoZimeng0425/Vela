@@ -89,6 +89,7 @@ extension MainAgentRunner {
         adopt(target, backfill: .history)
         if let carried, let targetInbox = inbox { carryUnreadInputs(from: carried, to: targetInbox) }
         feed?.addNotice("已切回 \(Self.resumeTime(lastAt)) 的对话")
+        restorePreparingRows()
         if let old { await sessions.retire(old) }
         if let inbox, hasQueued(inbox) { startRun(session: target, inbox: inbox) }
         return .done

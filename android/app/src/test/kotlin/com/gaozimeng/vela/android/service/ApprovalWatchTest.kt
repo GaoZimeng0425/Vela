@@ -197,6 +197,27 @@ class ApprovalWatchTest {
             awaitUntil { links.all { it.state.value is LinkState.Unpaired } }
         }
 
+    /** 点了「断开」:与解除配对一样收摊;连上再接着守 */
+    @Test
+    fun pausingDetachesAndResumingWatchesAgain() =
+        runBlocking {
+            pairUp(approvalRequest("a"))
+            awaitUntil { notifier.shown.size == 1 }
+
+            store.setPaused(true)
+
+            awaitUntil { notifier.withdrawnAll > 0 }
+            assertEquals(ApprovalState(), center.state.value)
+            awaitUntil { links.all { it.state.value is LinkState.Unpaired } }
+
+            mac.scripts += { observer ->
+                observer.onNext(snapshotEvent(approvalRequest("b")))
+                mac.held += observer
+            }
+            store.setPaused(false)
+            awaitUntil { center.state.value.pending.map { it.requestId } == listOf("b") }
+        }
+
     private suspend fun awaitUntil(
         timeoutMs: Long = 5_000,
         predicate: () -> Boolean,
@@ -244,6 +265,11 @@ class ApprovalWatchTest {
 
         override suspend fun clear(): Boolean {
             current.value = null
+            return true
+        }
+
+        override suspend fun setPaused(paused: Boolean): Boolean {
+            current.value = current.value?.copy(paused = paused)
             return true
         }
 

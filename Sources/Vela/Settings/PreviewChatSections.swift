@@ -13,6 +13,12 @@ struct PreviewChatSections: View {
                 ForEach(samples.conversation.filter { !Self.isTool($0) }) { ChatRow(kind: $0.kind, time: $0.time) }
             }
         }
+        PreviewSection(title: "消息里的附件", caption: "随话带的图片出缩略图,别的出图标与名字;点一下在访达里找到它", ground: .window) {
+            MessageAttachments(attachments: [
+                .init(name: "周报.pdf", isImage: false, thumbnail: nil, originalPath: nil),
+                .init(name: "会议纪要", isImage: false, thumbnail: nil, originalPath: nil),
+            ])
+        }
         PreviewSection(title: "工具步骤", caption: "主 Agent 每调一次工具一行:成功、失败、还在做", ground: .window) {
             VStack(alignment: .leading, spacing: ActivityMetrics.rowSpacing) {
                 ForEach(steps) { step($0) }
@@ -76,7 +82,7 @@ private struct PreviewComposer: View {
 
     var body: some View {
         ComposerCard(input: samples.input, voice: samples.voice, permissions: samples.permissions, permissionMenuOpen: .constant(false),
-                     isRunning: false, isCovered: isCovered) { _ in }
+                     isRunning: false, isCovered: isCovered) { _, _ in }
             .disabled(true)
     }
 }

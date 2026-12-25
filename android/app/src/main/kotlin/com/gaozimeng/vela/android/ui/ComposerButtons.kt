@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -44,7 +45,7 @@ import com.gaozimeng.vela.android.ui.theme.TouchTarget
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
 import com.gaozimeng.vela.android.ui.theme.iconSize
-import com.gaozimeng.vela.android.ui.theme.motion
+import com.gaozimeng.vela.android.ui.theme.velaSpatial
 import com.gaozimeng.vela.android.voice.DictationController
 import com.gaozimeng.vela.android.voice.DictationState
 
@@ -78,7 +79,7 @@ private fun ComposerCircle(
     listening: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val width by animateDpAsState(if (listening) ComposerListeningWidth else ComposerButtonSize, motion(DesignTokens.Motion.stateChange), label = "width")
+    val width by animateDpAsState(if (listening) ComposerListeningWidth else ComposerButtonSize, velaSpatial(), label = "width")
     Box(
         Modifier
             .padding(horizontal = (TouchTarget - ComposerButtonSize) / 2)
@@ -97,7 +98,7 @@ private fun ComposerCircle(
     )
 }
 
-/** 权限档胶囊:展开时在「+」右边,写着当前档的名字(离开了标准档就用颜色提醒) */
+/** 权限档胶囊:收起、展开都在输入条最左边,一直写着现在哪一档(离开了标准档就用颜色提醒);点它开合换挡的小卡 */
 @Composable
 internal fun ComposerChip(
     text: String,
@@ -106,7 +107,7 @@ internal fun ComposerChip(
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(DesignTokens.Radius.full.dp)
-    PressTarget(onClick = onClick, modifier = modifier) {
+    PressTarget(onClick = onClick, modifier = modifier.semantics { contentDescription = "权限与强度,现在是$text" }) {
         Box(
             Modifier
                 .height(ComposerButtonSize)
@@ -164,6 +165,12 @@ internal fun DictationCircle(
         }
     }
 }
+
+/** 输入条里一粒圆按钮画出来多大:触控区让一圈 md(48 − 12 = 36)。参照上量到的就是 36 */
+internal val ComposerButtonSize: Dp = TouchTarget - DesignTokens.Spacing.md.dp
+
+/** 在听时麦克风那一粒从圆拉成长条(DESIGN.md「语音按钮」),宽两粒圆:十二根声纹条摊得开,不被圆边切掉 */
+internal val ComposerListeningWidth: Dp = ComposerButtonSize * 2
 
 /** 声纹条的画法:十二根,静音时也立着一点(照 Mac 的语音按钮) */
 private const val BAR_COUNT = 12

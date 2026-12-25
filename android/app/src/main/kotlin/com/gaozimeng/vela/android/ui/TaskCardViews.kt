@@ -2,31 +2,26 @@ package com.gaozimeng.vela.android.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -40,22 +35,17 @@ import com.gaozimeng.vela.android.tasks.TaskColumnGroup
 import com.gaozimeng.vela.android.tasks.TaskKinship
 import com.gaozimeng.vela.android.tasks.TaskLineage
 import com.gaozimeng.vela.android.tasks.TaskNotice
-import com.gaozimeng.vela.android.tasks.TaskStepDetail
 import com.gaozimeng.vela.android.tasks.currentStepText
 import com.gaozimeng.vela.android.tasks.instantText
 import com.gaozimeng.vela.android.tasks.stepLine
-import com.gaozimeng.vela.android.tasks.stepUsageLine
 import com.gaozimeng.vela.android.tasks.taskMetaLine
 import com.gaozimeng.vela.android.tasks.taskUsageLine
-import com.gaozimeng.vela.android.ui.components.CapsuleButton
-import com.gaozimeng.vela.android.ui.components.CodeBlock
 import com.gaozimeng.vela.android.ui.components.GlassCard
 import com.gaozimeng.vela.android.ui.components.IconAction
 import com.gaozimeng.vela.android.ui.components.PressTarget
 import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.Hairline
-import com.gaozimeng.vela.android.ui.theme.HighlightInset
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
 import com.gaozimeng.vela.android.ui.theme.iconSize
@@ -63,7 +53,7 @@ import com.gaozimeng.vela.android.ui.theme.iconSize
 /**
  * 任务卡与它的零件(DESIGN.md「Mobile (Android)」、docs/design/task-card.md):
  * 看板上的一张卡、状态徽标、放行条(与 Mac 的放行卡同一套零件,小一号,docs/design/approval-card.md)、
- * 步进行、经手记录、底部弹层的步全文。列名、失败那句、经手那句话都是 Mac 下发的,手机照着显示。
+ * 步进行、经手记录(一步的全文在 TaskStepDetail.kt)。列名、失败那句、经手那句话都是 Mac 下发的,手机照着显示。
  */
 
 /** 状态徽标的用色(Mac 任务卡同一套:等放行琥珀、进行中与已派蓝、完成绿、失败红、已停止不用色) */
@@ -98,8 +88,10 @@ private fun TaskBadge(
 }
 
 /**
- * 放行条:问的话、命令块、范围说明、一排按钮(拒绝在最左、放行在最右、「始终允许」夹在中间,
- * 说不清范围的不出中间那个)。按钮是全应用共用的胶囊按钮,剩余时间从截止时刻与 [now] 算。
+ * 放行条:徽标、剩余时间与「⋯」一行,问的话、命令块,底下拒绝与放行两粒;「始终允许」收在「⋯」里。
+ * 零件与对话页的放行卡同一套([ApprovalActions]),剩余时间从截止时刻与 [now] 算。
+ * [answering]:答了、回复还没回来,几粒按钮点不了。同一件任务接着挂出下一张时整条换新的:
+ * 连点的第二下、按着没松的那一下,都落不到下一张上。
  */
 @Composable
 fun TaskApprovalBar(
@@ -107,40 +99,24 @@ fun TaskApprovalBar(
     now: Long,
     onAnswer: (ApprovalDecision) -> Unit,
     modifier: Modifier = Modifier,
+    answering: Boolean = false,
 ) {
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-            TaskBadge(column = TaskColumn.TASK_COLUMN_AWAITING_APPROVAL, label = "待放行")
-            Text(text = remainingText(request.deadlineMs, now), style = VelaType.caption, color = VelaColors.textSecondary)
-        }
-        Text(text = request.question, style = VelaType.body, color = VelaColors.primary)
-        if (request.command.isNotEmpty()) CodeBlock(text = request.command)
-        if (request.hasAlwaysScope()) {
-            Text(text = request.alwaysScope, style = VelaType.caption, color = VelaColors.textSecondary)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-            val weight = Modifier.weight(1f)
-            CapsuleButton(
-                text = "拒绝",
-                onClick = { onAnswer(ApprovalDecision.APPROVAL_DECISION_DENY) },
-                modifier = weight,
-            )
-            if (request.hasAlwaysScope()) {
-                CapsuleButton(
-                    text = "始终允许",
-                    onClick = { onAnswer(ApprovalDecision.APPROVAL_DECISION_ALWAYS) },
-                    modifier = weight,
-                    background = VelaColors.amberTint,
-                    tint = VelaColors.amber,
+    key(request.requestId) {
+        var moreOpen by rememberSaveable { mutableStateOf(false) }
+        Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
+                TaskBadge(column = TaskColumn.TASK_COLUMN_AWAITING_APPROVAL, label = "待放行")
+                Text(
+                    text = remainingText(request.deadlineMs, now),
+                    style = VelaType.caption,
+                    color = VelaColors.textSecondary,
+                    modifier = Modifier.weight(1f),
                 )
+                ApprovalMore(request = request, open = moreOpen, onToggle = { moreOpen = !moreOpen })
             }
-            CapsuleButton(
-                text = "放行",
-                onClick = { onAnswer(ApprovalDecision.APPROVAL_DECISION_ALLOW) },
-                modifier = weight,
-                background = VelaColors.greenTint,
-                tint = VelaColors.green,
-            )
+            Text(text = request.question, style = VelaType.body, color = VelaColors.primary)
+            ApprovalCommand(request.command)
+            ApprovalActions(request = request, moreOpen = moreOpen, enabled = !answering, onAnswer = onAnswer)
         }
     }
 }
@@ -173,7 +149,9 @@ fun TaskCardView(
     kinship: TaskKinship = TaskKinship.None,
     onStopLeftover: (() -> Unit)? = null,
     stopping: Boolean = false,
+    answering: Boolean = false,
 ) {
+    val stopStep = rememberTwoStep()
     PressTarget(onClick = onOpen, modifier = modifier.fillMaxWidth()) {
         GlassCard(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -194,14 +172,17 @@ fun TaskCardView(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                TaskBadge(column = card.column, label = card.columnLabel)
+                // 停止键变成「真的停掉」时占掉徽标的地方:说明那几行不被挤窄
+                if (!stopStep.armed) TaskBadge(column = card.column, label = card.columnLabel)
                 if (onStop != null) {
-                    IconAction(
-                        icon = MaterialSymbols.StopCircle,
-                        contentDescription = kinship.stopHint,
-                        onClick = onStop,
-                        enabled = !stopping,
-                    )
+                    StopTwice(step = stopStep, enabled = !stopping, onStop = onStop) { press ->
+                        IconAction(
+                            icon = MaterialSymbols.StopCircle,
+                            contentDescription = kinship.stopHint,
+                            onClick = press,
+                            enabled = !stopping,
+                        )
+                    }
                 }
             }
             kinship.dispatcherLine?.let {
@@ -242,7 +223,7 @@ fun TaskCardView(
             // 等放行:卡上出放行条(同一件任务一次只挂一张,按任务号对上)
             if (pendingApproval != null && onAnswerApproval != null && pendingApproval.taskId == card.taskId) {
                 Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
-                TaskApprovalBar(request = pendingApproval, now = now, onAnswer = onAnswerApproval)
+                TaskApprovalBar(request = pendingApproval, now = now, onAnswer = onAnswerApproval, answering = answering)
             }
         }
     }
@@ -276,6 +257,7 @@ fun TaskColumnSection(
     onAnswer: ((ApprovalRequest, ApprovalDecision) -> Unit)? = null,
     lineage: TaskLineage = TaskLineage(group.cards),
     stopping: Set<String> = emptySet(),
+    answeringIds: Set<String> = emptySet(),
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
@@ -283,27 +265,31 @@ fun TaskColumnSection(
             Text(text = "${group.cards.size}", style = VelaType.caption, color = VelaColors.textTertiary)
         }
         group.cards.forEach { card ->
-            val pending = pendings.firstOrNull { it.taskId == card.taskId }
-            TaskCardView(
-                card = card,
-                now = now,
-                onOpen = { onOpenTask(card.taskId) },
-                onStop = if (isUnfinished(card.column)) {
-                    { onStopTask(card.taskId) }
-                } else {
-                    null
-                },
-                kinship = lineage.kinship(card),
-                onStopLeftover = { onStopTask(card.taskId) },
-                stopping = card.taskId in stopping,
-                pendingApproval = pending,
-                onAnswerApproval = if (pending != null && onAnswer != null) {
-                    val request = pending
-                    { decision: ApprovalDecision -> onAnswer(request, decision) }
-                } else {
-                    null
-                },
-            )
+            // 按任务号认卡:前面的卡走了、换了次序,停止键的两下、「⋯」的开合都跟着自己那件,不落到顶上来的那张
+            key(card.taskId) {
+                val pending = pendings.firstOrNull { it.taskId == card.taskId }
+                TaskCardView(
+                    card = card,
+                    now = now,
+                    onOpen = { onOpenTask(card.taskId) },
+                    onStop = if (isUnfinished(card.column)) {
+                        { onStopTask(card.taskId) }
+                    } else {
+                        null
+                    },
+                    kinship = lineage.kinship(card),
+                    onStopLeftover = { onStopTask(card.taskId) },
+                    stopping = card.taskId in stopping,
+                    answering = pending?.requestId in answeringIds,
+                    pendingApproval = pending,
+                    onAnswerApproval = if (pending != null && onAnswer != null) {
+                        val request = pending
+                        { decision: ApprovalDecision -> onAnswer(request, decision) }
+                    } else {
+                        null
+                    },
+                )
+            }
         }
     }
 }
@@ -425,68 +411,5 @@ fun TaskNoticeBar(
                 .border(Hairline, VelaColors.glassEdge, shape)
                 .padding(horizontal = DesignTokens.Spacing.lg.dp, vertical = DesignTokens.Spacing.sm.dp),
         )
-    }
-}
-
-/**
- * 步全文的底部弹层:身后先压暗(玻璃的压暗那档),面板从底上升起,纯黑的底、一圈细边、顶边受光;
- * 全文可以选,下面一行那一步的用量(没报不出)。点身后的暗处或右上角收掉。
- */
-@Composable
-fun TaskStepDetailSheet(
-    detail: TaskStepDetail,
-    onClose: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Box(modifier.fillMaxSize()) {
-        // 身后的暗:玻璃压暗最深的那一档,不用新造数
-        Box(
-            Modifier
-                .matchParentSize()
-                .background(Color(DesignTokens.Colors.Glass.shadeBottom))
-                .clickable(onClick = onClose),
-        )
-        val shape = RoundedCornerShape(topStart = DesignTokens.Radius.lg.dp, topEnd = DesignTokens.Radius.lg.dp)
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .fillMaxHeight(0.7f)
-                .clip(shape)
-                .background(VelaColors.backdrop)
-                .drawBehind {
-                    // 面板顶边受光那一条(GlassCard 同一张方子)
-                    val inset = HighlightInset.toPx()
-                    drawLine(
-                        color = VelaColors.glassHighlight,
-                        start = Offset(inset, Hairline.toPx() / 2),
-                        end = Offset(size.width - inset, Hairline.toPx() / 2),
-                        strokeWidth = Hairline.toPx(),
-                    )
-                }
-                .border(Hairline, VelaColors.glassEdge, shape)
-                .padding(DesignTokens.Spacing.lg.dp)
-                .navigationBarsPadding(),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(text = "这一步的全文", style = VelaType.bodyStrong, color = VelaColors.primary, modifier = Modifier.weight(1f))
-                IconAction(icon = MaterialSymbols.Close, contentDescription = "收起", onClick = onClose)
-            }
-            Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
-            if (detail.loading) {
-                Text(text = "读取中…", style = VelaType.body, color = VelaColors.textSecondary)
-            } else {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    SelectionContainer {
-                        Text(text = detail.text, style = VelaType.mono, color = VelaColors.primary)
-                    }
-                    if (detail.usage != null) {
-                        Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
-                        Text(text = stepUsageLine(detail.usage), style = VelaType.caption, color = VelaColors.textTertiary)
-                    }
-                    Spacer(Modifier.height(DesignTokens.Spacing.xxl.dp))
-                }
-            }
-        }
     }
 }

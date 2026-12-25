@@ -24,7 +24,7 @@ struct ChatWindowApprovalInputTests {
     @Test("盖着时按回车、空格、Tab:不发草稿,也不当成放行;答完焦点与光标回到原处,回车照常发送")
     func keysDoNothingWhileCovered() async throws {
         let sent = Sent()
-        try await ChatWindowApprovalProbe.run(onSend: { sent.texts.append($0) }) { probe in
+        try await ChatWindowApprovalProbe.run(onSend: { text, _ in sent.texts.append(text) }) { probe in
             let input = try await focus(probe, draft: "周报先别发", caret: 2)
             let task = await probe.ask("t1")
             await probe.settles { probe.item("放行")?.isEnabled == true }
@@ -44,7 +44,7 @@ struct ChatWindowApprovalInputTests {
     @Test("审批来的那一拍,界面还没换上审批卡:回车也不发草稿")
     func enterRightAsApprovalArrives() async throws {
         let sent = Sent()
-        try await ChatWindowApprovalProbe.run(onSend: { sent.texts.append($0) }) { probe in
+        try await ChatWindowApprovalProbe.run(onSend: { text, _ in sent.texts.append(text) }) { probe in
             _ = try await focus(probe, draft: "周报先别发", caret: 0)
             var pressed = false
             probe.approvals.onPending = { _ in
@@ -110,7 +110,7 @@ struct ChatWindowApprovalInputTests {
     @Test("第一张卡刚出来、最后一张刚收走时的连点:不误放行,也不误发草稿")
     func rapidClicksAroundTheCover() async throws {
         let sent = Sent()
-        try await ChatWindowApprovalProbe.run(onSend: { sent.texts.append($0) }) { probe in
+        try await ChatWindowApprovalProbe.run(onSend: { text, _ in sent.texts.append(text) }) { probe in
             probe.controller.input.draft = "周报先别发"
             await probe.settles { probe.item("发送")?.isEnabled == true }
             let send = try #require(probe.item("发送"))

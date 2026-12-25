@@ -18,7 +18,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.gaozimeng.vela.android.ui.theme.InputFadeHeight
+import com.gaozimeng.vela.android.ui.theme.ScrimFade
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -41,12 +41,12 @@ class ChatBottomDockTest {
     val compose = createComposeRule()
 
     /**
-     * 画上底部那一叠:底下是留白的页,输入条 [inputHeight] 高(默认与真的输入条同高),上面是 [cards] 张放行卡
+     * 画上底部那一叠:底下是留白的页,输入条 [inputHeight] 高,上面是 [cards] 张放行卡
      */
     private fun setDock(
         keyboard: Dp,
         cards: Int,
-        inputHeight: Dp = InputFadeHeight,
+        inputHeight: Dp = INPUT,
     ): Int {
         var reportedHeight = -1
         compose.setContent {
@@ -115,21 +115,21 @@ class ChatBottomDockTest {
 
         // 输入条贴着键盘:底边离屏幕底正好一个键盘的高度(只垫一次,不是两倍)
         assertEquals(px(KEYBOARD), gapBelowPx("input"))
-        // 输入条自己还是那么高,报给列表的高度不含键盘那一段
-        assertEquals(px(InputFadeHeight), heightPx("input"))
-        assertEquals(px(InputFadeHeight), reported)
+        // 输入条自己还是那么高;报给列表的高度多外沿那一段渐变,不含键盘那一段
+        assertEquals(px(INPUT), heightPx("input"))
+        assertEquals(px(INPUT) + px(ScrimFade), reported)
     }
 
     @Test
     fun manyApprovalsNeverSqueezeTheInputBarWhileKeyboardIsOpen() {
         setDock(keyboard = KEYBOARD, cards = 3)
 
-        assertEquals(px(InputFadeHeight), heightPx("input"))
+        assertEquals(px(INPUT), heightPx("input"))
         assertEquals(px(KEYBOARD), gapBelowPx("input"))
 
         // 放行卡只用剩下的高度(整叠 660dp 放不下):那一扇窗就是剩下的一块,放不下的在里面滚
         val (viewport, scrollRange) = approvalViewport()
-        assertEquals(rootHeightPx() - px(KEYBOARD) - px(InputFadeHeight).toFloat(), viewport.toFloat(), 2f)
+        assertEquals((rootHeightPx() - px(KEYBOARD) - px(INPUT) - px(ScrimFade)).toFloat(), viewport.toFloat(), 2f)
         assertTrue("放不下时要能滚,可滚的量是 $scrollRange", scrollRange > 0f)
     }
 
@@ -139,10 +139,10 @@ class ChatBottomDockTest {
         setDock(keyboard = 0.dp, cards = 4)
 
         assertEquals(0, gapBelowPx("input"))
-        assertEquals(px(InputFadeHeight), heightPx("input"))
+        assertEquals(px(INPUT), heightPx("input"))
 
         val (viewport, scrollRange) = approvalViewport()
-        assertEquals((rootHeightPx() - px(InputFadeHeight)).toFloat(), viewport.toFloat(), 2f)
+        assertEquals((rootHeightPx() - px(INPUT) - px(ScrimFade)).toFloat(), viewport.toFloat(), 2f)
         assertTrue(scrollRange > 0f)
     }
 
@@ -154,19 +154,8 @@ class ChatBottomDockTest {
         val (viewport, scrollRange) = approvalViewport()
         assertEquals(px(CARD_HEIGHT).toFloat(), viewport.toFloat(), 2f)
         assertEquals(0f, scrollRange, 0f)
-        // 没有键盘时那一叠至少有一道渐变那么高;有卡时就是卡加输入条的实高
-        assertEquals(px(CARD_HEIGHT) + px(InputFadeHeight), reported)
-    }
-
-    @Test
-    fun inputShorterThanTheFadeStillHugsTheBottom() {
-        // 输入条比那一叠的最低高度矮:多出来的留在输入条上面,输入条照旧贴着键盘
-        val reported = setDock(keyboard = KEYBOARD, cards = 0, inputHeight = SHORT_INPUT)
-
-        assertEquals(px(KEYBOARD), gapBelowPx("input"))
-        assertEquals(px(SHORT_INPUT), heightPx("input"))
-        // 报给列表的是那一叠的高度(最低一道渐变那么高),不是输入条自己的
-        assertEquals(px(InputFadeHeight), reported)
+        // 报给列表的是卡加输入条的实高,再加外沿那一小段渐变
+        assertEquals(px(CARD_HEIGHT) + px(INPUT) + px(ScrimFade), reported)
     }
 
     private companion object {
@@ -176,7 +165,7 @@ class ChatBottomDockTest {
         /** 一张放行卡大概的高度(徽标、问的话、三个按钮、剩余时间) */
         val CARD_HEIGHT = 220.dp
 
-        /** 比一道渐变还矮的输入条(只有一行字的时候) */
-        val SHORT_INPUT = 40.dp
+        /** 输入条连上下留白大概的高度 */
+        val INPUT = 80.dp
     }
 }

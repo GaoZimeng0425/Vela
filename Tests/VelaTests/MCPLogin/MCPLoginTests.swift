@@ -10,6 +10,8 @@ import TestWaits
 @Suite("MCP 网页登录", .timeLimit(.minutes(2)))
 struct MCPLoginTests {
     private let account = "mcp/lab/login/"
+    /// 等它到时限的那几条用的登录时限:到时限之前要走完前几步,整套一起跑时一步就可能要一两秒
+    private static let shortLimit: Duration = .seconds(5)
 
     private func rig(_ browser: FakeBrowser = FakeBrowser(), headers: [String: String] = [:], loginTimeout: Duration = .seconds(30),
                      _ change: (inout LoginWorld.Quirks) -> Void = { _ in }) async throws -> MCPLoginRig {
@@ -244,7 +246,7 @@ struct MCPLoginTests {
         case .noBrowser: .missing
         default: .follows
         }
-        let rig = try await rig(FakeBrowser(habit), loginTimeout: mishap == .timedOut ? .seconds(1) : .seconds(30)) {
+        let rig = try await rig(FakeBrowser(habit), loginTimeout: mishap == .timedOut ? Self.shortLimit : .seconds(30)) {
             $0.wrongState = mishap == .wrongState
             $0.denies = mishap == .denied
             $0.registers = mishap != .noRegistration
@@ -284,7 +286,7 @@ struct MCPLoginTests {
         "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server", "/register",
     ], [MCPLoginError.cancelled, .timedOut])
     func stopsBeforeBrowser(at step: String, ending: MCPLoginError) async throws {
-        let rig = try await rig(loginTimeout: ending == .timedOut ? .seconds(1) : .seconds(30)), gate = DispatchSemaphore(value: 0), turn = Turn()
+        let rig = try await rig(loginTimeout: ending == .timedOut ? Self.shortLimit : .seconds(30)), gate = DispatchSemaphore(value: 0), turn = Turn()
         rig.world.quirks.before = { if $0.path == step, turn.isFirst() { _ = gate.wait(timeout: .now() + 10) } }
         let login = Task { await rig.mounting.logIn("lab") }
         #expect(await TestWaits.until { rig.world.server.requests(step).count + rig.world.service.requests(step).count == 1 })
@@ -366,7 +368,7 @@ struct MCPLoginTests {
     func movedDuringLogin() async throws {
         let rig = try await rig(FakeBrowser(.idle)), browser = FakeBrowser()
         let login = Task { await rig.mounting.logIn("lab") }
-        #expect(await TestWaits.until { rig.browser.opened.count == 1 })
+        try #require(await TestWaits.until { rig.browser.opened.count == 1 })
         try rig.moveServer(to: "https://elsewhere.example.com/mcp")
         _ = await browser.open(rig.browser.opened[0])
         guard case .failure? = await TestWaits.value(login, within: .seconds(20)) else { Issue.record("地址换了还说成了"); return }

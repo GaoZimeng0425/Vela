@@ -126,8 +126,9 @@ final class AppEnvironment: ObservableObject {
     /// 对话窗口(菜单栏项与全局热键开关)
     lazy var chatWindow: ChatWindowController = ChatWindowController(
         feed: chatFeed, voice: chatVoice, clocks: turnClocks, permissions: permissionOptions, taskActions: agents.taskActions,
-        commands: composerCommands) { [weak self] text in
-            self?.sendTyped(text)
+        commands: composerCommands,
+        attachmentImage: { [sessions] name, session in sessions.imageURL(name: name, session: session) }) { [weak self] text, attachments in
+            self?.sendTyped(text, attachments: attachments)
         }
 
     /// 任务面板(菜单栏开关、换样式):干活 Agent 的任务卡单独放一处,能拖、能置顶、能关
@@ -138,6 +139,10 @@ final class AppEnvironment: ObservableObject {
         onText: { [weak self] text in self?.chatWindow.insertDictation(text) },
         onError: { [weak self] message in self?.chatFeed.addNotice(message) },
         stats: stats)
+    /// 会话附件目录里那张图的位置(对话窗口气泡的缩略图用)
+    private let sessions: AgentSessions
+    /// 这段文字写盘时会不会被抹密钥改掉(附件路径发出前据此换干净链接)
+    private let pathAltered: @Sendable (String) -> Bool
     let sound: any FeedbackSounding
     let stats: any UsageStatsRecording
     let shortcuts: any ShortcutsRunning
@@ -264,6 +269,8 @@ final class AppEnvironment: ObservableObject {
             reportSessionProblem("会话目录建不出来,这次启动的对话不会保存:\(error)")
             sessions = AgentSessions()
         }
+        self.sessions = sessions
+        self.pathAltered = { secrets.redactForDisk($0) != $0 }
         // 主 Agent 的记忆(ADR-0024 4.9):~/.vela/memory/ 下的 Markdown,进备份、不过期。会话清理前先对一遍记忆(先补后删,4.9 第 9 条)
         let memory = MemoryStore(directory: VelaHome.url("memory"))
         let memoryArchiver = MemoryArchiver(store: memory)
@@ -375,9 +382,11 @@ final class AppEnvironment: ObservableObject {
             _ = await upgrade.value
             sessions.excludeFromBackup()
             await sessions.prune(ensureArchived: ensureArchived)
+            AttachmentStore.standard.prune()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(86_400))
                 await sessions.prune(ensureArchived: ensureArchived)
+                AttachmentStore.standard.prune()
             }
         }
         // 两类 Agent(ADR-0024 第 6 节第 6 步):干活 Agent 一次性;主 Agent 是全机一份的长期会话,两类都能动手,
@@ -479,6 +488,7 @@ final class AppEnvironment: ObservableObject {
             // MCP 的钩子(ADR-0028 第 12 节):每轮开头挂;规则表换了版就摘掉重挂
             mountHooks: { events in await hooks.mount(events) },
             desktop: desktop, backgroundScripts: makeScripts)
+        main.seesImages = { [models] in models.runtime.seesImages }
         self.main = main
         // 设置页存下就换上:下一次请求用新的客户端,在途的用旧的跑完
         modelSettings = models.settings(announce: { notice.announce(.error($0, area: .node)) },
@@ -660,8 +670,8 @@ final class AppEnvironment: ObservableObject {
     // MARK: - 对话窗口
 
     /// 对话窗口发来的文字(见 `InputEntries.sendTyped`)
-    func sendTyped(_ text: String) {
-        agents.entries.sendTyped(text)
+    func sendTyped(_ text: String, attachments: [InputAttachment] = []) {
+        agents.entries.sendTyped(text, attachments: attachments, altered: pathAltered)
     }
 
     /// Esc / 点按热键(ADR-0024 4.4 第 6、7 条):收音中的会话作废,主 Agent 停当前这一轮;不碰任务

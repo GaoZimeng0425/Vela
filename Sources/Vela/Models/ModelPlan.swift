@@ -103,6 +103,8 @@ struct ModelPlan {
         case .unconfigured: vision = UnconfiguredModel()
         case .target(let target): vision = wrapping(Self.lookClient(target, transport))
         }
+        // 决策模型自己能看图:不套分流,否则「更早的图去掉」会让它追问时看不到刚才那张
+        if imageRoute == .brain { return (text, vision) }
         return (ImageRoutingModel(text: text, image: image), vision)
     }
 

@@ -8,6 +8,7 @@ final class ModelRuntime: @unchecked Sendable {
     private struct State {
         var brain: any LanguageModel
         var vision: (any LanguageModel)?
+        var seesImages: Bool
         var decisionModelName: String?
         var contextWindow: Int
         var problems: [String]
@@ -43,6 +44,8 @@ final class ModelRuntime: @unchecked Sendable {
     var brain: any LanguageModel { SwitchingModel { [self] in current.brain } }
     var vision: any LanguageModel { SwitchingModel { [self] in current.vision ?? UnconfiguredModel() } }
     var hasVision: Bool { current.vision != nil }
+    /// 用户附的图有没有地方看:决策模型自己能看,或另配了看图模型
+    var seesImages: Bool { current.seesImages }
     var decisionModelName: String? { current.decisionModelName }
     var contextWindow: Int { current.contextWindow }
     var problems: [String] { current.problems }
@@ -61,7 +64,7 @@ final class ModelRuntime: @unchecked Sendable {
         (stored + plan.keys).filter { !$0.isEmpty }.forEach(watch)
         let models = plan.models(transport: transport, wrapping: wrapping)
         let decision = config.decision.flatMap(config.entry)?.model
-        return State(brain: models.brain, vision: models.vision, decisionModelName: decision?.id,
+        return State(brain: models.brain, vision: models.vision, seesImages: plan.imageRoute != .none, decisionModelName: decision?.id,
                      contextWindow: decision?.contextWindow ?? ModelPreferences.defaultContextWindow,
                      problems: plan.problems)
     }

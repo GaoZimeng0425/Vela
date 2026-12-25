@@ -27,6 +27,13 @@ struct ModelPlanTests {
         #expect(try await traffic(Fixtures.config()) == [flash, flash, flash])
     }
 
+    @Test("决策模型自己能看图:之前附的图仍在请求里,不被「更早的图去掉」拿掉")
+    func brainKeepsEarlierImages() async throws {
+        let wire = Wire()
+        let models = ModelPlan(config: Fixtures.config(), keys: try Fixtures.resolver()).models(transport: wire.transport) { $0 }
+        #expect(!(models.brain is ImageRoutingModel))
+    }
+
     @Test("指定看图模型:带图与 look 发它的地址、key、名字")
     func separate() async throws {
         #expect(try await traffic(Fixtures.config(decision: "text", vision: Fixtures.eyes))

@@ -1,4 +1,5 @@
 import Foundation
+import SessionCore
 
 // 循环的十四个点(ADR-0028 第 3 节):能做决定的事件,与它们各自的结论类型。事件实例与共用的协议在 `LoopEvents.swift`
 
@@ -75,11 +76,17 @@ public struct RunDidStart: LoopEvent, Equatable {
 public struct OpeningInput: Sendable, Equatable {
     /// 收件口里那条的事件 id;不是从收件口来的(干活 Agent 的任务说明)为 nil
     public let id: String?
-    public let text: String
+    /// 入账的内容块:正文之外还可能带图片与附件块
+    public let content: [ContentBlock]
+    public var text: String { SessionRequestAssembly.text(of: content) }
+
+    public init(id: String?, content: [ContentBlock]) {
+        self.id = id
+        self.content = content
+    }
 
     public init(id: String?, text: String) {
-        self.id = id
-        self.text = text
+        self.init(id: id, content: [.text(TextBlock(text: text))])
     }
 }
 

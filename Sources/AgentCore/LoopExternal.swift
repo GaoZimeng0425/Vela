@@ -487,6 +487,9 @@ private func item(_ item: ConversationItem) -> JSONValue {
     switch item {
     case .user(let text):
         return .object(["role": .string("user"), "text": .string(text)])
+    case .userWithImages(let text, let images):
+        // 只给张数:base64 塞进钩子载荷又大又没用
+        return .object(["role": .string("user"), "text": .string(text), "images": .number(Double(images.count))])
     case .observation(let observation):
         var fields = HookWire.fields(observationJSON(observation)) ?? [:]
         fields["role"] = .string("observation")

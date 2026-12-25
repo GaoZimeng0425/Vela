@@ -218,7 +218,9 @@ final class PhoneConversationSource: RemoteConversationSource {
             if let toolGroup { $0.grouping.toolGroup = toolGroup }
             switch message.kind {
             case .user(let text, let source):
-                $0.user.text = text
+                // 手机端不画附件,正文后补一行名字(proto 不改)
+                let names = message.attachments.map(\.file.name).joined(separator: "、")
+                $0.user.text = [text, names.isEmpty ? "" : "附件:" + names].filter { !$0.isEmpty }.joined(separator: "\n")
                 $0.user.source = Self.proto(source)
                 $0.user.sourceLabel = source.labelName
             case .assistant(let text):

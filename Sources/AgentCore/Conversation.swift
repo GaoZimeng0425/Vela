@@ -31,10 +31,25 @@ public struct AssistantMessage: Sendable, Equatable, Codable {
     }
 }
 
+/// 用户随一句话附的图(对话窗口的附件)。
+public struct UserImage: Sendable, Equatable, Codable {
+    /// 会话附件目录里的文件名
+    public let name: String
+    /// nil = 该带但没取字节(只为记账,或文件没了)
+    public let jpeg: Data?
+
+    public init(name: String, jpeg: Data?) {
+        self.name = name
+        self.jpeg = jpeg
+    }
+}
+
 /// 会话日志的一条记录。
 public enum ConversationItem: Sendable, Equatable, Codable {
     /// 用户输入(话语/指令)
     case user(String)
+    /// 带图的用户输入。另开一个 case 而不是改 `.user`:旧记录的编码逐字不变
+    case userWithImages(String, [UserImage])
     /// 传感器观察(屏幕/环境)
     case observation(Observation)
     /// 模型回复

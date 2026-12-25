@@ -199,6 +199,16 @@ struct PhoneConversationSourceTests {
         #expect(snapshot.rows.contains { $0.assistant.markdown == "你好呀" })
     }
 
+    @Test("带附件的话:正文后补一行附件名;没打字就只有这一行")
+    func attachmentLine() throws {
+        let rig = try Rig()
+        let files = [InputAttachment(path: "/a.png", name: "a.png", kind: .image),
+                     InputAttachment(path: "/b.pdf", name: "b.pdf", kind: .file)]
+        rig.feed.addUnsentInput(id: "1", text: "看", source: .phone, attachments: files)
+        rig.feed.addUnsentInput(id: "2", text: "", source: .phone, attachments: [files[0]])
+        #expect(rig.source.snapshot().rows.map(\.user.text) == ["看\n附件:a.png、b.pdf", "附件:a.png"])
+    }
+
     @Test("「待发送」行:来源手机、标记待发送;发出后被删")
     func unsentRowComesAndGoes() async throws {
         let rig = try Rig()
@@ -338,10 +348,10 @@ struct PhoneConversationSourceTests {
     @Test("对话窗口接的是注入的共享计时对象(窗口与适配器同一份)")
     func windowSharesClocks() {
         let monitor = TurnClockMonitor()
-        let controller = ChatWindowController(feed: ChatFeed(), voice: makeVoice(), clocks: monitor) { _ in }
+        let controller = ChatWindowController(feed: ChatFeed(), voice: makeVoice(), clocks: monitor) { _, _ in }
         #expect(controller.clocks === monitor)
         // 没接(测试构造)自己造一份,不看着列表
-        let plain = ChatWindowController(feed: ChatFeed(), voice: makeVoice()) { _ in }
+        let plain = ChatWindowController(feed: ChatFeed(), voice: makeVoice()) { _, _ in }
         #expect(plain.clocks !== monitor)
     }
 

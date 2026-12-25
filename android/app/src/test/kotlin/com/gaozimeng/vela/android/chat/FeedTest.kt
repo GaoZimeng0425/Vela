@@ -220,11 +220,12 @@ class FeedTest {
             feed(*rows),
         )
 
-        // 点开工具组:每一行露出来
+        // 点开工具组:组头留着(原地再点就收起),每一行跟在它底下
         assertEquals(
             listOf(
                 FeedItem.RowItem(rows[0]),
                 FeedItem.TurnHeader(turnId = 1, label = "已处理", expanded = false),
+                FeedItem.ToolGroup(groupId = 2, summary = "已查阅 2 项", icon = ToolCategory.TOOL_CATEGORY_LOOK_UP, rows = listOf(rows[1], rows[2]), expanded = true),
                 FeedItem.RowItem(rows[1]),
                 FeedItem.RowItem(rows[2]),
                 FeedItem.RowItem(rows[3]),
@@ -242,7 +243,7 @@ class FeedTest {
                 running = true,
                 draft = "正在写",
                 pending = listOf(PendingSend("req-1", "插队的话")),
-                notice = ChatNotice.SendFailed,
+                notice = ChatNotice.StopFailed,
                 expanded = emptySet(),
             )
 
@@ -252,7 +253,7 @@ class FeedTest {
                 FeedItem.Running,
                 FeedItem.Draft("正在写"),
                 FeedItem.Pending(PendingSend("req-1", "插队的话")),
-                FeedItem.Notice(ChatNotice.SendFailed),
+                FeedItem.Notice(ChatNotice.StopFailed),
             ),
             items,
         )

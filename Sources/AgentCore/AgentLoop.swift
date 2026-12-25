@@ -240,7 +240,8 @@ public struct AgentLoop: Sendable {
         var stepOutcomes: [CallOutcome] = []
         /// 这一步回复里的调用(中止时给还没有结果的补配对)
         var stepCalls: [ToolCall] = []
-        let start = try SessionRequestAssembly.history(of: session, images: images)
+        // 这里只用已用过的调用 id,不取图的字节
+        let start = try SessionRequestAssembly.history(of: session, images: NoSessionImages())
         /// 日志里已用过的调用 id:模型(或客户端的兜底)给了重复的就改写,任务卡、步骤全文都按调用 id 对步
         var usedCallIDs = start.usedCallIDs
         let modelLabel = modelName ?? Self.unspecifiedModel
@@ -273,15 +274,17 @@ public struct AgentLoop: Sendable {
         }
 
         /// 用户的话入账:开场输入、插队、挂钩追加的都是 `user/message`。挂钩追加的带是哪个挂钩加的(在消息来源里)。
-        func recordUser(_ text: String, id: String, hook: String? = nil) throws {
-            try put(.userMessage(UserMessage(id: id, content: [.text(TextBlock(text: text))],
+        func recordUser(_ content: [ContentBlock], id: String, hook: String? = nil) throws {
+            try put(.userMessage(UserMessage(id: id, content: content,
                                              source: SessionRequestAssembly.userSource(hook: hook))),
                     surfaceOp: .append)
         }
 
         /// 挂钩追加的条目(只许是用户角色的话,带是哪个挂钩加的)
         func recordAdded(_ added: AddedEntries) async throws {
-            for entry in added.entries { try recordUser(entry.text, id: UUID().uuidString, hook: entry.hook) }
+            for entry in added.entries {
+                try recordUser([.text(TextBlock(text: entry.text))], id: UUID().uuidString, hook: entry.hook)
+            }
         }
 
         /// 回复入账:`assistant/message`,带逐字流与用量。被打断的半句带 `interrupted`。
@@ -544,7 +547,7 @@ public struct AgentLoop: Sendable {
         /// 一轮开头的输入入账。不播报「读进输入」:它不是从插队格读走的
         func admit(_ input: OpeningInput) async throws {
             let added = try await events.emit(InputDidArrive(text: input.text, id: input.id, seq: session.seq.value, opening: true))
-            try recordUser(input.text, id: input.id ?? UUID().uuidString)
+            try recordUser(input.content, id: input.id ?? UUID().uuidString)
             try await recordAdded(added)
         }
 

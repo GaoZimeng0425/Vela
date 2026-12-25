@@ -15,13 +15,17 @@ public struct MainAgentInput: Sendable, Equatable {
     public let source: ChatFeed.Source
     /// 这条输入的回应要不要念出来(根事件是语音的才念;其余只上屏)
     public let speaks: Bool
+    /// 用户随这句话附上的文件。`text` 里不含列它们的那一段:那要等图存完才写得出
+    public let attachments: [PreparedAttachment]
 
-    public init(id: String, text: String, display: String, source: ChatFeed.Source, speaks: Bool) {
+    public init(id: String, text: String, display: String, source: ChatFeed.Source, speaks: Bool,
+                attachments: [PreparedAttachment] = []) {
         self.id = id
         self.text = text
         self.display = display
         self.source = source
         self.speaks = speaks
+        self.attachments = attachments
     }
 
     /// 运行中来时进哪一格(4.4 第 1 条):人说的插队(next-step,下一个步边界读到),其余排队(next-turn,这一轮做完一条开一轮)
@@ -34,7 +38,8 @@ public struct MainAgentInput: Sendable, Equatable {
     /// 只进账,消息列表与记笔记认的原话不带它。
     public static func person(id: String, source: ChatFeed.Source, transcript: String, said: String? = nil,
                               skillNote: String = "", selection: String = "",
-                              omittedSelectionLength: Int = 0) -> MainAgentInput {
+                              omittedSelectionLength: Int = 0,
+                              attachments: [PreparedAttachment] = []) -> MainAgentInput {
         var body = said ?? PointingMessage.render(transcript: transcript, pointed: [])
         if !skillNote.isEmpty { body += "\n" + skillNote }
         if !selection.isEmpty {
@@ -43,8 +48,11 @@ public struct MainAgentInput: Sendable, Equatable {
             body += "\n\(selectionHeader):选中了 \(omittedSelectionLength) 字,超过上限,没带上"
         }
         return MainAgentInput(id: id, text: EventInputLabel.render(source: source, title: id, body: body),
-                              display: transcript, source: source, speaks: source == .voice)
+                              display: transcript, source: source, speaks: source == .voice, attachments: attachments)
     }
+
+    /// 附件那一段的开头(消息列表回填时按它切掉,只显示原话)
+    static let attachmentHeader = "用户附上的文件"
 
     /// 选区那一段的开头(消息列表回填时按它切掉,只显示原话)
     static let selectionHeader = "用户选中的文字"
@@ -186,6 +194,13 @@ public final class MainAgentRunner {
     private var turnOpeners: [String: MainAgentInput] = [:]
     /// 有运行在跑
     public var isRunning: Bool { active != nil }
+    /// 手动停止的次数与最后一次的时刻:收输入的一方据此放弃停止之前发出、还没进收件口的话
+    public internal(set) var stopCount = 0
+    var stoppedAt: TimeInterval?
+    /// 备料中的话(按输入 id):还没进收件口,列表里那一行是临时的
+    var preparing: [String: PreparingInput] = [:]
+    /// 现在带图的请求有没有地方看(组装根接线;没接按看得见)
+    public var seesImages: @MainActor () -> Bool = { true }
     /// 忙闲变化:开始跑 true、全部收尾 false(组装根据此在运行期占用 Esc 当停止键)
     public var onRunningChanged: (@MainActor (Bool) -> Void)?
     /// 输入那一轮结束(读进账的那一轮收尾,或被手动停止作废):组装根据此释放它的产出句柄
@@ -303,13 +318,16 @@ public final class MainAgentRunner {
     public func receive(_ input: MainAgentInput) -> Bool {
         // 收下了才记「见过」:没收下的(建不出会话、写不进收件口)不留记号,之后重投还收得进
         guard !hasReceived(input.id), let (session, inbox) = current() else { return false }
+        // 存图失败在 `content` 里面接住:放到下面这个 catch 里,磁盘满就成了「这条输入没收下」
+        let content = Self.content(of: input) { try sessions.images.put($0, session: session.id, name: $1) }
         do {
-            try inbox.append(input.target, UserMessage(id: input.id, content: [.text(TextBlock(text: input.text))], source: .user))
+            try inbox.append(input.target, UserMessage(id: input.id, content: content, source: .user))
         } catch {
             DebugLog.write("主 Agent 收不下输入 \(input.id):\(error)")
             feed?.addNotice("这条输入没收下:\(error.localizedDescription)")
             return false
         }
+        noticePictures(of: input, in: content)
         _ = remember(input.id)
         queued[input.id] = input
         if input.source.isPerson {
@@ -363,7 +381,8 @@ public final class MainAgentRunner {
 
     /// 上次进程留下的、却从没进过收件口的事件(用户的话、Webhook、定时):不自动处理,消息列表上补一行「未处理」
     public func showUnprocessed(_ input: MainAgentInput, recordedAt: TimeInterval) {
-        feed?.addUnprocessedInput(text: input.display, source: input.source, recordedAt: recordedAt)
+        feed?.addUnprocessedInput(text: input.display, source: input.source, recordedAt: recordedAt,
+                                  attachments: input.attachments.map(\.attachment))
     }
 
     /// 输入 id(`event:<序号>`)里的序号(主 Agent 的节点适配器算重放起点也用它)
@@ -374,6 +393,7 @@ public final class MainAgentRunner {
     /// 手动停止(Esc / 点按热键,ADR-0024 4.4 第 7 条):当场作废两格里没读的、取消这次运行,在途的手动压缩也取消;
     /// 在跑的任务不受影响。之后来的话开新的一轮,不落进要作废的格子
     public func stop() {
+        stopPreparing()
         if let inbox {
             let discarded = ((try? inbox.nextStep) ?? []) + ((try? inbox.nextTurn) ?? [])
             do {
@@ -534,7 +554,7 @@ public final class MainAgentRunner {
             // 这一轮开头的输入由循环入账(ADR-0028 第 1 节第 11 条)
             let outcome = try await scoped(profile) {
                 try await loop.run(session, opening: opening.map {
-                    OpeningInput(id: $0.id, text: SessionRequestAssembly.text(of: $0.content))
+                    OpeningInput(id: $0.id, content: $0.content)
                 })
             }
             // 结局映射(ADR-0026 4.2):输出被截断也算一个结局(消息列表的提示在 ChatFeed.endTurn);
@@ -714,8 +734,9 @@ public final class MainAgentRunner {
     }
 
     /// 这一轮在回应用户的话,或还有收下了、没轮到的用户的话
-    private func refreshAnsweringPerson() {
+    func refreshAnsweringPerson() {
         let answering = turnAnswersPerson || !waitingPersonInputIDs.isEmpty
+            || preparing.values.contains { !$0.stopped }
         guard isAnsweringPerson != answering else { return }
         isAnsweringPerson = answering
         onAnsweringPersonChanged?(answering)
