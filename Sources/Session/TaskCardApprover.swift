@@ -34,6 +34,8 @@ public final class TaskCardApprover: ObservableObject {
         public let conversationScope: String
         /// false = 不出「放行」(只问前台)
         public let offersOnce: Bool
+        /// true = 点「放行」还会把一部分记到这场对话
+        public let onceAlsoRemembers: Bool
         /// 挂出来的时刻
         public let createdAt: Date
         /// 到这一刻没人答就按拒绝收尾(挂出后一个时限)
@@ -208,6 +210,7 @@ public final class TaskCardApprover: ObservableObject {
         let card = Pending(requestID: request.id, taskID: taskID, reason: request.ask.reason,
                            alwaysScope: request.ask.alwaysScope, conversationScope: request.ask.conversationScope,
                            offersOnce: request.ask.offersOnce,
+                           onceAlsoRemembers: request.ask.onceAlsoRemembers,
                            createdAt: now, deadline: now.addingTimeInterval(timeout / .seconds(1)))
         pending.append(card)
         request.timer = Task { [weak self, timeout, sleep] in

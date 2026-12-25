@@ -50,8 +50,9 @@ private fun card(
     command: String = "",
     alwaysScope: String? = null,
     task: String = "任务-$id",
-    conversationScope: String? = "「本次一直同意」:这场对话里跑普通命令不再问",
+    conversationScope: String? = "「本次一直同意」会记到这场对话结束:普通命令",
     onceNotOffered: Boolean = false,
+    onceAlsoRemembers: Boolean = false,
 ): ApprovalRequest {
     val builder =
         ApprovalRequest
@@ -66,6 +67,7 @@ private fun card(
     alwaysScope?.let { builder.setAlwaysScope(it) }
     conversationScope?.let { builder.setConversationScope(it) }
     builder.setOnceNotOffered(onceNotOffered)
+    builder.setOnceAlsoRemembers(onceAlsoRemembers)
     return builder.build()
 }
 
@@ -100,7 +102,7 @@ private fun approvalState(
     return state
 }
 
-/** 对话页 · 放行卡:问的话、命令块、剩余时间、「⋯」与底下两粒按钮 */
+/** 对话页 · 放行卡:问的话、范围说明、命令块、剩余时间与底下几粒按钮(范围句照 Mac 实际发的写法) */
 @Preview(name = "Approval · Pending with command", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
 @Composable
 internal fun ApprovalPendingCommandPreview() {
@@ -119,7 +121,7 @@ internal fun ApprovalPendingCommandPreview() {
                         "req-1",
                         question = "要在仓库根目录跑 scripts/build-app.sh 重新构建并重启 Vela,可以吗?",
                         command = "scripts/build-app.sh --sign VelaDev",
-                        alwaysScope = "以后在这个仓库跑构建脚本都放行",
+                        alwaysScope = "「始终允许」会记住:命令头「scripts/build-app.sh」",
                     ),
                 ),
             ),
@@ -161,7 +163,7 @@ internal fun ApprovalStackPreview() {
             approvals = approvalState(
                 pending =
                 listOf(
-                    card("req-3", question = "要删掉 .worktree 里的旧分支,可以吗?", alwaysScope = "以后删已合并的分支都放行"),
+                    card("req-3", question = "要删掉 .worktree 里的旧分支,可以吗?", alwaysScope = "「始终允许」会记住:命令头「git branch」"),
                     card("req-4", question = "要往缓存目录写临时文件,可以吗?"),
                 ),
             ),
@@ -215,7 +217,7 @@ internal fun ApprovalFourChoicesPreview() {
                 "req-6",
                 question = "要整理下载目录:按月归档 PDF、删掉一个月前的安装包,可以吗?",
                 command = longCommand,
-                alwaysScope = "「始终允许」:以后在下载目录里跑同样的命令都放行",
+                alwaysScope = "「始终允许」会记住:命令头「set」",
             ),
             serverOffsetMs = OFFSET_MS,
             answering = false,
@@ -237,9 +239,34 @@ internal fun ApprovalOnceNotOfferedPreview() {
             card(
                 "req-8",
                 question = "要用前台操作「访达」吗?会占用你的键盘鼠标,同意后这场对话里不再问",
-                alwaysScope = "「始终允许」:以后用前台都不再问",
-                conversationScope = "「本次一直同意」:这场对话里用前台不再问",
+                alwaysScope = "「始终允许」会记住:任何应用的前台操作",
+                conversationScope = "「本次一直同意」会记到这场对话结束:任何应用的前台操作",
                 onceNotOffered = true,
+            ),
+            serverOffsetMs = OFFSET_MS,
+            answering = false,
+            highlighted = false,
+            onAnswer = { _, _ -> },
+            nowMs = NOW,
+            modifier = Modifier.padding(DesignTokens.Spacing.lg.dp),
+        )
+    }
+}
+
+/** 放行卡 · 含前台的合卡,范围句最长的那种:没有「始终允许」,「放行」还会把前台记到这场对话 */
+@Preview(name = "Approval · Combined with foreground", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
+@Composable
+internal fun ApprovalCombinedPreview() {
+    VelaTheme {
+        ApprovalCard(
+            card =
+            card(
+                "req-9",
+                question = "这个脚本要用前台,会占用你的键盘鼠标,同意后这场对话里不再问;要执行命令吗?",
+                command = "sudo osascript -e 'tell application \"访达\" to activate'",
+                conversationScope =
+                "「本次一直同意」会记到这场对话结束:提权或改系统的命令、看不清做什么的命令、能操作别的应用的脚本、任何应用的前台操作。点「放行」:前台整场都同意,其余只这一次",
+                onceAlsoRemembers = true,
             ),
             serverOffsetMs = OFFSET_MS,
             answering = false,
@@ -269,7 +296,7 @@ internal fun ApprovalDockPreview() {
             ApprovalDock(
                 state =
                 approvalState(
-                    pending = listOf(card("req-7", question = "要整理下载目录,可以吗?", command = longCommand, alwaysScope = "以后都放行")),
+                    pending = listOf(card("req-7", question = "要整理下载目录,可以吗?", command = longCommand, alwaysScope = "「始终允许」会记住:命令头「set」")),
                 ),
                 visible = true,
                 answeringIds = emptySet(),

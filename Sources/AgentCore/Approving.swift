@@ -29,15 +29,18 @@ public struct ApprovalRequest: Sendable {
     public let alwaysScope: String?
     /// false 时不出「放行」(只问前台)
     public let offersOnce: Bool
+    /// 点「放行」还会把一部分记到这场对话(合卡且含前台)
+    public let onceAlsoRemembers: Bool
     /// 卡上每一类此刻是否都已同意
     public let covered: @Sendable () -> Bool
 
     public init(reason: String, conversationScope: String = "", alwaysScope: String? = nil, offersOnce: Bool = true,
-                covered: @escaping @Sendable () -> Bool = { false }) {
+                onceAlsoRemembers: Bool = false, covered: @escaping @Sendable () -> Bool = { false }) {
         self.reason = reason
         self.conversationScope = conversationScope
         self.alwaysScope = alwaysScope
         self.offersOnce = offersOnce
+        self.onceAlsoRemembers = onceAlsoRemembers
         self.covered = covered
     }
 }

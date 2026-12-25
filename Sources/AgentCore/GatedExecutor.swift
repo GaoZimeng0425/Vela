@@ -133,6 +133,7 @@ public actor GatedExecutor: ToolExecuting {
         return ApprovalRequest(
             reason: card.reason, conversationScope: card.conversationScope,
             alwaysScope: permissions == nil ? nil : card.alwaysScope, offersOnce: card.offersOnce,
+            onceAlsoRemembers: card.onceAlsoRemembers,
             covered: { asks.allSatisfy { conversation.decision(for: $0.kind.key) == true } })
     }
 

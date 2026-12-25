@@ -3,12 +3,15 @@ package com.gaozimeng.vela.android.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
@@ -23,9 +26,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** 放行卡:长命令不顶走按钮、几粒按钮的次序与范围说明、放不下换行、答了就不能再点 */
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w360dp-h760dp-port-xhdpi")
 class ApprovalCardTest {
     @get:Rule
@@ -109,17 +114,42 @@ class ApprovalCardTest {
         compose.onNodeWithText("放行").assertIsDisplayed()
     }
 
-    /** 字放大到两倍:放不下就换行,每粒的字仍是一行,触控高度不缩 */
     @Test
-    @Config(qualifiers = "w320dp-h760dp-port-xhdpi", fontScale = 2f)
-    fun largeTextWrapsTheButtonsInsteadOfBreakingTheLabels() {
+    @Config(qualifiers = "w320dp-h760dp-port-xhdpi", fontScale = 1.3f)
+    fun labelsStayWholeOnANarrowPhone() = assertEveryLabelOnOneLine()
+
+    @Test
+    @Config(qualifiers = "w360dp-h760dp-port-xhdpi", fontScale = 1.5f)
+    fun labelsStayWholeWithLargeText() = assertEveryLabelOnOneLine()
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-port-xhdpi", fontScale = 2f)
+    fun labelsStayWholeWithTheLargestText() = assertEveryLabelOnOneLine()
+
+    /** 半行放不下最长的那个标签就一粒一行:每个标签仍是一行字,触控高度不缩 */
+    private fun assertEveryLabelOnOneLine() {
         state = ApprovalState(pending = listOf(request("r1", scope = ALWAYS_SCOPE, conversation = CONVERSATION_SCOPE)))
         show()
-        val heights = LABELS.map { compose.onNodeWithText(it).getUnclippedBoundsInRoot().height }
-        heights.forEach {
-            assertEquals("有的按钮字被折成两行:$heights", heights.first().value, it.value, 1f)
-            assertTrue("触控高度不够:$it", it >= 48.dp)
+        LABELS.forEach { label ->
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose
+                .onNodeWithText(label, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals("「$label」折行了", 1, layouts.single().lineCount)
+            assertTrue(compose.onNodeWithText(label).getUnclippedBoundsInRoot().height >= 48.dp)
         }
+    }
+
+    /** 范围说明在命令上方,按钮挨着命令:滚到看得见按钮时命令还在眼前 */
+    @Test
+    fun theScopesSitAboveTheCommandAndTheButtonsFollowIt() {
+        state = ApprovalState(pending = listOf(request("r1", command = "echo 1", conversation = CONVERSATION_SCOPE)))
+        show()
+        val scope = compose.onNodeWithText(CONVERSATION_SCOPE).getUnclippedBoundsInRoot()
+        val command = compose.onNodeWithText("echo 1").getUnclippedBoundsInRoot()
+        val deny = compose.onNodeWithText("拒绝").getUnclippedBoundsInRoot()
+        assertTrue("范围说明应在命令上方", scope.bottom <= command.top)
+        assertTrue("按钮应紧挨着命令:${deny.top - command.bottom}", deny.top - command.bottom < 32.dp)
     }
 
     @Test

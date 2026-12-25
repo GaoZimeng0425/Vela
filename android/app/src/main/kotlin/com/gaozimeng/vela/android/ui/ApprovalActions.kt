@@ -1,20 +1,19 @@
 package com.gaozimeng.vela.android.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.approvals.withVisibleMarks
 import com.gaozimeng.vela.android.proto.ApprovalDecision
@@ -34,8 +33,6 @@ import com.gaozimeng.vela.android.ui.theme.VelaType
 /** 命令最多露出这么多行,再长的在块里滚:按钮一直在卡内 */
 internal const val APPROVAL_COMMAND_LINES = 6
 
-private const val BUTTONS_PER_ROW = 2
-
 /** 要放行的那条命令;没有就不出 */
 @Composable
 internal fun ApprovalCommand(command: String) {
@@ -47,21 +44,29 @@ internal class CommandSight {
     var seen = true
 }
 
-/** 问的话与命令块;[sight] 盯着其中要放行的那一块 */
+/**
+ * 卡上要看的几样:问的话、范围说明、命令块。范围说明在命令上方,按钮紧跟命令——字放大、地方矮时,
+ * 滚到看得见按钮,命令还在眼前。没有命令的,要看的是问的话,范围说明挪到问话上方,同样让它挨着按钮。
+ * [sight] 盯着要放行的那一块(命令;没有命令的是问的话)。
+ */
 @Composable
 internal fun ApprovalAsked(
-    question: String,
-    command: String,
+    request: ApprovalRequest,
     sight: CommandSight,
 ) {
+    val command = request.command
     val watched = Modifier.onGloballyPositioned { sight.seen = it.boundsInWindow().height > 0f }
+    if (command.isEmpty()) ApprovalScopes(request)
     Text(
-        text = question.withVisibleMarks(),
+        text = request.question.withVisibleMarks(),
         style = VelaType.body,
         color = VelaColors.primary,
         modifier = if (command.isEmpty()) watched else Modifier,
     )
-    if (command.isNotEmpty()) Box(watched) { ApprovalCommand(command) }
+    if (command.isNotEmpty()) {
+        ApprovalScopes(request)
+        Box(watched) { ApprovalCommand(command) }
+    }
 }
 
 /** 卡底的一粒:答什么、写什么、什么颜色 */
@@ -93,19 +98,16 @@ private fun ApprovalScopes(request: ApprovalRequest) {
             request.conversationScope.takeIf { request.hasConversationScope() },
         )
     if (scopes.isEmpty()) return
-    Column(
-        modifier = Modifier.padding(bottom = DesignTokens.Spacing.sm.dp),
-        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp),
-    ) {
+    Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp)) {
         scopes.forEach { Text(text = it.withVisibleMarks(), style = VelaType.caption, color = VelaColors.primary) }
     }
 }
 
 /**
- * 卡底的选择:范围说明在上,几粒按钮在下,一行至多两粒、占满;一行放不下两粒(字放大、屏窄)就一粒一行,不截字。
+ * 卡底的选择:一行两粒、占满;最长的那个标签半行放不下(字放大、屏窄)就一粒一行,不把字折成两行。
  * 按下到回复回来之前([enabled] 为假)几粒一起变灰、不可点;刚出现、刚被挪了位时点了不算([AnswerGate])。
+ * 要放行的那件事整个滚出了眼前([sight])时点了也不算,说一声让人先看。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ApprovalActions(
     request: ApprovalRequest,
@@ -116,31 +118,61 @@ internal fun ApprovalActions(
 ) {
     val haptics = rememberHaptics()
     val gate = rememberAnswerGate()
-    val answer: (ApprovalDecision) -> Unit = { decision ->
-        if (gate.counts && sight?.seen != false) {
-            if (decision == ApprovalDecision.APPROVAL_DECISION_DENY) haptics.reject() else haptics.confirm()
-            onAnswer(decision)
+    val context = LocalContext.current
+    val answer: (ApprovalDecision) -> Unit = answer@{ decision ->
+        if (!gate.counts) return@answer
+        if (sight?.seen == false) {
+            haptics.reject()
+            val unseen = if (request.command.isEmpty()) "问话" else "命令"
+            Toast.makeText(context, "先看一眼上面的$unseen", Toast.LENGTH_SHORT).show()
+            return@answer
+        }
+        if (decision == ApprovalDecision.APPROVAL_DECISION_DENY) haptics.reject() else haptics.confirm()
+        onAnswer(decision)
+    }
+    PairedRows(modifier.fillMaxWidth().answerGate(gate)) {
+        choicesOf(request).forEach { choice ->
+            CapsuleButton(
+                text = choice.label,
+                onClick = { answer(choice.decision) },
+                background = choice.background,
+                tint = choice.tint,
+                enabled = enabled,
+                wide = true,
+            )
         }
     }
-    Column(modifier.fillMaxWidth().answerGate(gate)) {
-        ApprovalScopes(request)
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp),
-            verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp),
-            maxItemsInEachRow = BUTTONS_PER_ROW,
-        ) {
-            choicesOf(request).forEach { choice ->
-                CapsuleButton(
-                    text = choice.label,
-                    onClick = { answer(choice.decision) },
-                    // 最小宽度按整句字算:放不下就换到下一行,而不是把字挤成两截
-                    modifier = Modifier.width(IntrinsicSize.Max).weight(1f),
-                    background = choice.background,
-                    tint = choice.tint,
-                    enabled = enabled,
-                    wide = true,
-                )
+}
+
+/**
+ * 一行两个、平分宽度,落单的那个占满整行;只要有一个的内容半行放不下,就全部一个一行。
+ * 量的是每个孩子不折行时要多宽,所以字号、屏宽怎么变都算得准。
+ */
+@Composable
+private fun PairedRows(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Layout(content = content, modifier = modifier) { measurables, constraints ->
+        val gap = DesignTokens.Spacing.sm.dp.roundToPx()
+        val width = constraints.maxWidth
+        val half = (width - gap) / 2
+        val pairs = measurables.all { it.maxIntrinsicWidth(Constraints.Infinity) <= half }
+        val rows =
+            measurables.chunked(if (pairs) 2 else 1).map { row ->
+                val each = (width - gap * (row.size - 1)) / row.size
+                row.map { it.measure(Constraints.fixedWidth(each)) }
+            }
+        val heights = rows.map { row -> row.maxOf { it.height } }
+        layout(width, heights.sum() + gap * (rows.size - 1).coerceAtLeast(0)) {
+            var y = 0
+            rows.forEachIndexed { index, row ->
+                var x = 0
+                row.forEach {
+                    it.placeRelative(x, y)
+                    x += it.width + gap
+                }
+                y += heights[index] + gap
             }
         }
     }

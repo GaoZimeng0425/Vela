@@ -47,6 +47,8 @@ public struct GateChain: Sendable {
         let alwaysScope: String?
         /// 只问前台时 false:不出「放行」
         let offersOnce: Bool
+        /// 有「放行」,而点它还会把前台那一类记到这场对话
+        let onceAlsoRemembers: Bool
     }
 
     static func card(_ asks: [GateAsk]) -> Card {
@@ -65,7 +67,8 @@ public struct GateChain: Sendable {
         return Card(reason: detail.map { "\(question)\n\($0)" } ?? question,
                     conversationScope: scope,
                     alwaysScope: offersAlways ? unique(always.map(\.scope)).joined(separator: "、") : nil,
-                    offersOnce: !(foreground && asks.count == 1))
+                    offersOnce: !(foreground && asks.count == 1),
+                    onceAlsoRemembers: foreground && asks.count > 1)
     }
 
     private static func unique(_ values: [String]) -> [String] {

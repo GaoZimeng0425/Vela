@@ -534,6 +534,444 @@
             "text" : "已在 Mac 上放行"
           }
         ],
+        "has_pending" : true,
+        "pending" : [
+          "r6"
+        ]
+      },
+      "events" : [
+        {
+          "pending" : {
+            "command" : "make build",
+            "conversationScope" : "「本次一直同意」会记到这场对话结束:普通命令",
+            "createdAtMs" : "1000300000",
+            "deadlineMs" : "1000302000",
+            "question" : "执行命令?",
+            "requestId" : "r6",
+            "taskId" : "t-1",
+            "taskInstruction" : "整理下载目录",
+            "taskKind" : "desktop"
+          },
+          "serverTimeMs" : "1003600000"
+        }
+      ],
+      "events_2" : [
+        {
+          "pending" : {
+            "command" : "make build",
+            "conversationScope" : "「本次一直同意」会记到这场对话结束:普通命令",
+            "createdAtMs" : "1000300000",
+            "deadlineMs" : "1000302000",
+            "question" : "执行命令?",
+            "requestId" : "r6",
+            "taskId" : "t-1",
+            "taskInstruction" : "整理下载目录",
+            "taskKind" : "desktop"
+          },
+          "serverTimeMs" : "1003600000"
+        }
+      ],
+      "events_2_b64" : [
+        "Eo8BCgJyNhIDdC0xGhLmlbTnkIbkuIvovb3nm67lvZUiB2Rlc2t0b3AqDeaJp+ihjOWRveS7pD8yCm1ha2UgYnVpbGRA4Lv93ANIsMv93ANSQOOAjOacrOasoeS4gOebtOWQjOaEj+OAjeS8muiusOWIsOi\/meWcuuWvueivnee7k+adnzrmma7pgJrlkb3ku6QggPHG3gM="
+      ],
+      "events_b64" : [
+        "Eo8BCgJyNhIDdC0xGhLmlbTnkIbkuIvovb3nm67lvZUiB2Rlc2t0b3AqDeaJp+ihjOWRveS7pD8yCm1ha2UgYnVpbGRA4Lv93ANIsMv93ANSQOOAjOacrOasoeS4gOebtOWQjOaEj+OAjeS8muiusOWIsOi\/meWcuuWvueivnee7k+adnzrmma7pgJrlkb3ku6QggPHG3gM="
+      ],
+      "note" : "新挂一张:带「本次一直同意」的范围"
+    },
+    {
+      "after" : {
+        "endings" : [
+          {
+            "request_id" : "r1",
+            "text" : "已在 Mac 上放行"
+          },
+          {
+            "request_id" : "r2",
+            "text" : "已在手机上放行"
+          },
+          {
+            "request_id" : "r3",
+            "text" : "超时按拒绝"
+          },
+          {
+            "request_id" : "r4",
+            "text" : "任务被停止,按拒绝"
+          },
+          {
+            "request_id" : "r5",
+            "text" : "已在 Mac 上放行"
+          },
+          {
+            "request_id" : "r6",
+            "text" : "已在手机上同意,这场对话里不再问"
+          }
+        ],
+        "has_pending" : false,
+        "pending" : [
+
+        ]
+      },
+      "events" : [
+        {
+          "resolved" : {
+            "decision" : "APPROVAL_DECISION_ALLOW_CONVERSATION",
+            "outcome" : "APPROVAL_OUTCOME_ANSWERED",
+            "requestId" : "r6",
+            "taskId" : "t-1",
+            "text" : "已在手机上同意,这场对话里不再问"
+          },
+          "serverTimeMs" : "1003600000"
+        }
+      ],
+      "events_2" : [
+        {
+          "resolved" : {
+            "decision" : "APPROVAL_DECISION_ALLOW_CONVERSATION",
+            "outcome" : "APPROVAL_OUTCOME_ANSWERED",
+            "requestId" : "r6",
+            "taskId" : "t-1",
+            "text" : "已在手机上同意,这场对话里不再问"
+          },
+          "serverTimeMs" : "1003600000"
+        }
+      ],
+      "events_2_b64" : [
+        "Gj0KAnI2EgN0LTEYASAEKi7lt7LlnKjmiYvmnLrkuIrlkIzmhI8s6L+Z5Zy65a+56K+d6YeM5LiN5YaN6ZeuIIDxxt4D"
+      ],
+      "events_b64" : [
+        "Gj0KAnI2EgN0LTEYASAEKi7lt7LlnKjmiYvmnLrkuIrlkIzmhI8s6L+Z5Zy65a+56K+d6YeM5LiN5YaN6ZeuIIDxxt4D"
+      ],
+      "note" : "手机答「本次一直同意」"
+    },
+    {
+      "after" : {
+        "endings" : [
+          {
+            "request_id" : "r1",
+            "text" : "已在 Mac 上放行"
+          },
+          {
+            "request_id" : "r2",
+            "text" : "已在手机上放行"
+          },
+          {
+            "request_id" : "r3",
+            "text" : "超时按拒绝"
+          },
+          {
+            "request_id" : "r4",
+            "text" : "任务被停止,按拒绝"
+          },
+          {
+            "request_id" : "r5",
+            "text" : "已在 Mac 上放行"
+          },
+          {
+            "request_id" : "r6",
+            "text" : "已在手机上同意,这场对话里不再问"
+          }
+        ],
+        "has_pending" : true,
+        "pending" : [
+          "r7"
+        ]
+      },
+      "events" : [
+        {
+          "pending" : {
+            "conversationScope" : "「本次一直同意」会记到这场对话结束:任何应用的前台操作",
+            "createdAtMs" : "1000360000",
+            "deadlineMs" : "1000362000",
+            "onceNotOffered" : true,
+            "question" : "要用前台操作「访达」吗?会占用你的键盘鼠标,同意后这场对话里不再问",
+            "requestId" : "r7",
+            "taskId" : "t-1",
+            "taskInstruction" : "整理下载目录",
+            "taskKind" : "desktop"
+          },
+          "serverTimeMs" : "1003600000"
+        }
+      ],
+      "events_2" : [
+        {
+          "pending" : {
+            "conversationScope" : "「本次一直同意」会记到这场对话结束:任何应用的前台操作",
+            "createdAtMs" : "1000360000",
+            "deadlineMs" : "1000362000",
+            "onceNotOffered" : true,
+            "question" : "要用前台操作「访达」吗?会占用你的键盘鼠标,同意后这场对话里不再问",
+            "requestId" : "r7",
+            "taskId" : "t-1",
+            "taskInstruction" : "整理下载目录",
+            "taskKind" : "desktop"
+          },
+          "serverTimeMs" : "1003600000"
+        }
+      ],
+      "events_2_b64" : [
+        "EuYBCgJyNxIDdC0xGhLmlbTnkIbkuIvovb3nm67lvZUiB2Rlc2t0b3AqX+imgeeUqOWJjeWPsOaTjeS9nOOAjOiuv+i+vuOAjeWQlz\/kvJrljaDnlKjkvaDnmoTplK7nm5jpvKDmoIcs5ZCM5oSP5ZCO6L+Z5Zy65a+56K+d6YeM5LiN5YaN6ZeuQMCQgd0DSJCggd0DUk\/jgIzmnKzmrKHkuIDnm7TlkIzmhI\/jgI3kvJrorrDliLDov5nlnLrlr7nor53nu5PmnZ865Lu75L2V5bqU55So55qE5YmN5Y+w5pON5L2cWAEggPHG3gM="
+      ],
+      "events_b64" : [
+        "EuYBCgJyNxIDdC0xGhLmlbTnkIbkuIvovb3nm67lvZUiB2Rlc2t0b3AqX+imgeeUqOWJjeWPsOaTjeS9nOOAjOiuv+i+vuOAjeWQlz\/kvJrljaDnlKjkvaDnmoTplK7nm5jpvKDmoIcs5ZCM5oSP5ZCO6L+Z5Zy65a+56K+d6YeM5LiN5YaN6ZeuQMCQgd0DSJCggd0DUk\/jgIzmnKzmrKHkuIDnm7TlkIzmhI\/jgI3kvJrorrDliLDov5nlnLrlr7nor53nu5PmnZ865Lu75L2V5bqU55So55qE5YmN5Y+w5pON5L2cWAEggPHG3gM="
+      ],
+      "note" : "新挂一张:只问一次的卡(不出「放行」)"
+    },
+    {
+      "after" : {
+        "endings" : [
+          {
+            "request_id" : "r1",
+            "text" : "已在 Mac 上放行"
+          },
+          {
+            "request_id" : "r2",
+            "text" : "已在手机上放行"
+          },
+          {
+            "request_id" : "r3",
+            "text" : "超时按拒绝"
+          },
+          {
+            "request_id" : "r4",
+            "text" : "任务被停止,按拒绝"
+          },
+          {
+            "request_id" : "r5",
+            "text" : "已在 Mac 上放行"
+          },
+          {
+            "request_id" : "r6",
+            "text" : "已在手机上同意,这场对话里不再问"
+          },
+          {
+            "request_id" : "r7",
+            "text" : "已同意这场对话里用前台"
+          }
+        ],
+        "has_pending" : false,
+        "pending" : [
+
+        ]
+      },
+      "events" : [
+        {
+          "resolved" : {
+            "decision" : "APPROVAL_DECISION_ALLOW_CONVERSATION",
+            "outcome" : "APPROVAL_OUTCOME_ANSWERED",
+            "requestId" : "r7",
+            "taskId" : "t-1",
+            "text" : "已同意这场对话里用前台"
+          },
+          "serverTimeMs" : "1003600000"
+        }
+      ],
+      "events_2" : [
+        {
+          "resolved" : {
+            "decision" : "APPROVAL_DECISION_ALLOW_CONVERSATION",
+            "outcome" : "APPROVAL_OUTCOME_ANSWERED",
+            "requestId" : "r7",
+            "taskId" : "t-1",
+            "text" : "已同意这场对话里用前台"
+          },
+          "serverTimeMs" : "1003600000"
+        }
+      ],
+      "events_2_b64" : [
+        "GjAKAnI3EgN0LTEYASAEKiHlt7LlkIzmhI\/ov5nlnLrlr7nor53ph4znlKjliY3lj7AggPHG3gM="
+      ],
+      "events_b64" : [
+        "GjAKAnI3EgN0LTEYASAEKiHlt7LlkIzmhI\/ov5nlnLrlr7nor53ph4znlKjliY3lj7AggPHG3gM="
+      ],
+      "note" : "旧手机对它答「放行」:照收,按本次同意报"
+    },
+    {
+      "after" : {
+        "endings" : [
+          {
+            "request_id" : "r1",
+            "text" : "已在 Mac 上放行"
+          },
+          {
+            "request_id" : "r2",
+            "text" : "已在手机上放行"
+          },
+          {
+            "request_id" : "r3",
+            "text" : "超时按拒绝"
+          },
+          {
+            "request_id" : "r4",
+            "text" : "任务被停止,按拒绝"
+          },
+          {
+            "request_id" : "r5",
+            "text" : "已在 Mac 上放行"
+          },
+          {
+            "request_id" : "r6",
+            "text" : "已在手机上同意,这场对话里不再问"
+          },
+          {
+            "request_id" : "r7",
+            "text" : "已同意这场对话里用前台"
+          }
+        ],
+        "has_pending" : true,
+        "pending" : [
+          "r8"
+        ]
+      },
+      "events" : [
+        {
+          "pending" : {
+            "conversationScope" : "「本次一直同意」会记到这场对话结束:任何应用的前台操作、在终端里按回车。点「放行」:前台整场都同意,其余只这一次",
+            "createdAtMs" : "1000420000",
+            "deadlineMs" : "1000422000",
+            "onceAlsoRemembers" : true,
+            "question" : "要用前台操作「终端」吗?同意后这场对话里不再问;要按回车吗?",
+            "requestId" : "r8",
+            "taskId" : "t-1",
+            "taskInstruction" : "整理下载目录",
+            "taskKind" : "desktop"
+          },
+          "serverTimeMs" : "1003600000"
+        }
+      ],
+      "events_2" : [
+        {
+          "pending" : {
+            "conversationScope" : "「本次一直同意」会记到这场对话结束:任何应用的前台操作、在终端里按回车。点「放行」:前台整场都同意,其余只这一次",
+            "createdAtMs" : "1000420000",
+            "deadlineMs" : "1000422000",
+            "onceAlsoRemembers" : true,
+            "question" : "要用前台操作「终端」吗?同意后这场对话里不再问;要按回车吗?",
+            "requestId" : "r8",
+            "taskId" : "t-1",
+            "taskInstruction" : "整理下载目录",
+            "taskKind" : "desktop"
+          },
+          "serverTimeMs" : "1003600000"
+        }
+      ],
+      "events_2_b64" : [
+        "Eq8CCgJyOBIDdC0xGhLmlbTnkIbkuIvovb3nm67lvZUiB2Rlc2t0b3AqVOimgeeUqOWJjeWPsOaTjeS9nOOAjOe7iOerr+OAjeWQlz\/lkIzmhI\/lkI7ov5nlnLrlr7nor53ph4zkuI3lho3pl6476KaB5oyJ5Zue6L2m5ZCXP0Cg5YTdA0jw9ITdA1KiAeOAjOacrOasoeS4gOebtOWQjOaEj+OAjeS8muiusOWIsOi\/meWcuuWvueivnee7k+adnzrku7vkvZXlupTnlKjnmoTliY3lj7Dmk43kvZzjgIHlnKjnu4jnq6\/ph4zmjInlm57ovabjgILngrnjgIzmlL7ooYzjgI065YmN5Y+w5pW05Zy66YO95ZCM5oSPLOWFtuS9meWPqui\/meS4gOasoWABIIDxxt4D"
+      ],
+      "events_b64" : [
+        "Eq8CCgJyOBIDdC0xGhLmlbTnkIbkuIvovb3nm67lvZUiB2Rlc2t0b3AqVOimgeeUqOWJjeWPsOaTjeS9nOOAjOe7iOerr+OAjeWQlz\/lkIzmhI\/lkI7ov5nlnLrlr7nor53ph4zkuI3lho3pl6476KaB5oyJ5Zue6L2m5ZCXP0Cg5YTdA0jw9ITdA1KiAeOAjOacrOasoeS4gOebtOWQjOaEj+OAjeS8muiusOWIsOi\/meWcuuWvueivnee7k+adnzrku7vkvZXlupTnlKjnmoTliY3lj7Dmk43kvZzjgIHlnKjnu4jnq6\/ph4zmjInlm57ovabjgILngrnjgIzmlL7ooYzjgI065YmN5Y+w5pW05Zy66YO95ZCM5oSPLOWFtuS9meWPqui\/meS4gOasoWABIIDxxt4D"
+      ],
+      "note" : "新挂一张:含前台的合卡(点「放行」还会记住一部分)"
+    },
+    {
+      "after" : {
+        "endings" : [
+          {
+            "request_id" : "r1",
+            "text" : "已在 Mac 上放行"
+          },
+          {
+            "request_id" : "r2",
+            "text" : "已在手机上放行"
+          },
+          {
+            "request_id" : "r3",
+            "text" : "超时按拒绝"
+          },
+          {
+            "request_id" : "r4",
+            "text" : "任务被停止,按拒绝"
+          },
+          {
+            "request_id" : "r5",
+            "text" : "已在 Mac 上放行"
+          },
+          {
+            "request_id" : "r6",
+            "text" : "已在手机上同意,这场对话里不再问"
+          },
+          {
+            "request_id" : "r7",
+            "text" : "已同意这场对话里用前台"
+          },
+          {
+            "request_id" : "r8",
+            "text" : "已在 Mac 上拒绝"
+          }
+        ],
+        "has_pending" : false,
+        "pending" : [
+
+        ]
+      },
+      "events" : [
+        {
+          "resolved" : {
+            "decision" : "APPROVAL_DECISION_DENY",
+            "outcome" : "APPROVAL_OUTCOME_ANSWERED_ON_MAC",
+            "requestId" : "r8",
+            "taskId" : "t-1",
+            "text" : "已在 Mac 上拒绝"
+          },
+          "serverTimeMs" : "1003600000"
+        }
+      ],
+      "events_2" : [
+        {
+          "resolved" : {
+            "decision" : "APPROVAL_DECISION_DENY",
+            "outcome" : "APPROVAL_OUTCOME_ANSWERED_ON_MAC",
+            "requestId" : "r8",
+            "taskId" : "t-1",
+            "text" : "已在 Mac 上拒绝"
+          },
+          "serverTimeMs" : "1003600000"
+        }
+      ],
+      "events_2_b64" : [
+        "GiMKAnI4EgN0LTEYAiABKhTlt7LlnKggTWFjIOS4iuaLkue7nSCA8cbeAw=="
+      ],
+      "events_b64" : [
+        "GiMKAnI4EgN0LTEYAiABKhTlt7LlnKggTWFjIOS4iuaLkue7nSCA8cbeAw=="
+      ],
+      "note" : "在 Mac 上拒绝合卡"
+    },
+    {
+      "after" : {
+        "endings" : [
+          {
+            "request_id" : "r1",
+            "text" : "已在 Mac 上放行"
+          },
+          {
+            "request_id" : "r2",
+            "text" : "已在手机上放行"
+          },
+          {
+            "request_id" : "r3",
+            "text" : "超时按拒绝"
+          },
+          {
+            "request_id" : "r4",
+            "text" : "任务被停止,按拒绝"
+          },
+          {
+            "request_id" : "r5",
+            "text" : "已在 Mac 上放行"
+          },
+          {
+            "request_id" : "r6",
+            "text" : "已在手机上同意,这场对话里不再问"
+          },
+          {
+            "request_id" : "r7",
+            "text" : "已同意这场对话里用前台"
+          },
+          {
+            "request_id" : "r8",
+            "text" : "已在 Mac 上拒绝"
+          }
+        ],
         "has_pending" : false,
         "pending" : [
 

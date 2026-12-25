@@ -266,6 +266,10 @@ public nonisolated struct Vela_Remote_V1_ApprovalRequest: Sendable {
   /// true = 只问一次的卡(能不能用前台整场只问一次),不出「放行」
   public var onceNotOffered: Bool = false
 
+  /// true = 点「放行」还会把一部分记到这场对话(合在一张卡上的几件里有前台):看不到范围说明的地方
+  /// (手机通知)不给「放行」;App 里的卡照旧出
+  public var onceAlsoRemembers: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -472,7 +476,7 @@ nonisolated extension Vela_Remote_V1_ApprovalSnapshot: SwiftProtobuf.Message, Sw
 
 nonisolated extension Vela_Remote_V1_ApprovalRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ApprovalRequest"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{3}task_id\0\u{3}task_instruction\0\u{3}task_kind\0\u{1}question\0\u{1}command\0\u{3}always_scope\0\u{3}created_at_ms\0\u{3}deadline_ms\0\u{3}conversation_scope\0\u{3}once_not_offered\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{3}task_id\0\u{3}task_instruction\0\u{3}task_kind\0\u{1}question\0\u{1}command\0\u{3}always_scope\0\u{3}created_at_ms\0\u{3}deadline_ms\0\u{3}conversation_scope\0\u{3}once_not_offered\0\u{3}once_also_remembers\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -491,6 +495,7 @@ nonisolated extension Vela_Remote_V1_ApprovalRequest: SwiftProtobuf.Message, Swi
       case 9: try { try decoder.decodeSingularInt64Field(value: &self.deadlineMs) }()
       case 10: try { try decoder.decodeSingularStringField(value: &self._conversationScope) }()
       case 11: try { try decoder.decodeSingularBoolField(value: &self.onceNotOffered) }()
+      case 12: try { try decoder.decodeSingularBoolField(value: &self.onceAlsoRemembers) }()
       default: break
       }
     }
@@ -534,6 +539,9 @@ nonisolated extension Vela_Remote_V1_ApprovalRequest: SwiftProtobuf.Message, Swi
     if self.onceNotOffered != false {
       try visitor.visitSingularBoolField(value: self.onceNotOffered, fieldNumber: 11)
     }
+    if self.onceAlsoRemembers != false {
+      try visitor.visitSingularBoolField(value: self.onceAlsoRemembers, fieldNumber: 12)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -549,6 +557,7 @@ nonisolated extension Vela_Remote_V1_ApprovalRequest: SwiftProtobuf.Message, Swi
     if lhs.deadlineMs != rhs.deadlineMs {return false}
     if lhs._conversationScope != rhs._conversationScope {return false}
     if lhs.onceNotOffered != rhs.onceNotOffered {return false}
+    if lhs.onceAlsoRemembers != rhs.onceAlsoRemembers {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
