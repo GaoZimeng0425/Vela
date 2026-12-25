@@ -56,6 +56,7 @@ import com.gaozimeng.vela.android.tasks.TaskKinship
 import com.gaozimeng.vela.android.ui.components.ScrimBack
 import com.gaozimeng.vela.android.ui.components.recordForScrim
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
+import com.gaozimeng.vela.android.ui.theme.TouchTarget
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
 import com.gaozimeng.vela.android.ui.theme.velaEffects
@@ -127,6 +128,9 @@ fun ChatScreen(
     // 按住说话:盖住、断开时上面的停收音就连带打断了它;新来一张放行卡也打断——不能说着说着发给了别的事
     val talk = rememberTalkSession(dictation)
     InterruptOnNewApproval(talk, approvals.pending.map { it.requestId }.toSet())
+    // 听写面板开着时底下那一叠长高很多:给顶栏与几行对话留位置
+    val talkPhase by talk.phase.collectAsStateWithLifecycle()
+    val talking = talkPhase.showsPanel
 
     // 退出编辑(点消息列表收起键盘)见 ComposerBar 的说明;返回键收小卡也在那里
     val focusManager = LocalFocusManager.current
@@ -191,8 +195,7 @@ fun ChatScreen(
             taskCard = taskCard,
             onOpenTask = onOpenTask,
             taskKinship = taskKinship,
-            modifier =
-            Modifier
+            modifier = Modifier
                 .fillMaxSize()
                 .then(behindPicker)
                 .endEditingOnTap(focusManager, dictation)
@@ -232,6 +235,7 @@ fun ChatScreen(
             blurEnabled = blurEnabled,
             bottomInset = keyboard,
             onHeight = { inputBarHeight = it },
+            reserveTop = if (talking) topClear + TalkConversationRoom else 0.dp,
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
             approvals = {
                 ApprovalStack(
@@ -312,6 +316,9 @@ private fun Modifier.coverPage(windowHeight: Int): Modifier =
         val cover = measurable.measure(Constraints.fixed(constraints.maxWidth, windowHeight * 2))
         layout(cover.width, 0) { cover.place(0, -windowHeight) }
     }
+
+/** 按住说话时顶栏底下至少还看得到这么高的对话 */
+private val TalkConversationRoom = TouchTarget * 2
 
 /** 换挡的小卡开着时,身后的页压暗多少 */
 private const val PICKER_BACKDROP_ALPHA = 0.5f

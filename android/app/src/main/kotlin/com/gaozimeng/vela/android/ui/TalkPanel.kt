@@ -51,6 +51,10 @@ import com.gaozimeng.vela.android.voice.TalkField
 import com.gaozimeng.vela.android.voice.TalkPhase
 import com.gaozimeng.vela.android.voice.TalkSession
 
+/** 听写面板出来了没有:按够久才出,点一下的不闪一下 */
+internal val TalkPhase.showsPanel: Boolean
+    get() = this is TalkPhase.Holding || this is TalkPhase.Locked || this is TalkPhase.Finishing
+
 /** 按住说话时输入条里长出来的听写面板:边说边出的字、跟着音量动的声纹、松手会怎样 */
 @Composable
 internal fun TalkPanel(

@@ -64,7 +64,6 @@ import com.gaozimeng.vela.android.ui.theme.velaSpatialFast
 import com.gaozimeng.vela.android.voice.DictationController
 import com.gaozimeng.vela.android.voice.DictationState
 import com.gaozimeng.vela.android.voice.MIC_DENIED_TEXT
-import com.gaozimeng.vela.android.voice.TalkPhase
 import com.gaozimeng.vela.android.voice.TalkSession
 import kotlinx.coroutines.delay
 
@@ -182,7 +181,7 @@ internal fun ComposerBar(
     val phase by talk.phase.collectAsStateWithLifecycle()
     TalkEffects(talk)
     // 面板在按住够久之后才出:点一下的不闪一下面板
-    val talking = phase is TalkPhase.Holding || phase is TalkPhase.Locked || phase is TalkPhase.Finishing
+    val talking = phase.showsPanel
 
     // 弹窗弹出时读一遍候选(照 Mac:弹出时就在后台读;CommandModel 里留有上次的结果,先给旧的)
     LaunchedEffect(open) {

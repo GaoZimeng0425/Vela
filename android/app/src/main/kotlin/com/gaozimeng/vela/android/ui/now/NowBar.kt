@@ -151,6 +151,8 @@ internal fun NowBar(
             modifier
                 .fillMaxWidth()
                 .padding(horizontal = DesignTokens.Spacing.lg.dp)
+                // 与上面的放行卡隔开一点
+                .padding(top = DesignTokens.Spacing.xs.dp)
                 .testTag("now-bar"),
         ) {
             AnimatedContent(
