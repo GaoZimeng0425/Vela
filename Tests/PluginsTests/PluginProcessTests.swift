@@ -35,7 +35,7 @@ struct PluginProcessTests {
     @Test("停:不理 SIGTERM 的连子孙一起收掉", arguments: [false, true])
     func stop(forExit: Bool) async throws {
         let (lines, exits) = (Lines(), Lines())
-        let process = try start(#"trap '' TERM; sleep 30 & echo $!; while :; do sleep 1; done"#, lines: lines, exits: exits)
+        let process = try start(#"trap '' TERM; sleep 30 & echo $!; i=0; while [ $i -lt 60 ]; do i=$((i+1)); sleep 1; done"#, lines: lines, exits: exits)
         #expect(await TestWaits.until { !lines.all.isEmpty })
         let child = try #require(lines.all.first)
         #expect(isAlive(child))

@@ -1,5 +1,6 @@
 import EventCore
 import Foundation
+import Plugins
 
 /// /events 的一个 POST 正文:报事或回结果(插件设计接口第 2 节)。纯函数,不碰网络。
 /// 有 `id` 是报事,有 `action` 是回结果,两个只能有一个;别的字段忽略,将来加字段时新插件装在旧 Vela 上还能用。

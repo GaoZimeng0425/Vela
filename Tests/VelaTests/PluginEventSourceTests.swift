@@ -71,7 +71,8 @@ struct PluginEventSourceTests {
         let open = Mutex(false)
         let store = EventStore.inMemory()
         let hub = EventHub(store: store, routes: Self.routes, preparing: { event in
-            while event.type == "plugin.slack", !open.withLock({ $0 }), !Task.isCancelled {
+            let deadline = ContinuousClock.now + .seconds(20)
+            while event.type == "plugin.slack", !open.withLock({ $0 }), ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(10))
             }
             return event

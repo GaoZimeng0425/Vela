@@ -226,6 +226,42 @@ struct PluginActionFlowTests {
         #expect(try rig.store.events(ofType: "outcome.*").events.map(\.type) == ["outcome.completed.box.rename_file"])
     }
 
+    @Test("改定义重起时撤下的那件:说的是重新启动了")
+    func restartWithdraws() async throws {
+        let model = Model([call("mcp__plugin_box__rename_file", ["name": "slow"]),
+                           call("mcp__plugin_box__rename_file", ["name": "slow2"]),
+                           WorkerAgentPoolTests.say("交给插件了"), WorkerAgentPoolTests.say("知道了")])
+        let rig = try await makeRig(main: model, worker: Model([WorkerAgentPoolTests.say("x")]))
+        defer { finish(rig) }
+        rig.agents.entries.typed("改两个名")
+        #expect(await wait { (try? rig.store.events(ofType: "action.*").events.count) == 2 })
+        let file = rig.base.appendingPathComponent("code/.claude-plugin/plugin.json")
+        let manifest = try String(contentsOf: file, encoding: .utf8)
+        try Data(manifest.replacingOccurrences(of: #""command":"/bin/sh","#, with: #""command":"/bin/sh","env":{"A":"1"},"#).utf8)
+            .write(to: file)
+        _ = await rig.plugins.reload()
+        let failed = try rig.store.events(ofType: "outcome.failed.*").events
+        #expect(failed.map { MainAgentPort.fields($0.body)["message"]?.contains("重新启动了") } == [true])
+    }
+
+    @Test("上次没交到主 Agent 手上的插件结果:重启后当既成的事实收,不标未处理")
+    func pendingOutcomeAfterRestart() async throws {
+        let url = TestTempRoot.url.appendingPathComponent("plugin-pending-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        do {
+            let hub = EventHub(store: try EventStore(url: url), routes: BuiltinRoutes.table)
+            let action = await hub.submit(SourceEvent(id: "action:k1", type: "action.box.rename_file", subject: "k1", summary: "box",
+                                                      body: .object(["by": .string("main")])), from: "main").recorded
+            let parent = try #require(action)
+            _ = await hub.submit(PluginOutcome.failed(parent, number: "k1", failure: .notDone("上次没做成")),
+                                 from: PluginRoutes.nodeID, after: parent)
+        }
+        let model = Model([WorkerAgentPoolTests.say("知道了")])
+        let rig = try await makeRig(main: model, worker: Model([WorkerAgentPoolTests.say("x")]), store: try EventStore(url: url))
+        defer { finish(rig) }
+        #expect(await wait { texts(model).contains { $0.contains("上次没做成") } })
+    }
+
     @Test("重启前没结果的:启动时补一条,主 Agent 当既成的事收下")
     func restartRecovery() async throws {
         let url = TestTempRoot.url.appendingPathComponent("plugin-restart-\(UUID().uuidString).sqlite")

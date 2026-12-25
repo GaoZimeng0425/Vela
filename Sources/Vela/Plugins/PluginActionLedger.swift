@@ -260,8 +260,9 @@ actor PluginActionLedger: PluginActionExchange {
     }
 
     /// 要关这个插件、让它重起:没领走的当场撤下,领走的最多等 `limit`,没等到的由随后的 `lose` 判
-    func drain(_ plugin: String, limit: Duration) async {
-        await withdrawQueued(where: { $0.process.plugin == plugin }, "插件「\(plugin)」关了,没有做,已经撤下。")
+    func drain(_ plugin: String, limit: Duration, restarting: Bool = false) async {
+        await withdrawQueued(where: { $0.process.plugin == plugin },
+                             "插件「\(plugin)」\(restarting ? "重新启动了" : "关了"),没有做,已经撤下。")
         let deadline = ContinuousClock.now + limit
         while ContinuousClock.now < deadline, entries.values.contains(where: { $0.process.plugin == plugin && isClaimed($0) }) {
             try? await Task.sleep(for: .milliseconds(50))

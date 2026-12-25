@@ -183,7 +183,7 @@ actor PluginMounting {
                 continue
             }
             if previous[name]?.verdict != plan.verdict || isStopped(service) {
-                await ledger.drain(name, limit: .seconds(3))
+                await ledger.drain(name, limit: .seconds(3), restarting: true)
                 forgetSandboxing(of: name)
                 service.restart()
             }

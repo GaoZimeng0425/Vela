@@ -4,6 +4,9 @@ import Foundation
 enum PluginJSON {
     /// 读成对象;读不出时带上大概在第几行
     static func object(_ data: Data, file: String) throws(PluginManifestError) -> [String: Any] {
+        // 后面处理这些内容的代码是递归的:嵌套太深会让应用崩掉,装着就每次启动都崩。按字节数层数只对 UTF-8 成立
+        if data.contains(0) { throw .malformed(place: file, reason: "要用 UTF-8,里面不能有 0x00 字节") }
+        if JSONDepth.isTooDeep(data) { throw .malformed(place: file, reason: "JSON 嵌套超过 \(JSONDepth.limit) 层") }
         let value: Any
         do {
             value = try JSONSerialization.jsonObject(with: data)

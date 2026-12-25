@@ -1,5 +1,6 @@
 import EventCore
 import Foundation
+import Plugins
 import Testing
 @testable import Vela
 

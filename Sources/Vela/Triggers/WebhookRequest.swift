@@ -1,5 +1,6 @@
 import EventCore
 import Foundation
+import Plugins
 
 /// 本机 HTTP 入口(Webhook、插件)的一个回包:状态码 + 一句给调用方看的说明,或一段 JSON。HTTP/1.1,每次回完就关连接。
 struct WebhookResponse: Error, Sendable, Equatable {

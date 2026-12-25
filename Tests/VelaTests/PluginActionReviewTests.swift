@@ -264,6 +264,17 @@ struct PluginActionReviewTests {
         #expect(PluginOutcome.text(type: failed.type, body: .object(body))?.text.contains("任务 t-7") == true)
     }
 
+    @Test("重起插件撤下的说重新启动了,关掉的说关了")
+    func withdrawalReason() async throws {
+        let bench = Bench()
+        for (arguments, restarting, expected) in [("1", true, "重新启动了"), ("2", false, "关了")] {
+            let number = try await bench.send(arguments)
+            await bench.ledger.drain("slack", limit: .milliseconds(1), restarting: restarting)
+            let failed = try #require(try bench.failures().first { $0.subject == number })
+            #expect(MainAgentPort.fields(failed.body)["message"]?.contains(expected) == true)
+        }
+    }
+
     @Test("启动补账只读动作与结果,别的类型不读进来")
     func recoveryReadsOnlyItsOwn() async throws {
         let bench = Bench()
@@ -271,8 +282,9 @@ struct PluginActionReviewTests {
         #expect(await bench.hub.submit(other, from: PluginRoutes.nodeID).recorded != nil)
         _ = try await bench.send()
         await bench.ledger.lose(bench.process)
-        let types = try PluginActionRecovery.read(bench.store).map(\.type)
-        #expect(types.sorted() == ["action.slack.reply", "outcome.failed.slack.reply"])
+        let read = try PluginActionRecovery.read(bench.store)
+        #expect(read.actions.map(\.type) == ["action.slack.reply"])
+        #expect(read.settled == Set(read.actions.compactMap(\.subject)))
     }
 
     @Test("工具:去路、两条回路缺一条就不交")

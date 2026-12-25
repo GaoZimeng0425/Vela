@@ -1,5 +1,4 @@
 import AgentCore
-import EventCore
 import Foundation
 import Plugins
 import Session
@@ -7,6 +6,7 @@ import Synchronization
 import Testing
 import TestTempRoot
 import TestWaits
+@testable import EventCore
 @testable import Vela
 
 private final class Collected<Value: Sendable>: Sendable {
@@ -24,6 +24,41 @@ private final class FastClock: PluginClock {
     func sleep(until deadline: Date) async {
         ahead.withLock { $0 = max($0, deadline.timeIntervalSinceNow) }
         await Task.yield()
+    }
+}
+
+/// 只有 `advance` 能让时间往前走
+private final class StepClock: PluginClock {
+    private let state = Mutex((ahead: TimeInterval(0), sleepers: [UUID: (Date, CheckedContinuation<Void, Never>)]()))
+
+    func now() -> Date { Date(timeIntervalSince1970: 1_900_000_000 + state.withLock { $0.ahead }) }
+
+    func sleep(until deadline: Date) async {
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let due = state.withLock { state in
+                    let now = Date(timeIntervalSince1970: 1_900_000_000 + state.ahead)
+                    if deadline <= now || Task.isCancelled { return true }
+                    state.sleepers[id] = (deadline, continuation)
+                    return false
+                }
+                if due { continuation.resume() }
+            }
+        } onCancel: {
+            state.withLock { $0.sleepers.removeValue(forKey: id) }?.1.resume()
+        }
+    }
+
+    func advance(_ seconds: TimeInterval) {
+        let due = state.withLock { state in
+            state.ahead += seconds
+            let now = Date(timeIntervalSince1970: 1_900_000_000 + state.ahead)
+            let due = state.sleepers.filter { $0.value.0 <= now }
+            due.keys.forEach { state.sleepers[$0] = nil }
+            return due.values.map(\.1)
+        }
+        due.forEach { $0.resume() }
     }
 }
 
@@ -444,6 +479,44 @@ struct PluginMountingTests {
         await fixture.finish()
     }
 
+    @Test("服务断开:它手上没活时,排着的那件当场撤下")
+    func disconnectWithdraws() async throws {
+        let clock = StepClock()
+        let fixture = try await Fixture(clock: clock)
+        // 挂一次就自己断开,之后不再来领
+        try fixture.install(script: #"""
+        curl -s -m 1 -H "Authorization: Bearer $VELA_EVENT_TOKEN" "$VELA_EVENT_URL" > /dev/null
+        echo gone
+        cat > /dev/null
+        """#, extra: #","actions":[{"name":"go","description":"走","inputSchema":{}}]"#)
+        let store = EventStore.inMemory()
+        let hub = EventHub(store: store, routes: BuiltinRoutes.table)
+        await fixture.mounting.connect(to: hub, boundary: 0)
+        _ = await fixture.mounting.reload()
+        #expect(await TestWaits.until(within: .seconds(20)) { fixture.logs.all.contains { $0.contains("gone") } })
+        #expect(await connected(fixture))
+        let said = SourceEvent(id: "u1", type: "action.x.said", summary: "话", body: .object([:]))
+        let root = try #require(await hub.submit(said, from: "main").recorded)
+        let handle = EmitHandle(nodeID: "main", event: root, hub: hub)
+        let profile = AgentProfile(id: "main", summary: "主", systemPrompt: "p", plugins: ["folder-watch"])
+        let tools = fixture.mounting.tools(for: profile, local: CombinedTools([]), caller: .main, handle: { handle })
+        let sent = try await tools.execute(ToolCall(id: "c", name: "mcp__plugin_folder-watch__go", arguments: .object([:])))
+        #expect(sent.detail.contains("还没有结果"), "\(sent.detail)")
+        func failures() -> [SubscriberEvent] { (try? store.events(ofType: "outcome.failed.*").events) ?? [] }
+        // 等插件节点收下、排上了队,再拨钟:拨早了它当场就按「没接入」处理
+        #expect(await TestWaits.until {
+            (try? store.deliveries(for: PluginRoutes.nodeID, states: [.pending]).isEmpty) == true
+        })
+        // 钟每次只拨过断开的宽限,远不到动作自己的时限
+        for _ in 0..<5 where failures().isEmpty {
+            clock.advance(11)
+            _ = await TestWaits.until(within: .seconds(2)) { !failures().isEmpty }
+        }
+        let messages = failures().map { MainAgentPort.fields($0.body)["message"] ?? "" }
+        #expect(messages.count == 1 && messages.first?.contains("断开了") == true, "\(sent.detail) | \(messages)")
+        await fixture.finish()
+    }
+
     @Test("敏感参数交给遮盖层")
     func secretsAreWatched() async throws {
         let fixture = try await Fixture()
@@ -458,11 +531,9 @@ struct PluginMountingTests {
     func reloadRevivesStopped() async throws {
         let fixture = try await Fixture(clock: FastClock())
         try fixture.install(script: #"echo x >> "$CLAUDE_PLUGIN_DATA/runs"; exit 1"#)
-        let first = await fixture.mounting.reload()
+        _ = await fixture.mounting.reload()
         func runs() -> Int { fixture.output("runs")?.split(separator: "\n").count ?? 0 }
         #expect(await TestWaits.until(within: .seconds(20)) { fixture.notices.all.contains { $0.contains("停下了") } })
-        let state = await fixture.mounting.state(of: "folder-watch")
-        print("DBG", first ?? "nil", runs(), fixture.notices.all, String(describing: state))
         #expect(runs() == 5)
         _ = await fixture.mounting.reload()
         #expect(await TestWaits.until(within: .seconds(20)) { runs() == 10 })

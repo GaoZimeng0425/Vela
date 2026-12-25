@@ -48,9 +48,9 @@ struct PluginActionTools: ToolExecuting {
     /// 问出去了一件要等回话的(干活 Agent 等到内容再收口);没发出去的再说一声 false
     var asked: @MainActor @Sendable (_ number: String, _ waiting: Bool) -> Void = { _, _ in }
 
-    /// 一个参数的说明最多这么多字;一个插件的工具说明加起来最多这么多字
-    static let parameterLimit = 500
-    static let catalogLimit = 48_000
+    /// 一个参数的说明、一个插件的工具说明加起来的上限,按 UTF-8 字节(约 500、48000 个汉字)
+    static let parameterLimit = 1_500
+    static let catalogLimit = 144_000
 
     var specs: [ToolSpec] { actions().map(Self.spec) }
 
@@ -63,7 +63,9 @@ struct PluginActionTools: ToolExecuting {
             var used = 0
             kept[plugin] = entries.filter { entry in
                 let spec = Self.spec(entry)
-                let size = spec.parameters.reduce(spec.description.count) { $0 + $1.name.count + $1.description.count }
+                let size = spec.parameters.reduce(spec.description.utf8.count) {
+                    $0 + $1.name.utf8.count + $1.description.utf8.count
+                }
                 guard used + size <= catalogLimit else {
                     omitted[plugin, default: []].append(entry.action.name)
                     return false
@@ -80,7 +82,7 @@ struct PluginActionTools: ToolExecuting {
         let note = entry.action.answers ? asking : handedOver
         let parameters = base.parameters.map { parameter in
             let text = parameter.description
-            let kept = text.count > parameterLimit ? String(text.prefix(parameterLimit)) + "…" : text
+            let kept = text.utf8.count > parameterLimit ? ByteLimit.prefix(text, bytes: parameterLimit) + "…" : text
             return ToolParam(type: parameter.type, name: parameter.name, description: kept, required: parameter.required)
         }
         return ToolSpec(name: base.name, description: base.description + "\n" + note, parameters: parameters)
