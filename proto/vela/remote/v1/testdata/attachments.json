@@ -61,6 +61,20 @@
     },
     {
       "message" : {
+        "attachmentId" : "att-1"
+      },
+      "message_b64" : "CgVhdHQtMQ==",
+      "name" : "discard_by_attachment_id"
+    },
+    {
+      "message" : {
+        "clientUploadId" : "5f0c1b9e-2f7a-4a57-9b35-2d6f0f3a1c11"
+      },
+      "message_b64" : "EiQ1ZjBjMWI5ZS0yZjdhLTRhNTctOWIzNS0yZDZmMGYzYTFjMTE=",
+      "name" : "discard_by_client_upload_id"
+    },
+    {
+      "message" : {
         "attachmentIds" : [
           "att-1",
           "att-2"

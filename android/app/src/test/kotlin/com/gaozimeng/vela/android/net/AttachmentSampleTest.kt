@@ -1,6 +1,7 @@
 package com.gaozimeng.vela.android.net
 
 import com.gaozimeng.vela.android.proto.AttachmentKind
+import com.gaozimeng.vela.android.proto.DiscardRequest
 import com.gaozimeng.vela.android.proto.Row
 import com.gaozimeng.vela.android.proto.SendRequest
 import com.gaozimeng.vela.android.proto.UploadReply
@@ -49,6 +50,16 @@ class AttachmentSampleTest {
         val send = SendRequest.parseFrom(samples.getValue("send_only_attachments"))
         assertEquals("", send.text)
         assertEquals(listOf("att-1", "att-2"), send.attachmentIdsList)
+    }
+
+    @Test
+    fun discardTakesEitherId() {
+        val stored = DiscardRequest.parseFrom(samples.getValue("discard_by_attachment_id"))
+        assertEquals(DiscardRequest.TargetCase.ATTACHMENT_ID, stored.targetCase)
+        assertEquals("att-1", stored.attachmentId)
+        val unknown = DiscardRequest.parseFrom(samples.getValue("discard_by_client_upload_id"))
+        assertEquals(DiscardRequest.TargetCase.CLIENT_UPLOAD_ID, unknown.targetCase)
+        assertEquals("5f0c1b9e-2f7a-4a57-9b35-2d6f0f3a1c11", unknown.clientUploadId)
     }
 
     @Test

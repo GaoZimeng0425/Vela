@@ -110,12 +110,13 @@ extension Vela_Remote_V1_AttachmentService {
         /// > 
         /// > 暂存的作废:传完 2 小时没发出、Vela 重启、「手机」页换过令牌。之后拿编号去发得 attachment_unavailable,重传即可。
         /// > 
-        /// > 重试:带同一个 client_upload_id 从头再传(不续传)。上一次其实传完了、还没发出 → 直接回同一个编号,不再收块
-        /// > (名字与大小要与上一次一致,不一致 → bad_request);上一次还在传(手机换了网,旧连接还没断)→ 旧的那次以
-        /// > ABORTED(upload_superseded)收尾,新的这次从头收。
+        /// > 重试:带同一个 client_upload_id 从头再传(不续传)。上一次其实传完了、还没发出 → 直接回同一个编号,不再收块;
+        /// > 名字与大小要与上一次 header 里报的一样(报原来的名字,不是 UploadReply.name 里收拾过的那个),不一样 → bad_request。
+        /// > 上一次还在传(手机换了网,旧连接还没断)→ 旧的那次以 ABORTED(upload_superseded)收尾,新的这次从头收。
         /// > 
         /// > 参数不对 → INVALID_ARGUMENT(bad_request),冒号后那句可以直接给用户看:第一条不是 header 或又来一条 header、
-        /// > client_upload_id 为空或格式不对、一块超过 256 KiB、实际字节数与 size_bytes 不符、文件是空的。
+        /// > client_upload_id 为空或格式不对、名字超过 4096 字节、类型超过 255 字节、一块超过 256 KiB、
+        /// > 实际字节数与 size_bytes 不符、文件是空的。
         ///
         /// - Parameters:
         ///   - request: A streaming request of `Vela_Remote_V1_UploadRequest` messages.
@@ -133,8 +134,11 @@ extension Vela_Remote_V1_AttachmentService {
         ///
         /// > Source IDL Documentation:
         /// >
-        /// > 不要了:删掉传好还没发出的一个(用户在输入框上点掉、清空草稿)。编号不认识、已经发出的也回成功,什么都不删。
-        /// > 正在传的不用它,取消那次 Upload 即可。
+        /// > 不要了:用户在输入框上点掉、清空草稿。手里有 attachment_id 就报它;没有(还在传、回复没收到)就报 client_upload_id——
+        /// > 点掉的那一刻 Mac 可能刚好存完,只取消那次 Upload 会留下一件手机不知道编号的,白占名额两小时。所以在传的点掉要两件都做:
+        /// > 取消那次 Upload,再按 client_upload_id 发一次 Discard。
+        /// > 还在传的叫停(那次 Upload 以 ABORTED(upload_superseded)收尾),传好没发的删掉;
+        /// > 不认识的、已经随话发出的也回成功,什么都不删。两个都没给 → INVALID_ARGUMENT(bad_request)。
         ///
         /// - Parameters:
         ///   - request: A streaming request of `Vela_Remote_V1_DiscardRequest` messages.
@@ -193,12 +197,13 @@ extension Vela_Remote_V1_AttachmentService {
         /// > 
         /// > 暂存的作废:传完 2 小时没发出、Vela 重启、「手机」页换过令牌。之后拿编号去发得 attachment_unavailable,重传即可。
         /// > 
-        /// > 重试:带同一个 client_upload_id 从头再传(不续传)。上一次其实传完了、还没发出 → 直接回同一个编号,不再收块
-        /// > (名字与大小要与上一次一致,不一致 → bad_request);上一次还在传(手机换了网,旧连接还没断)→ 旧的那次以
-        /// > ABORTED(upload_superseded)收尾,新的这次从头收。
+        /// > 重试:带同一个 client_upload_id 从头再传(不续传)。上一次其实传完了、还没发出 → 直接回同一个编号,不再收块;
+        /// > 名字与大小要与上一次 header 里报的一样(报原来的名字,不是 UploadReply.name 里收拾过的那个),不一样 → bad_request。
+        /// > 上一次还在传(手机换了网,旧连接还没断)→ 旧的那次以 ABORTED(upload_superseded)收尾,新的这次从头收。
         /// > 
         /// > 参数不对 → INVALID_ARGUMENT(bad_request),冒号后那句可以直接给用户看:第一条不是 header 或又来一条 header、
-        /// > client_upload_id 为空或格式不对、一块超过 256 KiB、实际字节数与 size_bytes 不符、文件是空的。
+        /// > client_upload_id 为空或格式不对、名字超过 4096 字节、类型超过 255 字节、一块超过 256 KiB、
+        /// > 实际字节数与 size_bytes 不符、文件是空的。
         ///
         /// - Parameters:
         ///   - request: A streaming request of `Vela_Remote_V1_UploadRequest` messages.
@@ -216,8 +221,11 @@ extension Vela_Remote_V1_AttachmentService {
         ///
         /// > Source IDL Documentation:
         /// >
-        /// > 不要了:删掉传好还没发出的一个(用户在输入框上点掉、清空草稿)。编号不认识、已经发出的也回成功,什么都不删。
-        /// > 正在传的不用它,取消那次 Upload 即可。
+        /// > 不要了:用户在输入框上点掉、清空草稿。手里有 attachment_id 就报它;没有(还在传、回复没收到)就报 client_upload_id——
+        /// > 点掉的那一刻 Mac 可能刚好存完,只取消那次 Upload 会留下一件手机不知道编号的,白占名额两小时。所以在传的点掉要两件都做:
+        /// > 取消那次 Upload,再按 client_upload_id 发一次 Discard。
+        /// > 还在传的叫停(那次 Upload 以 ABORTED(upload_superseded)收尾),传好没发的删掉;
+        /// > 不认识的、已经随话发出的也回成功,什么都不删。两个都没给 → INVALID_ARGUMENT(bad_request)。
         ///
         /// - Parameters:
         ///   - request: A request containing a single `Vela_Remote_V1_DiscardRequest` message.
@@ -274,12 +282,13 @@ extension Vela_Remote_V1_AttachmentService {
         /// > 
         /// > 暂存的作废:传完 2 小时没发出、Vela 重启、「手机」页换过令牌。之后拿编号去发得 attachment_unavailable,重传即可。
         /// > 
-        /// > 重试:带同一个 client_upload_id 从头再传(不续传)。上一次其实传完了、还没发出 → 直接回同一个编号,不再收块
-        /// > (名字与大小要与上一次一致,不一致 → bad_request);上一次还在传(手机换了网,旧连接还没断)→ 旧的那次以
-        /// > ABORTED(upload_superseded)收尾,新的这次从头收。
+        /// > 重试:带同一个 client_upload_id 从头再传(不续传)。上一次其实传完了、还没发出 → 直接回同一个编号,不再收块;
+        /// > 名字与大小要与上一次 header 里报的一样(报原来的名字,不是 UploadReply.name 里收拾过的那个),不一样 → bad_request。
+        /// > 上一次还在传(手机换了网,旧连接还没断)→ 旧的那次以 ABORTED(upload_superseded)收尾,新的这次从头收。
         /// > 
         /// > 参数不对 → INVALID_ARGUMENT(bad_request),冒号后那句可以直接给用户看:第一条不是 header 或又来一条 header、
-        /// > client_upload_id 为空或格式不对、一块超过 256 KiB、实际字节数与 size_bytes 不符、文件是空的。
+        /// > client_upload_id 为空或格式不对、名字超过 4096 字节、类型超过 255 字节、一块超过 256 KiB、
+        /// > 实际字节数与 size_bytes 不符、文件是空的。
         ///
         /// - Parameters:
         ///   - request: A stream of `Vela_Remote_V1_UploadRequest` messages.
@@ -297,8 +306,11 @@ extension Vela_Remote_V1_AttachmentService {
         ///
         /// > Source IDL Documentation:
         /// >
-        /// > 不要了:删掉传好还没发出的一个(用户在输入框上点掉、清空草稿)。编号不认识、已经发出的也回成功,什么都不删。
-        /// > 正在传的不用它,取消那次 Upload 即可。
+        /// > 不要了:用户在输入框上点掉、清空草稿。手里有 attachment_id 就报它;没有(还在传、回复没收到)就报 client_upload_id——
+        /// > 点掉的那一刻 Mac 可能刚好存完,只取消那次 Upload 会留下一件手机不知道编号的,白占名额两小时。所以在传的点掉要两件都做:
+        /// > 取消那次 Upload,再按 client_upload_id 发一次 Discard。
+        /// > 还在传的叫停(那次 Upload 以 ABORTED(upload_superseded)收尾),传好没发的删掉;
+        /// > 不认识的、已经随话发出的也回成功,什么都不删。两个都没给 → INVALID_ARGUMENT(bad_request)。
         ///
         /// - Parameters:
         ///   - request: A `Vela_Remote_V1_DiscardRequest` message.
@@ -479,12 +491,13 @@ extension Vela_Remote_V1_AttachmentService {
         /// > 
         /// > 暂存的作废:传完 2 小时没发出、Vela 重启、「手机」页换过令牌。之后拿编号去发得 attachment_unavailable,重传即可。
         /// > 
-        /// > 重试:带同一个 client_upload_id 从头再传(不续传)。上一次其实传完了、还没发出 → 直接回同一个编号,不再收块
-        /// > (名字与大小要与上一次一致,不一致 → bad_request);上一次还在传(手机换了网,旧连接还没断)→ 旧的那次以
-        /// > ABORTED(upload_superseded)收尾,新的这次从头收。
+        /// > 重试:带同一个 client_upload_id 从头再传(不续传)。上一次其实传完了、还没发出 → 直接回同一个编号,不再收块;
+        /// > 名字与大小要与上一次 header 里报的一样(报原来的名字,不是 UploadReply.name 里收拾过的那个),不一样 → bad_request。
+        /// > 上一次还在传(手机换了网,旧连接还没断)→ 旧的那次以 ABORTED(upload_superseded)收尾,新的这次从头收。
         /// > 
         /// > 参数不对 → INVALID_ARGUMENT(bad_request),冒号后那句可以直接给用户看:第一条不是 header 或又来一条 header、
-        /// > client_upload_id 为空或格式不对、一块超过 256 KiB、实际字节数与 size_bytes 不符、文件是空的。
+        /// > client_upload_id 为空或格式不对、名字超过 4096 字节、类型超过 255 字节、一块超过 256 KiB、
+        /// > 实际字节数与 size_bytes 不符、文件是空的。
         ///
         /// - Parameters:
         ///   - request: A streaming request producing `Vela_Remote_V1_UploadRequest` messages.
@@ -507,8 +520,11 @@ extension Vela_Remote_V1_AttachmentService {
         ///
         /// > Source IDL Documentation:
         /// >
-        /// > 不要了:删掉传好还没发出的一个(用户在输入框上点掉、清空草稿)。编号不认识、已经发出的也回成功,什么都不删。
-        /// > 正在传的不用它,取消那次 Upload 即可。
+        /// > 不要了:用户在输入框上点掉、清空草稿。手里有 attachment_id 就报它;没有(还在传、回复没收到)就报 client_upload_id——
+        /// > 点掉的那一刻 Mac 可能刚好存完,只取消那次 Upload 会留下一件手机不知道编号的,白占名额两小时。所以在传的点掉要两件都做:
+        /// > 取消那次 Upload,再按 client_upload_id 发一次 Discard。
+        /// > 还在传的叫停(那次 Upload 以 ABORTED(upload_superseded)收尾),传好没发的删掉;
+        /// > 不认识的、已经随话发出的也回成功,什么都不删。两个都没给 → INVALID_ARGUMENT(bad_request)。
         ///
         /// - Parameters:
         ///   - request: A request containing a single `Vela_Remote_V1_DiscardRequest` message.
@@ -585,12 +601,13 @@ extension Vela_Remote_V1_AttachmentService {
         /// > 
         /// > 暂存的作废:传完 2 小时没发出、Vela 重启、「手机」页换过令牌。之后拿编号去发得 attachment_unavailable,重传即可。
         /// > 
-        /// > 重试:带同一个 client_upload_id 从头再传(不续传)。上一次其实传完了、还没发出 → 直接回同一个编号,不再收块
-        /// > (名字与大小要与上一次一致,不一致 → bad_request);上一次还在传(手机换了网,旧连接还没断)→ 旧的那次以
-        /// > ABORTED(upload_superseded)收尾,新的这次从头收。
+        /// > 重试:带同一个 client_upload_id 从头再传(不续传)。上一次其实传完了、还没发出 → 直接回同一个编号,不再收块;
+        /// > 名字与大小要与上一次 header 里报的一样(报原来的名字,不是 UploadReply.name 里收拾过的那个),不一样 → bad_request。
+        /// > 上一次还在传(手机换了网,旧连接还没断)→ 旧的那次以 ABORTED(upload_superseded)收尾,新的这次从头收。
         /// > 
         /// > 参数不对 → INVALID_ARGUMENT(bad_request),冒号后那句可以直接给用户看:第一条不是 header 或又来一条 header、
-        /// > client_upload_id 为空或格式不对、一块超过 256 KiB、实际字节数与 size_bytes 不符、文件是空的。
+        /// > client_upload_id 为空或格式不对、名字超过 4096 字节、类型超过 255 字节、一块超过 256 KiB、
+        /// > 实际字节数与 size_bytes 不符、文件是空的。
         ///
         /// - Parameters:
         ///   - request: A streaming request producing `Vela_Remote_V1_UploadRequest` messages.
@@ -624,8 +641,11 @@ extension Vela_Remote_V1_AttachmentService {
         ///
         /// > Source IDL Documentation:
         /// >
-        /// > 不要了:删掉传好还没发出的一个(用户在输入框上点掉、清空草稿)。编号不认识、已经发出的也回成功,什么都不删。
-        /// > 正在传的不用它,取消那次 Upload 即可。
+        /// > 不要了:用户在输入框上点掉、清空草稿。手里有 attachment_id 就报它;没有(还在传、回复没收到)就报 client_upload_id——
+        /// > 点掉的那一刻 Mac 可能刚好存完,只取消那次 Upload 会留下一件手机不知道编号的,白占名额两小时。所以在传的点掉要两件都做:
+        /// > 取消那次 Upload,再按 client_upload_id 发一次 Discard。
+        /// > 还在传的叫停(那次 Upload 以 ABORTED(upload_superseded)收尾),传好没发的删掉;
+        /// > 不认识的、已经随话发出的也回成功,什么都不删。两个都没给 → INVALID_ARGUMENT(bad_request)。
         ///
         /// - Parameters:
         ///   - request: A request containing a single `Vela_Remote_V1_DiscardRequest` message.
@@ -712,12 +732,13 @@ extension Vela_Remote_V1_AttachmentService.ClientProtocol {
     /// > 
     /// > 暂存的作废:传完 2 小时没发出、Vela 重启、「手机」页换过令牌。之后拿编号去发得 attachment_unavailable,重传即可。
     /// > 
-    /// > 重试:带同一个 client_upload_id 从头再传(不续传)。上一次其实传完了、还没发出 → 直接回同一个编号,不再收块
-    /// > (名字与大小要与上一次一致,不一致 → bad_request);上一次还在传(手机换了网,旧连接还没断)→ 旧的那次以
-    /// > ABORTED(upload_superseded)收尾,新的这次从头收。
+    /// > 重试:带同一个 client_upload_id 从头再传(不续传)。上一次其实传完了、还没发出 → 直接回同一个编号,不再收块;
+    /// > 名字与大小要与上一次 header 里报的一样(报原来的名字,不是 UploadReply.name 里收拾过的那个),不一样 → bad_request。
+    /// > 上一次还在传(手机换了网,旧连接还没断)→ 旧的那次以 ABORTED(upload_superseded)收尾,新的这次从头收。
     /// > 
     /// > 参数不对 → INVALID_ARGUMENT(bad_request),冒号后那句可以直接给用户看:第一条不是 header 或又来一条 header、
-    /// > client_upload_id 为空或格式不对、一块超过 256 KiB、实际字节数与 size_bytes 不符、文件是空的。
+    /// > client_upload_id 为空或格式不对、名字超过 4096 字节、类型超过 255 字节、一块超过 256 KiB、
+    /// > 实际字节数与 size_bytes 不符、文件是空的。
     ///
     /// - Parameters:
     ///   - request: A streaming request producing `Vela_Remote_V1_UploadRequest` messages.
@@ -746,8 +767,11 @@ extension Vela_Remote_V1_AttachmentService.ClientProtocol {
     ///
     /// > Source IDL Documentation:
     /// >
-    /// > 不要了:删掉传好还没发出的一个(用户在输入框上点掉、清空草稿)。编号不认识、已经发出的也回成功,什么都不删。
-    /// > 正在传的不用它,取消那次 Upload 即可。
+    /// > 不要了:用户在输入框上点掉、清空草稿。手里有 attachment_id 就报它;没有(还在传、回复没收到)就报 client_upload_id——
+    /// > 点掉的那一刻 Mac 可能刚好存完,只取消那次 Upload 会留下一件手机不知道编号的,白占名额两小时。所以在传的点掉要两件都做:
+    /// > 取消那次 Upload,再按 client_upload_id 发一次 Discard。
+    /// > 还在传的叫停(那次 Upload 以 ABORTED(upload_superseded)收尾),传好没发的删掉;
+    /// > 不认识的、已经随话发出的也回成功,什么都不删。两个都没给 → INVALID_ARGUMENT(bad_request)。
     ///
     /// - Parameters:
     ///   - request: A request containing a single `Vela_Remote_V1_DiscardRequest` message.
@@ -823,12 +847,13 @@ extension Vela_Remote_V1_AttachmentService.ClientProtocol {
     /// > 
     /// > 暂存的作废:传完 2 小时没发出、Vela 重启、「手机」页换过令牌。之后拿编号去发得 attachment_unavailable,重传即可。
     /// > 
-    /// > 重试:带同一个 client_upload_id 从头再传(不续传)。上一次其实传完了、还没发出 → 直接回同一个编号,不再收块
-    /// > (名字与大小要与上一次一致,不一致 → bad_request);上一次还在传(手机换了网,旧连接还没断)→ 旧的那次以
-    /// > ABORTED(upload_superseded)收尾,新的这次从头收。
+    /// > 重试:带同一个 client_upload_id 从头再传(不续传)。上一次其实传完了、还没发出 → 直接回同一个编号,不再收块;
+    /// > 名字与大小要与上一次 header 里报的一样(报原来的名字,不是 UploadReply.name 里收拾过的那个),不一样 → bad_request。
+    /// > 上一次还在传(手机换了网,旧连接还没断)→ 旧的那次以 ABORTED(upload_superseded)收尾,新的这次从头收。
     /// > 
     /// > 参数不对 → INVALID_ARGUMENT(bad_request),冒号后那句可以直接给用户看:第一条不是 header 或又来一条 header、
-    /// > client_upload_id 为空或格式不对、一块超过 256 KiB、实际字节数与 size_bytes 不符、文件是空的。
+    /// > client_upload_id 为空或格式不对、名字超过 4096 字节、类型超过 255 字节、一块超过 256 KiB、
+    /// > 实际字节数与 size_bytes 不符、文件是空的。
     ///
     /// - Parameters:
     ///   - metadata: Additional metadata to send, defaults to empty.
@@ -862,8 +887,11 @@ extension Vela_Remote_V1_AttachmentService.ClientProtocol {
     ///
     /// > Source IDL Documentation:
     /// >
-    /// > 不要了:删掉传好还没发出的一个(用户在输入框上点掉、清空草稿)。编号不认识、已经发出的也回成功,什么都不删。
-    /// > 正在传的不用它,取消那次 Upload 即可。
+    /// > 不要了:用户在输入框上点掉、清空草稿。手里有 attachment_id 就报它;没有(还在传、回复没收到)就报 client_upload_id——
+    /// > 点掉的那一刻 Mac 可能刚好存完,只取消那次 Upload 会留下一件手机不知道编号的,白占名额两小时。所以在传的点掉要两件都做:
+    /// > 取消那次 Upload,再按 client_upload_id 发一次 Discard。
+    /// > 还在传的叫停(那次 Upload 以 ABORTED(upload_superseded)收尾),传好没发的删掉;
+    /// > 不认识的、已经随话发出的也回成功,什么都不删。两个都没给 → INVALID_ARGUMENT(bad_request)。
     ///
     /// - Parameters:
     ///   - message: request message to send.
