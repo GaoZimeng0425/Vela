@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,6 +25,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -33,6 +35,7 @@ import com.gaozimeng.vela.android.ui.theme.Hairline
 import com.gaozimeng.vela.android.ui.theme.HighlightInset
 import com.gaozimeng.vela.android.ui.theme.TouchTarget
 import com.gaozimeng.vela.android.ui.theme.VelaColors
+import com.gaozimeng.vela.android.ui.theme.VelaType
 import com.gaozimeng.vela.android.ui.theme.velaEffects
 import com.gaozimeng.vela.android.ui.theme.velaSpatial
 import com.gaozimeng.vela.android.ui.theme.velaSpatialFast
@@ -65,8 +68,8 @@ internal val ComposerCornerRadius: Dp = ComposerCollapsedHeight / 2
  *
  * 边距量的是看得见的圆与胶囊([ComposerVisibleEdge]),不是外面那圈透明的触控区:触控区离边 xs,圆在里面再让 6。
  *
- * 窄屏、大字体时先保住右边的按钮与「+」,再保住占位字([hintWidth],px),最后才轮到胶囊:它的名字截得起,
- * 最窄收到一个触控区。
+ * 窄屏、大字体时先保住右边的按钮与「+」。胶囊先给占位字([hintWidth],px)让地方,让到两个字为止;
+ * 还放不下就是占位字整句不出([ComposerField])。
  *
  * 底是实的(页面底色上叠一层白阶):身后滚着消息,透上来会和「说点什么…」叠在一起。
  */
@@ -82,6 +85,9 @@ internal fun ComposerSurface(
     modifier: Modifier = Modifier,
 ) {
     val expansion = animateFloatAsState(if (tall) 1f else 0f, velaSpatial(), label = "expansion")
+    // 胶囊让到最窄也得认得出是哪一档:两个字加省略号
+    val measurer = rememberTextMeasurer()
+    val shortest = remember(measurer) { measurer.measure(CHIP_SHORTEST, VelaType.label).size.width }
     Box(
         modifier
             .barSurface(RoundedCornerShape(ComposerCornerRadius))
@@ -104,7 +110,8 @@ internal fun ComposerSurface(
             val chipStart = edge + plusBox.width + edge
             val room = width - chipStart - edge - buttonRow.width - gap
             val chipRoom = room - lerp(hintWidth, 0, progress)
-            val chipBox = chips.first().measure(Constraints(maxWidth = chipRoom.coerceAtLeast(row), minHeight = row, maxHeight = row))
+            val chipFloor = minOf(shortest + inset * 2, room).coerceAtLeast(row)
+            val chipBox = chips.first().measure(Constraints(maxWidth = chipRoom.coerceAtLeast(chipFloor), minHeight = row, maxHeight = row))
             val files = trays.firstOrNull()?.measure(Constraints(maxWidth = (width - trayEdge * 2).coerceAtLeast(0)))
             val filesHeight = files?.let { trayEdge + it.height } ?: 0
 
@@ -133,6 +140,9 @@ internal fun ComposerSurface(
         }
     }
 }
+
+/** 量胶囊最窄多宽用的样子 */
+private const val CHIP_SHORTEST = "权限…"
 
 /** 底部那一条(输入条、断开时顶替它的那一条)离屏幕两边、离键盘各留多少;上面叠着放行卡时隔开一档 */
 internal val BottomBarMargins =

@@ -13,7 +13,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Constraints
 import com.gaozimeng.vela.android.ui.theme.TouchTarget
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
@@ -37,7 +39,13 @@ internal fun ComposerField(
         decorationBox = { inner ->
             Box(contentAlignment = Alignment.CenterStart) {
                 if (value.text.isEmpty()) {
-                    Text(text = COMPOSER_HINT, style = VelaType.body, color = VelaColors.textSecondary, maxLines = 1)
+                    Text(
+                        text = COMPOSER_HINT,
+                        style = VelaType.body,
+                        color = VelaColors.textSecondary,
+                        maxLines = 1,
+                        modifier = Modifier.wholeOrNothing(),
+                    )
                 }
                 inner()
             }
@@ -54,6 +62,17 @@ internal fun ComposerField(
             },
     )
 }
+
+/** 放得下整句才画,放不下一个字都不出 */
+private fun Modifier.wholeOrNothing(): Modifier =
+    layout { measurable, constraints ->
+        val whole = measurable.measure(constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity))
+        if (whole.width <= constraints.maxWidth) {
+            layout(whole.width, whole.height) { whole.place(0, 0) }
+        } else {
+            layout(0, whole.height) {}
+        }
+    }
 
 /** 输入框空着时的占位字 */
 internal const val COMPOSER_HINT = "说点什么…"

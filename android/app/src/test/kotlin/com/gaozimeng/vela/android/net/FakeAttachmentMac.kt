@@ -10,6 +10,7 @@ import io.grpc.stub.StreamObserver
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 /** 进程内的假 Mac 的附件服务:收到的每一件都记下来;[failures] 里排着的错按次序回给头几次上传 */
 class FakeAttachmentMac : AttachmentServiceGrpc.AttachmentServiceImplBase() {
@@ -26,6 +27,9 @@ class FakeAttachmentMac : AttachmentServiceGrpc.AttachmentServiceImplBase() {
     val failures = ConcurrentLinkedQueue<Status>()
     val uploads = CopyOnWriteArrayList<Received>()
     val discarded = CopyOnWriteArrayList<String>()
+
+    /** 客户端照常收尾过几回 */
+    val completed = AtomicInteger()
 
     override fun upload(responseObserver: StreamObserver<UploadReply>): StreamObserver<UploadRequest> =
         object : StreamObserver<UploadRequest> {
@@ -50,6 +54,7 @@ class FakeAttachmentMac : AttachmentServiceGrpc.AttachmentServiceImplBase() {
             override fun onError(t: Throwable) = Unit
 
             override fun onCompleted() {
+                completed.incrementAndGet()
                 val received = current ?: return
                 if (done) return
                 responseObserver.onNext(

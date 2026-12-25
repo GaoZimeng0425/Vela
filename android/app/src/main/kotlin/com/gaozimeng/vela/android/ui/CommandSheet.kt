@@ -66,12 +66,14 @@ fun CommandSheet(
     onPickResume: (ResumeRow) -> Unit = {},
     /** 按什么过滤:打字弹出的是触发符后面的字,从「+」打开的是搜索框里的字 */
     query: String = "",
-    /** 非 null = 从「+」打开的:弹窗顶上出搜索框(打字弹出的,输入框自己就是搜索框) */
+    /** 非 null = 从「+」打开的:skill 多时弹窗顶上出搜索框(打字弹出的,输入框自己就是搜索框) */
     onQueryChange: ((String) -> Unit)? = null,
 ) {
     val scroll = rememberScrollState()
     SheetPanel(modifier.padding(bottom = DesignTokens.Spacing.xs.dp)) {
-        if (onQueryChange != null && !showingResumes) SheetSearch(query, onQueryChange)
+        // 只有 skill 多到一眼看不完才给搜索框;命令就四条,打字过滤照旧
+        val searchable = trigger == ComposerTrigger.Skills && skills.items.size > SEARCH_FROM
+        if (onQueryChange != null && searchable) SheetSearch(query, onQueryChange)
         Column(
             Modifier
                 .fillMaxWidth()
@@ -157,8 +159,9 @@ private fun SheetSearch(
         singleLine = true,
         decorationBox = { inner ->
             Box(
+                // 与下面的行同宽、同高,字对着行里的字
                 Modifier
-                    .padding(horizontal = DesignTokens.Spacing.sm.dp)
+                    .fillMaxWidth()
                     .clip(RoundedCornerShape(DesignTokens.Radius.sm.dp))
                     .background(VelaColors.fill)
                     .heightIn(min = TouchTarget)
@@ -264,6 +267,9 @@ private fun ResumeListContent(
         }
     }
 }
+
+/** skill 超过这么多个才出搜索框 */
+private const val SEARCH_FROM = 8
 
 /** 弹窗的最高高度:DESIGN.md 没给手机的这一档,照 Mac「超过最大高度就在弹窗里滚动」取的布局约束,不进令牌 */
 private val SheetMaxHeight = 320.dp

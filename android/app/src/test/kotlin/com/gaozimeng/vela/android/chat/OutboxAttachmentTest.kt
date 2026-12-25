@@ -89,6 +89,18 @@ class OutboxAttachmentTest {
             assertTrue(outbox.pending.value.isEmpty())
         }
 
+    /** 只重传点名的那几个,次序不变 */
+    @Test
+    fun onlyTheNamedNumbersAreUploadedAgainInPlace() =
+        runTest {
+            answer = { if (sent.size == 1) SendOutcome.AttachmentsGone(setOf("att-1")) else SendOutcome.Delivered }
+            val outbox = outbox()
+
+            outbox.send("看", listOf(photo, PendingAttachment("u2", "b.pdf", path = "/x/u2")))
+
+            assertEquals(listOf(listOf("att-1", "att-2"), listOf("att-3", "att-2")), sent.map(::ids))
+        }
+
     @Test
     fun uploadingAgainIsBounded() =
         runTest {

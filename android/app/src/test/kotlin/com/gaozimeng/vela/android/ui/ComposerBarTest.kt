@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -50,7 +51,6 @@ import com.gaozimeng.vela.android.voice.DictationController
 import com.gaozimeng.vela.android.voice.DictationEngine
 import com.gaozimeng.vela.android.voice.DictationListener
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -391,14 +391,12 @@ class ComposerBarTest {
     }
 
     @Test
-    fun aNarrowScreenWithLargeTextKeepsTheHintAndTheButtons() {
-        // 320dp 宽、系统字体 1.3 倍、名字最长的那一档:「+」与麦克风都在,占位字完整,让出宽度的是胶囊
+    fun aNarrowScreenWithLargeTextDropsTheHintRatherThanCutIt() {
+        // 320dp 宽、系统字体 1.3 倍、名字最长的那一档:「+」与麦克风都在,胶囊留得住两个字,占位字要么整句要么不出
         setBar(options = LONG_NAME, pageWidth = 320.dp, fontScale = 1.3f)
 
-        val results = mutableListOf<TextLayoutResult>()
-        val hint = compose.onNodeWithText("说点什么…", useUnmergedTree = true)
-        hint.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
-        assertFalse("占位字被截了", results.single().hasVisualOverflow)
+        assertHintIsWholeOrAbsent()
+        assertChipKeepsTwoCharacters()
         val surface = compose.onNodeWithTag("composer-surface").getBoundsInRoot()
         listOf("composer-plus", "composer-mic").forEach { tag ->
             val button = compose.onNodeWithTag(tag).getUnclippedBoundsInRoot()
@@ -420,6 +418,24 @@ class ComposerBarTest {
             assertTrue("$tag 比触控区窄", (button.right - button.left).value >= 47f)
             assertTrue("$tag 被挤出了输入条", button.right <= surface.right)
         }
+        compose.onNodeWithText("说点什么…", useUnmergedTree = true).assertIsNotDisplayed()
+        assertChipKeepsTwoCharacters()
+    }
+
+    private fun assertHintIsWholeOrAbsent() {
+        val hint = compose.onNodeWithText("说点什么…", useUnmergedTree = true)
+        if (runCatching { hint.assertIsDisplayed() }.isFailure) return
+        val results = mutableListOf<TextLayoutResult>()
+        hint.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+        // 量的时候不限宽(放不下就不画),所以看画出来的宽够不够整句,不看那个 overflow 标记
+        val layout = results.single()
+        assertTrue("占位字被截了", layout.size.width >= layout.multiParagraph.maxIntrinsicWidth.toInt())
+    }
+
+    /** 两个字加省略号,外加胶囊两边的留白:1.3 倍字体下不会窄过这个数 */
+    private fun assertChipKeepsTwoCharacters() {
+        val chip = compose.onNodeWithTag("composer-chip").getUnclippedBoundsInRoot()
+        assertTrue("胶囊只剩 ${chip.right - chip.left}", (chip.right - chip.left).value >= 68f)
     }
 
     @Test

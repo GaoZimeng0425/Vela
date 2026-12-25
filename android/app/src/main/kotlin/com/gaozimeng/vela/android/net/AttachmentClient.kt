@@ -22,6 +22,8 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 
 /** 旧 Mac 不认得附件时给用户的那句 */
 const val OLD_MAC_HINT = "更新 Mac 上的 Vela 后能发附件"
@@ -36,6 +38,8 @@ data class UploadSource(
     val name: String,
     val mimeType: String,
     val file: File,
+    /** 读文件的口子;测试用它造「读到一半出错」 */
+    val open: () -> InputStream = { file.inputStream() },
 )
 
 /** 传一个文件的结局 */
@@ -84,10 +88,11 @@ class AttachmentClient(
         while (true) {
             val live = session.value ?: return UploadResult.Later
             if (macTooOld()) return UploadResult.Refused(OLD_MAC_HINT)
-            if (!source.file.isFile) return UploadResult.Refused("手机上这个文件读不到了,要再选一次")
+            if (!source.file.isFile) return UploadResult.Refused(UNREADABLE_HINT)
+            var unreadable = false
             val failure =
                 try {
-                    val reply = slots.withPermit { attempt(live, source, onProgress) }
+                    val reply = slots.withPermit { attempt(live, source, onProgress) { unreadable = true } }
                     if (reply != null) return UploadResult.Done(reply.attachmentId, reply.name)
                     Status.DEADLINE_EXCEEDED to "upload_stalled"
                 } catch (e: CancellationException) {
@@ -96,6 +101,7 @@ class AttachmentClient(
                     val status = Status.fromThrowable(e)
                     status to errorReason(status, Status.trailersFromThrowable(e))
                 }
+            if (unreadable) return UploadResult.Refused(UNREADABLE_HINT)
             val (status, reason) = failure
             Log.w(TAG, "上传没成:${status.code} $reason")
             refusal(status, reason)?.let { return it }
@@ -128,16 +134,22 @@ class AttachmentClient(
         live: RemoteSession,
         source: UploadSource,
         onProgress: (Float) -> Unit,
+        onUnreadable: () -> Unit,
     ): UploadReply? =
         withTimeoutOrNull(UPLOAD_LIMIT_MS) {
             AttachmentServiceGrpcKt
                 .AttachmentServiceCoroutineStub(live.channel)
-                .upload(parts(source, onProgress), live.metadata())
+                .upload(parts(source, onProgress, onUnreadable), live.metadata())
         }
 
+    /**
+     * 一件的分块。读出错、被取消都从这里抛出去,调用随之取消,不会照常收尾:
+     * 半截照常收尾的话,Mac 可能当成传完了
+     */
     private fun parts(
         source: UploadSource,
         onProgress: (Float) -> Unit,
+        onUnreadable: () -> Unit,
     ): Flow<UploadRequest> =
         flow {
             val size = source.file.length()
@@ -149,11 +161,17 @@ class AttachmentClient(
                     .setMimeType(source.mimeType)
                     .setSizeBytes(size)
             emit(UploadRequest.newBuilder().setHeader(header).build())
-            source.file.inputStream().use { input ->
+            source.open().use { input ->
                 val buffer = ByteArray(CHUNK_BYTES)
                 var sent = 0L
                 while (true) {
-                    val read = input.read(buffer)
+                    val read =
+                        try {
+                            input.read(buffer)
+                        } catch (e: IOException) {
+                            onUnreadable()
+                            throw e
+                        }
                     if (read < 0) break
                     if (read == 0) continue
                     emit(UploadRequest.newBuilder().setChunk(ByteString.copyFrom(buffer, 0, read)).build())
@@ -199,6 +217,8 @@ class AttachmentClient(
         const val TAG = "VelaAttach"
     }
 }
+
+private const val UNREADABLE_HINT = "手机上这个文件读不到了,要再选一次"
 
 /** 超过单个上限时给用户的那句 */
 const val TOO_LARGE_HINT = "超过 50 MB,传不了"

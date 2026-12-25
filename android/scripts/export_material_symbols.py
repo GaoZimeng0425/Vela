@@ -41,6 +41,16 @@ ICONS = [
     # 输入条(2026-12-23 照 Claude 手机应用的 Composer 重画):左边一粒「+」,有字时最右是「向上箭头」的发送键
     ("add", 500, "icon-md"),
     ("arrow_upward", 500, "icon-md"),
+    # 「+」菜单的五行(DESIGN.md「下拉单」:图标加名称)
+    ("image", 500, "icon-md"),
+    ("photo_camera", 500, "icon-md"),
+    ("description", 500, "icon-md"),
+    ("terminal", 500, "icon-md"),
+    ("bolt", 500, "icon-md"),
+    # 附件块按类型粗分:文档与图片用上面两个,另有音视频、压缩包、其他
+    ("movie", 500, "icon-md"),
+    ("folder_zip", 500, "icon-md"),
+    ("draft", 500, "icon-md"),
 ]
 
 OUT = (

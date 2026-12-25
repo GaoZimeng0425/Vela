@@ -28,8 +28,11 @@ import com.gaozimeng.vela.android.attach.FakeUploader.Companion.draft
 import com.gaozimeng.vela.android.attach.MAX_ATTACHMENTS
 import com.gaozimeng.vela.android.attach.UploadState
 import com.gaozimeng.vela.android.attach.admit
+import com.gaozimeng.vela.android.commands.ComposerTrigger
+import com.gaozimeng.vela.android.commands.SkillList
 import com.gaozimeng.vela.android.proto.Effort
 import com.gaozimeng.vela.android.proto.PermissionMode
+import com.gaozimeng.vela.android.proto.SkillCandidate
 import com.gaozimeng.vela.android.voice.DictationController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -147,8 +150,8 @@ class ComposerPlusTest {
 
         compose.onNodeWithTag("composer-sheet").assertIsDisplayed()
         compose.onNodeWithText("重新开始对话").assertIsDisplayed()
-        compose.onNodeWithTag("sheet-search").performTextInput("ne")
-        compose.onNodeWithText("切回旧对话").assertDoesNotExist()
+        // 命令就四条,不给搜索框
+        compose.onNodeWithTag("sheet-search").assertDoesNotExist()
         compose.onNodeWithText("重新开始对话").performClick()
         compose.onNodeWithTag("composer-sheet").assertDoesNotExist()
         compose.onNodeWithTag("composer-field").assertTextContains("写到一半")
@@ -263,6 +266,20 @@ class ComposerPlusTest {
         assertEquals(listOf(Uri.fromFile(kept)), uploader.added)
         compose.waitUntil(timeoutMillis = 5_000) { notices.isNotEmpty() }
         assertEquals(listOf("有 1 个附件读不到了,要再选一次"), notices)
+    }
+
+    @Test
+    fun theSkillSearchOnlyShowsForALongList() {
+        var count by mutableStateOf(0)
+        compose.setContent {
+            val items = (1..count).map { SkillCandidate.newBuilder().setName("s$it").build() }
+            CommandSheet(ComposerTrigger.Skills, skills = SkillList(loading = count == 0, items = items), onQueryChange = {})
+        }
+        compose.onNodeWithTag("sheet-search").assertDoesNotExist()
+        count = 8
+        compose.onNodeWithTag("sheet-search").assertDoesNotExist()
+        count = 9
+        compose.onNodeWithTag("sheet-search").assertIsDisplayed()
     }
 
     @Test

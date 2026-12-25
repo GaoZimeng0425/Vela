@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -60,7 +62,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * 输入框上方那一排附件块(DESIGN.md「附件块」,docs/design/chat-window.md「附件」):图片是缩略图,
- * 别的是图标加文件名;右上角移除,正在传的盖一层进度,没传上的整块点一下重试。放不下横向滚。
+ * 别的是按类型的图标加文件名;右上角移除,正在传的写百分数、底边一条细线,没传上的整块点一下重试。放不下横向滚。
  * 发不出去时下面说为什么。
  */
 @Composable
@@ -123,12 +125,19 @@ private fun AttachmentTile(
             .border(Hairline, VelaColors.glassEdge, shape)
             .testTag("attachment-${item.id}"),
     ) {
+        val progress = (item.state as? UploadState.Uploading)?.progress?.coerceIn(0f, 1f)
+        val percent = progress?.let { "${(it * 100).toInt()}%" }
         when {
             failed != null -> FailedBody(item.name, failed.reason, onRetry)
-            thumbnail -> Thumbnail(item.uri, item.name)
-            else -> FileBody(item.name)
+
+            thumbnail -> {
+                Thumbnail(item.uri, item.name)
+                percent?.let { ThumbnailPercent(it) }
+            }
+
+            else -> FileBody(item.name, status = percent, covered = RemoveSize)
         }
-        (item.state as? UploadState.Uploading)?.let { Progress(it.progress) }
+        progress?.let { ProgressLine(it, Modifier.align(Alignment.BottomStart)) }
         RemoveKey(item.name, onRemove, Modifier.align(Alignment.TopEnd))
     }
 }
@@ -145,7 +154,14 @@ internal fun Thumbnail(
     }
     val bitmap = image
     if (bitmap == null) {
-        FileBody(name, showName = false)
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Icon(
+                FileKind.Image.icon,
+                contentDescription = name,
+                tint = VelaColors.textSecondary,
+                modifier = Modifier.size(iconSize(DesignTokens.Typography.iconMd)),
+            )
+        }
     } else {
         Image(bitmap, contentDescription = name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
     }
@@ -164,24 +180,38 @@ private fun Context.decodeThumbnail(
             }.asImageBitmap()
     }.getOrNull()
 
-/** 图标加文件名;右上角让给移除键 */
+/**
+ * 左边按类型的图标,右边文件名,底下一行状态([status]:传到百分之几、没传上)。
+ * [covered] 是右上角被移除键占掉的宽,名字让开它
+ */
 @Composable
 internal fun FileBody(
     name: String,
-    showName: Boolean = true,
+    status: String? = null,
+    statusColor: Color = VelaColors.textSecondary,
+    covered: Dp = 0.dp,
 ) {
-    Column(
-        Modifier.fillMaxSize().padding(DesignTokens.Spacing.sm.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
+    Row(
+        Modifier.fillMaxSize().padding(horizontal = DesignTokens.Spacing.sm.dp),
+        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            MaterialSymbols.EditNote,
-            contentDescription = if (showName) null else name,
+            fileKind(name).icon,
+            contentDescription = null,
             tint = VelaColors.textSecondary,
             modifier = Modifier.size(iconSize(DesignTokens.Typography.iconMd)),
         )
-        if (showName) {
-            Text(name, style = VelaType.caption, color = VelaColors.primary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+        Column {
+            Text(
+                name,
+                style = VelaType.caption,
+                color = VelaColors.primary,
+                maxLines = 1,
+                overflow = TextOverflow.MiddleEllipsis,
+                modifier = Modifier.padding(end = covered),
+            )
+            status?.let { Text(it, style = VelaType.caption, color = statusColor, maxLines = 1) }
         }
     }
 }
@@ -193,32 +223,41 @@ private fun FailedBody(
     onRetry: () -> Unit,
 ) {
     PressTarget(onClick = onRetry, modifier = Modifier.fillMaxSize().semantics { contentDescription = "$name,$reason,点一下重试" }) {
-        Column(Modifier.fillMaxSize().padding(DesignTokens.Spacing.sm.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Text(
-                name,
-                style = VelaType.caption,
-                color = VelaColors.primary,
-                maxLines = 1,
-                overflow = TextOverflow.MiddleEllipsis,
-                modifier = Modifier.padding(end = RemoveSize),
-            )
-            Text("没传上 · 重试", style = VelaType.caption, color = VelaColors.red, maxLines = 1)
-        }
+        FileBody(name, status = "没传上 · 重试", statusColor = VelaColors.red, covered = RemoveSize)
     }
 }
 
-/** 盖在块上的进度:压暗一层,底下一条线加百分数 */
+/** 图片块没有名字那一行:百分数压在左下角的一小块底上 */
 @Composable
-private fun Progress(progress: Float) {
-    val done = progress.coerceIn(0f, 1f)
-    Box(Modifier.fillMaxSize().background(VelaColors.backdrop.copy(alpha = UPLOADING_DIM))) {
-        Text(
-            "${(done * 100).toInt()}%",
-            style = VelaType.caption,
-            color = VelaColors.primary,
-            modifier = Modifier.align(Alignment.Center),
+private fun BoxScope.ThumbnailPercent(percent: String) {
+    Text(
+        percent,
+        style = VelaType.caption,
+        color = VelaColors.primary,
+        modifier =
+        Modifier
+            .align(Alignment.BottomStart)
+            .padding(DesignTokens.Spacing.sm.dp)
+            .clip(RoundedCornerShape(DesignTokens.Radius.sm.dp))
+            .background(VelaColors.backdrop.copy(alpha = UPLOADING_DIM))
+            .padding(horizontal = DesignTokens.Spacing.xs.dp),
+    )
+}
+
+/** 贴着底的一条细进度线,两头让开圆角 */
+@Composable
+private fun ProgressLine(
+    done: Float,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier.fillMaxWidth().padding(horizontal = DesignTokens.Radius.md.dp).padding(bottom = DesignTokens.Spacing.xs.dp)) {
+        Box(
+            Modifier
+                .fillMaxWidth(done)
+                .height(ProgressThickness)
+                .clip(CircleShape)
+                .background(VelaColors.textSecondary),
         )
-        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(done).height(DesignTokens.Spacing.xs.dp).background(VelaColors.primary))
     }
 }
 
@@ -249,9 +288,12 @@ private fun RemoveKey(
 internal val TileSize: Dp = TouchTarget + DesignTokens.Spacing.lg.dp
 
 /** 带文件名的块多宽 */
-internal val WideTileWidth: Dp = TouchTarget * 3
+internal val WideTileWidth: Dp = TouchTarget * 7 / 2
 
 /** 移除键画出来多大 */
 private val RemoveSize: Dp = DesignTokens.Spacing.xl.dp
+
+/** 进度线多粗 */
+private val ProgressThickness: Dp = DesignTokens.Spacing.xs.dp / 2
 
 private const val UPLOADING_DIM = 0.6f

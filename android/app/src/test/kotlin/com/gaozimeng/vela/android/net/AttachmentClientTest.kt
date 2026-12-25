@@ -4,7 +4,10 @@ import io.grpc.Server
 import io.grpc.Status
 import io.grpc.inprocess.InProcessChannelBuilder
 import io.grpc.inprocess.InProcessServerBuilder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -15,6 +18,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** 上传的传法与重试规矩(attachments.proto、common.proto 错误表),对着进程内的假 Mac */
 class AttachmentClientTest {
@@ -120,6 +127,55 @@ class AttachmentClientTest {
             session.value = null
             assertEquals(UploadResult.Later, client.upload(source(byteArrayOf(1))) {})
             assertTrue(mac.uploads.isEmpty())
+        }
+
+    /** 读到一半出错、用户移除:取消那次上传,不能照常收尾(Mac 会把半截当成传完) */
+    @Test
+    fun aReadErrorCancelsInsteadOfFinishing() =
+        runBlocking {
+            val half =
+                object : InputStream() {
+                    var reads = 0
+
+                    override fun read(): Int = -1
+
+                    override fun read(b: ByteArray): Int = if (reads++ == 0) b.size else throw IOException("坏了")
+                }
+
+            val result = client.upload(source(ByteArray(1024 * 1024)).copy(open = { half })) {}
+
+            assertTrue(result is UploadResult.Refused)
+            delay(200)
+            assertEquals(0, mac.completed.get())
+        }
+
+    @Test
+    fun removingMidUploadCancelsInsteadOfFinishing() =
+        runBlocking {
+            val reading = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val stuck =
+                object : InputStream() {
+                    var reads = 0
+
+                    override fun read(): Int = -1
+
+                    override fun read(b: ByteArray): Int {
+                        if (reads++ == 0) return b.size
+                        reading.countDown()
+                        release.await(5, TimeUnit.SECONDS)
+                        return -1
+                    }
+                }
+            val job = launch(Dispatchers.Default) { client.upload(source(ByteArray(1024 * 1024)).copy(open = { stuck })) {} }
+            assertTrue(reading.await(5, TimeUnit.SECONDS))
+
+            job.cancel()
+            release.countDown()
+            job.join()
+
+            delay(200)
+            assertEquals(0, mac.completed.get())
         }
 
     @Test

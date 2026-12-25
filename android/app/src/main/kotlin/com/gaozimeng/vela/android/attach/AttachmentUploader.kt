@@ -84,8 +84,9 @@ fun admit(
 /** 现在为什么发不出去;null = 能发 */
 fun sendBlocker(attachments: List<DraftAttachment>): String? {
     if (attachments.any { it.state is UploadState.Uploading }) return "附件还在传,传完才能发"
-    val failed = attachments.firstOrNull { it.state is UploadState.Failed } ?: return null
-    val reason = (failed.state as UploadState.Failed).reason
-    if (reason.isEmpty()) return "有附件没传上,重试或移除后再发"
-    return "${failed.name} 没传上:$reason。重试或移除后再发"
+    // 几个没传上就几个都写原因:块上只放得下「重试」
+    val failures = attachments.mapNotNull { item -> (item.state as? UploadState.Failed)?.let { item.name to it.reason } }
+    if (failures.isEmpty()) return null
+    val why = failures.filter { it.second.isNotEmpty() }.joinToString(";") { "${it.first} 没传上:${it.second}" }
+    return "${why.ifEmpty { "有附件没传上" }}。重试或移除后再发"
 }

@@ -19,9 +19,12 @@ import com.gaozimeng.vela.android.attach.UploadState
 import com.gaozimeng.vela.android.chat.PendingAttachment
 import com.gaozimeng.vela.android.chat.PendingSend
 import com.gaozimeng.vela.android.chat.SendState
+import com.gaozimeng.vela.android.commands.ComposerTrigger
+import com.gaozimeng.vela.android.commands.SkillList
 import com.gaozimeng.vela.android.proto.Effort
 import com.gaozimeng.vela.android.proto.PermissionMode
 import com.gaozimeng.vela.android.proto.PermissionModeOption
+import com.gaozimeng.vela.android.proto.SkillCandidate
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaTheme
@@ -144,6 +147,17 @@ internal fun PhoneSkillsPreview() {
 }
 
 /** 传着、好了、没传上各一个:发送键点不了,下面写着原因 */
+@Preview(name = "Phone · Many skills", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP, fontScale = PHONE_FONT, apiLevel = PHONE_API)
+@Composable
+internal fun PhoneManySkillsPreview() {
+    val skills = (1..9).map { SkillCandidate.newBuilder().setName("skill-$it").setDescription("第 $it 个示例 skill").build() }
+    VelaTheme {
+        Box(Modifier.fillMaxSize().background(VelaColors.backdrop).padding(DesignTokens.Spacing.lg.dp), contentAlignment = Alignment.BottomCenter) {
+            CommandSheet(ComposerTrigger.Skills, skills = SkillList(loading = false, items = skills), onQueryChange = {})
+        }
+    }
+}
+
 @Preview(name = "Phone · Pending with attachments", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP, fontScale = PHONE_FONT, apiLevel = PHONE_API)
 @Composable
 internal fun PhonePendingAttachmentsPreview() {
@@ -167,8 +181,8 @@ internal fun PhoneAttachmentsPreview() {
         files =
         listOf(
             attachment("季度复盘.pdf", UploadState.Uploading(HALF)),
+            attachment("录屏.mov", UploadState.Failed("超过 50 MB,传不了")),
             attachment("会议纪要.md", UploadState.Ready),
-            attachment("录屏.mov", UploadState.Failed("传断了")),
         ),
         initialText = "帮我看看这几个",
     )

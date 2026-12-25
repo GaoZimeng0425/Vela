@@ -1,25 +1,36 @@
 package com.gaozimeng.vela.android.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.attach.AttachmentOffer
 import com.gaozimeng.vela.android.net.OLD_MAC_HINT
 import com.gaozimeng.vela.android.ui.components.PressTarget
+import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
+import com.gaozimeng.vela.android.ui.theme.Hairline
 import com.gaozimeng.vela.android.ui.theme.TouchTarget
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
+import com.gaozimeng.vela.android.ui.theme.iconSize
 
 /** 输入条上方的小卡,同一时刻只开一张 */
 internal enum class ComposerCard {
@@ -51,17 +62,21 @@ internal fun PlusMenu(
         Column(Modifier.verticalScroll(rememberScrollState())) {
             when (pickers?.offer) {
                 AttachmentOffer.Offered -> {
-                    MenuRow("照片", pickers.photos)
-                    MenuRow("拍照", pickers.camera)
-                    MenuRow("文件", pickers.files)
+                    MenuRow(MaterialSymbols.Image, "照片", pickers.photos)
+                    MenuRow(MaterialSymbols.PhotoCamera, "拍照", pickers.camera)
+                    MenuRow(MaterialSymbols.Description, "文件", pickers.files)
+                    Divider()
                 }
 
-                AttachmentOffer.OldMac -> Note(OLD_MAC_HINT)
+                AttachmentOffer.OldMac -> {
+                    Note(OLD_MAC_HINT)
+                    Divider()
+                }
 
                 AttachmentOffer.Hidden, null -> Unit
             }
-            MenuRow("命令", onCommands)
-            MenuRow("Skill", onSkills)
+            MenuRow(MaterialSymbols.Terminal, "命令", onCommands)
+            MenuRow(MaterialSymbols.Bolt, "Skill", onSkills)
         }
     }
 }
@@ -77,13 +92,32 @@ private fun Note(text: String) {
     )
 }
 
+/** 附件那一组与命令那一组之间的细线 */
+@Composable
+private fun Divider() {
+    Box(
+        Modifier
+            .padding(horizontal = ComposerVisibleEdge, vertical = DesignTokens.Spacing.xs.dp)
+            .fillMaxWidth()
+            .height(Hairline)
+            .background(VelaColors.glassEdge),
+    )
+}
+
+/** 一行:图标加名字,高一个触控区;图标左缘与输入条里「+」那个圆对齐 */
 @Composable
 private fun MenuRow(
+    icon: ImageVector,
     title: String,
     onClick: () -> Unit,
 ) {
-    PressTarget(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag("menu-$title")) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = DesignTokens.Spacing.lg.dp), contentAlignment = Alignment.CenterStart) {
+    PressTarget(onClick = onClick, modifier = Modifier.fillMaxWidth().height(TouchTarget).testTag("menu-$title")) {
+        Row(
+            Modifier.fillMaxSize().padding(start = ComposerVisibleEdge, end = DesignTokens.Spacing.lg.dp),
+            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.md.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, contentDescription = null, tint = VelaColors.primary, modifier = Modifier.size(iconSize(DesignTokens.Typography.iconMd)))
             Text(title, style = VelaType.body, color = VelaColors.primary)
         }
     }
