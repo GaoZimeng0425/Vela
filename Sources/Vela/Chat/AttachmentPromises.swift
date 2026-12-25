@@ -152,6 +152,7 @@ final class PromiseBatch {
         failures = []
         if !problems.isEmpty { input.notice(problems.joined(separator: ";")) }
         let ready = files.flatMap { $0 }
+        files = [] // 从这里起归草稿管:之后点掉别的「正在接收」时,`abandon` 不能再删它们
         input.add(ready.map { .file($0) }, owned: ready, alreadyOver: over) // 先排上再减,中间不留能发的空当
         input.pendingIntakes -= 1
     }
