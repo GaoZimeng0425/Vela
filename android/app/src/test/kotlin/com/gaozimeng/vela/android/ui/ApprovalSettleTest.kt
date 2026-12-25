@@ -12,7 +12,6 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -120,7 +119,7 @@ class ApprovalSettleTest {
         risen = 0.7f
         show {
             BottomPanel(risen = { risen }) {
-                ApprovalActions(request = request("r1"), moreOpen = false, enabled = true, onAnswer = { answers += "r1" to it })
+                ApprovalActions(request = request("r1"), enabled = true, onAnswer = { answers += "r1" to it })
             }
         }
         settle()
@@ -131,20 +130,6 @@ class ApprovalSettleTest {
         settle()
         compose.onNodeWithText("放行").performClick()
         assertEquals(listOf("r1" to allowed), answers)
-    }
-
-    @Test
-    fun alwaysAllowWaitsAfterItUnfolds() {
-        showStack(request("r1", scope = "以后都放行"))
-        settle()
-        compose.onNodeWithContentDescription("更多选择").performClick()
-        compose.mainClock.advanceTimeBy(150)
-        compose.onNodeWithText("始终允许").performClick()
-        assertEquals(emptyList<Any>(), answers)
-
-        settle()
-        compose.onNodeWithText("始终允许").performClick()
-        assertEquals(listOf("r1" to ApprovalDecision.APPROVAL_DECISION_ALWAYS), answers)
     }
 
     @Test

@@ -7,10 +7,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.proto.ApprovalDecision
@@ -24,7 +24,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** 放行卡:长命令不顶走按钮、「始终允许」收在「⋯」里、拒绝与放行两粒一样宽、答了就不能再点 */
+/** 放行卡:长命令不顶走按钮、几粒按钮的次序与范围说明、放不下换行、答了就不能再点 */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w360dp-h760dp-port-xhdpi")
 class ApprovalCardTest {
@@ -58,24 +58,68 @@ class ApprovalCardTest {
     }
 
     @Test
-    fun alwaysAllowWaitsBehindTheMoreButton() {
-        state = ApprovalState(pending = listOf(request("r1", scope = "以后在下载目录里跑同样的命令,都不再问")))
+    fun theFourChoicesReadInTheOrderOfTheMac() {
+        state = ApprovalState(pending = listOf(request("r1", scope = ALWAYS_SCOPE, conversation = CONVERSATION_SCOPE)))
         show()
-        compose.onNodeWithText("始终允许").assertDoesNotExist()
-
-        compose.onNodeWithContentDescription("更多选择").performClick()
-        compose.waitForIdle()
-        compose.onNodeWithText("以后在下载目录里跑同样的命令,都不再问").assertIsDisplayed()
-        compose.mainClock.advanceTimeBy(SETTLED)
-        compose.onNodeWithText("始终允许").performClick()
-        assertEquals(listOf("r1" to ApprovalDecision.APPROVAL_DECISION_ALWAYS), answers)
+        val spots = LABELS.map { compose.onNodeWithText(it).getUnclippedBoundsInRoot() }
+        spots.zipWithNext().forEach { (before, after) ->
+            val sameRow = before.top == after.top && before.left < after.left
+            assertTrue("次序乱了:$spots", sameRow || before.bottom <= after.top)
+        }
+        compose.onNodeWithText(ALWAYS_SCOPE).assertIsDisplayed()
+        compose.onNodeWithText(CONVERSATION_SCOPE).assertIsDisplayed()
     }
 
     @Test
-    fun withoutAScopeThereIsNothingMore() {
+    fun eachChoiceSendsItsOwnDecision() {
+        state = ApprovalState(pending = listOf(request("r1", scope = ALWAYS_SCOPE, conversation = CONVERSATION_SCOPE)))
+        show()
+        compose.mainClock.advanceTimeBy(SETTLED)
+        LABELS.forEach { compose.onNodeWithText(it).performClick() }
+        assertEquals(
+            listOf(
+                ApprovalDecision.APPROVAL_DECISION_DENY,
+                ApprovalDecision.APPROVAL_DECISION_ALWAYS,
+                ApprovalDecision.APPROVAL_DECISION_ALLOW_CONVERSATION,
+                ApprovalDecision.APPROVAL_DECISION_ALLOW,
+            ),
+            answers.map { it.second },
+        )
+    }
+
+    @Test
+    fun aCardAskedOnlyOnceHasNoPlainAllow() {
+        state =
+            ApprovalState(
+                pending = listOf(request("r1", scope = ALWAYS_SCOPE, conversation = CONVERSATION_SCOPE, once = false)),
+            )
+        show()
+        compose.onNodeWithText("放行").assertDoesNotExist()
+        compose.onNodeWithText("本次一直同意").assertIsDisplayed()
+        compose.onNodeWithText("始终允许").assertIsDisplayed()
+        compose.onNodeWithText("拒绝").assertIsDisplayed()
+    }
+
+    @Test
+    fun anOlderMacGivesOnlyDenyAndAllow() {
         state = ApprovalState(pending = listOf(request("r1")))
         show()
-        compose.onNodeWithContentDescription("更多选择").assertDoesNotExist()
+        compose.onNodeWithText("始终允许").assertDoesNotExist()
+        compose.onNodeWithText("本次一直同意").assertDoesNotExist()
+        compose.onNodeWithText("放行").assertIsDisplayed()
+    }
+
+    /** 字放大到两倍:放不下就换行,每粒的字仍是一行,触控高度不缩 */
+    @Test
+    @Config(qualifiers = "w320dp-h760dp-port-xhdpi", fontScale = 2f)
+    fun largeTextWrapsTheButtonsInsteadOfBreakingTheLabels() {
+        state = ApprovalState(pending = listOf(request("r1", scope = ALWAYS_SCOPE, conversation = CONVERSATION_SCOPE)))
+        show()
+        val heights = LABELS.map { compose.onNodeWithText(it).getUnclippedBoundsInRoot().height }
+        heights.forEach {
+            assertEquals("有的按钮字被折成两行:$heights", heights.first().value, it.value, 1f)
+            assertTrue("触控高度不够:$it", it >= 48.dp)
+        }
     }
 
     @Test
@@ -109,6 +153,10 @@ class ApprovalCardTest {
     }
 
     private companion object {
+        const val ALWAYS_SCOPE = "以后在下载目录里跑同样的命令,都不再问"
+        const val CONVERSATION_SCOPE = "这场对话里跑普通命令不再问"
+        val LABELS = listOf("拒绝", "始终允许", "本次一直同意", "放行")
+
         /** 等按钮停稳:刚出现、刚挪位的那一小会儿点了不算 */
         const val SETTLED = 1_000L
     }

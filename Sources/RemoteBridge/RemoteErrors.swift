@@ -36,6 +36,8 @@ enum RemoteErrorReason: String, Sendable {
     case approvalResolved = "approval_resolved"
     /// FAILED_PRECONDITION:这次放行说不清范围,没有「始终允许」;请求仍挂着
     case alwaysNotOffered = "always_not_offered"
+    /// FAILED_PRECONDITION:这张卡没有 conversation_scope,给不了「本次一直同意」;请求仍挂着
+    case conversationNotOffered = "conversation_not_offered"
     /// INTERNAL:兜底,其余没料到的错,原因在后
     case `internal`
 
@@ -57,6 +59,7 @@ enum RemoteErrorReason: String, Sendable {
         case .stepUnavailable: .failedPrecondition
         case .approvalResolved: .aborted
         case .alwaysNotOffered: .failedPrecondition
+        case .conversationNotOffered: .failedPrecondition
         case .internal: .internalError
         }
     }

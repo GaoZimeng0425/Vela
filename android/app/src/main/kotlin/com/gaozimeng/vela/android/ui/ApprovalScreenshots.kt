@@ -50,6 +50,8 @@ private fun card(
     command: String = "",
     alwaysScope: String? = null,
     task: String = "任务-$id",
+    conversationScope: String? = "「本次一直同意」:这场对话里跑普通命令不再问",
+    onceNotOffered: Boolean = false,
 ): ApprovalRequest {
     val builder =
         ApprovalRequest
@@ -62,6 +64,8 @@ private fun card(
             .setDeadlineMs(MAC_NOW + 30 * 60_000L)
     if (command.isNotEmpty()) builder.setCommand(command)
     alwaysScope?.let { builder.setAlwaysScope(it) }
+    conversationScope?.let { builder.setConversationScope(it) }
+    builder.setOnceNotOffered(onceNotOffered)
     return builder.build()
 }
 
@@ -123,7 +127,7 @@ internal fun ApprovalPendingCommandPreview() {
     }
 }
 
-/** 对话页 · 放行卡:没有命令、没有范围,也就没有「⋯」 */
+/** 对话页 · 放行卡:没有命令,也没有两种范围(旧版 Mac),只有拒绝与放行 */
 @Preview(name = "Approval · Pending minimal", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
 @Composable
 internal fun ApprovalPendingMinimalPreview() {
@@ -136,7 +140,7 @@ internal fun ApprovalPendingMinimalPreview() {
             topBarActions = previewMenu,
             now = NOW,
             approvals = approvalState(
-                pending = listOf(card("req-2", question = "要读一下当前的开发分支,可以吗?")),
+                pending = listOf(card("req-2", question = "要读一下当前的开发分支,可以吗?", conversationScope = null)),
             ),
         )
     }
@@ -183,7 +187,7 @@ internal fun ApprovalEndingPreview() {
     }
 }
 
-/** 一条十几行的命令:块里只露六行、自己滚,两粒按钮还在卡内 */
+/** 一条十几行的命令:块里只露六行、自己滚,按钮还在卡内 */
 internal val longCommand =
     listOf(
         "set -euo pipefail",
@@ -200,10 +204,10 @@ internal val longCommand =
         "ls -la 归档",
     ).joinToString("\n")
 
-/** 放行卡 · 长命令封顶、「⋯」点开:范围说明与「始终允许」露在两粒按钮上面 */
-@Preview(name = "Approval · Long command, more open", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
+/** 放行卡 · 长命令封顶、四种回答都给得出:两句范围说明在上,按钮两行 */
+@Preview(name = "Approval · Long command, four choices", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
 @Composable
-internal fun ApprovalMoreOpenPreview() {
+internal fun ApprovalFourChoicesPreview() {
     VelaTheme {
         ApprovalCard(
             card =
@@ -211,14 +215,37 @@ internal fun ApprovalMoreOpenPreview() {
                 "req-6",
                 question = "要整理下载目录:按月归档 PDF、删掉一个月前的安装包,可以吗?",
                 command = longCommand,
-                alwaysScope = "以后在下载目录里跑同样的命令都放行",
+                alwaysScope = "「始终允许」:以后在下载目录里跑同样的命令都放行",
             ),
             serverOffsetMs = OFFSET_MS,
             answering = false,
             highlighted = false,
             onAnswer = { _, _ -> },
             nowMs = NOW,
-            moreInitiallyOpen = true,
+            modifier = Modifier.padding(DesignTokens.Spacing.lg.dp),
+        )
+    }
+}
+
+/** 放行卡 · 只问一次的那种(能不能用前台):没有「放行」 */
+@Preview(name = "Approval · Once not offered", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
+@Composable
+internal fun ApprovalOnceNotOfferedPreview() {
+    VelaTheme {
+        ApprovalCard(
+            card =
+            card(
+                "req-8",
+                question = "要用前台操作「访达」吗?会占用你的键盘鼠标,同意后这场对话里不再问",
+                alwaysScope = "「始终允许」:以后用前台都不再问",
+                conversationScope = "「本次一直同意」:这场对话里用前台不再问",
+                onceNotOffered = true,
+            ),
+            serverOffsetMs = OFFSET_MS,
+            answering = false,
+            highlighted = false,
+            onAnswer = { _, _ -> },
+            nowMs = NOW,
             modifier = Modifier.padding(DesignTokens.Spacing.lg.dp),
         )
     }
@@ -262,6 +289,7 @@ internal fun ApprovalHeldPreview() {
         listOf(
             ApprovalHold(card("h1", "要跑一条命令,可以吗?", "git push origin develop"), ApprovalDecision.APPROVAL_DECISION_ALLOW, sending = false),
             ApprovalHold(card("h2", "要改一个文件,可以吗?"), ApprovalDecision.APPROVAL_DECISION_ALWAYS, sending = true),
+            ApprovalHold(card("h3", "要删掉旧分支,可以吗?"), ApprovalDecision.APPROVAL_DECISION_ALLOW_CONVERSATION, sending = false),
         )
     VelaTheme {
         Box(Modifier.padding(DesignTokens.Spacing.lg.dp)) {

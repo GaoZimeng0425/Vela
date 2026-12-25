@@ -14,12 +14,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -103,7 +99,7 @@ private fun CardBadge(
 }
 
 /**
- * 放行条:徽标、剩余时间与「⋯」一行,问的话、命令块,底下拒绝与放行两粒;「始终允许」收在「⋯」里。
+ * 放行条:徽标与剩余时间一行,问的话、命令块、范围说明,底下几粒按钮。
  * 零件与对话页的放行卡同一套([ApprovalActions]),剩余时间从截止时刻与 [now] 算。
  * [answering]:答了、回复还没回来,几粒按钮点不了。同一件任务接着挂出下一张时整条换新的:
  * 连点的第二下、按着没松的那一下,都落不到下一张上。
@@ -117,7 +113,6 @@ fun TaskApprovalBar(
     answering: Boolean = false,
 ) {
     key(request.requestId) {
-        var moreOpen by rememberSaveable { mutableStateOf(false) }
         Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
                 TaskBadge(column = TaskColumn.TASK_COLUMN_AWAITING_APPROVAL, label = "待放行")
@@ -127,11 +122,10 @@ fun TaskApprovalBar(
                     color = VelaColors.textSecondary,
                     modifier = Modifier.weight(1f),
                 )
-                ApprovalMore(request = request, open = moreOpen, onToggle = { moreOpen = !moreOpen })
             }
             val sight = remember { CommandSight() }
             ApprovalAsked(request.question, request.command, sight)
-            ApprovalActions(request = request, moreOpen = moreOpen, enabled = !answering, onAnswer = onAnswer, sight = sight)
+            ApprovalActions(request = request, enabled = !answering, onAnswer = onAnswer, sight = sight)
         }
     }
 }

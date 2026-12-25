@@ -59,6 +59,9 @@ final class PhoneApprovalSource: RemoteApprovalSource {
         case .deny: approval = .denied
         case .allow: approval = .allowed
         case .always: approval = .always
+        case .conversation:
+            // 这里还没给卡带 conversation_scope(等放行中心合进来再接),照契约回「给不了」
+            return live.contains { $0.requestID == requestID } ? .conversationNotOffered : .notPending
         }
         switch approvals.answer(requestID: requestID, decision: approval, from: .phone) {
         case .answered: return .answered

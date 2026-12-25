@@ -94,6 +94,10 @@ struct PhoneApprovalSourceTests {
         // 手机答「始终允许」而这张卡没有可记的范围:不生效,请求仍挂着
         #expect(rig.source.answer(requestID: plain.requestID, decision: .always) == .alwaysNotOffered)
         #expect(rig.source.snapshot().pending.count == 1)
+        // 卡上没带 conversation_scope:手机答「本次一直同意」同样不生效;编号不认识的照旧按已结束
+        #expect(rig.source.answer(requestID: plain.requestID, decision: .conversation) == .conversationNotOffered)
+        #expect(rig.source.answer(requestID: "nobody", decision: .conversation) == .notPending)
+        #expect(rig.source.snapshot().pending.count == 1)
         rig.answer(plain, .denied)
     }
 

@@ -46,7 +46,7 @@ import kotlin.coroutines.coroutineContext
  *
  * 回答([answer])是一元调用 `ApprovalService.Answer`,带截止时间快败;超时或 UNAVAILABLE 用
  * 同一个请求重发一次(契约说 Answer 可以重试)。`ABORTED(approval_resolved)` 不算失败——
- * 结局以流上的 resolved 为准;`FAILED_PRECONDITION(always_not_offered)` 报回给界面提示;
+ * 结局以流上的 resolved 为准;`FAILED_PRECONDITION`(always_not_offered、conversation_not_offered)报回给界面提示;
  * 其余错报失败。
  */
 class ApprovalStream(
@@ -76,6 +76,9 @@ class ApprovalStream(
 
         /** `always_not_offered`:这次没有可记的范围;请求仍挂着,给用户一句提示 */
         NotOffered,
+
+        /** `conversation_not_offered`:这张卡给不了「本次一直同意」;请求仍挂着 */
+        ConversationNotOffered,
 
         /** 超时重发也没成,或被拒:给用户一句提示,卡还在,可以再答 */
         Failed,
@@ -234,7 +237,8 @@ class ApprovalStream(
     /**
      * 答一次放行:一元调用,带截止时间快败;超时或 UNAVAILABLE 重发一次(契约说 Answer 可以重试)。
      * `ABORTED(approval_resolved)` 返回 [AnswerOutcome.Resolved]——不算失败,结局以流上的 resolved 为准;
-     * `FAILED_PRECONDITION(always_not_offered)` 返回 [AnswerOutcome.NotOffered]。
+     * `FAILED_PRECONDITION(always_not_offered)` 返回 [AnswerOutcome.NotOffered],
+     * `conversation_not_offered` 返回 [AnswerOutcome.ConversationNotOffered]。
      */
     override suspend fun answer(
         requestId: String,
@@ -265,6 +269,12 @@ class ApprovalStream(
                     reasonFrom(result.status, result.trailers) == "always_not_offered" -> {
                     Log.w(TAG, "这次没有可记的范围,「始终允许」给不了")
                     return AnswerOutcome.NotOffered
+                }
+
+                result.status.code == Status.Code.FAILED_PRECONDITION &&
+                    reasonFrom(result.status, result.trailers) == "conversation_not_offered" -> {
+                    Log.w(TAG, "这张卡给不了「本次一直同意」")
+                    return AnswerOutcome.ConversationNotOffered
                 }
 
                 // 超时或 UNAVAILABLE:重发一次;其余错不重试
