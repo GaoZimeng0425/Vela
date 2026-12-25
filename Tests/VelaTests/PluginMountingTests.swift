@@ -1,6 +1,7 @@
 import EventCore
 import Foundation
 import Plugins
+import Session
 import Synchronization
 import Testing
 import TestTempRoot
@@ -108,6 +109,24 @@ struct PluginMountingTests {
         #expect(try #require(await fixture.mounting.reload()).contains("没套上沙箱"))
         #expect(fixture.notices.all.filter { $0.contains("没套上沙箱") }.count == 1)
         #expect(!fixture.notices.all.contains { $0.contains("folder-watch") })
+        await fixture.finish()
+    }
+
+    @Test("写了工具名单的 agent,插件工具和 MCP 工具一样要在名单里")
+    func toolAllowlist() async throws {
+        let fixture = try Fixture()
+        try fixture.install(script: "cat > /dev/null",
+                            extra: #","actions":[{"name":"go","description":"走","inputSchema":{"type":"object","properties":{}}}]"#)
+        _ = await fixture.mounting.reload()
+        func names(_ allowed: Set<String>?) -> [String] {
+            let profile = AgentProfile(id: "w", summary: "w", systemPrompt: "p", toolNames: allowed, plugins: ["folder-watch"])
+            return fixture.mounting.tools(for: profile, local: CombinedTools([]), caller: .task("t"), handle: { nil }).specs.map(\.name)
+        }
+        let tool = "mcp__plugin_folder-watch__go"
+        #expect(names(nil) == [tool])
+        #expect(names(["click"]).isEmpty)
+        #expect(names(["mcp__plugin_folder-watch__*"]) == [tool])
+        #expect(names([tool]) == [tool])
         await fixture.finish()
     }
 

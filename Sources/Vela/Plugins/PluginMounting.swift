@@ -115,9 +115,11 @@ actor PluginMounting {
         let actions: @Sendable () -> [PluginActionEntry] = {
             shared.board.withLock { board in names.flatMap { board.actions[$0] ?? [] } }
         }
+        let plugins = PluginActionTools(caller: caller, actions: actions, ledger: ledger, handle: handle, asked: asked)
+        // 工具名单对插件的工具同样生效(和 MCP 工具一样);干活 Agent 的挂在运行器那层名单之外,这里自己过一遍
+        let listed: any ToolExecuting = profile.toolNames.map { AllowlistedTools(inner: plugins, names: $0) } ?? plugins
         // 插件的排前面:认不出的 mcp__ 名字仍旧落到原来最后那一份上
-        return CombinedTools([PluginActionTools(caller: caller, actions: actions, ledger: ledger, handle: handle,
-                                                asked: asked), local])
+        return CombinedTools([listed, local])
     }
 
     /// 做成了、还没告诉过这个 agent 的那几行

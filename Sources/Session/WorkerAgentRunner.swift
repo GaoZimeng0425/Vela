@@ -452,19 +452,24 @@ struct KnownTools: ToolExecuting {
 
 /// 只放行 profile 列出的工具:目录只给这几个,别的调用以失败回喂(模型照目录调,通常碰不到)。
 /// 名字可以带尾部的 `*`(如 `mcp__github__*`):对上前缀就算——MCP server 有哪些工具要到拉起来才知道,白名单写不了全名
-struct AllowlistedTools: ToolExecuting {
+public struct AllowlistedTools: ToolExecuting {
     let inner: any ToolExecuting
     let names: Set<String>
 
-    var specs: [ToolSpec] { inner.specs.filter { allows($0.name) } }
+    public init(inner: any ToolExecuting, names: Set<String>) {
+        self.inner = inner
+        self.names = names
+    }
 
-    func execute(_ call: ToolCall) async throws -> ToolResult {
+    public var specs: [ToolSpec] { inner.specs.filter { allows($0.name) } }
+
+    public func execute(_ call: ToolCall) async throws -> ToolResult {
         guard allows(call.name) else { return .failure("这件任务用不了 \(call.name)") }
         return try await inner.execute(call)
     }
 
     /// 目录要到开工才定得下来的在内层:就绪交给它做
-    func prepare() async { await inner.prepare() }
+    public func prepare() async { await inner.prepare() }
 
     private func allows(_ name: String) -> Bool {
         names.contains { pattern in
