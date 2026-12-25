@@ -138,7 +138,8 @@ struct DispatchRig {
                      masker: SecretMasker? = nil,
                      helperConcurrent: Int = 30,
                      afterRunReturned: (@MainActor (String) async -> Void)? = nil,
-                     gate: (@MainActor (WorkerAgentRunner.GatePoint, String) async -> Void)? = nil) async throws -> DispatchRig {
+                     gate: (@MainActor (WorkerAgentRunner.GatePoint, String) async -> Void)? = nil,
+                     permissions: PermissionState? = nil) async throws -> DispatchRig {
         let rig = await WorkerAgentPoolTests().makeRig(
             WorkerAgentPoolTests.Model([]), routes: routes, store: store, boundary: boundary,
             profiles: [AgentProfile.desktop, helper(concurrent: helperConcurrent)], sessions: try sessions ?? freshSessions(),
@@ -146,7 +147,7 @@ struct DispatchRig {
             gate: gate, wrap: { _ -> any LanguageModel in
                 if let masker { return MaskingModel(inner: model, masker: masker) }
                 return model
-            })
+            }, permissions: permissions)
         let signal = rig.signal
         model.onRequest = { signal.fire() }
         var next = 0

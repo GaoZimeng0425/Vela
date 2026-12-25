@@ -37,6 +37,12 @@ struct TransitionPlannerTests {
         }
     }
 
+    @Test("告知停够了交回空闲:马上淡出")
+    func noticeToIdleFadesAtOnce() {
+        #expect(TransitionPlanner.plan(from: .idle, to: .notice("用完了")).presentPanel)
+        #expect(TransitionPlanner.plan(from: .notice("用完了"), to: .idle).fadeAfter == 0)
+    }
+
     @Test func errorToIdleSchedulesFadeAndCancelsReset() {
         let plan = TransitionPlanner.plan(from: .error("boom"), to: .idle)
         #expect(plan.fadeAfter == 5)

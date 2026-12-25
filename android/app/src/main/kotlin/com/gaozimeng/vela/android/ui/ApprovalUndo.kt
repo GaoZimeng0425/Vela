@@ -25,14 +25,19 @@ internal fun ApprovalHeldCard(
     hold: ApprovalHold,
     modifier: Modifier = Modifier,
 ) {
-    val always = hold.decision == ApprovalDecision.APPROVAL_DECISION_ALWAYS
+    val done =
+        when (hold.decision) {
+            ApprovalDecision.APPROVAL_DECISION_ALWAYS -> "已设为始终允许"
+            ApprovalDecision.APPROVAL_DECISION_ALLOW_CONVERSATION -> "本次一直同意"
+            else -> "已放行"
+        }
     GlassCard(modifier = modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp),
         ) {
             Column(Modifier.weight(1f)) {
-                Text(text = if (always) "已设为始终允许" else "已放行", style = VelaType.body, color = VelaColors.primary)
+                Text(text = done, style = VelaType.body, color = VelaColors.primary)
                 // 连着放行几张时分得清是哪一张
                 Text(
                     text = hold.card.command.ifBlank { hold.card.question }.withVisibleMarks(),

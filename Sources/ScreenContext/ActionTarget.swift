@@ -28,12 +28,19 @@ public struct ActionTarget: Sendable {
     private let recent: @Sendable () -> FrontmostApp?
     private let running: @Sendable (pid_t) -> FrontmostApp?
 
+    private let front: @Sendable () -> pid_t?
+
     /// - recent: Vela 以外最近在前台的应用(真机是 FrontmostTracker.effectiveFrontmost)
+    /// - front: 此刻真正在前台的进程(Vela 也算;默认 NSWorkspace)
     /// - running: 按 pid 查运行中的应用(已退出 = nil;默认 NSRunningApplication)
+    /// 此刻真正在前台的进程:判坐标点击落给谁时与工具同一个口径
+    func frontmostPID() -> pid_t? { front() }
+
     public init(recent: @escaping @Sendable () -> FrontmostApp?,
-                running: (@Sendable (pid_t) -> FrontmostApp?)? = nil) {
+                running: (@Sendable (pid_t) -> FrontmostApp?)? = nil, front: (@Sendable () -> pid_t?)? = nil) {
         self.recent = recent
         self.running = running ?? Self.liveRunning
+        self.front = front ?? { NSWorkspace.shared.frontmostApplication?.processIdentifier }
     }
 
     public func resolve(owner: pid_t? = nil) -> Resolution {

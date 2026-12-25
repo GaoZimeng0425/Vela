@@ -14,6 +14,7 @@ final class CaptionModel {
         case approvalCount
         case speaking
         case error
+        case notice
     }
 
     private(set) var form: Form = .dictation
@@ -26,12 +27,10 @@ final class CaptionModel {
         didSet { if oldValue != gateOpen { cardFrame = .zero } }
     }
 
-    var approveAction: (@MainActor () -> Void)?
-    var denyAction: (@MainActor () -> Void)?
-    /// 「始终允许」这一项(ADR-0025);nil = 这条规则不能始终允许,放行卡上不出这一项
-    var alwaysOption: GateAlwaysOption? {
-        // 多了、少了范围说明这一行:卡片形状要变,旧位置作废,新位置量到之前整块可点
-        didSet { if oldValue?.scope != alwaysOption?.scope { cardFrame = .zero } }
+    /// 放行卡上的几项(ADR-0025);nil = 没接放行中心,卡上只有点了没反应的拒绝与放行
+    var choices: GateChoices? {
+        // 多了、少了范围说明或按钮:卡片形状要变,旧位置作废,新位置量到之前整块可点
+        didSet { if oldValue?.shape != choices?.shape { cardFrame = .zero } }
     }
 
     /// 浮窗此刻在不在屏上(呈现时置真、淡没藏起后置假):藏起来的窗口里循环动画照样每帧重排,
@@ -63,6 +62,7 @@ final class CaptionModel {
         case .awaitingApproval(.several(let count)): (form, text) = (.approvalCount, "\(count) 件在等放行:在对话窗口里处理")
         case .speaking(let words): (form, text) = (.speaking, words)
         case .error(let message): (form, text) = (.error, message)
+        case .notice(let message): (form, text) = (.notice, message)
         }
     }
 
@@ -87,10 +87,13 @@ final class CaptionModel {
     /// 淡出收尾:清场
     func endSession() {
         beginSession()
-        approveAction = nil
-        denyAction = nil
-        alwaysOption = nil
+        choices = nil
     }
+}
+
+private extension GateChoices {
+    /// 决定卡片长什么样的那几项
+    var shape: [String?] { [always?.scope, conversation.scope, approve.map { _ in "" }] }
 }
 
 // MARK: - 浮窗视图
@@ -204,6 +207,11 @@ private struct StateIcon: View {
                 .font(DesignTokens.Typography.iconMd)
                 .frame(width: 26)
                 .foregroundStyle(SurfaceColors.text)
+        case .notice:
+            Image(systemName: "info.circle.fill")
+                .font(DesignTokens.Typography.iconMd)
+                .frame(width: 26)
+                .foregroundStyle(SurfaceColors.text)
         case .error:
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(DesignTokens.Typography.iconMd)
@@ -229,15 +237,15 @@ private struct GateCard: View {
             Rectangle()
                 .fill(SurfaceColors.edge)
                 .frame(height: 1)
-            // 点之前说清「始终允许」管多大范围:浮窗上显示的是整条命令,记住的可能只是命令头
-            if let option = model.alwaysOption {
-                GateScopeText(option.scope)
-            }
+            // 点之前说清记多大范围:浮窗上显示的是整条命令,记住的可能只是命令头
+            let choices = model.choices
+            GateScopeText(conversation: choices?.conversation.scope, always: choices?.always?.scope)
             GateButtons(
                 size: .regular, shortcuts: shortcuts,
-                deny: { model.denyAction?() },
-                alwaysAllow: model.alwaysOption.map { option in { option.choose() } },
-                approve: { model.approveAction?() })
+                deny: choices?.deny ?? {},
+                alwaysAllow: choices?.always.map { option in { option.choose() } },
+                conversation: choices.map { choices in { choices.conversation.choose() } },
+                approve: choices == nil ? {} : choices?.approve)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

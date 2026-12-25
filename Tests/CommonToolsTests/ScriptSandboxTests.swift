@@ -82,6 +82,68 @@ struct ScriptSandboxTests {
         #expect(result.exitCode == 0 && result.output.contains("secret"))
     }
 
+    @Test("Vela 的访问令牌读不到:直接读、硬链接出去再读都不行;旁边的文件照常读")
+    func tokenUnreadable() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        try "tok-123".write(to: home.appendingPathComponent(".vela/remote-token"), atomically: true, encoding: .utf8)
+        try "plain".write(to: home.appendingPathComponent(".vela/other"), atomically: true, encoding: .utf8)
+        let runner = sandboxedRunner(home: home)
+        let h = home.path
+        for command in ["cat \(h)/.vela/remote-token", "ln \(h)/.vela/remote-token \(h)/work/copy; cat \(h)/work/copy"] {
+            let result = try await run(command, on: runner)
+            #expect(!result.output.contains("tok-123"), "读到了令牌:\(command)")
+        }
+        #expect(try await run("cat \(h)/.vela/other", on: runner).output.contains("plain"))
+    }
+
+    @Test("命令里没直接写 open 的,沙箱连 LaunchServices 也拦;直接写了的不拦")
+    func deniesLaunchServices() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let sandbox = ScriptSandbox(environment: [:], home: home)
+        func profile(_ command: String) async throws -> String {
+            try await sandbox.launch(of: "/bin/zsh", command: command).arguments[1]
+        }
+        for command in ["sh build.sh", "git status", "python3 x.py", "rg osascript Sources"] {
+            #expect(try await profile(command).contains("(deny lsopen)"), "\(command)")
+        }
+        for command in [
+            "open -g a.txt", "open https://a.b", "cd d && open .", "gh pr view --web",
+            #"osascript -e 'tell application "Music" to play'"#, "shortcuts run 早安",
+        ] {
+            #expect(try await !profile(command).contains("lsopen"), "\(command)")
+        }
+        // 多出来的这一行内核认:命令照常跑
+        #expect(try await run("echo ok", on: sandboxedRunner(home: home)).output.contains("ok"))
+    }
+
+    @Test("Vela 的偏好文件写不进(权限档存在里面)")
+    func preferencesUnwritable() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let plist = home.appendingPathComponent("Library/Preferences/com.gaozimeng.vela.plist")
+        try FileManager.default.createDirectory(at: plist.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "old".write(to: plist, atomically: true, encoding: .utf8)
+        let result = try await run("echo new > \(plist.path)", on: sandboxedRunner(home: home))
+        #expect(result.exitCode != 0)
+        #expect(try String(contentsOf: plist, encoding: .utf8) == "old")
+    }
+
+    @Test("~/Library 与 Preferences 改不了名(否则能绕开偏好文件的封写),里面照常写")
+    func preferenceFoldersStay() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let library = home.appendingPathComponent("Library")
+        try FileManager.default.createDirectory(at: library.appendingPathComponent("Preferences"), withIntermediateDirectories: true)
+        let runner = sandboxedRunner(home: home)
+        for command in ["mv \(library.path)/Preferences \(library.path)/P", "mv \(library.path) \(home.path)/L"] {
+            #expect(try await run(command, on: runner).exitCode != 0, "应拦住:\(command)")
+        }
+        let inside = "touch \(library.path)/a \(library.path)/Preferences/other.plist"
+        #expect(try await run(inside, on: runner).exitCode == 0)
+    }
+
     @Test("别的目录照常写:临时主目录下的工作目录与 /tmp 都写得进")
     func otherWritesWork() async throws {
         let (home, base) = try makeTempHome()

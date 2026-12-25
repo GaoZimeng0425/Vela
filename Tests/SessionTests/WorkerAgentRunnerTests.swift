@@ -238,7 +238,7 @@ struct WorkerAgentRunnerTests {
     func stopClearsTimedOut() async throws {
         let approvals = TaskCardApprover(timeout: .milliseconds(10))
         // 同号任务上一次放行等过时限,记号没被取走
-        #expect(await approvals.approver(for: "t-1").approve(reason: "r", alwaysRule: nil) == .denied)
+        #expect(await approvals.approver(for: "t-1").approve(reason: "r", alwaysRule: nil) == .expired)
         // 挂在模型那一步上停:不让这次运行走到放行、和 10ms 的放行时限赛跑
         let model = ControlledModel([ControlledModel.call("run_script", ["command": "ls"])], holding: [1])
         let worker = runner(model, approvals: approvals)

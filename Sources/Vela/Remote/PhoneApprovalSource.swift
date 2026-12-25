@@ -4,13 +4,14 @@ import GRPCCore
 import RemoteBridge
 import RemoteBridgeProto
 import Session
+import StatusSurface
 import TaskBoard
 
 /// 手机端放行的数据源(ADR-0036 第 3.5 节):订阅放行中心的挂出与结局,记成带递增序号的事件日志,
 /// 放行流按每条流自己的位置取增量;回答按请求编号转给放行中心(与 Mac 的卡、浮窗先到者生效)。
 /// 折算:问的话是放行说明第一行,命令块是第二行起(等宽显示);任务说明与类型从任务看板读,
 /// 读不出说明写「读不出」、类型留空(主 Agent 的放行没有任务卡,就是这一种);
-/// 「始终允许」的范围整句随卡下发,没有就不出这个按钮;结局文案 Mac 写好整句随卡下发。
+/// 两种范围(「始终允许」「本次一直同意」)照 Mac 卡拼成整句随卡下发,没有就不出那个按钮;结局文案 Mac 写好整句随卡下发。
 /// 日志有上限:翻出去的增量给不出完整的,服务让流收尾、客户端重开拿首份整份。
 /// 活在进程全程(组装根持有),订阅不用手摘:回调只 weak 住自己。
 /// 注意:放行中心的 `onPending` / `onSettled` 是单订阅位,全机只建一个本类(经 `wired` 组装)
@@ -59,6 +60,12 @@ final class PhoneApprovalSource: RemoteApprovalSource {
         case .deny: approval = .denied
         case .allow: approval = .allowed
         case .always: approval = .always
+        case .conversation:
+            // 卡上没带范围的给不了(契约);编号不认识的交给放行中心回「已结束」
+            if live.contains(where: { $0.requestID == requestID && !$0.hasConversationScope }) {
+                return .conversationNotOffered
+            }
+            approval = .session
         }
         switch approvals.answer(requestID: requestID, decision: approval, from: .phone) {
         case .answered: return .answered
@@ -112,7 +119,13 @@ final class PhoneApprovalSource: RemoteApprovalSource {
             $0.taskKind = info?.kind ?? ""
             $0.question = lines.question
             $0.command = lines.command
-            if let scope = card.alwaysScope { $0.alwaysScope = scope } // 缺省 = 说不清范围,不出「始终允许」
+            // 缺省 = 不出那个按钮
+            if let scope = card.alwaysScope { $0.alwaysScope = GateScopeText.alwaysLine(scope) }
+            if !card.conversationScope.isEmpty {
+                $0.conversationScope = GateScopeText.conversationLine(card.conversationScope)
+            }
+            $0.onceNotOffered = !card.offersOnce
+            $0.onceAlsoRemembers = card.onceAlsoRemembers
             $0.createdAtMs = milliseconds(card.createdAt)
             $0.deadlineMs = milliseconds(card.deadline)
         }
@@ -124,8 +137,8 @@ final class PhoneApprovalSource: RemoteApprovalSource {
             $0.requestID = card.requestID
             $0.taskID = card.taskID
             $0.outcome = protoOutcome(outcome)
-            $0.decision = protoDecision(outcome)
-            $0.text = text(of: outcome)
+            $0.decision = protoDecision(outcome, offersOnce: card.offersOnce)
+            $0.text = text(of: outcome, offersOnce: card.offersOnce)
         }
     }
 
@@ -136,35 +149,42 @@ final class PhoneApprovalSource: RemoteApprovalSource {
         case .answered(_, .mac): .answeredOnMac
         case .timedOut: .timedOut
         case .runStopped: .runStopped
-        case .withdrawn: .withdrawn
+        case .withdrawn, .covered: .withdrawn
         }
     }
 
     /// 结局 → 答的是哪一个;超时、运行被停与撤下没有答案(UNSPECIFIED,客户端照拒绝画)
-    private static func protoDecision(_ outcome: TaskCardApprover.Outcome) -> Vela_Remote_V1_ApprovalDecision {
+    private static func protoDecision(_ outcome: TaskCardApprover.Outcome, offersOnce: Bool) -> Vela_Remote_V1_ApprovalDecision {
         switch outcome {
         case .answered(let decision, _):
             switch decision {
             case .denied: .deny
-            case .allowed: .allow
+            // 只问一次的卡收到「放行」(旧手机)按「本次一直同意」算
+            case .allowed: offersOnce ? .allow : .allowConversation
+            case .session: .allowConversation
             case .always: .always
-            case .withdrawn: .unspecified
+            case .withdrawn, .expired, .recheck: .unspecified
             }
-        case .timedOut, .runStopped, .withdrawn: .unspecified
+        case .timedOut, .runStopped, .withdrawn, .covered: .unspecified
         }
     }
 
     /// 结局的一句话(手机卡上直接显示):哪边答的都写清,超时与运行被停写明按拒绝
-    static func text(of outcome: TaskCardApprover.Outcome) -> String {
-        switch outcome {
+    static func text(of outcome: TaskCardApprover.Outcome, offersOnce: Bool = true) -> String {
+        // 只问前台的卡:放行就是这场对话里同意
+        if !offersOnce, case .answered(.allowed, _) = outcome { return "已同意这场对话里用前台" }
+        return switch outcome {
         case .answered(.denied, .mac): "已在 Mac 上拒绝"
         case .answered(.allowed, .mac): "已在 Mac 上放行"
+        case .answered(.session, .mac): "已在 Mac 上同意,这场对话里不再问"
         case .answered(.always, .mac): "已在 Mac 上始终允许"
         case .answered(.denied, .phone): "已在手机上拒绝"
         case .answered(.allowed, .phone): "已在手机上放行"
+        case .answered(.session, .phone): "已在手机上同意,这场对话里不再问"
         case .answered(.always, .phone): "已在手机上始终允许"
-        case .timedOut: "超时按拒绝"
+        case .timedOut, .answered(.expired, _): "超时按拒绝"
         case .runStopped: "任务被停止,按拒绝"
+        case .covered, .answered(.recheck, _): "同一类已经同意,不用再答"
         case .withdrawn, .answered(.withdrawn, _): "你说了新的话,已撤下,没有执行"
         }
     }

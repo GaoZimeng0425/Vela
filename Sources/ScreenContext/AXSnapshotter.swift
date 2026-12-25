@@ -39,10 +39,20 @@ public protocol UIElementHandle: Sendable {
     /// 票 D2:元素属主进程(type_text 聚焦后等它到前台再注入用);nil = 未知。
     /// 必须是协议 requirement 才有动态派发(票 A-3 的静态派发坑)
     var ownerPID: pid_t? { get }
+    /// 角色与标签(门控认控件名用)
+    var role: String { get }
+    var label: String { get }
+    /// 自己与上面两级,由近到远(门控用)
+    func gateControls() -> [GateControl]
 }
 
 extension UIElementHandle {
     public var ownerPID: pid_t? { nil }
+    public var role: String { "" }
+    public var label: String { "" }
+    public func gateControls() -> [GateControl] {
+        [GateControl(role: role, label: label, isTextInput: isTextInput)]
+    }
 }
 
 /// 按 ref 取最近一次快照里的元素。
@@ -51,10 +61,19 @@ public protocol ElementResolving: Sendable {
     /// `pid` 这个应用在屏幕点下的控件(坐标点击改走语义点击用;不钉、不进 ref 表)。
     /// 同步 AX IPC,有预算;查不到 / 它没有窗口盖住该点 → nil(调用方按坐标点)。
     func element(at point: CGPoint, in pid: pid_t) -> (any UIElementHandle)?
+    /// 点下的元素(不限角色)与上面两级,由近到远(门控认控件名;只读)
+    func controls(at point: CGPoint, in pid: pid_t) -> [GateControl]
+    /// 有键盘焦点的控件
+    func focusedControl(in pid: pid_t) -> GateControl?
+    /// 焦点窗口的默认按钮(回车按的那个)
+    func defaultButton(in pid: pid_t) -> GateControl?
 }
 
 extension ElementResolving {
     public func element(at point: CGPoint, in pid: pid_t) -> (any UIElementHandle)? { nil }
+    public func controls(at point: CGPoint, in pid: pid_t) -> [GateControl] { [] }
+    public func focusedControl(in pid: pid_t) -> GateControl? { nil }
+    public func defaultButton(in pid: pid_t) -> GateControl? { nil }
 }
 
 /// 票 D1:定向查询结果——命中元素 + 「可能不全」标注(收满上限/预算截断,评审 P1-1)。
@@ -227,7 +246,8 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
             table[entry.key] = AXElementHandle(
                 element: entry.value, pid: pid,
                 summary: element.map { "\(AXSnapshot.Element.shortRole($0.role))「\($0.label)」" } ?? entry.key,
-                isTextInput: element?.isTextInput ?? false)
+                isTextInput: element?.isTextInput ?? false,
+                role: element?.role ?? "", label: element?.label ?? "")
         })
         return result
     }
@@ -271,7 +291,8 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         return AXElementHandle(
             element: element, pid: pid,
             summary: "\(AXSnapshot.Element.shortRole(info.role))「\(info.label)」",
-            isTextInput: SnapshotBuilder.textInputRoles.contains(info.role))
+            isTextInput: SnapshotBuilder.textInputRoles.contains(info.role),
+            role: info.role, label: info.label)
     }
 
     /// 票 D1:定向查询(find_control 工具背后)——动作目标(与观察同一个应用,`ActionTarget`)的焦点窗口树上
@@ -306,7 +327,8 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
                     let handle = AXElementHandle(
                         element: node, pid: pid,
                         summary: element.map { "\(AXSnapshot.Element.shortRole($0.role))「\($0.label)」" } ?? key,
-                        isTextInput: element?.isTextInput ?? false)
+                        isTextInput: element?.isTextInput ?? false,
+                        role: element?.role ?? "", label: element?.label ?? "")
                     table[key] = handle
                     searched[key] = handle
                 }
@@ -369,7 +391,8 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
                 handle: AXElementHandle(
                     element: found.element, pid: found.pid,
                     summary: "\(AXSnapshot.Element.shortRole(found.info.role))「\(found.info.label)」",
-                    isTextInput: SnapshotBuilder.textInputRoles.contains(found.info.role)),
+                    isTextInput: SnapshotBuilder.textInputRoles.contains(found.info.role),
+                    role: found.info.role, label: found.info.label),
                 role: found.info.role, label: found.info.label)
             pinned[ref] = entry
             table[ref] = entry.handle // 立即可用,不等下一次快照
@@ -500,7 +523,14 @@ struct AXElementHandle: UIElementHandle, @unchecked Sendable {
     let pid: pid_t
     let summary: String
     let isTextInput: Bool
+    var role = ""
+    var label = ""
     var ownerPID: pid_t? { pid }
+
+    func gateControls() -> [GateControl] {
+        let live = AXSnapshotter.gateChain(from: element, pid: pid, deadline: .now.advanced(by: AXSnapshotter.gateBudget))
+        return AXSnapshotter.filled(live, role: role, label: label)
+    }
 
     func currentFrame() -> CGRect? {
         LiveAXReader.frame(of: element)

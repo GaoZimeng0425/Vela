@@ -89,7 +89,8 @@ struct ChatWindowApprovalTests {
             let expected: Approval = switch ending {
             case .allow, .phone, .panel: .allowed
             case .always: .always
-            case .deny, .stopped, .timedOut: .denied
+            case .deny: .denied
+            case .stopped, .timedOut: .expired
             }
             #expect(await probe.answer(task) == expected)
             await probe.settles { probe.cover == nil && probe.composerOpacity == 1 }

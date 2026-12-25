@@ -6,7 +6,7 @@ import TestTempRoot
 /// 门控规则 7(2026-12-16):read_image 把图片发给视觉模型前要放行,按图片所在文件夹(真实路径)记。
 @Suite("门控:读图按文件夹放行", .timeLimit(.minutes(1)))
 struct ReadImageGateTests {
-    let keeper = RuleTableGateKeeper()
+    let keeper = RuleProbe()
 
     private func verdict(_ file: String) -> Verdict {
         keeper.verdict(for: ToolCall(name: "read_image", args: ["file": file]), frontmostBundleID: nil)
@@ -85,12 +85,18 @@ struct ReadImageGateTests {
         #expect(reason.contains("不存在"))
     }
 
-    @Test("始终允许:按文件夹记,范围说明是「读图文件夹「…」」")
-    func alwaysRule() {
-        let rule = keeper.alwaysRule(for: "read-image:/Users/x/图片素材")
-        #expect(rule == AlwaysRule(key: "read-image:/Users/x/图片素材", scope: "读图文件夹「/Users/x/图片素材」"))
-        #expect(keeper.alwaysMatch(ruleID: "read-image:/Users/x/图片素材", allowed: ["read-image:/Users/x/图片素材"]) != nil)
-        #expect(keeper.alwaysMatch(ruleID: "read-image:/Users/x/别处", allowed: ["read-image:/Users/x/图片素材"]) == nil)
-        #expect(RuleTableGateKeeper.describe("read-image:/Users/x/图片素材") == AlwaysRuleLabel(kind: "读图文件夹", target: "/Users/x/图片素材"))
+    @Test("始终允许:按文件夹记,范围说明是「读图文件夹「…」」;本次一直同意则不分文件夹")
+    func alwaysRule() throws {
+        let dir = try tempFolder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("a.png").path
+        FileManager.default.createFile(atPath: path, contents: Data([1]))
+        let ask = try #require(keeper.asks(ToolCall(name: "read_image", args: ["file": path])).first)
+        let key = "read-image:\(dir.path)"
+        #expect(ask.always == AlwaysRule(key: key, scope: "读图文件夹「\(dir.path)」"))
+        #expect(ask.kind.key == "read-image")
+        #expect(AlwaysConfirm().alwaysMatch(ask, allowed: [key]) != nil)
+        #expect(AlwaysConfirm().alwaysMatch(ask, allowed: ["read-image:/Users/x/别处"]) == nil)
+        #expect(AlwaysRuleLabel.describe(key) == AlwaysRuleLabel(kind: "读图文件夹", target: dir.path))
     }
 }

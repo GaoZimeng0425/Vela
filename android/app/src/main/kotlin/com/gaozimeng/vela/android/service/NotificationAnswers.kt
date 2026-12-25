@@ -86,7 +86,9 @@ internal class NotificationAnswers(
 
             AnswerOutcome.Resolved -> notifier.result(id, text(R.string.notification_approval_ended), RESULT_SHOWN_MS)
 
-            AnswerOutcome.Failed, AnswerOutcome.NotOffered -> return putBack(id, text(R.string.notification_approval_undelivered))
+            // 通知上只有拒绝与放行,给不了范围的那两种到不了这里
+            AnswerOutcome.Failed, AnswerOutcome.NotOffered, AnswerOutcome.ConversationNotOffered ->
+                return putBack(id, text(R.string.notification_approval_undelivered))
 
             // 没发:App 里正在答同一张,结局那边说
             null -> return putBack(id, reason = null)
