@@ -29,14 +29,19 @@ extension MainAgentPort {
     /// 读盘放在后台线程上挨个做,不并行:解码时整张进内存,几张大图一起解能占到几个 GB。整句有总时限:掉线的网络盘上
     /// 读图可能永远不返回,同步读取又取消不掉,所以到点由等的一方先走,没读完的写明读得太久
     static func prepared(_ attachments: [InputAttachment], converting: Bool, deadline: Duration = .seconds(30),
+                         linkRoot: URL = AttachmentStore.standard.root,
                          load: @escaping @Sendable (URL) -> ImageFileLoader.Load = { ImageFileLoader.jpeg($0) }) async -> [PreparedAttachment] {
         guard converting, !attachments.isEmpty else { return attachments.map { PreparedAttachment(attachment: $0) } }
+        // 链接先认好:读图超时的那几件也要带着这个记号。只查附件目录下的(本机盘),别去碰用户原来的路径
+        let links = Set(attachments.map(\.path).filter {
+            $0.hasPrefix(linkRoot.path + "/") && (try? FileManager.default.destinationOfSymbolicLink(atPath: $0)) != nil
+        })
         let (stream, continuation) = AsyncStream.makeStream(of: (Int, PreparedAttachment).self)
         DispatchQueue.global(qos: .userInitiated).async {
             var budget = ImageBudget()
             for (index, attachment) in attachments.enumerated() {
                 // 等的一方已经走了:后面的不再读
-                if case .terminated = continuation.yield((index, budget.prepare(attachment, load: load))) { return }
+                if case .terminated = continuation.yield((index, budget.prepare(attachment, isLink: links.contains(attachment.path), load: load))) { return }
             }
             continuation.finish()
         }
@@ -49,7 +54,8 @@ extension MainAgentPort {
         timer.cancel()
         return attachments.enumerated().map { index, attachment in
             done[index] ?? PreparedAttachment(attachment: attachment,
-                                              problem: attachment.kind == .image ? "画面没带上:读得太久" : nil)
+                                              problem: attachment.kind == .image ? "画面没带上:读得太久" : nil,
+                                              isLink: links.contains(attachment.path))
         }
     }
 
@@ -58,8 +64,8 @@ extension MainAgentPort {
         var images = 0
         var bytes = 0
 
-        mutating func prepare(_ attachment: InputAttachment, load: (URL) -> ImageFileLoader.Load) -> PreparedAttachment {
-            let isLink = (try? FileManager.default.destinationOfSymbolicLink(atPath: attachment.path)) != nil
+        mutating func prepare(_ attachment: InputAttachment, isLink: Bool,
+                              load: (URL) -> ImageFileLoader.Load) -> PreparedAttachment {
             func result(jpeg: Data? = nil, problem: String? = nil) -> PreparedAttachment {
                 PreparedAttachment(attachment: attachment, jpeg: jpeg, problem: problem.map { "画面没带上:\($0)" }, isLink: isLink)
             }

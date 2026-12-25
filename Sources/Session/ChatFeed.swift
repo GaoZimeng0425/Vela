@@ -358,11 +358,17 @@ public final class ChatFeed: ObservableObject {
         render()
     }
 
-    /// 还在备料(转图)的话:先上屏标「待处理」,返回行号;收下或放弃时用 `removeLocalRow` 拿掉
-    func addPreparingInput(text: String, source: Source, attachments: [InputAttachment]) -> Int {
+    /// 还在备料(转图)的话:先上屏,返回行号;收下或放弃时用 `removeLocalRow` 拿掉
+    func addPreparingInput(text: String, source: Source, attachments: [InputAttachment], mark: InputMark) -> Int {
         let id = nextLocalID
-        addLocal(.user(text, source), mark: .pending, time: now(), attachments: attachments)
+        addLocal(.user(text, source), mark: mark, time: now(), attachments: attachments)
         return id
+    }
+
+    func markLocalRow(_ id: Int, _ mark: InputMark) {
+        guard let index = local.firstIndex(where: { $0.id == id }) else { return }
+        local[index].mark = mark
+        render()
     }
 
     func removeLocalRow(_ id: Int) {

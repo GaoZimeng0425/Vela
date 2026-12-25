@@ -11,12 +11,12 @@ extension AttachmentStore {
     func cleaned(_ attachment: InputAttachment, altered: (String) -> Bool) throws -> InputAttachment {
         guard altered(attachment.path) else { return attachment }
         let original = URL(fileURLWithPath: attachment.path)
-        // 跟着链接看到底:用户附的本身是一条指向文件夹的链接也算。应用包这类是按文件附的目录
-        var isDirectory: ObjCBool = false
-        _ = FileManager.default.fileExists(atPath: original.path, isDirectory: &isDirectory)
-        guard attachment.kind != .folder, !isDirectory.boolValue else { throw FolderNotLinked() }
+        // 只看添加时记下的种类(应用包、指向文件夹的链接都记成文件夹):这里在主线程上,
+        // 路径在掉线的网络盘上时一查盘界面就卡住
+        guard attachment.kind != .folder else { throw FolderNotLinked() }
         let ending = original.pathExtension
-        let name = ending.isEmpty || altered("附件.\(ending)") ? "附件" : "附件.\(ending)"
+        // 名字上看得出这是指向原件的链接(放行卡上只见得到路径)
+        let name = ending.isEmpty || altered("原件链接.\(ending)") ? "原件链接" : "原件链接.\(ending)"
         let link = try makeDirectory().appendingPathComponent(name, isDirectory: false)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: original)
         return InputAttachment(path: link.path, name: attachment.name, kind: attachment.kind)

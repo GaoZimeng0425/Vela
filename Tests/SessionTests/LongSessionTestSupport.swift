@@ -4,6 +4,7 @@ import SessionCore
 import StatusSurface
 import Testing
 import TestTempRoot
+import TestWaits
 import Transcriber
 @testable import Session
 
@@ -105,7 +106,8 @@ extension MainAgentRunner {
     /// 打一句字并等这次运行收尾
     func run(typed text: String) async {
         receive(.person(id: "typed:\(text)", source: .text, transcript: text))
-        await settle()
+        // 带上限:模型被扣住时 settle 永远不返回,套件时限收不回来,测试进程会一直挂着
+        _ = await TestWaits.boundedOnMain(within: .seconds(30)) { await self.settle() }
     }
 }
 

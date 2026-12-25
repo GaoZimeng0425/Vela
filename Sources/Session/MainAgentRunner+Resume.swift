@@ -42,7 +42,6 @@ extension MainAgentRunner {
     /// 接着切回的那场做;那场收件口里遗留的没读输入接着处理(ADR-0033 第 1 节第 11 条)
     public func resume(_ id: String) async -> ResumeOutcome {
         guard !ledgerBusy else { return .busy }
-        interrupt()
         resumePending = true
         let work = enqueue { [weak self] () -> ResumeOutcome in
             guard let self else { return .notFound }
@@ -90,6 +89,7 @@ extension MainAgentRunner {
         adopt(target, backfill: .history)
         if let carried, let targetInbox = inbox { carryUnreadInputs(from: carried, to: targetInbox) }
         feed?.addNotice("已切回 \(Self.resumeTime(lastAt)) 的对话")
+        restorePreparingRows()
         if let old { await sessions.retire(old) }
         if let inbox, hasQueued(inbox) { startRun(session: target, inbox: inbox) }
         return .done

@@ -41,6 +41,8 @@ final class MainAgentPort {
     /// 附图怎么读、一句话里读图总共等多久(测试换掉)
     var loadImage: @Sendable (URL) -> ImageFileLoader.Load = { ImageFileLoader.jpeg($0) }
     var imageDeadline: Duration = .seconds(30)
+    /// 附件目录:只有这下面的链接要认出来(本机盘,查得动)
+    var attachmentsRoot = AttachmentStore.standard.root
     /// skill 库:用户的话里 `$名字` 点名的,正文附进这条输入的账(ADR-0030);nil = 不认点名
     private let skills: MainAgentSkills?
 
@@ -89,7 +91,7 @@ final class MainAgentPort {
     }
 
     func receive(_ event: SubscriberEvent, emit: EmitHandle) async throws {
-        let interruptions = runner.interruptions
+        let stopCount = runner.stopCount
         guard let input = try await input(for: event) else { return }
         // 收下或放弃之后才拿掉备料时的临时行,列表里这句话不断
         defer { runner.endPreparing(input.id) }
@@ -101,8 +103,9 @@ final class MainAgentPort {
             runner.showUnprocessed(input, recordedAt: event.recordedAt)
             throw WorkerDeliveryRejected.discardedOnRestart
         }
-        // 转图期间按了停止或换了对话:这句还没进收件口,那一下清不到它,这里自己放弃
-        if input.source.isPerson, runner.interruptions != interruptions {
+        // 停止之前发出、这时还没进收件口的话(在转图,或排在 hub 里等前一句转图):那一下清不到它,这里自己放弃
+        if input.source.isPerson, !runner.hasReceived(input.id),
+           runner.stopCount != stopCount || runner.isStopped(recordedAt: event.recordedAt) {
             runner.drop(input, recordedAt: event.recordedAt)
             return
         }
@@ -131,12 +134,14 @@ final class MainAgentPort {
         case "input.typed":
             let text = body["text"] ?? event.summary
             // 重投的、上次进程留下的不转图:前者收件口里已经有了,后者只会标「未处理」
-            let fresh = event.seq > startupBoundary && !runner.hasReceived(id)
+            // 停止盖掉的同样不转
+            let fresh = event.seq > startupBoundary && !runner.hasReceived(id) && !runner.isStopped(recordedAt: event.recordedAt)
             let listed = Self.attachments(in: event.body)
             // `via` 是事件体里自报的来路:只定来源标签,不参与信任与路由(来源章已由 hub 盖了,ADR-0036 第 3.4 节)
             let source: ChatFeed.Source = body["via"] == InputEntries.phoneVia ? .phone : .text
             if fresh, !listed.isEmpty { runner.beginPreparing(id: id, text: text, source: source, attachments: listed) }
-            let attachments = await Self.prepared(listed, converting: fresh, deadline: imageDeadline, load: loadImage)
+            let attachments = await Self.prepared(listed, converting: fresh, deadline: imageDeadline, linkRoot: attachmentsRoot,
+                                                  load: loadImage)
             return .person(id: id, source: source, transcript: text, skillNote: await skillNote(for: text),
                            attachments: attachments)
         case "task.completed", "task.failed", "task.undelivered":

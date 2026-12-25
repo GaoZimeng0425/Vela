@@ -56,25 +56,6 @@ struct AttachmentReviewTests {
         feed.messages.compactMap { if case .notice(let text) = $0.kind { text } else { nil } }
     }
 
-    @Test("转图期间:这句话看得见、Esc 占着;停止或重新开始之后不再开一轮,改标「未处理」", arguments: [true, false])
-    func interruptedWhileConverting(stops: Bool) async throws {
-        let world = try await world()
-        defer { world.box.clear() }
-        let gate = Gate()
-        world.rig.port.loadImage = { gate.load($0) }
-        world.entries.sendTyped("看图", attachments: [try image("a.png", in: world.box)])
-        #expect(await TestWaits.untilOnMain { gate.entered == 1 })
-        #expect(await TestWaits.untilOnMain { world.rig.feed.messages.contains { $0.kind == .user("看图", .text) } })
-        #expect(world.rig.main.isAnsweringPerson)
-        if stops { world.rig.main.stop() } else { #expect(await world.rig.main.startOver() == .done) }
-        gate.open()
-        try await world.rig.until { world.rig.feed.messages.contains { $0.mark == .unprocessed } }
-        await world.rig.main.settle()
-        #expect(world.model.requests.isEmpty)
-        #expect(!world.rig.main.isAnsweringPerson)
-        #expect(world.rig.feed.messages.filter { $0.kind == .user("看图", .text) }.map(\.mark) == [.unprocessed])
-    }
-
     @Test("画面没带上的图合成一行告诉用户:是哪几个、为什么")
     func missingPicturesAreListed() async throws {
         let world = try await world()
@@ -114,10 +95,11 @@ struct AttachmentReviewTests {
         let file = try box.file("sk-abcdefghijklmnopqrstuv.txt")
         let ready = box.store.cleanedForSending([
             InputAttachment(path: folder.path, name: folder.lastPathComponent, kind: .folder),
-            InputAttachment(path: package.path, name: package.lastPathComponent, kind: .file),
+            InputAttachment(path: package.path, name: package.lastPathComponent, kind: .folder),
             InputAttachment(path: file.path, name: "f", kind: .file),
         ], altered: altered)
         #expect(ready.attachments.map(\.name) == ["f"])
+        #expect(ready.attachments.map { ($0.path as NSString).lastPathComponent } == ["原件链接.txt"])
         #expect(ready.attachments.allSatisfy { !$0.path.hasSuffix("/") })
         #expect(ready.notices.count == 2)
         #expect(ready.notices.allSatisfy { $0.contains("没带上") && $0.contains("像密钥") && $0.contains("改名") })

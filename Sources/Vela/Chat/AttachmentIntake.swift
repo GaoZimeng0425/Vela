@@ -88,11 +88,11 @@ enum AttachmentIntake {
         // 整条路径都要交给模型,上级目录名里藏东西一样不收
         guard InputAttachment.isAcceptable(url.path) else { throw Refusal(message: "「\(visible(name))」的名字或路径里有换行或看不见的字符,没加。改名后再试") }
         let real = url.resolvingSymlinksInPath()
-        guard let values = try? real.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isPackageKey]),
+        guard let values = try? real.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey]),
               FileManager.default.fileExists(atPath: real.path) else { throw Refusal(message: "找不到「\(name)」,没加") }
         if values.isDirectory == true {
-            let kind: InputAttachment.Kind = values.isPackage == true ? .file : .folder
-            return prepared(url, name: name, kind: kind, origin: key(url), isCopy: false)
+            // 应用包这类也记成文件夹:发送前靠种类判断能不能建链接
+            return prepared(url, name: name, kind: .folder, origin: key(url), isCopy: false)
         }
         guard values.isRegularFile == true else { throw Refusal(message: "「\(name)」不是普通文件,没加") }
         let stored = store.isTemporary(url) ? try store.copy(url) : url

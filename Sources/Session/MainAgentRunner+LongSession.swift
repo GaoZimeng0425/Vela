@@ -173,7 +173,6 @@ extension MainAgentRunner {
     /// 重新开始不会被悄悄撤销
     public func startOver() async -> StartOverOutcome {
         guard !ledgerBusy else { return .busy }
-        interrupt()
         startOverPending = true
         let work = enqueue { [weak self] () -> StartOverOutcome in
             guard let self else { return .done }
@@ -235,6 +234,7 @@ extension MainAgentRunner {
         adopt(fresh, backfill: .startup)
         if let carried, let freshInbox = inbox { carryUnreadInputs(from: carried, to: freshInbox) }
         feed?.addNotice("已重新开始:旧的归档,照常保留 30 天")
+        restorePreparingRows()
         if let old { await sessions.retire(old) }
         return .done
     }

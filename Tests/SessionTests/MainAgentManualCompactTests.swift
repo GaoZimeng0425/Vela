@@ -18,19 +18,12 @@ struct MainAgentManualCompactTests {
         .map { "## \($0.offset + 1). \($0.element)\n无" }.joined(separator: "\n")
     private static let long = String(repeating: "话", count: 1_200)
 
-    /// 窗口 12000。账上的一句长话比字数大:打字的标签把原话写了两遍,1200 字实测算 2424 token;加系统提示词与工具约 1572,
-    /// 第二轮发请求前估算约 6400——窗口 8000 的触发线正是 6400,原先只剩几十个 token 的余量,主 Agent 的提示词加一条规则就压线了
-    /// (压线的话例行检查会先压,这里的前提就不成立)。10000 的触发线是 8000,提示词后来长到又压线了;
-    /// 12000 的触发线是 9600。保留尾部是窗口的 16%(1920),装不下一句长话,尾部之前有东西可压
+    /// 窗口 12000(2026-12-25 实测的估算):打字的标签把原话写了两遍,1200 字的一句算 2424 token;系统提示词约 3180、
+    /// 这里的工具约 20,第二轮发请求前合计约 8070。触发线是窗口的 80% = 9600,余量约 1500;提示词再长过这个数,例行检查
+    /// 会抢在手动压缩之前,这里的前提就不成立。保留尾部是窗口的 16%(1920),装不下一句长话,尾部之前有东西可压
     private static func compaction(draft: String = goodDraft) -> SummaryCompaction {
         SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 12_000)),
                           model: LedgerScriptedModel([AssistantMessage(text: draft)]), modelName: "cheap")
-    }
-
-    /// 打一句字、等这一轮做完,带上限。例行压缩要是抢在前面、吃掉了被扣住的摘要请求,这一轮永远不收尾,
-    /// 而 settle 不响应取消,套件时限收不回来,测试进程会一直挂着
-    private func run(_ flow: MainAgentRunner, _ text: String) async {
-        _ = await TestWaits.finished(Task { await flow.run(typed: text) }, within: .seconds(30))
     }
 
     /// 日志里最后一条压缩结束(没有为 nil)
@@ -67,8 +60,8 @@ struct MainAgentManualCompactTests {
         let flow = makeMainRunner(model, sessions: sessions, compactor: Self.compaction())
         var checkpoints: [CheckpointRecord] = []
         flow.onCheckpointRecorded = { checkpoints.append($0) }
-        await run(flow, "第一句" + Self.long)
-        await run(flow, "第二句" + Self.long)
+        await flow.run(typed: "第一句" + Self.long)
+        await flow.run(typed: "第二句" + Self.long)
         let session = try #require(flow.session)
         #expect(lastEnd(session) == nil) // 例行检查没压
 
@@ -83,7 +76,7 @@ struct MainAgentManualCompactTests {
         // 落盘:冷读回来的日志与内存里的一致(重启能接回同一份)
         #expect(try await storedEvents(sessions, session.id) == events)
 
-        await run(flow, "第三句")
+        await flow.run(typed: "第三句")
         let next = try #require(model.requests.last)
         guard case .user(let first)? = next.items.first else { Issue.record("请求开头不是检查点"); return }
         #expect(first == CheckpointTemplate.render(Self.goodDraft))
@@ -97,7 +90,7 @@ struct MainAgentManualCompactTests {
                                   compactor: Self.compaction())
         #expect(await flow.compact() == .nothingToCompact) // 一句都还没说
         #expect(flow.session == nil)
-        await run(flow, "你好")
+        await flow.run(typed: "你好")
         let session = try #require(flow.session)
         let before = session.snapshotEvents()
         try await sessions.store.flush(session)
@@ -128,8 +121,8 @@ struct MainAgentManualCompactTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let flow = makeMainRunner(LedgerScriptedModel([AssistantMessage(text: "好")]), sessions: sessions,
                                   compactor: Self.compaction(draft: ""))
-        await run(flow, "第一句" + Self.long)
-        await run(flow, "第二句" + Self.long)
+        await flow.run(typed: "第一句" + Self.long)
+        await flow.run(typed: "第二句" + Self.long)
         guard case .failed(let why) = await flow.compact() else { Issue.record("应当失败"); return }
         #expect(why == "输出为空")
         #expect(lastEnd(flow.session)?.error == "输出为空")
@@ -145,8 +138,8 @@ struct MainAgentManualCompactTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let flow = makeMainRunner(LedgerScriptedModel([AssistantMessage(text: "好")]), sessions: sessions,
                                   compactor: Self.compaction())
-        await run(flow, "第一句" + Self.long)
-        await run(flow, "第二句" + Self.long)
+        await flow.run(typed: "第一句" + Self.long)
+        await flow.run(typed: "第二句" + Self.long)
         let session = try #require(flow.session)
         try await sessions.store.flush(session)
         var checkpoints: [CheckpointRecord] = []
@@ -169,8 +162,8 @@ struct MainAgentManualCompactTests {
         let compaction = SummaryCompaction(slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: 12_000)),
                                            model: summarizer, modelName: "cheap")
         let flow = makeMainRunner(LedgerScriptedModel([AssistantMessage(text: "好")]), sessions: sessions, compactor: compaction)
-        await run(flow, "第一句" + Self.long)
-        await run(flow, "第二句" + Self.long)
+        await flow.run(typed: "第一句" + Self.long)
+        await flow.run(typed: "第二句" + Self.long)
 
         let work = Task { await flow.compact() }
         await summarizer.waitForRequests(1)
@@ -199,8 +192,8 @@ struct MainAgentManualCompactTests {
         flow.onCheckpointRecorded = { checkpoints.append($0) }
         var compacting: [Bool] = []
         flow.onCompactingChanged = { compacting.append($0) }
-        await run(flow, "第一句" + Self.long)
-        await run(flow, "第二句" + Self.long)
+        await flow.run(typed: "第一句" + Self.long)
+        await flow.run(typed: "第二句" + Self.long)
         let session = try #require(flow.session)
         let before = session.snapshotEvents()
 

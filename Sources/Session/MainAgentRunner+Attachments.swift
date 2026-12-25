@@ -52,36 +52,6 @@ extension MainAgentRunner {
         if !sent.isEmpty, !seesImages() { feed?.addNotice("现在没有配能看图的模型,图的画面模型看不到。话照常发了") }
     }
 
-    // MARK: - 收下之前
-
-    /// 收下要先花时间(转图)的话:先上屏标「待处理」、占住 Esc。这时它还没进收件口,停止与换对话清不到它,
-    /// 收的一方比对 `interruptions` 自己放弃
-    public func beginPreparing(id: String, text: String, source: ChatFeed.Source, attachments: [InputAttachment]) {
-        preparing[id] = feed?.addPreparingInput(text: text, source: source, attachments: attachments) ?? 0
-        refreshAnsweringPerson()
-    }
-
-    /// 备料完了(收下了或放弃了):临时那一行拿掉
-    public func endPreparing(_ id: String) {
-        guard let row = preparing.removeValue(forKey: id) else { return }
-        feed?.removeLocalRow(row)
-        refreshAnsweringPerson()
-    }
-
-    /// 备料期间被停止或换了对话:不再收,标「未处理」由用户重说
-    public func drop(_ input: MainAgentInput, recordedAt: TimeInterval) {
-        _ = remember(input.id)
-        showUnprocessed(input, recordedAt: recordedAt)
-    }
-
-    /// 停止与换对话时调:备料中的那句不再占 Esc,收的一方看到次数变了会放弃它
-    func interrupt() {
-        interruptions += 1
-        for row in preparing.values { feed?.removeLocalRow(row) }
-        preparing = [:]
-        refreshAnsweringPerson()
-    }
-
     /// 换一场对话时把一句话带的图搬过去。搬不动的那张从消息里拿掉、写明去读原文件;话本身与消息 id 不变
     static func moving(_ message: UserMessage, load: (String) -> Data?, save: (Data, String) throws -> Void) -> UserMessage {
         var lost: Set<String> = []

@@ -194,10 +194,11 @@ public final class MainAgentRunner {
     private var turnOpeners: [String: MainAgentInput] = [:]
     /// 有运行在跑
     public var isRunning: Bool { active != nil }
-    /// 手动停止与换对话的次数:收输入的一方在备料前后比对
-    public internal(set) var interruptions = 0
-    /// 备料中的话:输入 id → 临时那一行的行号
-    var preparing: [String: Int] = [:]
+    /// 手动停止的次数与最后一次的时刻:收输入的一方据此放弃停止之前发出、还没进收件口的话
+    public internal(set) var stopCount = 0
+    var stoppedAt: TimeInterval?
+    /// 备料中的话(按输入 id):还没进收件口,列表里那一行是临时的
+    var preparing: [String: PreparingInput] = [:]
     /// 现在带图的请求有没有地方看(组装根接线;没接按看得见)
     public var seesImages: @MainActor () -> Bool = { true }
     /// 忙闲变化:开始跑 true、全部收尾 false(组装根据此在运行期占用 Esc 当停止键)
@@ -392,7 +393,7 @@ public final class MainAgentRunner {
     /// 手动停止(Esc / 点按热键,ADR-0024 4.4 第 7 条):当场作废两格里没读的、取消这次运行,在途的手动压缩也取消;
     /// 在跑的任务不受影响。之后来的话开新的一轮,不落进要作废的格子
     public func stop() {
-        interrupt()
+        stopPreparing()
         if let inbox {
             let discarded = ((try? inbox.nextStep) ?? []) + ((try? inbox.nextTurn) ?? [])
             do {
@@ -734,7 +735,8 @@ public final class MainAgentRunner {
 
     /// 这一轮在回应用户的话,或还有收下了、没轮到的用户的话
     func refreshAnsweringPerson() {
-        let answering = turnAnswersPerson || !waitingPersonInputIDs.isEmpty || !preparing.isEmpty
+        let answering = turnAnswersPerson || !waitingPersonInputIDs.isEmpty
+            || preparing.values.contains { !$0.stopped }
         guard isAnsweringPerson != answering else { return }
         isAnsweringPerson = answering
         onAnsweringPersonChanged?(answering)
