@@ -88,9 +88,14 @@ class ApprovalOnCardsTest {
         compose.onNodeWithText("已放行").assertIsDisplayed()
         // 留在「等你」那一节原处,只是不再计数
         compose.onNodeWithText("等你").assertIsDisplayed()
+        // 撤回的那几秒里徽标不再写「等放行」,和「已放行」不打架
+        compose.onNodeWithText("等放行").assertDoesNotExist()
+        compose.onNodeWithText("刚放行").assertIsDisplayed()
         shoot("NowPanelAllowedUndoable")
 
         tap("撤回")
+        compose.onNodeWithText("等放行").assertIsDisplayed()
+        compose.onNodeWithText("刚放行").assertDoesNotExist()
         compose.onNodeWithText("放行").assertIsDisplayed()
         compose.onNodeWithTag("approval-dock").assertDoesNotExist()
     }
@@ -104,6 +109,7 @@ class ApprovalOnCardsTest {
         tap("放行")
         compose.onNodeWithTag("approval-dock").assertDoesNotExist()
         compose.onNodeWithText("撤回").assertIsDisplayed()
+        compose.onNodeWithText("等放行").assertDoesNotExist()
         shoot("TaskDetailAllowedUndoable")
 
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(4))

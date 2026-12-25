@@ -88,6 +88,19 @@ private fun TaskBadge(
     )
 }
 
+/** 卡右上的徽标。点过放行、还能撤回的那几秒(连发出去之前)卡仍在「等放行」那一列,照写会和「已放行」打架:写「刚放行」,撤回了变回去 */
+@Composable
+private fun CardBadge(
+    card: TaskCard,
+    justAllowed: Boolean,
+) {
+    if (justAllowed) {
+        TaskBadge(column = TaskColumn.TASK_COLUMN_UNSPECIFIED, label = "刚放行")
+    } else {
+        TaskBadge(column = card.column, label = card.columnLabel)
+    }
+}
+
 /**
  * 放行条:徽标、剩余时间与「⋯」一行,问的话、命令块,底下拒绝与放行两粒;「始终允许」收在「⋯」里。
  * 零件与对话页的放行卡同一套([ApprovalActions]),剩余时间从截止时刻与 [now] 算。
@@ -199,7 +212,7 @@ fun TaskCardView(
                     )
                 }
                 // 停止键变成「真的停掉」时占掉徽标的地方:说明那几行不被挤窄
-                if (!stopStep.armed) TaskBadge(column = card.column, label = card.columnLabel)
+                if (!stopStep.armed) CardBadge(card, justAllowed = hold?.card?.taskId == card.taskId)
                 if (onStop != null) {
                     StopTwice(step = stopStep, enabled = !stopping, onStop = onStop) { press ->
                         IconAction(
