@@ -104,6 +104,25 @@ struct ChatInputPlaceholderTests {
         }
     }
 
+    @Test("组字中把话发出去,紧接着审批卡盖上来:发出去的字不回草稿;揭开后打的字照常进草稿")
+    func coverAfterSendKeepsDraftEmpty() async throws {
+        try await withInput { probe, input in
+            input.insertText("周报", replacementRange: Self.anywhere)
+            #expect(await probe.settles { probe.controller.input.draft == "周报" })
+            probe.approvals.onPending = { _ in
+                compose("ni", in: input)
+                probe.controller.input.draft = "" // 等同发送
+            }
+            await probe.ask("t1")
+            #expect(await probe.settles { probe.cover != nil && !input.isSelectable && input.string.isEmpty })
+            #expect(probe.controller.input.draft.isEmpty)
+            try await probe.clickWhenReady("拒绝")
+            #expect(await probe.settles { probe.cover == nil && input.isEditable })
+            input.insertText("好", replacementRange: Self.anywhere)
+            #expect(await probe.settles { probe.controller.input.draft == "好" })
+        }
+    }
+
     @Test("组字悄悄结束后语音写进字、又发出去:清空了就是空的,占位字回来")
     func staysEmptyAfterSend() async throws {
         try await withInput { probe, input in

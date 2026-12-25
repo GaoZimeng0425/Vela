@@ -123,9 +123,8 @@ struct ChatInputField: NSViewRepresentable {
             isCovered = covered
             if covered {
                 if textView.hasMarkedText() { // 输入法还在组字:照已经打出来的样子留下,别随焦点一起没了
-                    textView.unmarkText()
+                    textView.unmarkText() // 收进草稿由 takeTyped 管:组字中刚发出去的话不能又塞回来
                     textView.inputContext?.discardMarkedText()
-                    parent.text = textView.string
                 }
                 refocusWhenUncovered = textView.window?.firstResponder === textView
                 if refocusWhenUncovered { textView.window?.makeFirstResponder(nil) }
