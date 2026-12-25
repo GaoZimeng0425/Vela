@@ -35,6 +35,7 @@ struct EditorFrame<Fields: View>: View {
                 }
             }
             .formStyle(.grouped)
+            .scrollFade() // 弹窗是另一扇窗,SettingsWindow 那一处套不到
             .navigationTitle(title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消", action: cancel) }
