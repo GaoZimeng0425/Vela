@@ -604,6 +604,7 @@ private struct ReplyCodeBlock: View {
                 }
                 .padding(12)
         }
+        .scrollFade(.horizontal)
         .background(SurfaceColors.fillHover) // 比气泡底(fill)再实一档,才看得出是独立的一块
         .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous))
         .markdownMargin(top: 0, bottom: 16)

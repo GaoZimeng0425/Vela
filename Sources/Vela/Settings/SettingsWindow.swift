@@ -125,6 +125,7 @@ struct SettingsView: View {
         SettingsColumns(page: page) { current in
             detail(for: current)
                 .scrollContentBackground(.hidden) // 表单自己的不透明底:撤掉才看得见窗口的玻璃
+                .scrollFade(.bottom) // 顶上归条底下的过渡,下边归这个
                 // 标题栏底下与对话窗口的顶栏同一种过渡;系统自带的会在下沿画一道线,藏掉
                 .modifier(BarFade())
                 .id(current) // 每一页的滚动视图是各自的,过渡跟着页重新贴
