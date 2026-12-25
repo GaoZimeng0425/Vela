@@ -10,6 +10,27 @@ final class ChatInputModel: ObservableObject {
     @Published var focusToken = 0
 }
 
+/// 会说「组字走了一步」的输入框:输入法组字的每一步都不发「文字变了」,光标那条通知又来得太早(那时组着的字还没落定),
+/// 所以在系统处理完输入法的消息之后再说一声
+final class ComposingTextView: NSTextView {
+    var onComposing: (() -> Void)?
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        onComposing?()
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        onComposing?()
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        super.insertText(string, replacementRange: replacementRange)
+        onComposing?()
+    }
+}
+
 /// 多行输入框(NSTextView):回车发送、⇧回车在光标处换行,最多长到 6 行后滚动。
 /// 不用 SwiftUI 的 onKeyPress:它可能在输入法之前截到回车,拼音「回车上屏」会被当成发送。
 /// NSTextView 的 `insertNewline:` 命令只在输入法处理完之后才到,另外再查一次正在组字的内容兜底。
@@ -23,6 +44,8 @@ struct ChatInputField: NSViewRepresentable {
     /// 被审批卡盖着(ApprovalCover):不收键盘,文字、光标、撤销都留着;揭开后把焦点还给它(盖上之前有焦点才还)。
     /// 整张卡停用(界面预览里的样例)时也一样不收键盘、不抢焦点
     var isCovered = false
+    /// 输入法正在组字(拼音还没上屏):这几个字不算草稿,却已经画在输入框里了,占位字要跟着让开
+    var isComposing: Binding<Bool> = .constant(false)
 
     static let font = NSFont.systemFont(ofSize: DesignTokens.Typography.bodySize)
     static let maxLines: CGFloat = 6
@@ -30,7 +53,7 @@ struct ChatInputField: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSTextView.scrollableTextView()
+        let scroll = ComposingTextView.scrollableTextView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -44,7 +67,10 @@ struct ChatInputField: NSViewRepresentable {
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.textContainerInset = NSSize(width: 0, height: 4)
         textView.setAccessibilityLabel("给 Vela 发消息")
+        // 量高度要用 layoutManager,第一次取它时系统会把输入框换成旧的排版引擎(TextKit 1),正在组的字跟着丢:趁空着先换好
+        _ = textView.layoutManager
         context.coordinator.textView = textView
+        (textView as? ComposingTextView)?.onComposing = { [weak coordinator = context.coordinator] in coordinator?.syncComposing() }
         return scroll
     }
 
@@ -52,7 +78,9 @@ struct ChatInputField: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.parent = self
         guard let textView = coordinator.textView else { return }
-        if textView.string != text, !textView.hasMarkedText() {
+        if coordinator.composedQuietly(over: text) {
+            DispatchQueue.main.async { coordinator.syncComposing() } // 不在视图更新中改草稿
+        } else if textView.string != text, !textView.hasMarkedText() {
             // 程序改字(发送后清空、语音接在末尾):不当成用户在打字上报给命令弹窗;弹窗开着就下一拍收起(不在视图更新中改状态)
             coordinator.isProgrammatic = true
             textView.string = text
@@ -79,6 +107,8 @@ struct ChatInputField: NSViewRepresentable {
         /// 正在由程序改字(updateNSView):这期间的文字、光标变化不上报给命令弹窗
         var isProgrammatic = false
         private(set) var isCovered = false
+        /// 开始组字时的草稿;没在组字是空的
+        private var draftBeforeComposing: String?
         /// 揭开后要不要把焦点还给输入框:盖上时它有焦点,或盖着时有人替它请过焦点(开窗、语音识别出字)
         private var refocusWhenUncovered = false
 
@@ -122,6 +152,29 @@ struct ChatInputField: NSViewRepresentable {
         func textViewDidChangeSelection(_ notification: Notification) {
             guard let textView, !isProgrammatic else { return }
             parent.menu?.textChanged(in: textView)
+        }
+
+        /// 组着字时上报、把高度算上;组完了而字留了下来(切走焦点那一类,不发「文字变了」)就收进草稿,
+        /// 不然下一次刷新会照空草稿把它擦掉
+        func syncComposing() {
+            guard let textView else { return }
+            let composing = textView.markedRange().length > 0
+            let wasComposing = parent.isComposing.wrappedValue
+            if composing != wasComposing { parent.isComposing.wrappedValue = composing }
+            if composing {
+                if draftBeforeComposing == nil { draftBeforeComposing = parent.text }
+                recalculateHeight()
+            } else if wasComposing || draftBeforeComposing != nil {
+                draftBeforeComposing = nil
+                if parent.text != textView.string { parent.text = textView.string }
+                recalculateHeight()
+            }
+        }
+
+        /// 组字悄悄结束了(系统没有说一声)、字还在框里、草稿也没被别处改过:这些字是用户打的,要收进草稿,不能照旧草稿擦掉
+        func composedQuietly(over text: String) -> Bool {
+            guard let textView, let draftBeforeComposing, !textView.hasMarkedText() else { return false }
+            return text == draftBeforeComposing && textView.string != text
         }
 
         func textDidEndEditing(_ notification: Notification) {
