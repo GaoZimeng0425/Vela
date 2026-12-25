@@ -167,6 +167,21 @@ class ApprovalCenterTest {
             assertEquals(1, fake.answers.size)
         }
 
+    /** 「本次一直同意」给不了:同样给一句提示 */
+    @Test
+    fun aRefusedConversationAnswerShowsItsOwnNotice() =
+        runBlocking {
+            val center = ApprovalCenter(scope, holdMs = 0)
+            val fake = waiting()
+            fake.outcome = ApprovalStream.AnswerOutcome.ConversationNotOffered
+            center.attach(fake)
+
+            center.answer("a", ApprovalDecision.APPROVAL_DECISION_ALLOW_CONVERSATION)
+            awaitUntil { center.notice.value != null }
+
+            assertEquals(ApprovalNotice.ConversationNotOffered, center.notice.value)
+        }
+
     /** 没答上:给一句提示;结局类的两种不算事,不说话 */
     @Test
     fun deliveredAndResolvedAnswersStayQuiet() =

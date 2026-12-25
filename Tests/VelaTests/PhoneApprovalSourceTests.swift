@@ -55,6 +55,17 @@ struct PhoneApprovalSourceTests {
             return approvals.pending[0]
         }
 
+        /// 同上,整个请求由测试给(带范围、只问一次)
+        func show(_ taskID: String, _ request: ApprovalRequest) async throws -> TaskCardApprover.Pending {
+            let waiting = Task { await approvals.approver(for: taskID).approve(request) }
+            guard await TestWaits.first(of: approvals.$pending, where: { !$0.isEmpty }) != nil else {
+                waiting.cancel()
+                Issue.record("卡没挂出来")
+                throw CancellationError()
+            }
+            return approvals.pending[0]
+        }
+
         /// 按编号答(Mac 侧 / 手机侧都走放行中心)
         @discardableResult
         func answer(_ card: TaskCardApprover.Pending, _ decision: Approval,
@@ -86,7 +97,7 @@ struct PhoneApprovalSourceTests {
         let rig = Rig()
         let withScope = try await rig.show("t-1", reason: "执行命令?\ngit status", alwaysScope: "命令头「git status」")
         let shown = rig.source.snapshot().pending[0]
-        #expect(shown.hasAlwaysScope && shown.alwaysScope == "命令头「git status」")
+        #expect(shown.hasAlwaysScope && shown.alwaysScope == "「始终允许」会记住:命令头「git status」")
         rig.answer(withScope, .denied)
 
         let plain = try await rig.show("t-2", reason: "调用 MCP 工具?")
@@ -95,7 +106,42 @@ struct PhoneApprovalSourceTests {
         // 手机答「始终允许」而这张卡没有可记的范围:不生效,请求仍挂着
         #expect(rig.source.answer(requestID: plain.requestID, decision: .always) == .alwaysNotOffered)
         #expect(rig.source.snapshot().pending.count == 1)
+        // 卡上没带 conversation_scope:手机答「本次一直同意」同样不生效;编号不认识的照旧按已结束
+        #expect(rig.source.answer(requestID: plain.requestID, decision: .conversation) == .conversationNotOffered)
+        #expect(rig.source.answer(requestID: "nobody", decision: .conversation) == .notPending)
+        #expect(rig.source.snapshot().pending.count == 1)
         rig.answer(plain, .denied)
+    }
+
+    @Test("「本次一直同意」:范围拼成整句下发;手机答它记成本次同意,流上报 ALLOW_CONVERSATION")
+    func conversationAllow() async throws {
+        let rig = Rig()
+        let card = try await rig.show("t-1", ApprovalRequest(reason: "执行命令?\nls", conversationScope: "普通命令"))
+        let shown = rig.source.snapshot().pending[0]
+        #expect(shown.conversationScope == "「本次一直同意」会记到这场对话结束:普通命令")
+        #expect(!shown.onceNotOffered)
+
+        #expect(rig.source.answer(requestID: card.requestID, decision: .conversation) == .answered)
+        guard case .resolved(let resolved) = rig.events[1].kind else {
+            Issue.record("第二笔应是 resolved"); return
+        }
+        #expect(resolved.decision == .allowConversation)
+        #expect(resolved.text == "已在手机上同意,这场对话里不再问")
+    }
+
+    @Test("只问一次的卡:下发 once_not_offered;旧手机答「放行」照收,按本次同意报")
+    func onceNotOffered() async throws {
+        let rig = Rig()
+        let card = try await rig.show(
+            "t-1", ApprovalRequest(reason: "要用前台吗?", conversationScope: "用前台,不分应用", offersOnce: false))
+        #expect(rig.source.snapshot().pending[0].onceNotOffered)
+
+        #expect(rig.source.answer(requestID: card.requestID, decision: .allow) == .answered)
+        guard case .resolved(let resolved) = rig.events[1].kind else {
+            Issue.record("第二笔应是 resolved"); return
+        }
+        #expect(resolved.decision == .allowConversation)
+        #expect(resolved.text == "已同意这场对话里用前台")
     }
 
     @Test("任务说明与类型从任务看板读;读不出说明写「读不出」、类型留空")

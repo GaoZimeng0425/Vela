@@ -17,7 +17,7 @@
           "snapshot" : {
             "pending" : [
               {
-                "alwaysScope" : "命令头「git status」",
+                "alwaysScope" : "「始终允许」会记住:命令头「git status」",
                 "command" : "git status -s --long",
                 "createdAtMs" : "1000000000",
                 "deadlineMs" : "1000002000",
@@ -38,7 +38,7 @@
 
       ],
       "events_b64" : [
-        "CnQKcgoCcjESA3QtMRoS5pW055CG5LiL6L2955uu5b2VIgdkZXNrdG9wKg3miafooYzlkb3ku6Q\/MhRnaXQgc3RhdHVzIC1zIC0tbG9uZzoZ5ZG95Luk5aS044CMZ2l0IHN0YXR1c+OAjUCAlOvcA0jQo+vcAyCAlOvcAw=="
+        "CpEBCo4BCgJyMRIDdC0xGhLmlbTnkIbkuIvovb3nm67lvZUiB2Rlc2t0b3AqDeaJp+ihjOWRveS7pD8yFGdpdCBzdGF0dXMgLXMgLS1sb25nOjXjgIzlp4vnu4jlhYHorrjjgI3kvJrorrDkvY865ZG95Luk5aS044CMZ2l0IHN0YXR1c+OAjUCAlOvcA0jQo+vcAyCAlOvcAw=="
       ],
       "note" : "开流:首条是此刻在等的全部,已有一张挂着的卡",
       "open" : {
@@ -366,7 +366,7 @@
       "events" : [
         {
           "pending" : {
-            "alwaysScope" : "命令头「ls」",
+            "alwaysScope" : "「始终允许」会记住:命令头「ls」",
             "command" : "ls -la",
             "createdAtMs" : "1000240000",
             "deadlineMs" : "1000242000",
@@ -386,7 +386,7 @@
 
       ],
       "events_b64" : [
-        "ElwKAnI1EgN0LTEaEuaVtOeQhuS4i+i9veebruW9lSIHZGVza3RvcCoN5omn6KGM5ZG95LukPzIGbHMgLWxhOhHlkb3ku6TlpLTjgIxsc+OAjUCA5\/ncA0jQ9vncAyCA8cbeAw=="
+        "EngKAnI1EgN0LTEaEuaVtOeQhuS4i+i9veebruW9lSIHZGVza3RvcCoN5omn6KGM5ZG95LukPzIGbHMgLWxhOi3jgIzlp4vnu4jlhYHorrjjgI3kvJrorrDkvY865ZG95Luk5aS044CMbHPjgI1AgOf53ANI0Pb53AMggPHG3gM="
       ],
       "note" : "新挂一张:第二条流打开之前,第一条流上先有它"
     },
@@ -424,7 +424,7 @@
           "snapshot" : {
             "pending" : [
               {
-                "alwaysScope" : "命令头「ls」",
+                "alwaysScope" : "「始终允许」会记住:命令头「ls」",
                 "command" : "ls -la",
                 "createdAtMs" : "1000240000",
                 "deadlineMs" : "1000242000",
@@ -439,7 +439,7 @@
         }
       ],
       "events_2_b64" : [
-        "Cl4KXAoCcjUSA3QtMRoS5pW055CG5LiL6L2955uu5b2VIgdkZXNrdG9wKg3miafooYzlkb3ku6Q\/MgZscyAtbGE6EeWRveS7pOWktOOAjGxz44CNQIDn+dwDSND2+dwDIIDxxt4D"
+        "CnoKeAoCcjUSA3QtMRoS5pW055CG5LiL6L2955uu5b2VIgdkZXNrdG9wKg3miafooYzlkb3ku6Q\/MgZscyAtbGE6LeOAjOWni+e7iOWFgeiuuOOAjeS8muiusOS9jzrlkb3ku6TlpLTjgIxsc+OAjUCA5\/ncA0jQ9vncAyCA8cbeAw=="
       ],
       "events_b64" : [
 

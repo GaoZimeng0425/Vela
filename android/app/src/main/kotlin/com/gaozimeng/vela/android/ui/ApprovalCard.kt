@@ -42,8 +42,8 @@ import kotlinx.coroutines.delay
 /**
  * 放行卡与它的一叠(对话页在输入条上方;别的页从底部升起,见 ui/nav/ApprovalDock.kt;docs/design/approval-card.md 的手机版):
  * - 挂着的卡按挂出先后,最旧的在最上面;有卡才出。同一张玻璃,靠琥珀的「待放行」徽标与一排按钮提醒人。
- * - 卡上:徽标、剩余时间与「⋯」一行,任务说明一行、问的话、命令块(等宽,空 = 不出;超过六行在块里滚),
- *   底下拒绝与放行两粒并排占满;「始终允许」与它的范围说明收在「⋯」里(没有 alwaysScope 就没有「⋯」)。
+ * - 卡上:徽标与剩余时间一行,任务说明一行、问的话、命令块(等宽,空 = 不出;超过六行在块里滚),
+ *   范围说明,底下拒绝 / 始终允许 / 本次一直同意 / 放行([ApprovalActions];给不了的那粒不出)。
  * - 一张卡结束时,就在原处换成结局那句话(如「已在 Mac 上放行」),停四秒再撤(展示时长由流管)。
  * - 来一张长出来、走一张收回去,动到一半能接着走([ApprovalSlots])。
  * - 按下的那一瞬到回复回来之前按钮不可再按([answeringIds] 是正在答的编号)。
@@ -53,7 +53,8 @@ import kotlinx.coroutines.delay
 /** 回答之后的提示那句话(空与错:说出了什么) */
 fun approvalNoticeText(notice: ApprovalNotice): String =
     when (notice) {
-        ApprovalNotice.AlwaysNotOffered -> "这次说不清「始终允许」的范围,请选放行或拒绝"
+        ApprovalNotice.AlwaysNotOffered -> "这次说不清「始终允许」的范围,请换一个回答"
+        ApprovalNotice.ConversationNotOffered -> "这次给不了「本次一直同意」,请换一个回答"
         ApprovalNotice.AnswerFailed -> "没答上,请再试一次"
         ApprovalNotice.Ended -> "这件事已经结束,没有发出"
         ApprovalNotice.Expired -> "超时了,没有放行"
@@ -150,10 +151,7 @@ fun ApprovalCard(
     onAnswer: (String, ApprovalDecision) -> Unit,
     modifier: Modifier = Modifier,
     nowMs: Long = System.currentTimeMillis(),
-    /** 预览用:「⋯」一出来就点开着 */
-    moreInitiallyOpen: Boolean = false,
 ) {
-    var moreOpen by rememberSaveable(card.requestId) { mutableStateOf(moreInitiallyOpen) }
     val fill by animateColorAsState(if (highlighted) VelaColors.fillActive else VelaColors.fill, velaEffects(), label = "cardFill")
     GlassCard(modifier = modifier.fillMaxWidth(), fill = fill) {
         Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
@@ -167,7 +165,6 @@ fun ApprovalCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                ApprovalMore(request = card, open = moreOpen, onToggle = { moreOpen = !moreOpen })
             }
             // 那件任务的说明一行(通知上也是它);读不出时 Mac 给「读不出」,再空就不出这行
             if (card.taskInstruction.isNotEmpty()) {
@@ -184,7 +181,6 @@ fun ApprovalCard(
             ApprovalActions(
                 sight = sight,
                 request = card,
-                moreOpen = moreOpen,
                 enabled = !answering,
                 onAnswer = { onAnswer(card.requestId, it) },
             )

@@ -147,13 +147,19 @@ public struct GateScopeText: View {
         if conversation != nil || always != nil {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
                 if let always {
-                    line("「始终允许」会记住:\(always)")
+                    line(Self.alwaysLine(always))
                 }
                 if let conversation {
-                    line("「本次一直同意」会记到这场对话结束:\(conversation)")
+                    line(Self.conversationLine(conversation))
                 }
             }
         }
+    }
+
+    /// 两句范围说明的整句写法;手机上的卡也用(随卡整句下发,手机原样显示)
+    public nonisolated static func alwaysLine(_ scope: String) -> String { "「始终允许」会记住:\(scope)" }
+    public nonisolated static func conversationLine(_ scope: String) -> String {
+        "「本次一直同意」会记到这场对话结束:\(scope)"
     }
 
     private func line(_ text: String) -> some View {
