@@ -111,7 +111,7 @@ private struct MessageAttachmentItem: View {
     /// 长截图缩进去只剩几个点宽:再窄就看不清、也点不准,多出来的裁掉
     private static let minSide: CGFloat = 44
 
-    /// 图缩进上限之后的大小(只缩不放)。框按它给死:给 `maxWidth` 的话框会撑到上限,竖图两边空出一截
+    /// 图缩进上限之后的大小;不足最小边的补到最小边。框按它给死:给 `maxWidth` 的话框会撑到上限,竖图两边空出一截
     private static func pictureSize(for size: CGSize) -> CGSize {
         let scale = min(1, maxSize.width / max(size.width, 1), maxSize.height / max(size.height, 1))
         return CGSize(width: max(minSide, size.width * scale), height: max(minSide, size.height * scale))

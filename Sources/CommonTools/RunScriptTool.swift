@@ -92,7 +92,7 @@ public struct RunScriptTool: AgentTool {
                       + "不复述命令、参数、路径。好:「列出桌面上的截图」「看看有没有没提交的改动」;不好:「运行 git status -s」「执行命令」"),
         ToolParam(type: "string", name: "command", description: "完整的 shell 命令,如 git -C ~/code/vela status;"
             + "最长 \(ScriptCommand.maxCharacters) 字、\(ScriptCommand.maxLines) 行,更长的写进脚本文件再跑。"
-            + #"路径、文件名用单引号包,里面的单引号写成 '\''"#),
+            + #"路径、文件名用单引号包(开头的 ~/ 留在引号外,不然不展开),里面的单引号写成 '\''"#),
         ToolParam(type: "number", name: "timeout_seconds", description: "超时秒数,默认 30,最多 120(只管前台;放后台的命令没有上限,写了也不算)", required: false),
         ToolParam(type: "boolean", name: "background",
                   description: "true = 放后台:立刻返回任务号,命令接着跑(活到这次任务结束),之后用 wait_script 按任务号取结果,不用再跑了用 stop_script 停掉。要留一个一直跑的服务(如开发服务器)不要用它,照旧 nohup … &",

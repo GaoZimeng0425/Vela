@@ -10,7 +10,8 @@ extension AttachmentStore {
     /// `altered`:这段文字会不会被抹密钥那一层改掉。是文件夹、链接建不出来就抛
     func cleaned(_ attachment: InputAttachment, altered: (String) -> Bool) throws -> InputAttachment {
         guard altered(attachment.path) else { return attachment }
-        let original = URL(fileURLWithPath: attachment.path)
+        // 不写 isDirectory 的话,URL 会自己去查一次盘
+        let original = URL(fileURLWithPath: attachment.path, isDirectory: false)
         // 只看添加时记下的种类(应用包、指向文件夹的链接都记成文件夹):这里在主线程上,
         // 路径在掉线的网络盘上时一查盘界面就卡住
         guard attachment.kind != .folder else { throw FolderNotLinked() }
