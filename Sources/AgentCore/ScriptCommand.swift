@@ -77,6 +77,18 @@ public enum ScriptCommand {
         return false
     }
 
+    /// 命令里有没有不带 `-g` 的 `open`:它会把应用带到眼前,归前台规则管(ADR-0025 第 9 节第 7 条)。
+    /// 不并进 needsForeground——那一条 `run_script` 执行时也在用
+    public static func opensInFront(_ command: String) -> Bool {
+        CommandSegments.split(CommitMessages.strip(command)).contains { segment in
+            guard segment.program == "open" else { return false }
+            let own = segment.arguments.prefix { $0 != "--args" }
+            return !own.contains { word in
+                word == "--background" || word.range(of: #"^-[A-Za-z]*g[A-Za-z]*$"#, options: .regularExpression) != nil
+            }
+        }
+    }
+
     /// 是不是一条普通命令:run_script、写了命令、认不出会动界面。认不出不等于不会(如 `open -a`),
     /// 所以排在它后面的会改屏幕的动作要等下一步(`CallRule`)
     static func isPlain(_ call: ToolCall) -> Bool {
