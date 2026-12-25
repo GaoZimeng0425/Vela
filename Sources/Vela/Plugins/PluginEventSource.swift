@@ -13,7 +13,10 @@ final class PluginEventSource: @unchecked Sendable {
     static let pollWait: Duration = .seconds(25)
     /// 动作表自己按 `pollWait` 收尾;入口多等这么多秒还没结果就回 204
     private static let holdMargin: TimeInterval = 5
-    private static let storeRetry = 5
+    /// 没认出令牌的连接至多几条、读头限几秒;认出的每把令牌至多几条
+    private static let unidentifiedSlots = 32
+    private static let identifyTimeout: TimeInterval = 2
+    private static let slotsPerToken = 4
 
     private let intake: LocalHTTPIntake
     private let exchange: any PluginActionExchange
@@ -25,6 +28,7 @@ final class PluginEventSource: @unchecked Sendable {
     // 以下只在 intake 的队列上读写
     /// 令牌哈希 → 进程
     private var grants: [String: PluginProcessID] = [:]
+    /// 令牌哈希 → 限速
     private var limits: [String: PluginRateLimit] = [:]
 
     /// instruction:用户给某个插件写的「报来的事怎么处理」。presence、instruction 在入口的队列上同步调,不做重活。
@@ -34,7 +38,10 @@ final class PluginEventSource: @unchecked Sendable {
          instruction: @escaping @Sendable (String) -> String = { _ in PluginEventSource.defaultInstruction },
          presence: @escaping @Sendable (PluginPresence) -> Void = { _ in },
          deliver: @escaping @Sendable (SourceEvent) async -> IntakeOutcome) {
-        intake = LocalHTTPIntake(label: "vela.plugin-events", readTimeout: readTimeout, handOverTimeout: handOverTimeout)
+        let slots = LocalHTTPIntake.Slots(unidentified: Self.unidentifiedSlots, identifyTimeout: Self.identifyTimeout,
+                                          perOwner: Self.slotsPerToken)
+        intake = LocalHTTPIntake(label: "vela.plugin-events", readTimeout: readTimeout, handOverTimeout: handOverTimeout,
+                                 slots: slots)
         self.exchange = exchange
         wait = pollWait
         self.now = now
@@ -71,7 +78,10 @@ final class PluginEventSource: @unchecked Sendable {
     func revoke(_ process: PluginProcessID) {
         let revoked = intake.onQueue { () -> [String] in
             let keys = grants.filter { $0.value == process }.map(\.key)
-            keys.forEach { grants[$0] = nil }
+            for key in keys {
+                grants[key] = nil
+                limits[key] = nil
+            }
             return keys
         }
         revoked.forEach(intake.release)
@@ -84,16 +94,20 @@ final class PluginEventSource: @unchecked Sendable {
         guard head.method == "GET" || head.method == "POST" else {
             return .reply(WebhookResponse(status: 405, message: "只收 GET 与 POST"))
         }
-        if let response = WebhookRequest.hostProblem(head, hosts: []) { return .reply(response) }
+        if let response = WebhookRequest.hostProblem(head, hosts: []) {
+            // Webhook 那句教人改写 Host;这个入口本来就不给隧道用
+            return .reply(response.status == 421 ? .localOnly : response)
+        }
         guard head.target == "/events" else { return .reply(WebhookResponse(status: 404, message: "只有 /events")) }
         let key = Self.bearer(head).map(Self.digest)
         guard head.method == "POST" else { return poll(key) }
-        switch WebhookRequest.bodyLength(of: head) {
+        switch WebhookRequest.bodyLength(of: head, limit: PluginEventRequest.maxBodyBytes) {
         case .failure(let response): return .reply(response)
         case .success(let length):
             // 401 也在读完正文之后才回:没读完就关,对方可能只看到连接被重置
             let expects = head.fields["expect"]?.contains { $0.lowercased() == "100-continue" } ?? false
-            return .read(LocalHTTPIntake.Body(length: length, expectsContinue: expects) { [weak self] body in
+            let owner = key.flatMap { grants[$0] == nil ? nil : $0 }
+            return .read(LocalHTTPIntake.Body(length: length, expectsContinue: expects, owner: owner) { [weak self] body in
                 self?.post(key, body: body) ?? .reply(.unavailable)
             })
         }
@@ -102,7 +116,8 @@ final class PluginEventSource: @unchecked Sendable {
     private func poll(_ key: String?) -> LocalHTTPIntake.Route {
         guard let key, let process = grants[key] else { return .reply(.unknownToken) }
         guard !intake.isHolding(key) else {
-            return .reply(WebhookResponse(status: 429, message: "这把令牌已经有一条 GET 挂着", retryAfter: Self.storeRetry))
+            return .reply(WebhookResponse(status: 429, message: "这把令牌已经有一条 GET 挂着",
+                                          retryAfter: WebhookResponse.retrySeconds))
         }
         presence(.holding(process))
         let exchange = exchange
@@ -120,11 +135,18 @@ final class PluginEventSource: @unchecked Sendable {
 
     private func post(_ key: String?, body: Data) -> LocalHTTPIntake.Action {
         guard let key, let process = grants[key] else { return .reply(.unknownToken) }
+        // 限速在解析之前:不合规的正文解起来一样费事
+        let time = now()
+        let (limit, retryAfter) = (limits[key] ?? PluginRateLimit(now: time)).taking(now: time)
+        limits[key] = limit
+        if let retryAfter {
+            return .reply(WebhookResponse(status: 429, message: "发得太快", retryAfter: retryAfter))
+        }
         switch PluginEventRequest.parse(body) {
         case .failure(let response):
             return .reply(response)
         case .success(.report(let report)):
-            return take(report, from: process)
+            return take(report, from: process, at: time)
         case .success(.result(let number, let ok, let content)):
             presence(.posted(process))
             let exchange = exchange
@@ -137,14 +159,9 @@ final class PluginEventSource: @unchecked Sendable {
         }
     }
 
-    private func take(_ report: PluginEventRequest.Report, from process: PluginProcessID) -> LocalHTTPIntake.Action {
+    private func take(_ report: PluginEventRequest.Report, from process: PluginProcessID,
+                      at time: Date) -> LocalHTTPIntake.Action {
         presence(.posted(process))
-        let time = now()
-        let (limit, retryAfter) = (limits[process.plugin] ?? PluginRateLimit(now: time)).taking(now: time)
-        limits[process.plugin] = limit
-        if let retryAfter {
-            return .reply(WebhookResponse(status: 429, message: "报得太快", retryAfter: retryAfter))
-        }
         let event = report.event(plugin: process.plugin, instruction: instruction(process.plugin), receivedAt: time)
         let deliver = deliver
         return .handOver { Self.response(await deliver(event)) }
@@ -154,7 +171,7 @@ final class PluginEventSource: @unchecked Sendable {
         switch outcome {
         case .recorded: .accepted
         case .duplicate: .duplicate
-        case .refused: WebhookResponse(status: 503, message: WebhookResponse.unavailable.message, retryAfter: storeRetry)
+        case .refused: .unavailable
         }
     }
 
@@ -180,5 +197,6 @@ final class PluginEventSource: @unchecked Sendable {
 }
 
 private extension WebhookResponse {
+    static let localOnly = WebhookResponse(status: 421, message: "只收本机的请求")
     static let unknownToken = WebhookResponse(status: 401, message: "令牌不认得或已经作废")
 }

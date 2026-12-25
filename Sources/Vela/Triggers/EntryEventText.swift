@@ -130,14 +130,19 @@ enum EntryEventText {
         json.replacingOccurrences(of: "\u{2028}", with: "\\u2028").replacingOccurrences(of: "\u{2029}", with: "\\u2029")
     }
 
-    /// 字符串原样;别的排好版写成 JSON。编出的 JSON 文本里,U+2028 / U+2029 只会出现在字符串(值与键)里:
+    /// 字符串原样;别的写成 JSON,不超过资料上限的排好版,超过的不排(反正要截,先截再排版:几十万个碎值排版很慢)。编出的 JSON 文本里,U+2028 / U+2029 只会出现在字符串(值与键)里:
     /// 换成 JSON 转义 \u2028 / \u2029 的字面。原样留着会在清洗时变成换行,改了 JSON 的意思;
     /// 编码前改成反斜杠字面又会被再转义一次
     private static func text(_ value: JSON) -> String {
         if case .string(let text) = value { return text }
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return (try? encoder.encode(value)).map { escapingLineSeparators(String(decoding: $0, as: UTF8.self)) } ?? ""
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard var data = try? encoder.encode(value) else { return "" }
+        if data.count <= materialLimit {
+            encoder.outputFormatting.insert(.prettyPrinted)
+            data = (try? encoder.encode(value)) ?? data
+        }
+        return escapingLineSeparators(String(decoding: data, as: UTF8.self))
     }
 
     private static func object(_ body: JSON) -> [String: JSON] {

@@ -38,6 +38,36 @@ struct PluginEventRequestTests {
         #expect(refusal(#"{"id":"\#(String(repeating: "a", count: 200))","content":"x","meta":null,"extra":1}"#) == nil)
     }
 
+    @Test("编号按 UTF-8 字节限长,拒控制字符、双向控制符与行分隔符;occurredAt 后面不许跟别的")
+    func strictFields() {
+        #expect(refusal(#"{"id":"\#(String(repeating: "号", count: 67))","content":"x"}"#) == 400)
+        #expect(refusal(#"{"id":"\#(String(repeating: "号", count: 66))","content":"x"}"#) == nil)
+        for escape in [#"\u202E"#, #"\u2066"#, #"\u200F"#, #"\u2028"#, #"\u2029"#, #"\u0085"#] {
+            #expect(refusal(#"{"id":"a\#(escape)b","content":"x"}"#) == 400, "\(escape)")
+        }
+        for time in ["2026-12-25T12:30:00+08:00xyz", "2026-12-25T12:30:00Z ", "x2026-12-25T12:30:00Z", "2026-13-25T12:30:00Z"] {
+            #expect(refusal(#"{"id":"1","content":"x","occurredAt":"\#(time)"}"#) == 400, "\(time)")
+        }
+        #expect(refusal(#"{"id":"1","content":"x","occurredAt":"2026-12-25T12:30:00.123-0700"}"#) == nil)
+        #expect(refusal(#"{"id":"1","action":null,"content":"x"}"#) == nil)
+    }
+
+    @Test("meta 最多 1000 个值;嵌套超过 64 层回 400,字符串里的括号不算")
+    func bounds() {
+        func meta(_ count: Int) -> String {
+            #"{"id":"1","content":"x","meta":{"a":[\#(Array(repeating: "1", count: count - 1).joined(separator: ","))]}}"#
+        }
+        #expect(refusal(meta(1000)) == nil)
+        #expect(refusal(meta(1001)) == 400)
+        func nested(_ depth: Int) -> String {
+            #"{"id":"1","content":"x","extra":\#(String(repeating: "[", count: depth - 1))\#(String(repeating: "]", count: depth - 1))}"#
+        }
+        #expect(refusal(nested(64)) == nil)
+        #expect(refusal(nested(65)) == 400)
+        #expect(refusal(nested(5000)) == 400)
+        #expect(refusal(#"{"id":"1","content":"\"\#(String(repeating: "[{", count: 200))"}"#) == nil)
+    }
+
     @Test("回结果:action、ok、content 都要")
     func resultFields() {
         #expect(refusal(#"{"action":"k1","content":"x"}"#) == 400)

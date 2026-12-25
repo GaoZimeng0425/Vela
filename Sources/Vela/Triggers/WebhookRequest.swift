@@ -12,8 +12,10 @@ struct WebhookResponse: Error, Sendable, Equatable {
 
     static let accepted = WebhookResponse(status: 202, message: "已收下")
     static let duplicate = WebhookResponse(status: 200, message: "这次投递之前已收下")
-    static let unavailable = WebhookResponse(status: 503, message: "事件日志没收下,稍后重发")
-    static let busy = WebhookResponse(status: 503, message: "同时连接太多,稍后重发")
+    static let unavailable = WebhookResponse(status: 503, message: "事件日志没收下,稍后重发", retryAfter: retrySeconds)
+    static let busy = WebhookResponse(status: 503, message: "同时连接太多,稍后重发", retryAfter: retrySeconds)
+    /// 503 叫对方过几秒再来
+    static let retrySeconds = 5
     static let continueBody = WebhookResponse(status: 100, message: "")
 
     var reason: String {
@@ -174,8 +176,8 @@ enum WebhookRequest {
         }
     }
 
-    /// 正文多长:只认有且唯一、不超过上限的 Content-Length,不收分块
-    static func bodyLength(of head: WebhookHead) -> Result<Int, WebhookResponse> {
+    /// 正文多长:只认有且唯一、不超过 `limit` 的 Content-Length,不收分块
+    static func bodyLength(of head: WebhookHead, limit: Int = maxBodyBytes) -> Result<Int, WebhookResponse> {
         if head.fields["transfer-encoding"] != nil {
             return .failure(WebhookResponse(status: 400, message: "不收 Transfer-Encoding,请带 Content-Length"))
         }
@@ -186,8 +188,8 @@ enum WebhookRequest {
             guard !text.isEmpty, text.count <= 10, text.allSatisfy({ $0.isASCII && $0.isNumber }), let value = Int(text) else {
                 return .failure(WebhookResponse(status: 400, message: "Content-Length 写法不对"))
             }
-            guard value <= maxBodyBytes else {
-                return .failure(WebhookResponse(status: 413, message: "正文超过 \(maxBodyBytes / 1024) KiB"))
+            guard value <= limit else {
+                return .failure(WebhookResponse(status: 413, message: "正文超过 \(limit / 1024) KiB"))
             }
             return .success(value)
         }
@@ -197,11 +199,13 @@ enum WebhookRequest {
     static func event(_ prepared: Prepared, body: Data, now: Date) -> Result<SourceEvent, WebhookResponse> {
         // 入口源拿到的都换成了真值(TriggerSources);没换成的是钥匙串读不出来,不验也不放行
         guard case .plain(let secret) = prepared.trigger.key else {
-            return .failure(WebhookResponse(status: 503, message: "这个 webhook 的密钥读不出来"))
+            return .failure(WebhookResponse(status: 503, message: "这个 webhook 的密钥读不出来",
+                                            retryAfter: WebhookResponse.retrySeconds))
         }
         guard WebhookSignature.isValid(prepared.signature, body: body, secret: secret) else {
             return .failure(WebhookResponse(status: 401, message: "签名不对"))
         }
+        guard !JSONDepth.exceedsLimit(body) else { return .failure(JSONDepth.refusal) }
         let trigger = prepared.trigger
         let payload = (try? JSONDecoder().decode(JSON.self, from: body)) ?? .string(String(decoding: body, as: UTF8.self))
         return .success(SourceEvent(

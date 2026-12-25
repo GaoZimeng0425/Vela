@@ -29,14 +29,21 @@ enum PluginEventRequest: Sendable, Equatable {
         }
     }
 
-    static let maxIDLength = 200
+    /// 整个请求体的上限:比 Webhook 的小,插件报的事进模型本来就只留 32 KiB
+    static let maxBodyBytes = 128 * 1024
+    /// 编号的上限(UTF-8 字节)
+    static let maxIDBytes = 200
+    /// meta 里最多这么多个值(对象、数组里的每一项都算):落库前逐个字符串认密钥,碎值太多会堵住别的事件
+    static let maxMetaValues = 1000
 
     /// 不合规回 400,正文写哪里不对
     static func parse(_ body: Data) -> Result<PluginEventRequest, WebhookResponse> {
+        guard !JSONDepth.exceedsLimit(body) else { return .failure(JSONDepth.refusal) }
         guard case .object(let fields)? = try? JSONDecoder().decode(JSON.self, from: body) else {
             return refuse("正文要是一个 JSON 对象")
         }
-        switch (fields["id"], fields["action"]) {
+        let present = fields.filter { $0.value != .null }
+        switch (present["id"], present["action"]) {
         case (let id?, nil): return report(id, fields)
         case (nil, let action?): return result(action, fields)
         default: return refuse("id(报事)和 action(回结果)要有且只有一个")
@@ -44,9 +51,9 @@ enum PluginEventRequest: Sendable, Equatable {
     }
 
     private static func report(_ id: JSON, _ fields: [String: JSON]) -> Result<PluginEventRequest, WebhookResponse> {
-        guard case .string(let id) = id, (1...maxIDLength).contains(id.count),
-              !id.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
-            return refuse("id 要是 1 到 \(maxIDLength) 个字的字符串,不许有控制字符")
+        guard case .string(let id) = id, (1...maxIDBytes).contains(id.utf8.count),
+              !id.unicodeScalars.contains(where: isForbiddenInID) else {
+            return refuse("id 要是 1 到 \(maxIDBytes) 字节(UTF-8)的字符串,不许有控制字符、换行与方向控制符")
         }
         guard case .string(let content)? = fields["content"],
               !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -58,6 +65,7 @@ enum PluginEventRequest: Sendable, Equatable {
         case .object(let object)?: meta = .object(object)
         default: return refuse("meta 要是一个 JSON 对象")
         }
+        if let meta, valueCount(meta) > maxMetaValues { return refuse("meta 里的值超过 \(maxMetaValues) 个") }
         var occurredAt: Date?
         if let value = fields["occurredAt"], value != .null {
             guard case .string(let text) = value, let date = instant(text) else {
@@ -75,9 +83,26 @@ enum PluginEventRequest: Sendable, Equatable {
         return .success(.result(number: number, ok: ok, content: content))
     }
 
-    /// 带不带小数秒都认
+    private static func isForbiddenInID(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x061C, 0x200E, 0x200F, 0x2028, 0x2029, 0x202A...0x202E, 0x2066...0x2069: true
+        default: scalar.properties.generalCategory == .control
+        }
+    }
+
+    /// `value` 里面有几个值(自己不算)
+    private static func valueCount(_ value: JSON) -> Int {
+        switch value {
+        case .object(let fields): fields.values.reduce(fields.count) { $0 + valueCount($1) }
+        case .array(let items): items.reduce(items.count) { $0 + valueCount($1) }
+        case .null, .bool, .number, .string: 0
+        }
+    }
+
+    /// 带不带小数秒都认。整串要对得上:系统的解析器会放过尾巴上多出来的字
     private static func instant(_ text: String) -> Date? {
-        (try? Date.ISO8601FormatStyle().parse(text))
+        guard text.wholeMatch(of: /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}(:?\d{2})?)/) != nil else { return nil }
+        return (try? Date.ISO8601FormatStyle().parse(text))
             ?? (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text))
     }
 

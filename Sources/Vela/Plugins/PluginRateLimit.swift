@@ -1,6 +1,6 @@
 import Foundation
 
-/// 报事的限速(令牌桶):一个插件一个,按插件算、不按进程;只管报事,不管领与回
+/// POST 的限速(令牌桶):一把令牌一个,报事与回结果都算,在解析正文之前扣;领动作的 GET 不算
 struct PluginRateLimit: Sendable, Equatable {
     static let perMinute = 60.0
     static let burst = 20.0

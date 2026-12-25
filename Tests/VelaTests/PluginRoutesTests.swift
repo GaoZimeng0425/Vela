@@ -71,6 +71,13 @@ struct PluginRoutesTests {
         #expect(load.table == table)
     }
 
+    @Test("只写了路由、没写节点的也算提过,不补", arguments: ["plugin.slack", "action.slack.reply", "outcome.failed.*"])
+    func routeAloneCounts(pattern: String) {
+        var table = Self.withoutPlugins
+        table.routes.append(Route(from: pattern, to: "main"))
+        #expect(PluginRoutes.completing(table) == table)
+    }
+
     @Test("用户表里没有的干活 Agent 不补路由")
     func onlyKnownWorkers() {
         var table = Self.withoutPlugins

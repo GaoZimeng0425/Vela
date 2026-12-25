@@ -130,11 +130,76 @@ struct PluginEventSourceTests {
             let hanging = try await rig.hang()
             #expect(await TestWaits.until { rig.presence.all.contains(.holding(Self.slack)) })
             let fresh = rig.source.issueToken(for: Self.slack)
-            _ = await hanging.readAll()
+            // 挂 20 秒的那条要当场断开,不是等到点回 204
+            let reply = await TestWaits.bounded(within: .seconds(5)) { await hanging.readAll() }
+            #expect(reply == "")
             #expect(try await rig.code(body: report("1")) == 401)
             #expect(try await rig.code(body: report("1"), token: fresh) == 202)
             rig.source.revoke(Self.slack)
             #expect(try await rig.code(body: report("2"), token: fresh) == 401)
+        }
+    }
+
+    @Test("停掉入口:挂着的那条一并收掉,报 released")
+    func stopClosesHeld() async throws {
+        try await withRig { rig in
+            let hanging = try await rig.hang()
+            #expect(await TestWaits.until { rig.presence.all.contains(.holding(Self.slack)) })
+            rig.source.stop()
+            let reply = await TestWaits.bounded(within: .seconds(5)) { await hanging.readAll() }
+            #expect(reply == "")
+            #expect(await TestWaits.until { rig.presence.all.contains(.released(Self.slack)) })
+        }
+    }
+
+    @Test("限速在解析之前:不合规的正文也占名额")
+    func rateLimitBeforeParse() async throws {
+        try await withRig { rig in
+            var statuses: [Int] = []
+            for _ in 0..<22 { statuses.append(try await rig.code(body: "{}")) }
+            #expect(statuses == Array(repeating: 400, count: 20) + [429, 429])
+        }
+    }
+
+    @Test("正文超过 128 KiB:413;421 只说只收本机的请求")
+    func bodyLimit() async throws {
+        try await withRig { rig in
+            let client = try await rig.raw(["POST /events HTTP/1.1", "Host: 127.0.0.1",
+                                            "Authorization: Bearer " + rig.token, "Content-Length: 131073"])
+            #expect(await client.readAll().hasPrefix("HTTP/1.1 413 "))
+            let foreign = try await rig.raw(["GET /events HTTP/1.1", "Host: abc.ngrok.app"])
+            let reply = await foreign.readAll()
+            #expect(reply.hasPrefix("HTTP/1.1 421 ") && reply.contains("只收本机的请求") && !reply.contains("triggers.json"))
+        }
+    }
+
+    @Test("一把令牌同时至多 4 条没读完的请求,第 5 条 503;别的令牌照收")
+    func perTokenQuota() async throws {
+        try await withRig { rig in
+            let head = ["POST /events HTTP/1.1", "Host: 127.0.0.1", "Authorization: Bearer " + rig.token, "Content-Length: 50"]
+            var stalled: [RawClient] = []
+            for _ in 0..<4 { stalled.append(try await rig.raw(head)) }
+            try await Task.sleep(for: .milliseconds(200))
+            let body = report("1")
+            let fifth = try await rig.raw(Array(head.dropLast()) + ["Content-Length: \(body.utf8.count)"], body: body)
+            let reply = await fifth.readAll()
+            #expect(reply.hasPrefix("HTTP/1.1 503 ") && reply.contains("Retry-After: 5"))
+            let other = rig.source.issueToken(for: PluginProcessID(plugin: "other", service: "s"))
+            #expect(try await rig.code(body: report("1"), token: other) == 202)
+            stalled.forEach { $0.cancel() }
+        }
+    }
+
+    @Test("认不出的连接另算一池:不挤占别人,2 秒没读完就断")
+    func anonymousPool() async throws {
+        try await withRig { rig in
+            var silent: [RawClient] = []
+            for _ in 0..<12 { silent.append(try await RawClient.connect(rig.port)) }
+            #expect(try await rig.code(body: report("1")) == 202)
+            let first = silent[0]
+            let reply = await TestWaits.bounded(within: .seconds(6)) { await first.readAll() }
+            #expect(reply?.hasPrefix("HTTP/1.1 408 ") == true)
+            silent.forEach { $0.cancel() }
         }
     }
 

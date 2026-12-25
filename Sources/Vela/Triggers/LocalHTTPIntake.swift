@@ -4,12 +4,22 @@ import Network
 /// 本机 HTTP 入口共用的那一层(插件设计 a.2):监听 127.0.0.1、读请求头与正文、时限与名额、回包。
 /// 一个请求收不收、变成什么,由各入口的 `Router` 说(Webhook:`WebhookSource`;插件:`PluginEventSource`)。
 ///
-/// 上限:请求头 16 KiB、同时至多 8 个连接、一个请求 10 秒内读不完回 408;交给 hub 后迟迟没结果回 503。
-/// 「挂着等」的请求(`Route.hold`)不占那 8 个名额、不归读超时管,由它自己的时限收尾,同一个 key 只挂一条。
+/// 上限:请求头 16 KiB、连接名额见 `Slots`、一个请求 10 秒内读不完回 408;交给 hub 后迟迟没结果回 503。
+/// 「挂着等」的请求(`Route.hold`)不占连接名额、不归读超时管,由它自己的时限收尾,同一个 key 只挂一条。
 final class LocalHTTPIntake: @unchecked Sendable {
     static let maxConnections = 8
     /// 交给 hub、hub 还没回的请求至多几条(含已按交付时限回过 503 的)
     static let maxPendingHandOvers = 8
+
+    /// 连接名额。还没认出是谁的连接同一池;认出来的(`Body.owner`)从那一池里出来,按各自的名额计
+    struct Slots: Sendable {
+        /// 没认出的至多几条
+        let unidentified: Int
+        /// 过了这么久还没认出就回 408
+        let identifyTimeout: TimeInterval
+        /// 认出来的每个至多几条
+        let perOwner: Int
+    }
 
     /// 看完请求头决定怎么办
     enum Route: Sendable {
@@ -23,6 +33,8 @@ final class LocalHTTPIntake: @unchecked Sendable {
         let length: Int
         /// 对方在等「100 Continue」才发正文
         let expectsContinue: Bool
+        /// 认出来是谁的请求;nil = 认不出,或这个入口不分
+        var owner: String?
         let then: @Sendable (Data) -> Action
     }
 
@@ -49,6 +61,7 @@ final class LocalHTTPIntake: @unchecked Sendable {
     private let queue: DispatchQueue
     private let readTimeout: TimeInterval
     private let handOverTimeout: TimeInterval
+    private let slots: Slots
     // 以下只在 queue 上读写
     private var router: Router?
     private var listener: NWListener?
@@ -57,7 +70,9 @@ final class LocalHTTPIntake: @unchecked Sendable {
     private var pendingHandOvers = 0
 
     /// readTimeout:一个请求多少秒内要读完;handOverTimeout:交给 hub 后最多等多久(测试调小)
-    init(label: String, readTimeout: TimeInterval, handOverTimeout: TimeInterval) {
+    /// slots 不给 = 不分是谁,同时至多 `maxConnections` 个
+    init(label: String, readTimeout: TimeInterval, handOverTimeout: TimeInterval, slots: Slots? = nil) {
+        self.slots = slots ?? Slots(unidentified: Self.maxConnections, identifyTimeout: readTimeout, perOwner: 0)
         queue = DispatchQueue(label: label)
         self.readTimeout = readTimeout
         self.handOverTimeout = handOverTimeout
@@ -133,7 +148,7 @@ final class LocalHTTPIntake: @unchecked Sendable {
     private func accept(_ connection: NWConnection) {
         let exchange = Exchange(connection)
         connection.start(queue: queue)
-        guard exchanges.count < Self.maxConnections else {
+        guard exchanges.values.count(where: { $0.owner == nil }) < slots.unidentified else {
             exchange.close(WebhookResponse.busy)
             return
         }
@@ -147,8 +162,14 @@ final class LocalHTTPIntake: @unchecked Sendable {
             default: break
             }
         }
+        let late = WebhookResponse(status: 408, message: "请求在时限内没读完")
         queue.asyncAfter(deadline: .now() + readTimeout) { [weak exchange] in
-            exchange?.close(WebhookResponse(status: 408, message: "请求在时限内没读完"))
+            exchange?.close(late)
+        }
+        if slots.identifyTimeout < readTimeout {
+            queue.asyncAfter(deadline: .now() + slots.identifyTimeout) { [weak exchange] in
+                if exchange?.owner == nil { exchange?.close(late) }
+            }
         }
         readHead(exchange, buffer: Data())
     }
@@ -179,6 +200,12 @@ final class LocalHTTPIntake: @unchecked Sendable {
         case .reply(let response):
             exchange.close(response)
         case .read(let body):
+            if let owner = body.owner {
+                guard exchanges.values.count(where: { $0.owner == owner }) < slots.perOwner else {
+                    return exchange.close(.busy)
+                }
+                exchange.owner = owner
+            }
             if body.expectsContinue, rest.isEmpty, body.length > 0 {
                 exchange.connection.send(content: WebhookResponse.continueBody.bytes, completion: .contentProcessed { _ in })
             }
@@ -211,13 +238,15 @@ final class LocalHTTPIntake: @unchecked Sendable {
         case .handOver(let deliver):
             // 交付时限到了回过 503 的请求,hub 那边可能还没回:这类交出未回的攒到上限就不再交,直接 503
             guard pendingHandOvers < Self.maxPendingHandOvers else {
-                return exchange.close(WebhookResponse(status: 503, message: "事件日志积压了没回话的请求,稍后重发"))
+                return exchange.close(WebhookResponse(status: 503, message: "事件日志积压了没回话的请求,稍后重发",
+                                                      retryAfter: WebhookResponse.retrySeconds))
             }
             pendingHandOvers += 1
             exchange.handedOver = true
             // hub 迟迟不回(卡住)也不能一直占着连接名额:到时回 503
             queue.asyncAfter(deadline: .now() + handOverTimeout) { [weak exchange] in
-                exchange?.close(WebhookResponse(status: 503, message: "事件日志迟迟没回话,稍后重发"), force: true)
+                exchange?.close(WebhookResponse(status: 503, message: "事件日志迟迟没回话,稍后重发",
+                                                retryAfter: WebhookResponse.retrySeconds), force: true)
             }
             Task { [weak self, queue] in
                 let response = await deliver()
@@ -270,6 +299,7 @@ private final class Exchange: @unchecked Sendable {
     /// 已经交给 hub 或挂着等:读超时不再回 408
     var handedOver = false
     var isHeld = false
+    var owner: String?
     var onClose: (() -> Void)?
 
     init(_ connection: NWConnection) {

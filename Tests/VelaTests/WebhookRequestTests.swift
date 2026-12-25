@@ -15,6 +15,19 @@ struct WebhookRequestTests {
         Data(([request] + lines).joined(separator: "\r\n").utf8 + Data("\r\n\r\n".utf8))
     }
 
+    @Test("正文嵌套超过 64 层:400,不解码")
+    func deepBody() throws {
+        let body = Data((String(repeating: "[", count: 5000) + String(repeating: "]", count: 5000)).utf8)
+        let parsed = try WebhookRequest.parseHead(head(signedLines(body))).get()
+        let prepared = try WebhookRequest.prepare(parsed, webhooks: webhooks).get()
+        guard case .failure(let response) = WebhookRequest.event(prepared, body: body, now: Date()) else {
+            Issue.record("收下了")
+            return
+        }
+        #expect(response.status == 400)
+        #expect(WebhookResponse.busy.retryAfter != nil && WebhookResponse.unavailable.retryAfter != nil)
+    }
+
     private func signedLines(_ body: Data, delivery: String = "d-1") -> [String] {
         ["Host: 127.0.0.1", "Content-Length: \(body.count)", "X-Vela-Delivery: \(delivery)",
          "X-Vela-Signature: \(WebhookSignature.header(body: body, secret: Self.secret))"]

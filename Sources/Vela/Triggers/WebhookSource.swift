@@ -7,10 +7,10 @@ import Foundation
 /// - 只绑 127.0.0.1(本机进程才连得上;没有绑局域网的开关),端口取入口配置(默认 47800);
 /// - 每个 webhook 一把密钥,HMAC-SHA256 签正文,签名不对的请求不产生事件、不写日志库;
 /// - Host 只认 127.0.0.1、localhost 与入口配置 hosts 里列的域名(隧道用),别的回 421;
-/// 监听、时限与名额在 `LocalHTTPIntake`(与插件入口共用)。
 /// - 正文上限 1 MiB、请求头上限 16 KiB、同时至多 8 个连接、一个请求 10 秒内读不完回 408;
 ///   读完交给 hub 后 30 秒还没结果回 503(对方可重发;hub 之后收下的那条仍按投递号去重)。
 /// - 来源由 hub 按入口 id(`webhook`)盖章,请求里写什么都改不了;正文对主 Agent 是资料,不是指令。
+/// 监听、时限与名额在 `LocalHTTPIntake`(与插件入口共用)。
 /// 回包:收下 202、之前收过(同一投递号)200、事件日志没收下 503(对方可重发),检查不过按 WebhookRequest 的状态码。
 final class WebhookSource: @unchecked Sendable {
     static let maxConnections = LocalHTTPIntake.maxConnections
