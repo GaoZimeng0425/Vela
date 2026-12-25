@@ -132,6 +132,18 @@ struct ApprovalChainTests {
         #expect(!card.reason.contains("\n") && card.reason.contains("删除"))
     }
 
+    /// 手机通知上的「放行」看不到范围说明:合卡时「前台记到这场对话」要靠问话第一行说出来
+    @Test("前台和别的事合在一张卡上:问话第一行带「同意后这场对话里不再问」")
+    func combinedCardSaysForegroundIsRemembered() {
+        let card = GateChain.card([
+            GateAsk(ruleID: "a", kind: GateClass(key: "a", scope: "用前台"),
+                    question: "要用前台操作「访达」吗?会占用你的键盘鼠标,同意后这场对话里不再问", refusal: "拒"),
+            GateAsk(ruleID: "b", kind: GateClass(key: "b", scope: "删除"), question: "要删除吗?"),
+        ])
+        #expect(card.offersOnce)
+        #expect(card.reason.split(separator: "\n").first?.contains("同意后这场对话里不再问") == true)
+    }
+
     @Test("聊天软件回车问,Shift+回车不问")
     func chatEnter() {
         let wechat = GateScene(bundleID: "com.tencent.xinWeChat", appName: "微信")
