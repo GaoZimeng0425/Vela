@@ -10,8 +10,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.gaozimeng.vela.android.proto.TaskColumn
-import com.gaozimeng.vela.android.tasks.TaskColumnGroup
 import com.gaozimeng.vela.android.tasks.TaskLineage
+import com.gaozimeng.vela.android.tasks.TaskState
+import com.gaozimeng.vela.android.ui.now.NowList
 import com.gaozimeng.vela.android.ui.theme.VelaTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -89,11 +90,12 @@ class StopConfirmTest {
         val stopped = mutableListOf<String>()
         compose.setContent {
             VelaTheme {
-                TaskColumnSection(
-                    group = TaskColumnGroup(TaskColumn.TASK_COLUMN_RUNNING, "进行中", cards),
+                NowList(
+                    state = TaskState(cards = cards),
                     now = 0,
                     onOpenTask = {},
                     onStopTask = { stopped += it },
+                    onLoadOlder = {},
                 )
             }
         }

@@ -3,9 +3,11 @@ package com.gaozimeng.vela.android.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.data.Pairing
 import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.net.RemoteLink
@@ -24,6 +26,8 @@ import com.gaozimeng.vela.android.proto.TokenUsage
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
 import com.gaozimeng.vela.android.tasks.TaskState
 import com.gaozimeng.vela.android.tasks.TaskStepDetail
+import com.gaozimeng.vela.android.ui.now.NowList
+import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaTheme
 import kotlinx.coroutines.CoroutineScope
@@ -32,7 +36,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
- * 看板、卡详情与步全文的几种状态,给截图回归用(Roborazzi 的预览扫描把它们变成测试,基线在
+ * 「现在」面板与条、卡详情与步全文的几种状态,给截图回归用(Roborazzi 的预览扫描把它们变成测试,基线在
  * src/test/resources/roborazzi)。时间与用量都在这里定死。界面有意改了才重录(做法见 android/README.md)。
  * 尺寸取一台常见的手机:360 × 760dp
  */
@@ -167,10 +171,10 @@ private fun approval(taskId: String): ApprovalRequest =
         .setDeadlineMs(NOW + 20 * 60_000)
         .build()
 
-/** 看板:等放行(带放行条)、进行中、已派、完成、失败(带原因)、已停止,末尾更早的已结束任务 */
-@Preview(name = "Tasks · Board", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
+/** 「现在」面板:等你(带放行条)、在做、刚做完,末尾更早的已结束任务 */
+@Preview(name = "Tasks · Now panel", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
 @Composable
-internal fun TaskBoardPreview() {
+internal fun NowPanelPreview() {
     val state =
         TaskState(
             cards =
@@ -268,13 +272,17 @@ internal fun TaskBoardPreview() {
             olderMore = true,
         )
     VelaTheme {
-        TaskBoardScreen(
-            model = seededTasks(state),
-            macName = "测试的 Mac",
-            now = NOW,
-            pendingApproval = approval("t-approval"),
-            onAnswerApproval = {},
-        )
+        Box(Modifier.fillMaxSize().background(VelaColors.backdrop)) {
+            NowList(
+                state = state,
+                now = NOW,
+                onOpenTask = {},
+                onStopTask = {},
+                onLoadOlder = {},
+                pendings = listOf(approval("t-approval")),
+                modifier = Modifier.padding(horizontal = DesignTokens.Spacing.lg.dp),
+            )
+        }
     }
 }
 

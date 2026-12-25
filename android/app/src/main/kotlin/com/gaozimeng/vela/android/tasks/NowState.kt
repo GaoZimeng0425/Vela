@@ -1,0 +1,116 @@
+package com.gaozimeng.vela.android.tasks
+
+import com.gaozimeng.vela.android.proto.ApprovalRequest
+import com.gaozimeng.vela.android.proto.TaskCard
+import com.gaozimeng.vela.android.proto.TaskColumn
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+/**
+ * 「现在」条写什么、「现在」面板怎么分节(docs/design/task-card.md「手机上的任务」)。纯函数:
+ * 都从任务流手里的卡与挂着的放行现算,不另存。
+ */
+enum class NowTone {
+    Working,
+
+    /** 有事等放行 */
+    Waiting,
+
+    /** 连不上:停在那一刻的进度 */
+    Stalled,
+    Done,
+    Failed,
+}
+
+/** 条上的那一行。[taskId] 为空是主 Agent 自己在问;[badge] 是右边那几个字,没有就是空的 */
+data class NowLine(
+    val taskId: String,
+    val title: String,
+    val detail: String,
+    val tone: NowTone,
+    val badge: String,
+)
+
+/** 面板的三节 */
+data class NowSections(
+    val waiting: List<TaskCard>,
+    val working: List<TaskCard>,
+    val done: List<TaskCard>,
+)
+
+/**
+ * 条上写哪一行;没有在做的、没有等的、也没有刚做完的就是 null。先后:等你 > 刚做完([finished]) > 连不上 > 在做。
+ * 在做的几件里写最近走过一步的那件。
+ */
+fun nowLine(
+    cards: List<TaskCard>,
+    pending: List<ApprovalRequest>,
+    offline: Boolean = false,
+    finished: TaskCard? = null,
+): NowLine? {
+    val unfinished = cards.filterNot { it.column.isFinished() }
+    val awaiting = unfinished.filter { it.column == TaskColumn.TASK_COLUMN_AWAITING_APPROVAL }
+    val asked = pending.mapTo(HashSet()) { it.taskId }
+    val waiting = pending.size + awaiting.count { it.taskId !in asked }
+    if (waiting > 0 && !offline) return waitingLine(cards, pending, awaiting, "等你 $waiting")
+    if (finished != null) return finishedLine(finished)
+    val latest = unfinished.maxByOrNull(::progressAtMs) ?: return null
+    val step = TaskLineage(cards).kinship(latest).waitingLine ?: currentStepText(latest) ?: latest.columnLabel
+    val atMs = progressAtMs(latest)
+    return NowLine(
+        taskId = latest.taskId,
+        title = taskName(latest),
+        detail = if (offline && atMs > 0) "停在 ${clockText(atMs)} · $step" else step,
+        tone = if (offline) NowTone.Stalled else NowTone.Working,
+        badge = "${unfinished.size} 件",
+    )
+}
+
+private fun waitingLine(
+    cards: List<TaskCard>,
+    pending: List<ApprovalRequest>,
+    awaiting: List<TaskCard>,
+    badge: String,
+): NowLine {
+    val request = pending.firstOrNull()
+    val taskId = request?.taskId ?: awaiting.first().taskId
+    val card = cards.firstOrNull { it.taskId == taskId }
+    val title = card?.let(::taskName) ?: request?.taskInstruction?.ifBlank { null } ?: "Vela"
+    val question = request?.question?.lineSequence()?.firstOrNull()
+    return NowLine(taskId, title, question ?: "等你点头", NowTone.Waiting, badge)
+}
+
+/** 做完时的那一句:结论或失败那句的第一行 */
+private fun finishedLine(card: TaskCard): NowLine {
+    val failed = card.column == TaskColumn.TASK_COLUMN_FAILED
+    val said = if (card.hasFailure()) card.failure.text else card.conclusion
+    val detail = said.lineSequence().firstOrNull { it.isNotBlank() } ?: card.columnLabel
+    return NowLine(card.taskId, taskName(card), detail, if (failed) NowTone.Failed else NowTone.Done, "")
+}
+
+/** [wasUnfinished] 里有哪一件现在结束了;打开时本来就结束着的不算 */
+fun justFinished(
+    wasUnfinished: Set<String>,
+    cards: List<TaskCard>,
+): TaskCard? = cards.filter { it.taskId in wasUnfinished && it.column.isFinished() }.maxByOrNull { it.endedAtMs }
+
+/** 面板分节:等你(挂着放行或在等放行)、在做、刚做完(最近结束的在前)。[asked] 是挂着放行的任务号 */
+fun nowSections(
+    cards: List<TaskCard>,
+    asked: Set<String>,
+): NowSections {
+    val (done, unfinished) = cards.partition { it.column.isFinished() }
+    val (waiting, working) =
+        unfinished.partition { it.taskId in asked || it.column == TaskColumn.TASK_COLUMN_AWAITING_APPROVAL }
+    return NowSections(waiting, working, done.sortedByDescending { it.endedAtMs })
+}
+
+/** 这件任务的进度停在哪一刻:最后一步,没有步就是开工、派出的时刻 */
+private fun progressAtMs(card: TaskCard): Long =
+    card.stepsList.lastOrNull()?.atMs ?: maxOf(card.startedAtMs, card.dispatchedAtMs)
+
+private val clockFormat = DateTimeFormatter.ofPattern("HH:mm")
+
+/** 「14:05」(本机时区) */
+fun clockText(epochMs: Long): String = clockFormat.format(Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()))

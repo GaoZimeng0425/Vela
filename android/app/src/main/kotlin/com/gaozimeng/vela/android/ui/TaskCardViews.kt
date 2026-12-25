@@ -31,9 +31,7 @@ import com.gaozimeng.vela.android.proto.TaskCard
 import com.gaozimeng.vela.android.proto.TaskColumn
 import com.gaozimeng.vela.android.proto.TaskHandling
 import com.gaozimeng.vela.android.proto.TaskStep
-import com.gaozimeng.vela.android.tasks.TaskColumnGroup
 import com.gaozimeng.vela.android.tasks.TaskKinship
-import com.gaozimeng.vela.android.tasks.TaskLineage
 import com.gaozimeng.vela.android.tasks.TaskNotice
 import com.gaozimeng.vela.android.tasks.currentStepText
 import com.gaozimeng.vela.android.tasks.instantText
@@ -52,7 +50,7 @@ import com.gaozimeng.vela.android.ui.theme.iconSize
 
 /**
  * 任务卡与它的零件(DESIGN.md「Mobile (Android)」、docs/design/task-card.md):
- * 看板上的一张卡、状态徽标、放行条(与 Mac 的放行卡同一套零件,小一号,docs/design/approval-card.md)、
+ * 「现在」面板上的一张卡、状态徽标、放行条(与 Mac 的放行卡同一套零件,小一号,docs/design/approval-card.md)、
  * 步进行、经手记录(一步的全文在 TaskStepDetail.kt)。列名、失败那句、经手那句话都是 Mac 下发的,手机照着显示。
  */
 
@@ -136,7 +134,7 @@ private fun remainingText(
     }
 }
 
-/** 看板上的一张卡:说明、类型、谁在做、步数、用时、在跑时的当前这一步、结论或失败那句、用量;等放行时卡上出放行条 */
+/** 一张任务卡:说明、类型、谁在做、步数、用时、在跑时的当前这一步、结论或失败那句、用量;等放行时卡上出放行条 */
 @Composable
 fun TaskCardView(
     card: TaskCard,
@@ -243,55 +241,6 @@ private fun CardLine(
         maxLines = 3,
         overflow = TextOverflow.Ellipsis,
     )
-}
-
-/** 看板的一节:一列的组头(列名与张数)加这一列的卡。[pendings] 按任务号对到各自的卡上出放行条 */
-@Composable
-fun TaskColumnSection(
-    group: TaskColumnGroup,
-    now: Long,
-    onOpenTask: (String) -> Unit,
-    onStopTask: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    pendings: List<ApprovalRequest> = emptyList(),
-    onAnswer: ((ApprovalRequest, ApprovalDecision) -> Unit)? = null,
-    lineage: TaskLineage = TaskLineage(group.cards),
-    stopping: Set<String> = emptySet(),
-    answeringIds: Set<String> = emptySet(),
-) {
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-            Text(text = group.label.ifBlank { "任务" }, style = VelaType.label, color = VelaColors.textSecondary)
-            Text(text = "${group.cards.size}", style = VelaType.caption, color = VelaColors.textTertiary)
-        }
-        group.cards.forEach { card ->
-            // 按任务号认卡:前面的卡走了、换了次序,停止键的两下、「⋯」的开合都跟着自己那件,不落到顶上来的那张
-            key(card.taskId) {
-                val pending = pendings.firstOrNull { it.taskId == card.taskId }
-                TaskCardView(
-                    card = card,
-                    now = now,
-                    onOpen = { onOpenTask(card.taskId) },
-                    onStop = if (isUnfinished(card.column)) {
-                        { onStopTask(card.taskId) }
-                    } else {
-                        null
-                    },
-                    kinship = lineage.kinship(card),
-                    onStopLeftover = { onStopTask(card.taskId) },
-                    stopping = card.taskId in stopping,
-                    answering = pending?.requestId in answeringIds,
-                    pendingApproval = pending,
-                    onAnswerApproval = if (pending != null && onAnswer != null) {
-                        val request = pending
-                        { decision: ApprovalDecision -> onAnswer(request, decision) }
-                    } else {
-                        null
-                    },
-                )
-            }
-        }
-    }
 }
 
 /** 没结束的列(卡上有停止):已派、进行中、等放行 */

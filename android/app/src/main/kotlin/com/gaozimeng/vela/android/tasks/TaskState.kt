@@ -6,7 +6,7 @@ import com.gaozimeng.vela.android.proto.TaskColumn
 import com.gaozimeng.vela.android.proto.TaskEvent
 
 /**
- * 任务看板的列表状态:手里的一批卡(快照给的那份,含没结束的与最近的已结束的)、翻出来的更早已结束卡、
+ * 任务的列表状态:手里的一批卡(快照给的那份,含没结束的与最近的已结束的)、翻出来的更早已结束卡、
  * 翻页的游标。卡直接用契约的消息(proto/vela/remote/v1/tasks.proto)——列名、失败那句、经手记录都是
  * Mac 算好下发的,手机不另存一份事实。
  *
@@ -105,41 +105,4 @@ fun TaskState.applyFinishedPage(reply: ListFinishedTasksReply): TaskState {
         olderMore = reply.more,
         finishedCursor = reply.nextCursor.ifEmpty { finishedCursor },
     )
-}
-
-/** 看板上的一组:一列的卡;列名用卡上的 column_label(Mac 下发,手机不另写一份) */
-data class TaskColumnGroup(
-    val column: TaskColumn,
-    val label: String,
-    val cards: List<TaskCard>,
-)
-
-/**
- * 看板的分组与次序:等放行在最前,之后进行中、已派(没结束的在前),再是完成、失败、已停止;
- * 空的列不出(列名跟着卡走,一列没有卡也就没有名字)。翻出来的更早已结束卡不进列,
- * 看板末尾单独一节。列认不得的卡(UNSPECIFIED)兜底排在最后,免得凭空丢卡。
- */
-fun TaskState.boardGroups(): List<TaskColumnGroup> {
-    val order =
-        listOf(
-            TaskColumn.TASK_COLUMN_AWAITING_APPROVAL,
-            TaskColumn.TASK_COLUMN_RUNNING,
-            TaskColumn.TASK_COLUMN_DISPATCHED,
-            TaskColumn.TASK_COLUMN_COMPLETED,
-            TaskColumn.TASK_COLUMN_FAILED,
-            TaskColumn.TASK_COLUMN_STOPPED,
-        )
-    val groups = mutableListOf<TaskColumnGroup>()
-    val leftover = mutableListOf<TaskCard>()
-    for (column in order) {
-        val inColumn = cards.filter { it.column == column }
-        if (inColumn.isNotEmpty()) {
-            groups += TaskColumnGroup(column, inColumn.first().columnLabel, inColumn)
-        }
-    }
-    cards.filterTo(leftover) { it.column == TaskColumn.TASK_COLUMN_UNSPECIFIED }
-    if (leftover.isNotEmpty()) {
-        groups += TaskColumnGroup(TaskColumn.TASK_COLUMN_UNSPECIFIED, leftover.first().columnLabel, leftover)
-    }
-    return groups
 }

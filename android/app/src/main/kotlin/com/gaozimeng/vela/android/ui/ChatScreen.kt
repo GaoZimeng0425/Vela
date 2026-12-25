@@ -65,7 +65,7 @@ import kotlinx.coroutines.launch
 
 /**
  * 对话页:配对过之后的主页(第 4 步起)。消息列表按轮分组铺满整屏,顶栏与输入条浮在它上面
- * (照 Mac 对话窗口的拼法,docs/design/chat-window.md);点顶栏进「连接设备」页,看板与会话从右上角的菜单进。
+ * (照 Mac 对话窗口的拼法,docs/design/chat-window.md);点顶栏进「连接设备」页,任务与会话从右上角的菜单进。
  *
  * 输入条([ComposerBar])的上方出一叠放行卡([ApprovalStack],docs/design/chat-window.md「手机上的对话页」):
  * 状态由进程级的放行中心镜像前台服务那条流,这里只读。输入条打「/」或「$」浮出命令弹窗;
@@ -73,7 +73,7 @@ import kotlinx.coroutines.launch
  * 用户点了「断开」时输入条换成「已断开」与一粒「连上」([ComposerSlot]);只是连不上的时候照旧能打字,发出的话排着队。
  * 底下这一整叠(放行卡与输入条)怎么浮在键盘上见 [ChatBottomDock]。
  *
- * 列表里的任务卡与看板上是同一张(docs/design/chat-window.md「消息列表」):数据按任务号从任务流取([taskCard]),
+ * 列表里的任务卡与「现在」面板上是同一张(docs/design/chat-window.md「消息列表」):数据按任务号从任务流取([taskCard]),
  * 点开进卡详情([onOpenTask]);任务流里还没有的那件只写出是哪一件。
  *
  * 列表是反向的:最末一条钉在屏幕底,流式的新内容自己把它顶上去;用户往上翻就不动,出一粒「回到最新」,
@@ -105,6 +105,8 @@ fun ChatScreen(
     topBarActions: @Composable RowScope.() -> Unit = {},
     /** 断开着时输入条换成的那一条([DisconnectedBar])上点了「连上」 */
     onConnect: () -> Unit = {},
+    /** 输入条上方的「现在」条(ui/now);没接(预览)就没有 */
+    nowBar: @Composable () -> Unit = {},
 ) {
     val chatState by chat.chat.collectAsStateWithLifecycle()
     val pending by chat.pending.collectAsStateWithLifecycle()
@@ -240,6 +242,7 @@ fun ChatScreen(
                     modifier = Modifier.then(behindPicker).padding(horizontal = DesignTokens.Spacing.lg.dp),
                 )
             },
+            now = { Box(behindPicker) { nowBar() } },
             cover = { PickerBackdrop(visible = pickerOpen, onClose = { pickerOpen = false }) },
             input = {
                 ComposerSlot(disconnected = disconnected, onConnect = onConnect) {

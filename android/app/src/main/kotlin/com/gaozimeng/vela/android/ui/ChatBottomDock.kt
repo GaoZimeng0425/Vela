@@ -20,7 +20,7 @@ import com.gaozimeng.vela.android.ui.theme.ScrimFade
 
 /**
  * 对话页底部那一叠,浮在列表上、贴着屏幕底(docs/design/chat-window.md「手机上的对话页」的「浮层的身后」):
- * 放行卡([approvals])在上,输入条([input])在下,整条身后是 [ScrimBack]。
+ * 放行卡([approvals])在上,「现在」条([now])居中,输入条([input])在下,整条身后是 [ScrimBack]。
  *
  * - **键盘**:整叠垫在键盘之上,垫的高度取键盘([WindowInsets.ime])与导航栏([WindowInsets.navigationBars])
  *   里较高的那个([bottomInset]),只在这里垫一次。窗口在清单里声明了 adjustResize(AndroidManifest.xml),
@@ -43,6 +43,8 @@ internal fun ChatBottomDock(
     blurEnabled: Boolean = false,
     bottomInset: WindowInsets = WindowInsets.navigationBars.union(WindowInsets.ime),
     approvals: @Composable ColumnScope.() -> Unit = {},
+    /** 输入条上方常驻的那一行(「现在」条);换挡的小卡开着时与别的一起压暗 */
+    now: @Composable () -> Unit = {},
     cover: @Composable () -> Unit = {},
     input: @Composable () -> Unit = {},
 ) {
@@ -60,6 +62,7 @@ internal fun ChatBottomDock(
                     .verticalScroll(rememberScrollState()),
                 content = approvals,
             )
+            now()
             cover()
             input()
         }

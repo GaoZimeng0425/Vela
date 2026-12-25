@@ -17,7 +17,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -33,17 +32,11 @@ import com.gaozimeng.vela.android.commands.CommandModel
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.service.ApprovalWatchService
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
-import com.gaozimeng.vela.android.tasks.TaskLineage
-import com.gaozimeng.vela.android.tasks.TaskState
 import com.gaozimeng.vela.android.ui.ApprovalNoticeHaptics
-import com.gaozimeng.vela.android.ui.ChatScreen
 import com.gaozimeng.vela.android.ui.ScanPairScreen
 import com.gaozimeng.vela.android.ui.StartScreen
 import com.gaozimeng.vela.android.ui.StatusScreen
-import com.gaozimeng.vela.android.ui.TaskBoardScreen
 import com.gaozimeng.vela.android.ui.TaskDetailScreen
-import com.gaozimeng.vela.android.ui.chatStatusLabel
-import com.gaozimeng.vela.android.ui.menu.ChatMenuButton
 import com.gaozimeng.vela.android.ui.menu.ConversationsRoute
 import com.gaozimeng.vela.android.ui.nav.ApprovalDock
 import com.gaozimeng.vela.android.ui.nav.PageStack
@@ -176,7 +169,6 @@ fun VelaApp(
                 tasks = tasks,
                 commands = commands,
                 approvals = approvals,
-                taskState = taskState,
                 onBack = goBack,
             )
         }
@@ -241,7 +233,6 @@ private fun VelaPage(
     tasks: TaskBoardModel,
     commands: CommandModel,
     approvals: ApprovalCenter,
-    taskState: TaskState,
     onBack: () -> Unit,
 ) {
     val linkState by model.linkState.collectAsStateWithLifecycle()
@@ -258,46 +249,17 @@ private fun VelaPage(
                 active = onTop,
             )
 
-        is Page.Chat -> {
-            val approvalNotice by approvals.notice.collectAsStateWithLifecycle()
-            val highlight by model.highlight.collectAsStateWithLifecycle()
-            val health by chat.health.collectAsStateWithLifecycle()
-            // 换了另一台 Mac 就是另一场对话:草稿与翻到的位置不带过去。同一台换了令牌的,archiveId 不变,都留着
-            key(page.pairing.archiveId) {
-                ChatScreen(
-                    chat = chat,
-                    linkState = linkState,
-                    macName = page.pairing.macName,
-                    onOpenStatus = model::openStatus,
-                    commands = commands,
-                    approvals = approvalState,
-                    answeringIds = answering,
-                    // 被盖着时这句在底部那一叠里说
-                    approvalNotice = approvalNotice.takeIf { onTop },
-                    highlightId = highlight,
-                    onAnswer = approvals::answer,
-                    onDismissApprovalNotice = approvals::dismissNotice,
-                    taskCard = { taskId ->
-                        taskState.cards.firstOrNull { it.taskId == taskId }
-                            ?: taskState.olderFinished.firstOrNull { it.taskId == taskId }
-                    },
-                    taskKinship = remember(taskState.cards, taskState.olderFinished) { TaskLineage(taskState) }::kinship,
-                    // 从对话页点进卡详情:返回键回到对话页(看板没开着,关掉详情就落回对话页)
-                    onOpenTask = model::openTask,
-                    covered = !onTop,
-                    onConnect = model::connect,
-                    topBarActions = {
-                        ChatMenuButton(
-                            deviceDetail = "${page.pairing.macName ?: "Mac"} · ${chatStatusLabel(linkState, health).detail}",
-                            onOpenBoard = model::openBoard,
-                            onOpenConversations = model::openConversations,
-                            onOpenDevices = model::openStatus,
-                            onStartOver = commands::startOver,
-                        )
-                    },
-                )
-            }
-        }
+        // 「现在」面板盖在对话页上:两种页走同一处,开合面板时对话页不重建
+        is Page.Chat, is Page.Board ->
+            ChatPage(
+                pairing = (page as? Page.Chat)?.pairing ?: (page as Page.Board).pairing,
+                onTop = onTop,
+                model = model,
+                chat = chat,
+                tasks = tasks,
+                commands = commands,
+                approvals = approvals,
+            )
 
         is Page.Status ->
             StatusScreen(
@@ -312,20 +274,7 @@ private fun VelaPage(
                 hosts = page.pairing.hosts,
             )
 
-        // 任务看板(从对话页右上角的菜单进):在等的放行卡按任务号对到卡上,回答走放行中心
-        is Page.Board ->
-            TaskBoardScreen(
-                model = tasks,
-                macName = page.pairing.macName,
-                onBack = onBack,
-                onOpenTask = model::openTask,
-                pendingApprovals = approvalState.pending,
-                onAnswerRequest = { request, decision -> approvals.answer(request.requestId, decision) },
-                answeringIds = answering,
-                onTop = onTop,
-            )
-
-        // 一件任务的卡详情(从看板的卡上进):那张卡挂着的放行也在这里答
+        // 一件任务的卡详情(从「现在」面板或对话里的卡进):那张卡挂着的放行也在这里答
         is Page.TaskDetail -> {
             val pending = approvalState.pending.firstOrNull { it.taskId == page.taskId }
             TaskDetailScreen(

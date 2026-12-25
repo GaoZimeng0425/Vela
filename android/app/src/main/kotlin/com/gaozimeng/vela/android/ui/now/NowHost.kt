@@ -1,0 +1,76 @@
+package com.gaozimeng.vela.android.ui.now
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.gaozimeng.vela.android.proto.ApprovalDecision
+import com.gaozimeng.vela.android.proto.ApprovalRequest
+import com.gaozimeng.vela.android.tasks.TaskBoardModel
+import com.gaozimeng.vela.android.ui.TaskNoticeBar
+
+/**
+ * 「现在」条与面板接到对话页上:[content] 是对话页,拿到的 bar 摆在输入框上方,covered 说面板盖着它
+ * (听写该停)。面板盖在对话页上、不另成一页:点一件进详情再回来,面板还开着。
+ */
+@Composable
+internal fun NowHost(
+    tasks: TaskBoardModel,
+    open: Boolean,
+    onOpen: () -> Unit,
+    onClose: () -> Unit,
+    onOpenTask: (String) -> Unit,
+    pendings: List<ApprovalRequest>,
+    answeringIds: Set<String>,
+    onAnswer: (String, ApprovalDecision) -> Unit,
+    /** 连不上:条上写停在几点的进度 */
+    offline: Boolean,
+    /** 是不是最上面那页 */
+    onTop: Boolean,
+    modifier: Modifier = Modifier,
+    now: Long = System.currentTimeMillis(),
+    content: @Composable (bar: @Composable () -> Unit, covered: Boolean) -> Unit,
+) {
+    val state by tasks.tasks.collectAsStateWithLifecycle()
+    val notice by tasks.notice.collectAsStateWithLifecycle()
+    val stopping by tasks.stopping.collectAsStateWithLifecycle()
+    val sheet = rememberNowSheetState(open)
+    val focus = LocalFocusManager.current
+    LaunchedEffect(open) { if (open) focus.clearFocus() }
+    val line = rememberNowLine(state.cards, pendings, offline)
+
+    Box(modifier.fillMaxSize().onSizeChanged { sheet.height = (it.height * HEIGHT_FRACTION).toInt() }) {
+        Box(if (open) Modifier.clearAndSetSemantics {} else Modifier) {
+            content(
+                { NowBar(line = line, onOpen = onOpen, modifier = Modifier.dragSheet(sheet, open, onOpen, onClose)) },
+                open,
+            )
+        }
+        NowSheet(state = sheet, open = open, onOpen = onOpen, onClose = onClose, onTop = onTop) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                NowList(
+                    state = state,
+                    now = now,
+                    onOpenTask = onOpenTask,
+                    onStopTask = tasks::stop,
+                    onLoadOlder = tasks::loadOlderFinished,
+                    pendings = pendings,
+                    onAnswer = { request, decision -> onAnswer(request.requestId, decision) },
+                    stopping = stopping,
+                    answeringIds = answeringIds,
+                )
+                notice?.takeIf { onTop && open }?.let {
+                    TaskNoticeBar(notice = it, onDismiss = tasks::dismissNotice, modifier = Modifier.align(Alignment.BottomCenter))
+                }
+            }
+        }
+    }
+}

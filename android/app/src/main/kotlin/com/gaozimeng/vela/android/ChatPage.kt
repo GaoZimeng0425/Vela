@@ -1,0 +1,89 @@
+package com.gaozimeng.vela.android
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.gaozimeng.vela.android.approvals.ApprovalCenter
+import com.gaozimeng.vela.android.chat.ChatModel
+import com.gaozimeng.vela.android.commands.CommandModel
+import com.gaozimeng.vela.android.data.Pairing
+import com.gaozimeng.vela.android.net.LinkState
+import com.gaozimeng.vela.android.tasks.TaskBoardModel
+import com.gaozimeng.vela.android.tasks.TaskLineage
+import com.gaozimeng.vela.android.ui.ChatScreen
+import com.gaozimeng.vela.android.ui.chatStatusLabel
+import com.gaozimeng.vela.android.ui.menu.ChatMenuButton
+import com.gaozimeng.vela.android.ui.now.NowHost
+
+/** 对话页连同它上面的「现在」条与面板。[onTop] 为假时它被别的页盖着 */
+@Composable
+internal fun ChatPage(
+    pairing: Pairing,
+    onTop: Boolean,
+    model: AppViewModel,
+    chat: ChatModel,
+    tasks: TaskBoardModel,
+    commands: CommandModel,
+    approvals: ApprovalCenter,
+) {
+    val linkState by model.linkState.collectAsStateWithLifecycle()
+    val nowOpen by model.nowOpen.collectAsStateWithLifecycle()
+    val approvalState by approvals.state.collectAsStateWithLifecycle()
+    val answering by approvals.answering.collectAsStateWithLifecycle()
+    val approvalNotice by approvals.notice.collectAsStateWithLifecycle()
+    val highlight by model.highlight.collectAsStateWithLifecycle()
+    val health by chat.health.collectAsStateWithLifecycle()
+    // 对话列表里的任务卡按任务号到这里取:与「现在」面板同一份数据
+    val taskState by tasks.tasks.collectAsStateWithLifecycle()
+    // 换了另一台 Mac 就是另一场对话:草稿与翻到的位置不带过去。同一台换了令牌的,archiveId 不变,都留着
+    key(pairing.archiveId) {
+        NowHost(
+            tasks = tasks,
+            open = nowOpen,
+            onOpen = model::openBoard,
+            onClose = model::closeBoard,
+            onOpenTask = model::openTask,
+            pendings = approvalState.pending,
+            answeringIds = answering,
+            onAnswer = approvals::answer,
+            offline = linkState !is LinkState.Connected,
+            onTop = onTop,
+        ) { nowBar, underPanel ->
+            ChatScreen(
+                chat = chat,
+                linkState = linkState,
+                macName = pairing.macName,
+                onOpenStatus = model::openStatus,
+                commands = commands,
+                approvals = approvalState,
+                answeringIds = answering,
+                // 被盖着时这句在底部那一叠里说
+                approvalNotice = approvalNotice.takeIf { onTop && !underPanel },
+                highlightId = highlight,
+                onAnswer = approvals::answer,
+                onDismissApprovalNotice = approvals::dismissNotice,
+                taskCard = { taskId ->
+                    taskState.cards.firstOrNull { it.taskId == taskId }
+                        ?: taskState.olderFinished.firstOrNull { it.taskId == taskId }
+                },
+                taskKinship = remember(taskState.cards, taskState.olderFinished) { TaskLineage(taskState) }::kinship,
+                // 从对话页点进卡详情:返回键回到对话页(面板没开着,关掉详情就落回对话页)
+                onOpenTask = model::openTask,
+                covered = !onTop || underPanel,
+                onConnect = model::connect,
+                nowBar = nowBar,
+                topBarActions = {
+                    ChatMenuButton(
+                        deviceDetail = "${pairing.macName ?: "Mac"} · ${chatStatusLabel(linkState, health).detail}",
+                        onOpenTasks = model::openBoard,
+                        onOpenConversations = model::openConversations,
+                        onOpenDevices = model::openStatus,
+                        onStartOver = commands::startOver,
+                    )
+                },
+            )
+        }
+    }
+}

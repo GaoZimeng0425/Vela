@@ -1,0 +1,108 @@
+package com.gaozimeng.vela.android.ui.now
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.gaozimeng.vela.android.proto.ApprovalDecision
+import com.gaozimeng.vela.android.proto.ApprovalRequest
+import com.gaozimeng.vela.android.proto.TaskCard
+import com.gaozimeng.vela.android.tasks.TaskLineage
+import com.gaozimeng.vela.android.tasks.TaskState
+import com.gaozimeng.vela.android.tasks.isFinished
+import com.gaozimeng.vela.android.tasks.nowSections
+import com.gaozimeng.vela.android.ui.TaskCardView
+import com.gaozimeng.vela.android.ui.TaskSectionHeader
+import com.gaozimeng.vela.android.ui.components.CapsuleButton
+import com.gaozimeng.vela.android.ui.theme.DesignTokens
+import com.gaozimeng.vela.android.ui.theme.VelaColors
+import com.gaozimeng.vela.android.ui.theme.VelaType
+
+/**
+ * 「现在」面板里的内容:「等你」「在做」「刚做完」三节,末尾是翻出来的更早已结束任务。
+ * 卡与卡上的放行条、停止点两下、谁派了谁都是任务卡那一套([TaskCardView])。
+ */
+@Composable
+internal fun NowList(
+    state: TaskState,
+    now: Long,
+    onOpenTask: (String) -> Unit,
+    onStopTask: (String) -> Unit,
+    onLoadOlder: () -> Unit,
+    modifier: Modifier = Modifier,
+    pendings: List<ApprovalRequest> = emptyList(),
+    onAnswer: (ApprovalRequest, ApprovalDecision) -> Unit = { _, _ -> },
+    stopping: Set<String> = emptySet(),
+    answeringIds: Set<String> = emptySet(),
+) {
+    if (state.cards.isEmpty() && state.olderFinished.isEmpty()) {
+        EmptyNow(modifier)
+        return
+    }
+    val lineage = remember(state.cards, state.olderFinished) { TaskLineage(state) }
+    val sections = remember(state.cards, pendings) { nowSections(state.cards, pendings.mapTo(HashSet()) { it.taskId }) }
+    val card: @Composable (TaskCard) -> Unit = { card ->
+        val pending = pendings.firstOrNull { it.taskId == card.taskId }
+        TaskCardView(
+            card = card,
+            now = now,
+            onOpen = { onOpenTask(card.taskId) },
+            onStop = if (card.column.isFinished()) null else ({ onStopTask(card.taskId) }),
+            kinship = lineage.kinship(card),
+            onStopLeftover = { onStopTask(card.taskId) },
+            stopping = card.taskId in stopping,
+            answering = pending?.requestId in answeringIds,
+            pendingApproval = pending,
+            onAnswerApproval = pending?.let { request -> { decision -> onAnswer(request, decision) } },
+        )
+    }
+    LazyColumn(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(vertical = DesignTokens.Spacing.sm.dp),
+        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp),
+    ) {
+        section("等你", sections.waiting, card)
+        section("在做", sections.working, card)
+        section("刚做完", sections.done, card)
+        section("更早的", state.olderFinished, card)
+        if (state.canPageFinished) {
+            item(key = "older-more") { CapsuleButton(text = "翻更早的", onClick = onLoadOlder) }
+        }
+    }
+}
+
+/** 一节:小标题加这几张卡;空的不出。卡按任务号认,停止键的两下跟着自己那件,换节也不丢 */
+private fun LazyListScope.section(
+    title: String,
+    cards: List<TaskCard>,
+    content: @Composable (TaskCard) -> Unit,
+) {
+    if (cards.isEmpty()) return
+    item(key = "header-$title") { TaskSectionHeader(text = title, count = cards.size) }
+    items(cards, key = { it.taskId }) { content(it) }
+}
+
+@Composable
+private fun EmptyNow(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text(
+            text = "还没有任务。在 Mac 上派一件活,或在这里说一句让它动手,就开始了。",
+            style = VelaType.body,
+            color = VelaColors.textSecondary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(DesignTokens.Spacing.xl.dp),
+        )
+    }
+}
