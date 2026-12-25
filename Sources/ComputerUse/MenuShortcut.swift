@@ -68,6 +68,23 @@ enum MenuShortcut {
     }
 }
 
+/// 某一点是不是落在应用自己的菜单项上:系统菜单栏是一扇窗口,状态图标也在上面,只能按菜单项的位置认
+public enum AppMenuBar {
+    /// 读不到菜单栏、读不到位置都算不在
+    public static func contains(pid: pid_t, point: CGPoint) -> Bool {
+        let frames = LiveMenuReader(pid: pid).menuBarItems().map { item in
+            AXUIElementSetMessagingTimeout(item.element, 0.2)
+            return AXRead.frame(item.element)
+        }
+        return hit(point, frames: frames)
+    }
+
+    /// 纯函数:frames 是菜单栏各项的位置,第一个是苹果菜单,不算应用自己的(与 MenuShortcut 一致)
+    public static func hit(_ point: CGPoint, frames: [CGRect?]) -> Bool {
+        frames.dropFirst().contains { $0?.contains(point) == true }
+    }
+}
+
 struct LiveMenuReader: MenuReading {
     struct Item: @unchecked Sendable { let element: AXUIElement }
 

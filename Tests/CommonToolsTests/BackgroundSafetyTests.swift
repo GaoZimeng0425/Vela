@@ -40,8 +40,8 @@ struct BackgroundSafetyTests {
                 .execute(ToolCall(name: "open_app", args: ["name": "备忘录", "show": show]))
             return shown.current()
         }
-        #expect(await mark(running: notes) == .app(pid: 55, name: "备忘录"))
-        #expect(await mark(running: nil) == .unknown)
+        #expect(await mark(running: notes) == ShownMark.Value(apps: [55: "备忘录"]))
+        #expect(await mark(running: nil) == ShownMark.Value(unknown: true))
         #expect(await mark(show: "false", running: notes) == nil)
         #expect(await mark(idle: false, running: notes) == nil)
         #expect(await mark(running: notes, found: false) == nil)
@@ -184,21 +184,32 @@ struct BackgroundSafetyTests {
         #expect(log.all == ["focus"])
     }
 
-    @Test("真鼠标:菜单栏点得到;挡在 Dock 上的拒绝里说用 open_app")
+    @Test("真鼠标:菜单栏上只点得到目标应用自己的菜单项;Dock 上的拒绝里说用 open_app")
     func menuBarClickable() async {
-        func click(_ top: TopWindow) async -> (ToolResult, [String]) {
+        // 苹果菜单、应用自己的两项;右边的状态图标不在应用的菜单里
+        let frames: [CGRect?] = [CGRect(x: 0, y: 0, width: 30, height: 24),
+                                 CGRect(x: 30, y: 0, width: 60, height: 24), nil]
+        func click(_ top: TopWindow, x: Int = 40, frames: [CGRect?] = frames,
+                   target pid: pid_t? = 77) async -> (ToolResult, [String]) {
             let log = Log()
-            let target = ActionTarget(recent: { FrontmostApp(pid: 77, localizedName: "备忘录") },
+            let target = ActionTarget(recent: { pid.map { FrontmostApp(pid: $0, localizedName: "备忘录") } },
                                       running: { FrontmostApp(pid: $0, localizedName: "备忘录") })
-            let guardian = ForegroundGuard(frontmostPID: { 77 }, target: target, activate: { _ in true },
-                                           pointerOwnerPID: { nil }, windowOwner: { _ in top })
+            let guardian = ForegroundGuard(
+                frontmostPID: { 77 }, target: target, activate: { _ in true }, pointerOwnerPID: { nil },
+                windowOwner: { _ in top }, ownMenuItem: { $0 == 77 && AppMenuBar.hit($1, frames: frames) })
             let result = await ClickTool(poster: Fakes.Poster(log: log), screens: { .infinite }, physical: { 0 },
                                          foreground: guardian)
-                .execute(ToolCall(name: "click", args: ["x": "40", "y": "10", "move_cursor": "true"]))
+                .execute(ToolCall(name: "click", args: ["x": "\(x)", "y": "10", "move_cursor": "true"]))
             return (result, log.all)
         }
-        let menu = await click(TopWindow(pid: 1, layer: 24, ownerName: "Window Server"))
+        let bar = TopWindow(pid: 1, layer: 24, ownerName: "Window Server")
+        let menu = await click(bar)
         #expect(menu.0.ok && menu.1 == ["click:40,10"])
+        for refused in [await click(bar, x: 1400), await click(bar, x: 10), await click(bar, frames: []),
+                        await click(bar, target: nil)] {
+            #expect(refused.0.effect == .rejected && refused.1.isEmpty)
+            #expect(refused.0.detail.contains("自己的菜单,没有动鼠标"))
+        }
         let dock = await click(TopWindow(pid: 2, layer: 20, ownerName: "Dock"))
         #expect(dock.0.effect == .rejected && dock.0.detail.contains("open_app") && dock.1.isEmpty)
     }

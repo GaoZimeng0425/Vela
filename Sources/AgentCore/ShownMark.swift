@@ -3,19 +3,28 @@ import Foundation
 // MARK: - 带到前面过的应用(ADR-0015 第 6 条)
 
 /// open_app 把应用带到前面之后记一笔,之后对它动手要放行——否则先带到前面,打字按键就走真键盘、没有卡了。
-/// 全机一份:跨轮次、跨派活都算(换一条执行器链不能把它忘了)。用户自己切去别的应用就清掉
+/// 全机一份:跨轮次、跨派活都算(换一条执行器链不能把它忘了)。记下的是一组,后一次只往里加、不覆盖
+/// (否则再带一次别的就把前一个洗掉了);用户自己切去组外的应用才整组清掉
 public final class ShownMark: @unchecked Sendable {
-    public enum Value: Sendable, Equatable {
-        case app(pid: pid_t, name: String)
-        /// 带到前面了但认不出是哪个进程:只有落在此刻前台上的动作要放行;前台一换就把换上来的那个当成它
-        case unknown
+    public struct Value: Sendable, Equatable {
+        /// 带到前面过的应用:进程 → 名字(收编来的没有名字,门控用落点的)
+        public var apps: [pid_t: String] = [:]
+        /// 有一个带到前面了但认不出是哪个进程:只有落在此刻前台上的动作要放行
+        public var unknown = false
+
+        public init(apps: [pid_t: String] = [:], unknown: Bool = false) {
+            self.apps = apps
+            self.unknown = unknown
+        }
     }
 
     private let recentFront: @Sendable () -> pid_t?
     private let lock = NSLock()
-    private var value: Value?
+    private var value = Value()
     /// 记的那一刻应用还没到前面:当时在前面的是谁(它还在前面不算用户切走了)
     private var before: pid_t?
+    /// 记「认不出」的那一刻在前面的是谁:换成别的就把换上来的当成它
+    private var unknownFront: pid_t?
 
     /// recentFront:Vela 以外最近在前台的应用(取不到 = nil,不据此清除)
     public init(recentFront: @escaping @Sendable () -> pid_t? = { nil }) {
@@ -25,7 +34,7 @@ public final class ShownMark: @unchecked Sendable {
     public func show(pid: pid_t, name: String) {
         let front = recentFront()
         lock.withLock {
-            value = .app(pid: pid, name: name)
+            value.apps[pid] = name
             before = front == pid ? nil : front
         }
     }
@@ -33,8 +42,8 @@ public final class ShownMark: @unchecked Sendable {
     public func showUnknown() {
         let front = recentFront()
         lock.withLock {
-            value = .unknown
-            before = front
+            value.unknown = true
+            unknownFront = front
         }
     }
 
@@ -44,20 +53,27 @@ public final class ShownMark: @unchecked Sendable {
         return pid == front
     }
 
-    /// 现在还算数的标记。读的时候顺带看前台换了没有,不另起监听
+    /// 现在还算数的标记(没有 = nil)。读的时候顺带看前台换了没有,不另起监听
     public func current() -> Value? {
         let front = recentFront()
         return lock.withLock {
-            guard let front else { return value }
-            // 换上来的可能是慢半拍的那个应用,也可能是用户自己切的:按前者算。名字门控用落点的
-            if case .unknown = value, front != before { value = .app(pid: front, name: "") }
-            guard case .app(let pid, _) = value else { return value }
-            if front == pid {
-                before = nil
-            } else if front != before {
-                value = nil
-            }
-            return value
+            if let front { follow(front) }
+            return value == Value() ? nil : value
+        }
+    }
+
+    private func follow(_ front: pid_t) {
+        if value.apps[front] != nil {
+            before = nil
+        } else if front == before || (value.unknown && front == unknownFront) {
+            return
+        } else if value.unknown {
+            // 换上来的可能是慢半拍的那个应用,也可能是用户自己切的:按前者算
+            value.apps[front] = ""
+            value.unknown = false
+        } else {
+            value = Value()
+            before = nil
         }
     }
 }

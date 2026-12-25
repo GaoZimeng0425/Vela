@@ -147,6 +147,48 @@ struct ForegroundGateTests {
         #expect(gate(mark, front).verdict(for: click, frontmostBundleID: nil) == .pass)
     }
 
+    private func asks(_ mark: ShownMark, _ front: Front, landing: pid_t) -> [Bool] {
+        front.landing = landing
+        let gate = gate(mark, front)
+        return ["type_text", "press_key", "click"].map {
+            isConfirm(gate.verdict(for: ToolCall(name: $0, args: [:]), frontmostBundleID: nil), "foreground:微信")
+        }
+    }
+
+    @Test("带到前面的应用只增不换:再带一个(没到前面,或它退出后换回来),对前一个动手照样要放行")
+    func shownMarkAccumulates() {
+        let all = [true, true, true], none = [false, false, false]
+        for arrived in [false, true] {
+            let front = Front()
+            let mark = ShownMark(recentFront: { front.pid })
+            mark.show(pid: 5, name: "微信")
+            mark.show(pid: 6, name: "备忘录")
+            if arrived {
+                front.pid = 6
+                #expect(asks(mark, front, landing: 6) == all)
+                front.pid = 5
+            }
+            #expect(asks(mark, front, landing: 5) == all, "arrived=\(arrived)")
+            front.pid = 8 // 组外的应用:用户切走了,整组清掉
+            #expect(asks(mark, front, landing: 5) == none)
+            #expect(asks(mark, front, landing: 6) == none)
+        }
+    }
+
+    @Test("认不出的那一笔不被后一次记标记盖掉")
+    func unknownSurvivesLaterShow() {
+        let front = Front()
+        let mark = ShownMark(recentFront: { front.pid })
+        mark.showUnknown()
+        mark.show(pid: 6, name: "备忘录")
+        #expect(asks(mark, front, landing: 5) == [true, true, true])
+        front.pid = 6
+        #expect(asks(mark, front, landing: 6) == [true, true, true])
+        front.pid = 9 // 迟到的那个这才到前面
+        #expect(asks(mark, front, landing: 9) == [true, true, true])
+        #expect(asks(mark, front, landing: 6) == [true, true, true])
+    }
+
     @Test("带到前面却认不出进程:前台没变时只问落点在前台的;换成别的应用就收编成它,再换走就清")
     func unknownShownApp() {
         let front = Front()
@@ -169,7 +211,7 @@ struct ForegroundGateTests {
         front.pid = 9
         #expect(asks(landing: 9) == all)
         #expect(asks(landing: 5) == none)
-        #expect(mark.current() == .app(pid: 9, name: ""))
+        #expect(mark.current() == ShownMark.Value(apps: [9: ""]))
         front.pid = 11
         #expect(asks(landing: 9) == none)
         #expect(asks(landing: 11) == none)

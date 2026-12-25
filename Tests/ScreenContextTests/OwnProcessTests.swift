@@ -25,7 +25,7 @@ struct OwnProcessTests {
          kCGWindowAlpha as String: alpha, kCGWindowBounds as String: CGRect(x: 0, y: 0, width: 100, height: 100).dictionaryRepresentation]
     }
 
-    @Test("菜单栏放行:Window Server 且层级是菜单栏两个都对上;其余照旧拒,自家哪一层都拒")
+    @Test("只认目标自己的窗口:菜单栏也不整条放行,自家哪一层都拒")
     func menuBarAdmitted() {
         func admits(_ pid: pid_t, layer: Int, name: String, target: pid_t = 7) -> Bool {
             let top = PidWindows.topOwner(at: CGPoint(x: 10, y: 10),
@@ -34,7 +34,10 @@ struct OwnProcessTests {
             return top?.admitsClick(for: target) ?? false
         }
         #expect(Int(CGWindowLevelForKey(.mainMenuWindow)) == 24)
-        #expect(admits(1, layer: 24, name: "Window Server"))
+        #expect(TopWindow(pid: 1, layer: 24, ownerName: "Window Server").isMenuBar)
+        #expect(!TopWindow(pid: 1, layer: 24, ownerName: "别的应用").isMenuBar)
+        #expect(!TopWindow(pid: 1, layer: 25, ownerName: "Window Server").isMenuBar)
+        #expect(!admits(1, layer: 24, name: "Window Server")) // 菜单栏另看落点在不在目标的菜单项上
         #expect(admits(7, layer: 0, name: "某应用"))
         #expect(!admits(own, layer: 24, name: "Vela"))
         #expect(!admits(own, layer: 25, name: "Vela"))

@@ -66,7 +66,7 @@ public struct ForegroundGateKeeper: GateKeeping {
         let requested = ForegroundRequest.isRequested(call)
         guard requested || lands(on: mark) else { return .pass }
         var name = AppName.clean(appName())
-        if name.isEmpty, case .app(_, let marked) = mark { name = AppName.clean(marked) }
+        if name.isEmpty, let marked = appPID().flatMap({ mark?.apps[$0] }) { name = AppName.clean(marked) }
         if let refusal = Self.undisplayable(name) { return refusal }
         let question = requested
             ? "把「\(name)」切到前台\(Self.action(of: call))?会占用你的键盘鼠标"
@@ -76,11 +76,10 @@ public struct ForegroundGateKeeper: GateKeeping {
 
     /// 这次动作是不是落在带到前面过的应用上
     private func lands(on mark: ShownMark.Value?) -> Bool {
-        switch mark {
-        case .app(let pid, _): appPID() == pid
-        case .unknown: shown.mayBeShown(appPID())
-        case nil: false
-        }
+        guard let mark else { return false }
+        let pid = appPID()
+        if let pid, mark.apps[pid] != nil { return true }
+        return mark.unknown && shown.mayBeShown(pid)
     }
 
     /// 名字取调用参数里的(落点应用是上一个目标,不是要打开的这个)

@@ -1,5 +1,6 @@
 import AgentCore
 import AppKit
+import ComputerUse
 import CoreGraphics
 import Foundation
 import ScreenContext
@@ -25,30 +26,36 @@ public struct ForegroundGuard: Sendable {
     private let awaitIdleInput: @Sendable () async -> Bool
     private let pointerOwnerPID: @Sendable () -> pid_t?
     private let windowOwner: @Sendable (CGPoint) -> TopWindow?
+    private let ownMenuItem: @Sendable (pid_t, CGPoint) -> Bool
 
     /// - frontmostPID: 此刻系统前台的进程(取不到 = nil)
     /// - target: 动作目标的统一解析
     /// - activate: 把 pid 切到前台并等它真到前台;到点没到返回 false
     /// - awaitIdleInput: 等用户停止操作键盘鼠标(有上限);到上限还在操作返回 false
     /// - pointerOwnerPID: 鼠标下最上层窗口的属主(Vela 自己的窗口盖着或没有窗口 = nil)
+    /// - ownMenuItem: 落点是不是在 pid 自己的菜单项上(读不到 = false)
     public init(
         frontmostPID: @escaping @Sendable () async -> pid_t?,
         target: ActionTarget,
         activate: @escaping @Sendable (pid_t) async -> Bool,
         awaitIdleInput: @escaping @Sendable () async -> Bool = { true },
         pointerOwnerPID: @escaping @Sendable () -> pid_t?,
-        windowOwner: @escaping @Sendable (CGPoint) -> TopWindow? = { _ in nil }
+        windowOwner: @escaping @Sendable (CGPoint) -> TopWindow? = { _ in nil },
+        ownMenuItem: @escaping @Sendable (pid_t, CGPoint) -> Bool = { _, _ in false }
     ) {
         self.init(enabled: true, frontmostPID: frontmostPID, target: target, activate: activate,
-                  awaitIdleInput: awaitIdleInput, pointerOwnerPID: pointerOwnerPID, windowOwner: windowOwner)
+                  awaitIdleInput: awaitIdleInput, pointerOwnerPID: pointerOwnerPID, windowOwner: windowOwner,
+                  ownMenuItem: ownMenuItem)
     }
 
     private init(enabled: Bool, frontmostPID: @escaping @Sendable () async -> pid_t?, target: ActionTarget,
                  activate: @escaping @Sendable (pid_t) async -> Bool,
                  awaitIdleInput: @escaping @Sendable () async -> Bool,
                  pointerOwnerPID: @escaping @Sendable () -> pid_t?,
-                 windowOwner: @escaping @Sendable (CGPoint) -> TopWindow?) {
+                 windowOwner: @escaping @Sendable (CGPoint) -> TopWindow?,
+                 ownMenuItem: @escaping @Sendable (pid_t, CGPoint) -> Bool) {
         self.windowOwner = windowOwner
+        self.ownMenuItem = ownMenuItem
         self.enabled = enabled
         self.frontmostPID = frontmostPID
         self.target = target
@@ -60,7 +67,8 @@ public struct ForegroundGuard: Sendable {
     /// 不做切换(测试与不在 Vela 进程里跑的装配)
     public static let inactive = ForegroundGuard(
         enabled: false, frontmostPID: { nil }, target: ActionTarget(recent: { nil }), activate: { _ in true },
-        awaitIdleInput: { true }, pointerOwnerPID: { nil }, windowOwner: { _ in nil })
+        awaitIdleInput: { true }, pointerOwnerPID: { nil }, windowOwner: { _ in nil },
+        ownMenuItem: { _, _ in false })
 
     /// 这一步落在哪个应用:调用里读 LandingExecutor 算好的(与门控同一个),链外(直接调工具)才现算
     private func landing(owner: pid_t?) -> ActionTarget.Resolution {
@@ -130,8 +138,13 @@ public struct ForegroundGuard: Sendable {
         let top = windowOwner(point)
         let app = landing(owner: owner).app
         if let app, top?.admitsClick(for: app.pid) == true { return nil }
-        if app == nil, let top, !OwnProcess.owns(top.pid) { return nil } // 没有可认的目标:点的是别的应用就照旧
         let name = app?.localizedName ?? "目标应用"
+        if top?.isMenuBar == true {
+            if let app, !OwnProcess.owns(app.pid), ownMenuItem(app.pid, point) { return nil }
+            return ToolResult(effect: .rejected,
+                              detail: "没有执行:菜单栏的这个位置不是「\(name)」自己的菜单,没有动鼠标")
+        }
+        if app == nil, let top, !OwnProcess.owns(top.pid) { return nil } // 没有可认的目标:点的是别的应用就照旧
         return ToolResult(effect: .rejected,
                           detail: "没有执行:(\(Int(point.x)),\(Int(point.y))) 最上面的窗口不是「\(name)」的"
                               + "(可能被别的窗口或 Vela 的浮窗挡住),没有动鼠标——重新 look 看它在哪。"
@@ -165,7 +178,8 @@ extension ForegroundGuard {
                 guard let location = CGEvent(source: nil)?.location else { return nil }
                 return CoordinateOwnership.ownerPID(at: location)
             },
-            windowOwner: { PidWindows.topOwner(at: $0) })
+            windowOwner: { PidWindows.topOwner(at: $0) },
+            ownMenuItem: { AppMenuBar.contains(pid: $0, point: $1) })
     }
 
     /// 距最近一次键鼠操作(按键、左右键按下、拖拽、滚轮,取最近的那个)不足静止间隔就睡到够为止,

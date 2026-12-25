@@ -14,14 +14,14 @@ public struct TopWindow: Sendable, Equatable {
         self.ownerName = ownerName
     }
 
-    /// 系统菜单栏:属主和层级两个都对上才算。它归 Window Server,前台是谁它就是谁的
+    /// 系统菜单栏:属主和层级两个都对上才算。整条是一扇窗口,状态图标(Vela 的、别的应用的)也在里面
     public var isMenuBar: Bool {
         ownerName == "Window Server" && layer == Int(CGWindowLevelForKey(.mainMenuWindow))
     }
 
-    /// 已经把 target 切到前台时,真鼠标能不能点在这扇窗口上。自家的窗口哪一层都不行
+    /// 这扇窗口是不是 target 自己的、真鼠标能点。自家的窗口哪一层都不行;菜单栏不归它,另看落点
     public func admitsClick(for target: pid_t) -> Bool {
-        !OwnProcess.owns(pid) && (pid == target || isMenuBar)
+        !OwnProcess.owns(pid) && pid == target
     }
 }
 
