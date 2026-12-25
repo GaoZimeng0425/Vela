@@ -126,6 +126,9 @@ final class ScriptSandbox: @unchecked Sendable {
     static let protectedFiles = [".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout",
                                  ".bashrc", ".bash_profile", ".bash_login", ".profile"]
 
+    /// 连读都封的:手机遥控的令牌,读到就能替用户点审批
+    static let protectedSecrets = [".vela/remote-token"]
+
     /// SBPL:允许一切,只对敏感路径封写(`file-write*`:新建、追加、改名、删除都算写)。
     /// 三条本机实测才知道的规则:
     /// - 路径必须用内核看到的真实路径匹配:/var/… 要写成 /private/var/… 才拦得住;
@@ -145,12 +148,15 @@ final class ScriptSandbox: @unchecked Sendable {
         for name in protectedFiles {
             lines.append(contentsOf: entryLines("literal", root + "/" + name))
         }
-        let denies = lines.map { "  " + $0 }.joined(separator: "\n")
+        let indented = { (rows: [String]) in rows.map { "  " + $0 }.joined(separator: "\n") }
+        let unreadable = protectedSecrets.flatMap { entryLines("literal", root + "/" + $0) }
         return """
         (version 1)
         (allow default)
         (deny file-write*
-        \(denies))
+        \(indented(lines)))
+        (deny file-read*
+        \(indented(unreadable)))
         """
     }
 

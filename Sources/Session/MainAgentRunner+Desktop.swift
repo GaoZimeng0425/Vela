@@ -7,7 +7,8 @@ import SessionCore
 extension MainAgentRunner {
     func beginScreen(for profile: AgentProfile) async -> ScreenSession {
         let screen = ScreenSession(holder: .init(id: profile.id, label: "主 Agent"), occupancy: desktop.occupancy,
-                                   observation: profile.observesScreen, context: desktop.context)
+                                   observation: profile.observesScreen, context: desktop.context,
+                                   onForeground: desktop.onForeground)
         turnScreen = screen
         await screen.begin(claiming: profile.usesScreen)
         return screen
@@ -43,6 +44,7 @@ extension MainAgentRunner {
                        session: SessionLog) -> any ToolExecuting {
         let approver = approvals?.approver(for: profile.id, yields: { [weak self] in self?.hasUnreadUserWords ?? false })
         return agentExecutorChain(tools: tools, desktop: desktop, screen: screen, observesScreen: profile.observesScreen != .never,
-                                  gate: gate, approver: approver ?? DenyApproval(), permissions: permissions, session: session)
+                                  approver: approver ?? DenyApproval(), permissions: permissions,
+                                  conversation: permissions?.conversations.current ?? ConversationApprovals(), session: session)
     }
 }

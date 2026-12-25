@@ -245,6 +245,6 @@ final class PermissionOptions: ObservableObject {
     }
 
     private static func rows(_ keys: Set<String>) -> [Rule] {
-        keys.sorted().map { Rule(key: $0, label: RuleTableGateKeeper.describe($0)) }
+        keys.sorted().map { Rule(key: $0, label: AlwaysRuleLabel.describe($0)) }
     }
 }

@@ -1,0 +1,102 @@
+import Foundation
+
+// MARK: - 审批规则链的词汇(ADR-0025 第 9 节)
+
+/// 链上的一条规则:只判「这次调用要不要问」,不弹卡、不记账(那是 `GatedExecutor`)。
+public protocol GateRule: Sendable {
+    func judge(_ call: ToolCall, in scene: GateScene) -> GateJudgement
+    /// 对上「始终允许」清单里哪一条;默认与 `ask.always?.key` 全等。
+    /// 必须是协议要求:执行器拿的是 `any GateRule`,只写在扩展里不会动态派发
+    func alwaysMatch(_ ask: GateAsk, allowed: Set<String>) -> String?
+}
+
+extension GateRule {
+    public func alwaysMatch(_ ask: GateAsk, allowed: Set<String>) -> String? {
+        guard let key = ask.always?.key, allowed.contains(key) else { return nil }
+        return key
+    }
+}
+
+public enum GateJudgement: Sendable, Equatable {
+    case pass
+    /// 无法放行:不问用户,以失败结果回喂
+    case reject(String)
+    case ask([GateAsk])
+}
+
+/// 「同意」记到哪一类上。`scope` 是给用户看的范围
+public struct GateClass: Sendable, Hashable {
+    public let key: String
+    public let scope: String
+
+    public init(key: String, scope: String) {
+        self.key = key
+        self.scope = scope
+    }
+}
+
+/// 要问用户的一件事
+public struct GateAsk: Sendable, Equatable {
+    public let ruleID: String
+    public let kind: GateClass
+    public let always: AlwaysRule?
+    /// 一句,不带换行
+    public let question: String
+    /// 命令块(命令原文、图片路径、MCP 参数)
+    public let detail: String?
+    /// 非 nil = 只问一次、拒绝也记住,拒绝时回给模型的话;只有前台给
+    public let refusal: String?
+    /// 放行后执行前再裁决一次;只有高危三类为 true
+    public let recheck: Bool
+
+    public init(ruleID: String, kind: GateClass, always: AlwaysRule? = nil, question: String, detail: String? = nil,
+                refusal: String? = nil, recheck: Bool = false) {
+        self.ruleID = ruleID
+        self.kind = kind
+        self.always = always
+        self.question = question
+        self.detail = detail
+        self.refusal = refusal
+        self.recheck = recheck
+    }
+}
+
+/// 这次调用会按到的控件(高危规则按它认)
+public struct GateControl: Sendable, Equatable {
+    public let role: String
+    public let label: String
+    public let isTextInput: Bool
+    /// 自己有 AXPress
+    public let pressable: Bool
+    /// 控件实际属于哪个应用,不是任务的目标
+    public let bundleID: String?
+    public let appName: String?
+
+    public init(role: String, label: String, isTextInput: Bool = false, pressable: Bool = false,
+                bundleID: String? = nil, appName: String? = nil) {
+        self.role = role
+        self.label = label
+        self.isTextInput = isTextInput
+        self.pressable = pressable
+        self.bundleID = bundleID
+        self.appName = appName
+    }
+}
+
+/// 一次调用的现场
+public struct GateScene: Sendable {
+    /// 落点应用
+    public let bundleID: String?
+    public let appName: String?
+    public let appPID: pid_t?
+    /// 这次调用会按到的控件,由近到远(自己、上一级、上两级)。同步 AX,有预算;只有高危规则读
+    public let controls: @Sendable () -> [GateControl]
+
+    public init(bundleID: String? = nil, appName: String? = nil, appPID: pid_t? = nil,
+                controls: @escaping @Sendable () -> [GateControl] = { [] }) {
+        self.bundleID = bundleID
+        self.appName = appName
+        self.appPID = appPID
+        self.controls = controls
+    }
+}

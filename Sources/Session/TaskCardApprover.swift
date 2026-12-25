@@ -30,6 +30,10 @@ public final class TaskCardApprover: ObservableObject {
         public let reason: String
         /// 这条规则「始终允许」之后管什么;nil = 这条规则不能始终允许,卡上不出这个按钮
         public let alwaysScope: String?
+        /// 「本次一直同意」管什么
+        public let conversationScope: String
+        /// false = 不出「放行」(只问前台)
+        public let offersOnce: Bool
         /// 挂出来的时刻
         public let createdAt: Date
         /// 到这一刻没人答就按拒绝收尾(挂出后一个时限)
@@ -49,10 +53,12 @@ public final class TaskCardApprover: ObservableObject {
     public enum Outcome: Sendable, Equatable {
         /// 有人答了(哪边答的都算)
         case answered(Approval, from: AnswerOrigin)
-        /// 过了时限没人答,按拒绝
+        /// 过了时限没人答
         case timedOut
-        /// 运行被停止或结束而请求还挂着,按拒绝
+        /// 运行被停止或结束而请求还挂着
         case runStopped
+        /// 卡上各类都已在别处同意,收掉重新裁决
+        case covered
         /// 等的时候用户说了新的话,撤下,没有执行
         case withdrawn
     }
@@ -70,16 +76,14 @@ public final class TaskCardApprover: ObservableObject {
     /// 一件任务排着的放行请求:卡上只挂当前这一张,其余在这里按先后排
     private final class Request {
         let id: String
-        let reason: String
-        let alwaysScope: String?
+        let ask: ApprovalRequest
         let continuation: CheckedContinuation<Approval, Never>
         /// 挂出来的那张才有;超时定时按它认
         var timer: Task<Void, Never>?
 
-        init(id: String, reason: String, alwaysScope: String?, continuation: CheckedContinuation<Approval, Never>) {
+        init(id: String, ask: ApprovalRequest, continuation: CheckedContinuation<Approval, Never>) {
             self.id = id
-            self.reason = reason
-            self.alwaysScope = alwaysScope
+            self.ask = ask
             self.continuation = continuation
         }
     }
@@ -147,6 +151,20 @@ public final class TaskCardApprover: ObservableObject {
         close(taskID, decision: .withdrawn, outcome: .withdrawn)
     }
 
+    /// 别处同意过之后:挂着的与排着的里,各类都已同意的收掉,让它们重新裁决。记住的拒绝不触发
+    public func recheckCovered() {
+        for (taskID, queued) in queues {
+            let covered = queued.filter { $0.ask.covered() }
+            guard !covered.isEmpty else { continue }
+            let rest = queued.filter { request in !covered.contains { $0 === request } }
+            queues[taskID] = rest.isEmpty ? nil : rest
+            covered.forEach { $0.continuation.resume(returning: .recheck) }
+        }
+        let shownCovered = shown.filter { $0.value.ask.covered() }.map(\.key)
+        for taskID in shownCovered { settle(taskID: taskID, decision: .recheck, outcome: .covered) }
+        if shownCovered.isEmpty { panelChanged() } // 浮窗上写着几件在等
+    }
+
     /// 这件任务上一次放行是不是等过时限、按拒绝收尾的(取走即清)
     public func takeTimedOut(taskID: String) -> Bool {
         timedOut.remove(taskID) != nil
@@ -160,13 +178,13 @@ public final class TaskCardApprover: ObservableObject {
 
     // MARK: - 私有
 
-    fileprivate func ask(_ taskID: String, reason: String, alwaysScope: String?,
+    fileprivate func ask(_ taskID: String, _ ask: ApprovalRequest,
                          yields: @MainActor () -> Bool) async -> Approval {
         // 问与挂卡之间没有 await:用户的话先到、模型的调用后到,也不会弹卡
         if yields() { return .withdrawn }
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Approval, Never>) in
-                let request = Request(id: makeRequestID(), reason: reason, alwaysScope: alwaysScope, continuation: continuation)
+                let request = Request(id: makeRequestID(), ask: ask, continuation: continuation)
                 if shown[taskID] == nil {
                     present(request, for: taskID) // 这件任务没有挂出来的:立刻挂出来
                 } else {
@@ -185,14 +203,16 @@ public final class TaskCardApprover: ObservableObject {
     private func present(_ request: Request, for taskID: String) {
         shown[taskID] = request
         let now = Date.now
-        let card = Pending(requestID: request.id, taskID: taskID, reason: request.reason, alwaysScope: request.alwaysScope,
+        let card = Pending(requestID: request.id, taskID: taskID, reason: request.ask.reason,
+                           alwaysScope: request.ask.alwaysScope, conversationScope: request.ask.conversationScope,
+                           offersOnce: request.ask.offersOnce,
                            createdAt: now, deadline: now.addingTimeInterval(timeout / .seconds(1)))
         pending.append(card)
         request.timer = Task { [weak self, timeout, sleep] in
             try? await sleep(timeout)
             guard !Task.isCancelled, let self, self.shown[taskID] === request else { return }
             self.timedOut.insert(taskID)
-            self.settle(taskID: taskID, decision: .denied, outcome: .timedOut)
+            self.settle(taskID: taskID, decision: .expired, outcome: .timedOut)
         }
         onPending?(card)
         panelChanged()
@@ -215,9 +235,9 @@ public final class TaskCardApprover: ObservableObject {
         }
     }
 
-    /// 运行停止 / 取消:这一件任务的挂出来的与排着的一起以拒绝返回;挂出的那张带 `.runStopped` 的结局
+    /// 运行停止 / 取消:这一件任务的挂出来的与排着的一起按过期返回;挂出的那张带 `.runStopped` 的结局
     private func flush(_ taskID: String) {
-        close(taskID, decision: .denied, outcome: .runStopped)
+        close(taskID, decision: .expired, outcome: .runStopped)
     }
 
     /// 这件任务的挂出来的与排着的一起收掉:先清排着的,免得摘卡时又挂出下一张
@@ -269,10 +289,10 @@ private struct TaskApproval: Approving {
     let onPending: @MainActor () -> Void
     let onSettled: @MainActor (Bool) -> Void
 
-    func approve(reason: String, alwaysRule: AlwaysRule?) async -> Approval {
+    func approve(_ request: ApprovalRequest) async -> Approval {
         await onPending()
-        let decision = await center.ask(taskID, reason: reason, alwaysScope: alwaysRule?.scope, yields: yields)
-        await onSettled(decision == .allowed || decision == .always)
+        let decision = await center.ask(taskID, request, yields: yields)
+        await onSettled(decision == .allowed || decision == .session || decision == .always)
         return decision
     }
 }

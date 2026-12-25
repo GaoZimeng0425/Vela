@@ -93,7 +93,7 @@ enum ScriptHead {
         return AlwaysRule(key: prefix + head.joined(separator: " "), scope: scope("命令头", head.joined(separator: " ")))
     }
 
-    private static let prefix = RuleTableGateKeeper.scriptRulePrefix
+    private static let prefix = AlwaysRule.scriptPrefix
 
     /// 词里不经引号也照字面算的字符:文字与数字(含中文路径)、路径与选项里常见的几个符号(含连字符)。别的(含 `%` `!` `^` `#`)
     /// 一律当作 shell 会再解释:宁可少给,不可错给

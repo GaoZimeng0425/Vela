@@ -824,6 +824,7 @@ enum SessionUpgradePlanner {
             if let ruleID = decision.ruleID { payload["ruleID"] = .string(ruleID) }
             if let waitMs = decision.waitMs { payload["waitMs"] = .number(Double(waitMs)) }
             if let always = decision.always { payload["always"] = .bool(always) }
+            if let session = decision.session { payload["session"] = .bool(session) }
             appendLoose(SessionUpgradePlanner.pluginEvent(.gate, .object(payload), time: time), time: time)
         }
 

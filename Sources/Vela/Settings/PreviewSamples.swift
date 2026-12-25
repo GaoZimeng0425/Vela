@@ -42,9 +42,9 @@ final class PreviewSamples: ObservableObject {
     /// 在放行中心挂两件(同一件任务的,一前一后),一直挂到这一页没了
     func askForApproval() async {
         let approver = approvals.approver(for: Self.awaitingTask.taskID)
-        let rule = AlwaysRule(key: "preview", scope: Self.approvalScope)
-        async let first = approver.approve(reason: Self.approvalReason, alwaysRule: rule)
-        async let second = approver.approve(reason: Self.approvalReason, alwaysRule: rule)
+        let request = ApprovalRequest(reason: Self.approvalReason, conversationScope: "普通命令", alwaysScope: Self.approvalScope)
+        async let first = approver.approve(request)
+        async let second = approver.approve(request)
         _ = await (first, second)
     }
 

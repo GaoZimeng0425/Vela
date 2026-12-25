@@ -2,6 +2,12 @@ import AgentCore
 import Foundation
 import SessionCore
 
+/// 一次运行用前台的起止;`by` 是谁在用(主 Agent 或任务说明)
+public enum ForegroundEvent: Sendable, Equatable {
+    case began(by: String)
+    case ended(by: String, apps: [String], used: Bool)
+}
+
 /// 一个 Agent 用电脑要的那一套接线(主 Agent 与干活 Agent 共用,ADR-0037:同一种引擎、同一套)。
 /// 组装根给;不接的(测试)用 `none`
 public struct DesktopAccess: Sendable {
@@ -20,6 +26,10 @@ public struct DesktopAccess: Sendable {
     public var landingPID: @Sendable () -> pid_t?
     /// 被带到前面过的应用:全机一份,两类 Agent 与 open_app 拿同一个
     public var shown: ShownMark
+    /// 这次调用会按到的控件(高危规则认;在落点解析绑定的那次调用里读)
+    public var landingControls: @Sendable (ToolCall) -> [GateControl]
+    /// 前台开始用、用完了(告诉用户)
+    public var onForeground: @Sendable (ForegroundEvent) -> Void
     /// 落点解析:包在门控外,门控与前台守卫读同一个结果
     public var landing: @Sendable (any ToolExecuting) -> any ToolExecuting
     /// 这次调用动不动屏幕(动了要先占上;组装根给 `ScreenTools.drivesScreen`)
@@ -35,7 +45,11 @@ public struct DesktopAccess: Sendable {
                 landing: @escaping @Sendable (any ToolExecuting) -> any ToolExecuting = { $0 },
                 drivesScreen: @escaping @Sendable (ToolCall) -> Bool = { _ in false },
                 occupancy: ScreenOccupancy = ScreenOccupancy(),
-                landingPID: @escaping @Sendable () -> pid_t? = { nil }, shown: ShownMark = ShownMark()) {
+                landingPID: @escaping @Sendable () -> pid_t? = { nil }, shown: ShownMark = ShownMark(),
+                landingControls: @escaping @Sendable (ToolCall) -> [GateControl] = { _ in [] },
+                onForeground: @escaping @Sendable (ForegroundEvent) -> Void = { _ in }) {
+        self.landingControls = landingControls
+        self.onForeground = onForeground
         self.landingPID = landingPID
         self.shown = shown
         self.sensors = sensors
@@ -61,6 +75,9 @@ final class ScreenSession {
     private let occupancy: ScreenOccupancy
     private let observation: ScreenObservation
     private let context: ContextState?
+    /// 这次运行用没用前台;收尾时 `endForeground` 取走
+    let foreground: ForegroundUse
+    private let report: @Sendable (ForegroundEvent) -> Void
     /// 这次运行用过屏幕了
     private(set) var used = false
     /// 占用是这次运行占上的(任务池替它占的不算,由任务池放)
@@ -69,7 +86,10 @@ final class ScreenSession {
     private var owesFreshState = false
 
     init(holder: ScreenOccupancy.Holder, occupancy: ScreenOccupancy, observation: ScreenObservation,
-         context: ContextState?) {
+         context: ContextState?, onForeground: @escaping @Sendable (ForegroundEvent) -> Void = { _ in }) {
+        let who = holder.label
+        report = onForeground
+        foreground = ForegroundUse { onForeground(.began(by: who)) }
         self.holder = holder
         self.occupancy = occupancy
         self.observation = observation
@@ -108,7 +128,14 @@ final class ScreenSession {
         return nil
     }
 
+    /// 前台用完了就说一声;取走即清,可以多调几次
+    func endForeground() {
+        guard let ended = foreground.end() else { return }
+        report(.ended(by: holder.label, apps: ended.apps, used: ended.used))
+    }
+
     func end() {
+        endForeground()
         guard acquired else { return }
         acquired = false
         occupancy.release(id: holder.id)
@@ -189,22 +216,21 @@ struct WhileObservingExecutor: ToolExecuting {
 }
 
 /// 两类 Agent 的执行器链(ADR-0037 第 5、6 条),只有这一处:只读规划档(挡下的不到门控)→ 预算(拦连环 look)→ 占屏幕 →
-/// 前台轨迹(看屏幕的才有)→ 落点解析 → 目录核对(编出来的名字不到门控)→ 目标核对 → 门控(放行挂任务卡;规则表一层、
-/// 要前台的一层,两层各问各的,ADR-0015 第 6 条)→ 工具。
+/// 前台轨迹(看屏幕的才有)→ 落点解析 → 目录核对(编出来的名字不到门控)→ 目标核对 → 门控(一条规则链合成一张卡,ADR-0025 第 9 节)→ 工具。
 /// 模型看到的目录每次现读(派活那几条定义会随重新加载换),所以另包一层:目录走不过门控的那份,调用走整条链
 @MainActor
 func agentExecutorChain(tools: any ToolExecuting, desktop: DesktopAccess, screen: ScreenSession, observesScreen: Bool,
-                        gate rules: any GateKeeping, approver: any Approving, permissions: PermissionState?,
-                        session: SessionLog) -> any ToolExecuting {
-    // 放行记忆的隔离单位是这次运行(4.2 第 1 条)
-    let memory = ApprovalMemory()
-    func gate(_ inner: any ToolExecuting, by keeper: any GateKeeping) -> GatedExecutor {
-        GatedExecutor(inner: inner, gate: keeper, approver: approver, frontmostBundleID: desktop.frontmostBundleID,
-                      memory: memory, permissions: permissions,
-                      onDecision: { GateRecording.append($0, to: session) }) // 门控裁决记进这场会话(ADR-0033 第 11.3 节)
-    }
-    // 规则表在外:它直接拒的不会再问前台
-    let gated = gate(gate(tools, by: ForegroundGateKeeper(appName: desktop.landingName, appPID: desktop.landingPID, shown: desktop.shown)), by: rules)
+                        approver: any Approving, permissions: PermissionState?,
+                        conversation: ConversationApprovals, session: SessionLog) -> any ToolExecuting {
+    // 规则链每条执行器链建一份:「这次运行动没动过手」记在前台规则里
+    let gated = GatedExecutor(
+        inner: tools, chain: .standard(shown: desktop.shown), approver: approver,
+        scene: { call in
+            GateScene(bundleID: await desktop.frontmostBundleID(), appName: desktop.landingName(),
+                      appPID: desktop.landingPID(), controls: { desktop.landingControls(call) })
+        },
+        conversation: conversation, permissions: permissions, foreground: screen.foreground,
+        onDecision: { GateRecording.append($0, to: session) }) // 门控裁决记进这场会话(ADR-0033 第 11.3 节)
     // 还不知道操作谁的动作在门控前就挡掉:不让用户对着一张说不出应用的卡点放行
     let landed = desktop.landing(KnownTools(inner: KnownTargetExecutor(inner: gated))) // 门控按这次的落点应用判(带 ref 按元素属主)
     let tracked: any ToolExecuting = (observesScreen ? desktop.context : nil).map {

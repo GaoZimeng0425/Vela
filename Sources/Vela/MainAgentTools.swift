@@ -31,6 +31,8 @@ final class MainAgentTools: ToolExecuting {
     var userInputs: @MainActor () -> [TurnUserInput] = { [] }
     /// 主 Agent 的产出里没有结果类,补失败由组装根代发(`AgentAssembly.appFailureReissue`);没接时不补
     var reissueFailure: AppFailureReissue?
+    /// 派出去的任务用派它时那场对话的同意记忆(组装根给)
+    var conversations: ConversationBook?
     /// skill 库(ADR-0030);nil = 不接,也没有 load_skill 这个工具
     let skills: MainAgentSkills?
     private let makeTaskID: @MainActor () -> String
@@ -129,8 +131,13 @@ final class MainAgentTools: ToolExecuting {
         guard let taskID = freshTaskID() else { return .failure("发不出不重复的任务号,稍后再试") }
         let event = SourceEvent(id: "\(taskID):dispatch", type: "task.\(kind)", subject: taskID,
                                 summary: String(instruction.prefix(80)), body: .object(["instruction": .string(instruction)]))
-        guard let sent = await handle.emit(event) else { return .failure("任务没有发出去(路由表不收 task.\(kind))") }
+        conversations.map { $0.bind(taskID, to: $0.current) } // 事件交出之前绑好
+        guard let sent = await handle.emit(event) else {
+            conversations?.unbind(taskID)
+            return .failure("任务没有发出去(路由表不收 task.\(kind))")
+        }
         guard await handle.wasRouted(sent, to: kind) else {
+            conversations?.unbind(taskID)
             // 主 Agent 的产出里没有结果类:以 app 的名义给那张卡补一条「已停止」,不留在「已派」
             let stopped = WorkerAgentPool.resultEvent(taskID, result: WorkerAgentPool.unroutedResult)
             _ = await reissueFailure?(stopped, sent)
