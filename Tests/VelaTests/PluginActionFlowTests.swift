@@ -21,7 +21,10 @@ struct PluginActionFlowTests {
       job=$(curl -s -m 30 -H "Authorization: Bearer $VELA_EVENT_TOKEN" "$VELA_EVENT_URL") || break
       n=$(printf %s "$job" | sed -n 's/.*"action":"\\([a-z0-9]*\\)".*/\\1/p')
       [ -n "$n" ] || continue
-      body="{\\"action\\":\\"$n\\",\\"ok\\":true,\\"content\\":\\"回话-$n\\"}"
+      ok=true
+      case "$job" in *slow*) sleep 1 ;; esac
+      case "$job" in *bad*) ok=false ;; esac
+      body="{\\"action\\":\\"$n\\",\\"ok\\":$ok,\\"content\\":\\"回话-$n\\"}"
       curl -s -m 5 -H "Authorization: Bearer $VELA_EVENT_TOKEN" -d "$body" "$VELA_EVENT_URL" >/dev/null
     done
     cat >/dev/null
@@ -150,6 +153,29 @@ struct PluginActionFlowTests {
         #expect(await wait { model.requests.count == 3 })
         let woken = model.requests[2].items.map { "\($0)" }
         #expect(woken.contains { $0.contains("box 的 list_files 有结果了") && $0.contains("回话-") })
+    }
+
+    @Test("主 Agent:没做成的叫醒它")
+    func mainFailure() async throws {
+        let model = Model([call("mcp__plugin_box__rename_file", ["name": "bad"]), WorkerAgentPoolTests.say("交给插件了"),
+                           WorkerAgentPoolTests.say("没改成")])
+        let rig = try await makeRig(main: model, worker: Model([WorkerAgentPoolTests.say("x")]))
+        defer { finish(rig) }
+        rig.agents.entries.typed("改个名")
+        #expect(await wait { model.requests.count == 3 })
+        #expect(texts(model).contains { $0.contains("box 的 rename_file 没做成") && $0.contains("回话-") })
+    }
+
+    @Test("干活 Agent 收工之后才回来的失败:往上交给主 Agent")
+    func failureAfterWorkerFinished() async throws {
+        let mainModel = Model([call("dispatch_task", ["kind": "desktop", "instruction": "改名"]),
+                               WorkerAgentPoolTests.say("派了"), WorkerAgentPoolTests.say("知道了")])
+        let worker = Model([call("mcp__plugin_box__rename_file", ["name": "bad-slow"]), WorkerAgentPoolTests.say("交出去了")])
+        let rig = try await makeRig(main: mainModel, worker: worker, workerPlugins: ["box"])
+        defer { finish(rig) }
+        rig.agents.entries.typed("改个名")
+        #expect(await wait { texts(mainModel).contains { $0.contains("box 的 rename_file 没做成") } })
+        #expect(try rig.store.events(ofType: "outcome.*").events.count == 2)
     }
 
     @Test("干活 Agent:问出去说完了先不交结果,内容到了接着做完")
