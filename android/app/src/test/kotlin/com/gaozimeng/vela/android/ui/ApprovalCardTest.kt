@@ -152,6 +152,18 @@ class ApprovalCardTest {
         assertTrue("按钮应紧挨着命令:${deny.top - command.bottom}", deny.top - command.bottom < 32.dp)
     }
 
+    /** 没有命令的卡:先读到问的话,再读范围说明,然后是按钮 */
+    @Test
+    fun withoutACommandTheQuestionComesBeforeTheScopes() {
+        state = ApprovalState(pending = listOf(request("r1", command = "", conversation = CONVERSATION_SCOPE)))
+        show()
+        val question = compose.onNodeWithText(state.pending.single().question).getUnclippedBoundsInRoot()
+        val scope = compose.onNodeWithText(CONVERSATION_SCOPE).getUnclippedBoundsInRoot()
+        val deny = compose.onNodeWithText("拒绝").getUnclippedBoundsInRoot()
+        assertTrue("问话应在范围说明上方", question.bottom <= scope.top)
+        assertTrue("范围说明应在按钮上方", scope.bottom <= deny.top)
+    }
+
     @Test
     fun theTwoChoicesShareTheWidth() {
         state = ApprovalState(pending = listOf(request("r1")))

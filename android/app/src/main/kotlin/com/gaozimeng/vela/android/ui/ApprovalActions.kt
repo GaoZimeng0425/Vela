@@ -45,8 +45,8 @@ internal class CommandSight {
 }
 
 /**
- * 卡上要看的几样:问的话、范围说明、命令块。范围说明在命令上方,按钮紧跟命令——字放大、地方矮时,
- * 滚到看得见按钮,命令还在眼前。没有命令的,要看的是问的话,范围说明挪到问话上方,同样让它挨着按钮。
+ * 卡上要看的几样,次序:问的话、范围说明、命令块。有命令的,按钮紧跟命令——字放大、地方矮时,
+ * 滚到看得见按钮,命令还在眼前。没有命令的,要看的是问的话:先读问题再读范围,离按钮远了点不动有提示。
  * [sight] 盯着要放行的那一块(命令;没有命令的是问的话)。
  */
 @Composable
@@ -56,17 +56,14 @@ internal fun ApprovalAsked(
 ) {
     val command = request.command
     val watched = Modifier.onGloballyPositioned { sight.seen = it.boundsInWindow().height > 0f }
-    if (command.isEmpty()) ApprovalScopes(request)
     Text(
         text = request.question.withVisibleMarks(),
         style = VelaType.body,
         color = VelaColors.primary,
         modifier = if (command.isEmpty()) watched else Modifier,
     )
-    if (command.isNotEmpty()) {
-        ApprovalScopes(request)
-        Box(watched) { ApprovalCommand(command) }
-    }
+    ApprovalScopes(request)
+    if (command.isNotEmpty()) Box(watched) { ApprovalCommand(command) }
 }
 
 /** 卡底的一粒:答什么、写什么、什么颜色 */
