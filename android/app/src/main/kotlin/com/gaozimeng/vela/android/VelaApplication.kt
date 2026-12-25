@@ -21,6 +21,8 @@ import com.gaozimeng.vela.android.data.LocalArchive
 import com.gaozimeng.vela.android.data.PairingStore
 import com.gaozimeng.vela.android.data.PreferencesPairingStore
 import com.gaozimeng.vela.android.data.RememberedRevision
+import com.gaozimeng.vela.android.data.ThumbnailCache
+import com.gaozimeng.vela.android.data.ThumbnailLoader
 import com.gaozimeng.vela.android.net.AttachmentClient
 import com.gaozimeng.vela.android.net.CommandClient
 import com.gaozimeng.vela.android.net.ConversationStream
@@ -28,6 +30,7 @@ import com.gaozimeng.vela.android.net.GrpcRemoteLink
 import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.net.RemoteLink
 import com.gaozimeng.vela.android.net.TaskStream
+import com.gaozimeng.vela.android.net.ThumbnailClient
 import com.gaozimeng.vela.android.net.defaultNetworkChanges
 import com.gaozimeng.vela.android.service.ApprovalWatchService
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
@@ -113,6 +116,11 @@ class VelaApplication : Application() {
         CommandModel(appScope, CommandClient(link), onNotice = { notice: ChatNotice -> chat.showNotice(notice) })
     }
 
+    /** 消息里图片附件的缩略图:缓存目录里存一份,换 Mac、解除配对时删 */
+    val thumbnails: ThumbnailLoader by lazy {
+        ThumbnailLoader(ThumbnailClient(link)::fetch, ThumbnailCache(File(cacheDir, "thumbnails")), online = link.session)
+    }
+
     /** 放行中心:放行流只有一条(前台服务那条),前台界面读这里的状态、经这里回答 */
     val approvals: ApprovalCenter by lazy { ApprovalCenter(appScope) }
 
@@ -136,6 +144,7 @@ class VelaApplication : Application() {
                 taskBoard.forget()
                 commands.forget()
                 attachments.forget()
+                appScope.launch { thumbnails.clear() }
             },
             onSettled = { queued ->
                 withContext(Dispatchers.IO) {
@@ -145,6 +154,10 @@ class VelaApplication : Application() {
             },
         ).start()
         rememberedRevision.start()
+        // 解除配对时上面那条不一定走到(应用是带着没有配对的状态起来的):这里再守一道
+        appScope.launch {
+            pairingStore.pairing.collect { if (it == null) thumbnails.clear() }
+        }
         // 配对过了起放行的前台服务,解除配对或点了「断开」才停;服务的连接与流都归服务自己管
         appScope.launch {
             pairingStore.pairing

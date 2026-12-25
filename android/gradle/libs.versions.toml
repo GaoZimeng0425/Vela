@@ -41,6 +41,9 @@ androidx-camera-view = { group = "androidx.camera", name = "camera-view", versio
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxingCore" }
 # 回复正文是 markdown:commonmark 解析,渲染自己写最小集(段落、围栏代码块、行内代码、标题、列表、引用)
 commonmark = { group = "org.commonmark", name = "commonmark", version.ref = "commonmark" }
+# 表格与删除线是 GFM 扩展(Mac 端的 MarkdownUI 认这两样),版本跟 commonmark
+commonmark-tables = { group = "org.commonmark", name = "commonmark-ext-gfm-tables", version.ref = "commonmark" }
+commonmark-strikethrough = { group = "org.commonmark", name = "commonmark-ext-gfm-strikethrough", version.ref = "commonmark" }
 grpc-kotlin-stub = { group = "io.grpc", name = "grpc-kotlin-stub", version.ref = "grpcKotlin" }
 grpc-okhttp = { group = "io.grpc", name = "grpc-okhttp", version.ref = "grpc" }
 grpc-protobuf = { group = "io.grpc", name = "grpc-protobuf", version.ref = "grpc" }

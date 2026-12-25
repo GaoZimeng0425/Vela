@@ -51,6 +51,8 @@ ICONS = [
     ("movie", 500, "icon-md"),
     ("folder_zip", 500, "icon-md"),
     ("draft", 500, "icon-md"),
+    # 对话里的附件:文件用上面的 description,文件夹另有一个(Mac 用系统的文件图标)
+    ("folder", 500, "icon-md"),
 ]
 
 OUT = (
