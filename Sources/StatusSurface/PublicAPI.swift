@@ -9,6 +9,8 @@ public enum SessionPhase: Sendable, Equatable {
     /// 播报中(TTS 正在念/文字常驻展示)
     case speaking(text: String)
     case error(String)
+    /// 一句告知,不是出错(动没动你的键盘鼠标这类);只由 `StatusArbiter.inform` 发
+    case notice(String)
 }
 
 /// 几件在等放行:决定浮窗出按钮还是只写件数
@@ -19,7 +21,7 @@ public enum ApprovalWait: Sendable, Equatable {
     case several(count: Int)
 }
 
-/// 放行卡上「始终允许」这一项(ADR-0025):`scope` 是它管什么(写在按钮旁,点之前看得到),`choose` 是点了之后调。
+/// 放行卡上带范围的一项(「始终允许」「本次一直同意」,ADR-0025):`scope` 是它管什么(写在按钮旁,点之前看得到),`choose` 是点了之后调。
 /// 两样捆在一起给:卡上写了范围就一定有对应的行为,不会出现「写了范围却没有按钮」或者反过来
 public struct GateAlwaysOption: Sendable {
     public let scope: String
@@ -31,16 +33,31 @@ public struct GateAlwaysOption: Sendable {
     }
 }
 
+/// 放行卡上能点的几项。哪项不给,卡上就不出它的按钮与范围说明
+public struct GateChoices: Sendable {
+    public let deny: @MainActor () -> Void
+    public let always: GateAlwaysOption?
+    /// 本次一直同意:记到这场对话结束
+    public let conversation: GateAlwaysOption?
+    /// nil = 不出「放行」(只问用不用前台的卡)
+    public let approve: (@MainActor () -> Void)?
+
+    public init(deny: @escaping @MainActor () -> Void, always: GateAlwaysOption?, conversation: GateAlwaysOption?,
+                approve: (@MainActor () -> Void)?) {
+        self.deny = deny
+        self.always = always
+        self.conversation = conversation
+        self.approve = approve
+    }
+}
+
 @MainActor
 public protocol StatusPresenting: AnyObject {
     /// 驱动浮窗形态;idle 触发 5s 淡出,放行答完的 idle 立刻淡出
     func show(_ phase: SessionPhase)
-    /// 门控放行回调(面板上「放行」true /「拒绝」false;nil = 清除按钮态)。
-    /// awaitingApproval(.one) 期间由 StatusPanelController 调用。
-    var onGateDecision: (@MainActor (Bool) -> Void)? { get set }
-    /// 「始终允许」这一项(ADR-0025):放行卡上点了就调 `choose`,`scope` 写在按钮旁;nil = 这条规则不能始终允许,卡上不出这个按钮。
-    /// 与 `onGateDecision` 一样由放行中心在 `awaitingApproval(.one)` 之前设好
-    var onGateAlways: GateAlwaysOption? { get set }
+    /// 放行卡上的几项(nil = 清除按钮态):放行中心在 `awaitingApproval(.one)` 之前设好,
+    /// awaitingApproval(.one) 期间由 StatusPanelController 调用
+    var gateChoices: GateChoices? { get set }
     /// Agent 会话里用户这句话的识别结果:松手后常驻浮窗顶部,便于核对说得对不对(nil = 不显示)。
     /// 新会话开场与淡出收尾时自动清掉。
     func showHeard(_ text: String?)
@@ -52,18 +69,13 @@ public protocol StatusPresenting: AnyObject {
 extension StatusPresenting {
     public func showHeard(_ text: String?) {}
     public func announceError(_ message: String) {}
-    /// 不关心它的实现(测试替身):没有这个按钮
-    public var onGateAlways: GateAlwaysOption? {
-        get { nil }
-        set { _ = newValue }
-    }
 }
 
 /// 无 UI 占位实现。真实现见 StatusPanelController(I6);
 /// 保留原因:Vela 模块 AppEnvironment 的默认参数仍引用它,I7 组装时切换。
 @MainActor
 public final class NoopStatusPresenter: StatusPresenting {
-    public var onGateDecision: (@MainActor (Bool) -> Void)?
+    public var gateChoices: GateChoices?
     public init() {}
     public func show(_ phase: SessionPhase) {}
 }

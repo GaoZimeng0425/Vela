@@ -17,7 +17,7 @@ struct TaskBoardStartupTests {
     typealias Model = WorkerAgentPoolTests.Model
 
     final class Panel: StatusPresenting {
-        var onGateDecision: (@MainActor (Bool) -> Void)?
+        var gateChoices: GateChoices?
         private(set) var spoken: [String] = []
         func show(_ phase: SessionPhase) { if case .speaking(let text) = phase { spoken.append(text) } }
         func showHeard(_ text: String?) {}

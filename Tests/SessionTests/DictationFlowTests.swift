@@ -166,7 +166,7 @@ final class RecordingSound: FeedbackSounding, @unchecked Sendable {
 @MainActor
 final class RecordingStatus: StatusPresenting {
     var phases: [SessionPhase] = []
-    var onGateDecision: (@MainActor (Bool) -> Void)?
+    var gateChoices: GateChoices?
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
     func show(_ phase: SessionPhase) {

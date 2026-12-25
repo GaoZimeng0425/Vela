@@ -12,8 +12,7 @@ import TestWaits
 @Suite("MainAgentProfile", .timeLimit(.minutes(1)))
 struct MainAgentProfileTests {
     final class Panel: StatusPresenting {
-        var onGateDecision: (@MainActor (Bool) -> Void)?
-        var onGateAlways: GateAlwaysOption?
+        var gateChoices: GateChoices?
         func show(_ phase: SessionPhase) {}
         func showHeard(_ text: String?) {}
     }
