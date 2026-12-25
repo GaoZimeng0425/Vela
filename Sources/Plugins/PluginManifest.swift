@@ -27,6 +27,11 @@ public struct PluginProcessSpec: Sendable, Equatable {
     public let arguments: [String]
     public let environment: [String: String]
     public let actions: [PluginAction]
+
+    /// 安装页等处给人看的整条命令
+    public var commandLine: String {
+        PluginText.commandLine(command, arguments)
+    }
 }
 
 /// inputSchema 是 JSON 原文:这个模块不认识 MCP,变成工具是应用层的事
@@ -53,6 +58,12 @@ public struct PluginServer: Sendable, Equatable {
 
     public let name: String
     public let transport: Transport
+    /// 本地进程给人看的整条命令;远程服务没有
+    public var commandLine: String? {
+        guard case let .stdio(command, arguments, _) = transport else { return nil }
+        return PluginText.commandLine(command, arguments)
+    }
+
     /// 清单里预先登记的登录应用;有的话 Vela 现在登录不了
     public let presetClientID: String?
 

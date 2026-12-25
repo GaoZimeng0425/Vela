@@ -16,8 +16,8 @@ enum PluginText {
         }
     }
 
-    static func hasControls(_ text: String) -> Bool {
-        text.unicodeScalars.contains(where: isUnsafe)
+    static func hasControls(_ text: String, allowing: Set<Unicode.Scalar> = []) -> Bool {
+        text.unicodeScalars.contains { isUnsafe($0) && !allowing.contains($0) }
     }
 
     /// 单行的给人看的文字
@@ -30,21 +30,39 @@ enum PluginText {
         String(String.UnicodeScalarView(text.unicodeScalars.filter { $0 == "\n" || !isUnsafe($0) }))
     }
 
+    /// 给人看的命令:换行显示成 ⏎、制表符成 ⇥,别的看不见的成 U+FFFD,不让它比实际短
+    static func commandLine(_ command: String, _ arguments: [String]) -> String {
+        var shown = String.UnicodeScalarView()
+        for scalar in ([command] + arguments).joined(separator: " ").unicodeScalars {
+            switch scalar {
+            case "\n": shown.append("⏎")
+            case "\t": shown.append("⇥")
+            default: shown.append(isUnsafe(scalar) ? "\u{FFFD}" : scalar)
+            }
+        }
+        return String(shown)
+    }
+
     /// 会执行或当标识用的每一处;出现就拒装,不悄悄改
     static func check(
         services: [PluginProcessSpec], servers: [PluginServer], skills: [String], parameters: [PluginParameter]
     ) throws(PluginManifestError) {
-        func refuse(_ texts: [String], _ place: String) throws(PluginManifestError) {
-            if texts.contains(where: hasControls) { throw .controlCharacters(place) }
+        func refuse(_ texts: [String], _ place: String, allowing: Set<Unicode.Scalar> = []) throws(PluginManifestError) {
+            if texts.contains(where: { hasControls($0, allowing: allowing) }) { throw .controlCharacters(place) }
         }
+        // 只有参数可以带换行和制表符:python -c、sh -c 的多行脚本
+        let inScripts: Set<Unicode.Scalar> = ["\n", "\t"]
         for service in services {
-            try refuse([service.command] + service.arguments + Array(service.environment.keys), "services.\(service.name)")
+            let place = "services.\(service.name)"
+            try refuse([service.command] + Array(service.environment.keys), place)
+            try refuse(service.arguments, place, allowing: inScripts)
         }
         for server in servers {
             let place = "服务「\(server.name)」"
             switch server.transport {
             case let .stdio(command, arguments, environment):
-                try refuse([command] + arguments + Array(environment.keys), place)
+                try refuse([command] + Array(environment.keys), place)
+                try refuse(arguments, place, allowing: inScripts)
             case let .http(url, headers):
                 try refuse([url] + Array(headers.keys) + Array(headers.values), place)
             }

@@ -152,7 +152,11 @@ struct PluginManifestHardeningTests {
 
     @Test(arguments: [
         #""services": {"s": {"command": "x\u202E"}}"#,
-        #""services": {"s": {"command": "x", "args": ["a\nb"]}}"#,
+        #""services": {"s": {"command": "x\ny"}}"#,
+        #""services": {"s": {"command": "x", "args": ["a\rb"]}}"#,
+        #""services": {"s": {"command": "x", "args": ["a\u2028b"]}}"#,
+        #""services": {"s": {"command": "x", "args": ["a\n\u202E"]}}"#,
+        #""mcpServers": {"a": {"command": "x\ty"}}"#,
         #""services": {"s": {"command": "x", "env": {"A\u0000": "v"}}}"#,
         #""mcpServers": {"a\u202E": {"command": "x"}}"#,
         #""mcpServers": {"a": {"command": "x\u2066"}}"#,
@@ -165,6 +169,22 @@ struct PluginManifestHardeningTests {
     ])
     func controlCharactersInExecutedTextAreRefused(body: String) {
         #expect(message(manifest(#"{"name": "p", "# + body + "}"))?.hasSuffix(cannotInstall) == true)
+    }
+
+    /// python -c、sh -c 带多行脚本是正常写法
+    @Test func argumentsMayHoldNewlinesAndTabs() throws {
+        let entry = #"{"command": "sh", "args": ["-c", "if x; then\n\ty\nfi"]}"#
+        let plugin = try parsed(manifest(#"{"name": "p", "services": {"s": "# + entry + #"}, "mcpServers": {"m": "# + entry + "}}"))
+        #expect(plugin.services[0].arguments == ["-c", "if x; then\n\ty\nfi"])
+        #expect(plugin.services[0].commandLine == "sh -c if x; then⏎⇥y⏎fi")
+        #expect(plugin.servers[0].commandLine == "sh -c if x; then⏎⇥y⏎fi")
+    }
+
+    /// 代入的值没过清单那道检查:给人看时照样一个字符都不藏
+    @Test func commandLineHidesNothing() {
+        let spec = PluginProcessSpec(name: "s", command: "x", arguments: ["a\r\nb", "c\u{202E}d"], environment: [:], actions: [])
+        #expect(spec.commandLine == "x a\u{FFFD}⏎b c\u{FFFD}d")
+        #expect(PluginServer(name: "m", transport: .http(url: "https://x", headers: [:])).commandLine == nil)
     }
 
     @Test func controlCharactersInSkillNamesAreRefused() {
