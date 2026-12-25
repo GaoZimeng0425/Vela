@@ -72,6 +72,30 @@ struct PhoneAttachmentSourceTests {
         #expect(!name.unicodeScalars.contains("/") && name.hasSuffix("里面.txt"))
     }
 
+    @Test("看着不一样、落到盘上会变成命令行符号的也换掉", arguments: [
+        ("a\u{1FEF}id\u{1FEF}.txt", "a_id_.txt"), // 希腊重音符 → 反引号
+        ("a\u{037E}b.txt", "a_b.txt"), // 希腊问号 → 分号
+    ])
+    func lookalikesOnDisk(raw: String, onDisk: String) throws {
+        let box = try Box()
+        defer { box.sandbox.clear() }
+        let stored = try box.receive(raw, Data([1]))
+        // 盘上的名字与回给手机的都看:系统取文件路径时会把这两个字换成真的符号
+        #expect(box.names(in: box.incoming.root) == [onDisk] && stored.name == onDisk)
+    }
+
+    @Test("正常的组合字照旧:两种写法的 é、拆开写的韩文,名字还是原来那个", arguments: [
+        ("caf\u{E9}.txt", "caf\u{E9}.txt"),
+        ("cafe\u{301}.txt", "caf\u{E9}.txt"),
+        ("\u{1112}\u{1161}\u{11AB}\u{1100}\u{1173}\u{11AF}.txt", "\u{D55C}\u{AE00}.txt"),
+    ])
+    func composedLetters(raw: String, name: String) throws {
+        let box = try Box()
+        defer { box.sandbox.clear() }
+        let stored = try box.receive(raw, Data([1]))
+        #expect(stored.name == name && box.names(in: box.incoming.root) == [name])
+    }
+
     @Test("太长的截短、后缀留着;没有后缀的按类型补一个")
     func lengthAndSuffix() {
         let long = PhoneAttachmentName.clean(String(repeating: "长", count: 300) + ".jpeg")

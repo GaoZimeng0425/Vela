@@ -10,8 +10,9 @@ enum PhoneAttachmentName {
     static let maxBytes = 200
 
     static func clean(_ raw: String, mimeType: String = "") -> String {
-        // 按 Unicode 标量切:「/」后面跟一个组合记号会并成一个字,按字比认不出,写进路径里却还是分隔
-        let last = raw.unicodeScalars.split { $0 == "/" || $0 == "\\" }.last ?? []
+        // 先换成标准写法:希腊问号、希腊重音符看着是别的字,系统取文件路径时会换成真的 ; 和反引号。
+        // 再按 Unicode 标量切:「/」后面跟一个组合记号会并成一个字,按字比认不出,写进路径里却还是分隔
+        let last = raw.precomposedStringWithCanonicalMapping.unicodeScalars.split { $0 == "/" || $0 == "\\" }.last ?? []
         let visible = String(String.UnicodeScalarView(last.map(replaced)))
             .filter { InputAttachment.isAcceptable(String($0)) }
         // 开头的点:「..」与隐藏文件。同样按标量去,连着落单的组合记号一起
