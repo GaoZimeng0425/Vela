@@ -15,7 +15,7 @@ public struct ClickTool: AgentTool {
         ToolParam(type: "number", name: "y", description: "纵坐标(点;无 ref 时用)", required: false),
         ToolParam(type: "string", name: "button", description: "left(默认)或 right", required: false),
         ToolParam(type: "number", name: "count", description: "1=单击(默认) 2=双击", required: false),
-        ToolParam(type: "boolean", name: "move_cursor", description: "true=切到目标应用、用真鼠标点击(会弹审批卡请用户放行)。默认在后台做、不抢键鼠;只有确认后台没生效或工具说后台做不了才带", required: false),
+        ToolParam(type: "boolean", name: "move_cursor", description: "true=切到目标应用、用真鼠标点击(要用户同意;他不让用前台时改用后台做法)。默认在后台做、不抢键鼠;只有确认后台没生效或工具说后台做不了才带", required: false),
     ]
 
     private let poster: EventSynthesizing
