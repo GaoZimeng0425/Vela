@@ -38,9 +38,11 @@ actor PluginMounting {
         /// 开着、起得来的插件里能给 agent 用的动作
         var actions: [String: [PluginActionEntry]] = [:]
         var events: PluginEventSource?
-        /// 这次起来没套上沙箱的;提示过的另记,重起不再弹
-        var unsandboxed: Set<String> = []
+        /// 这次起来没套上沙箱的进程;提示过的插件另记,重起不再弹
+        var unsandboxed: Set<PluginProcessID> = []
         var warned: Set<String> = []
+        /// 给用户看的字里要换掉的敏感参数值(插件 → 值 → 参数名)。换过值的旧值留着:旧进程晚到的字里还是它
+        var sensitive: [String: [String: String]] = [:]
     }
 
     private final class Shared: Sendable {
@@ -156,6 +158,9 @@ actor PluginMounting {
         let previous = plans
         plans = Dictionary(uniqueKeysWithValues: installed.map { ($0.name, PluginPlan.make($0, system: system)) })
         shared.board.withLock { board in
+            for plugin in installed {
+                board.sensitive[plugin.name, default: [:]].merge(PluginRedaction.values(of: plugin)) { _, new in new }
+            }
             board.instructions = Dictionary(uniqueKeysWithValues: installed.compactMap { plugin in
                 plugin.record?.reportInstruction.map { (plugin.name, $0) }
             })
@@ -179,19 +184,20 @@ actor PluginMounting {
             }
             if previous[name]?.verdict != plan.verdict || isStopped(service) {
                 await ledger.drain(name, limit: .seconds(3))
+                forgetSandboxing(of: name)
                 service.restart()
             }
             running.append(service)
         }
         for service in running { await service.settled() }
         guard !installed.isEmpty else { return nil }
-        let unsandboxed = shared.board.withLock { $0.unsandboxed }
+        let unsandboxed = shared.board.withLock { Set($0.unsandboxed.map(\.plugin)) }
         let lines = installed.map { plugin in
             let plan = plans[plugin.name, default: PluginPlan(verdict: .off)]
             let line = plan.line(plugin.name, state: state(of: plugin.name))
                 + (omitted[plugin.name].map { "(\(Self.omission(plugin.name, $0)))" } ?? "")
-            guard case .ready = plan.verdict, unsandboxed.contains(plugin.name) else { return line }
-            return line + "(没套上沙箱)"
+            let sandboxing = if case .ready = plan.verdict, unsandboxed.contains(plugin.name) { "(没套上沙箱)" } else { "" }
+            return naming(plugin.name)(line + sandboxing)
         }
         return parts.redact("插件:" + lines.joined(separator: ";"))
     }
@@ -202,15 +208,26 @@ actor PluginMounting {
         return { show(redact($0)) }
     }
 
-    private var sandboxed: @Sendable (String, Bool) -> Void {
+    /// 把这个插件的敏感参数值换成参数名;之后照常过 `redact` / `log` 里那层认密钥的
+    private nonisolated func naming(_ plugin: String) -> @Sendable (String) -> String {
+        let shared = shared
+        return { text in PluginRedaction.naming(text, shared.board.withLock { $0.sensitive[plugin] } ?? [:]) }
+    }
+
+    private func forgetSandboxing(of plugin: String) {
+        shared.board.withLock { board in board.unsandboxed = board.unsandboxed.filter { $0.plugin != plugin } }
+    }
+
+    private var sandboxed: @Sendable (PluginProcessID, Bool) -> Void {
         let (shared, notice) = (shared, notice)
-        return { name, applied in
+        return { process, applied in
+            let name = process.plugin
             let first = shared.board.withLock { board in
                 guard !applied else {
-                    board.unsandboxed.remove(name)
+                    board.unsandboxed.remove(process)
                     return false
                 }
-                board.unsandboxed.insert(name)
+                board.unsandboxed.insert(process)
                 return board.warned.insert(name).inserted
             }
             if first { notice("插件「\(name)」没套上沙箱,照常运行") }
@@ -251,13 +268,14 @@ actor PluginMounting {
             service.stop()
             await service.settled()
             shared.board.withLock { $0.services[name] = nil }
+            forgetSandboxing(of: name)
         }
     }
 
     private func launch(_ name: String) -> PluginService {
         let folder = parts.root.appendingPathComponent(name, isDirectory: true)
-        let launcher = PluginLauncher(plugin: name, folder: folder, host: host())
-        let notice = notice
+        let launcher = PluginLauncher(plugin: name, folder: folder, host: host(for: name))
+        let (notice, naming) = (notice, naming(name))
         let service = PluginService(
             launch: { [weak self] in try await self?.current(name) ?? .services([]) },
             connection: launcher,
@@ -267,7 +285,7 @@ actor PluginMounting {
             },
             onChange: { state in
                 guard case .failed(let failure) = state, failure.retryAt == nil else { return }
-                notice("插件「\(name)」停下了:\(failure.reason)。改好后 /reload 再试")
+                notice("插件「\(name)」停下了:\(naming(failure.reason))。改好后 /reload 再试")
             })
         shared.board.withLock { $0.services[name] = service }
         service.start()
@@ -284,14 +302,15 @@ actor PluginMounting {
         }
     }
 
-    private func host() -> PluginHost {
-        PluginHost(
+    private func host(for plugin: String) -> PluginHost {
+        let (log, naming) = (parts.log, naming(plugin))
+        return PluginHost(
             home: parts.home, environment: parts.environment,
             endpoint: { [weak self] process in
                 guard let self else { throw PluginLaunchError("Vela 正在退出") }
                 return try await self.endpoint(for: process)
             },
-            watch: parts.watch, unwatch: parts.unwatch, log: parts.log, notice: notice,
+            watch: parts.watch, unwatch: parts.unwatch, log: { log(naming($0)) }, notice: notice,
             leftovers: leftovers, processes: shared.processes,
             lost: { [ledger] process in Task { await ledger.lose(process) } },
             sandboxUsable: parts.sandboxUsable, sandboxed: sandboxed)

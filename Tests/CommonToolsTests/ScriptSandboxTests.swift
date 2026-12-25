@@ -1,6 +1,7 @@
 import AgentCore
 import Foundation
 import ProcessRunner
+import Synchronization
 import Testing
 import TestTempRoot
 import TestWaits
@@ -128,6 +129,20 @@ struct ScriptSandboxTests {
         // 不真发 AppleEvent 去试:会在用户机器上弹「自动化」授权框
         #expect(profile.contains("(deny appleevent-send)"))
         #expect(await WriteSandbox.isUsable(profile))
+    }
+
+    @Test("探沙箱:超时这种没结论的不记,下次再探;有结论的只探一次")
+    func usabilityCache() async {
+        let answers = Mutex<[Bool?]>([nil, true, false])
+        let probe: @Sendable (String) async -> Bool? = { _ in answers.withLock { $0.removeFirst() } }
+        let unsure = "usability-\(UUID().uuidString)"
+        #expect(await WriteSandbox.isUsable(unsure, probing: probe) == false)
+        #expect(await WriteSandbox.isUsable(unsure, probing: probe) == true)
+        #expect(await WriteSandbox.isUsable(unsure, probing: probe) == true)
+        let broken = "usability-\(UUID().uuidString)"
+        #expect(await WriteSandbox.isUsable(broken, probing: probe) == false)
+        #expect(await WriteSandbox.isUsable(broken, probing: probe) == false)
+        #expect(answers.withLock { $0.isEmpty })
     }
 
     @Test("Vela 的偏好文件写不进(权限档存在里面)")
