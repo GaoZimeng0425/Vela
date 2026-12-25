@@ -29,74 +29,66 @@ public enum ForegroundRequest {
 /// 要前台的调用要放行。与规则表分开一层(两层门控):同一个调用两条规则各问各的,一条放行过不能替另一条。
 /// 放行记忆按应用:同一次运行里在同一个应用上的前台操作只问一次。
 /// open_app 带到前面也归这里,「带到前面」与「动手操作」在一次运行里只能免审一样:还没动过手时带到前面是用户直接要的
-/// (「打开微信」),不问,但从此对那个应用动手要放行;动过手之后再带到前面要放行。
-/// 否则先把应用弄到前面,打字按键就没有卡了。这些状态每条执行器链记一份
+/// (「打开微信」),不问,但从此对那个应用动手要放行(`ShownMark`,全机一份,由 open_app 记);
+/// 动过手之后再带到前面要放行。「动没动过手」每条执行器链记一份
 public struct ForegroundGateKeeper: GateKeeping {
     /// 规则 id 前缀;后面是应用名
     static let rulePrefix = "foreground:"
 
     private let appName: @Sendable () -> String?
+    private let appPID: @Sendable () -> pid_t?
+    private let shown: ShownMark
     private let hands = Hands()
 
-    /// 这条链上动过手没有(点、打字、按键、滚动走到过门控就算,成没成不论),以及动手前带到前面过哪些应用
+    /// 这条链上动过手没有(点、打字、按键、滚动走到过门控就算,成没成不论)
     private final class Hands: @unchecked Sendable {
         private let lock = NSLock()
         private var used = false
-        /// 刚带到前面、还没认出它的落点名
-        private var pending = false
-        private var shown: Set<String> = []
-
         var acted: Bool { lock.withLock { used } }
-
         func note() { lock.withLock { used = true } }
-
-        func showed() { lock.withLock { pending = true } }
-
-        /// name 是此刻任务目标的落点名:带到前面之后第一次读到的就是它
-        func learn(_ name: String) {
-            lock.withLock {
-                guard pending, !name.isEmpty else { return }
-                shown.insert(name)
-                pending = false
-            }
-        }
-
-        /// 标记跟着应用走:之后换了目标不问,换回来还问(open_app 换个叫法打开同一个应用清不掉)
-        func wasShown(_ name: String) -> Bool { lock.withLock { pending || shown.contains(name) } }
     }
 
     private static let actionTools: Set<String> = ["click", "type_text", "press_key", "scroll"]
 
-    /// appName: 这次调用落点应用的名字(在落点解析绑定的那次调用里读)
-    public init(appName: @escaping @Sendable () -> String?) {
+    /// appName / appPID: 这次调用落点应用的名字与进程(在落点解析绑定的那次调用里读)
+    public init(appName: @escaping @Sendable () -> String?, appPID: @escaping @Sendable () -> pid_t? = { nil },
+                shown: ShownMark = ShownMark()) {
         self.appName = appName
+        self.appPID = appPID
+        self.shown = shown
     }
 
     public func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict {
-        let acting = Self.actionTools.contains(call.name)
-        let name = AppName.clean(appName())
-        // 带 ref 的动作按元素属主走,读到的不一定是任务目标
-        if !acting || (call.string("ref") ?? "").isEmpty { hands.learn(name) }
+        let mark = shown.current() // 每次裁决都看一眼:用户切走过就清掉
         if ForegroundRequest.wantsShow(call) { return show(call) }
-        guard acting else { return .pass }
+        guard Self.actionTools.contains(call.name) else { return .pass }
         hands.note()
         let requested = ForegroundRequest.isRequested(call)
-        guard requested || hands.wasShown(name) else { return .pass }
+        guard requested || lands(call, on: mark) else { return .pass }
+        var name = AppName.clean(appName())
+        if name.isEmpty, case .app(_, let marked) = mark { name = AppName.clean(marked) }
         if let refusal = Self.undisplayable(name) { return refusal }
         let question = requested
             ? "把「\(name)」切到前台\(Self.action(of: call))?会占用你的键盘鼠标"
-            : "在前台操作「\(name)」?它刚被带到前面,接下来的操作会直接落在你眼前"
+            : "在前台操作「\(name)」?它是被带到前面打开的,接下来的操作会直接落在你眼前"
         return .confirm(ruleID: Self.rulePrefix + name, reason: question + ";放行后这次任务里在这个应用上的前台操作不再问")
+    }
+
+    /// 这次动作是不是落在带到前面过的应用上
+    private func lands(_ call: ToolCall, on mark: ShownMark.Value?) -> Bool {
+        switch mark {
+        case .app(let pid, _): appPID() == pid
+        // 认不出带到前面的是谁:只有按元素属主走的(带 ref;按键不用 ref)可以不问
+        case .unknown: call.name == "press_key" || (call.string("ref") ?? "").isEmpty
+        case nil: false
+        }
     }
 
     /// 名字取调用参数里的(落点应用是上一个目标,不是要打开的这个)
     private func show(_ call: ToolCall) -> Verdict {
         let raw = call.string("name")?.trimmingCharacters(in: .whitespaces) ?? ""
         guard !raw.isEmpty else { return .pass } // 缺名字的由工具自己报
-        guard hands.acted else {
-            hands.showed()
-            return .pass
-        }
+        guard hands.acted else { return .pass }
         let name = AppName.clean(raw)
         if let refusal = Self.undisplayable(name) { return refusal }
         return .confirm(ruleID: Self.rulePrefix + name,

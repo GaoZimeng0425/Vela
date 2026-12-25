@@ -65,7 +65,8 @@ public struct ActionTarget: Sendable {
 
     /// 一次工具调用的落点应用:带 ref 的按元素属主,否则动作目标
     public func resolve(for call: ToolCall, elements: any ElementResolving) -> Resolution {
-        let ref = call.string("ref")?.trimmingCharacters(in: .whitespaces)
+        // 按键不用 ref,落点也不跟着它走
+        let ref = call.name == "press_key" ? nil : call.string("ref")?.trimmingCharacters(in: .whitespaces)
         let owner = ref.flatMap { $0.isEmpty ? nil : elements.element(for: $0)?.ownerPID }
         return resolve(owner: owner)
     }

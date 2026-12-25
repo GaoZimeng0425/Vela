@@ -67,7 +67,9 @@ public final class WorkerAgentRunner {
         status: (any StatusPresenting)? = nil,
         mountHooks: (@Sendable (LoopEvents) async -> Void)? = nil,
         backgroundScripts: (@Sendable () -> any BackgroundScripting)? = nil,
-        drivesScreen: @escaping @Sendable (ToolCall) -> Bool = { _ in false }
+        drivesScreen: @escaping @Sendable (ToolCall) -> Bool = { _ in false },
+        landingPID: @escaping @Sendable () -> pid_t? = { nil },
+        shown: ShownMark = ShownMark()
     ) {
         self.profile = profile
         self.model = model
@@ -76,7 +78,7 @@ public final class WorkerAgentRunner {
         desktop = DesktopAccess(sensors: sensors, context: context, frontmostBundleID: frontmostBundleID,
                                 frontmostName: frontmostName, targetName: targetName,
                                 landingName: landingName, landing: landing,
-                                drivesScreen: drivesScreen, occupancy: occupancy)
+                                drivesScreen: drivesScreen, occupancy: occupancy, landingPID: landingPID, shown: shown)
         self.gate = gate
         self.approvals = approvals
         self.permissions = permissions

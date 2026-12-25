@@ -16,6 +16,10 @@ public struct DesktopAccess: Sendable {
     public var targetName: @Sendable () -> String?
     /// 这次调用的落点应用名(前台操作的放行卡与规则 id 用;在落点解析绑定的那次调用里读)
     public var landingName: @Sendable () -> String?
+    /// 这次调用的落点应用进程
+    public var landingPID: @Sendable () -> pid_t?
+    /// 被带到前面过的应用:全机一份,两类 Agent 与 open_app 拿同一个
+    public var shown: ShownMark
     /// 落点解析:包在门控外,门控与前台守卫读同一个结果
     public var landing: @Sendable (any ToolExecuting) -> any ToolExecuting
     /// 这次调用动不动屏幕(动了要先占上;组装根给 `ScreenTools.drivesScreen`)
@@ -30,7 +34,10 @@ public struct DesktopAccess: Sendable {
                 landingName: @escaping @Sendable () -> String? = { nil },
                 landing: @escaping @Sendable (any ToolExecuting) -> any ToolExecuting = { $0 },
                 drivesScreen: @escaping @Sendable (ToolCall) -> Bool = { _ in false },
-                occupancy: ScreenOccupancy = ScreenOccupancy()) {
+                occupancy: ScreenOccupancy = ScreenOccupancy(),
+                landingPID: @escaping @Sendable () -> pid_t? = { nil }, shown: ShownMark = ShownMark()) {
+        self.landingPID = landingPID
+        self.shown = shown
         self.sensors = sensors
         self.context = context
         self.frontmostBundleID = frontmostBundleID
@@ -197,7 +204,7 @@ func agentExecutorChain(tools: any ToolExecuting, desktop: DesktopAccess, screen
                       onDecision: { GateRecording.append($0, to: session) }) // 门控裁决记进这场会话(ADR-0033 第 11.3 节)
     }
     // 规则表在外:它直接拒的不会再问前台
-    let gated = gate(gate(tools, by: ForegroundGateKeeper(appName: desktop.landingName)), by: rules)
+    let gated = gate(gate(tools, by: ForegroundGateKeeper(appName: desktop.landingName, appPID: desktop.landingPID, shown: desktop.shown)), by: rules)
     // 还不知道操作谁的动作在门控前就挡掉:不让用户对着一张说不出应用的卡点放行
     let landed = desktop.landing(KnownTools(inner: KnownTargetExecutor(inner: gated))) // 门控按这次的落点应用判(带 ref 按元素属主)
     let tracked: any ToolExecuting = (observesScreen ? desktop.context : nil).map {

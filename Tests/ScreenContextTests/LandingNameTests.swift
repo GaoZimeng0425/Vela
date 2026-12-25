@@ -14,6 +14,28 @@ struct LandingNameTests {
         #expect(target.landingName == "com.example.nameless")
     }
 
+    private struct Elsewhere: ElementResolving {
+        struct Handle: UIElementHandle {
+            var summary = "框"
+            var isTextInput = true
+            var ownerPID: pid_t? { 42 }
+            func currentFrame() -> CGRect? { nil }
+            func press() -> PressOutcome { .unsupported }
+            func focus() -> Bool { false }
+        }
+
+        func element(for _: String) -> (any UIElementHandle)? { Handle() }
+    }
+
+    @Test("press_key 不用 ref:落点不跟着 ref 的属主走")
+    func pressKeyIgnoresRef() {
+        let key = ToolCall(name: "press_key", args: ["key": "enter", "ref": "e1"])
+        let click = ToolCall(name: "click", args: ["ref": "e1"])
+        let other = ActionTarget(recent: { user }, running: { FrontmostApp(pid: $0) })
+        #expect(other.resolve(for: key, elements: Elsewhere()).app?.pid == 9)
+        #expect(other.resolve(for: click, elements: Elsewhere()).app?.pid == 42)
+    }
+
     @Test("目标未知:解析不出应用,不回落到最近在前台的那个")
     func unknownNeverFallsBack() {
         let task = TaskTarget()

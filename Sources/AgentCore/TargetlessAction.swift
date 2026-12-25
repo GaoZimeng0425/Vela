@@ -15,10 +15,12 @@ public enum TargetlessAction {
     }
 
     private static func needsTarget(_ call: ToolCall) -> Bool {
+        // 按键不用 ref:带一个(哪怕失效的)编号不能当放行条件
+        if call.name == "press_key" { return true }
         let ref = call.string("ref")?.trimmingCharacters(in: .whitespaces) ?? ""
         guard ref.isEmpty else { return false }
         switch call.name {
-        case "type_text", "press_key", "scroll": return true
+        case "type_text", "scroll": return true
         case "click": return call.number("x") != nil && call.number("y") != nil
         default: return false
         }

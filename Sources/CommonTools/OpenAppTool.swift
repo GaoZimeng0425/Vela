@@ -42,14 +42,19 @@ public struct OpenAppTool: AgentTool {
     /// 带到前面之前等用户停手(注入点;默认与前台动作同一个等法);到上限还在操作返回 false
     private let awaitIdleInput: @Sendable () async -> Bool
 
+    /// 带到前面过的应用(全机一份,与门控拿同一个)
+    private let shown: ShownMark
+
     public init(
         readiness: (@Sendable (String, String?) async -> Readiness?)? = nil,
         launch: (@Sendable (String, Bool) async -> Launch)? = nil,
         context: ContextState? = nil,
         runningApp: (@Sendable (String, String?) async -> TaskTarget.App?)? = nil,
         frontmostApp: (@Sendable () async -> TaskTarget.App?)? = nil,
-        awaitIdleInput: (@Sendable () async -> Bool)? = nil
+        awaitIdleInput: (@Sendable () async -> Bool)? = nil,
+        shown: ShownMark = ShownMark()
     ) {
+        self.shown = shown
         self.readiness = readiness ?? Self.waitForReadiness
         self.launch = launch ?? { await Self.open($0, show: $1) }
         self.context = context
@@ -68,7 +73,7 @@ public struct OpenAppTool: AgentTool {
         var show = false
         if asked { show = await awaitIdleInput() }
         // 打开前的前台(只有带到前面且要记目标时才读):退路只认换上来的新前台。后台打开时前台是用户在用的应用,不能当目标
-        let before = show && TaskTarget.current != nil ? await frontmostApp() : nil
+        let before = show ? await frontmostApp() : nil
         // 已打开 = open 命令退出码 0:进程已拉起但没核实到前台 → delivered;
         // 找不到应用 = 目标解析失败,未投递 → rejected
         guard case .opened(let appPath) = await launch(name, show) else {
@@ -86,14 +91,17 @@ public struct OpenAppTool: AgentTool {
         // (open 会把它带到前台;与打开前同一个不算,那多半是没切过来);仍认不出:带到前面的清掉目标、下一次观察重新记,
         // 后台打开的记成目标未知(清掉的话下一次观察会记成用户在用的应用)
         // 打开的是 Vela 自己:打开可以,但不记成目标(任何动作都不许落在自己身上)
-        var unrecognized = false
-        var isSelf = false
-        if let target = TaskTarget.current {
-            var app = await runningApp(name, bundleID)
+        var app: TaskTarget.App?
+        if show || TaskTarget.current != nil {
+            app = await runningApp(name, bundleID)
             if app == nil, show, let now = await frontmostApp(), now.pid != before?.pid { app = now }
-            if let app, OwnProcess.owns(app.pid) {
+        }
+        let isSelf = app.map { OwnProcess.owns($0.pid) } ?? false
+        if show { markShown(app, name: name) }
+        var unrecognized = false
+        if let target = TaskTarget.current {
+            if isSelf {
                 target.noteUnknown(name: name)
-                isSelf = true
             } else if let app {
                 target.note(pid: app.pid, name: app.name)
             } else if show {
@@ -118,6 +126,13 @@ public struct OpenAppTool: AgentTool {
         case nil: ""
         }
         return ToolResult(effect: .delivered, detail: "已打开 \(name)(\(state)\(place))")
+    }
+
+    /// 真带到了前面:记一笔,之后对它动手要放行(跨链、跨轮次都算)。Vela 自己不记,本来就不让操作
+    private func markShown(_ app: TaskTarget.App?, name: String) {
+        guard let app else { return shown.showUnknown() }
+        guard !OwnProcess.owns(app.pid) else { return }
+        shown.show(pid: app.pid, name: app.name ?? name)
     }
 
     /// 运行中的应用:bundleID 优先,否则按显示名(不分大小写)

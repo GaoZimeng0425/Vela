@@ -18,11 +18,17 @@ struct ForegroundApprovalTests {
 
     struct Tools: ToolExecuting {
         let log: Log
+        var shown = ShownMark()
         var specs: [ToolSpec] {
             ["press_key", "click", "type_text", "scroll", "open_app"].map { ToolSpec(name: $0, description: "", parameters: []) }
         }
 
-        func execute(_ call: ToolCall) async -> ToolResult { log.add("run:\(call.name)"); return .success("ok") }
+        func execute(_ call: ToolCall) async -> ToolResult {
+            // 与真 open_app 一样:带到前面了就记标记
+            if ForegroundRequest.wantsShow(call) { shown.show(pid: 1, name: "备忘录") }
+            log.add("run:\(call.name)")
+            return .success("ok")
+        }
     }
 
     struct Approver: Approving {
@@ -44,12 +50,13 @@ struct ForegroundApprovalTests {
     }
 
     private func chain(_ log: Log, app: App = App(), answer: Approval = .allowed, permissions: PermissionState? = nil,
-                       bundleID: String = "com.apple.Notes") throws -> any ToolExecuting {
-        let desktop = DesktopAccess(frontmostBundleID: { bundleID }, landingName: { app.name })
+                       bundleID: String = "com.apple.Notes", shown: ShownMark = ShownMark()) throws -> any ToolExecuting {
+        let desktop = DesktopAccess(frontmostBundleID: { bundleID }, landingName: { app.name }, landingPID: { 1 },
+                                    shown: shown)
         let screen = ScreenSession(holder: .init(id: "t", label: "t"), occupancy: desktop.occupancy,
                                    observation: .never, context: nil)
         return agentExecutorChain(
-            tools: Tools(log: log), desktop: desktop, screen: screen, observesScreen: false, gate: RuleTableGateKeeper(),
+            tools: Tools(log: log, shown: shown), desktop: desktop, screen: screen, observesScreen: false, gate: RuleTableGateKeeper(),
             approver: Approver(log: log, answer: answer), permissions: permissions,
             session: try AgentSessions().create(kind: AgentSessions.taskKind))
     }
@@ -121,6 +128,23 @@ struct ForegroundApprovalTests {
                             "run:press_key"])
     }
 
+    @Test("带到前面的标记跨链算:干活 Agent、主 Agent 下一轮打字都要弹卡;用户切走后不弹")
+    func shownAcrossChains() async throws {
+        let front = App()
+        let shown = ShownMark(recentFront: { front.name == "备忘录" ? 1 : 2 })
+        let type = ToolCall(name: "type_text", args: ["text": "x"])
+        func run(_ call: ToolCall) async throws -> [String] {
+            let log = Log()
+            _ = try await chain(log, permissions: PermissionState(), shown: shown).execute(call)
+            return log.all
+        }
+        #expect(try await run(ToolCall(name: "open_app", args: ["name": "备忘录", "show": "true"])) == ["run:open_app"])
+        #expect(try await run(type) == ["ask:foreground:备忘录", "run:type_text"]) // 换一条链:干活 Agent
+        #expect(try await run(type) == ["ask:foreground:备忘录", "run:type_text"]) // 主 Agent 下一轮
+        front.name = "别的"
+        #expect(try await run(type) == ["run:type_text"])
+    }
+
     @Test("还不知道操作哪个应用:要了前台的也不弹卡、不执行")
     func unknownTargetNeverAsks() async throws {
         let log = Log()
@@ -130,6 +154,7 @@ struct ForegroundApprovalTests {
         unknown.noteUnknown(name: "Ghost")
         let calls = [
             front, ToolCall(name: "type_text", args: ["text": "x"]), ToolCall(name: "scroll", args: ["dy": "1"]),
+            ToolCall(name: "press_key", args: ["key": "enter", "ref": "e99"]), // 按键不用 ref,带了也不放过
             ToolCall(name: "click", args: ["x": "1", "y": "2", "move_cursor": "true"]),
         ]
         for (target, words) in [(empty, "还没看过屏幕"), (unknown, "没认出它的进程")] {

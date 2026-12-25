@@ -71,10 +71,6 @@ struct ForegroundGateTests {
         ToolCall(name: "open_app", args: ["name": name, "show": show])
     }
 
-    private final class Landing: @unchecked Sendable {
-        var name: String? = "备忘录"
-    }
-
     private func isConfirm(_ verdict: Verdict, _ expected: String) -> Bool {
         if case .confirm(let ruleID, _) = verdict { ruleID == expected } else { false }
     }
@@ -102,38 +98,70 @@ struct ForegroundGateTests {
         }
     }
 
-    @Test("动手之前 show=true 不问;之后对那个应用的动作都要放行;换到别的应用不问,换回来还问")
-    func shownThenActing() {
+    private final class Front: @unchecked Sendable {
+        var pid: pid_t? = 5
+        var landing: pid_t? = 5
+    }
+
+    private func gate(_ mark: ShownMark, _ front: Front, name: String? = "微信") -> ForegroundGateKeeper {
+        ForegroundGateKeeper(appName: { name }, appPID: { front.landing }, shown: mark)
+    }
+
+    @Test("带到前面过的应用:各条链共用一份标记,对它动手都要放行")
+    func shownMarkShared() {
+        let front = Front()
+        let mark = ShownMark(recentFront: { front.pid })
+        let first = gate(mark, front)
+        let second = gate(mark, front)
+        #expect(first.verdict(for: show("微信"), frontmostBundleID: nil) == .pass)
+        // 门控自己不记:真带到前面了才由 open_app 记
+        #expect(first.verdict(for: ToolCall(name: "click", args: [:]), frontmostBundleID: nil) == .pass)
+        mark.show(pid: 5, name: "微信")
         for tool in ["click", "type_text", "press_key", "scroll"] {
-            let landing = Landing()
-            let gate = ForegroundGateKeeper(appName: { landing.name })
-            #expect(gate.verdict(for: show("WeChat"), frontmostBundleID: nil) == .pass)
-            landing.name = "微信"
-            let call = ToolCall(name: tool, args: [:])
-            guard case .confirm(let ruleID, let reason) = gate.verdict(for: call, frontmostBundleID: nil) else {
-                Issue.record("\(tool) 应要放行")
-                continue
+            for gate in [first, second] {
+                guard case .confirm(let ruleID, let reason) = gate.verdict(for: ToolCall(name: tool, args: [:]),
+                                                                           frontmostBundleID: nil) else {
+                    Issue.record("\(tool) 应要放行")
+                    continue
+                }
+                #expect(ruleID == "foreground:微信" && reason.hasPrefix("在前台操作「微信」?"))
             }
-            #expect(ruleID == "foreground:微信" && reason.hasPrefix("在前台操作「微信」?"))
-            // 同一个应用换个叫法再后台打开一次,标记不掉
-            #expect(gate.verdict(for: show("微信", "false"), frontmostBundleID: nil) == .pass)
-            #expect(isConfirm(gate.verdict(for: call, frontmostBundleID: nil), "foreground:微信"))
-            landing.name = "Safari"
-            #expect(gate.verdict(for: call, frontmostBundleID: nil) == .pass)
-            landing.name = "微信"
-            #expect(isConfirm(gate.verdict(for: call, frontmostBundleID: nil), "foreground:微信"))
         }
-        // 显示之后紧接着换目标:换之前那次 open_app 的落点就是刚显示的应用
-        let landing = Landing()
-        let gate = ForegroundGateKeeper(appName: { landing.name })
-        _ = gate.verdict(for: show("微信"), frontmostBundleID: nil)
-        landing.name = "微信"
-        _ = gate.verdict(for: show("Safari", "false"), frontmostBundleID: nil)
-        landing.name = "Safari"
-        #expect(gate.verdict(for: ToolCall(name: "type_text", args: [:]), frontmostBundleID: nil) == .pass)
-        // 每条链各记各的
-        #expect(ForegroundGateKeeper(appName: { "微信" }).verdict(for: ToolCall(name: "click", args: [:]),
-                                                                frontmostBundleID: nil) == .pass)
+        front.landing = 6
+        #expect(first.verdict(for: ToolCall(name: "type_text", args: [:]), frontmostBundleID: nil) == .pass)
+    }
+
+    @Test("用户自己切走了:标记清掉;应用还没来得及到前面时不算切走")
+    func shownMarkDropsWhenUserLeaves() {
+        let front = Front()
+        front.pid = 9
+        let mark = ShownMark(recentFront: { front.pid })
+        mark.show(pid: 5, name: "微信")
+        let click = ToolCall(name: "click", args: [:])
+        #expect(isConfirm(gate(mark, front).verdict(for: click, frontmostBundleID: nil), "foreground:微信"))
+        front.pid = 5
+        #expect(isConfirm(gate(mark, front).verdict(for: click, frontmostBundleID: nil), "foreground:微信"))
+        front.pid = 9
+        #expect(gate(mark, front).verdict(for: click, frontmostBundleID: nil) == .pass)
+        front.pid = 5
+        #expect(gate(mark, front).verdict(for: click, frontmostBundleID: nil) == .pass)
+    }
+
+    @Test("带到前面却认不出进程:不带 ref 的动作一律要放行,直到下一次记标记")
+    func unknownShownApp() {
+        let front = Front()
+        let mark = ShownMark(recentFront: { front.pid })
+        mark.showUnknown()
+        front.pid = 9
+        let gate = gate(mark, front, name: "备忘录")
+        for call in [ToolCall(name: "click", args: [:]), ToolCall(name: "type_text", args: [:]),
+                     ToolCall(name: "press_key", args: ["key": "tab", "ref": "e1"])] {
+            #expect(isConfirm(gate.verdict(for: call, frontmostBundleID: nil), "foreground:备忘录"), "\(call.name)")
+        }
+        #expect(gate.verdict(for: ToolCall(name: "click", args: ["ref": "e1"]), frontmostBundleID: nil) == .pass)
+        mark.show(pid: 7, name: "Safari")
+        front.pid = 7
+        #expect(gate.verdict(for: ToolCall(name: "click", args: [:]), frontmostBundleID: nil) == .pass)
     }
 
     @Test("终端里打带控制字符的文字:与回车同一条规则")
@@ -167,6 +195,15 @@ struct ForegroundGateTests {
         "osascript <<< \"$SCRIPT\"",
         "osascript /tmp/payload -e 'beep'",
         "osascript -l JavaScript ~/x -e 1",
+        // 安全审查列的漏判命令(原样)
+        "osascript -e \"`cat f`\"",
+        "osascript <<< \"$S\"",
+        "osascript <<EOF\n$(cat f)\nEOF",
+        "osascript -e 'run script (read POSIX file \"/tmp/x\")'",
+        "osascript /tmp/foo -e x",
+        "osascript -l JavaScript -e 'ObjC.import(\"CoreGraphics\"); $.CGEventPost(0, e)'",
+        "osascript -e 'tell application \"X\" to activate'",
+        "osascript -e 'tell application id \"com.apple.systemevents\" to set frontmost of process \"X\" to true'",
     ])
     func unseenScripts(command: String) {
         #expect(ScriptCommand.needsForeground(command))

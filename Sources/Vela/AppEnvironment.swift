@@ -230,6 +230,8 @@ final class AppEnvironment: ObservableObject {
             DebugLog.write("ScriptSandbox \(text)")
             notice.announce(.error(text, area: .node))
         }
+        // 带到前面过的应用(ADR-0015 第 6 条):全机一份,open_app 记、两类 Agent 的门控查
+        let shownApp = ShownMark(recentFront: { frontmostTracker.effectiveFrontmost()?.pid })
         // 工具注册表(九个动作工具 + wait_script、stop_script + look);打字走 TextInjector 三级回落
         let toolRegistry = ToolRegistry(
             typing: TextInjectorTyping(injector: injector),
@@ -242,7 +244,8 @@ final class AppEnvironment: ObservableObject {
             // 动作默认在后台做;明说要前台(放行过)的,先等用户停手、把动作目标切过来(ADR-0015 第 6 条)
             foreground: .live(target: actionTarget),
             background: LiveBackgroundActions(),
-            appScreenshot: { await screenCapturer.screenshot(ofApp: $0) })
+            appScreenshot: { await screenCapturer.screenshot(ofApp: $0) },
+            shown: shownApp)
         // 参数里的引用在门控里面、动手前一刻换成真值(挂上来的 MCP 工具由 MCPMounting 同样包一层)
         // 没有能看图的模型时 look / read_image 从目录里拿掉;设置里配上了下一次开工就有
         let workerTools = SecretResolvingTools(inner: models.gated(toolRegistry), masker: secrets)
@@ -422,7 +425,8 @@ final class AppEnvironment: ObservableObject {
             targetName: { actionTarget.name }, // 状态块另列动作目标
             landingName: { actionTarget.landingName }, // 要前台时卡上写的那个应用(与门控、守卫同一个落点)
             landing: { LandingExecutor(inner: $0, target: actionTarget, elements: snapshotter) },
-            drivesScreen: { ScreenTools.drivesScreen($0) })
+            drivesScreen: { ScreenTools.drivesScreen($0) },
+            landingPID: { actionTarget.current().app?.pid }, shown: shownApp)
         // 后台命令(ADR-0039):每件任务、主 Agent 的每一轮各一份登记处,run_script 放后台的命令记在这里,结束时全部终止
         let makeScripts: @Sendable () -> any BackgroundScripting = {
             ScriptJobs(runner: SecretScripts(masker: secrets, shell: ShellScriptRunner(announce: scriptSandboxAnnounce)))
@@ -448,7 +452,7 @@ final class AppEnvironment: ObservableObject {
                 // MCP 的钩子(ADR-0028 第 12 节):这件任务开工时挂在内建挂钩后面
                 mountHooks: { events in await hooks.mount(events) },
                 backgroundScripts: makeScripts,
-                drivesScreen: desktop.drivesScreen)
+                drivesScreen: desktop.drivesScreen, landingPID: desktop.landingPID, shown: desktop.shown)
         }
         let workers = workerProfiles.map(makeWorker)
         // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)

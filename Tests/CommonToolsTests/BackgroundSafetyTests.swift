@@ -23,11 +23,29 @@ struct BackgroundSafetyTests {
     typealias Fakes = ForegroundGuardTests
     typealias Log = ForegroundGuardTests.Log
 
-    private func opener(_ log: Log, idle: Bool, running: TaskTarget.App? = nil) -> OpenAppTool {
+    private func opener(_ log: Log, idle: Bool, running: TaskTarget.App? = nil, shown: ShownMark = ShownMark(),
+                        found: Bool = true) -> OpenAppTool {
         OpenAppTool(readiness: { _, _ in .ready },
-                    launch: { _, show in log.add("launch:\(show)"); return .opened(appPath: nil) },
+                    launch: { _, show in log.add("launch:\(show)"); return found ? .opened(appPath: nil) : .notFound },
                     runningApp: { _, _ in running }, frontmostApp: { nil },
-                    awaitIdleInput: { log.add("idle?"); return idle })
+                    awaitIdleInput: { log.add("idle?"); return idle }, shown: shown)
+    }
+
+    @Test("open_app:真带到前面且认出进程才记标记;认不出记成未知")
+    func marksOnlyWhenActuallyShown() async {
+        let notes = TaskTarget.App(pid: 55, name: "备忘录")
+        func mark(show: String = "true", idle: Bool = true, running: TaskTarget.App?, found: Bool = true) async -> ShownMark.Value? {
+            let shown = ShownMark()
+            _ = await opener(Log(), idle: idle, running: running, shown: shown, found: found)
+                .execute(ToolCall(name: "open_app", args: ["name": "备忘录", "show": show]))
+            return shown.current()
+        }
+        #expect(await mark(running: notes) == .app(pid: 55, name: "备忘录"))
+        #expect(await mark(running: nil) == .unknown)
+        #expect(await mark(show: "false", running: notes) == nil)
+        #expect(await mark(idle: false, running: notes) == nil)
+        #expect(await mark(running: notes, found: false) == nil)
+        #expect(await mark(running: TaskTarget.App(pid: Self.own, name: "Vela")) == nil)
     }
 
     @Test("open_app show=true:先等用户停手;一直在操作就改为后台打开并说明")

@@ -68,7 +68,8 @@ public struct ToolRegistry: ToolExecuting {
         appScreenshot: @escaping @Sendable (pid_t) async -> AppScreenshot? = { _ in nil },
         frontmostPID: (@Sendable () async -> pid_t?)? = nil,
         pointOwnerPID: (@Sendable (CGPoint) -> pid_t?)? = nil,
-        windowCovers: (@Sendable (pid_t, CGPoint) -> Bool)? = nil
+        windowCovers: (@Sendable (pid_t, CGPoint) -> Bool)? = nil,
+        shown: ShownMark = ShownMark()
     ) {
         // 点击、打字、按键、滚动默认在后台做,明说要前台才经前台守卫切过去;会操作界面的脚本也经它切;
         // look 按它判目标在不在后台;其余工具不挂
@@ -79,7 +80,7 @@ public struct ToolRegistry: ToolExecuting {
             PressKeyTool(poster: poster, foreground: foreground, background: background),
             ScrollTool(poster: poster, elements: elements, foreground: foreground, background: background,
                        frontmostPID: frontmostPID, pointOwnerPID: pointOwnerPID, windowCovers: windowCovers),
-            OpenAppTool(context: context),
+            OpenAppTool(context: context, shown: shown),
             ListAppsTool(catalog: apps, context: context),
             QuitAppTool(catalog: apps),
             RunShortcutTool(runner: shortcuts),
