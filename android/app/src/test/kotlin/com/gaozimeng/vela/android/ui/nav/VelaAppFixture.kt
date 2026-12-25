@@ -11,6 +11,7 @@ import com.gaozimeng.vela.android.chat.ConversationState
 import com.gaozimeng.vela.android.commands.CommandModel
 import com.gaozimeng.vela.android.data.Pairing
 import com.gaozimeng.vela.android.data.PairingStore
+import com.gaozimeng.vela.android.data.isSameMac
 import com.gaozimeng.vela.android.net.ApprovalStream
 import com.gaozimeng.vela.android.net.CommandClient
 import com.gaozimeng.vela.android.net.ConversationStream
@@ -42,8 +43,10 @@ internal class VelaAppFixture(
         val current = MutableStateFlow(initial)
         override val pairing: Flow<Pairing?> = current
 
+        // 与真的一样:还是同一台 Mac 就接着用原来的 archiveId
         override suspend fun save(pairing: Pairing): Boolean {
-            current.value = pairing
+            val old = current.value
+            current.value = if (old != null && isSameMac(old, pairing)) pairing.copy(archiveId = old.archiveId) else pairing
             return true
         }
 

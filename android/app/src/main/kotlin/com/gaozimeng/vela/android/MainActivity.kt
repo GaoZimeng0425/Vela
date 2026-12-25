@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -34,6 +35,7 @@ import com.gaozimeng.vela.android.service.ApprovalWatchService
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
 import com.gaozimeng.vela.android.tasks.TaskLineage
 import com.gaozimeng.vela.android.tasks.TaskState
+import com.gaozimeng.vela.android.ui.ApprovalNoticeHaptics
 import com.gaozimeng.vela.android.ui.ChatScreen
 import com.gaozimeng.vela.android.ui.ScanPairScreen
 import com.gaozimeng.vela.android.ui.StartScreen
@@ -137,7 +139,10 @@ fun VelaApp(
     val taskState by tasks.tasks.collectAsStateWithLifecycle()
     val taskDetails by tasks.details.collectAsStateWithLifecycle()
 
+    val approvalNotice by approvals.notice.collectAsStateWithLifecycle()
+
     ForegroundEffects(model, onPulseApprovals)
+    ApprovalNoticeHaptics(approvalNotice)
 
     // 配对完成后的对话页:请求一次通知权限(Android 13 起)
     LaunchedEffect(page is Page.Chat) {
@@ -193,7 +198,7 @@ fun VelaApp(
             state = dock,
             visible = onDock,
             answeringIds = approvals.answering.collectAsStateWithLifecycle().value,
-            notice = approvals.notice.collectAsStateWithLifecycle().value,
+            notice = approvalNotice,
             onAnswer = approvals::answer,
             onDismissNotice = approvals::dismissNotice,
             highlightId = model.highlight.collectAsStateWithLifecycle().value,
@@ -257,38 +262,41 @@ private fun VelaPage(
             val approvalNotice by approvals.notice.collectAsStateWithLifecycle()
             val highlight by model.highlight.collectAsStateWithLifecycle()
             val health by chat.health.collectAsStateWithLifecycle()
-            ChatScreen(
-                chat = chat,
-                linkState = linkState,
-                macName = page.pairing.macName,
-                onOpenStatus = model::openStatus,
-                commands = commands,
-                approvals = approvalState,
-                answeringIds = answering,
-                // 被盖着时这句在底部那一叠里说
-                approvalNotice = approvalNotice.takeIf { onTop },
-                highlightId = highlight,
-                onAnswer = approvals::answer,
-                onDismissApprovalNotice = approvals::dismissNotice,
-                taskCard = { taskId ->
-                    taskState.cards.firstOrNull { it.taskId == taskId }
-                        ?: taskState.olderFinished.firstOrNull { it.taskId == taskId }
-                },
-                taskKinship = remember(taskState.cards, taskState.olderFinished) { TaskLineage(taskState) }::kinship,
-                // 从对话页点进卡详情:返回键回到对话页(看板没开着,关掉详情就落回对话页)
-                onOpenTask = model::openTask,
-                covered = !onTop,
-                onConnect = model::connect,
-                topBarActions = {
-                    ChatMenuButton(
-                        deviceDetail = "${page.pairing.macName ?: "Mac"} · ${chatStatusLabel(linkState, health).detail}",
-                        onOpenBoard = model::openBoard,
-                        onOpenConversations = model::openConversations,
-                        onOpenDevices = model::openStatus,
-                        onStartOver = commands::startOver,
-                    )
-                },
-            )
+            // 换了另一台 Mac 就是另一场对话:草稿与翻到的位置不带过去。同一台换了令牌的,archiveId 不变,都留着
+            key(page.pairing.archiveId) {
+                ChatScreen(
+                    chat = chat,
+                    linkState = linkState,
+                    macName = page.pairing.macName,
+                    onOpenStatus = model::openStatus,
+                    commands = commands,
+                    approvals = approvalState,
+                    answeringIds = answering,
+                    // 被盖着时这句在底部那一叠里说
+                    approvalNotice = approvalNotice.takeIf { onTop },
+                    highlightId = highlight,
+                    onAnswer = approvals::answer,
+                    onDismissApprovalNotice = approvals::dismissNotice,
+                    taskCard = { taskId ->
+                        taskState.cards.firstOrNull { it.taskId == taskId }
+                            ?: taskState.olderFinished.firstOrNull { it.taskId == taskId }
+                    },
+                    taskKinship = remember(taskState.cards, taskState.olderFinished) { TaskLineage(taskState) }::kinship,
+                    // 从对话页点进卡详情:返回键回到对话页(看板没开着,关掉详情就落回对话页)
+                    onOpenTask = model::openTask,
+                    covered = !onTop,
+                    onConnect = model::connect,
+                    topBarActions = {
+                        ChatMenuButton(
+                            deviceDetail = "${page.pairing.macName ?: "Mac"} · ${chatStatusLabel(linkState, health).detail}",
+                            onOpenBoard = model::openBoard,
+                            onOpenConversations = model::openConversations,
+                            onOpenDevices = model::openStatus,
+                            onStartOver = commands::startOver,
+                        )
+                    },
+                )
+            }
         }
 
         is Page.Status ->

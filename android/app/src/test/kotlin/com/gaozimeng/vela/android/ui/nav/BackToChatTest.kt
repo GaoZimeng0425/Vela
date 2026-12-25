@@ -6,8 +6,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import com.gaozimeng.vela.android.Page
 import com.gaozimeng.vela.android.VelaApp
 import com.gaozimeng.vela.android.proto.TaskColumn
@@ -34,6 +37,7 @@ class BackToChatTest {
 
     private val app =
         VelaAppFixture(
+            rows = 40,
             tasks = TaskState(cards = listOf(card("t1", TaskColumn.TASK_COLUMN_RUNNING, "进行中", "清理下载目录", "desktop"))),
         )
 
@@ -55,7 +59,26 @@ class BackToChatTest {
     private fun pairCode(
         token: String,
         name: String,
-    ) = """{"host":"100.119.43.16","name":"$name","port":7791,"token":"$token","v":1}"""
+        host: String = "100.119.43.15",
+    ) = """{"host":"$host","name":"$name","port":7791,"token":"$token","v":1}"""
+
+    /** 从「连接设备」页扫一个码 */
+    private fun scan(code: String) {
+        go(app.model::openStatus)
+        go(app.model::openScanner)
+        go { app.model.onPairCode(code) }
+    }
+
+    /** 写到一半,又往上翻了一段 */
+    private fun leaveADraftAndScrollBack() {
+        compose.onNodeWithTag("composer-field").performTextInput("写到一半")
+        compose.waitForIdle()
+        repeat(2) {
+            compose.onRoot().performTouchInput { swipe(center, center.copy(y = center.y + 500f), durationMillis = 400) }
+            compose.waitForIdle()
+        }
+        compose.onNodeWithTag("feed-latest").assertIsDisplayed()
+    }
 
     private fun openConversations() {
         compose.onNodeWithContentDescription("菜单").performClick()
@@ -92,18 +115,27 @@ class BackToChatTest {
         assertOnlyTheChat()
     }
 
-    /** 从「连接设备」页扫码:同一台重新配对、换一台,都回到对话页;没发出去的草稿还在 */
+    /** 同一台 Mac 换了令牌、重新扫码:回到对话页,写到一半的草稿与翻到的位置都在 */
     @Test
-    fun scanningACodeLeavesOnlyTheChat() {
-        compose.onNodeWithTag("composer-field").performTextInput("写到一半")
-        listOf("fedcba9876543210" to "测试的 Mac", "00112233445566778899" to "另一台 Mac").forEach { (token, name) ->
-            go(app.model::openStatus)
-            go(app.model::openScanner)
-            go { app.model.onPairCode(pairCode(token, name)) }
-            assertEquals(token, app.store.current.value?.token)
-            assertOnlyTheChat()
-        }
+    fun pairingTheSameMacAgainKeepsTheDraft() {
+        leaveADraftAndScrollBack()
+        scan(pairCode("fedcba9876543210", "测试的 Mac"))
+        assertEquals("fedcba9876543210", app.store.current.value?.token)
+        assertOnlyTheChat()
         compose.onNodeWithTag("composer-field").assertTextEquals("写到一半")
+        compose.onNodeWithTag("feed-latest").assertIsDisplayed()
+    }
+
+    /** 换了另一台 Mac:上一台的草稿不带过去(会直接发给新的这台),位置也从底下重新开始 */
+    @Test
+    fun anotherMacStartsWithACleanChat() {
+        leaveADraftAndScrollBack()
+        scan(pairCode("00112233445566778899", "另一台 Mac", host = "100.119.43.16"))
+        assertEquals("00112233445566778899", app.store.current.value?.token)
+        assertOnlyTheChat()
+        compose.onNodeWithText("写到一半").assertDoesNotExist()
+        compose.onNodeWithTag("feed-latest").assertDoesNotExist()
+        compose.onNodeWithText("第 40 句话").assertIsDisplayed()
     }
 
     @Test

@@ -79,7 +79,13 @@ fun ApprovalStack(
         }
     }
     val slots = rememberApprovalSlots(state)
-    NoticeEffects(notice, alone = state.pending.isEmpty(), onDismissNotice)
+    // 已经没有卡在等了,没答上的那句自己停一会儿就收,不留到下一张卡来
+    LaunchedEffect(notice, state.pending.isEmpty()) {
+        if (notice != null && state.pending.isEmpty()) {
+            delay(ENDING_DISPLAY_MS)
+            onDismissNotice()
+        }
+    }
     if (slots.isEmpty() && notice == null) return
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -113,22 +119,17 @@ fun ApprovalStack(
     }
 }
 
-/** 没送到的那句提示:出来时震一下;已经没有卡在等了,它自己停一会儿就收,不留到下一张卡来 */
+/**
+ * 没答上的那句提示出来时震一下。放在根上([com.gaozimeng.vela.android.VelaApp]),不放在 [ApprovalStack] 里:
+ * 那一叠在对话页与底部各有一份,换页时换着出,同一条会再震一遍。震过哪条记着,转屏也不重来。
+ */
 @Composable
-private fun NoticeEffects(
-    notice: ApprovalNotice?,
-    alone: Boolean,
-    onDismiss: () -> Unit,
-) {
+internal fun ApprovalNoticeHaptics(notice: ApprovalNotice?) {
     val haptics = rememberHaptics()
+    var felt by rememberSaveable { mutableStateOf<ApprovalNotice?>(null) }
     LaunchedEffect(notice) {
-        if (notice != null) haptics.reject()
-    }
-    LaunchedEffect(notice, alone) {
-        if (notice != null && alone) {
-            delay(ENDING_DISPLAY_MS)
-            onDismiss()
-        }
+        if (notice != null && notice != felt) haptics.reject()
+        felt = notice
     }
 }
 
