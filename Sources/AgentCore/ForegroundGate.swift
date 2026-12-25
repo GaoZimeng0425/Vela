@@ -64,7 +64,7 @@ public struct ForegroundGateKeeper: GateKeeping {
         guard Self.actionTools.contains(call.name) else { return .pass }
         hands.note()
         let requested = ForegroundRequest.isRequested(call)
-        guard requested || lands(call, on: mark) else { return .pass }
+        guard requested || lands(on: mark) else { return .pass }
         var name = AppName.clean(appName())
         if name.isEmpty, case .app(_, let marked) = mark { name = AppName.clean(marked) }
         if let refusal = Self.undisplayable(name) { return refusal }
@@ -75,11 +75,10 @@ public struct ForegroundGateKeeper: GateKeeping {
     }
 
     /// 这次动作是不是落在带到前面过的应用上
-    private func lands(_ call: ToolCall, on mark: ShownMark.Value?) -> Bool {
+    private func lands(on mark: ShownMark.Value?) -> Bool {
         switch mark {
         case .app(let pid, _): appPID() == pid
-        // 认不出带到前面的是谁:只有按元素属主走的(带 ref;按键不用 ref)可以不问
-        case .unknown: call.name == "press_key" || (call.string("ref") ?? "").isEmpty
+        case .unknown: shown.mayBeShown(appPID())
         case nil: false
         }
     }

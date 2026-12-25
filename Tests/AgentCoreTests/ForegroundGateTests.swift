@@ -147,21 +147,33 @@ struct ForegroundGateTests {
         #expect(gate(mark, front).verdict(for: click, frontmostBundleID: nil) == .pass)
     }
 
-    @Test("带到前面却认不出进程:不带 ref 的动作一律要放行,直到下一次记标记")
+    @Test("带到前面却认不出进程:前台没变时只问落点在前台的;换成别的应用就收编成它,再换走就清")
     func unknownShownApp() {
         let front = Front()
         let mark = ShownMark(recentFront: { front.pid })
         mark.showUnknown()
-        front.pid = 9
-        let gate = gate(mark, front, name: "备忘录")
-        for call in [ToolCall(name: "click", args: [:]), ToolCall(name: "type_text", args: [:]),
-                     ToolCall(name: "press_key", args: ["key": "tab", "ref": "e1"])] {
-            #expect(isConfirm(gate.verdict(for: call, frontmostBundleID: nil), "foreground:备忘录"), "\(call.name)")
+        func asks(landing: pid_t?, args: [String: String] = [:]) -> [Bool] {
+            front.landing = landing
+            let gate = gate(mark, front, name: "备忘录")
+            return ["click", "type_text", "press_key", "scroll"].map {
+                isConfirm(gate.verdict(for: ToolCall(name: $0, args: args), frontmostBundleID: nil), "foreground:备忘录")
+            }
         }
-        #expect(gate.verdict(for: ToolCall(name: "click", args: ["ref": "e1"]), frontmostBundleID: nil) == .pass)
-        mark.show(pid: 7, name: "Safari")
-        front.pid = 7
-        #expect(gate.verdict(for: ToolCall(name: "click", args: [:]), frontmostBundleID: nil) == .pass)
+        let all = [true, true, true, true], none = [false, false, false, false]
+        #expect(asks(landing: 5) == all)
+        #expect(asks(landing: 5, args: ["ref": "e1"]) == all)
+        #expect(asks(landing: 8) == none) // 落点在后台:走后台,不抢前台
+        #expect(asks(landing: nil) == all)
+        front.pid = nil
+        #expect(asks(landing: 8) == all)
+        front.pid = 9
+        #expect(asks(landing: 9) == all)
+        #expect(asks(landing: 5) == none)
+        #expect(mark.current() == .app(pid: 9, name: ""))
+        front.pid = 11
+        #expect(asks(landing: 9) == none)
+        #expect(asks(landing: 11) == none)
+        #expect(mark.current() == nil)
     }
 
     @Test("终端里打带控制字符的文字:与回车同一条规则")

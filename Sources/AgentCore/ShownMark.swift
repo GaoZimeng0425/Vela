@@ -7,7 +7,7 @@ import Foundation
 public final class ShownMark: @unchecked Sendable {
     public enum Value: Sendable, Equatable {
         case app(pid: pid_t, name: String)
-        /// 带到前面了但认不出是哪个进程:不带 ref 的动作一律要放行,直到下一次记
+        /// 带到前面了但认不出是哪个进程:只有落在此刻前台上的动作要放行;前台一换就把换上来的那个当成它
         case unknown
     }
 
@@ -31,17 +31,27 @@ public final class ShownMark: @unchecked Sendable {
     }
 
     public func showUnknown() {
+        let front = recentFront()
         lock.withLock {
             value = .unknown
-            before = nil
+            before = front
         }
     }
 
-    /// 现在还算数的标记。读的时候顺带看用户切走了没有,不另起监听
+    /// 认不出带到前面的是谁时,pid 有没有可能就是它:只有它此刻在前台才算。哪一边取不到都算可能
+    public func mayBeShown(_ pid: pid_t?) -> Bool {
+        guard let pid, let front = recentFront() else { return true }
+        return pid == front
+    }
+
+    /// 现在还算数的标记。读的时候顺带看前台换了没有,不另起监听
     public func current() -> Value? {
         let front = recentFront()
         return lock.withLock {
-            guard case .app(let pid, _) = value, let front else { return value }
+            guard let front else { return value }
+            // 换上来的可能是慢半拍的那个应用,也可能是用户自己切的:按前者算。名字门控用落点的
+            if case .unknown = value, front != before { value = .app(pid: front, name: "") }
+            guard case .app(let pid, _) = value else { return value }
             if front == pid {
                 before = nil
             } else if front != before {
