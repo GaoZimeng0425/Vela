@@ -70,8 +70,9 @@ final class LoginWorld: @unchecked Sendable {
 
     static func start() async throws -> LoginWorld {
         let world = LoginWorld(server: try await .start(), service: try await .start())
-        world.server.answering { [unowned world] in world.serve($0) }
-        world.service.answering { [unowned world] in world.authorize($0) }
+        // 测试提前红了就没人留着它,路上的请求还会到:回 503,别让整个测试进程跟着崩
+        world.server.answering { [weak world] in world?.serve($0) ?? .init(status: 503) }
+        world.service.answering { [weak world] in world?.authorize($0) ?? .init(status: 503) }
         return world
     }
 
