@@ -5,6 +5,7 @@ import RemoteBridge
 import RemoteBridgeProto
 import SessionCore
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Session
 @testable import Vela
@@ -18,6 +19,7 @@ struct PhoneConversationSourceTests {
     @MainActor
     private final class Recorder {
         var texts: [String] = []
+        var files: [[InputAttachment]] = []
         var stops = 0
         var changes = 0
     }
@@ -37,12 +39,15 @@ struct PhoneConversationSourceTests {
         private let recorder = Recorder()
         /// 手机发的话与 Stop 调过的次数
         var sent: [String] { recorder.texts }
+        var sentFiles: [[InputAttachment]] { recorder.files }
         var stopped: Int { recorder.stops }
         /// onChange 叫过的次数
         var changes: Int { recorder.changes }
         let source: PhoneConversationSource
+        /// 装配出来的服务清单(附件要自己给两处目录,不给的用例不传附件)
+        let services: [any RegistrableRPCService]
 
-        init(clock: TestClock? = nil) throws {
+        init(clock: TestClock? = nil, sandbox: AttachmentSandbox? = nil) throws {
             registry = SessionProjectionRegistry(store: store)
             chat = try registry.register(ChatProjection())
             inboxHandle = try registry.register(InboxProjection())
@@ -52,10 +57,18 @@ struct PhoneConversationSourceTests {
             clocks = clock.map { clock in TurnClockMonitor(now: { clock.read }) } ?? TurnClockMonitor()
             clocks.observe(feed)
             let recorder = self.recorder
-            source = PhoneConversationSource.wired(
+            let nowhere = AttachmentStore(root: TestTempRoot.url.appendingPathComponent("不该写到这里"), temporaryRoots: [])
+            let wired = PhoneConversationSource.wired(
                 feed: feed, clocks: clocks, permissions: permissions,
-                send: { recorder.texts.append($0) },
-                stop: { recorder.stops += 1 }).source
+                incoming: sandbox?.incoming ?? nowhere, store: sandbox?.store ?? nowhere,
+                imageURL: { name, _ in sandbox?.files.appendingPathComponent(name) },
+                send: {
+                    recorder.texts.append($0)
+                    recorder.files.append($1)
+                },
+                stop: { recorder.stops += 1 })
+            source = wired.source
+            services = wired.services()
             source.onChange = { recorder.changes += 1 }
         }
 
@@ -65,8 +78,8 @@ struct PhoneConversationSourceTests {
             try feed.follow(other, chat: chat, inbox: inboxHandle, registry: registry)
         }
 
-        func splice(id: String, text: String, target: InboxTarget = .nextTurn) throws {
-            try inbox.append(target, UserMessage(id: id, content: [.text(TextBlock(text: text))], source: .user))
+        func splice(id: String, text: String, target: InboxTarget = .nextTurn, attachments: [ContentBlock] = []) throws {
+            try inbox.append(target, UserMessage(id: id, content: [.text(TextBlock(text: text))] + attachments, source: .user))
         }
 
         /// 读走之后循环入账的那句
@@ -118,7 +131,7 @@ struct PhoneConversationSourceTests {
         let clocks = TurnClockMonitor()
         let source = PhoneConversationSource.wired(
             feed: feed, clocks: clocks, permissions: PermissionState(),
-            send: { _ in }, stop: {}).source
+            send: { _, _ in }, stop: {}).source
         #expect(feed.conversationID == nil)
         #expect(source.snapshot().generation.conversationID == "") // 还没接上
         let store = SessionStore()
@@ -199,14 +212,48 @@ struct PhoneConversationSourceTests {
         #expect(snapshot.rows.contains { $0.assistant.markdown == "你好呀" })
     }
 
-    @Test("带附件的话:正文后补一行附件名;没打字就只有这一行")
-    func attachmentLine() throws {
+    @Test("带附件的话:附件单列(名字、种类),正文原样另给;旧手机读的 text 后面照旧补一行名字")
+    func attachmentsListed() throws {
         let rig = try Rig()
         let files = [InputAttachment(path: "/a.png", name: "a.png", kind: .image),
                      InputAttachment(path: "/b.pdf", name: "b.pdf", kind: .file)]
         rig.feed.addUnsentInput(id: "1", text: "看", source: .phone, attachments: files)
         rig.feed.addUnsentInput(id: "2", text: "", source: .phone, attachments: [files[0]])
-        #expect(rig.source.snapshot().rows.map(\.user.text) == ["看\n附件:a.png、b.pdf", "附件:a.png"])
+        let said = rig.source.snapshot().rows.map(\.user)
+        #expect(said.map(\.text) == ["看\n附件:a.png、b.pdf", "附件:a.png"])
+        #expect(said.map(\.plainText) == ["看", ""])
+        #expect(said[0].attachments.map(\.name) == ["a.png", "b.pdf"] && said[0].attachments.map(\.kind) == [.image, .file])
+        #expect(said[0].attachments.map(\.thumbnailID) == ["", ""]) // 画面还没存进会话目录
+        let sent = try rig.source.snapshot().rows.map { try $0.jsonString() }.joined()
+        #expect(!sent.contains("/a.png") && !sent.contains("/b.pdf")) // 路径不下发
+    }
+
+    @Test("时刻与 Mac 气泡下面那个同源;提示行没有时刻,是 0")
+    func messageTime() async throws {
+        let rig = try Rig()
+        try rig.splice(id: "e1", text: Rig.phoneSaid("e1", "几点了"))
+        #expect(await TestWaits.untilOnMain { rig.feed.messages.count == 1 })
+        rig.feed.addNotice("一条提示")
+        #expect(await TestWaits.untilOnMain { rig.feed.messages.count == 2 })
+        let shown = try #require(rig.feed.messages.first?.time)
+        let times = rig.source.snapshot().rows.map(\.timeMs)
+        #expect(times == [Int64((shown.timeIntervalSince1970 * 1_000).rounded()), 0] && times[0] > 1_700_000_000_000)
+    }
+
+    @Test("缩略图编号:只认此刻列表里的行带的;换一场对话就不认了,编号里看不出文件名")
+    func thumbnailIDs() async throws {
+        let sandbox = try AttachmentSandbox()
+        defer { sandbox.clear() }
+        let rig = try Rig(sandbox: sandbox)
+        let photo = InputAttachment(path: "/x/照片.png", name: "照片.png", kind: .image)
+        try rig.splice(id: "e1", text: Rig.phoneSaid("e1", "看"), attachments: [photo.block(image: "e1-1.jpg")])
+        #expect(await TestWaits.untilOnMain { rig.feed.messages.first?.attachments.count == 1 })
+        let id = try #require(rig.source.snapshot().rows.first?.user.attachments.first?.thumbnailID)
+        #expect(id.count == 32 && !id.contains("e1"))
+        #expect(rig.source.picture(id) == sandbox.files.appendingPathComponent("e1-1.jpg"))
+        for other in ["", "e1-1.jpg", "../e1-1.jpg", String(id.reversed())] { #expect(rig.source.picture(other) == nil, "\(other)") }
+        try rig.followAnother()
+        #expect(rig.source.picture(id) == nil)
     }
 
     @Test("「待发送」行:来源手机、标记待发送;发出后被删")
@@ -359,20 +406,22 @@ struct PhoneConversationSourceTests {
     func wiring() async throws {
         let rig = try Rig()
         // wired 的发话与停止
-        rig.source.send(text: "手机说的一句")
-        #expect(rig.sent == ["手机说的一句"])
+        try rig.source.send(text: "手机说的一句", attachments: [])
+        #expect(rig.sent == ["手机说的一句"] && rig.sentFiles == [[]])
         rig.source.stop()
         #expect(rig.stopped == 1)
 
         let wired = PhoneConversationSource.wired(
             feed: rig.feed, clocks: rig.clocks, permissions: rig.permissions,
-            send: { _ in }, stop: {})
+            send: { _, _ in }, stop: {})
         let first = wired.services()
         let second = wired.services()
-        #expect(first.count == 1 && second.count == 1)
+        #expect(first.count == 2 && second.count == 2)
         let service = try #require(first.first as? RemoteConversationService)
         #expect(second.first as? RemoteConversationService === wired.service) // 每次起服务端算一遍,拿到的都是同一份(去重表全机一份)
         #expect(first.first is any RegistrableRPCService)
         #expect(first.first is Vela_Remote_V1_ConversationService.SimpleServiceProtocol)
+        #expect(first.last as? RemoteAttachmentService === second.last as? RemoteAttachmentService) // 附件的账也是全机一份
+        #expect(first.last is RemoteAttachmentService)
     }
 }

@@ -40,10 +40,13 @@ public struct AuthServerInterceptor: ServerInterceptor {
     }
 
     private let config: Config
+    /// 这份令牌对应的配对记号:过了鉴权的调用带着它往里走(附件只认传它的那份配对)
+    private let pairing: String
     private let peerGate = PeerGate()
 
     public init(config: Config) {
         self.config = config
+        pairing = RemoteCaller.pairing(of: config.token)
     }
 
     public func intercept<Input: Sendable, Output: Sendable>(
@@ -71,7 +74,7 @@ public struct AuthServerInterceptor: ServerInterceptor {
         if let onAuthenticated = config.onAuthenticated {
             onAuthenticated(NetPolicy.canonicalAddress(ip))
         }
-        return try await next(request, context)
+        return try await RemoteCaller.$pairing.withValue(pairing) { try await next(request, context) }
     }
 
     /// 常量时间字符串比较(token / 密钥 / 口令比对用,防时序侧信道;长度差异早退属可接受的泄露面)。
