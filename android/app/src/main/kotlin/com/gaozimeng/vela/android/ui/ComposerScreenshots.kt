@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
@@ -19,6 +20,7 @@ import com.gaozimeng.vela.android.ui.theme.VelaType
 import com.gaozimeng.vela.android.voice.DictationController
 import com.gaozimeng.vela.android.voice.DictationEngine
 import com.gaozimeng.vela.android.voice.DictationListener
+import com.gaozimeng.vela.android.voice.TalkFinger
 import com.gaozimeng.vela.android.voice.TalkSession
 
 /**
@@ -158,14 +160,14 @@ internal fun ComposerHoldingNarrowPreview() {
 @Preview(name = "Composer · Release to cancel", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
 @Composable
 internal fun ComposerCancellingPreview() {
-    TalkPreview { it.slide(cancel = true, lock = false) }
+    TalkPreview { it.move(cancel = true, lock = false) }
 }
 
 /** 左滑锁住:手拿开了,面板给「取消」与「发出」 */
 @Preview(name = "Composer · Locked talk", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
 @Composable
 internal fun ComposerLockedPreview() {
-    TalkPreview { it.slide(cancel = false, lock = true) }
+    TalkPreview { it.move(cancel = false, lock = true) }
 }
 
 @Composable
@@ -173,11 +175,12 @@ private fun TalkPreview(move: (TalkSession) -> Unit) {
     ComposerAtBottom {
         val engine = remember { PreviewDictationEngine() }
         val dictation = remember { DictationController(engine) }
+        val scope = rememberCoroutineScope()
         val talk =
             remember {
-                TalkSession(dictation).also {
-                    it.press()
-                    it.held()
+                TalkSession(dictation, scope).also {
+                    it.press(granted = true, tapAllowed = true, TalkFinger())
+                    it.elapse()
                     move(it)
                     engine.listener?.onLevel(TALK_LEVEL)
                 }
@@ -213,7 +216,7 @@ private fun PreviewBar(
     pickerOpen: Boolean = false,
     autofocus: Boolean = false,
     initialText: String = "",
-    talk: TalkSession = remember(dictation) { TalkSession(dictation) },
+    talk: TalkSession = rememberTalkSession(dictation),
 ) {
     ComposerBar(
         running = running,

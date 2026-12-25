@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -46,11 +47,9 @@ import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
 import com.gaozimeng.vela.android.voice.DictationController
 import com.gaozimeng.vela.android.voice.DictationState
-import com.gaozimeng.vela.android.voice.TALK_FINISH_WAIT_MS
 import com.gaozimeng.vela.android.voice.TalkField
 import com.gaozimeng.vela.android.voice.TalkPhase
 import com.gaozimeng.vela.android.voice.TalkSession
-import kotlinx.coroutines.delay
 
 /** 按住说话时输入条里长出来的听写面板:边说边出的字、跟着音量动的声纹、松手会怎样 */
 @Composable
@@ -62,7 +61,8 @@ internal fun TalkPanel(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val cancelling = (phase as? TalkPhase.Holding)?.cancelArmed == true
+    val finishing = phase as? TalkPhase.Finishing
+    val cancelling = (phase as? TalkPhase.Holding)?.cancelArmed == true || finishing?.waiter?.cancelArmed == true
     val scroll = rememberScrollState()
     // 长话只露最后几行:字一多就跟到底
     LaunchedEffect(text, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
@@ -81,7 +81,7 @@ internal fun TalkPanel(
             )
         }
         LiveBars(dictation, color = if (cancelling) VelaColors.red else VelaColors.primary)
-        if (phase == TalkPhase.Locked) {
+        if (phase is TalkPhase.Locked) {
             Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.md.dp)) {
                 TalkPill("取消", filled = false, onClick = onCancel, modifier = Modifier.testTag("talk-cancel"))
                 TalkPill("发出", filled = true, onClick = onSend, modifier = Modifier.testTag("talk-send"))
@@ -90,8 +90,9 @@ internal fun TalkPanel(
             TalkHint(
                 lines =
                 when {
-                    phase == TalkPhase.Finishing -> listOf("正在发出…")
                     cancelling -> listOf("松开取消")
+                    finishing?.waiting == true -> listOf("正在发上一句,马上听")
+                    finishing != null -> listOf("正在发出…")
                     else -> listOf("松开发出 · 上滑取消", "左滑锁定")
                 },
                 color = if (cancelling) VelaColors.red else VelaColors.textSecondary,
@@ -177,12 +178,9 @@ internal fun VoiceBars(
 /** 麦克风里那一排的测试标记 */
 internal fun Modifier.testTagVoiceBars(): Modifier = testTag("composer-voice-bars")
 
-/** 按住说话在界面这一层要看着的:切后台、通知栏拉下就打断,松手后掐 [TALK_FINISH_WAIT_MS] 的表 */
+/** 按住说话在界面这一层要看着的:切后台、通知栏拉下就打断 */
 @Composable
-internal fun TalkEffects(
-    talk: TalkSession,
-    phase: TalkPhase,
-) {
+internal fun TalkEffects(talk: TalkSession) {
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { talk.interrupt() }
     val window = LocalWindowInfo.current
     LaunchedEffect(talk) {
@@ -192,11 +190,13 @@ internal fun TalkEffects(
             focused = it
         }
     }
-    LaunchedEffect(phase) {
-        if (phase != TalkPhase.Finishing) return@LaunchedEffect
-        delay(TALK_FINISH_WAIT_MS)
-        talk.timeUp()
-    }
+}
+
+/** 跟着这一页走的按住说话:它的计时挂在组合的协程上 */
+@Composable
+internal fun rememberTalkSession(dictation: DictationController): TalkSession {
+    val scope = rememberCoroutineScope()
+    return remember(dictation) { TalkSession(dictation, scope) }
 }
 
 /** 放行卡新来一张就打断:不能说着说着发给了别的事。[ids] 是还在等的那几张 */

@@ -95,7 +95,7 @@ internal fun ComposerBar(
     commands: CommandModel?,
     dictation: DictationController,
     /** 按住说话的那一次。对话页传自己的那份进来(放行卡弹出时它要打断) */
-    talk: TalkSession = remember(dictation) { TalkSession(dictation) },
+    talk: TalkSession = rememberTalkSession(dictation),
     /** 听写没听成(没权限、没听清、没有识别服务),给一句人话 */
     onDictationFailed: (String) -> Unit,
     onSend: (String) -> Unit,
@@ -180,9 +180,9 @@ internal fun ComposerBar(
 
     BindTalkField(talk, dictation, read = { field.text }, write = { setText(it) }, onSend = onSend, onFailed = onDictationFailed)
     val phase by talk.phase.collectAsStateWithLifecycle()
-    TalkEffects(talk, phase)
+    TalkEffects(talk)
     // 面板在按住够久之后才出:点一下的不闪一下面板
-    val talking = phase != TalkPhase.Idle && phase != TalkPhase.Pressing
+    val talking = phase is TalkPhase.Holding || phase is TalkPhase.Locked || phase is TalkPhase.Finishing
 
     // 弹窗弹出时读一遍候选(照 Mac:弹出时就在后台读;CommandModel 里留有上次的结果,先给旧的)
     LaunchedEffect(open) {
@@ -423,6 +423,7 @@ internal fun ComposerBar(
                         onValueChange = {
                             // 光标动、候选词换不算改字
                             if (it.text != text) {
+                                talk.typed()
                                 dictation.edited(it.text)
                                 closePicker()
                             }

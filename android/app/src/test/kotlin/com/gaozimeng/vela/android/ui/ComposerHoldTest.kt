@@ -16,6 +16,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +38,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.gaozimeng.vela.android.proto.Effort
 import com.gaozimeng.vela.android.proto.PermissionMode
 import com.gaozimeng.vela.android.voice.DictationController
+import com.gaozimeng.vela.android.voice.TalkFinger
 import com.gaozimeng.vela.android.voice.TalkPhase
 import com.gaozimeng.vela.android.voice.TalkSession
 import org.junit.Assert.assertEquals
@@ -76,7 +78,8 @@ class ComposerHoldTest {
     private fun setBar(initialText: String = "") {
         compose.setContent {
             val dictation = remember { DictationController(engine) }
-            talk = remember { TalkSession(dictation) }
+            val scope = rememberCoroutineScope()
+            talk = remember { TalkSession(dictation, scope) { compose.mainClock.currentTime } }
             // 外面套一层横向拖动,当作页面的拖回去:按住说话时它不能抢走手指
             val drag = rememberDraggableState { draggedBy += it }
             CompositionLocalProvider(LocalWindowInfo provides window) {
@@ -330,7 +333,7 @@ class ComposerHoldTest {
         downWhileTheLastSentenceIsStillOut(heard = "第一句")
         assertEquals(emptyList<String>(), sent)
 
-        pass(420)
+        pass(600)
 
         assertEquals(listOf("第一句"), sent)
         assertEquals(2, engine.starts)
@@ -375,7 +378,42 @@ class ComposerHoldTest {
         lift()
 
         tapMic()
-        assertEquals(TalkPhase.Finishing, talk.phase.value)
+        assertEquals(true, talk.phase.value is TalkPhase.Finishing)
+        finish("第一句")
+
+        assertEquals(listOf("第一句"), sent)
+        assertEquals(1, engine.starts)
+        assertEquals(emptyList<String>(), failures)
+    }
+
+    @Test
+    fun tinyFingerMovesDoNotPushTheDeadlineBack() {
+        setBar()
+        pressAndHold()
+        lift()
+        compose.mainClock.autoAdvance = false
+        val mic = micCentre()
+        compose.onRoot().performTouchInput { down(mic) }
+
+        repeat(10) { step ->
+            compose.mainClock.advanceTimeBy(100)
+            compose.onRoot().performTouchInput { moveTo(mic.copy(x = mic.x - step % 2)) }
+        }
+
+        assertEquals(2, engine.starts)
+    }
+
+    @Test
+    fun liftingBeforeTheNextOneStartsKeepsTheLastSentence() {
+        setBar()
+        pressAndHold()
+        lift()
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput { down(micCentre()) }
+        compose.mainClock.advanceTimeBy(450)
+        compose.onRoot().performTouchInput { up() }
+
+        compose.mainClock.advanceTimeBy(300)
         finish("第一句")
 
         assertEquals(listOf("第一句"), sent)
@@ -444,7 +482,7 @@ class ComposerHoldTest {
         }
         compose.waitForIdle()
 
-        assertEquals(TalkPhase.Finishing, talk.phase.value)
+        assertEquals(true, talk.phase.value is TalkPhase.Finishing)
     }
 
     @Test
@@ -466,11 +504,14 @@ class ComposerHoldTest {
     fun aNewApprovalCardStopsTheTake() {
         var ids by mutableStateOf(setOf("旧的"))
         val dictation = DictationController(engine)
-        val session = TalkSession(dictation)
-        compose.setContent { InterruptOnNewApproval(session, ids) }
+        lateinit var session: TalkSession
+        compose.setContent {
+            session = rememberTalkSession(dictation)
+            InterruptOnNewApproval(session, ids)
+        }
         compose.runOnIdle {
-            session.press()
-            session.held()
+            session.press(granted = true, tapAllowed = true, TalkFinger())
+            session.elapse()
         }
 
         ids = emptySet()

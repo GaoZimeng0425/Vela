@@ -180,7 +180,7 @@ class DictationController(private val engine: DictationEngine) {
 
     /** 说完了:停止收音,已经听到的识别完照样接进输入框。没在听就什么都不做 */
     fun stop() {
-        if (current != null) observer?.stopped(discarded = false)
+        observer?.stopped(discarded = false)
         if (_state.value !is DictationState.Listening) return
         _state.value = DictationState.Idle
         engine.stop()
