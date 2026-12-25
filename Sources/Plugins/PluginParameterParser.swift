@@ -86,12 +86,14 @@ enum PluginParameterParser {
         _ declared: [PluginParameter], services: [PluginProcessSpec], servers: [PluginServer]
     ) throws(PluginManifestError) -> [PluginParameter] {
         var byKey = Dictionary(declared.map { ($0.key, $0) }) { first, _ in first }
+        // 参数与引用都可能成千上万,逐个线性找会是平方
+        let declaredKeys = Set(declared.map(\.key))
         let texts = services.flatMap { [$0.command] + $0.arguments + $0.environment.sorted { $0.key < $1.key }.map(\.value) }
             + servers.flatMap(templates)
         for case let .reference(name, defaultText) in texts.flatMap(PluginTemplate.segments) {
             if let key = PluginTemplate.configKey(name) {
-                guard declared.contains(where: { $0.key == key }) else { throw .undefinedParameter(key) }
-            } else if !PluginTemplate.isBuiltin(name), !name.contains("."), !declared.contains(where: { $0.key == name }) {
+                guard declaredKeys.contains(key) else { throw .undefinedParameter(key) }
+            } else if !PluginTemplate.isBuiltin(name), !name.contains("."), !declaredKeys.contains(name) {
                 // 同一个变量有一处没写默认值,就算必填
                 if byKey[name] == nil || defaultText == nil {
                     byKey[name] = .undeclared(name, defaultText: defaultText)

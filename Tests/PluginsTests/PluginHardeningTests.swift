@@ -34,7 +34,8 @@ struct PluginTemplateSpeedTests {
         var segments: [PluginTemplate.Segment] = []
         let spent = ContinuousClock().measure { segments = PluginTemplate.segments(text) }
         #expect(segments == [.literal(text)])
-        #expect(spent < .seconds(2))
+        // 平方的写法要几十分钟;限得太紧,机器忙时会误报
+        #expect(spent < .seconds(10))
     }
 
     @Test func bracesAndOtherTextKeepTheirMeaning() {
@@ -289,5 +290,56 @@ struct PluginStoreHardeningTests {
         #expect(directory.list("out") == nil)
         #expect(directory.list("first") == nil)
         #expect(directory.read("near/file.txt") == Data("ok".utf8))
+    }
+}
+
+struct PluginFinishingTests {
+    @Test func manyParametersAndReferencesStayFast() throws {
+        let declared = (0..<6000).map { PluginParameter.undeclared("k\($0)") }
+        let arguments = Array(repeating: "\u{24}{user_config.k5999}", count: 20000)
+        let spec = PluginProcessSpec(name: "s", command: "x", arguments: arguments, environment: [:], actions: [])
+        var found = 0
+        let spent = try ContinuousClock().measure {
+            found = try PluginParameterParser.withUndeclared(declared, services: [spec], servers: []).count
+        }
+        #expect(found == 6000)
+        #expect(spent < .seconds(15))
+    }
+
+    @Test(arguments: ["\u{200B}", "\u{FEFF}", "\u{AD}", "\u{2060}", "\u{200D}", "\u{E0041}", "\u{FE0F}", "\u{3164}"])
+    func commandLineMarksInvisibleCharacters(invisible: String) {
+        let spec = PluginProcessSpec(name: "s", command: "x", arguments: ["a\(invisible)b"], environment: [:], actions: [])
+        #expect(spec.commandLine == "x a\u{FFFD}b")
+    }
+
+    @Test func descriptionsKeepEmojiSequencesAndTurnTabsIntoSpaces() throws {
+        let emoji = "\u{1F469}\u{200D}\u{1F4BB}\u{1F3F4}\u{E0067}\u{E0062}\u{E007F}\u{2764}\u{FE0F}"
+        let plugin = try parsed(manifest(
+            #"{"name": "p", "description": "a\tb\#(emoji)", "mcpServers": {"m": {"command": "x"}}}"#
+        ))
+        #expect(plugin.summary.unicodeScalars.elementsEqual("a b\(emoji)".unicodeScalars))
+    }
+
+    @Test func emptyActionDescriptionIsRefused() {
+        let action = #"{"name": "a", "description": "", "inputSchema": {}}"#
+        #expect(message(manifest(#"{"name": "p", "services": {"s": {"command": "x", "actions": ["# + action + "]}}}"))
+            == "动作「a」 写错了:缺 description。")
+    }
+
+    @Test func addCreatesPrivateFilesWithoutHelp() async throws {
+        let root = TestTempRoot.url.appendingPathComponent("plugins-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try await PluginStore(root: root).add("watch", record: PluginRecord(source: .folder("/x"), enabled: true))
+        for (path, mode) in [("", 0o700), ("watch", 0o700), ("watch/data", 0o700), ("watch/state.json", 0o600)] {
+            let attributes = try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent(path).path)
+            #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == mode, "\(path)")
+        }
+    }
+
+    @Test func plainFileNamedLikeManifestFolderCountsAsAbsent() throws {
+        let root = TestTempRoot.url.appendingPathComponent("plugins-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent(".claude-plugin"), withIntermediateDirectories: true)
+        try Data("note".utf8).write(to: root.appendingPathComponent(".vela-plugin"))
+        try Data(#"{"name": "p", "mcpServers": {"m": {"command": "x"}}}"#.utf8).write(to: root.appendingPathComponent(manifestPath))
+        #expect(try parsed(PluginDirectory(root: root).manifest(folderName: "p")).name == "p")
     }
 }

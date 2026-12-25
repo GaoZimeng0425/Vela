@@ -25,9 +25,15 @@ enum PluginText {
         String(String.UnicodeScalarView(text.unicodeScalars.filter { !isUnsafe($0) }))
     }
 
-    /// 多行说明:只留换行
+    /// 多行说明:只留换行;制表符换成空格,删掉会把前后的字粘在一起
     static func block(_ text: String) -> String {
-        String(String.UnicodeScalarView(text.unicodeScalars.filter { $0 == "\n" || !isUnsafe($0) }))
+        let spaced = text.unicodeScalars.map { $0 == "\t" ? " " : $0 }
+        return String(String.UnicodeScalarView(spaced.filter { $0 == "\n" || !isUnsafe($0) }))
+    }
+
+    /// 屏幕上看不见的:零宽、软连字符、标签字符、变体选择符一类。只用在命令上,说明文字里的 emoji 靠它们拼起来
+    private static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.properties.generalCategory == .format || scalar.properties.isDefaultIgnorableCodePoint
     }
 
     /// 给人看的命令:换行显示成 ⏎、制表符成 ⇥,别的看不见的成 U+FFFD,不让它比实际短
@@ -37,7 +43,7 @@ enum PluginText {
             switch scalar {
             case "\n": shown.append("⏎")
             case "\t": shown.append("⇥")
-            default: shown.append(isUnsafe(scalar) ? "\u{FFFD}" : scalar)
+            default: shown.append(isUnsafe(scalar) || isInvisible(scalar) ? "\u{FFFD}" : scalar)
             }
         }
         return String(shown)

@@ -16,11 +16,11 @@ struct PluginFiles {
         return nil
     }
 
-    /// 上层目录里有这个名字;上层列不出来(例如链到了外面)也算在
+    /// 上层目录里有这个名字;上层列不出来(例如链到了外面)也算在,上层是个普通文件就不算
     private func isPresent(_ path: String) -> Bool {
         var parent = ""
         for part in path.split(separator: "/").map(String.init) {
-            guard let names = list(parent) else { return !parent.isEmpty }
+            guard let names = list(parent) else { return !parent.isEmpty && read(parent) == nil }
             guard names.contains(part) else { return false }
             parent = parent.isEmpty ? part : parent + "/" + part
         }
