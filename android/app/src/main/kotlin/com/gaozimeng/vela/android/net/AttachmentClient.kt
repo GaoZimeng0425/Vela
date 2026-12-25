@@ -185,13 +185,13 @@ class AttachmentClient(
             .flowOn(io)
 
     /** 传好的那个不要了。没删成不要紧:Mac 上两小时后自己作废 */
-    suspend fun discard(attachmentId: String) {
+    suspend fun discard(clientUploadId: String) {
         val live = session.value ?: return
         try {
             withTimeoutOrNull(DISCARD_LIMIT_MS) {
                 AttachmentServiceGrpcKt
                     .AttachmentServiceCoroutineStub(live.channel)
-                    .discard(DiscardRequest.newBuilder().setAttachmentId(attachmentId).build(), live.metadata())
+                    .discard(DiscardRequest.newBuilder().setClientUploadId(clientUploadId).build(), live.metadata())
             }
         } catch (e: CancellationException) {
             throw e

@@ -13,6 +13,7 @@ import io.grpc.inprocess.InProcessServerBuilder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -127,8 +128,42 @@ class GrpcAttachmentUploaderTest {
             uploader.remove(id)
             awaitUntil { mac.discarded.isNotEmpty() }
 
-            assertEquals(listOf("att-1"), mac.discarded)
+            assertEquals(listOf(id), mac.discarded)
             assertFalse(File(dir, id).exists())
+        }
+
+    /** Mac 已经存下、回执还没到就移除了:按手机的编号扔,Mac 上不留 */
+    @Test
+    fun removingJustBeforeTheReplyLeavesNothingOnTheMac() =
+        runBlocking {
+            mac.holdReplies = true
+            uploader.add(listOf(pick("a.png", 10)))
+            awaitUntil { mac.stagedIds.isNotEmpty() }
+
+            uploader.remove(drafts.single().id)
+            awaitUntil { mac.discarded.isNotEmpty() && mac.stagedIds.isEmpty() }
+
+            assertTrue(drafts.isEmpty())
+        }
+
+    /** 排着的那句删掉时正传着:停传,Mac 上不留 */
+    @Test
+    fun releasingAnUnsentWordStopsItsUpload() =
+        runBlocking {
+            session.value = null
+            uploader.add(listOf(pick("a.png", 10)))
+            awaitUntil { settled() }
+            val handed = uploader.handOff(listOf(drafts.single().id))
+            session.value = RemoteSession(channel, "token")
+            mac.holdReplies = true
+            val upload = scope.async { uploader.upload(PendingSend("r", "看", attachments = handed)) {} }
+            awaitUntil { mac.stagedIds.isNotEmpty() }
+
+            uploader.release(handed, unsent = true)
+            awaitUntil { upload.isCompleted && mac.stagedIds.isEmpty() }
+
+            assertTrue(upload.isCancelled)
+            assertEquals(listOf(handed.single().uploadId), mac.discarded)
         }
 
     @Test

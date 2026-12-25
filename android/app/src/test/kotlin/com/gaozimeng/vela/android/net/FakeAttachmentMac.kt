@@ -35,6 +35,11 @@ class FakeAttachmentMac : AttachmentServiceGrpc.AttachmentServiceImplBase() {
     /** Mac 收拾名字 */
     var rename: (String) -> String = { it }
 
+    /** true = 收完存下了,回执扣着不给 */
+    var holdReplies = false
+
+    val stagedIds: Set<String> get() = staged.keys
+
     /** 传好还没发的:client_upload_id → (头里报的名字与大小, 回过的编号) */
     private val staged = ConcurrentHashMap<String, Pair<Pair<String, Long>, String>>()
 
@@ -75,7 +80,7 @@ class FakeAttachmentMac : AttachmentServiceGrpc.AttachmentServiceImplBase() {
                 if (done) return
                 val id = "att-${uploads.size}"
                 staged[received.uploadId] = (received.name to received.size) to id
-                reply(responseObserver, id, received.name)
+                if (!holdReplies) reply(responseObserver, id, received.name)
             }
         }
 
@@ -92,7 +97,8 @@ class FakeAttachmentMac : AttachmentServiceGrpc.AttachmentServiceImplBase() {
         request: DiscardRequest,
         responseObserver: StreamObserver<DiscardReply>,
     ) {
-        discarded += request.attachmentId
+        discarded += request.clientUploadId
+        staged.remove(request.clientUploadId)
         responseObserver.onNext(DiscardReply.getDefaultInstance())
         responseObserver.onCompleted()
     }

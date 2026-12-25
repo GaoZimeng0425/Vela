@@ -17,11 +17,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -70,6 +73,9 @@ class GrpcAttachmentUploader(
     private val copies = ConcurrentHashMap<String, PendingAttachment>()
     private val jobs = ConcurrentHashMap<String, Job>()
 
+    /** 发件箱正在传的那几件;和草稿的 [jobs] 分开,免得 [consume] 把它停掉 */
+    private val sending = ConcurrentHashMap<String, Job>()
+
     override fun add(uris: List<Uri>) {
         uris.forEach { uri ->
             val id = UUID.randomUUID().toString()
@@ -80,11 +86,11 @@ class GrpcAttachmentUploader(
     }
 
     override fun remove(id: String) {
-        jobs.remove(id)?.cancel()
+        val job = jobs.remove(id)?.also { it.cancel() }
         _state.update { drafts -> drafts.filterNot { it.id == id } }
-        val copy = copies.remove(id)
+        val started = copies.remove(id) != null
         files.delete(id)
-        if (copy != null && copy.attachmentId.isNotEmpty()) scope.launch { client.discard(copy.attachmentId) }
+        if (started) discardAfter(job, id)
     }
 
     override fun retry(id: String) {
@@ -137,7 +143,13 @@ class GrpcAttachmentUploader(
                         onProgress(now / PERCENT.toFloat())
                     }
                 }
-                when (val result = client.upload(attachment.source(), report)) {
+                val result =
+                    coroutineScope {
+                        sending[attachment.uploadId] = coroutineContext.job
+                        client.upload(attachment.source(), report)
+                    }
+                sending.remove(attachment.uploadId)
+                when (result) {
                     is UploadResult.Done -> done += attachment.copy(attachmentId = result.attachmentId, shownName = result.name)
                     is UploadResult.Refused -> return Uploaded.Refused("${attachment.label}:${result.reason}")
                     UploadResult.Superseded, UploadResult.Later -> return Uploaded.Later
@@ -154,7 +166,18 @@ class GrpcAttachmentUploader(
     ) {
         attachments.forEach { files.delete(it.uploadId) }
         if (!unsent) return
-        attachments.filter { it.attachmentId.isNotEmpty() }.forEach { scope.launch { client.discard(it.attachmentId) } }
+        attachments.forEach { discardAfter(sending.remove(it.uploadId), it.uploadId) }
+    }
+
+    /** 先把那次上传停下,再让 Mac 扔掉:按手机自己的编号,没收到过回执的也扔得掉 */
+    private fun discardAfter(
+        running: Job?,
+        uploadId: String,
+    ) {
+        scope.launch {
+            running?.cancelAndJoin()
+            client.discard(uploadId)
+        }
     }
 
     private fun run(
