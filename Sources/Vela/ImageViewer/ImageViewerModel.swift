@@ -215,9 +215,9 @@ final class ImageViewerModel {
         close()
     }
 
-    func close() {
+    func close(lands wantsLanding: Bool = true) {
         guard phase != .closing else { return }
-        landing = landingFrame()
+        landing = wantsLanding ? landingFrame() : nil
         let lands = landing != nil
         let seconds = lands ? ImageViewerStyle.closeSeconds : ImageViewerStyle.fadeSeconds
         withAnimation(lands ? ImageViewerStyle.motion(seconds) : fade) {

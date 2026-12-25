@@ -33,8 +33,10 @@ actor AnimatedFrames {
 
     /// 第几帧,以及它要停多久
     func frame(at index: Int) -> (image: CGImage, seconds: Double)? {
-        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        // 在这里就解开,别拖到主线程画的时候;解完从来源里清掉,不把所有帧攒在内存里
+        let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
         guard let image = CGImageSourceCreateImageAtIndex(source, index, options) else { return nil }
+        defer { CGImageSourceRemoveCacheAtIndex(source, index) }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
         let gif = properties?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
         let delay = gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double ?? gif?[kCGImagePropertyGIFDelayTime] as? Double ?? 0

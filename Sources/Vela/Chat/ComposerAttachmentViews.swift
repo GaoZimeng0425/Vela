@@ -89,7 +89,8 @@ private struct AttachmentChip: View {
             Image(nsImage: thumbnail)
                 .resizable()
                 .scaledToFill()
-                .frame(width: ChipFrame.side)
+                .frame(width: ChipFrame.side, height: ChipFrame.side)
+                .contentShape(Rectangle()) // 填满裁切只裁画面,不裁点击区:宽图会盖住旁边那块和它的移除键
         } else {
             FileLabel(icon: item.icon, name: item.attachment.name)
                 .padding(.horizontal, DesignTokens.Spacing.sm)
@@ -129,7 +130,6 @@ private struct ChipFrame: ViewModifier {
             .frame(height: Self.side)
             .background(SurfaceColors.fill, in: shape)
             .clipShape(shape)
-            .contentShape(shape) // 填满裁切的缩略图,裁掉的那部分不接点击(否则盖住旁边那块)
             .overlay(shape.strokeBorder(SurfaceColors.edge, lineWidth: 1))
     }
 }

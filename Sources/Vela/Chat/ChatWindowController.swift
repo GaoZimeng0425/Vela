@@ -84,7 +84,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     private func closeStaleViewer() {
         guard case let .message(conversation, _, _) = viewer.model?.current.place, conversation != feed.conversationID else { return }
-        viewer.close()
+        viewer.close(lands: false) // 这一刻旧缩略图可能还登记着,别飞向旧位置
     }
 
     private func pickAttachments() {
@@ -207,6 +207,15 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     }
 
     private static let autosaveName = "VelaChatWindow"
+
+    /// 切去别的应用或窗口:大图让着的全局 Esc 先还回去,在别处按得动打断
+    func windowDidResignKey(_ notification: Notification) {
+        viewer.releaseEscape()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        viewer.holdEscape()
+    }
 
     func windowWillClose(_ notification: Notification) {
         input.setDropTargeted(false)
