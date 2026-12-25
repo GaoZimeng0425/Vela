@@ -515,13 +515,13 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 
 **状态的字色**:底固定是深的,状态的字照旧与图标同色。「Colors」的「字不染色」,连同「Components」里胶囊按钮、徽标、权限档选择器几条的「字是主色」「颜色只给图标」,都只管 Mac;那几个组件条目里的字色也是 Mac 的。手机上:放行的字是 {colors.green},始终允许与「待放行」是 {colors.amber},「已派」「进行中」是 {colors.blue},「完成」是 {colors.green},「失败」是 {colors.red},拒绝是 {colors.primary};权限档胶囊与面板里的档名,标准档是 {colors.primary},自动放行档是 {colors.orange},只读规划档是 {colors.blue}。
 
-**次级页的页头**:从对话页进去的页(连接状态、任务看板、卡详情、扫码)用同一副页头:左边是返回({components.icon-button}),中间是标题({components.window-title})与一行说明(说明文字的灰,{typography.caption};没有说明就不出这一行),右边可以放一个动作({components.icon-button});左右留 {spacing.lg},页头下面的字与卡都对着这条线。对话页是主页,顶栏是另一副(见 `docs/design/chat-window.md`)。
+**次级页的页头**:从对话页进去的页(连接状态、任务看板、卡详情、会话、扫码)用同一副页头:左边是返回({components.icon-button}),中间是标题({components.window-title})与一行说明(说明文字的灰,{typography.caption};没有说明就不出这一行),右边可以放一个动作({components.icon-button});左右留 {spacing.lg},页头下面的字与卡都对着这条线。对话页是主页,顶栏是另一副(见 `docs/design/chat-window.md`)。
 
 **触控**:画出来的样子照刻度,点得到的范围不小于 48dp(Android 的无障碍准则)。图形不到 48dp 的(图标按钮、胶囊按钮、权限档选择器)往外扩一圈透明的触控区,不把图形放大;相邻两个能点的东西之间至少留 {spacing.sm}。
 
 **控件的状态**:手机没有悬停。按下照「控件的状态」:整颗变淡(不透明度 0.65),带 {motion.micro-interaction} 的短淡入;不用 Material 的水波纹——同一个「按下」全应用一种做法。点不了的不响应按下。
 
-**动效**:三档动效令牌照用,缓动是 CSS 同名曲线的标准定义,与 Mac 一致。系统开了「移除动画」时,照「Motion & Micro-interaction」里「减少动态效果」那一条处理。
+**动效**:三档动效令牌照用,缓动是 CSS 同名曲线的标准定义,与 Mac 一致。会动位置的(换页、从底部升起的面板、放行卡进出、下拉单)用弹簧,不定时长:阻尼 0.9,整页与面板刚度 300,卡与下拉单 700,按钮就地变形 1400;动到一半换了方向,从当下的位置接着走,不从头来。系统开了「移除动画」时,照「Motion & Micro-interaction」里「减少动态效果」那一条处理。
 
 **图标**:SF Symbols 只许用在苹果平台,手机上全应用只用 Material Symbols 的 Rounded 一种样式(圆头收笔,最接近 SF Symbols),不混用别的图标。图标走矢量图这条路:按用到的档把 Material Symbols Rounded 导出成 Compose 的 ImageVector,字重在导出时按档定好,手机照旧不打包任何字体;androidx 自带的 Icons.Rounded 是旧的 Material Icons,不是这一套,也不要混用。大小从手机的四档图标令牌里选({typography.mobile-icon-xs} 到 {typography.mobile-icon-lg}),读作 dp、不随系统字体缩放——图标是控件的一部分,跟着字放大会把按钮和行高撑乱;字重跟着档走。应用的标记仍是帆形 logo,做成白色的矢量图。
 

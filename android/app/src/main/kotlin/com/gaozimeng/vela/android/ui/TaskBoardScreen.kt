@@ -66,6 +66,10 @@ fun TaskBoardScreen(
     onAnswerApproval: ((ApprovalDecision) -> Unit)? = null,
     pendingApprovals: List<ApprovalRequest> = emptyList(),
     onAnswerRequest: ((ApprovalRequest, ApprovalDecision) -> Unit)? = null,
+    /** 答了、回复还没回来的那几张:按钮点不了 */
+    answeringIds: Set<String> = emptySet(),
+    /** 是不是最上面那页:被别的页盖着时不出本地提示,免得两页各出一遍 */
+    onTop: Boolean = true,
 ) {
     val state by model.tasks.collectAsStateWithLifecycle()
     val notice by model.notice.collectAsStateWithLifecycle()
@@ -93,6 +97,7 @@ fun TaskBoardScreen(
                     now = now,
                     pendings = pendings,
                     onAnswer = answer,
+                    answeringIds = answeringIds,
                     onOpenTask = { taskId ->
                         // 交给导航(整合时)或让详情页自己取整份;这里只记下点开的任务号
                         onOpenTask?.invoke(taskId)
@@ -106,7 +111,7 @@ fun TaskBoardScreen(
             }
         }
 
-        notice?.let { value ->
+        notice?.takeIf { onTop }?.let { value ->
             TaskNoticeBar(
                 notice = value,
                 onDismiss = model::dismissNotice,
@@ -168,6 +173,7 @@ private fun BoardList(
     onLoadOlder: () -> Unit,
     modifier: Modifier = Modifier,
     stopping: Set<String> = emptySet(),
+    answeringIds: Set<String> = emptySet(),
 ) {
     val lineage = remember(state.cards, state.olderFinished) { TaskLineage(state) }
     LazyColumn(
@@ -192,6 +198,7 @@ private fun BoardList(
                     onAnswer = onAnswer,
                     lineage = lineage,
                     stopping = stopping,
+                    answeringIds = answeringIds,
                 )
             }
         }
@@ -237,6 +244,9 @@ fun TaskDetailScreen(
     onAnswerApproval: ((ApprovalDecision) -> Unit)? = null,
     /** 点「由…派出」与「它派出的」那几行:进那件的详情 */
     onOpenTask: (String) -> Unit = {},
+    answering: Boolean = false,
+    /** 是不是最上面那页:一步的全文与本地提示只有它出(一叠详情共用一份状态) */
+    onTop: Boolean = true,
 ) {
     LaunchedEffect(taskId) { model.openTask(taskId) }
     val state by model.tasks.collectAsStateWithLifecycle()
@@ -280,12 +290,13 @@ fun TaskDetailScreen(
                         kinship = lineage.kinship(card),
                         onOpenTask = onOpenTask,
                         stopping = taskId in stopping,
+                        answering = answering,
                     )
                 }
             }
         }
 
-        notice?.let { value ->
+        notice?.takeIf { onTop }?.let { value ->
             TaskNoticeBar(
                 notice = value,
                 onDismiss = model::dismissNotice,
@@ -298,9 +309,7 @@ fun TaskDetailScreen(
         }
 
         // 点开的一步:底部弹层
-        stepDetail?.let { value ->
-            TaskStepDetailSheet(detail = value, onClose = model::closeStep)
-        }
+        TaskStepDetailHost(detail = stepDetail.takeIf { onTop }, onClose = model::closeStep)
     }
 }
 
@@ -318,6 +327,7 @@ internal fun TaskDetailList(
     kinship: TaskKinship = TaskKinship.None,
     onOpenTask: (String) -> Unit = {},
     stopping: Boolean = false,
+    answering: Boolean = false,
 ) {
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
@@ -367,12 +377,14 @@ internal fun TaskDetailList(
                 if (isUnfinished(card.column) && onStop != null) {
                     Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-                        CapsuleButton(text = "停止这件任务", onClick = onStop, enabled = !stopping, icon = MaterialSymbols.StopCircle)
+                        StopTwice(step = rememberTwoStep(), enabled = !stopping, onStop = onStop, icon = MaterialSymbols.StopCircle) { press ->
+                            CapsuleButton(text = "停止这件任务", onClick = press, enabled = !stopping, icon = MaterialSymbols.StopCircle)
+                        }
                     }
                 }
                 if (pendingApproval != null && onAnswerApproval != null && pendingApproval.taskId == card.taskId) {
                     Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
-                    TaskApprovalBar(request = pendingApproval, now = now, onAnswer = onAnswerApproval)
+                    TaskApprovalBar(request = pendingApproval, now = now, onAnswer = onAnswerApproval, answering = answering)
                 }
             }
         }

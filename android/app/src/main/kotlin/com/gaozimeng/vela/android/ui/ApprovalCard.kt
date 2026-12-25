@@ -1,5 +1,6 @@
 package com.gaozimeng.vela.android.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,8 +14,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
@@ -22,24 +26,25 @@ import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.approvals.ApprovalEnding
 import com.gaozimeng.vela.android.approvals.ApprovalNotice
 import com.gaozimeng.vela.android.approvals.ApprovalState
+import com.gaozimeng.vela.android.approvals.ENDING_DISPLAY_MS
 import com.gaozimeng.vela.android.approvals.approvalRemainingText
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
-import com.gaozimeng.vela.android.ui.components.CapsuleButton
-import com.gaozimeng.vela.android.ui.components.CodeBlock
 import com.gaozimeng.vela.android.ui.components.GlassCard
 import com.gaozimeng.vela.android.ui.components.PressTarget
+import com.gaozimeng.vela.android.ui.nav.NavMotion
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
 import kotlinx.coroutines.delay
 
 /**
- * 放行卡与它的一叠(对话页输入卡片的上方,docs/design/approval-card.md 的手机版):
+ * 放行卡与它的一叠(对话页在输入条上方;别的页从底部升起,见 ui/nav/ApprovalDock.kt;docs/design/approval-card.md 的手机版):
  * - 挂着的卡按挂出先后,最旧的在最上面;有卡才出。同一张玻璃,靠琥珀的「待放行」徽标与一排按钮提醒人。
- * - 卡上:任务说明一行、问的话、命令块(等宽,空 = 不出)、范围说明(有 alwaysScope 才出)、
- *   一排按钮——拒绝 / 始终允许 / 放行(没有 alwaysScope 时不出中间那个)、剩余时间。
- * - 一张卡结束时,卡上换成结局那句话(如「已在 Mac 上放行」),停四秒再撤(展示时长由流管)。
+ * - 卡上:徽标、剩余时间与「⋯」一行,任务说明一行、问的话、命令块(等宽,空 = 不出;超过六行在块里滚),
+ *   底下拒绝与放行两粒并排占满;「始终允许」与它的范围说明收在「⋯」里(没有 alwaysScope 就没有「⋯」)。
+ * - 一张卡结束时,就在原处换成结局那句话(如「已在 Mac 上放行」),停四秒再撤(展示时长由流管)。
+ * - 来一张长出来、走一张收回去,动到一半能接着走([ApprovalSlots])。
  * - 按下的那一瞬到回复回来之前按钮不可再按([answeringIds] 是正在答的编号)。
  * 剩余时间每半分钟走一格;时刻从 [now] 起算,预览给定值、真机用系统钟。
  */
@@ -72,9 +77,11 @@ fun ApprovalStack(
             tickMs = System.currentTimeMillis()
         }
     }
-    if (state.pending.isEmpty() && state.endings.isEmpty()) return
+    val slots = rememberApprovalSlots(state)
+    NoticeEffects(notice, alone = state.pending.isEmpty(), onDismissNotice)
+    if (slots.isEmpty() && notice == null) return
 
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
+    Column(modifier = modifier.fillMaxWidth()) {
         notice?.let {
             PressTarget(onClick = onDismissNotice, modifier = Modifier.fillMaxWidth()) {
                 Text(
@@ -85,18 +92,42 @@ fun ApprovalStack(
                 )
             }
         }
-        state.pending.forEach { card ->
-            ApprovalCard(
-                card = card,
-                serverOffsetMs = state.serverOffsetMs,
-                answering = card.requestId in answeringIds,
-                highlighted = card.requestId == highlightId,
-                onAnswer = onAnswer,
-                nowMs = tickMs,
-            )
+        slots.forEach { slot ->
+            slots.SlotView(slot) { ending ->
+                if (ending != null) {
+                    ApprovalEndingCard(ending)
+                } else {
+                    val card = slot.card ?: return@SlotView
+                    ApprovalCard(
+                        card = card,
+                        serverOffsetMs = state.serverOffsetMs,
+                        answering = card.requestId in answeringIds,
+                        highlighted = card.requestId == highlightId,
+                        onAnswer = onAnswer,
+                        nowMs = tickMs,
+                    )
+                }
+            }
         }
-        // 结局展示:刚刚结束的那几张(新的在前),停够了由流撤掉
-        state.endings.asReversed().forEach { ApprovalEndingCard(it) }
+    }
+}
+
+/** 没送到的那句提示:出来时震一下;已经没有卡在等了,它自己停一会儿就收,不留到下一张卡来 */
+@Composable
+private fun NoticeEffects(
+    notice: ApprovalNotice?,
+    alone: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val haptics = rememberCardHaptics()
+    LaunchedEffect(notice) {
+        if (notice != null) haptics.reject()
+    }
+    LaunchedEffect(notice, alone) {
+        if (notice != null && alone) {
+            delay(ENDING_DISPLAY_MS)
+            onDismiss()
+        }
     }
 }
 
@@ -110,10 +141,25 @@ fun ApprovalCard(
     onAnswer: (String, ApprovalDecision) -> Unit,
     modifier: Modifier = Modifier,
     nowMs: Long = System.currentTimeMillis(),
+    /** 预览用:「⋯」一出来就点开着 */
+    moreInitiallyOpen: Boolean = false,
 ) {
-    GlassCard(modifier = modifier.fillMaxWidth(), fill = if (highlighted) VelaColors.fillActive else VelaColors.fill) {
+    var moreOpen by rememberSaveable(card.requestId) { mutableStateOf(moreInitiallyOpen) }
+    val fill by animateColorAsState(if (highlighted) VelaColors.fillActive else VelaColors.fill, NavMotion.effects(), label = "cardFill")
+    GlassCard(modifier = modifier.fillMaxWidth(), fill = fill) {
         Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-            PendingBadge()
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
+                PendingBadge()
+                Text(
+                    text = approvalRemainingText(card.deadlineMs, serverOffsetMs, nowMs),
+                    style = VelaType.caption,
+                    color = VelaColors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                ApprovalMore(request = card, open = moreOpen, onToggle = { moreOpen = !moreOpen })
+            }
             // 那件任务的说明一行(通知上也是它);读不出时 Mac 给「读不出」,再空就不出这行
             if (card.taskInstruction.isNotEmpty()) {
                 Text(
@@ -125,48 +171,12 @@ fun ApprovalCard(
                 )
             }
             Text(text = card.question, style = VelaType.body, color = VelaColors.primary)
-            if (card.command.isNotEmpty()) CodeBlock(text = card.command)
-            if (card.hasAlwaysScope()) {
-                Text(
-                    text = card.alwaysScope,
-                    style = VelaType.caption,
-                    color = VelaColors.textSecondary,
-                )
-            }
-            // 三个按钮各占一份宽、居中放着(胶囊按钮自己不拉宽);按下到回复回来之前一起变灰、不可点
-            Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-                val weight = Modifier.weight(1f)
-                CapsuleButton(
-                    text = "拒绝",
-                    onClick = { onAnswer(card.requestId, ApprovalDecision.APPROVAL_DECISION_DENY) },
-                    modifier = weight,
-                    enabled = !answering,
-                )
-                if (card.hasAlwaysScope()) {
-                    CapsuleButton(
-                        text = "始终允许",
-                        onClick = { onAnswer(card.requestId, ApprovalDecision.APPROVAL_DECISION_ALWAYS) },
-                        modifier = weight,
-                        background = VelaColors.amberTint,
-                        tint = VelaColors.amber,
-                        enabled = !answering,
-                    )
-                }
-                CapsuleButton(
-                    text = "放行",
-                    onClick = { onAnswer(card.requestId, ApprovalDecision.APPROVAL_DECISION_ALLOW) },
-                    modifier = weight,
-                    background = VelaColors.greenTint,
-                    tint = VelaColors.green,
-                    enabled = !answering,
-                )
-            }
-            Text(
-                text = approvalRemainingText(card.deadlineMs, serverOffsetMs, nowMs),
-                style = VelaType.caption,
-                color = VelaColors.textTertiary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            ApprovalCommand(card.command)
+            ApprovalActions(
+                request = card,
+                moreOpen = moreOpen,
+                enabled = !answering,
+                onAnswer = { onAnswer(card.requestId, it) },
             )
         }
     }
