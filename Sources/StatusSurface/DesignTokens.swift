@@ -132,6 +132,12 @@ public enum DesignTokens {
             /// colors.mac.blue-light-contrast · #063A82
             public static let blueLightContrast = Color(.sRGB, red: 6 / 255, green: 58 / 255, blue: 130 / 255, opacity: 1.0)
 
+            /// colors.mac.viewer-ground · #000000
+            public static let viewerGround = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 1.0)
+
+            /// colors.mac.viewer-scrim · rgba(0, 0, 0, 0.60)
+            public static let viewerScrim = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.6)
+
         }
     }
 
