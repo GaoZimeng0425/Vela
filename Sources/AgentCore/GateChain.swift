@@ -51,7 +51,10 @@ public struct GateChain: Sendable {
 
     static func card(_ asks: [GateAsk]) -> Card {
         // 同一条命令的几类共用一句问话与命令块,只写一遍
-        let question = unique(asks.map(\.question)).joined(separator: ";")
+        let question = unique(asks.map(\.question)).reduce("") { joined, next in
+            // 前一句是问号收尾的直接接
+            joined.isEmpty || joined.hasSuffix("?") || joined.hasSuffix("?") ? joined + next : "\(joined);\(next)"
+        }
         let detail = asks.lazy.compactMap(\.detail).first
         var scope = unique(asks.map(\.kind.scope)).joined(separator: "、")
         let foreground = asks.contains { $0.refusal != nil }

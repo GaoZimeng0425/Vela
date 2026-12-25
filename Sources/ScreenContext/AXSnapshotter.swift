@@ -528,7 +528,8 @@ struct AXElementHandle: UIElementHandle, @unchecked Sendable {
     var ownerPID: pid_t? { pid }
 
     func gateControls() -> [GateControl] {
-        AXSnapshotter.gateChain(from: element, pid: pid, deadline: .now.advanced(by: AXSnapshotter.gateBudget))
+        let live = AXSnapshotter.gateChain(from: element, pid: pid, deadline: .now.advanced(by: AXSnapshotter.gateBudget))
+        return AXSnapshotter.filled(live, role: role, label: label)
     }
 
     func currentFrame() -> CGRect? {

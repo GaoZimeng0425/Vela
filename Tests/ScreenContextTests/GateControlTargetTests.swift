@@ -64,10 +64,10 @@ struct GateControlTargetTests {
     }
 
     /// 任务目标是备忘录,前台是微信
-    private func run(_ call: ToolCall, _ elements: Elements) async throws -> (asked: [ApprovalRequest], ran: [String]) {
+    private func run(_ call: ToolCall, _ elements: Elements, front: pid_t? = nil) async throws -> (asked: [ApprovalRequest], ran: [String]) {
         let wechat = FrontmostApp(pid: wechatPID, localizedName: "微信", bundleID: "com.tencent.xinWeChat")
         let notes = FrontmostApp(pid: targetPID, localizedName: "备忘录", bundleID: "com.apple.Notes")
-        let target = ActionTarget(recent: { wechat }, running: { _ in notes })
+        let target = ActionTarget(recent: { wechat }, running: { _ in notes }, front: { [front] in front ?? 202 })
         let tools = Tools()
         let approver = Deny()
         let gate = GatedExecutor(
@@ -84,13 +84,12 @@ struct GateControlTargetTests {
         return (approver.asked, tools.ran)
     }
 
-    @Test("目标是备忘录、这一下落在微信的「发送」上:会问,卡上写微信")
+    @Test("目标是备忘录、它就在前台,这一下落在盖住它的微信「发送」上:会问,卡上写微信")
     func clickLandsOnAnotherApp() async throws {
         let elements = Elements()
-        elements.atPoint[wechatPID] = button("发送", bundleID: "com.tencent.xinWeChat", app: "微信")
-        let call = ToolCall(name: "click", args: nowhere.merging(["move_cursor": "true"]) { a, _ in a })
-        let result = try await run(call, elements)
-        #expect(elements.queries == ["point:202"])
+        elements.atPoint[targetPID] = button("发送", bundleID: "com.tencent.xinWeChat", app: "微信")
+        let result = try await run(ToolCall(name: "click", args: nowhere), elements, front: targetPID)
+        #expect(elements.queries == ["point:101"])
         let card = try #require(result.asked.first)
         #expect(card.reason.contains("微信") && card.reason.contains("发送") && !card.reason.contains("备忘录"))
         #expect(card.conversationScope == "在「微信」里发消息")
@@ -106,16 +105,31 @@ struct GateControlTargetTests {
         #expect(result.asked.isEmpty && result.ran == ["click"])
     }
 
-    @Test("回车查默认按钮,空格查焦点控件", arguments: [
-        ("enter", "default:101"), ("cmd+enter", "default:101"), ("space", "focused:101"),
+    @Test("回车查默认按钮与焦点控件,空格查焦点控件", arguments: [
+        ("enter", false, ["default:101", "focused:101"]), ("cmd+enter", true, ["default:101", "focused:101"]),
+        ("enter", true, ["default:101", "focused:101"]), ("space", true, ["focused:101"]),
     ])
-    func keysAskTheRightControl(key: String, query: String) async throws {
+    func keysAskTheRightControl(key: String, onFocus: Bool, queries: [String]) async throws {
         let elements = Elements()
         let delete = button("删除", bundleID: "com.apple.Notes", app: "备忘录")
-        if key == "space" { elements.focused = delete } else { elements.defaultOne = delete }
+        // 网页、Electron 弹窗没有默认按钮,只有焦点
+        if onFocus { elements.focused = delete } else { elements.defaultOne = delete }
         let result = try await run(ToolCall(name: "press_key", args: ["key": key]), elements)
-        #expect(elements.queries == [query])
+        #expect(elements.queries == queries)
         #expect(result.asked.first?.reason.contains("删除") == true && result.ran.isEmpty)
+    }
+
+    @Test("带 ref:活的读不到名字时用快照里记下的角色与名字")
+    func snapshotFallback() {
+        let empty = GateControl(role: "AXButton", label: "", pressable: true, bundleID: "a", appName: "甲")
+        let parent = GateControl(role: "AXGroup", label: "工具栏")
+        for live in [[], [empty, parent]] {
+            let controls = AXSnapshotter.filled(live, role: "AXButton", label: "发送")
+            #expect(controls.first?.label == "发送" && controls.first?.role == "AXButton")
+            #expect(controls.count == max(live.count, 1))
+        }
+        let named = GateControl(role: "AXButton", label: "取消")
+        #expect(AXSnapshotter.filled([named], role: "AXButton", label: "发送") == [named])
     }
 
     @Test("默认按钮不危险就不问;别的键不读控件")
@@ -124,6 +138,6 @@ struct GateControlTargetTests {
         elements.defaultOne = button("好", bundleID: "com.apple.Notes", app: "备忘录")
         #expect(try await run(ToolCall(name: "press_key", args: ["key": "enter"]), elements).asked.isEmpty)
         #expect(try await run(ToolCall(name: "press_key", args: ["key": "tab"]), elements).ran == ["press_key"])
-        #expect(elements.queries == ["default:101"])
+        #expect(elements.queries == ["default:101", "focused:101"])
     }
 }

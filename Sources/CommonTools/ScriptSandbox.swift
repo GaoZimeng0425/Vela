@@ -1,3 +1,4 @@
+import AgentCore
 import Foundation
 import ProcessRunner
 import Synchronization
@@ -91,7 +92,9 @@ final class ScriptSandbox: @unchecked Sendable {
     private func target(for settled: Plan, shell: String, command: String) -> (executable: String, arguments: [String]) {
         switch settled {
         case .enabled(let sandboxExec, let profile):
-            return (sandboxExec, ["-p", profile, shell, "-l", "-c", command])
+            // 命令里没直接写着要打开什么的:脚本文件里藏的 open 一并拦下
+            let limited = ScriptCommand.launchesApps(command) ? profile : profile + "\n(deny lsopen)"
+            return (sandboxExec, ["-p", limited, shell, "-l", "-c", command])
         case .off:
             return (shell, ["-l", "-c", command])
         }
@@ -124,7 +127,9 @@ final class ScriptSandbox: @unchecked Sendable {
     /// 目录:Vela 的配置与凭据 + 同用户进程最常见的提权 / 持久化路;文件:登录 shell 的启动文件
     static let protectedDirectories = [".vela", ".ssh", ".gnupg", ".aws", "Library/Keychains", "Library/LaunchAgents"]
     static let protectedFiles = [".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout",
-                                 ".bashrc", ".bash_profile", ".bash_login", ".profile"]
+                                 ".bashrc", ".bash_profile", ".bash_login", ".profile",
+                                 // 权限档存在这里
+                                 "Library/Preferences/com.gaozimeng.vela.plist"]
 
     /// 连读都封的:手机遥控的令牌,读到就能替用户点审批
     static let protectedSecrets = [".vela/remote-token"]

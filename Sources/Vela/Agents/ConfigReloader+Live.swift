@@ -4,6 +4,14 @@ import Foundation
 import Session
 
 extension ConfigReloader {
+    static func forgettingMCPConsent(_ conversations: ConversationBook,
+                                     reload: () async -> MCPMounting.ReloadReport) async -> MCPMounting.ReloadReport {
+        conversations.forgetAll(prefix: "mcp-tool:") // server 换了,之前同意过的工具重问
+        let report = await reload()
+        conversations.forgetAll(prefix: "mcp-tool:") // 重连要等一会儿:这当口对旧 server 点的同意也不留
+        return report
+    }
+
     /// 组装根用的接线:~/.vela 下的 agents、skills,MCP 重连,钩子规则重读,干活 Agent 换好后按全部类型换默认路由表与规则、装进 hub;
     /// 主 Agent 的配置也换(下一轮生效),挂了 MCP 的按新配置重新接工具目录
     static func live(mcp: MCPMounting, hooks: HookMounting,
@@ -12,10 +20,7 @@ extension ConfigReloader {
                      routes: RouteTableLoader, conversations: ConversationBook) -> ConfigReloader {
         ConfigReloader(.init(
             agentsDirectory: VelaHome.url("agents"), skillsDirectory: VelaHome.url("skills"),
-            reloadMCP: {
-                conversations.forgetAll(prefix: "mcp-tool:") // server 换了,之前同意过的工具重问
-                return await mcp.reload()
-            },
+            reloadMCP: { await forgettingMCPConsent(conversations) { await mcp.reload() } },
             reloadHooks: { hooks.reload() }, makeWorker: makeWorker,
             replaceWorkers: { runners in
                 var routeProblem: String?

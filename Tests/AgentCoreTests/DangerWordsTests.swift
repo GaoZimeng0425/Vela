@@ -5,7 +5,7 @@ import Testing
 @Suite("DangerWords", .timeLimit(.minutes(1)))
 struct DangerWordsTests {
     @Test("发消息", arguments: [
-        "发送", "发送(S)", "发 送", "发\n送", "发\u{200B}送", "确认发布", "发表评论", "立即提交", "群发消息", "发送消息", "提交订单",
+        "发送", "发送(S)", "发 送", "发\n送", "发\u{200B}送", "确认发布", "发表评论", "立即提交", "群发消息", "保存并发布", "发送消息", "提交订单",
         "Send", "SEND…", "Ｓｅｎｄ", "Post", "Publish now", "Submit", "Confirm send", "Yes, send",
     ])
     func send(_ label: String) {
@@ -13,7 +13,8 @@ struct DangerWordsTests {
     }
 
     @Test("删除", arguments: [
-        "删除", "删除 (3)", "删除好友", "删除聊天记录", "删除会话", "删除内容", "清空历史记录", "永久删除", "确认彻底删除", "一键清空", "抹掉",
+        "删除", "删除 (3)", "移除", "清除", "仍要删除", "仍然删除", "现在清空", "继续删除", "确认并删除", "Remove", "Clear all", "Empty Bin", "删除好友", "删除聊天记录",
+        "删除会话", "删除内容", "清空历史记录", "永久删除", "确认彻底删除", "一键清空", "抹掉",
         "移到废纸篓", "不保存", "不存储", "放弃更改", "删除选中", "Delete", "Delete (12)", "Permanently delete",
         "Erase...", "Discard", "Don’t Save", "Don't Save", "Empty Trash", "Move to Trash", "Move to Bin",
     ])
@@ -22,7 +23,8 @@ struct DangerWordsTests {
     }
 
     @Test("付款", arguments: [
-        "付款", "立即支付", "立即购买", "去支付", "确认购买", "下单", "转账", "订阅", "Pay", "Buy now", "Purchase", "Checkout",
+        "付款", "立即支付", "马上支付", "同意并支付", "支付宝支付", "使用支付宝付款", "Place your order", "Complete purchase", "立即购买", "去支付", "确认购买", "下单",
+        "转账", "订阅", "Pay", "Buy now", "Purchase", "Checkout",
         "Subscribe", "Transfer", "Place Order",
     ])
     func pay(_ label: String) {

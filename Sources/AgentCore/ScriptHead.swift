@@ -95,6 +95,13 @@ enum ScriptHead {
 
     private static let prefix = AlwaysRule.scriptPrefix
 
+    /// 只记这一条原文的「始终允许」(踩中危险类的命令用):命令头比整条短的给不了,返回 nil
+    static func wholeRule(_ command: String) -> AlwaysRule? {
+        guard let words = words(in: command), let rule = rule(command) else { return nil }
+        let whole = words.joined(separator: " ")
+        return rule.key == prefix + whole ? AlwaysRule(key: rule.key, scope: scope("这一条命令", whole)) : nil
+    }
+
     /// 词里不经引号也照字面算的字符:文字与数字(含中文路径)、路径与选项里常见的几个符号(含连字符)。别的(含 `%` `!` `^` `#`)
     /// 一律当作 shell 会再解释:宁可少给,不可错给
     private static func isPlain(_ character: Character) -> Bool {

@@ -81,12 +81,26 @@ public enum ScriptCommand {
     /// 不并进 needsForeground——那一条 `run_script` 执行时也在用
     public static func opensInFront(_ command: String) -> Bool {
         ExecutedCommands.list(command).contains { words in
-            guard words.first.map(CommandSegment.name) == "open" else { return false }
-            let own = words.dropFirst().prefix { $0 != "--args" }
-            return !own.contains { word in
-                word == "--background" || word.range(of: #"^-[A-Za-z]*g[A-Za-z]*$"#, options: .regularExpression) != nil
+            let program = words.first.map(CommandSegment.name) ?? ""
+            let arguments = words.dropFirst()
+            switch program {
+            case "open":
+                return !arguments.prefix { $0 != "--args" }.contains { word in
+                    word == "--background" || word.range(of: #"^-[A-Za-z]*g[A-Za-z]*$"#, options: .regularExpression) != nil
+                }
+            case "gh": return arguments.contains("--web")
+            // 给了要打开的东西才开窗口;装插件之类的不算
+            case "code", "cursor":
+                return arguments.contains { !$0.hasPrefix("-") } && !arguments.contains { $0.contains("-extension") }
+            default:
+                return program.hasPrefix("python") && zip(arguments, arguments.dropFirst()).contains { $0 == ("-m", "webbrowser") }
             }
         }
+    }
+
+    /// 命令里有没有直接写着要打开应用或网页(带不带 `-g` 都算):这样的走过了审批,沙箱不拦 LaunchServices
+    public static func launchesApps(_ command: String) -> Bool {
+        opensInFront(command) || ExecutedCommands.list(command).contains { $0.first.map(CommandSegment.name) == "open" }
     }
 
     /// 只拿别人的名字当文字看的程序:参数里出现 osascript 不等于要跑它

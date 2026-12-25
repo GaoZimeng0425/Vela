@@ -290,11 +290,11 @@ public enum CoordinateOwnership {
         LivePointHitTest.topmostForeignPID(at: point, selfWindowBlocks: true)
     }
 
-    /// 一次坐标点击真正接到的应用(点击工具与门控共用):没要前台且目标在后台:目标;
-    /// 其余:该点最上层窗口的属主,取不到退回前台应用
+    /// 一次坐标点击真正接到的应用(点击工具与门控共用):要了前台(工具只肯点目标自己的窗口)、
+    /// 或目标在后台:目标;其余:该点最上层窗口的属主,取不到退回前台应用。`frontmost` 是真正的前台(Vela 也算)
     public static func clickPID(at point: CGPoint, wantsForeground: Bool, landing: pid_t?, frontmost: pid_t?,
                                 ownerPID: (CGPoint) -> pid_t? = ownerPID(at:)) -> pid_t? {
-        if !wantsForeground, let landing, landing != frontmost { return landing }
+        if let landing, wantsForeground || landing != frontmost { return landing }
         return ownerPID(point) ?? frontmost
     }
 }

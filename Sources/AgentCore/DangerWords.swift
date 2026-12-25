@@ -51,10 +51,12 @@ public enum DangerWords {
 
     // MARK: - 中文:可选前缀(可叠)+ 动词 + 可选宾语
 
-    private static let prefixes = ["确认", "确定", "立即", "去", "一键", "全部", "永久", "彻底"]
+    /// 长的排前面:「确认并」先于「确认」
+    private static let prefixes = ["确认并", "同意并", "保存并", "确认", "确定", "仍要", "仍然", "马上", "现在", "继续", "立即",
+                                   "一键", "全部", "永久", "彻底", "去"]
     private static let chineseVerbs: [(DangerKind, [String])] = [
         (.send, ["发送", "发布", "发表", "提交", "群发"]),
-        (.delete, ["删除", "清空", "抹掉", "移到废纸篓", "不保存", "不存储", "放弃更改"]),
+        (.delete, ["删除", "移除", "清除", "清空", "抹掉", "移到废纸篓", "不保存", "不存储", "放弃更改"]),
         (.pay, ["付款", "支付", "购买", "下单", "转账", "订阅"]),
     ]
     /// 是名词不是动作。只用在发消息与付款上:「删除聊天记录」「清空历史记录」正是要问的
@@ -66,7 +68,13 @@ public enum DangerWords {
 
     private static func chineseKind(of text: String) -> DangerKind? {
         if text.hasPrefix("已") || text.hasSuffix("者") || (text.hasSuffix("中") && !text.hasSuffix("选中")) { return nil }
-        if ["支付宝", "订阅号", "删除线"].contains(where: text.contains) { return nil }
+        if ["订阅号", "删除线"].contains(where: text.contains) { return nil }
+        // 「支付宝」是名字:去掉它,剩下的还说要付才算(「使用支付宝付款」)
+        if text.contains("支付宝") {
+            let others = text.replacingOccurrences(of: "支付宝", with: "")
+            let pays = chineseVerbs.contains { $0.0 == .pay && $0.1.contains(where: others.contains) }
+            return pays && !(nounTails + nouns).contains(where: others.hasSuffix) ? .pay : nil
+        }
         var rest = Substring(text)
         while let prefix = prefixes.first(where: { rest.hasPrefix($0) }) { rest = rest.dropFirst(prefix.count) }
         let matched = chineseVerbs.lazy.compactMap { kind, verbs in
@@ -81,12 +89,12 @@ public enum DangerWords {
 
     private static let englishVerbs: [String: DangerKind] = [
         "send": .send, "post": .send, "publish": .send, "submit": .send,
-        "delete": .delete, "erase": .delete, "discard": .delete,
+        "delete": .delete, "remove": .delete, "erase": .delete, "discard": .delete,
         "pay": .pay, "buy": .pay, "purchase": .pay, "checkout": .pay, "subscribe": .pay, "transfer": .pay,
     ]
     private static let englishPhrases: [String: DangerKind] = [
         "don't save": .delete, "empty trash": .delete, "move to trash": .delete, "move to bin": .delete,
-        "place order": .pay,
+        "place order": .pay, "place your order": .pay, "complete purchase": .pay, "clear all": .delete, "empty bin": .delete,
     ]
     private static let modifiers: Set<String> = ["confirm", "permanently", "yes"]
     private static let nounFollowers: Set<String> = ["history", "status", "settings", "options", "failed"]

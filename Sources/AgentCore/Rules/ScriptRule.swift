@@ -23,7 +23,8 @@ public struct ScriptRule: GateRule {
         let background = call.bool("background") == true ? "(放后台,这次任务结束才终止)" : ""
         let interface = ScriptCommand.usesForeground(command) ? "(会操作界面,必要时先把目标应用切到前台)" : ""
         let question = "执行命令?\(Self.warning(risks))\(background)\(interface)"
-        let always = ScriptHead.rule(command)
+        // 危险类只认记了整条原文的:给「gh repo view」点过不等于放过「gh repo delete」
+        let always = risks.isEmpty ? ScriptHead.rule(command) : ScriptHead.wholeRule(command)
         let kinds = risks.isEmpty ? [GateClass(key: "script", scope: "普通命令")] : risks.map(Self.kind)
         return .ask(kinds.map {
             GateAsk(ruleID: AlwaysRule.scriptPrefix + command, kind: $0, always: always, question: question, detail: command)

@@ -13,7 +13,8 @@ extension AXSnapshotter {
 
     public func controls(at point: CGPoint, in pid: pid_t) -> [GateControl] {
         let deadline = ContinuousClock.now.advanced(by: Self.gateBudget)
-        guard !FrontmostApp.isSelf(pid), PidWindows.covers(pid: pid, point: point),
+        // 不要求应用的普通窗口盖住该点:伸出窗口的右键菜单、桌面菜单里的「移到废纸篓」也要认
+        guard !FrontmostApp.isSelf(pid),
               let hit = LivePointHitTest.element(at: point, pid: pid) else { return [] }
         return Self.gateChain(from: hit, pid: pid, deadline: deadline)
     }
@@ -66,6 +67,17 @@ extension AXSnapshotter {
     }
 }
 
+extension AXSnapshotter {
+    /// 带 ref 的控件:活的读不到、或名字是空的,退回快照里记下的角色与名字
+    static func filled(_ live: [GateControl], role: String, label: String) -> [GateControl] {
+        let first = live.first
+        guard first?.label.isEmpty != false, !label.isEmpty else { return live }
+        let snapshot = GateControl(role: role, label: label, isTextInput: SnapshotBuilder.textInputRoles.contains(role),
+                                   pressable: first?.pressable ?? true, bundleID: first?.bundleID, appName: first?.appName)
+        return [snapshot] + live.dropFirst()
+    }
+}
+
 extension ActionTarget {
     /// 这次调用会按到的控件,由近到远。带 ref 按元素,带坐标按真正接到点击的应用,按键查默认按钮或焦点控件
     public func controls(for call: ToolCall, elements: any ElementResolving) -> [GateControl] {
@@ -73,7 +85,10 @@ extension ActionTarget {
         if call.name == "press_key" {
             guard let pid = landing, let chord = call.string("key").flatMap(KeyChord.parse) else { return [] }
             let space = chord.mainKeyCode == KeyChord.namedKeys["space"]
-            return [space ? elements.focusedControl(in: pid) : elements.defaultButton(in: pid)].compactMap { $0 }
+            // 回车两处都看:网页、Electron 的弹窗没有默认按钮
+            let pressed = space ? [elements.focusedControl(in: pid)]
+                : [elements.defaultButton(in: pid), elements.focusedControl(in: pid)]
+            return pressed.compactMap { $0 }
         }
         if let ref = call.string("ref")?.trimmingCharacters(in: .whitespaces), !ref.isEmpty {
             return elements.element(for: ref)?.gateControls() ?? []
