@@ -334,7 +334,7 @@ private fun historyState(): ConversationState {
 
 /** 对话页右上角的菜单,预览里只画、不接去处 */
 internal val previewMenu: @Composable RowScope.() -> Unit = {
-    ChatMenuButton(deviceDetail = "测试的 Mac", onOpenBoard = {}, onOpenConversations = {}, onOpenDevices = {}, onStartOver = {})
+    ChatMenuButton(deviceDetail = "测试的 Mac", onOpenTasks = {}, onOpenConversations = {}, onOpenDevices = {}, onStartOver = {})
 }
 
 /** 对话页 · 空列表 */

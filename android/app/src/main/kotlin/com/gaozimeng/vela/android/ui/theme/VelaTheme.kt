@@ -174,7 +174,7 @@ val GlassBlurRadius: Dp = 20.dp
 val ScrimFade: Dp = DesignTokens.Spacing.xxl.dp
 
 /** 有模糊的系统上,糊开的内容上面再压多实的一层底色:糊开的字仍有明暗,不压的话标题与占位字读着费劲 */
-const val SCRIM_VEIL_ALPHA = 0.72f
+const val SCRIM_VEIL_ALPHA = 0.96f
 
 private val VelaColorScheme: ColorScheme = darkColorScheme(
     primary = VelaColors.primary,

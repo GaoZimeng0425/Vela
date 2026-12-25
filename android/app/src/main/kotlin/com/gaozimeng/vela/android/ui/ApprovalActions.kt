@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,7 +15,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
+import com.gaozimeng.vela.android.approvals.withVisibleMarks
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import com.gaozimeng.vela.android.ui.components.CapsuleButton
@@ -39,7 +43,29 @@ internal const val APPROVAL_COMMAND_LINES = 6
 /** 要放行的那条命令;没有就不出 */
 @Composable
 internal fun ApprovalCommand(command: String) {
-    if (command.isNotEmpty()) CodeBlock(text = command, visibleLines = APPROVAL_COMMAND_LINES)
+    if (command.isNotEmpty()) CodeBlock(text = command.withVisibleMarks(), visibleLines = APPROVAL_COMMAND_LINES)
+}
+
+/** 这张卡要放行的东西(命令;没有命令的是问的话)眼前还看不看得见:整个滚出去了,它的按钮点了不算 */
+internal class CommandSight {
+    var seen = true
+}
+
+/** 问的话与命令块;[sight] 盯着其中要放行的那一块 */
+@Composable
+internal fun ApprovalAsked(
+    question: String,
+    command: String,
+    sight: CommandSight,
+) {
+    val watched = Modifier.onGloballyPositioned { sight.seen = it.boundsInWindow().height > 0f }
+    Text(
+        text = question.withVisibleMarks(),
+        style = VelaType.body,
+        color = VelaColors.primary,
+        modifier = if (command.isEmpty()) watched else Modifier,
+    )
+    if (command.isNotEmpty()) Box(watched) { ApprovalCommand(command) }
 }
 
 /** 卡上的「⋯」:点开露出「始终允许」,再点收起。说不清范围的(没有 alwaysScope)不出 */
@@ -70,11 +96,12 @@ internal fun ApprovalActions(
     enabled: Boolean,
     onAnswer: (ApprovalDecision) -> Unit,
     modifier: Modifier = Modifier,
+    sight: CommandSight? = null,
 ) {
     val haptics = rememberHaptics()
     val gate = rememberAnswerGate()
     val answer: (ApprovalDecision) -> Unit = { decision ->
-        if (gate.counts) {
+        if (gate.counts && sight?.seen != false) {
             if (decision == ApprovalDecision.APPROVAL_DECISION_DENY) haptics.reject() else haptics.confirm()
             onAnswer(decision)
         }
@@ -86,7 +113,7 @@ internal fun ApprovalActions(
             exit = shrinkVertically(velaSpatial()) + fadeOut(velaEffects()),
         ) {
             Column(Modifier.padding(bottom = DesignTokens.Spacing.sm.dp)) {
-                Text(text = request.alwaysScope, style = VelaType.caption, color = VelaColors.textSecondary)
+                Text(text = request.alwaysScope.withVisibleMarks(), style = VelaType.caption, color = VelaColors.textSecondary)
                 CapsuleButton(
                     text = "始终允许",
                     onClick = { answer(ApprovalDecision.APPROVAL_DECISION_ALWAYS) },

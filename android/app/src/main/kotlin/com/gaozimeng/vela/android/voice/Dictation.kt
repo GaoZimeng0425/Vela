@@ -54,6 +54,32 @@ interface DictationListener {
 
     /** 没听成,给一句人话 */
     fun onError(text: String)
+
+    /** 只是这一段没出话(没听清、等太久没人说):按住说话时接着听,别处当没听成 */
+    fun onSilence(text: String) = onError(text)
+
+    /** 手机这边识别服务自己没接住(客户端出错、正忙),常见于空的一段;网络、音频、服务端的错不走这里 */
+    fun onClientError(text: String) = onError(text)
+}
+
+/** 一段识别怎么收的尾 */
+sealed interface DictationEnd {
+    data object Done : DictationEnd
+
+    /** 这一段没出话 */
+    data class Silent(val reason: String) : DictationEnd
+
+    /** [clientSide]:是 [DictationListener.onClientError] 那一类 */
+    data class Failed(val reason: String, val clientSide: Boolean = false) : DictationEnd
+}
+
+/** 要跟到底的那一方(按住说话,见 [TalkSession]):一段怎么收的、听写被别人停了没有 */
+interface DictationObserver {
+    /** 一段收尾。回真 = 这件事接手了,控制器不再另报出错 */
+    fun ended(end: DictationEnd): Boolean
+
+    /** 被 [DictationController.stop](停收音)或 [DictationController.discard]([discarded],这一次作废)了 */
+    fun stopped(discarded: Boolean)
 }
 
 /** 没有麦克风权限时给的那一句(按下时系统没给、识别服务报没权限,都是它) */
@@ -72,6 +98,14 @@ class DictationController(private val engine: DictationEngine) {
 
     /** 一段没听成时给一句人话(对话页的末尾提示行) */
     var onFailed: ((String) -> Unit)? = null
+
+    var observer: DictationObserver? = null
+
+    /** 停了收音、整句还没到:这时另开一次,上一次的最后一段就丢了 */
+    val awaitingResult: Boolean get() = current != null && _state.value !is DictationState.Listening
+
+    /** 在等整句,而这一次还一个字都没写进输入框:现在另开,这一句就什么都不剩 */
+    val awaitingWords: Boolean get() = awaitingResult && current?.wrote == false
 
     /** 还没收尾的那一次听写(在听,或停了收音、整句还没到);收尾、出错、作废之后是 null */
     private var current: Session? = null
@@ -94,6 +128,7 @@ class DictationController(private val engine: DictationEngine) {
         override fun onFinal(text: String) {
             if (!finish()) return
             if (text.isNotBlank()) write(text)
+            observer?.ended(DictationEnd.Done)
         }
 
         private fun write(text: String) {
@@ -106,8 +141,17 @@ class DictationController(private val engine: DictationEngine) {
             if (current === this && _state.value is DictationState.Listening) _state.value = DictationState.Listening(level)
         }
 
-        override fun onError(text: String) {
-            if (finish()) onFailed?.invoke(text)
+        override fun onError(text: String) = fail(DictationEnd.Failed(text), text)
+
+        override fun onSilence(text: String) = fail(DictationEnd.Silent(text), text)
+
+        override fun onClientError(text: String) = fail(DictationEnd.Failed(text, clientSide = true), text)
+
+        private fun fail(
+            end: DictationEnd,
+            text: String,
+        ) {
+            if (finish() && observer?.ended(end) != true) onFailed?.invoke(text)
         }
 
         /** 这一次到头了;早就不是当前这一次的回假 */
@@ -139,6 +183,7 @@ class DictationController(private val engine: DictationEngine) {
 
     /** 说完了:停止收音,已经听到的识别完照样接进输入框。没在听就什么都不做 */
     fun stop() {
+        observer?.stopped(discarded = false)
         if (_state.value !is DictationState.Listening) return
         _state.value = DictationState.Idle
         engine.stop()
@@ -159,6 +204,7 @@ class DictationController(private val engine: DictationEngine) {
         current = null
         _state.value = DictationState.Idle
         engine.cancel()
+        observer?.stopped(discarded = true)
     }
 
     /** 离开组合:没收尾的一并作废 */
@@ -216,7 +262,13 @@ class SystemDictationEngine(private val context: Context) : DictationEngine {
 
             override fun onError(error: Int) {
                 Log.w(TAG, "听写出错:$error")
-                listener.onError(errorText(error))
+                when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> listener.onSilence(errorText(error))
+
+                    SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> listener.onClientError(errorText(error))
+
+                    else -> listener.onError(errorText(error))
+                }
             }
 
             override fun onBeginningOfSpeech() = Unit
