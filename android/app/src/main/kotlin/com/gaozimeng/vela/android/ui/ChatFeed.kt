@@ -22,11 +22,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.chat.ChatNotice
 import com.gaozimeng.vela.android.chat.FeedItem
+import com.gaozimeng.vela.android.proto.Attachment
 import com.gaozimeng.vela.android.proto.InputMark
 import com.gaozimeng.vela.android.proto.Row
 import com.gaozimeng.vela.android.proto.Source
@@ -83,7 +85,7 @@ fun FeedItemView(
 
         // 正在流式写的草稿:与写完之后同一个气泡,写完换成真行时字不挪位
         is FeedItem.Draft ->
-            ReplyBubble(text = stableDraft(item.text), selectable = false, modifier = modifier)
+            ReplyBubble(text = stableDraft(item.text), selectable = false, footnote = if (item.timed) "" else null, modifier = modifier)
 
         // 进行中:点它滚回底,与「滚回底部恢复跟随」同一件事
         FeedItem.Running ->
@@ -130,7 +132,9 @@ private fun RowView(
     when (row.kindCase) {
         Row.KindCase.USER ->
             UserBubble(
-                text = row.user.text,
+                // 带附件的话读 plain_text:text 末尾夹着给旧手机看的附件名
+                text = if (row.user.attachmentsCount > 0) row.user.plainText else row.user.text,
+                attachments = row.user.attachmentsList,
                 // 来源不是「手机」「打字」才标(Mac 的做法);名字用 Mac 下发的 source_label
                 sourceLabel =
                 if (row.user.source == Source.SOURCE_PHONE || row.user.source == Source.SOURCE_TEXT) {
@@ -139,13 +143,14 @@ private fun RowView(
                     row.user.sourceLabel
                 },
                 markLabel = markLabelOf(row),
+                time = timeOf(row),
                 modifier = modifier.padding(top = TurnGap, bottom = DesignTokens.Spacing.xs.dp),
                 selectable = true,
             )
 
         // 回复占满宽度:手机本来就窄,再空出一截,一行放不下几个字
         Row.KindCase.ASSISTANT ->
-            ReplyBubble(text = row.assistant.markdown, selectable = true, modifier = modifier)
+            ReplyBubble(text = row.assistant.markdown, selectable = true, footnote = timeOf(row), modifier = modifier)
 
         Row.KindCase.TOOL -> ToolRowView(row, modifier)
 
@@ -159,9 +164,9 @@ private fun RowView(
             )
 
         Row.KindCase.EVENT_LABEL ->
-            // 来源标签行:一行小字「来源 · 标题」
+            // 来源标签行:一行小字「来源 · 标题」,时间接在标题后面
             Text(
-                text = "${row.eventLabel.sourceLabel} · ${row.eventLabel.title}",
+                text = footnoteLine(row.eventLabel.sourceLabel, row.eventLabel.title, timeOf(row)),
                 style = VelaType.caption,
                 color = VelaColors.textTertiary,
                 modifier = modifier.fillMaxWidth().padding(top = TurnGap, bottom = DesignTokens.Spacing.xs.dp),
@@ -212,7 +217,10 @@ internal fun UserBubble(
     markLabel: String?,
     modifier: Modifier = Modifier,
     selectable: Boolean = false,
+    time: String? = null,
+    attachments: List<Attachment> = emptyList(),
 ) {
+    val footnote = footnoteLine(markLabel, sourceLabel, time)
     Row(modifier.fillMaxWidth()) {
         Spacer(Modifier.weight(1f))
         Column(
@@ -220,14 +228,21 @@ internal fun UserBubble(
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp),
         ) {
-            Bubble(fill = VelaColors.fillActive, modifier = Modifier) {
-                Selectable(selectable) { Text(text = text, style = VelaType.body, color = VelaColors.primary) }
-            }
-            if (!sourceLabel.isNullOrBlank()) {
-                Text(text = sourceLabel, style = VelaType.caption, color = VelaColors.textTertiary)
-            }
-            if (!markLabel.isNullOrBlank()) {
-                Text(text = markLabel, style = VelaType.caption, color = VelaColors.textTertiary)
+            // 附件各是一项(图点得开),不并进下面那一项里
+            if (attachments.isNotEmpty()) MessageAttachments(attachments)
+            // 话与下面那一行念成一项
+            Column(
+                if (time == null) Modifier else Modifier.semantics(mergeDescendants = true) {},
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp),
+            ) {
+                // 只附了文件没打字:不画空气泡
+                if (text.isNotBlank()) {
+                    Bubble(fill = VelaColors.fillActive, modifier = Modifier) {
+                        Selectable(selectable) { Text(text = text, style = VelaType.body, color = VelaColors.primary) }
+                    }
+                }
+                if (footnote.isNotEmpty()) Footnote(footnote)
             }
         }
     }
@@ -238,12 +253,35 @@ internal fun UserBubble(
 private fun ReplyBubble(
     text: String,
     selectable: Boolean,
+    footnote: String?,
     modifier: Modifier = Modifier,
 ) {
-    Bubble(fill = VelaColors.fill, modifier = modifier.fillMaxWidth().padding(vertical = DesignTokens.Spacing.xs.dp)) {
-        Selectable(selectable) { MarkdownText(text = text) }
+    // 有时间的回复与时间念成一项;没有的不并,长回复里的段落照旧一段段念
+    val merged = if (footnote.isNullOrEmpty()) Modifier else Modifier.semantics(mergeDescendants = true) {}
+    Column(
+        modifier.fillMaxWidth().padding(vertical = DesignTokens.Spacing.xs.dp).then(merged),
+        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp),
+    ) {
+        Bubble(fill = VelaColors.fill, modifier = Modifier.fillMaxWidth()) {
+            Selectable(selectable) { MarkdownText(text = text) }
+        }
+        // 空串:还在写,先把这一行占着
+        if (footnote != null) Footnote(footnote)
     }
 }
+
+/** 气泡下面那一行小字(DESIGN.md `components.input-mark`) */
+@Composable
+private fun Footnote(text: String) {
+    Text(text = text, style = VelaType.caption, color = VelaColors.textSecondary)
+}
+
+/** 标记、来源、时间这几样接成一行,用「·」隔开,没有的不占位 */
+private fun footnoteLine(vararg parts: String?): String = parts.filterNot { it.isNullOrBlank() }.joinToString(" · ")
+
+/** 这一行下面写的时间;Mac 没给(0)就不写 */
+@Composable
+private fun timeOf(row: Row): String? = if (row.timeMs > 0) messageTimeLabel(row.timeMs, LocalToday.current) else null
 
 /** 写完的话长按能选、能复制(系统的选择菜单里「全选」再「复制」就是整条);还在写的不给选 */
 @Composable

@@ -41,6 +41,9 @@ ICONS = [
     # 输入条(2026-12-23 照 Claude 手机应用的 Composer 重画):左边一粒「+」,有字时最右是「向上箭头」的发送键
     ("add", 500, "icon-md"),
     ("arrow_upward", 500, "icon-md"),
+    # 消息里的附件:文件与文件夹(Mac 用系统的文件图标)
+    ("description", 500, "icon-md"),
+    ("folder", 500, "icon-md"),
 ]
 
 OUT = (

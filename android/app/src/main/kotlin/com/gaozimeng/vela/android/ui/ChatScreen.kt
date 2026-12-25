@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.union
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -26,6 +27,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -108,6 +110,8 @@ fun ChatScreen(
     onConnect: () -> Unit = {},
     /** 输入条上方的「现在」条(ui/now);没接(预览)就没有 */
     nowBar: @Composable () -> Unit = {},
+    /** 现在几点:消息下面写「14:32」还是「昨天 14:32」照它 */
+    clock: () -> Long = System::currentTimeMillis,
 ) {
     val chatState by chat.chat.collectAsStateWithLifecycle()
     val pending by chat.pending.collectAsStateWithLifecycle()
@@ -166,6 +170,13 @@ fun ChatScreen(
     val keyboard = WindowInsets.navigationBars.union(WindowInsets.ime)
     val bottomClear = with(density) { (inputBarHeight + keyboard.getBottom(density)).toDp() }
 
+    // 看大图:记着是哪一张,不挂在列表那一行上——新消息把那一行顶出屏幕也不关
+    val thumbnails = LocalThumbnails.current
+    var viewing by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(covered) { if (covered) viewing = null }
+    viewing?.let { id -> thumbnails?.let { PictureViewer(id, it, onClose = { viewing = null }) } }
+    val today = rememberToday(clock)
+
     Box(modifier.fillMaxSize().background(VelaColors.backdrop)) {
         if (chatState.rows.isEmpty() && pending.isEmpty()) {
             // 空列表说这里会出现什么(DESIGN.md「Voice & Content Strategy」的「空与错」)。
@@ -180,27 +191,29 @@ fun ChatScreen(
                 )
             }
         }
-        FeedList(
-            scroll = scroll,
-            feed = feed,
-            more = chatState.more,
-            topClear = topClear,
-            bottomClear = bottomClear,
-            onLoadOlder = chat::loadOlder,
-            onToggle = chat::toggle,
-            onDismissNotice = chat::dismissNotice,
-            onResend = chat::resend,
-            onDiscard = chat::discard,
-            now = now,
-            taskCard = taskCard,
-            onOpenTask = onOpenTask,
-            taskKinship = taskKinship,
-            modifier = Modifier
-                .fillMaxSize()
-                .then(behindPicker)
-                .endEditingOnTap(focusManager, dictation)
-                .recordForScrim(layer, blurEnabled),
-        )
+        CompositionLocalProvider(LocalToday provides today, LocalOpenPicture provides { viewing = it.thumbnailId }) {
+            FeedList(
+                scroll = scroll,
+                feed = feed,
+                more = chatState.more,
+                topClear = topClear,
+                bottomClear = bottomClear,
+                onLoadOlder = chat::loadOlder,
+                onToggle = chat::toggle,
+                onDismissNotice = chat::dismissNotice,
+                onResend = chat::resend,
+                onDiscard = chat::discard,
+                now = now,
+                taskCard = taskCard,
+                onOpenTask = onOpenTask,
+                taskKinship = taskKinship,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(behindPicker)
+                    .endEditingOnTap(focusManager, dictation)
+                    .recordForScrim(layer, blurEnabled),
+            )
+        }
 
         LatestPill(
             visible = awayFromLatest,

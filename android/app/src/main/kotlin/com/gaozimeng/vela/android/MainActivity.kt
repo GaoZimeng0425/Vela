@@ -14,6 +14,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,6 +35,7 @@ import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.service.ApprovalWatchService
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
 import com.gaozimeng.vela.android.ui.ApprovalNoticeHaptics
+import com.gaozimeng.vela.android.ui.LocalThumbnails
 import com.gaozimeng.vela.android.ui.ScanPairScreen
 import com.gaozimeng.vela.android.ui.StartScreen
 import com.gaozimeng.vela.android.ui.StatusScreen
@@ -76,15 +78,17 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             VelaTheme {
-                VelaApp(
-                    model = model,
-                    chat = app.chat,
-                    tasks = app.taskBoard,
-                    commands = app.commands,
-                    approvals = app.approvals,
-                    onChatPage = { ensureNotificationPermission() },
-                    onPulseApprovals = app::pulseApprovals,
-                )
+                CompositionLocalProvider(LocalThumbnails provides app.thumbnails) {
+                    VelaApp(
+                        model = model,
+                        chat = app.chat,
+                        tasks = app.taskBoard,
+                        commands = app.commands,
+                        approvals = app.approvals,
+                        onChatPage = { ensureNotificationPermission() },
+                        onPulseApprovals = app::pulseApprovals,
+                    )
+                }
             }
         }
     }
