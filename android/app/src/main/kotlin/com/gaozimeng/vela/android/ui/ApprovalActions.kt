@@ -10,9 +10,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.approvals.withVisibleMarks
@@ -22,6 +25,7 @@ import com.gaozimeng.vela.android.ui.components.CapsuleButton
 import com.gaozimeng.vela.android.ui.components.CodeBlock
 import com.gaozimeng.vela.android.ui.components.rememberHaptics
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
+import com.gaozimeng.vela.android.ui.theme.TouchTarget
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
 
@@ -39,9 +43,24 @@ internal fun ApprovalCommand(command: String) {
     if (command.isNotEmpty()) CodeBlock(text = command.withVisibleMarks(), visibleLines = APPROVAL_COMMAND_LINES)
 }
 
-/** 这张卡要放行的东西(命令;没有命令的是问的话)眼前还看不看得见:整个滚出去了,它的按钮点了不算 */
+/**
+ * 要放行的东西至少露出这么高才算看过:一整行命令连上下内边距那么高,露一条边认不出是什么。
+ * 整块比这矮的,要露整块。
+ */
+private val CommandSeenHeight = TouchTarget - DesignTokens.Spacing.sm.dp
+
+/** 这张卡要放行的东西(命令;没有命令的是问的话)眼前还看不看得见:露得不够 [CommandSeenHeight],它的按钮点了不算 */
 internal class CommandSight {
-    var seen = true
+    /** 盯着的那一块;量在点的那一刻,放行区自己变高变矮、那一块没挪位也算得准 */
+    var block: LayoutCoordinates? = null
+    var enough = 0f
+
+    val seen: Boolean
+        get() {
+            val at = block?.takeIf { it.isAttached } ?: return true
+            // 半个像素的余量:裁切后的高是浮点算出来的
+            return at.boundsInWindow().height >= minOf(at.size.height.toFloat(), enough) - 0.5f
+        }
 }
 
 /**
@@ -55,7 +74,8 @@ internal fun ApprovalAsked(
     sight: CommandSight,
 ) {
     val command = request.command
-    val watched = Modifier.onGloballyPositioned { sight.seen = it.boundsInWindow().height > 0f }
+    sight.enough = with(LocalDensity.current) { CommandSeenHeight.toPx() }
+    val watched = Modifier.onGloballyPositioned { sight.block = it }.testTag("approval-asked")
     Text(
         text = request.question.withVisibleMarks(),
         style = VelaType.body,
@@ -103,7 +123,7 @@ private fun ApprovalScopes(request: ApprovalRequest) {
 /**
  * 卡底的选择:一行两粒、占满;最长的那个标签半行放不下(字放大、屏窄)就一粒一行,不把字折成两行。
  * 按下到回复回来之前([enabled] 为假)几粒一起变灰、不可点;刚出现、刚被挪了位时点了不算([AnswerGate])。
- * 要放行的那件事整个滚出了眼前([sight])时点了也不算,说一声让人先看。
+ * 要放行的那件事在眼前露得不够([sight])时点了也不算,说一声让人先看。
  */
 @Composable
 internal fun ApprovalActions(
@@ -127,7 +147,9 @@ internal fun ApprovalActions(
         if (decision == ApprovalDecision.APPROVAL_DECISION_DENY) haptics.reject() else haptics.confirm()
         onAnswer(decision)
     }
-    PairedRows(modifier.fillMaxWidth().answerGate(gate)) {
+    val room = LocalApprovalRoomKept.current
+    val above = with(LocalDensity.current) { (CommandSeenHeight + DesignTokens.Spacing.sm.dp).roundToPx() }
+    PairedRows(modifier.fillMaxWidth().answerGate(gate), onHeight = { room?.card = above + it }) {
         choicesOf(request).forEach { choice ->
             CapsuleButton(
                 text = choice.label,
@@ -148,6 +170,7 @@ internal fun ApprovalActions(
 @Composable
 private fun PairedRows(
     modifier: Modifier = Modifier,
+    onHeight: (Int) -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     Layout(content = content, modifier = modifier) { measurables, constraints ->
@@ -161,7 +184,9 @@ private fun PairedRows(
                 row.map { it.measure(Constraints.fixedWidth(each)) }
             }
         val heights = rows.map { row -> row.maxOf { it.height } }
-        layout(width, heights.sum() + gap * (rows.size - 1).coerceAtLeast(0)) {
+        val height = heights.sum() + gap * (rows.size - 1).coerceAtLeast(0)
+        onHeight(height)
+        layout(width, height) {
             var y = 0
             rows.forEachIndexed { index, row ->
                 var x = 0

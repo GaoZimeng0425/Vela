@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -93,12 +94,15 @@ internal fun ComposerSurface(
     tray: @Composable () -> Unit,
     /** 没压过的附件块大约多高(没有附件是 0):决定用哪一种时不必两种都组合出来 */
     trayHeight: Dp,
+    /** 草稿与附件;一变就从拖开的地方回到底下,看得见正在打的那一行 */
+    edited: Any,
     modifier: Modifier = Modifier,
 ) {
     val kept = LocalApprovalRoomKept.current
     // 压到最矮还放不下时,附件与文字那一块在里面滚:[pulled] 是往下拖出来多少,[hidden] 是量出来顶上藏了多少
     var pulled by remember { mutableFloatStateOf(0f) }
     val hidden = remember { intArrayOf(0) }
+    LaunchedEffect(edited) { pulled = 0f }
     val drag =
         rememberScrollableState { delta ->
             val next = (pulled + delta).coerceIn(0f, hidden[0].toFloat())
@@ -134,10 +138,11 @@ internal fun ComposerSurface(
             val chipFloor = minOf(shortest + inset * 2, room).coerceAtLeast(row)
             val chipBox = chips.first().measure(Constraints(maxWidth = chipRoom.coerceAtLeast(chipFloor), minHeight = row, maxHeight = row))
             // 能用多高:给放行卡留的那一块扣掉。按钮那一行、一行输入框加附件块放不下时,附件块换矮的
-            val spared = if (trayHeight > 0.dp) kept.intValue else 0
+            val spared = if (trayHeight > 0.dp) kept?.px ?: 0 else 0
             val most = if (constraints.hasBoundedHeight) (constraints.maxHeight - spared).coerceAtLeast(0) else Constraints.Infinity
             val fixed = edge * 2 + row * 2
             val compact = fixed + trayEdge + trayHeight.roundToPx() > most
+            kept?.squeezed = compact && trayHeight > 0.dp
             val top = if (compact) edge else trayEdge
             // 附件块看给它的高度决定画哪一种
             val trayRoom = if (compact) ComposerButtonSize.roundToPx() else Constraints.Infinity

@@ -389,6 +389,7 @@ internal fun ComposerBar(
         val trayHeight = trayHeightOf(tray)
         ComposerSurface(
             trayHeight = trayHeight,
+            edited = field to tray.size,
             tall = tall,
             hintWidth = hintWidth,
             plus = {
