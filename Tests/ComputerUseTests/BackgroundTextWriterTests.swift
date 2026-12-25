@@ -10,7 +10,7 @@ struct BackgroundTextWriterTests {
         private let lock = NSLock()
         private var text: String?
         var subroleName: String?
-        var roleName = "AXTextArea"
+        var roleName: String? = "AXTextArea"
         var acceptsSelected = true
         var acceptsValue = true
         var acceptsKeys = true
@@ -30,7 +30,8 @@ struct BackgroundTextWriterTests {
 
         func role() -> String? { roleName }
         func subrole() -> String? { subroleName }
-        func selectedText() -> String? { nil }
+        var selection: String?
+        func selectedText() -> String? { selection }
         func value() -> String? {
             lock.withLock {
                 reads += 1
@@ -112,6 +113,59 @@ struct BackgroundTextWriterTests {
         secure.subroleName = "AXSecureTextField"
         #expect(await type("a", into: secure).effect == .rejected)
         #expect(secure.writes.isEmpty)
+        // role 就写着密码框的、读不到角色的同样拒
+        for role in ["AXSecureTextField", nil] as [String?] {
+            let field = Field("")
+            field.roleName = role
+            #expect(await type("a", into: field).effect == .rejected)
+            #expect(field.writes.isEmpty)
+        }
+    }
+
+    @Test("后台逐键发送不收控制字符与制表符", arguments: ["a\tb", "a\u{0F}", "a\u{1B}", "a\u{7F}", "a\u{85}"])
+    func controlCharactersNotTyped(text: String) async {
+        let field = Field("x")
+        #expect(await type(text, into: field, hostile: true).effect == .rejected)
+        #expect(field.writes.isEmpty)
+    }
+
+    @Test("目标是 Vela 自己:不写、不全选、不碰菜单与滚动条")
+    func neverOwnProcess() async {
+        let own = ProcessInfo.processInfo.processIdentifier
+        let field = Field("x")
+        let writer = BackgroundTextWriter(system: System(field: field), poster: Poster(field: field))
+        #expect(await writer.type("a", pid: own).effect == .rejected)
+        #expect(await writer.selectAll(pid: own) == nil)
+        #expect(field.writes.isEmpty && field.selectedRange() == nil)
+        let touched = Touched()
+        let actions = LiveBackgroundActions(writer: writer, menu: { _, _ in touched.add("menu"); return nil },
+                                            bar: { _, _, _ in touched.add("bar"); return nil })
+        _ = await actions.pressMenuShortcut("cmd+c", pid: own)
+        _ = await actions.scrollBar(pid: own, at: .zero, dyLines: 1)
+        #expect(touched.all.isEmpty)
+        #expect(!CGEventPoster.addressable(own))
+        #expect(CGEventPoster.addressable(1))
+    }
+
+    final class Touched: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [String] = []
+        func add(_ item: String) { lock.withLock { items.append(item) } }
+        var all: [String] { lock.withLock { items } }
+    }
+
+    @Test("没带 ref、框里原来有字:结果写明原来几个字、接在后面还是替换了选区")
+    func existingTextNoted() async {
+        func run(_ field: Field, note: Bool) async -> String {
+            await BackgroundTextWriter(system: System(field: field), poster: Poster(field: field))
+                .type("ab", pid: 1, noteExisting: note).detail
+        }
+        #expect(await run(Field("旧内容"), note: true).contains("输入框里原来就有 3 字,这次接在后面"))
+        let selected = Field("旧内容")
+        selected.selection = "内容"
+        #expect(await run(selected, note: true).contains("原来就有 3 字,这次替换了选区"))
+        #expect(await !run(Field(""), note: true).contains("原来就有"))
+        #expect(await !run(Field("旧"), note: false).contains("原来就有"))
     }
 
     @Test("写选区成功:confirmed;读不到值:delivered,且不再补")

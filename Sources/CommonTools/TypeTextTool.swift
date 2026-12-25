@@ -58,7 +58,7 @@ public struct TypeTextTool: AgentTool {
             return await typeIfStillFront(text, owner: handle?.ownerPID)
         case .background(let app):
             if let ref, let handle, let refusal = await focus(handle, ref: ref, pid: app.pid) { return refusal }
-            return await typing.type(text, inBackground: app.pid)
+            return await typeBehind(text, app: app, noteExisting: ref == nil)
         }
     }
 
@@ -66,9 +66,18 @@ public struct TypeTextTool: AgentTool {
     private func typeIfStillFront(_ text: String, owner: pid_t?) async -> ToolResult {
         switch await foreground.route(owner: owner) {
         case .front: await typing.type(text)
-        case .background(let app): await typing.type(text, inBackground: app.pid)
+        case .background(let app): await typeBehind(text, app: app, noteExisting: owner == nil)
         case .refused(let refusal): refusal
         }
+    }
+
+    /// 后台打字:结果里写明打进了哪个应用
+    private func typeBehind(_ text: String, app: FrontmostApp, noteExisting: Bool) async -> ToolResult {
+        let result = await typing.type(text, inBackground: app.pid, noteExisting: noteExisting)
+        let name = AppName.clean(app.localizedName ?? app.bundleID)
+        guard result.ok, !name.isEmpty else { return result }
+        return ToolResult(ok: result.ok, detail: "\(result.detail)(打进的是「\(name)」)", image: result.image,
+                          effect: result.effect)
     }
 
     /// 聚焦输入框:AX 聚焦不行就定向点它中心再核对一次;还不行就不打(打进别处比打不进糟)。不动真鼠标
@@ -97,6 +106,8 @@ public struct TypeTextTool: AgentTool {
             if !handle.focus() {
                 guard let frame = handle.currentFrame() else { return ToolResult(effect: .rejected, detail: "\(ref) 已不在屏幕上") }
                 guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
+                let center = CGPoint(x: frame.midX, y: frame.midY)
+                if let refusal = foreground.refuseIfPointNotOnTarget(center, owner: handle.ownerPID) { return refusal }
                 _ = await poster.click(x: frame.midX, y: frame.midY, button: "left", clickCount: 1)
             }
             await settle(on: handle.ownerPID)

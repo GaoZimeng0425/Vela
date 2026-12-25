@@ -8,7 +8,7 @@ extension CGEventPoster {
     /// 票 A-3:定向投递点击。配方与全局路径同源(hidSystemState)同字段(clickState 递增,票 E2),
     /// 另标上目标进程与它盖住该点的那扇窗口
     public func targetedClick(pid: pid_t, x: Double, y: Double, button: String, clickCount: Int) async -> Bool {
-        guard canPostEvents else { return false }
+        guard Self.addressable(pid), canPostEvents else { return false }
         let mouseButton: CGMouseButton = button == "right" ? .right : .left
         let types: [CGEventType] = mouseButton == .right
             ? [.rightMouseDown, .rightMouseUp]
@@ -38,7 +38,7 @@ extension CGEventPoster {
 
     /// 修饰键写进 flags,不单独发修饰键事件(发了会改到用户正在按的键盘状态)
     public func targetedKeyChord(_ key: String, pid: pid_t) async -> Bool {
-        guard canPostEvents, let chord = KeyChord.parse(key), let main = chord.mainKeyCode else { return false }
+        guard Self.addressable(pid), canPostEvents, let chord = KeyChord.parse(key), let main = chord.mainKeyCode else { return false }
         let source = CGEventSource(stateID: .hidSystemState)
         let flags = chord.modifiers.reduce(CGEventFlags()) { $0.union(Self.flags(for: $1)) }
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(main), keyDown: true),
@@ -53,7 +53,7 @@ extension CGEventPoster {
 
     /// 按 ≤32 字符分段的 unicode 直插
     public func targetedText(_ text: String, pid: pid_t) async -> Bool {
-        guard canPostEvents else { return false }
+        guard Self.addressable(pid), canPostEvents else { return false }
         let source = CGEventSource(stateID: .hidSystemState)
         var scalars = Array(text.unicodeScalars)
         while !scalars.isEmpty {
@@ -71,7 +71,7 @@ extension CGEventPoster {
     }
 
     public func targetedScroll(pid: pid_t, x: Double, y: Double, dyLines: Double) async -> Bool {
-        guard canPostEvents, let event = CGEvent(
+        guard Self.addressable(pid), canPostEvents, let event = CGEvent(
             scrollWheelEvent2Source: CGEventSource(stateID: .hidSystemState), units: .line, wheelCount: 1,
             wheel1: Int32(dyLines), wheel2: 0, wheel3: 0) else { return false }
         let position = CGPoint(x: x, y: y)
@@ -80,6 +80,9 @@ extension CGEventPoster {
         event.postToPid(pid)
         return true
     }
+
+    /// 定向投递的每个入口都拦:不往 Vela 自己的进程发事件
+    static func addressable(_ pid: pid_t) -> Bool { !OwnProcess.owns(pid) }
 
     /// 标上收件进程与窗口:后台应用靠它认出事件是发给哪扇窗口的
     static func address(_ event: CGEvent, to pid: pid_t, window: Int64?) {

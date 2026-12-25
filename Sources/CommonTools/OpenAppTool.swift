@@ -85,11 +85,16 @@ public struct OpenAppTool: AgentTool {
         // 打开即重新指定这件任务的目标:bundleID / 名字查运行中的进程;查不到退回打开后换上来的新前台
         // (open 会把它带到前台;与打开前同一个不算,那多半是没切过来);仍认不出:带到前面的清掉目标、下一次观察重新记,
         // 后台打开的记成目标未知(清掉的话下一次观察会记成用户在用的应用)
+        // 打开的是 Vela 自己:打开可以,但不记成目标(任何动作都不许落在自己身上)
         var unrecognized = false
+        var isSelf = false
         if let target = TaskTarget.current {
             var app = await runningApp(name, bundleID)
             if app == nil, show, let now = await frontmostApp(), now.pid != before?.pid { app = now }
-            if let app {
+            if let app, OwnProcess.owns(app.pid) {
+                target.noteUnknown(name: name)
+                isSelf = true
+            } else if let app {
                 target.note(pid: app.pid, name: app.name)
             } else if show {
                 target.clear()
@@ -104,6 +109,9 @@ public struct OpenAppTool: AgentTool {
         }
         let kept = asked ? "在后台打开,没有带到前面:用户还在操作键盘鼠标,不抢焦点" : "在后台打开,没有带到前面"
         let place = show ? "已带到前面" : kept
+        if isSelf {
+            return ToolResult(effect: .delivered, detail: "已打开 \(name)(\(place));不能操作 Vela 自己")
+        }
         let state = switch readied {
         case .ready: "已就绪,"
         case .stillLaunching: "还在启动,界面可能要再等一下,"

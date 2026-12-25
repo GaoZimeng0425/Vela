@@ -108,7 +108,7 @@ struct ForegroundApprovalTests {
         #expect(log.all == ["run:press_key"])
     }
 
-    @Test("先打开给用户看不问;动过手之后再带到前面要放行")
+    @Test("先打开给用户看不问;之后对它动手要放行;动过手之后再带到前面要放行")
     func showAfterActing() async throws {
         let log = Log()
         let chain = try chain(log, permissions: PermissionState())
@@ -116,7 +116,9 @@ struct ForegroundApprovalTests {
         _ = try await chain.execute(show)
         _ = try await chain.execute(ToolCall(name: "press_key", args: ["key": "tab"]))
         _ = try await chain.execute(show)
-        #expect(log.all == ["run:open_app", "run:press_key", "ask:foreground:微信", "run:open_app"])
+        _ = try await chain.execute(ToolCall(name: "press_key", args: ["key": "tab"]))
+        #expect(log.all == ["run:open_app", "ask:foreground:备忘录", "run:press_key", "ask:foreground:微信", "run:open_app",
+                            "run:press_key"])
     }
 
     @Test("还不知道操作哪个应用:要了前台的也不弹卡、不执行")

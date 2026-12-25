@@ -507,6 +507,7 @@ struct AXElementHandle: UIElementHandle, @unchecked Sendable {
     }
 
     func press() -> PressOutcome {
+        guard !FrontmostApp.isSelf(pid) else { return .unsupported } // 不替 Agent 按自己的按钮
         var names: CFArray?
         guard AXUIElementCopyActionNames(element, &names) == .success,
               let actions = names as? [String], actions.contains(kAXPressAction as String)
@@ -636,7 +637,7 @@ struct LiveAXReader: AXTreeReading {
     /// 票 E4:密码框判定——role 或 subrole 任一是 AXSecureTextField 即算
     /// (网页/Electron 的密码框常是 AXTextField + AXSecureTextField subrole)。
     static func isSecureTextField(role: String, subrole: String) -> Bool {
-        role == "AXSecureTextField" || subrole == "AXSecureTextField"
+        SecureField.matches(role: role, subrole: subrole)
     }
 
     static func frame(of element: AXUIElement) -> CGRect? {

@@ -47,7 +47,9 @@ struct ForegroundGuardTests {
     struct Typing: TextTyping {
         let log: Log
         func type(_ text: String) async -> ToolResult { log.add("type:\(text)"); return .success("ok") }
-        func type(_ text: String, inBackground pid: pid_t) async -> ToolResult { log.add("btype:\(pid):\(text)"); return .success("ok") }
+        func type(_ text: String, inBackground pid: pid_t, noteExisting _: Bool) async -> ToolResult {
+            log.add("btype:\(pid):\(text)"); return .success("ok")
+        }
     }
 
     struct Handle: UIElementHandle {
@@ -94,7 +96,8 @@ struct ForegroundGuardTests {
         let seen = FakeFront(front) // 激活成功后前台就是它:注入之前还会再核一次
         return ForegroundGuard(frontmostPID: { seen.pid }, target: resolver,
                                activate: { pid in log.add("activate:\(pid)"); if activates { seen.pid = pid }; return activates },
-                               awaitIdleInput: { keyboardQuiet }, pointerOwnerPID: { pointerOwner })
+                               awaitIdleInput: { keyboardQuiet }, pointerOwnerPID: { pointerOwner },
+                               windowOwner: { _ in seen.pid })
     }
 
     private func click(_ log: Log, _ guardian: ForegroundGuard, elements: [String: Handle] = [:]) -> ClickTool {

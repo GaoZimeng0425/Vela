@@ -28,21 +28,41 @@ public enum ForegroundRequest {
 
 /// 要前台的调用要放行。与规则表分开一层(两层门控):同一个调用两条规则各问各的,一条放行过不能替另一条。
 /// 放行记忆按应用:同一次运行里在同一个应用上的前台操作只问一次。
-/// open_app 带到前面也归这里:还没动过手时是用户直接要的(「打开微信」),不问;动过手之后再带到前面要放行——
-/// 否则后台没生效就能先把应用弄到前面,再打字按键就没有卡了。「动没动过手」每条执行器链记一份
+/// open_app 带到前面也归这里,「带到前面」与「动手操作」在一次运行里只能免审一样:还没动过手时带到前面是用户直接要的
+/// (「打开微信」),不问,但从此对那个应用动手要放行;动过手之后再带到前面要放行。
+/// 否则先把应用弄到前面,打字按键就没有卡了。这些状态每条执行器链记一份
 public struct ForegroundGateKeeper: GateKeeping {
-    /// 规则 id 前缀;后面是应用名(取不到应用名时为空,那种不给「始终允许」)
+    /// 规则 id 前缀;后面是应用名
     static let rulePrefix = "foreground:"
 
     private let appName: @Sendable () -> String?
     private let hands = Hands()
 
-    /// 这条链上动过手没有(点、打字、按键、滚动走到过门控就算,成没成不论)
+    /// 这条链上动过手没有(点、打字、按键、滚动走到过门控就算,成没成不论),以及动手前带到前面过哪些应用
     private final class Hands: @unchecked Sendable {
         private let lock = NSLock()
         private var used = false
+        /// 刚带到前面、还没认出它的落点名
+        private var pending = false
+        private var shown: Set<String> = []
+
         var acted: Bool { lock.withLock { used } }
+
         func note() { lock.withLock { used = true } }
+
+        func showed() { lock.withLock { pending = true } }
+
+        /// name 是此刻任务目标的落点名:带到前面之后第一次读到的就是它
+        func learn(_ name: String) {
+            lock.withLock {
+                guard pending, !name.isEmpty else { return }
+                shown.insert(name)
+                pending = false
+            }
+        }
+
+        /// 标记跟着应用走:之后换了目标不问,换回来还问(open_app 换个叫法打开同一个应用清不掉)
+        func wasShown(_ name: String) -> Bool { lock.withLock { pending || shown.contains(name) } }
     }
 
     private static let actionTools: Set<String> = ["click", "type_text", "press_key", "scroll"]
@@ -53,20 +73,31 @@ public struct ForegroundGateKeeper: GateKeeping {
     }
 
     public func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict {
-        if Self.actionTools.contains(call.name) { hands.note() }
+        let acting = Self.actionTools.contains(call.name)
+        let name = AppName.clean(appName())
+        // 带 ref 的动作按元素属主走,读到的不一定是任务目标
+        if !acting || (call.string("ref") ?? "").isEmpty { hands.learn(name) }
         if ForegroundRequest.wantsShow(call) { return show(call) }
-        guard ForegroundRequest.isRequested(call) else { return .pass }
-        let name = appName()?.trimmingCharacters(in: .whitespaces) ?? ""
+        guard acting else { return .pass }
+        hands.note()
+        let requested = ForegroundRequest.isRequested(call)
+        guard requested || hands.wasShown(name) else { return .pass }
         if let refusal = Self.undisplayable(name) { return refusal }
-        let target = name.isEmpty ? "要操作的应用" : "「\(name)」"
-        let reason = "把\(target)切到前台\(Self.action(of: call))?会占用你的键盘鼠标;放行后这次任务里在这个应用上的前台操作不再问"
-        return .confirm(ruleID: Self.rulePrefix + name, reason: reason)
+        let question = requested
+            ? "把「\(name)」切到前台\(Self.action(of: call))?会占用你的键盘鼠标"
+            : "在前台操作「\(name)」?它刚被带到前面,接下来的操作会直接落在你眼前"
+        return .confirm(ruleID: Self.rulePrefix + name, reason: question + ";放行后这次任务里在这个应用上的前台操作不再问")
     }
 
     /// 名字取调用参数里的(落点应用是上一个目标,不是要打开的这个)
     private func show(_ call: ToolCall) -> Verdict {
-        let name = call.string("name")?.trimmingCharacters(in: .whitespaces) ?? ""
-        guard hands.acted, !name.isEmpty else { return .pass }
+        let raw = call.string("name")?.trimmingCharacters(in: .whitespaces) ?? ""
+        guard !raw.isEmpty else { return .pass } // 缺名字的由工具自己报
+        guard hands.acted else {
+            hands.showed()
+            return .pass
+        }
+        let name = AppName.clean(raw)
         if let refusal = Self.undisplayable(name) { return refusal }
         return .confirm(ruleID: Self.rulePrefix + name,
                         reason: "把「\(name)」带到前面?会打断你正在做的事;放行后这次任务里在这个应用上的前台操作不再问")
@@ -74,6 +105,7 @@ public struct ForegroundGateKeeper: GateKeeping {
 
     /// 名字进卡与规则 id:带换行/不可见字符、过长的直接拒(与 quit_app 同理),不让用户对着看不全的名字点放行
     private static func undisplayable(_ name: String) -> Verdict? {
+        guard !name.isEmpty else { return .reject(reason: "认不出要操作的是哪个应用,没法请你放行,已拒绝") }
         guard !RuleTableGateKeeper.hasHiddenCharacters(name) else {
             return .reject(reason: "应用名里有换行或不可见字符,面板无法如实展示,已拒绝")
         }

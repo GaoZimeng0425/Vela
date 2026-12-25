@@ -101,6 +101,7 @@ public struct ClickTool: AgentTool {
                               fromCoordinates: nonEmpty(call.string("ref")) == nil)
         if wantForeground {
             if let refusal = await foreground.prepare(owner: owner) { return refusal }
+            if let refusal = foreground.refuseIfPointNotOnTarget(point, owner: owner) { return refusal }
             return await physicalClick(attempt)
         }
         switch await foreground.route(owner: owner) {

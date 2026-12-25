@@ -66,9 +66,10 @@ public struct RuleTableGateKeeper: GateKeeping {
         // 规则 1:终端上的回车(任意修饰键)或等效 ctrl 组合;
         // 规则 4:往终端打带换行的文字,效果同回车——共用一条规则,放行一次本会话都过
         let pressesEnter = chord.map(Self.isEnterLike) ?? false
-        let typesNewline = call.name == "type_text"
-            && (call.string("text")?.contains(where: \.isNewline) ?? false)
-        if inTerminal, pressesEnter || typesNewline {
+        // 别的控制字符同样能执行命令(^O、^J、^M、ESC 序列……)
+        let typesControl = call.name == "type_text"
+            && TypedText.hasControlCharacters(call.string("text") ?? "", allowingTab: true)
+        if inTerminal, pressesEnter || typesControl {
             return .confirm(ruleID: "terminal-enter", reason: "终端里按回车会执行命令,确认要执行吗?")
         }
         // 规则 2:任意带 ⌘ 的 Q(⌘Q 退出应用、⇧⌘Q 注销)

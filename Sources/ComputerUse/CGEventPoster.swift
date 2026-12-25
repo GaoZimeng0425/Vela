@@ -49,12 +49,13 @@ extension EventSynthesizing {
 public protocol TextTyping: Sendable {
     func type(_ text: String) async -> ToolResult
     /// 目标应用不在前台时打字(不切前台、不动真键盘)
-    func type(_ text: String, inBackground pid: pid_t) async -> ToolResult
+    /// noteExisting:框里原来有字时在结果里写明是接在后面还是替换了选区(调用没带 ref 时传 true)
+    func type(_ text: String, inBackground pid: pid_t, noteExisting: Bool) async -> ToolResult
 }
 
 extension TextTyping {
     /// 默认:后台打不了,如实报
-    public func type(_ text: String, inBackground pid: pid_t) async -> ToolResult {
+    public func type(_: String, inBackground _: pid_t, noteExisting _: Bool) async -> ToolResult {
         ToolResult(effect: .rejected, detail: "没有执行:这里不能在后台打字。确实需要就带 foreground=true")
     }
 }

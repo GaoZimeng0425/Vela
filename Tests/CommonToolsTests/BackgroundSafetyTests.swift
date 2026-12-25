@@ -108,6 +108,102 @@ struct BackgroundSafetyTests {
         #expect(log.all == ["focus"])
     }
 
+    static let own = ProcessInfo.processInfo.processIdentifier
+
+    @Test("目标是 Vela 自己:路由与切前台都拒")
+    func neverOperatesSelf() async {
+        let log = Log()
+        let guardian = Fakes().foreground(log: log, front: 99,
+                                          target: FrontmostApp(pid: Self.own, localizedName: "Vela"))
+        guard case .refused(let refusal) = await guardian.route() else {
+            Issue.record("应拒")
+            return
+        }
+        #expect(refusal.detail.contains("不能操作 Vela 自己"))
+        #expect(await guardian.prepare()?.detail.contains("不能操作 Vela 自己") == true)
+        #expect(await guardian.prepare(owner: Self.own) != nil)
+        #expect(log.all.isEmpty)
+    }
+
+    @Test("open_app 打开的是 Vela:可以打开,但不记成目标")
+    func openingSelfIsNotTarget() async {
+        for show in ["true", "false"] {
+            let target = TaskTarget()
+            let result = await TaskTarget.$current.withValue(target) {
+                await opener(Log(), idle: true, running: TaskTarget.App(pid: Self.own, name: "Vela"))
+                    .execute(ToolCall(name: "open_app", args: ["name": "Vela", "show": show]))
+            }
+            #expect(target.app == nil && target.unknownName == "Vela")
+            #expect(result.ok && result.detail.contains("不能操作 Vela 自己"))
+        }
+    }
+
+    @Test("真鼠标:切过去之后落点最上面的窗口不是目标应用的,不点不滚")
+    func realMouseNeedsTargetOnTop() async {
+        let log = Log()
+        let target = ActionTarget(recent: { FrontmostApp(pid: 77, localizedName: "备忘录") },
+                                  running: { FrontmostApp(pid: $0, localizedName: "备忘录") })
+        let covered = ForegroundGuard(frontmostPID: { 99 }, target: target, activate: { _ in true },
+                                      pointerOwnerPID: { nil }, windowOwner: { _ in Self.own })
+        let clicked = await ClickTool(poster: Fakes.Poster(log: log), screens: { .infinite }, physical: { 0 }, foreground: covered)
+            .execute(ToolCall(name: "click", args: ["x": "1", "y": "2", "move_cursor": "true"]))
+        let scrolled = await ScrollTool(poster: Fakes.Poster(log: log), screens: { .infinite }, foreground: covered)
+            .execute(ToolCall(name: "scroll", args: ["dy": "-3", "x": "1", "y": "2", "foreground": "true"]))
+        #expect(clicked.effect == .rejected && scrolled.effect == .rejected)
+        #expect(log.all.isEmpty)
+    }
+
+    struct Secure: BackgroundActing {
+        let log: Log
+        func selectAll(pid _: pid_t) async -> ToolResult? { nil }
+        func pressMenuShortcut(_ key: String, pid _: pid_t) async -> ToolResult? { log.add("menu:\(key)"); return nil }
+        func scrollBar(pid _: pid_t, at _: CGPoint, dyLines _: Double) async -> ToolResult? { nil }
+        func focusedWindowCenter(pid _: pid_t) async -> CGPoint? { nil }
+        func focusedIsSecure(pid _: pid_t) async -> Bool { true }
+    }
+
+    @Test("后台按键、焦点是密码框:出字符的键与 cmd+v 拒,其余照旧")
+    func secureFieldKeys() async {
+        let log = Log()
+        let tool = PressKeyTool(poster: Fakes.Poster(log: log), foreground: Fakes().foreground(log: log, front: 99),
+                                background: Secure(log: log))
+        for key in ["a", "7", "space", "shift+a", "alt+e", "cmd+v", "cmd+shift+v"] {
+            let result = await tool.execute(ToolCall(name: "press_key", args: ["key": key]))
+            #expect(result.effect == .rejected && result.detail.contains("密码框"), "\(key)")
+        }
+        #expect(log.all.isEmpty)
+        for key in ["esc", "tab", "enter", "left"] {
+            _ = await tool.execute(ToolCall(name: "press_key", args: ["key": key]))
+        }
+        #expect(log.all == ["tkey:77:esc", "tkey:77:tab", "tkey:77:enter", "tkey:77:left"])
+    }
+
+    @Test("后台打字的结果写明打进了哪个应用")
+    func backgroundTypingNamesApp() async {
+        let log = Log()
+        let result = await type(["text": "x"], log, Fakes().foreground(log: log, front: 99))
+        #expect(result.detail.contains("「备忘录」"))
+    }
+
+    @Test("look:目标没有在屏窗口退回整屏时说明原因")
+    func lookExplainsFullScreen() async {
+        let log = Log()
+        let result = await LookTool(vision: Seeing(), screenshot: { nil },
+                                    appScreenshot: { _ in AppScreenshot(jpeg: Data([1]), appOnly: false) },
+                                    foreground: Fakes().foreground(log: log, front: 99))
+            .execute(ToolCall(name: "look", args: ["question": "q"]))
+        #expect(result.detail.contains("目标应用在主屏上没有窗口,这是整屏"))
+    }
+
+    private struct Seeing: LanguageModel {
+        func stream(_: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+            AsyncThrowingStream { continuation in
+                continuation.yield(.done(AssistantMessage(text: "看到了")))
+                continuation.finish()
+            }
+        }
+    }
+
     @Test("后台坐标动作落在目标窗口外:说明可能的原因和怎么办")
     func outsideWindowAdvice() async {
         let log = Log()

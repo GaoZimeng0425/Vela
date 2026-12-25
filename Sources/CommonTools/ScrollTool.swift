@@ -98,6 +98,7 @@ public struct ScrollTool: AgentTool {
     private func scrollInForeground(_ dy: Double, point: CGPoint?, owner: pid_t?) async -> ToolResult {
         if let refusal = await foreground.prepare(owner: owner) { return refusal }
         if let point {
+            if let refusal = foreground.refuseIfPointNotOnTarget(point, owner: owner) { return refusal }
             _ = await poster.moveMouse(x: point.x, y: point.y)
             try? await Task.sleep(for: .milliseconds(40))
         } else if let refusal = foreground.refuseIfPointerNotOverTarget() {

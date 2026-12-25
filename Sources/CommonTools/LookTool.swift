@@ -60,13 +60,15 @@ public struct LookTool: AgentTool {
     /// 目标在后台时只截它的窗口,否则整屏;附上这张图该怎么读
     private func capture() async -> (jpeg: Data, note: String)? {
         if case .background(let app) = await foreground.route(), let shot = await appScreenshot(app.pid) {
-            return (shot.jpeg, shot.appOnly ? Self.appOnlyNote(app.localizedName) : Self.layerNote)
+            return (shot.jpeg, shot.appOnly ? Self.appOnlyNote(app.localizedName) : Self.fullScreenFallbackNote)
         }
         return await screenshot().map { ($0, Self.layerNote) }
     }
 
     /// 整屏:最上层可能是用户在用的别的应用
     static let layerNote = "(截图是屏幕此刻的样子,最上层的窗口可能不是这件任务要操作的应用;动作默认直接送给目标应用,坐标要落在它自己的窗口里)"
+
+    static let fullScreenFallbackNote = "(目标应用在主屏上没有窗口,这是整屏)" + layerNote
 
     static func appOnlyNote(_ name: String?) -> String {
         "(截图只含「\(name ?? "目标应用")」自己的窗口,被别的窗口挡住的也在;画面位置就是屏幕坐标,窗口之外的空白不代表屏幕上没有东西)"

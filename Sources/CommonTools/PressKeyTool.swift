@@ -60,7 +60,19 @@ public struct PressKeyTool: AgentTool {
             : ToolResult(ok: false, detail: "按键发送失败:\(key)", effect: .uncertain)
     }
 
+    /// 会往框里放字的键:不带 ⌘ / ⌃ 的字母、数字、空格,以及粘贴
+    static func insertsText(_ chord: KeyChord.Parsed) -> Bool {
+        guard let main = chord.mainKeyCode else { return false }
+        if chord.modifiers.contains(.command) { return main == KeyChord.letterKeys["v"] }
+        guard !chord.modifiers.contains(.control) else { return false }
+        return main == KeyChord.namedKeys["space"] || KeyChord.letterKeys.values.contains(main)
+            || KeyChord.digitKeys.values.contains(main)
+    }
+
     private func pressInBackground(_ key: String, chord: KeyChord.Parsed, pid: pid_t) async -> ToolResult {
+        if Self.insertsText(chord), await background.focusedIsSecure(pid: pid) {
+            return ToolResult(effect: .rejected, detail: "没有执行:焦点在密码框上,不往里输入;这类输入请让用户自己来")
+        }
         if chord.modifiers == [.command], chord.mainKeyCode == KeyChord.letterKeys["a"],
            let selected = await background.selectAll(pid: pid) {
             return selected

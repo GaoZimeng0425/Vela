@@ -24,6 +24,7 @@ public struct ForegroundGuard: Sendable {
     private let activate: @Sendable (pid_t) async -> Bool
     private let awaitIdleInput: @Sendable () async -> Bool
     private let pointerOwnerPID: @Sendable () -> pid_t?
+    private let windowOwner: @Sendable (CGPoint) -> pid_t?
 
     /// - frontmostPID: 此刻系统前台的进程(取不到 = nil)
     /// - target: 动作目标的统一解析
@@ -35,16 +36,19 @@ public struct ForegroundGuard: Sendable {
         target: ActionTarget,
         activate: @escaping @Sendable (pid_t) async -> Bool,
         awaitIdleInput: @escaping @Sendable () async -> Bool = { true },
-        pointerOwnerPID: @escaping @Sendable () -> pid_t?
+        pointerOwnerPID: @escaping @Sendable () -> pid_t?,
+        windowOwner: @escaping @Sendable (CGPoint) -> pid_t? = { _ in nil }
     ) {
         self.init(enabled: true, frontmostPID: frontmostPID, target: target, activate: activate,
-                  awaitIdleInput: awaitIdleInput, pointerOwnerPID: pointerOwnerPID)
+                  awaitIdleInput: awaitIdleInput, pointerOwnerPID: pointerOwnerPID, windowOwner: windowOwner)
     }
 
     private init(enabled: Bool, frontmostPID: @escaping @Sendable () async -> pid_t?, target: ActionTarget,
                  activate: @escaping @Sendable (pid_t) async -> Bool,
                  awaitIdleInput: @escaping @Sendable () async -> Bool,
-                 pointerOwnerPID: @escaping @Sendable () -> pid_t?) {
+                 pointerOwnerPID: @escaping @Sendable () -> pid_t?,
+                 windowOwner: @escaping @Sendable (CGPoint) -> pid_t?) {
+        self.windowOwner = windowOwner
         self.enabled = enabled
         self.frontmostPID = frontmostPID
         self.target = target
@@ -56,7 +60,7 @@ public struct ForegroundGuard: Sendable {
     /// 不做切换(测试与不在 Vela 进程里跑的装配)
     public static let inactive = ForegroundGuard(
         enabled: false, frontmostPID: { nil }, target: ActionTarget(recent: { nil }), activate: { _ in true },
-        awaitIdleInput: { true }, pointerOwnerPID: { nil })
+        awaitIdleInput: { true }, pointerOwnerPID: { nil }, windowOwner: { _ in nil })
 
     /// 这一步落在哪个应用:调用里读 LandingExecutor 算好的(与门控同一个),链外(直接调工具)才现算
     private func landing(owner: pid_t?) -> ActionTarget.Resolution {
@@ -78,6 +82,8 @@ public struct ForegroundGuard: Sendable {
         guard enabled else { return .front }
         let front = await frontmostPID()
         switch landing(owner: owner) {
+        case .app(let app) where OwnProcess.owns(app.pid):
+            return .refused(ToolResult(effect: .refused, detail: "不能操作 Vela 自己,这一步没有执行"))
         case .app(let app):
             return front == app.pid ? .front : .background(app)
         case .exited(let name):
@@ -118,6 +124,19 @@ public struct ForegroundGuard: Sendable {
 
     private static let ownPID = ProcessInfo.processInfo.processIdentifier
 
+    /// 真鼠标在切过去之后、点下去之前调:落点最上面的窗口不是目标应用的就不点。nil = 可以点
+    public func refuseIfPointNotOnTarget(_ point: CGPoint, owner: pid_t? = nil) -> ToolResult? {
+        guard enabled else { return nil }
+        let top = windowOwner(point)
+        let app = landing(owner: owner).app
+        if let app, top == app.pid { return nil }
+        if app == nil, let top, !OwnProcess.owns(top) { return nil } // 没有可认的目标:点的是别的应用就照旧
+        let name = app?.localizedName ?? "目标应用"
+        return ToolResult(effect: .rejected,
+                          detail: "没有执行:(\(Int(point.x)),\(Int(point.y))) 最上面的窗口不是「\(name)」的"
+                              + "(可能被别的窗口或 Vela 的浮窗挡住),没有动鼠标——重新 look 看它在哪")
+    }
+
     /// 不指定位置的滚动滚的是鼠标下的区域:鼠标下的窗口不属于这一步的落点应用就不滚
     /// (Vela 自己的窗口、用户切去的别的应用都算;切前台挪不走鼠标)
     public func refuseIfPointerNotOverTarget() -> ToolResult? {
@@ -144,7 +163,8 @@ extension ForegroundGuard {
             pointerOwnerPID: {
                 guard let location = CGEvent(source: nil)?.location else { return nil }
                 return CoordinateOwnership.ownerPID(at: location)
-            })
+            },
+            windowOwner: { PidWindows.topOwner(at: $0) })
     }
 
     /// 距最近一次键鼠操作(按键、左右键按下、拖拽、滚轮,取最近的那个)不足静止间隔就睡到够为止,

@@ -1,3 +1,4 @@
+import AgentCore
 import AppKit
 @preconcurrency import ApplicationServices
 import Foundation
@@ -42,9 +43,13 @@ public struct ScreenCaptureKitCapturer: ScreenContextCapturing {
     /// 只截某个应用的窗口(look 在目标应用不在前台时用,被别的窗口挡住的也截得到):尺寸与坐标仍与整屏 1:1,
     /// 窗口之外是空白。它在主屏上没有在屏窗口时退回整屏(`appOnly` = false)
     public func screenshot(ofApp pid: pid_t) async -> AppScreenshot? {
+        guard Self.mayCapture(app: pid) else { return nil }
         if let shot = await screenshotJPEG(crop: nil, only: pid) { return AppScreenshot(jpeg: shot, appOnly: true) }
         return await screenshot().map { AppScreenshot(jpeg: $0, appOnly: false) }
     }
+
+    /// Vela 自己的窗口任何时候都不单独截
+    nonisolated static func mayCapture(app pid: pid_t) -> Bool { !OwnProcess.owns(pid) }
 
     /// 只截一块(指点的截图工具用,ADR-0019 决策 4):与整屏同一条路——排除 Vela 自己的窗口、
     /// 点分辨率 1:1、JPEG 0.35。rect 是屏幕点(CG 全局坐标):取与它相交最大的那块屏、裁到相交部分,
