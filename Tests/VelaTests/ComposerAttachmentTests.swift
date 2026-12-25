@@ -11,13 +11,15 @@ import UniformTypeIdentifiers
 /// 一套自己的目录:附件库、假的系统临时目录、用户的文件
 @MainActor
 struct AttachmentSandbox {
-    let base = TestTempRoot.url.appendingPathComponent("vela-attach-\(UUID().uuidString)", isDirectory: true)
+    let base: URL
     var root: URL { base.appendingPathComponent("store", isDirectory: true) }
     var shots: URL { base.appendingPathComponent("shots", isDirectory: true) }
     var files: URL { base.appendingPathComponent("files", isDirectory: true) }
     var store: AttachmentStore { AttachmentStore(root: root, temporaryRoots: [shots]) }
 
-    init() throws {
+    /// `name`:要拿真抹密钥规则过一遍路径的测试给个短的——带整个 UUID 的目录名本身就像密钥
+    init(name: String = "vela-attach-\(UUID().uuidString)") throws {
+        base = TestTempRoot.url.appendingPathComponent(name, isDirectory: true)
         for directory in [shots, files] {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         }
