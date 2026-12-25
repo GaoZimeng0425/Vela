@@ -62,9 +62,7 @@ struct UserImageTests {
             : [.user("旧"), .user("中"), .userWithImages("新", [UserImage(name: "c", jpeg: Data("c".utf8))])]
         #expect(history.items == kept)
         let before = try SessionRequestAssembly.items(before: try SessionSeq(session.seq.value), in: session)
-        // 复原的是最后那条之前的请求:那时最新的是「中」
-        #expect(before == [.userWithImages("旧", [UserImage(name: "a", jpeg: nil)]),
-                           .userWithImages("中", [UserImage(name: "b", jpeg: nil)])])
+        #expect(before == (oneTooBig ? kept : [.user("旧"), .user("中"), .userWithImages("新", [UserImage(name: "c", jpeg: nil)])]))
     }
 
     @Test("观察的图不占用户附图的名额")

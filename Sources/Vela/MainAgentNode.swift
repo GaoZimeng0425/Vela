@@ -109,6 +109,8 @@ final class MainAgentPort {
         // 放进收件口(或开新运行)是同步的;等这条落了盘才回 hub(ADR-0033 第 11.4 节)——hub 一记「已取」,日志里已有它,
         // 这之后进程退出,重启接得回它。同一条已在收件口里(上次进程收下、没回执就退出的):只回执,不重复登记句柄
         guard runner.receive(input) else { return }
+        // 真的那一行已经在了:不等落盘就拿掉临时行,免得同一句挂两行
+        runner.endPreparing(input.id)
         if event.type.hasPrefix("input.") { onUserInput?() }
         handles[input.id] = emit
         lastHandle = emit
