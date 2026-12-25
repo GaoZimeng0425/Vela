@@ -75,6 +75,20 @@ public enum ImageFileLoader {
     public static let unreadable = "读不了这个文件"
     public static let noPermission = "读不了这个文件(没有权限,要在系统设置里给 Vela 文件访问权限)"
 
+    /// 文件头里写的宽高(不解码);读不出为 nil
+    public static func pixelSize(of source: CGImageSource) -> (width: Int, height: Int)? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        return (width, height)
+    }
+
+    /// 超过 `maxSourcePixels`:出缩略图也会先整张解码,这种图一概不解
+    public static func isTooLarge(width: Int, height: Int) -> Bool {
+        let (pixels, overflow) = width.multipliedReportingOverflow(by: height)
+        return overflow || pixels > maxSourcePixels
+    }
+
     @Sendable public static func jpeg(_ url: URL) -> Load {
         // 先认是不是普通文件:管道这类打开就会一直等到有人写
         var info = stat()
@@ -94,10 +108,8 @@ public enum ImageFileLoader {
               CGImageSourceGetType(source) != nil, CGImageSourceGetCount(source) > 0 else {
             return .failed("不是图片文件")
         }
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? maxPixelSize
-        let height = properties?[kCGImagePropertyPixelHeight] as? Int ?? maxPixelSize
-        guard width * height <= maxSourcePixels else { return .failed("图片太大(\(width)×\(height) 像素),解不了") }
+        let (width, height) = pixelSize(of: source) ?? (maxPixelSize, maxPixelSize)
+        guard !isTooLarge(width: width, height: height) else { return .failed("图片太大(\(width)×\(height) 像素),解不了") }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,

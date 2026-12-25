@@ -43,7 +43,9 @@ extension ChatInputModel {
         batch.startTimer(timeout)
         for (index, receiver) in taken.enumerated() {
             do {
-                receiver.write(into: try store.makeDirectory()) { url, failure in
+                let directory = try store.makeDirectory()
+                batch.willWrite(index, into: directory)
+                receiver.write(into: directory) { url, failure in
                     Task { @MainActor in batch.deliver(index, url, failure) }
                 }
                 batch.expect(index, atLeast: receiver.namedCount)
@@ -66,6 +68,8 @@ final class PromiseBatch {
     private var arrived: [Int]
     /// 按拖的次序一个接收者一格
     private var files: [[URL]]
+    /// 给每个接收者写东西的目录
+    private var directories: [URL?]
     private var failures: [String] = []
     private let over: Int
     private var timer: Task<Void, Never>?
@@ -76,6 +80,11 @@ final class PromiseBatch {
         self.over = over
         arrived = expected.map { _ in 0 }
         files = expected.map { _ in [] }
+        directories = expected.map { _ in nil }
+    }
+
+    func willWrite(_ index: Int, into directory: URL) {
+        directories[index] = directory
     }
 
     func startTimer(_ timeout: Duration) {
@@ -91,6 +100,11 @@ final class PromiseBatch {
 
     func deliver(_ index: Int, _ url: URL?, _ failure: String?) {
         guard let input else { return }
+        var (url, failure) = (url, failure)
+        // 只认写进给它那个目录的:别处的文件不是这次写的,不改权限、不删、不收
+        if let given = url, !(directories[index].map { AttachmentStore.isInside(given, $0) } ?? false) {
+            (url, failure) = (nil, "「\(AttachmentIntake.visible(given.lastPathComponent))」交到了别处,没收")
+        }
         // 不等了之后到的(超时、点掉了)不要
         if state == .dropped {
             if let url { input.store.discard(url) }

@@ -8,6 +8,8 @@ struct ComposerAttachment: Identifiable {
     let attachment: InputAttachment
     /// 去重用(见 AttachmentIntake.Prepared)
     let origin: String
+    /// 这一份是添加时为它写下的(粘贴的图、临时目录的副本、对方现写的文件):从草稿移除时删掉
+    var written = false
     /// 系统的文件图标,添加时在后台取一次
     var icon: NSImage?
     /// 图片的缩略图,后台解好再填上
@@ -49,10 +51,14 @@ extension ChatInputModel {
         let kept = generation == intakeGeneration ? outcome.accepted : [] // 中途点掉了:这一批不要
         let paths = Set(kept.map(\.attachment.path))
         owned.filter { !paths.contains($0.standardizedFileURL.path) }.forEach(store.discard)
+        let ownedPaths = Set(owned.map(\.standardizedFileURL.path))
         guard generation == intakeGeneration else {
             return outcome.accepted.filter(\.isCopy).forEach { store.discard(URL(fileURLWithPath: $0.attachment.path)) }
         }
-        let added = kept.map { ComposerAttachment(attachment: $0.attachment, origin: $0.origin, icon: $0.icon) }
+        let added = kept.map { prepared in
+            ComposerAttachment(attachment: prepared.attachment, origin: prepared.origin,
+                               written: prepared.isCopy || ownedPaths.contains(prepared.attachment.path), icon: prepared.icon)
+        }
         attachments += added
         outcome.notices.forEach(notice)
         announce(added)
@@ -68,7 +74,7 @@ extension ChatInputModel {
     private func loadThumbnail(of item: ComposerAttachment) {
         let url = URL(fileURLWithPath: item.attachment.path)
         Task { [weak self] in
-            let image = await Task.detached { AttachmentIntake.thumbnail(of: url, maxPixel: Self.thumbnailPixels) }.value
+            let image = await ThumbnailLoader.shared.thumbnail(of: url, maxPixel: Self.thumbnailPixels)
             guard let self, let image, let index = attachments.firstIndex(where: { $0.id == item.id }) else { return }
             attachments[index].thumbnail = NSImage(cgImage: image, size: .zero)
         }
@@ -77,6 +83,10 @@ extension ChatInputModel {
     func removeAttachment(_ id: UUID) {
         guard let item = attachments.first(where: { $0.id == id }) else { return }
         attachments.removeAll { $0.id == id }
+        // 只删这次写下的;在附件目录里不等于是这次写的(从旧消息里找来再附的那张,旧消息还用着)
+        if item.written, !attachments.contains(where: { $0.attachment.path == item.attachment.path }) {
+            store.discard(URL(fileURLWithPath: item.attachment.path))
+        }
         ScreenReader.announce("已移除附件 \(item.attachment.name)", priority: .medium)
     }
 

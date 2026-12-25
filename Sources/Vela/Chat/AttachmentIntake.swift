@@ -1,4 +1,5 @@
 import AppKit
+import CommonTools
 import ImageIO
 import Session
 import UniformTypeIdentifiers
@@ -85,7 +86,7 @@ enum AttachmentIntake {
         let url = url.standardizedFileURL
         let name = url.lastPathComponent
         // 整条路径都要交给模型,上级目录名里藏东西一样不收
-        guard isAcceptable(url.path) else { throw Refusal(message: "「\(visible(name))」的名字或路径里有换行或看不见的字符,没加。改名后再试") }
+        guard InputAttachment.isAcceptable(url.path) else { throw Refusal(message: "「\(visible(name))」的名字或路径里有换行或看不见的字符,没加。改名后再试") }
         let real = url.resolvingSymlinksInPath()
         guard let values = try? real.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isPackageKey]),
               FileManager.default.fileExists(atPath: real.path) else { throw Refusal(message: "找不到「\(name)」,没加") }
@@ -101,23 +102,33 @@ enum AttachmentIntake {
 
     private static func prepare(data: Data, type: UTType, name: String, store: AttachmentStore) throws -> Prepared {
         guard data.count <= maxDataBytes else { throw Refusal(message: "这张图超过 50 MB,没加。先存成文件再添加") }
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil), hasPicture(source) else {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil), let size = pictureSize(source) else {
             throw Refusal(message: "读不出这张图,没加")
+        }
+        guard !ImageFileLoader.isTooLarge(width: size.width, height: size.height) else {
+            throw Refusal(message: "这张图太大(\(size.width)×\(size.height) 像素),没加")
         }
         // TIFF(截屏、不少应用的剪贴板给的就是它)转成 PNG:小得多,模型也认
         let converts = type.conforms(to: .tiff)
-        let bytes = converts ? try png(from: source) : data
+        let bytes = converts ? try png(from: source, side: max(size.width, size.height)) : data
         let ending = converts ? "png" : type.preferredFilenameExtension ?? "png"
         let file = try store.save(bytes, name: "\(name).\(ending)")
         return prepared(file, name: file.lastPathComponent, kind: .image, origin: key(file), isCopy: true)
     }
 
-    private static func png(from source: CGImageSource) throws -> Data {
+    /// 只留画面:原图带的位置、作者、拍摄时间不跟过来。朝向直接转进像素里
+    private static func png(from source: CGImageSource, side: Int) throws -> Data {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: side,
+        ]
         let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
             throw Refusal(message: "这张图转不成 PNG,没加")
         }
-        CGImageDestinationAddImageFromSource(destination, source, 0, nil)
+        CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination) else { throw Refusal(message: "这张图转不成 PNG,没加") }
         return data as Data
     }
@@ -126,18 +137,18 @@ enum AttachmentIntake {
     static func isImage(_ url: URL) -> Bool {
         guard let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType, type.conforms(to: .image),
               let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return false }
-        return hasPicture(source)
+        return pictureSize(source) != nil
     }
 
-    private static func hasPicture(_ source: CGImageSource) -> Bool {
-        guard CGImageSourceGetCount(source) > 0,
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return false }
-        return properties[kCGImagePropertyPixelWidth] != nil
+    private static func pictureSize(_ source: CGImageSource) -> (width: Int, height: Int)? {
+        CGImageSourceGetCount(source) > 0 ? ImageFileLoader.pixelSize(of: source) : nil
     }
 
-    /// 缩略图:ImageIO 按目标尺寸解,不把整张大图解出来
+    /// 缩略图。ImageIO 出缩略图时多半仍要先整张解码,所以过大的直接不解(调用方退回文件图标)。
+    /// 界面上要用经 `ThumbnailLoader`,挨个解
     static func thumbnail(of url: URL, maxPixel: Int) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let size = pictureSize(source),
+              !ImageFileLoader.isTooLarge(width: size.width, height: size.height) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -146,28 +157,8 @@ enum AttachmentIntake {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
-    /// 名字是外来文字:控制字符、换行、看不见的与改变书写方向的字符都不收。
-    /// 零宽连接符只在表情之间放行(👨‍👩‍👧 这类靠它拼)
-    static func isAcceptable(_ text: String) -> Bool {
-        let scalars = Array(text.unicodeScalars)
-        return scalars.indices.allSatisfy { index in
-            let scalar = scalars[index]
-            if scalar == "\u{200D}" {
-                return index > 0 && index + 1 < scalars.count && isEmojiPart(scalars[index - 1]) && isEmojiPart(scalars[index + 1])
-            }
-            switch scalar.properties.generalCategory {
-            case .control, .format, .lineSeparator, .paragraphSeparator, .unassigned: return false
-            default: return !scalar.properties.isDefaultIgnorableCodePoint || scalar.properties.isVariationSelector
-            }
-        }
-    }
-
-    private static func isEmojiPart(_ scalar: Unicode.Scalar) -> Bool {
-        !scalar.isASCII && (scalar.properties.isEmoji || scalar.properties.isVariationSelector)
-    }
-
     /// 提示里念名字:看不见的换成「?」,免得提示行自己被它带乱
     static func visible(_ name: String) -> String {
-        String(String.UnicodeScalarView(name.unicodeScalars.map { isAcceptable(String($0)) ? $0 : "?" }))
+        name.map { InputAttachment.isAcceptable(String($0)) ? String($0) : "?" }.joined() // 按字素换:表情别被拆开
     }
 }

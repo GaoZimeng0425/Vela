@@ -22,7 +22,8 @@ struct AttachmentStore: Sendable {
         !Self.isInside(url, root) && temporaryRoots.contains { Self.isInside(url, $0) }
     }
 
-    private static func isInside(_ url: URL, _ directory: URL) -> Bool {
+    /// 按解开符号链接后的真实路径比
+    static func isInside(_ url: URL, _ directory: URL) -> Bool {
         let base = directory.resolvingSymlinksInPath().path
         return url.resolvingSymlinksInPath().path.hasPrefix(base.hasSuffix("/") ? base : base + "/")
     }
@@ -51,14 +52,20 @@ struct AttachmentStore: Sendable {
         return file
     }
 
-    /// 把临时目录里的一个文件存一份过来(链接先解开,存的是它指向的内容)
+    /// 把临时目录里的一个文件存一份过来(链接先解开,存的是它指向的内容)。没存成的不留半份
     func copy(_ source: URL) throws -> URL {
         let real = source.resolvingSymlinksInPath()
         guard Self.type(of: real) == .typeRegular else { throw Failure.notRegular }
-        let file = try makeDirectory().appendingPathComponent(source.lastPathComponent, isDirectory: false)
-        try FileManager.default.copyItem(at: real, to: file)
-        try secure(file)
-        return file
+        let directory = try makeDirectory()
+        let file = directory.appendingPathComponent(source.lastPathComponent, isDirectory: false)
+        do {
+            try FileManager.default.copyItem(at: real, to: file)
+            try secure(file)
+            return file
+        } catch {
+            Self.remove(directory)
+            throw error
+        }
     }
 
     /// 别人写进我们目录的东西(文件承诺):只认普通文件与文件夹,并收紧权限
@@ -70,6 +77,7 @@ struct AttachmentStore: Sendable {
         case .typeDirectory: permissions = 0o700
         default: throw Failure.notRegular
         }
+        Self.unlock(url) // 原文件上了锁的,锁跟着副本过来:不解开既改不了权限,以后也删不掉
         try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path)
     }
 
@@ -78,7 +86,7 @@ struct AttachmentStore: Sendable {
         let parent = url.deletingLastPathComponent()
         guard Self.isInside(parent, root) else { return }
         let manager = FileManager.default
-        try? manager.removeItem(at: url) // 删不掉的到保留期再清
+        Self.remove(url) // 删不掉的到保留期再清
         if (try? manager.contentsOfDirectory(atPath: parent.path))?.isEmpty == true { try? manager.removeItem(at: parent) }
     }
 
@@ -93,8 +101,22 @@ struct AttachmentStore: Sendable {
             let attributes = try? manager.attributesOfItem(atPath: directory.path) // 不跟随链接
             guard attributes?[.type] as? FileAttributeType == .typeDirectory,
                   let modified = attributes?[.modificationDate] as? Date, modified < floor else { continue }
-            try? manager.removeItem(at: directory) // 删不掉的下一天再试
+            Self.remove(directory) // 删不掉的下一天再试
         }
+    }
+
+    /// 删自己目录里的一项:里面上了锁的先解开
+    private static func remove(_ url: URL) {
+        unlock(url)
+        if let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil) { // 不跟随链接
+            for case let item as URL in walker { unlock(item) }
+        }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private static func unlock(_ url: URL) {
+        guard type(of: url) != .typeSymbolicLink else { return }
+        try? FileManager.default.setAttributes([.immutable: false, .appendOnly: false], ofItemAtPath: url.path)
     }
 
     /// 这一项本身是什么(链接就是链接,不往下跟)
