@@ -69,6 +69,8 @@ fun FeedItemView(
     onResumeFollow: () -> Unit,
     onDismissNotice: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 上面紧挨着的也是话或来源标签([continuesTurn]):不另让两轮之间的空 */
+    continuing: Boolean = false,
     now: Long = System.currentTimeMillis(),
     taskCard: (String) -> TaskCard? = { null },
     onOpenTask: (String) -> Unit = {},
@@ -77,7 +79,7 @@ fun FeedItemView(
     onDiscard: (String) -> Unit = {},
 ) {
     when (item) {
-        is FeedItem.RowItem -> RowView(item.row, modifier, now, taskCard, onOpenTask, taskKinship)
+        is FeedItem.RowItem -> RowView(item.row, modifier, continuing, now, taskCard, onOpenTask, taskKinship)
 
         is FeedItem.TurnHeader -> TurnHeaderView(item, onToggle, modifier)
 
@@ -105,7 +107,7 @@ fun FeedItemView(
             }
 
         // 说了、还没送到的那句
-        is FeedItem.Pending -> PendingBubble(item.send, onResend, onDiscard, modifier.padding(top = TurnGap))
+        is FeedItem.Pending -> PendingBubble(item.send, onResend, onDiscard, modifier.padding(top = gapAbove(continuing)))
 
         is FeedItem.Notice ->
             PressTarget(onClick = onDismissNotice, modifier = modifier.fillMaxWidth()) {
@@ -124,6 +126,7 @@ fun FeedItemView(
 private fun RowView(
     row: Row,
     modifier: Modifier = Modifier,
+    continuing: Boolean = false,
     now: Long = System.currentTimeMillis(),
     taskCard: (String) -> TaskCard? = { null },
     onOpenTask: (String) -> Unit = {},
@@ -144,7 +147,7 @@ private fun RowView(
                 },
                 markLabel = markLabelOf(row),
                 time = timeOf(row),
-                modifier = modifier.padding(top = TurnGap, bottom = DesignTokens.Spacing.xs.dp),
+                modifier = modifier.padding(top = gapAbove(continuing), bottom = DesignTokens.Spacing.xs.dp),
                 selectable = true,
             )
 
@@ -294,6 +297,16 @@ private fun Selectable(
 
 /** 一问一答算一轮:问话上面多让这么多,两轮之间比一轮里面远 */
 private val TurnGap = DesignTokens.Spacing.xl.dp
+
+/** 问话上面让多少:连着说的几句、来源标签开的那一轮挨在一起 */
+private fun gapAbove(continuing: Boolean) = if (continuing) DesignTokens.Spacing.xs.dp else TurnGap
+
+/** [above](上面紧挨着的那一条)是话或来源标签:下面这句接着它,不是新开一轮 */
+internal fun continuesTurn(above: FeedItem?): Boolean {
+    if (above is FeedItem.Pending) return true
+    val kind = (above as? FeedItem.RowItem)?.row?.kindCase
+    return kind == Row.KindCase.USER || kind == Row.KindCase.EVENT_LABEL
+}
 
 /** 一个气泡:一层白阶、圆角 lg(DESIGN.md「消息气泡」) */
 @Composable

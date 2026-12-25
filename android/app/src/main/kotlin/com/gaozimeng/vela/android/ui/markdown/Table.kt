@@ -8,10 +8,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -42,8 +45,8 @@ internal fun MarkdownTable(table: TableBlock) {
                 .horizontalScroll(rememberScrollState())
                 .border(Hairline, VelaColors.glassEdge, RoundedCornerShape(DesignTokens.Radius.sm.dp)),
         ) {
-            rows.forEachIndexed { row, cells ->
-                cells.forEachIndexed { column, cell -> Cell(cell, firstRow = row == 0, firstColumn = column == 0) }
+            rows.forEach { cells ->
+                cells.forEach { Cell(it) }
             }
         }
     }
@@ -52,14 +55,10 @@ internal fun MarkdownTable(table: TableBlock) {
 private fun Node.children(): List<Node> = generateSequence(firstChild) { it.next }.toList()
 
 @Composable
-private fun Cell(
-    cell: TableCell,
-    firstRow: Boolean,
-    firstColumn: Boolean,
-) {
+private fun Cell(cell: TableCell) {
     Text(
         text = inlineText(cell),
-        style = if (cell.isHeader) VelaType.bodyStrong else VelaType.body,
+        style = if (cell.isHeader) VelaType.body.copy(fontWeight = FontWeight.Bold) else VelaType.body,
         color = VelaColors.primary,
         textAlign =
         when (cell.alignment) {
@@ -67,18 +66,17 @@ private fun Cell(
             TableCell.Alignment.RIGHT -> TextAlign.End
             else -> TextAlign.Start
         },
-        modifier =
-        Modifier
-            .drawBehind {
-                val line = Hairline.toPx()
-                if (!firstRow) drawLine(VelaColors.glassEdge, Offset.Zero, Offset(size.width, 0f), line)
-                if (!firstColumn) drawLine(VelaColors.glassEdge, Offset.Zero, Offset(0f, size.height), line)
-            }
-            .padding(horizontal = DesignTokens.Spacing.sm.dp, vertical = DesignTokens.Spacing.xs.dp),
+        modifier = Modifier.padding(horizontal = DesignTokens.Spacing.sm.dp, vertical = DesignTokens.Spacing.xs.dp),
     )
 }
 
-/** 按行排单元格:同一列同宽,同一行同高 */
+/** 量完记下格线的位置,画的时候照着画:格子里的字按基线挪过,线不能跟着字走 */
+private class GridLines {
+    var columns: List<Int> = emptyList()
+    var rows: List<Int> = emptyList()
+}
+
+/** 按行排单元格:同一列同宽,同一行按首行基线对齐 */
 @Composable
 private fun TableGrid(
     columns: Int,
@@ -86,24 +84,36 @@ private fun TableGrid(
     modifier: Modifier,
     content: @Composable () -> Unit,
 ) {
-    Layout(content, modifier) { cells, _ ->
+    val lines = remember { GridLines() }
+    val ruled =
+        modifier.drawBehind {
+            val line = Hairline.toPx()
+            lines.columns.forEach { drawLine(VelaColors.glassEdge, Offset(it.toFloat(), 0f), Offset(it.toFloat(), size.height), line) }
+            lines.rows.forEach { drawLine(VelaColors.glassEdge, Offset(0f, it.toFloat()), Offset(size.width, it.toFloat()), line) }
+        }
+    Layout(content, ruled) { cells, _ ->
         val rows = cells.chunked(columns)
         val natural = List(columns) { column -> rows.maxOf { it[column].maxIntrinsicWidth(Constraints.Infinity) } }
         val widths = columnWidths(natural, available, MinColumn.roundToPx())
-        val placed =
-            rows.map { row ->
-                val height = row.indices.maxOf { row[it].minIntrinsicHeight(widths[it]) }
-                row.mapIndexed { column, cell -> cell.measure(Constraints.fixed(widths[column], height)) }
+        val placed = rows.map { row -> row.mapIndexed { column, cell -> cell.measure(Constraints.fixedWidth(widths[column])) } }
+        // 每格往下挪到同一行里最低的那条基线上
+        val shifts =
+            placed.map { row ->
+                val lowest = row.maxOf { it[FirstBaseline] }
+                row.map { lowest - it[FirstBaseline] }
             }
-        layout(widths.sum(), placed.sumOf { it.first().height }) {
+        val heights = placed.mapIndexed { r, row -> row.indices.maxOf { row[it].height + shifts[r][it] } }
+        lines.columns = widths.runningReduce(Int::plus).dropLast(1)
+        lines.rows = heights.runningReduce(Int::plus).dropLast(1)
+        layout(widths.sum(), heights.sum()) {
             var y = 0
-            placed.forEach { row ->
+            placed.forEachIndexed { r, row ->
                 var x = 0
-                row.forEach {
-                    it.place(x, y)
-                    x += it.width
+                row.forEachIndexed { column, cell ->
+                    cell.place(x, y + shifts[r][column])
+                    x += widths[column]
                 }
-                y += row.first().height
+                y += heights[r]
             }
         }
     }

@@ -14,6 +14,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.Hairline
@@ -41,7 +42,7 @@ import org.commonmark.parser.Parser
  * 回复正文的 markdown:段落、标题、列表、引用、分隔线、围栏代码块(带复制)、GFM 的表格与删除线;
  * 行内的链接与样式见 [inlineText]。同步解析、自己渲染(结构借 herdr 的 ui/markdown,不整份搬):
  * 草稿在流式追加,每帧都要真实高度。没做的:语法高亮、图片(DESIGN.md「Do's and Don'ts」)。
- * 样式只从 [VelaType] 取:一、二级标题用 lead,其余标题用 bodyStrong,代码用 mono。
+ * 字号只从 [VelaType] 取:一、二级标题用 lead,其余标题用 body,都加粗;代码用 mono。
  */
 private val parser: Parser =
     Parser.builder().extensions(listOf(TablesExtension.create(), StrikethroughExtension.create())).build()
@@ -82,7 +83,8 @@ private fun renderBlock(
         is Heading ->
             Text(
                 text = inlineText(node),
-                style = if (node.level <= 2) VelaType.lead else VelaType.bodyStrong,
+                // 中文字体多半没有中等字重,500 画出来和正文一样细:加粗用 Bold,同行内加粗
+                style = (if (node.level <= 2) VelaType.lead else VelaType.body).copy(fontWeight = FontWeight.Bold),
                 color = ink,
                 // 标题与上一段之间多让一点,归到它下面那一段
                 modifier = Modifier.padding(top = if (node.previous == null) 0.dp else DesignTokens.Spacing.xs.dp),
@@ -148,11 +150,12 @@ private fun list(
                         text = if (ordered) "$number." else "•",
                         style = VelaType.body,
                         color = VelaColors.textSecondary,
-                        modifier = Modifier.padding(end = DesignTokens.Spacing.sm.dp),
+                        // 序号与这一项的首行按基线对齐
+                        modifier = Modifier.padding(end = DesignTokens.Spacing.sm.dp).alignByBaseline(),
                     )
                     Column(
                         verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).alignByBaseline(),
                     ) {
                         renderBlocks(item, ink)
                     }

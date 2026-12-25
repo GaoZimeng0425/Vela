@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -112,10 +112,12 @@ internal fun FeedList(
         modifier = modifier,
     ) {
         // 反向列表:第 0 条钉在屏幕底,所以喂「新 → 旧」
-        items(entries.asReversed(), key = { it.key }) { entry ->
+        val newestFirst = entries.asReversed()
+        itemsIndexed(newestFirst, key = { _, it -> it.key }) { index, entry ->
             Unfolding(entry, moving(entry.item, slides, landing = scroll.landing)) {
                 FeedItemView(
                     item = entry.item,
+                    continuing = continuesTurn(newestFirst.getOrNull(index + 1)?.item),
                     onToggle = { id ->
                         scroll.anchorTo(entry.key)
                         onToggle(id)
