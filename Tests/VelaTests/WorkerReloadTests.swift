@@ -185,15 +185,20 @@ struct WorkerReloadTests {
 }
 
 extension WorkerReloadTests {
-    @Test("节点卡着、旧投递又多:等到 2 秒就断开")
-    func stuckNodeDisconnectsOnTime() async throws {
-        let model = Model([WorkerAgentPoolTests.say("好")])
-        let store = EventStore.inMemory()
+    /// 两万条要写好几秒:放在后台写,压在主线程上的话,同时在跑的别的测试都等超时
+    private nonisolated static func fillOldDeliveries(_ store: EventStore) throws {
         for index in 0..<20_000 {
             let event = SourceEvent(id: "old-\(index)", type: "task.rewrite", subject: "o\(index)", body: .object([:]))
             let sent = try #require(try store.append(event, source: "main", hops: 0, rootSeq: nil, recordedAt: 0, targets: ["rewrite"]))
             try store.markTaken(node: "rewrite", seq: sent.seq)
         }
+    }
+
+    @Test("节点卡着、旧投递又多:等到 2 秒就断开")
+    func stuckNodeDisconnectsOnTime() async throws {
+        let model = Model([WorkerAgentPoolTests.say("好")])
+        let store = EventStore.inMemory()
+        try await Task.detached { try Self.fillOldDeliveries(store) }.value
         let rig = await makeRig(worker: model, store: store)
         let release = Latch()
         await rig.hub.connect(StuckNode(id: "rewrite", release: release))
