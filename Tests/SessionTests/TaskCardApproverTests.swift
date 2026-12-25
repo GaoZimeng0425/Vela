@@ -79,7 +79,7 @@ struct TaskCardApproverTests {
     func timesOut() async {
         let center = TaskCardApprover(timeout: .milliseconds(20))
         let a = Task { await center.approver(for: "a").approve(reason: "r", alwaysRule: nil) }
-        #expect(await TestWaits.value(a) == .denied)
+        #expect(await TestWaits.value(a) == .expired)
         #expect(center.pending.isEmpty)
         #expect(center.takeTimedOut(taskID: "a"))
         #expect(!center.takeTimedOut(taskID: "a"))
@@ -113,7 +113,7 @@ struct TaskCardApproverTests {
         let panel = Panel()
         let center = TaskCardApprover(timeout: .milliseconds(20), status: panel)
         let a = Task { await center.approver(for: "a").approve(reason: "r", alwaysRule: Self.always) }
-        #expect(await TestWaits.value(a) == .denied)
+        #expect(await TestWaits.value(a) == .expired)
         #expect(panel.onGateDecision == nil)
         #expect(panel.onGateAlways == nil)
         #expect(panel.shown.last == .idle)
@@ -122,7 +122,7 @@ struct TaskCardApproverTests {
         let waiting = Task { await other.approver(for: "b").approve(reason: "r", alwaysRule: Self.always) }
         await TestWaits.first(of: other.$pending) { $0.count == 1 }
         waiting.cancel()
-        #expect(await TestWaits.value(waiting) == .denied)
+        #expect(await TestWaits.value(waiting) == .expired)
         await TestWaits.first(of: stopped.$shown) { $0.last == .idle }
         #expect(stopped.onGateDecision == nil)
         #expect(stopped.onGateAlways == nil)
@@ -134,7 +134,7 @@ struct TaskCardApproverTests {
         let waiting = Task { await center.approver(for: "a").approve(reason: "r", alwaysRule: nil) }
         await TestWaits.first(of: center.$pending) { $0.count == 1 }
         waiting.cancel()
-        #expect(await TestWaits.value(waiting) == .denied)
+        #expect(await TestWaits.value(waiting) == .expired)
         await TestWaits.first(of: center.$pending) { $0.isEmpty }
     }
 
@@ -289,7 +289,7 @@ struct TaskCardApproverTests {
         let decided = clock.now
         decide(center, taskID: "a", approved: true)
         #expect(await TestWaits.value(first) == .allowed)
-        #expect(await TestWaits.value(second) == .denied)
+        #expect(await TestWaits.value(second) == .expired)
         // 第二张拿到整段 250ms(从挂出来起算):从放行第一张到它超时约 250ms;若从入队起算,只剩约 150ms
         let elapsed = clock.now - decided
         #expect(elapsed > .milliseconds(200))
@@ -312,8 +312,8 @@ struct TaskCardApproverTests {
         #expect(await TestWaits.value(other) == .allowed)
         #expect(center.waitingCount == 2)
         queued.cancel() // 运行停止:挂着的与排着的一起收
-        #expect(await TestWaits.value(first) == .denied)
-        #expect(await TestWaits.value(queued) == .denied)
+        #expect(await TestWaits.value(first) == .expired)
+        #expect(await TestWaits.value(queued) == .expired)
         #expect(center.waitingCount == 0)
     }
 
@@ -348,9 +348,9 @@ struct TaskCardApproverTests {
         first.cancel()
         second.cancel()
         third.cancel()
-        #expect(await TestWaits.value(first) == .denied)
-        #expect(await TestWaits.value(second) == .denied)
-        #expect(await TestWaits.value(third) == .denied)
+        #expect(await TestWaits.value(first) == .expired)
+        #expect(await TestWaits.value(second) == .expired)
+        #expect(await TestWaits.value(third) == .expired)
         #expect(center.pending.isEmpty)
         #expect(!center.takeTimedOut(taskID: "a")) // 是停止,不是超时
     }
@@ -365,12 +365,12 @@ struct TaskCardApproverTests {
         _ = await TestWaits.untilOnMain { center.waitingCount == 2 } // 第二张排上了再让第一张到点
         #expect(timeouts.asked == [.seconds(60)]) // 排着的还没开始算
         timeouts.expire()
-        #expect(await TestWaits.value(first) == .denied) // 第一张超时
+        #expect(await TestWaits.value(first) == .expired) // 第一张超时
         _ = await TestWaits.first(of: timeouts.$asked) { $0.count == 2 } // 第二张挂出来,从头等它自己的时限
         #expect(center.pending.map(\.reason) == ["r2"])
         #expect(timeouts.asked == [.seconds(60), .seconds(60)])
         timeouts.expire()
-        #expect(await TestWaits.value(second) == .denied)
+        #expect(await TestWaits.value(second) == .expired)
         #expect(center.pending.isEmpty)
     }
 
@@ -418,7 +418,7 @@ struct TaskCardApproverTests {
             await center.approver(for: "a", onPending: {}, onSettled: { settles.append($0) })
                 .approve(reason: "r", alwaysRule: nil)
         }
-        #expect(await TestWaits.value(a) == .denied) // 超时
+        #expect(await TestWaits.value(a) == .expired) // 超时
         #expect(settles == [false])
     }
 
@@ -430,7 +430,7 @@ struct TaskCardApproverTests {
         let a = Task { await center.approver(for: "a").approve(reason: "r", alwaysRule: nil) }
         await TestWaits.first(of: center.$pending) { $0.count == 1 }
         let id = try #require(center.pending.first?.requestID)
-        #expect(await TestWaits.value(a) == .denied)
+        #expect(await TestWaits.value(a) == .expired)
         #expect(log.settled.map(\.outcome) == [.timedOut])
         #expect(center.takeTimedOut(taskID: "a"))
         #expect(center.answer(requestID: id, decision: .allowed, from: .phone) == .notPending)
@@ -446,7 +446,7 @@ struct TaskCardApproverTests {
         await TestWaits.first(of: center.$pending) { $0.count == 1 }
         let id = try #require(center.pending.first?.requestID)
         a.cancel()
-        #expect(await TestWaits.value(a) == .denied)
+        #expect(await TestWaits.value(a) == .expired)
         #expect(log.settled.map(\.outcome) == [.runStopped])
         #expect(!center.takeTimedOut(taskID: "a"))
         #expect(center.answer(requestID: id, decision: .allowed, from: .phone) == .notPending)
@@ -479,7 +479,7 @@ struct TaskCardApproverTests {
         await TestWaits.first(of: center.$pending) { $0.first?.reason == "r3" }
         let id3 = try #require(center.pending.first?.requestID)
         third.cancel() // 第三张:运行被停
-        #expect(await TestWaits.value(third) == .denied)
+        #expect(await TestWaits.value(third) == .expired)
 
         // 三张卡,三笔挂出三笔结局,顺序是挂出 → 结局 → 下一张挂出
         #expect(Set([id1, id2, id3]).count == 3)

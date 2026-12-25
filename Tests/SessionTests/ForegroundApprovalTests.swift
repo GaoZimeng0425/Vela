@@ -31,11 +31,12 @@ struct ForegroundApprovalTests {
         }
     }
 
+    /// 记下每张卡问的是什么:问话里点到的应用,或脚本、终端回车
     struct Approver: Approving {
         let log: Log
         var answer = Approval.allowed
-        func approve(reason: String, alwaysRule: AlwaysRule?) async -> Approval {
-            log.add("ask:\(alwaysRule?.key ?? "-")")
+        func approve(_ request: ApprovalRequest) async -> Approval {
+            log.add("ask:\(request.conversationScope)")
             return answer
         }
     }
@@ -50,63 +51,72 @@ struct ForegroundApprovalTests {
     }
 
     private func chain(_ log: Log, app: App = App(), answer: Approval = .allowed, permissions: PermissionState? = nil,
-                       bundleID: String = "com.apple.Notes", shown: ShownMark = ShownMark()) throws -> any ToolExecuting {
+                       bundleID: String = "com.apple.Notes", shown: ShownMark = ShownMark(),
+                       conversation: ConversationApprovals = ConversationApprovals()) throws -> any ToolExecuting {
         let desktop = DesktopAccess(frontmostBundleID: { bundleID }, landingName: { app.name }, landingPID: { 1 },
                                     shown: shown)
         let screen = ScreenSession(holder: .init(id: "t", label: "t"), occupancy: desktop.occupancy,
                                    observation: .never, context: nil)
         return agentExecutorChain(
-            tools: Tools(log: log, shown: shown), desktop: desktop, screen: screen, observesScreen: false, gate: RuleTableGateKeeper(),
-            approver: Approver(log: log, answer: answer), permissions: permissions,
+            tools: Tools(log: log, shown: shown), desktop: desktop, screen: screen, observesScreen: false,
+            approver: Approver(log: log, answer: answer), permissions: permissions, conversation: conversation,
             session: try AgentSessions().create(kind: AgentSessions.taskKind))
     }
 
     private let front = ToolCall(name: "press_key", args: ["key": "tab", "foreground": "true"])
 
-    @Test("放行才动手;同一应用第二次不再问,换应用再问")
-    func allowedOncePerApp() async throws {
+    private let asked = "ask:用前台,不分应用"
+
+    @Test("放行才动手;一场对话只问一次,换应用也不再问")
+    func allowedOncePerConversation() async throws {
         let log = Log()
         let app = App()
         let chain = try chain(log, app: app, permissions: PermissionState())
         _ = try await chain.execute(front)
-        _ = try await chain.execute(front)
         app.name = "Safari"
         _ = try await chain.execute(front)
-        #expect(log.all == ["ask:foreground:备忘录", "run:press_key", "run:press_key", "ask:foreground:Safari", "run:press_key"])
+        #expect(log.all == [asked, "run:press_key", "run:press_key"])
     }
 
-    @Test("拒绝:抛 GateDenied,什么都没发生;没要前台的不问")
+    @Test("拒绝:任务不中止,什么都没发生,记住了下次不再弹卡;没要前台的不问")
     func denied() async throws {
         let log = Log()
         let chain = try chain(log, answer: .denied)
-        await #expect(throws: GateDenied.self) { try await chain.execute(front) }
-        #expect(log.all == ["ask:-"])
+        let first = try await chain.execute(front)
+        let second = try await chain.execute(front)
+        #expect(first.effect == .refused && first.detail.contains("不让用前台"))
+        #expect(second.effect == .refused)
         _ = try await chain.execute(ToolCall(name: "press_key", args: ["key": "tab"]))
-        #expect(log.all == ["ask:-", "run:press_key"])
+        #expect(log.all == [asked, "run:press_key"])
     }
 
-    @Test("终端回车又要前台:两条规则各问各的;terminal-enter 始终允许不顶替前台")
+    @Test("终端回车又要前台:合成一张卡;terminal-enter 始终允许过就只问前台")
     func twoRules() async throws {
         let enter = ToolCall(name: "press_key", args: ["key": "enter", "foreground": "true"])
         let both = Log()
         _ = try await chain(both, permissions: PermissionState(), bundleID: "com.apple.Terminal").execute(enter)
-        #expect(both.all == ["ask:terminal-enter", "ask:foreground:备忘录", "run:press_key"])
+        #expect(both.all == ["ask:在终端里按回车、用前台,不分应用。放行:前台记到这场对话,其余只这一次", "run:press_key"])
 
         let listed = Log()
         let permissions = PermissionState()
         permissions.allowAlways("terminal-enter")
         _ = try await chain(listed, permissions: permissions, bundleID: "com.apple.Terminal").execute(enter)
-        #expect(listed.all == ["ask:foreground:备忘录", "run:press_key"])
+        #expect(listed.all == [asked, "run:press_key"])
     }
 
-    @Test("始终允许与自动放行:不再问")
+    @Test("始终允许与自动放行:不再问;按应用记的旧键对不上")
     func alwaysAndAuto() async throws {
         let permissions = PermissionState()
         let first = Log()
         _ = try await chain(first, answer: .always, permissions: permissions).execute(front)
+        #expect(permissions.alwaysRules == ["foreground"])
         let second = Log()
         _ = try await chain(second, permissions: permissions).execute(front)
         #expect(second.all == ["run:press_key"])
+
+        let old = Log()
+        _ = try await chain(old, permissions: PermissionState(alwaysRules: ["foreground:备忘录"])).execute(front)
+        #expect(old.all == [asked, "run:press_key"])
 
         let auto = PermissionState()
         auto.setMode(.autoApprove)
@@ -115,7 +125,7 @@ struct ForegroundApprovalTests {
         #expect(log.all == ["run:press_key"])
     }
 
-    @Test("先打开给用户看不问;之后对它动手要放行;动过手之后再带到前面要放行")
+    @Test("先打开给用户看不问;之后对它动手要同意;同意过前台,再带到前面不问")
     func showAfterActing() async throws {
         let log = Log()
         let chain = try chain(log, permissions: PermissionState())
@@ -123,12 +133,10 @@ struct ForegroundApprovalTests {
         _ = try await chain.execute(show)
         _ = try await chain.execute(ToolCall(name: "press_key", args: ["key": "tab"]))
         _ = try await chain.execute(show)
-        _ = try await chain.execute(ToolCall(name: "press_key", args: ["key": "tab"]))
-        #expect(log.all == ["run:open_app", "ask:foreground:备忘录", "run:press_key", "ask:foreground:微信", "run:open_app",
-                            "run:press_key"])
+        #expect(log.all == ["run:open_app", asked, "run:press_key", "run:open_app"])
     }
 
-    @Test("带到前面的标记跨链算:干活 Agent、主 Agent 下一轮打字都要弹卡;用户切走后不弹")
+    @Test("带到前面的标记跨链算:干活 Agent、主 Agent 下一轮打字都要问;用户切走后不问")
     func shownAcrossChains() async throws {
         let front = App()
         let shown = ShownMark(recentFront: { front.name == "备忘录" ? 1 : 2 })
@@ -139,8 +147,8 @@ struct ForegroundApprovalTests {
             return log.all
         }
         #expect(try await run(ToolCall(name: "open_app", args: ["name": "备忘录", "show": "true"])) == ["run:open_app"])
-        #expect(try await run(type) == ["ask:foreground:备忘录", "run:type_text"]) // 换一条链:干活 Agent
-        #expect(try await run(type) == ["ask:foreground:备忘录", "run:type_text"]) // 主 Agent 下一轮
+        #expect(try await run(type) == [asked, "run:type_text"]) // 换一条链:干活 Agent
+        #expect(try await run(type) == [asked, "run:type_text"]) // 主 Agent 下一轮(这里各给一份记忆)
         front.name = "别的"
         #expect(try await run(type) == ["run:type_text"])
     }

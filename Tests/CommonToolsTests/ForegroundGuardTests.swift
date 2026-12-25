@@ -233,7 +233,7 @@ struct ForegroundGuardTests {
 
     struct Approve: Approving {
         let log: Log
-        func approve(reason: String, alwaysRule: AlwaysRule?) async -> Approval { log.add("approve?"); return .allowed }
+        func approve(_ request: ApprovalRequest) async -> Approval { log.add("approve?"); return .allowed }
     }
 
     @Test("任务目标是备忘录、ref 属主是终端:type_text 带换行弹终端回车确认,守卫切去的也是终端")
@@ -252,8 +252,9 @@ struct ForegroundGuardTests {
                                   foreground: guardian, frontmostPID: { 70 })
         let decisions = Decisions()
         // 与真机同一种装配:落点解析包在门控外,门控按 actionTarget.bundleID(调用里 = 这次的落点)判
-        let gated = GatedExecutor(inner: ToolRegistry(tools: [typing]), gate: RuleTableGateKeeper(), approver: Approve(log: log),
-                                  frontmostBundleID: { actionTarget.bundleID }, onDecision: { decisions.add($0) })
+        let gated = GatedExecutor(inner: ToolRegistry(tools: [typing]), chain: .standard(), approver: Approve(log: log),
+                                  scene: { _ in GateScene(bundleID: actionTarget.bundleID, appName: actionTarget.landingName) },
+                                  onDecision: { decisions.add($0) })
         let chain = LandingExecutor(inner: gated, target: actionTarget, elements: table)
         let task = TaskTarget()
         task.note(pid: 55, name: "备忘录")
@@ -261,7 +262,7 @@ struct ForegroundGuardTests {
             try await chain.execute(ToolCall(name: "type_text", args: ["text": "ls\n", "ref": "e3", "foreground": "true"]))
         }
         #expect(result.ok)
-        #expect(decisions.all.map(\.ruleID) == ["terminal-enter"])
+        #expect(decisions.all.map(\.ruleID) == ["terminal-enter", "foreground"]) // 两件合成一张卡
         #expect(log.all == ["approve?", "activate:70", "focus", "type:ls\n"])
     }
 

@@ -20,26 +20,13 @@ struct WorkerStepProgressTests {
         func execute(_ call: ToolCall) async throws -> ToolResult { results[call.name] ?? .success("好") }
     }
 
-    /// 不问放行、不记放行的门控:这里只看进度
-    struct OpenGate: GateKeeping {
-        func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict { .pass }
-    }
-
-    /// 命令太长这类规则照拦,要问用户的一律放过
-    struct SkipAsking: GateKeeping {
-        func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict {
-            let verdict = RuleTableGateKeeper().verdict(for: call, frontmostBundleID: frontmostBundleID)
-            if case .reject = verdict { return verdict }
-            return .pass
-        }
-    }
-
-    private func run(_ replies: [AssistantMessage], tools: Answers = Answers(), gate: any GateKeeping = OpenGate(),
+    private func run(_ replies: [AssistantMessage], tools: Answers = Answers(),
                      sessions: AgentSessions = AgentSessions()) async -> (progress: [WorkerTaskProgress], result: WorkerTaskResult) {
         let runner = WorkerAgentRunner(profile: .desktop, occupancy: ScreenOccupancy(), model: ControlledModel(replies), tools: tools,
                                        sensors: BlankScreenSensor(),
-                                       approvals: TaskCardApprover(), permissions: PermissionState(), frontmostBundleID: { nil },
-                                       landing: { $0 }, gate: gate, sessions: sessions, modelName: "m")
+                                       approvals: TaskCardApprover(), // 要问用户的一律放过(这里只看进度);规则直接拒的照拦
+                                       permissions: PermissionState(mode: .autoApprove), frontmostBundleID: { nil },
+                                       landing: { $0 }, sessions: sessions, modelName: "m")
         let log = WorkerAgentRunnerTests.ProgressLog()
         let result = await runner.run(task) { log.all.append($0) }
         return (log.all.filter { if case .started = $0 { false } else { true } }, result)
@@ -68,8 +55,7 @@ struct WorkerStepProgressTests {
         #expect(failed.progress.last == .step(tool: "run_script", note: "退出码 1:ls: /nope: No such file or directory", callID: "c1",
                                               detail: "ls /nope", ok: false))
         let long = String(repeating: "x", count: ScriptCommand.maxCharacters + 1)
-        let rejected = await run([ControlledModel.call("run_script", ["command": long], id: "c1"), ControlledModel.say("拆开")],
-                                 gate: RuleTableGateKeeper())
+        let rejected = await run([ControlledModel.call("run_script", ["command": long], id: "c1"), ControlledModel.say("拆开")])
         guard case .step(_, let note, _, let detail, let ok)? = rejected.progress.last else { Issue.record("\(rejected.progress)"); return }
         #expect(!ok && note.hasPrefix("未执行:") && note.contains("命令太长")) // 没跑过,不是执行失败
         #expect(detail.count == ToolActivity.detailLimit)
@@ -95,7 +81,7 @@ struct WorkerStepProgressTests {
             ControlledModel.call("run_script", ["command": straddling], id: "c1"),
             ControlledModel.call("run_script", ["command": "ls ~/Desktop", "description": "列出桌面"], id: "c2"),
             ControlledModel.call("run_script", ["command": long], id: "c3"), ControlledModel.say("好了"),
-        ], tools: tools, gate: SkipAsking(), sessions: sessions)
+        ], tools: tools, sessions: sessions)
         let fills = await sessions.taskStepFills(sessionID: try #require(result.journalID))
         var reported: [String: TaskStepFill] = [:]
         for case .step(_, let note, let callID, let detail, let ok) in progress {

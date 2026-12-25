@@ -138,11 +138,11 @@ struct ToolActivityTests {
     @Test("审批卡上问的还是完整的真实命令:描述不上卡,也不改放行记忆认的那条命令")
     func gateIgnoresDescription() {
         let command = "rm -rf ~/Downloads/旧截图"
-        let plain = RuleTableGateKeeper().verdict(for: call("run_script", ["command": command]), frontmostBundleID: nil)
-        let described = RuleTableGateKeeper().verdict(for: call("run_script", ["command": command, "description": "看看下载目录"]),
-                                                      frontmostBundleID: nil)
+        let plain = RuleProbe().verdict(for: call("run_script", ["command": command]), frontmostBundleID: nil)
+        let described = RuleProbe().verdict(for: call("run_script", ["command": command, "description": "看看下载目录"]),
+                                            frontmostBundleID: nil)
         #expect(plain == described)
         guard case .confirm(let ruleID, let reason) = described else { Issue.record("\(described)"); return }
-        #expect(reason == "执行命令?\n" + command && ruleID.hasSuffix(command))
+        #expect(reason.hasPrefix("执行命令?") && reason.hasSuffix("\n" + command) && ruleID.hasSuffix(command))
     }
 }
