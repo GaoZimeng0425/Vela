@@ -125,12 +125,7 @@ fun ChatScreen(
     }
     // 按住说话:盖住、断开时上面的停收音就连带打断了它;新来一张放行卡也打断——不能说着说着发给了别的事
     val talk = remember(dictation) { TalkSession(dictation) }
-    val approvalIds = approvals.pending.map { it.requestId }.toSet()
-    var seenApprovals by remember { mutableStateOf(approvalIds) }
-    LaunchedEffect(approvalIds) {
-        if (!seenApprovals.containsAll(approvalIds)) talk.interrupt()
-        seenApprovals = approvalIds
-    }
+    InterruptOnNewApproval(talk, approvals.pending.map { it.requestId }.toSet())
 
     // 退出编辑(点消息列表收起键盘)见 ComposerBar 的说明;返回键收小卡也在那里
     val focusManager = LocalFocusManager.current

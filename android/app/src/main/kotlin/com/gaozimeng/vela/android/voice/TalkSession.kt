@@ -68,8 +68,9 @@ class TalkSession(private val dictation: DictationController) : DictationObserve
     /** 这一次还开着、还没决定发不发 */
     private val open get() = _phase.value.let { it != TalkPhase.Idle && it != TalkPhase.Finishing }
 
-    /** 手指按下麦克风。已经在听(点一下开的那种)或上一次还没收尾,回假 */
+    /** 手指按下麦克风。上一句还在等最后一段的,先按已听到的发掉再开新的;已经在听(点一下开的那种)或正开着一次,回假 */
     fun press(): Boolean {
+        timeUp()
         if (_phase.value != TalkPhase.Idle || dictation.state.value is DictationState.Listening) return false
         draft = text
         silentSegments = 0
@@ -169,7 +170,12 @@ class TalkSession(private val dictation: DictationController) : DictationObserve
         return true
     }
 
+    /** 不再接着听。手指正停在取消线上面的,本来就不要这些字,连原因也不必说 */
     private fun giveUp(): Boolean {
+        if ((_phase.value as? TalkPhase.Holding)?.cancelArmed == true) {
+            cancel()
+            return true
+        }
         _phase.value = TalkPhase.Idle
         return false
     }
@@ -177,8 +183,10 @@ class TalkSession(private val dictation: DictationController) : DictationObserve
     /** 松手后最后一段到了 */
     private fun conclude(end: DictationEnd): Boolean {
         _phase.value = TalkPhase.Idle
+        // 停顿后刚换的那一段是空的,系统常对它报错:前面听到的照发
+        val emptyTail = text == segmentStart
         return when {
-            end is DictationEnd.Failed -> false
+            end is DictationEnd.Failed && !(emptyTail && heard) -> false
             heard -> {
                 field?.send()
                 true

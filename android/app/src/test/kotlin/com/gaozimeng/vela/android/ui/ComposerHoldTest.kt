@@ -2,28 +2,42 @@ package com.gaozimeng.vela.android.ui
 
 import android.Manifest
 import android.app.Application
+import android.os.SystemClock
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.gestures.DraggableState
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import com.gaozimeng.vela.android.proto.Effort
 import com.gaozimeng.vela.android.proto.PermissionMode
 import com.gaozimeng.vela.android.voice.DictationController
+import com.gaozimeng.vela.android.voice.TalkPhase
 import com.gaozimeng.vela.android.voice.TalkSession
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -48,6 +62,11 @@ class ComposerHoldTest {
     private val engine = FakeDictationEngine()
     private var draggedBy = 0f
     private lateinit var talk: TalkSession
+    private var pickerOpen by mutableStateOf(false)
+    private val window =
+        object : WindowInfo {
+            override var isWindowFocused by mutableStateOf(true)
+        }
 
     @Before
     fun grantTheMicrophone() {
@@ -60,26 +79,37 @@ class ComposerHoldTest {
             talk = remember { TalkSession(dictation) }
             // 外面套一层横向拖动,当作页面的拖回去:按住说话时它不能抢走手指
             val drag = rememberDraggableState { draggedBy += it }
-            Box(Modifier.fillMaxSize().draggable(drag, Orientation.Horizontal), contentAlignment = Alignment.BottomCenter) {
-                ComposerBar(
-                    running = false,
-                    mode = PermissionMode.PERMISSION_MODE_STANDARD,
-                    permissionOptions = emptyList(),
-                    effort = Effort.EFFORT_HIGH,
-                    efforts = emptyList(),
-                    commands = null,
-                    dictation = dictation,
-                    talk = talk,
-                    onDictationFailed = { failures += it },
-                    onSend = { sent += it },
-                    onStop = {},
-                    pickerOpen = false,
-                    onPickerOpenChange = {},
-                    onPickPermission = {},
-                    onPickEffort = {},
-                    initialText = initialText,
-                )
+            CompositionLocalProvider(LocalWindowInfo provides window) {
+                Bar(dictation, drag, initialText)
             }
+        }
+    }
+
+    @Composable
+    private fun Bar(
+        dictation: DictationController,
+        drag: DraggableState,
+        initialText: String,
+    ) {
+        Box(Modifier.fillMaxSize().draggable(drag, Orientation.Horizontal), contentAlignment = Alignment.BottomCenter) {
+            ComposerBar(
+                running = false,
+                mode = PermissionMode.PERMISSION_MODE_STANDARD,
+                permissionOptions = emptyList(),
+                effort = Effort.EFFORT_HIGH,
+                efforts = emptyList(),
+                commands = null,
+                dictation = dictation,
+                talk = talk,
+                onDictationFailed = { failures += it },
+                onSend = { sent += it },
+                onStop = {},
+                pickerOpen = pickerOpen,
+                onPickerOpenChange = { pickerOpen = it },
+                onPickPermission = {},
+                onPickEffort = {},
+                initialText = initialText,
+            )
         }
     }
 
@@ -112,10 +142,19 @@ class ComposerHoldTest {
         pressAndHold()
         hear("把周报写了")
 
-        compose.onNodeWithText("松开发出 · 上滑取消").assertExists()
+        compose.onNodeWithText("松开发出 · 上滑取消 · 左滑锁定").assertExists()
         compose.onNodeWithTag("talk-text", useUnmergedTree = true).assertTextContains("把周报写了")
         compose.onNodeWithTag("composer-send").assertDoesNotExist()
         assertEquals(1, engine.starts)
+    }
+
+    @Test
+    @Config(qualifiers = "w240dp-h760dp-port-xhdpi")
+    fun theHintBreaksBetweenPhrasesWhenOneLineIsTooNarrow() {
+        setBar()
+        pressAndHold()
+
+        compose.onNodeWithText("松开发出 · 上滑取消\n左滑锁定").assertExists()
     }
 
     @Test
@@ -241,6 +280,151 @@ class ComposerHoldTest {
         lift()
 
         assertEquals(0, engine.starts)
+        assertEquals(
+            listOf(Manifest.permission.RECORD_AUDIO),
+            shadowOf(compose.activity).lastRequestedPermission?.requestedPermissions?.toList(),
+        )
+    }
+
+    private fun micCentre(): Offset = compose.onNodeWithTag("composer-mic").fetchSemanticsNode().boundsInRoot.center
+
+    private fun tapMic() {
+        val mic = micCentre()
+        compose.onRoot().performTouchInput { click(mic) }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun holdingAgainWhileTheLastSentenceIsOnItsWayStartsAtOnce() {
+        setBar()
+        pressAndHold()
+        hear("第一句")
+        lift()
+
+        compose.onRoot().performTouchInput { down(micCentre()) }
+        compose.waitForIdle()
+        assertEquals(listOf("第一句"), sent)
+        assertEquals(2, engine.starts)
+        hear("第二句")
+        compose.mainClock.advanceTimeBy(500)
+        lift()
+        finish("第二句")
+
+        assertEquals(listOf("第一句", "第二句"), sent)
+    }
+
+    @Test
+    fun aShortTapWhileTheLastSentenceIsOnItsWayLeavesNothingListening() {
+        setBar()
+        pressAndHold()
+        hear("第一句")
+        lift()
+
+        tapMic()
+
+        assertEquals(listOf("第一句"), sent)
+        assertEquals(engine.starts, engine.cancels)
+        compose.onNodeWithTag("composer-mic").assertContentDescriptionContains("按住说话", substring = true)
+    }
+
+    @Test
+    fun theReadersTapDoesNothingWhileTheLastSentenceIsOnItsWay() {
+        setBar()
+        pressAndHold()
+        hear("第一句")
+        lift()
+
+        compose.onNodeWithTag("composer-mic").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+
+        assertEquals(1, engine.starts)
+        assertEquals(emptyList<String>(), sent)
+    }
+
+    @Test
+    fun holdingRightAfterSendingListensFromTheFirstMoment() {
+        setBar()
+        pressAndHold()
+        hear("第一句")
+        lift()
+        finish("第一句")
+
+        compose.onRoot().performTouchInput { down(micCentre()) }
+        compose.waitForIdle()
+        assertEquals(2, engine.starts)
+        hear("第二句")
+        compose.mainClock.advanceTimeBy(500)
+        lift()
+        finish("第二句")
+
+        assertEquals(listOf("第一句", "第二句"), sent)
+    }
+
+    @Test
+    fun pressingTheMicPutsThePermissionPickerAway() {
+        setBar()
+        pickerOpen = true
+        compose.waitForIdle()
+
+        pressAndHold()
+
+        assertEquals(false, pickerOpen)
+        lift()
+    }
+
+    @Test
+    fun aHoldIsStillAHoldWhenTheLiftArrivesBeforeTheTimer() {
+        setBar()
+        val mic = micCentre()
+
+        // 主线程卡着时的次序:按下与抬起一口气送到,抬起的时间戳已经过了 0.4 秒,掐表的那一下还没轮到
+        compose.runOnUiThread {
+            val start = SystemClock.uptimeMillis()
+            for ((action, at) in listOf(MotionEvent.ACTION_DOWN to start, MotionEvent.ACTION_UP to start + 500)) {
+                val event = MotionEvent.obtain(start, at, action, mic.x, mic.y, 0)
+                compose.activity.window.decorView.dispatchTouchEvent(event)
+                event.recycle()
+            }
+        }
+        compose.waitForIdle()
+
+        assertEquals(TalkPhase.Finishing, talk.phase.value)
+    }
+
+    @Test
+    fun pullingDownTheShadeStopsALockedTake() {
+        setBar()
+        val from = pressAndHold()
+        hear("把周报")
+        moveTo(from.copy(x = from.x - 300f))
+        lift()
+
+        window.isWindowFocused = false
+        compose.waitForIdle()
+
+        assertEquals(1, engine.stops)
+        assertEquals(emptyList<String>(), sent)
+    }
+
+    @Test
+    fun aNewApprovalCardStopsTheTake() {
+        var ids by mutableStateOf(setOf("旧的"))
+        val dictation = DictationController(engine)
+        val session = TalkSession(dictation)
+        compose.setContent { InterruptOnNewApproval(session, ids) }
+        compose.runOnIdle {
+            session.press()
+            session.held()
+        }
+
+        ids = emptySet()
+        compose.waitForIdle()
+        assertEquals(0, engine.stops)
+        ids = setOf("新的")
+        compose.waitForIdle()
+
+        assertEquals(1, engine.stops)
+        assertEquals(TalkPhase.Idle, session.phase.value)
     }
 
     @Test

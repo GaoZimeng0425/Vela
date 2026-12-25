@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,7 +21,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -82,18 +87,35 @@ internal fun TalkPanel(
                 TalkPill("发出", filled = true, onClick = onSend, modifier = Modifier.testTag("talk-send"))
             }
         } else {
-            Text(
-                text =
+            TalkHint(
+                lines =
                 when {
-                    phase == TalkPhase.Finishing -> "正在发出…"
-                    cancelling -> "松开取消"
-                    else -> "松开发出 · 上滑取消"
+                    phase == TalkPhase.Finishing -> listOf("正在发出…")
+                    cancelling -> listOf("松开取消")
+                    else -> listOf("松开发出 · 上滑取消", "左滑锁定")
                 },
-                style = VelaType.label,
                 color = if (cancelling) VelaColors.red else VelaColors.textSecondary,
-                textAlign = TextAlign.Center,
             )
         }
+    }
+}
+
+/** 面板底下那句提示:一行放得下就用「 · 」连成一行,放不下(窄屏、大字)按 [lines] 分行,词不从中间断开 */
+@Composable
+private fun TalkHint(
+    lines: List<String>,
+    color: Color,
+) {
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val joined = lines.joinToString(" · ")
+        val fits = measurer.measure(joined, VelaType.label).size.width <= constraints.maxWidth
+        Text(
+            text = if (fits) joined else lines.joinToString("\n"),
+            style = VelaType.label,
+            color = color,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -174,6 +196,19 @@ internal fun TalkEffects(
         if (phase != TalkPhase.Finishing) return@LaunchedEffect
         delay(TALK_FINISH_WAIT_MS)
         talk.timeUp()
+    }
+}
+
+/** 放行卡新来一张就打断:不能说着说着发给了别的事。[ids] 是还在等的那几张 */
+@Composable
+internal fun InterruptOnNewApproval(
+    talk: TalkSession,
+    ids: Set<String>,
+) {
+    var seen by remember { mutableStateOf(ids) }
+    LaunchedEffect(ids) {
+        if (!seen.containsAll(ids)) talk.interrupt()
+        seen = ids
     }
 }
 

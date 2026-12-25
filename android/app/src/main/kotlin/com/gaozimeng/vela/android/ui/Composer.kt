@@ -403,6 +403,7 @@ internal fun ComposerBar(
                         dictation = dictation,
                         talk = talk,
                         enabled = !settling,
+                        onListen = { closePicker() },
                         // 没字时麦克风是实心的那一粒:收起着的输入条上,点它就能说
                         filled = !hasText,
                         onToggle = {

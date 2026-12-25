@@ -247,6 +247,59 @@ class TalkSessionTest {
     }
 
     @Test
+    fun pressingAgainWhileWaitingSendsTheLastSentenceFirst() {
+        hold()
+        say("第一句")
+        talk.release()
+        val first = engine.listener!!
+
+        hold()
+        first.onFinal("第一句完")
+        say("第二句")
+        talk.release()
+        engine.listener!!.onFinal("第二句")
+
+        assertEquals(listOf("第一句", "第二句"), field.sent)
+    }
+
+    @Test
+    fun anEmptyLastSegmentThatFailsDoesNotHoldBackTheSentence() {
+        hold()
+        engine.listener!!.onFinal("第一句")
+
+        talk.release()
+        engine.listener!!.onError("听写出了错,再试一次")
+
+        assertEquals(listOf("第一句"), field.sent)
+        assertEquals(emptyList<String>(), field.failures)
+    }
+
+    @Test
+    fun aFailureAboveTheCancelLineDropsTheWords() {
+        field.text = "周五前"
+        hold()
+        say("算了")
+        talk.slide(cancel = true, lock = false)
+
+        engine.listener!!.onError("听写出了错,再试一次")
+
+        assertEquals("周五前", field.text)
+        assertEquals(TalkPhase.Idle, talk.phase.value)
+    }
+
+    @Test
+    fun silenceAboveTheCancelLineAlsoDropsTheWords() {
+        hold()
+        engine.listener!!.onFinal("算了")
+        talk.slide(cancel = true, lock = false)
+
+        repeat(3) { engine.listener!!.onSilence("没听到说话,再试一次") }
+
+        assertEquals("", field.text)
+        assertEquals(TalkPhase.Idle, talk.phase.value)
+    }
+
+    @Test
     fun interruptingStopsTheMicAndKeepsTheWords() {
         hold()
         say("把周报")

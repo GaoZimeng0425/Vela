@@ -56,6 +56,9 @@ import com.gaozimeng.vela.android.voice.TalkSession
  * - **按住**:手指一落就开始听,松开发出;往上滑过 [SLIDE] 再松开是取消,往左滑过 [SLIDE] 锁住、手可以拿开。
  *
  * 手指落下起这根指头归它:移动全部吃掉,列表滚动与页面拖回去抢不走。手势被系统收走算打断,不发。
+ * 听写刚停下的那一小会儿与松手后等最后一段时([enabled] 为假),点一下不算数;按满 [HOLD_MS] 照常开听,
+ * 而且手指一落就已经在听(只有「点一下停、整句还没到」时等按满了才另开,不丢上一次的)。
+ *
  * 首次用要 RECORD_AUDIO 权限:按住时只弹系统的权限框,给了也要重新按;点一下的给了就开始听。
  * 问过一次没给就不再弹,从 [onPermissionDenied] 出一句人话。
  */
@@ -64,8 +67,10 @@ internal fun DictationCircle(
     dictation: DictationController,
     talk: TalkSession,
     filled: Boolean,
-    /** 此刻按了算不算数(听写刚停下的那一小会儿不算) */
+    /** 此刻点一下算不算数(听写刚停下的那一小会儿不算) */
     enabled: Boolean,
+    /** 按下开听了 */
+    onListen: () -> Unit,
     onToggle: () -> Unit,
     onPermissionDenied: () -> Unit,
     modifier: Modifier = Modifier,
@@ -95,18 +100,21 @@ internal fun DictationCircle(
     // 点一下:锁着的时候点麦克风是「停止听写」,停下、字留着
     val tap by rememberUpdatedState {
         when {
-            !enabled -> Unit
+            !enabled || talk.phase.value == TalkPhase.Finishing -> Unit
             talk.phase.value == TalkPhase.Locked -> talk.interrupt()
             granted() -> onToggle()
             else -> ask(thenStart = true)
         }
     }
+    val listen by rememberUpdatedState { talk.press().also { if (it) onListen() } }
     val press by rememberUpdatedState {
+        val shortIgnored = !enabled || talk.phase.value == TalkPhase.Finishing
         when {
-            !enabled -> MicPress.Ignored
             !granted() -> MicPress.NeedsPermission
-            talk.press() -> MicPress.Talking
-            else -> MicPress.Tap
+            shortIgnored && talk.phase.value != TalkPhase.Finishing && dictation.awaitingResult -> MicPress.Waiting
+            !listen() -> MicPress.Tap
+            shortIgnored -> MicPress.HoldOnly
+            else -> MicPress.Talking
         }
     }
     val askWhileHolding by rememberUpdatedState { ask(thenStart = false) }
@@ -138,12 +146,13 @@ internal fun DictationCircle(
                     // 长条一拉开、面板一出来这个节点就挪了,位移要按窗口里的位置量
                     fun inWindow(local: Offset) = coordinates?.takeIf { it.isAttached }?.localToWindow(local) ?: local
                     val kind = press()
+                    val actions = MicActions(talk, listen, askWhileHolding, tap)
                     var settled = false
                     try {
-                        settled = track(down.id, inWindow(down.position), ::inWindow, kind, talk, askWhileHolding, tap)
+                        settled = track(down.id, inWindow(down.position), ::inWindow, kind, actions)
                     } finally {
                         pressed = false
-                        if (!settled && kind == MicPress.Talking) talk.interrupt()
+                        if (!settled && kind != MicPress.Tap) talk.interrupt()
                     }
                 }
             },
@@ -166,35 +175,48 @@ internal fun DictationCircle(
 
 /** 手指落下那一刻定下这一下算什么 */
 private enum class MicPress {
-    /** 不算数 */
-    Ignored,
-
     NeedsPermission,
 
     /** 开了一次按住说话(松得早就还是点一下) */
     Talking,
 
+    /** 开了一次,但这会儿点一下不算数:松得早就当没按过 */
+    HoldOnly,
+
+    /** 上一次的整句还没到,按满了才开 */
+    Waiting,
+
     /** 本来就在听:这一下是点一下停 */
     Tap,
 }
+
+private class MicActions(
+    val talk: TalkSession,
+    val listen: () -> Boolean,
+    val askWhileHolding: () -> Unit,
+    val tap: () -> Unit,
+)
 
 /** 跟着这根手指直到抬起。回假 = 手势被系统收走了 */
 private suspend fun AwaitPointerEventScope.track(
     id: PointerId,
     origin: Offset,
     inWindow: (Offset) -> Offset,
-    kind: MicPress,
-    talk: TalkSession,
-    askWhileHolding: () -> Unit,
-    tap: () -> Unit,
+    first: MicPress,
+    actions: MicActions,
 ): Boolean {
+    val talk = actions.talk
     val slide = SLIDE.toPx()
+    var kind = first
     var held = false
+
+    fun talking() = kind == MicPress.Talking || kind == MicPress.HoldOnly
 
     fun hold() {
         held = true
-        if (kind == MicPress.Talking) talk.held()
-        if (kind == MicPress.NeedsPermission) askWhileHolding()
+        if (kind == MicPress.Waiting && actions.listen()) kind = MicPress.Talking
+        if (talking()) talk.held()
+        if (kind == MicPress.NeedsPermission) actions.askWhileHolding()
     }
 
     var waited = 0L
@@ -212,11 +234,14 @@ private suspend fun AwaitPointerEventScope.track(
             // 系统收走手势时给的抬起是已经被吃掉的
             if (change.isConsumed) return false
             change.consume()
+            // 主线程卡着时抬起可能比掐表先到:按时间戳已经按满的,照按住算
+            if (!held && waited >= HOLD_MS) hold()
             when (kind) {
                 MicPress.Talking -> talk.release()
-                MicPress.Tap -> tap()
-                MicPress.NeedsPermission -> if (!held) tap()
-                MicPress.Ignored -> Unit
+                MicPress.HoldOnly -> if (held) talk.release() else talk.cancel()
+                MicPress.Tap -> actions.tap()
+                MicPress.NeedsPermission -> if (!held) actions.tap()
+                MicPress.Waiting -> Unit
             }
             return true
         }
@@ -226,7 +251,7 @@ private suspend fun AwaitPointerEventScope.track(
         val cancel = !lock && -moved.y > slide
         // 没到时间就滑过了线,也算按住
         if (!held && (lock || cancel)) hold()
-        if (held && kind == MicPress.Talking) talk.slide(cancel = cancel, lock = lock)
+        if (held && talking()) talk.slide(cancel = cancel, lock = lock)
     }
 }
 

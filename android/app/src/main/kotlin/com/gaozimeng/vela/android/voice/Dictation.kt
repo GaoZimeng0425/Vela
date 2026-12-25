@@ -97,6 +97,9 @@ class DictationController(private val engine: DictationEngine) {
 
     var observer: DictationObserver? = null
 
+    /** 停了收音、整句还没到:这时另开一次,上一次的最后一段就丢了 */
+    val awaitingResult: Boolean get() = current != null && _state.value !is DictationState.Listening
+
     /** 还没收尾的那一次听写(在听,或停了收音、整句还没到);收尾、出错、作废之后是 null */
     private var current: Session? = null
 
