@@ -27,6 +27,56 @@ public enum ScriptCommand {
         return patterns.contains { command.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
     }
 
+    /// 这条命令要不要先把目标应用切到前台(ADR-0015 第 6 条):会动界面,且是界面脚本(System Events、按键、界面点击),
+    /// 会自己抢前台,或脚本内容在命令里看不见。内联的、只问应用要数据的 AppleScript 不算;拿不准算「要」
+    public static func needsForeground(_ command: String) -> Bool {
+        guard drivesUI(command) else { return false }
+        func matches(_ pattern: String) -> Bool {
+            command.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        // activate / reopen / frontmost:脚本自己就会抢前台;run script / load script / ObjC 桥:实际做什么看不见
+        let interfaceScript = #"system\s*events|keystroke|key\s*code|\bclick\b|axpress|perform\s*action"#
+            + #"|\b(activate|reopen|frontmost)\b|run\s+script|load\s+script|cgevent|objc\.import"#
+        let unseenFile = #"(^|[\s;&|(`$/"'])automator([\s;&|)"'`]|$)|\.(scpt|scptd|applescript|js)([\s;&|)"'`]|$)"#
+        if matches(interfaceScript) || matches(unseenFile) { return true }
+        return hasUnseenOsascript(command)
+    }
+
+    /// 有没有哪一处 osascript 的脚本在命令里看不全:既不在 `-e` 里也不在就地的 heredoc / here-string 里
+    /// (文件、管道、重定向进来的),或那些内容里有 shell 会展开的 `$`、反引号
+    private static func hasUnseenOsascript(_ command: String) -> Bool {
+        var rest = Substring(command)
+        let word = #"(^|(?<=[\s;&|(`$/"']))osascript(?=[\s;&|)"'`<>]|$)"#
+        while let found = rest.range(of: word, options: [.regularExpression, .caseInsensitive]) {
+            rest = rest[found.upperBound...]
+            if rest.contains(where: { $0 == "$" || $0 == "`" }) { return true }
+            // 只看到这一条简单命令为止:到下一个分隔符或换行
+            if !hasInlineScript(String(rest.prefix { !";&|\n".contains($0) })) { return true }
+        }
+        return false
+    }
+
+    /// 参数里先出现 `-e` 或 `<<` 才算内联;先出现别的位置参数就是脚本文件(后面的 `-e` 只是传给它的参数)
+    private static func hasInlineScript(_ arguments: String) -> Bool {
+        let pattern = #""(\\.|[^"\\])*"|'[^']*'|[^\s"']+"#
+        var rest = Substring(arguments)
+        var isValue = false
+        while let found = rest.range(of: pattern, options: .regularExpression) {
+            let token = rest[found]
+            rest = rest[found.upperBound...]
+            if isValue {
+                isValue = false
+            } else if token.hasPrefix("-e") || token.hasPrefix("<<") {
+                return true
+            } else if token == "-l" || token == "-s" {
+                isValue = true
+            } else if !token.hasPrefix("-") {
+                return false
+            }
+        }
+        return false
+    }
+
     /// 是不是一条普通命令:run_script、写了命令、认不出会动界面。认不出不等于不会(如 `open -a`),
     /// 所以排在它后面的会改屏幕的动作要等下一步(`CallRule`)
     static func isPlain(_ call: ToolCall) -> Bool {

@@ -48,13 +48,13 @@ extension UIElementHandle {
 /// 按 ref 取最近一次快照里的元素。
 public protocol ElementResolving: Sendable {
     func element(for ref: String) -> (any UIElementHandle)?
-    /// 屏幕点下最上层他应用的控件(坐标点击改走语义点击用;不钉、不进 ref 表)。
-    /// 同步 AX IPC,有预算;查不到 / 该点被自家窗口盖住 → nil(调用方按坐标点)。
-    func element(at point: CGPoint) -> (any UIElementHandle)?
+    /// `pid` 这个应用在屏幕点下的控件(坐标点击改走语义点击用;不钉、不进 ref 表)。
+    /// 同步 AX IPC,有预算;查不到 / 它没有窗口盖住该点 → nil(调用方按坐标点)。
+    func element(at point: CGPoint, in pid: pid_t) -> (any UIElementHandle)?
 }
 
 extension ElementResolving {
-    public func element(at point: CGPoint) -> (any UIElementHandle)? { nil }
+    public func element(at point: CGPoint, in pid: pid_t) -> (any UIElementHandle)? { nil }
 }
 
 /// 票 D1:定向查询结果——命中元素 + 「可能不全」标注(收满上限/预算截断,评审 P1-1)。
@@ -148,6 +148,10 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         case .exited(let name):
             replaceTable([:])
             return AXSnapshot(appName: "(这件任务的目标应用「\(name ?? "未知")」已退出——用 open_app 重新打开要操作的应用)",
+                              elements: pinnedElements(excluding: []))
+        case .unrecognized(let name):
+            replaceTable([:])
+            return AXSnapshot(appName: "(请求打开了「\(name)」但没认出它的进程——用 list_apps 看准确名字再 open_app)",
                               elements: pinnedElements(excluding: []))
         case .none:
             replaceTable([:])
@@ -245,22 +249,18 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         lock.withLock { table[ref] }
     }
 
-    /// 坐标 → 该点下的控件(同指点的 hit-test 与升到控件规则)。与指点不同:自家窗口盖住该点时
-    /// 不越过它(真点击会落在自家窗口上,按下面的应用就点错了对象),也不钉进 ref 表。
-    /// 只认前台应用里、AXPress 与真点击等价的控件角色——其余(画布、行、单元格、非前台窗口)交回真点击:
-    /// AXPress 不带落点位置,也不会把后台应用切到前台。
-    /// 刻意不走 ActionTarget:这里问的是「这个屏幕点下面实际是谁、它此刻是否真在前台」——AXPress 只有在点下就是
-    /// 真在前台的应用时才与真点击等价。调用前前台守卫已把落点应用切到前台,两者对得上才走语义通道,对不上交回真点击。
-    public func element(at point: CGPoint) -> (any UIElementHandle)? {
-        element(at: point, budget: .milliseconds(250))
+    /// 坐标 → `pid` 这个应用在该点下的控件(同指点的 hit-test 与升到控件规则;不钉进 ref 表)。
+    /// 只要这个应用自己有普通窗口盖住该点就查:不要求它在最上层、在前台,也不管 Vela 的窗口盖没盖着
+    /// (后台操作,ADR-0015 第 6 条;AXPress 直接送给它,不经屏幕)。只认 AXPress 与真点击等价的控件角色——
+    /// 其余(画布、行、单元格)交回坐标点击:AXPress 不带落点位置。查谁由调用方定(动作目标),这里不猜
+    public func element(at point: CGPoint, in pid: pid_t) -> (any UIElementHandle)? {
+        element(at: point, in: pid, budget: .milliseconds(250))
     }
 
-    func element(at point: CGPoint, budget: Duration) -> (any UIElementHandle)? {
+    func element(at point: CGPoint, in pid: pid_t, budget: Duration) -> (any UIElementHandle)? {
         let deadline = ContinuousClock.now.advanced(by: budget)
         let expired = { ContinuousClock.now > deadline }
-        guard let pid = LivePointHitTest.topmostForeignPID(at: point, selfWindowBlocks: true),
-              // frontmost() 跳过 Vela 自身(对话窗口在前时仍报上一个应用),再问系统它此刻是否真在前台
-              pid == frontmost()?.pid, NSRunningApplication(processIdentifier: pid)?.isActive == true, !expired(),
+        guard !FrontmostApp.isSelf(pid), PidWindows.covers(pid: pid, point: point), !expired(),
               let hit = LivePointHitTest.element(at: point, pid: pid),
               let (element, info) = PointResolver.control(
                   from: hit, reader: LivePointReader(expired: expired), shouldStop: expired),
@@ -507,6 +507,7 @@ struct AXElementHandle: UIElementHandle, @unchecked Sendable {
     }
 
     func press() -> PressOutcome {
+        guard !FrontmostApp.isSelf(pid) else { return .unsupported } // 不替 Agent 按自己的按钮
         var names: CFArray?
         guard AXUIElementCopyActionNames(element, &names) == .success,
               let actions = names as? [String], actions.contains(kAXPressAction as String)
@@ -636,7 +637,7 @@ struct LiveAXReader: AXTreeReading {
     /// 票 E4:密码框判定——role 或 subrole 任一是 AXSecureTextField 即算
     /// (网页/Electron 的密码框常是 AXTextField + AXSecureTextField subrole)。
     static func isSecureTextField(role: String, subrole: String) -> Bool {
-        role == "AXSecureTextField" || subrole == "AXSecureTextField"
+        SecureField.matches(role: role, subrole: subrole)
     }
 
     static func frame(of element: AXUIElement) -> CGRect? {

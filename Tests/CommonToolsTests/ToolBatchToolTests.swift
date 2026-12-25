@@ -68,19 +68,19 @@ struct ToolBatchToolTests {
 
     @Test("open_app:就绪等待三档如实回报(ready/stillLaunching/识别不出),启动失败照旧 rejected")
     func openAppReadinessOutcomes() async {
-        let ready = OpenAppTool(readiness: { _, _ in .ready }, launch: { _ in .opened(appPath: nil) })
+        let ready = OpenAppTool(readiness: { _, _ in .ready }, launch: { _, _ in .opened(appPath: nil) })
         let r = await ready.execute(ToolCall(name: "open_app", args: ["name": "备忘录"]))
         #expect(r.effect == .delivered && r.detail.contains("已就绪"))
 
-        let slow = OpenAppTool(readiness: { _, _ in .stillLaunching }, launch: { _ in .opened(appPath: nil) })
+        let slow = OpenAppTool(readiness: { _, _ in .stillLaunching }, launch: { _, _ in .opened(appPath: nil) })
         let s = await slow.execute(ToolCall(name: "open_app", args: ["name": "备忘录"]))
         #expect(s.effect == .delivered && s.detail.contains("还在启动"))
 
-        let unknown = OpenAppTool(readiness: { _, _ in nil }, launch: { _ in .opened(appPath: nil) })
+        let unknown = OpenAppTool(readiness: { _, _ in nil }, launch: { _, _ in .opened(appPath: nil) })
         let u = await unknown.execute(ToolCall(name: "open_app", args: ["name": "备忘录"]))
-        #expect(u.effect == .delivered && u.detail == "已打开 备忘录")
+        #expect(u.effect == .delivered && u.detail == "已打开 备忘录(在后台打开,没有带到前面)")
 
-        let failed = OpenAppTool(readiness: { _, _ in .ready }, launch: { _ in .notFound })
+        let failed = OpenAppTool(readiness: { _, _ in .ready }, launch: { _, _ in .notFound })
         let f = await failed.execute(ToolCall(name: "open_app", args: ["name": "不存在的应用"]))
         #expect(f.effect == .rejected)
     }

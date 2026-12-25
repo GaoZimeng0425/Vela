@@ -96,7 +96,7 @@ internal final class RealAXSystem: AXSystemProviding {
 
     /// Electron/CEF 框架探测(NemoNoise 同款):标准 electron-builder 输出在
     /// Contents/Frameworks 下;未列名的 Electron app 也会被抓住。
-    private static func hasChromiumFramework(_ app: NSRunningApplication) -> Bool {
+    static func hasChromiumFramework(_ app: NSRunningApplication) -> Bool {
         guard let bundleURL = app.bundleURL else { return false }
         let frameworks = bundleURL.appendingPathComponent("Contents/Frameworks", isDirectory: true)
         let fm = FileManager.default

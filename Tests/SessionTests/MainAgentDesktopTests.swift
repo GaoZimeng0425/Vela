@@ -1,5 +1,6 @@
 import AgentCore
 import Foundation
+import ScreenContext
 import Speaker
 import StatusSurface
 import Testing
@@ -39,7 +40,7 @@ struct MainAgentDesktopTests {
 
     /// 记下每次执行时屏幕归谁
     final class Tools: ToolExecuting, @unchecked Sendable {
-        let specs: [ToolSpec] = ["click", "list_apps", "run_script", "dispatch_task"]
+        let specs: [ToolSpec] = ["click", "type_text", "list_apps", "run_script", "dispatch_task"]
             .map { ToolSpec(name: $0, description: $0, parameters: []) }
         private let lock = NSLock()
         private var ran: [String] = []
@@ -68,7 +69,7 @@ struct MainAgentDesktopTests {
     }
 
     private func rig(_ model: any LanguageModel, permissions: PermissionState? = nil,
-                     profile: AgentProfile = .main, context: ContextState? = nil) -> Rig {
+                     profile: AgentProfile = .main, context: ContextState? = nil, sensors: (any Sensing)? = nil) -> Rig {
         let tools = Tools()
         let sensor = CountingSensor()
         let occupancy = ScreenOccupancy()
@@ -78,7 +79,8 @@ struct MainAgentDesktopTests {
         let main = MainAgentRunner(
             profile: profile, model: model, tools: tools, status: Panel(), sessions: AgentSessions(), modelName: "m", feed: ChatFeed(),
             approvals: approvals, permissions: permissions,
-            desktop: DesktopAccess(sensors: sensor, context: context, drivesScreen: { $0.name == "click" }, occupancy: occupancy),
+            desktop: DesktopAccess(sensors: sensors ?? sensor, context: context,
+                                   drivesScreen: { ["click", "type_text"].contains($0.name) }, occupancy: occupancy),
             backgroundScripts: { scripts })
         return Rig(main: main, tools: tools, sensor: sensor, occupancy: occupancy, scripts: scripts, approvals: approvals)
     }
@@ -151,6 +153,21 @@ struct MainAgentDesktopTests {
                 .filter(\.isObservation).count
         }
         #expect(restored == [0, 1, 0])
+    }
+
+    @Test("新一轮没看过屏幕就打字:不执行,下一步带上观察;看过之后同样的调用照做")
+    func typingNeedsAKnownTarget() async {
+        let type = ControlledModel.call("type_text", ["text": "x"])
+        let model = ControlledModel([ControlledModel.call("click", ["x": "1", "y": "2"]), ControlledModel.say("好"),
+                                     type, type, ControlledModel.say("打了")])
+        let r = rig(model, sensors: ScreenSensor(snapshot: { AXSnapshot(appName: "备忘录", pid: 55) }))
+        r.main.receive(typed(1))
+        await settle(r.main)
+        r.main.receive(typed(2))
+        await settle(r.main)
+        #expect(r.tools.executed == ["type_text"])
+        #expect(observations(model.requests[3]) == 1)
+        #expect(results(model.requests[3]).last?.contains("还没看过屏幕") == true)
     }
 
     @Test("别的任务占着屏幕:这次调用当场失败、说清是谁和能怎么办,工具没执行、也不采屏;不动屏幕的照做")

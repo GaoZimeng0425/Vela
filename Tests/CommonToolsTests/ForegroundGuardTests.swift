@@ -32,14 +32,24 @@ struct ForegroundGuardTests {
 
         func moveMouse(x: Double, y: Double) async -> Bool { log.add("move:\(Int(x)),\(Int(y))"); return true }
         func scroll(dyLines: Double) async -> Bool { log.add("scroll:\(Int(dyLines))"); return true }
+        var targetedOK = true
+        func targetedKeyChord(_ key: String, pid: pid_t) async -> Bool { log.add("tkey:\(pid):\(key)"); return targetedOK }
+        func targetedText(_ text: String, pid: pid_t) async -> Bool { log.add("ttext:\(pid):\(text)"); return targetedOK }
+        func targetedScroll(pid: pid_t, x: Double, y: Double, dyLines: Double) async -> Bool {
+            log.add("tscroll:\(pid)@\(Int(x)),\(Int(y)):\(Int(dyLines))"); return targetedOK
+        }
+
         func targetedClick(pid: pid_t, x: Double, y: Double, button: String, clickCount: Int) async -> Bool {
-            log.add("targeted:\(pid)@\(Int(x)),\(Int(y))"); return true
+            log.add("targeted:\(pid)@\(Int(x)),\(Int(y))"); return targetedOK
         }
     }
 
     struct Typing: TextTyping {
         let log: Log
         func type(_ text: String) async -> ToolResult { log.add("type:\(text)"); return .success("ok") }
+        func type(_ text: String, inBackground pid: pid_t, noteExisting _: Bool) async -> ToolResult {
+            log.add("btype:\(pid):\(text)"); return .success("ok")
+        }
     }
 
     struct Handle: UIElementHandle {
@@ -47,10 +57,11 @@ struct ForegroundGuardTests {
         var summary = "button「发送」"
         var isTextInput = false
         var pressOutcome = PressOutcome.unsupported
+        var focusOK = true
         var ownerPID: pid_t?
         func currentFrame() -> CGRect? { CGRect(x: 100, y: 200, width: 40, height: 20) }
         func press() -> PressOutcome { log.add("press"); return pressOutcome }
-        func focus() -> Bool { log.add("focus"); return true }
+        func focus() -> Bool { log.add("focus"); return focusOK }
     }
 
     struct Elements: ElementResolving {
@@ -74,22 +85,25 @@ struct ForegroundGuardTests {
     static let ownPID = ProcessInfo.processInfo.processIdentifier
 
     /// 此刻前台(默认 Vela 自己,即对话窗口在前)、最近在用的应用、哪些进程活着、激活成败都由参数定;激活写进同一条日志
-    private func foreground(log: Log, front: pid_t? = ownPID,
-                            target: FrontmostApp? = FrontmostApp(pid: 77, localizedName: "备忘录"),
-                            exited: Set<pid_t> = [],
-                            activates: Bool = true, keyboardQuiet: Bool = true,
-                            pointerOwner: pid_t? = 77) -> ForegroundGuard {
+    func foreground(log: Log, front: pid_t? = ownPID,
+                    target: FrontmostApp? = FrontmostApp(pid: 77, localizedName: "备忘录"),
+                    exited: Set<pid_t> = [],
+                    activates: Bool = true, keyboardQuiet: Bool = true,
+                    pointerOwner: pid_t? = 77) -> ForegroundGuard {
         let resolver = ActionTarget(recent: { target }, running: { pid in
             exited.contains(pid) ? nil : FrontmostApp(pid: pid, localizedName: pid == target?.pid ? target?.localizedName : nil)
         })
-        return ForegroundGuard(frontmostPID: { front }, target: resolver,
-                               activate: { pid in log.add("activate:\(pid)"); return activates },
-                               awaitIdleInput: { keyboardQuiet }, pointerOwnerPID: { pointerOwner })
+        let seen = FakeFront(front) // 激活成功后前台就是它:注入之前还会再核一次
+        return ForegroundGuard(frontmostPID: { seen.pid }, target: resolver,
+                               activate: { pid in log.add("activate:\(pid)"); if activates { seen.pid = pid }; return activates },
+                               awaitIdleInput: { keyboardQuiet }, pointerOwnerPID: { pointerOwner },
+                               windowOwner: { _ in seen.pid.map { TopWindow(pid: $0) } })
     }
 
     private func click(_ log: Log, _ guardian: ForegroundGuard, elements: [String: Handle] = [:]) -> ClickTool {
         ClickTool(poster: Poster(log: log), elements: Elements(table: elements), frontmostPID: { 77 },
-                  pointOwnerPID: { _ in nil }, screens: { .infinite }, physical: { 0 }, foreground: guardian)
+                  pointOwnerPID: { _ in nil }, screens: { .infinite }, physical: { 0 }, foreground: guardian,
+                  windowCovers: { _, _ in true })
     }
 
     // MARK: - 前台是 Vela:先切再动手
@@ -98,7 +112,7 @@ struct ForegroundGuardTests {
     func pressKeyActivatesFirst() async {
         let log = Log()
         let result = await PressKeyTool(poster: Poster(log: log), foreground: foreground(log: log))
-            .execute(ToolCall(name: "press_key", args: ["key": "cmd+a"]))
+            .execute(ToolCall(name: "press_key", args: ["key": "cmd+a", "foreground": "true"]))
         #expect(result.ok)
         #expect(log.all == ["activate:77", "key:cmd+a"])
     }
@@ -107,20 +121,20 @@ struct ForegroundGuardTests {
     func typeWithoutRefActivatesFirst() async {
         let log = Log()
         let result = await TypeTextTool(typing: Typing(log: log), poster: Poster(log: log), foreground: foreground(log: log))
-            .execute(ToolCall(name: "type_text", args: ["text": "你好"]))
+            .execute(ToolCall(name: "type_text", args: ["text": "你好", "foreground": "true"]))
         #expect(result.ok)
         #expect(log.all == ["activate:77", "type:你好"])
     }
 
-    @Test("click 坐标:先激活再 hit-test / 投递")
+    @Test("click 坐标 move_cursor:先激活再用真鼠标点")
     func coordinateClickActivatesFirst() async {
         let log = Log()
-        let result = await click(log, foreground(log: log)).execute(ToolCall(name: "click", args: ["x": "100", "y": "200"]))
+        let result = await click(log, foreground(log: log)).execute(ToolCall(name: "click", args: ["x": "100", "y": "200", "move_cursor": "true"]))
         #expect(result.ok)
-        #expect(log.all == ["activate:77", "targeted:77@100,200"])
+        #expect(log.all == ["activate:77", "click:100,200"])
     }
 
-    @Test("click ref:语义通道按得下就不切前台;落到坐标点击时先切到元素属主")
+    @Test("click ref:语义通道与坐标回落都不切前台;要了真鼠标才切到元素属主")
     func refClickActivatesOwnerOnlyForCoordinates() async {
         let pressed = Log()
         let byPress = await click(pressed, foreground(log: pressed),
@@ -134,14 +148,19 @@ struct ForegroundGuardTests {
                                   elements: ["e1": Handle(log: fallback, ownerPID: 88)])
             .execute(ToolCall(name: "click", args: ["ref": "e1"]))
         #expect(byPoint.ok)
-        #expect(fallback.all == ["press", "activate:88", "targeted:77@120,210"])
+        #expect(fallback.all == ["press", "targeted:88@120,210"])
+
+        let real = Log()
+        _ = await click(real, foreground(log: real), elements: ["e1": Handle(log: real, pressOutcome: .pressed, ownerPID: 88)])
+            .execute(ToolCall(name: "click", args: ["ref": "e1", "move_cursor": "true"]))
+        #expect(real.all == ["activate:88", "click:120,210"])
     }
 
     @Test("scroll:先激活再移鼠标、滚动")
     func scrollActivatesFirst() async {
         let log = Log()
         let result = await ScrollTool(poster: Poster(log: log), screens: { .infinite }, foreground: foreground(log: log))
-            .execute(ToolCall(name: "scroll", args: ["dy": "-3", "x": "10", "y": "20"]))
+            .execute(ToolCall(name: "scroll", args: ["foreground": "true", "dy": "-3", "x": "10", "y": "20"]))
         #expect(result.ok)
         #expect(log.all == ["activate:77", "move:10,20", "scroll:-3"])
     }
@@ -151,7 +170,7 @@ struct ForegroundGuardTests {
         let log = Log()
         let tool = TypeTextTool(typing: Typing(log: log), elements: Elements(table: ["e2": Handle(log: log, isTextInput: true, ownerPID: 88)]),
                                 poster: Poster(log: log), foreground: foreground(log: log), frontmostPID: { 88 })
-        let result = await tool.execute(ToolCall(name: "type_text", args: ["text": "你好", "ref": "e2"]))
+        let result = await tool.execute(ToolCall(name: "type_text", args: ["text": "你好", "ref": "e2", "foreground": "true"]))
         #expect(result.ok)
         #expect(log.all == ["activate:88", "focus", "type:你好"])
     }
@@ -161,7 +180,7 @@ struct ForegroundGuardTests {
         let log = Log()
         let tool = ScrollTool(poster: Poster(log: log), elements: Elements(table: ["e1": Handle(log: log, ownerPID: 88)]),
                               screens: { .infinite }, foreground: foreground(log: log))
-        let result = await tool.execute(ToolCall(name: "scroll", args: ["dy": "-3", "ref": "e1"]))
+        let result = await tool.execute(ToolCall(name: "scroll", args: ["foreground": "true", "dy": "-3", "ref": "e1"]))
         #expect(result.ok)
         #expect(log.all == ["activate:88", "move:120,210", "scroll:-3"])
     }
@@ -171,22 +190,25 @@ struct ForegroundGuardTests {
         let log = Log()
         let result = await ScrollTool(poster: Poster(log: log), screens: { .infinite },
                                       foreground: foreground(log: log, pointerOwner: nil))
-            .execute(ToolCall(name: "scroll", args: ["dy": "-3"]))
+            .execute(ToolCall(name: "scroll", args: ["foreground": "true", "dy": "-3"]))
         #expect(result.effect == .refused)
         #expect(result.detail.contains("传 ref 或坐标"))
         #expect(!log.all.contains { $0.hasPrefix("scroll") })
     }
 
-    @Test("run_script:只有 AppleScript / JXA 先切前台,普通命令不切;run_shortcut 照旧切")
-    func scriptsActivateOnlyForAppleScript() async {
+    @Test("run_script:只有界面脚本先切前台,问数据的 AppleScript 与普通命令不切;run_shortcut 不切")
+    func scriptsActivateOnlyForInterfaceScripts() async {
         let log = Log()
         let guardian = foreground(log: log)
         let script = RunScriptTool(runner: Scripts(log: log), foreground: guardian)
-        _ = await script.execute(ToolCall(name: "run_script", args: ["command": "git status"]))
-        _ = await script.execute(ToolCall(name: "run_script", args: ["command": "osascript -e 'beep'"]))
-        _ = await RunShortcutTool(runner: Shortcuts(log: log), foreground: guardian)
+        let data = "osascript -e 'tell application \"Notes\" to get name of notes'"
+        let ui = "osascript -e 'tell application \"System Events\" to keystroke \"a\"'"
+        for command in ["git status", data, ui] {
+            _ = await script.execute(ToolCall(name: "run_script", args: ["command": command]))
+        }
+        _ = await RunShortcutTool(runner: Shortcuts(log: log))
             .execute(ToolCall(name: "run_shortcut", args: ["name": "整理"]))
-        #expect(log.all == ["script:git status", "activate:77", "script:osascript -e 'beep'", "activate:77", "shortcut:整理"])
+        #expect(log.all == ["script:git status", "script:\(data)", "activate:77", "script:\(ui)", "shortcut:整理"])
     }
 
     @Test("会动界面的命令的认法:独立命令词 osascript / automator / shortcuts run(含路径、管道与分号之后)或 .scpt/.applescript 文件")
@@ -198,37 +220,6 @@ struct ForegroundGuardTests {
                   "shortcuts list", "echo shortcuts runner", "ls ~/automator-backup"]
         for command in yes { #expect(RunScriptTool.drivesUI(command), "应认作 AppleScript:\(command)") }
         for command in no { #expect(!RunScriptTool.drivesUI(command), "不应认作 AppleScript:\(command)") }
-    }
-
-    @Test("scroll 不给位置:鼠标下是用户切去的别的应用(不是落点应用)就不滚;在目标窗口上照滚")
-    func scrollWithoutPositionNeedsTargetUnderPointer() async {
-        let target = TaskTarget()
-        target.note(pid: 66, name: "Pages")
-        let overSlack = Log()
-        let refused = await TaskTarget.$current.withValue(target) {
-            await ScrollTool(poster: Poster(log: overSlack), screens: { .infinite },
-                             foreground: foreground(log: overSlack, front: 66, pointerOwner: 99))
-                .execute(ToolCall(name: "scroll", args: ["dy": "-3"]))
-        }
-        #expect(refused.effect == .refused)
-        #expect(refused.detail == "鼠标下不是要操作的应用的窗口,这一步没有执行——传 ref 或坐标 x/y 指定在哪里滚")
-        #expect(overSlack.all.isEmpty)
-
-        let overPages = Log()
-        let scrolled = await TaskTarget.$current.withValue(target) {
-            await ScrollTool(poster: Poster(log: overPages), screens: { .infinite },
-                             foreground: foreground(log: overPages, front: 66, pointerOwner: 66))
-                .execute(ToolCall(name: "scroll", args: ["dy": "-3"]))
-        }
-        #expect(scrolled.ok)
-        #expect(overPages.all == ["scroll:-3"])
-    }
-
-    @Test("还要等多久:按住左键一律再等;否则不足静止间隔睡到够,够了不等")
-    func inputWaitRule() {
-        #expect(ForegroundGuard.inputWait(idle: 30, leftButtonHeld: true) == .milliseconds(100))
-        #expect(ForegroundGuard.inputWait(idle: 0.5, leftButtonHeld: false) == .milliseconds(510))
-        #expect(ForegroundGuard.inputWait(idle: 1, leftButtonHeld: false) == nil)
     }
 
     // MARK: - 门控与动作同一解析(带 ref 按元素属主)
@@ -252,8 +243,9 @@ struct ForegroundGuardTests {
         let terminal = FrontmostApp(pid: 70, localizedName: "终端", bundleID: "com.apple.Terminal")
         let apps: [pid_t: FrontmostApp] = [55: notes, 70: terminal]
         let actionTarget = ActionTarget(recent: { notes }, running: { apps[$0] })
-        let guardian = ForegroundGuard(frontmostPID: { Self.ownPID }, target: actionTarget,
-                                       activate: { pid in log.add("activate:\(pid)"); return true },
+        let seen = FakeFront(Self.ownPID)
+        let guardian = ForegroundGuard(frontmostPID: { seen.pid }, target: actionTarget,
+                                       activate: { pid in log.add("activate:\(pid)"); seen.pid = pid; return true },
                                        pointerOwnerPID: { nil })
         let table = Elements(table: ["e3": Handle(log: log, isTextInput: true, ownerPID: 70)])
         let typing = TypeTextTool(typing: Typing(log: log), elements: table, poster: Poster(log: log),
@@ -266,7 +258,7 @@ struct ForegroundGuardTests {
         let task = TaskTarget()
         task.note(pid: 55, name: "备忘录")
         let result = try await TaskTarget.$current.withValue(task) {
-            try await chain.execute(ToolCall(name: "type_text", args: ["text": "ls\n", "ref": "e3"]))
+            try await chain.execute(ToolCall(name: "type_text", args: ["text": "ls\n", "ref": "e3", "foreground": "true"]))
         }
         #expect(result.ok)
         #expect(decisions.all.map(\.ruleID) == ["terminal-enter"])
@@ -282,7 +274,7 @@ struct ForegroundGuardTests {
         target.note(pid: 77, name: "备忘录")
         let result = await TaskTarget.$current.withValue(target) {
             await PressKeyTool(poster: Poster(log: log), foreground: foreground(log: log))
-                .execute(ToolCall(name: "press_key", args: ["key": "enter"]))
+                .execute(ToolCall(name: "press_key", args: ["key": "enter", "foreground": "true"]))
         }
         #expect(result.ok)
         #expect(log.all == ["activate:77", "key:enter"])
@@ -295,7 +287,7 @@ struct ForegroundGuardTests {
         target.note(pid: 66, name: "Pages")
         let registry = ToolRegistry(tools: [PressKeyTool(poster: Poster(log: log), foreground: foreground(log: log))])
         let result = await TaskTarget.$current.withValue(target) {
-            await registry.execute(ToolCall(name: "press_key", args: ["key": "enter"]))
+            await registry.execute(ToolCall(name: "press_key", args: ["key": "enter", "foreground": "true"]))
         }
         #expect(result.ok)
         #expect(log.all == ["activate:66", "key:enter"])
@@ -308,7 +300,7 @@ struct ForegroundGuardTests {
         target.note(pid: 66, name: "Pages")
         let result = await TaskTarget.$current.withValue(target) {
             await PressKeyTool(poster: Poster(log: log), foreground: foreground(log: log, activates: false))
-                .execute(ToolCall(name: "press_key", args: ["key": "enter"]))
+                .execute(ToolCall(name: "press_key", args: ["key": "enter", "foreground": "true"]))
         }
         #expect(result.detail.hasPrefix("没能把「Pages」切到前台"))
         #expect(log.all == ["activate:66"])
@@ -326,10 +318,11 @@ struct ForegroundGuardTests {
     func openAppFallsBackToNewFrontmost() async {
         let target = TaskTarget()
         let fronts = Fronts([TaskTarget.App(pid: 10, name: "访达"), TaskTarget.App(pid: 44, name: "计算器")])
-        let tool = OpenAppTool(readiness: { _, _ in .ready }, launch: { _ in .opened(appPath: nil) },
-                               runningApp: { _, _ in nil }, frontmostApp: { fronts.next() })
+        let tool = OpenAppTool(readiness: { _, _ in .ready }, launch: { _, _ in .opened(appPath: nil) },
+                               runningApp: { _, _ in nil }, frontmostApp: { fronts.next() },
+                               awaitIdleInput: { true })
         _ = await TaskTarget.$current.withValue(target) {
-            await tool.execute(ToolCall(name: "open_app", args: ["name": "Calculator"]))
+            await tool.execute(ToolCall(name: "open_app", args: ["name": "Calculator", "show": "true"]))
         }
         #expect(target.app == TaskTarget.App(pid: 44, name: "计算器"))
     }
@@ -340,8 +333,9 @@ struct ForegroundGuardTests {
         target.note(pid: 66, name: "Safari")
         let finder = TaskTarget.App(pid: 10, name: "访达")
         let fronts = Fronts([finder, finder])
-        let tool = OpenAppTool(readiness: { _, _ in .ready }, launch: { _ in .opened(appPath: nil) },
-                               runningApp: { _, _ in nil }, frontmostApp: { fronts.next() })
+        let tool = OpenAppTool(readiness: { _, _ in .ready }, launch: { _, _ in .opened(appPath: nil) },
+                               runningApp: { _, _ in nil }, frontmostApp: { fronts.next() },
+                               awaitIdleInput: { true })
         let result = await TaskTarget.$current.withValue(target) {
             await tool.execute(ToolCall(name: "open_app", args: ["name": "Calculator"]))
         }
@@ -353,7 +347,7 @@ struct ForegroundGuardTests {
     func openAppUsesLaunchedPathBundleID() async {
         let target = TaskTarget()
         let tool = OpenAppTool(readiness: { _, _ in .ready },
-                               launch: { _ in .opened(appPath: "/System/Applications/Calculator.app") },
+                               launch: { _, _ in .opened(appPath: "/System/Applications/Calculator.app") },
                                runningApp: { _, bundleID in
                                    bundleID == "com.apple.calculator" ? TaskTarget.App(pid: 45, name: "计算器") : nil
                                },
@@ -368,7 +362,7 @@ struct ForegroundGuardTests {
     func openAppRetargets() async {
         let target = TaskTarget()
         target.note(pid: 66, name: "Safari")
-        let tool = OpenAppTool(readiness: { _, _ in .ready }, launch: { _ in .opened(appPath: nil) },
+        let tool = OpenAppTool(readiness: { _, _ in .ready }, launch: { _, _ in .opened(appPath: nil) },
                                runningApp: { _, _ in TaskTarget.App(pid: 55, name: "备忘录") }, frontmostApp: { nil })
         let result = await TaskTarget.$current.withValue(target) {
             await tool.execute(ToolCall(name: "open_app", args: ["name": "备忘录"]))
@@ -395,7 +389,7 @@ struct ForegroundGuardTests {
     func noTargetRefuses() async {
         let log = Log()
         let result = await PressKeyTool(poster: Poster(log: log), foreground: foreground(log: log, target: nil))
-            .execute(ToolCall(name: "press_key", args: ["key": "enter"]))
+            .execute(ToolCall(name: "press_key", args: ["key": "enter", "foreground": "true"]))
         #expect(!result.ok)
         #expect(result.effect == .refused)
         #expect(result.detail == "前台是 Vela 的对话窗口,不知道要操作哪个应用,这一步没有执行——先用 open_app 打开要操作的应用")
@@ -406,7 +400,7 @@ struct ForegroundGuardTests {
     func typingUserRefuses() async {
         let log = Log()
         let result = await PressKeyTool(poster: Poster(log: log), foreground: foreground(log: log, keyboardQuiet: false))
-            .execute(ToolCall(name: "press_key", args: ["key": "enter"]))
+            .execute(ToolCall(name: "press_key", args: ["key": "enter", "foreground": "true"]))
         #expect(result.effect == .refused)
         #expect(result.detail == "你还在操作,没有切到「备忘录」,这一步没有执行——停手后再试")
         #expect(log.all.isEmpty)
@@ -417,7 +411,7 @@ struct ForegroundGuardTests {
         let log = Log()
         let result = await TypeTextTool(typing: Typing(log: log), poster: Poster(log: log),
                                         foreground: foreground(log: log, activates: false))
-            .execute(ToolCall(name: "type_text", args: ["text": "x"]))
+            .execute(ToolCall(name: "type_text", args: ["text": "x", "foreground": "true"]))
         #expect(!result.ok)
         #expect(result.detail == "没能把「备忘录」切到前台,这一步没有执行——可以先用 open_app 打开它再试")
         #expect(log.all == ["activate:77"])
@@ -430,7 +424,7 @@ struct ForegroundGuardTests {
         target.note(pid: 66, name: "Pages")
         let result = await TaskTarget.$current.withValue(target) {
             await PressKeyTool(poster: Poster(log: log), foreground: foreground(log: log, exited: [66]))
-                .execute(ToolCall(name: "press_key", args: ["key": "enter"]))
+                .execute(ToolCall(name: "press_key", args: ["key": "enter", "foreground": "true"]))
         }
         #expect(result.effect == .refused)
         #expect(result.detail == "要操作的「Pages」已经退出,这一步没有执行——先用 open_app 重新打开它")
@@ -447,7 +441,7 @@ struct ForegroundGuardTests {
         let slack = FrontmostApp(pid: 99, localizedName: "Slack")
         let result = await TaskTarget.$current.withValue(target) {
             await PressKeyTool(poster: Poster(log: log), foreground: foreground(log: log, front: 99, target: slack))
-                .execute(ToolCall(name: "press_key", args: ["key": "enter"]))
+                .execute(ToolCall(name: "press_key", args: ["key": "enter", "foreground": "true"]))
         }
         #expect(result.ok)
         #expect(log.all == ["activate:66", "key:enter"])
@@ -461,7 +455,7 @@ struct ForegroundGuardTests {
         let result = await TaskTarget.$current.withValue(target) {
             await PressKeyTool(poster: Poster(log: log),
                                foreground: foreground(log: log, front: 99, keyboardQuiet: false))
-                .execute(ToolCall(name: "press_key", args: ["key": "enter"]))
+                .execute(ToolCall(name: "press_key", args: ["key": "enter", "foreground": "true"]))
         }
         #expect(result.detail == "你还在操作,没有切到「Pages」,这一步没有执行——停手后再试")
         #expect(log.all.isEmpty)
@@ -474,9 +468,9 @@ struct ForegroundGuardTests {
         let log = Log()
         let guardian = foreground(log: log, front: 77)
         _ = await PressKeyTool(poster: Poster(log: log), foreground: guardian)
-            .execute(ToolCall(name: "press_key", args: ["key": "enter"]))
+            .execute(ToolCall(name: "press_key", args: ["key": "enter", "foreground": "true"]))
         _ = await TypeTextTool(typing: Typing(log: log), poster: Poster(log: log), foreground: guardian)
-            .execute(ToolCall(name: "type_text", args: ["text": "x"]))
+            .execute(ToolCall(name: "type_text", args: ["text": "x", "foreground": "true"]))
         #expect(log.all == ["key:enter", "type:x"])
     }
 }

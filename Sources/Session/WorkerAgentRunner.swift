@@ -58,6 +58,7 @@ public final class WorkerAgentRunner {
         modelName: @autoclosure @escaping @Sendable () -> String? = nil,
         frontmostName: @escaping @Sendable () -> String? = { nil },
         targetName: @escaping @Sendable () -> String? = { nil },
+        landingName: @escaping @Sendable () -> String? = { nil },
         context: ContextState? = nil,
         compactor: any Compacting = NoCompaction(),
         maxSteps: Int? = nil,
@@ -66,15 +67,18 @@ public final class WorkerAgentRunner {
         status: (any StatusPresenting)? = nil,
         mountHooks: (@Sendable (LoopEvents) async -> Void)? = nil,
         backgroundScripts: (@Sendable () -> any BackgroundScripting)? = nil,
-        drivesScreen: @escaping @Sendable (ToolCall) -> Bool = { _ in false }
+        drivesScreen: @escaping @Sendable (ToolCall) -> Bool = { _ in false },
+        landingPID: @escaping @Sendable () -> pid_t? = { nil },
+        shown: ShownMark = ShownMark()
     ) {
         self.profile = profile
         self.model = model
         self.tools = profile.toolNames.map { AllowlistedTools(inner: tools, names: $0) } ?? tools
         // `landing` 必须传(防漏接);不需要的装配显式传 `{ $0 }`
         desktop = DesktopAccess(sensors: sensors, context: context, frontmostBundleID: frontmostBundleID,
-                                frontmostName: frontmostName, targetName: targetName, landing: landing,
-                                drivesScreen: drivesScreen, occupancy: occupancy)
+                                frontmostName: frontmostName, targetName: targetName,
+                                landingName: landingName, landing: landing,
+                                drivesScreen: drivesScreen, occupancy: occupancy, landingPID: landingPID, shown: shown)
         self.gate = gate
         self.approvals = approvals
         self.permissions = permissions

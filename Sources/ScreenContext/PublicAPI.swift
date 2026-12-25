@@ -33,6 +33,18 @@ public struct ContextPack: Sendable, Equatable {
     }
 }
 
+/// 只截某个应用的结果
+public struct AppScreenshot: Sendable, Equatable {
+    public let jpeg: Data
+    /// false = 那个应用没有在屏窗口,给的是整屏
+    public let appOnly: Bool
+
+    public init(jpeg: Data, appOnly: Bool) {
+        self.jpeg = jpeg
+        self.appOnly = appOnly
+    }
+}
+
 /// 上下文采集抽象(组装层注入真实现;单测注入假)。
 @MainActor
 public protocol ScreenContextCapturing: Sendable {

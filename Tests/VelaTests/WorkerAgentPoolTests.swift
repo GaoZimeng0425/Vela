@@ -88,7 +88,10 @@ struct WorkerAgentPoolTests {
     }
 
     struct Screen: Sensing {
-        func observe() async -> Observation { Observation(text: "屏幕") }
+        func observe() async -> Observation {
+            TaskTarget.current?.note(pid: 1, name: "测试应用") // 与真传感器一样:观察过就认下目标
+            return Observation(text: "屏幕")
+        }
     }
 
     static let click = AssistantMessage(text: "", calls: [ToolCall(id: "c", name: "click", args: [:])])

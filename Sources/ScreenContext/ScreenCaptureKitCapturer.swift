@@ -1,3 +1,4 @@
+import AgentCore
 import AppKit
 @preconcurrency import ApplicationServices
 import Foundation
@@ -39,6 +40,17 @@ public struct ScreenCaptureKitCapturer: ScreenContextCapturing {
         await screenshotJPEG(crop: nil)
     }
 
+    /// 只截某个应用的窗口(look 在目标应用不在前台时用,被别的窗口挡住的也截得到):尺寸与坐标仍与整屏 1:1,
+    /// 窗口之外是空白。它在主屏上没有在屏窗口时退回整屏(`appOnly` = false)
+    public func screenshot(ofApp pid: pid_t) async -> AppScreenshot? {
+        guard Self.mayCapture(app: pid) else { return nil }
+        if let shot = await screenshotJPEG(crop: nil, only: pid) { return AppScreenshot(jpeg: shot, appOnly: true) }
+        return await screenshot().map { AppScreenshot(jpeg: $0, appOnly: false) }
+    }
+
+    /// Vela 自己的窗口任何时候都不单独截
+    nonisolated static func mayCapture(app pid: pid_t) -> Bool { !OwnProcess.owns(pid) }
+
     /// 只截一块(指点的截图工具用,ADR-0019 决策 4):与整屏同一条路——排除 Vela 自己的窗口、
     /// 点分辨率 1:1、JPEG 0.35。rect 是屏幕点(CG 全局坐标):取与它相交最大的那块屏、裁到相交部分,
     /// 跨两块屏时拿到的是它大部分所在的那块。没有相交的屏 = nil
@@ -47,7 +59,7 @@ public struct ScreenCaptureKitCapturer: ScreenContextCapturing {
     }
 
     /// 主屏(优先 origin==zero)或给定范围截图 → JPEG;失败返回 nil(大脑降级纯文本)。
-    private func screenshotJPEG(crop: CGRect?) async -> Data? {
+    private func screenshotJPEG(crop: CGRect?, only: pid_t? = nil) async -> Data? {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             let display: SCDisplay
@@ -64,14 +76,11 @@ public struct ScreenCaptureKitCapturer: ScreenContextCapturing {
                 }
                 display = primary
             }
-            // 排除 Vela 自己(对话窗口、状态浮窗、指点的覆盖窗与工具栏):对话窗口留在前面时截到的仍是底下要操作的应用
-            let ownPID = ProcessInfo.processInfo.processIdentifier
-            let own = content.applications.filter { $0.processID == ownPID }
-            let filter = SCContentFilter(display: display, excludingApplications: own, exceptingWindows: [])
+            guard let filter = Self.filter(content, display: display, only: only) else { return nil }
             let config = SCStreamConfiguration()
             config.width = Int(display.frame.width) // 点分辨率,不降采样
             config.height = Int(display.frame.height)
-            config.showsCursor = true
+            config.showsCursor = only == nil
             config.capturesAudio = false
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
             // 票 C1:锁屏/显示器切换瞬间的整幅同色假帧按采集失败处理,不喂给视觉模型;
@@ -82,6 +91,22 @@ public struct ScreenCaptureKitCapturer: ScreenContextCapturing {
         } catch {
             return nil
         }
+    }
+
+    /// 只截一个应用:它在这块屏上没有在屏普通窗口时 nil。否则整屏、排除 Vela 自己
+    /// (对话窗口、状态浮窗、指点的覆盖窗与工具栏):对话窗口留在前面时截到的仍是底下要操作的应用
+    private static func filter(_ content: SCShareableContent, display: SCDisplay, only: pid_t?) -> SCContentFilter? {
+        if let only {
+            let visible = content.windows.contains {
+                $0.owningApplication?.processID == only && $0.windowLayer == 0 && $0.frame.intersects(display.frame)
+            }
+            let apps = content.applications.filter { $0.processID == only }
+            guard visible, !apps.isEmpty else { return nil }
+            return SCContentFilter(display: display, including: apps, exceptingWindows: [])
+        }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let own = content.applications.filter { $0.processID == ownPID }
+        return SCContentFilter(display: display, excludingApplications: own, exceptingWindows: [])
     }
 
     /// 裁剪的像素范围:屏幕点 rect 与显示器相交的部分换到图像像素——图像 = 显示器点 1:1,

@@ -15,12 +15,8 @@ public struct RunShortcutTool: AgentTool {
     ]
 
     private let runner: any ShortcutsRunning
-    /// 快捷指令常对前台应用动手(按键、取选区):前台是 Vela(对话窗口)时先切到目标应用
-    private let foreground: ForegroundGuard
-
-    public init(runner: any ShortcutsRunning = CLIShortcutsRunner(), foreground: ForegroundGuard = .inactive) {
+    public init(runner: any ShortcutsRunning = CLIShortcutsRunner()) {
         self.runner = runner
-        self.foreground = foreground
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
@@ -28,7 +24,6 @@ public struct RunShortcutTool: AgentTool {
             return .failure("run_shortcut 缺少快捷指令名")
         }
         let input = call.string("input")?.isEmpty == true ? nil : call.string("input")
-        if let refusal = await foreground.prepare() { return refusal }
         do {
             let output = try await runner.run(name: shortcut, input: input)
             let brief = output.isEmpty ? "" : ":\(String(output.prefix(80)))"

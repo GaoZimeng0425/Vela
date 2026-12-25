@@ -24,6 +24,10 @@ struct EscapeYieldingPosterTests {
             log.add("targeted:\(pid)")
             return true
         }
+
+        func targetedKeyChord(_ key: String, pid: pid_t) async -> Bool { log.add("tkey:\(key)"); return true }
+        func targetedText(_ text: String, pid: pid_t) async -> Bool { log.add("ttext:\(text)"); return true }
+        func targetedScroll(pid: pid_t, x: Double, y: Double, dyLines: Double) async -> Bool { log.add("tscroll"); return true }
     }
 
     private func poster(_ log: Log) -> EscapeYieldingPoster {
@@ -57,5 +61,14 @@ struct EscapeYieldingPosterTests {
         #expect(await p.targetedClick(pid: 4242, x: 1, y: 2, button: "left", clickCount: 1))
         #expect(log.all == ["targeted:4242"])
         #expect(p.secureInputActive == false)
+    }
+
+    @Test func forwardsBackgroundPostsWithoutYielding() async {
+        let log = Log()
+        let p = poster(log)
+        #expect(await p.targetedKeyChord("esc", pid: 1))
+        #expect(await p.targetedText("a", pid: 1))
+        #expect(await p.targetedScroll(pid: 1, x: 0, y: 0, dyLines: 1))
+        #expect(log.all == ["tkey:esc", "ttext:a", "tscroll"])
     }
 }

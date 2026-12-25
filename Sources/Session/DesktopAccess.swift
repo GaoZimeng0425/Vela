@@ -14,6 +14,12 @@ public struct DesktopAccess: Sendable {
     public var frontmostName: @Sendable () -> String?
     /// 这件事要操作的应用(状态块里单列)
     public var targetName: @Sendable () -> String?
+    /// 这次调用的落点应用名(前台操作的放行卡与规则 id 用;在落点解析绑定的那次调用里读)
+    public var landingName: @Sendable () -> String?
+    /// 这次调用的落点应用进程
+    public var landingPID: @Sendable () -> pid_t?
+    /// 被带到前面过的应用:全机一份,两类 Agent 与 open_app 拿同一个
+    public var shown: ShownMark
     /// 落点解析:包在门控外,门控与前台守卫读同一个结果
     public var landing: @Sendable (any ToolExecuting) -> any ToolExecuting
     /// 这次调用动不动屏幕(动了要先占上;组装根给 `ScreenTools.drivesScreen`)
@@ -25,14 +31,19 @@ public struct DesktopAccess: Sendable {
                 frontmostBundleID: @escaping @Sendable () async -> String? = { nil },
                 frontmostName: @escaping @Sendable () -> String? = { nil },
                 targetName: @escaping @Sendable () -> String? = { nil },
+                landingName: @escaping @Sendable () -> String? = { nil },
                 landing: @escaping @Sendable (any ToolExecuting) -> any ToolExecuting = { $0 },
                 drivesScreen: @escaping @Sendable (ToolCall) -> Bool = { _ in false },
-                occupancy: ScreenOccupancy = ScreenOccupancy()) {
+                occupancy: ScreenOccupancy = ScreenOccupancy(),
+                landingPID: @escaping @Sendable () -> pid_t? = { nil }, shown: ShownMark = ShownMark()) {
+        self.landingPID = landingPID
+        self.shown = shown
         self.sensors = sensors
         self.context = context
         self.frontmostBundleID = frontmostBundleID
         self.frontmostName = frontmostName
         self.targetName = targetName
+        self.landingName = landingName
         self.landing = landing
         self.drivesScreen = drivesScreen
         self.occupancy = occupancy
@@ -150,6 +161,19 @@ struct ScreenClaimingExecutor: ToolExecuting {
     }
 }
 
+/// 说不出要操作哪个应用时,不带 ref 的动作当场不执行(`TargetlessAction`)。
+/// 包在占屏幕里面(这一步之后就看屏幕了,看过再做)、门控外面
+struct KnownTargetExecutor: ToolExecuting {
+    let inner: any ToolExecuting
+
+    var specs: [ToolSpec] { inner.specs }
+
+    func execute(_ call: ToolCall) async throws -> ToolResult {
+        if let refusal = TargetlessAction.refusal(for: call) { return ToolResult(effect: .refused, detail: refusal) }
+        return try await inner.execute(call)
+    }
+}
+
 /// 前台轨迹只在这次运行看着屏幕时记:状态块是全机一份的,没用屏幕的那一方(如只跑命令的主 Agent)
 /// 不往里写,免得改掉正在用屏幕的任务看到的动作目标
 struct WhileObservingExecutor: ToolExecuting {
@@ -165,17 +189,24 @@ struct WhileObservingExecutor: ToolExecuting {
 }
 
 /// 两类 Agent 的执行器链(ADR-0037 第 5、6 条),只有这一处:只读规划档(挡下的不到门控)→ 预算(拦连环 look)→ 占屏幕 →
-/// 前台轨迹(看屏幕的才有)→ 落点解析 → 目录核对(编出来的名字不到门控)→ 门控(放行挂任务卡)→ 工具。
+/// 前台轨迹(看屏幕的才有)→ 落点解析 → 目录核对(编出来的名字不到门控)→ 目标核对 → 门控(放行挂任务卡;规则表一层、
+/// 要前台的一层,两层各问各的,ADR-0015 第 6 条)→ 工具。
 /// 模型看到的目录每次现读(派活那几条定义会随重新加载换),所以另包一层:目录走不过门控的那份,调用走整条链
 @MainActor
 func agentExecutorChain(tools: any ToolExecuting, desktop: DesktopAccess, screen: ScreenSession, observesScreen: Bool,
-                        gate: any GateKeeping, approver: any Approving, permissions: PermissionState?,
+                        gate rules: any GateKeeping, approver: any Approving, permissions: PermissionState?,
                         session: SessionLog) -> any ToolExecuting {
     // 放行记忆的隔离单位是这次运行(4.2 第 1 条)
-    let gated = GatedExecutor(inner: tools, gate: gate, approver: approver, frontmostBundleID: desktop.frontmostBundleID,
-                              memory: ApprovalMemory(), permissions: permissions,
-                              onDecision: { GateRecording.append($0, to: session) }) // 门控裁决记进这场会话(ADR-0033 第 11.3 节)
-    let landed = desktop.landing(KnownTools(inner: gated)) // 门控按这次的落点应用判(带 ref 按元素属主)
+    let memory = ApprovalMemory()
+    func gate(_ inner: any ToolExecuting, by keeper: any GateKeeping) -> GatedExecutor {
+        GatedExecutor(inner: inner, gate: keeper, approver: approver, frontmostBundleID: desktop.frontmostBundleID,
+                      memory: memory, permissions: permissions,
+                      onDecision: { GateRecording.append($0, to: session) }) // 门控裁决记进这场会话(ADR-0033 第 11.3 节)
+    }
+    // 规则表在外:它直接拒的不会再问前台
+    let gated = gate(gate(tools, by: ForegroundGateKeeper(appName: desktop.landingName, appPID: desktop.landingPID, shown: desktop.shown)), by: rules)
+    // 还不知道操作谁的动作在门控前就挡掉:不让用户对着一张说不出应用的卡点放行
+    let landed = desktop.landing(KnownTools(inner: KnownTargetExecutor(inner: gated))) // 门控按这次的落点应用判(带 ref 按元素属主)
     let tracked: any ToolExecuting = (observesScreen ? desktop.context : nil).map {
         ContextTrackingExecutor(inner: landed, state: $0, frontmostName: desktop.frontmostName, targetName: desktop.targetName)
     } ?? landed

@@ -1,19 +1,16 @@
 import AgentCore
 import AppKit
+import ComputerUse
 import CoreGraphics
 import Foundation
 import ScreenContext
 
-/// 发往前台的动作之前,确保前台是这件任务要操作的应用。
-///
-/// 对话窗口打字发送后留在前面(ADR-0021 第 4 条 2026-12-14 改正:不再发送即交还焦点)。
-/// 按键、打字、坐标点击、滚动、跑会动界面的脚本 / 快捷指令都作用在前台或屏幕最上层:前台不是要操作的应用时
-/// 会落进对话窗口或用户自己切去的应用。所以这些动作执行前先等用户停手、把动作目标切到前台、等它真到前台
-/// (有上限)再动手;切不过去就让这一步失败并说明原因。
+/// 电脑操作默认在后台做(ADR-0015 第 6 条);这里回答两件事:这一步走前台还是后台(`route`),
+/// 以及明说要前台、已经放行的动作怎么切过去(`prepare`:先等用户停手、把目标切到前台、等它真到前台,有上限)。
+/// 工具从不自己从后台升级到前台:`prepare` 只给要了前台的调用用(和会操作界面的脚本)。
 ///
 /// 要操作的应用由 `ActionTarget` 统一解析(元素属主 → 这件任务的目标 → Vela 以外最近在前台的应用);
 /// 在工具调用里直接读 `LandingExecutor` 这次算好的落点应用(`ActionTarget.landing`),与确认门控同一个结果。
-/// 前台已经是它就什么都不做,不重复激活。
 public struct ForegroundGuard: Sendable {
     /// 切前台等对方到前台的上限(激活等待统一用它)
     public static let activationTimeout: Duration = .milliseconds(500)
@@ -28,27 +25,37 @@ public struct ForegroundGuard: Sendable {
     private let activate: @Sendable (pid_t) async -> Bool
     private let awaitIdleInput: @Sendable () async -> Bool
     private let pointerOwnerPID: @Sendable () -> pid_t?
+    private let windowOwner: @Sendable (CGPoint) -> TopWindow?
+    private let ownMenuItem: @Sendable (pid_t, CGPoint) -> Bool
 
     /// - frontmostPID: 此刻系统前台的进程(取不到 = nil)
     /// - target: 动作目标的统一解析
     /// - activate: 把 pid 切到前台并等它真到前台;到点没到返回 false
     /// - awaitIdleInput: 等用户停止操作键盘鼠标(有上限);到上限还在操作返回 false
     /// - pointerOwnerPID: 鼠标下最上层窗口的属主(Vela 自己的窗口盖着或没有窗口 = nil)
+    /// - ownMenuItem: 落点是不是在 pid 自己的菜单项上(读不到 = false)
     public init(
         frontmostPID: @escaping @Sendable () async -> pid_t?,
         target: ActionTarget,
         activate: @escaping @Sendable (pid_t) async -> Bool,
         awaitIdleInput: @escaping @Sendable () async -> Bool = { true },
-        pointerOwnerPID: @escaping @Sendable () -> pid_t?
+        pointerOwnerPID: @escaping @Sendable () -> pid_t?,
+        windowOwner: @escaping @Sendable (CGPoint) -> TopWindow? = { _ in nil },
+        ownMenuItem: @escaping @Sendable (pid_t, CGPoint) -> Bool = { _, _ in false }
     ) {
         self.init(enabled: true, frontmostPID: frontmostPID, target: target, activate: activate,
-                  awaitIdleInput: awaitIdleInput, pointerOwnerPID: pointerOwnerPID)
+                  awaitIdleInput: awaitIdleInput, pointerOwnerPID: pointerOwnerPID, windowOwner: windowOwner,
+                  ownMenuItem: ownMenuItem)
     }
 
     private init(enabled: Bool, frontmostPID: @escaping @Sendable () async -> pid_t?, target: ActionTarget,
                  activate: @escaping @Sendable (pid_t) async -> Bool,
                  awaitIdleInput: @escaping @Sendable () async -> Bool,
-                 pointerOwnerPID: @escaping @Sendable () -> pid_t?) {
+                 pointerOwnerPID: @escaping @Sendable () -> pid_t?,
+                 windowOwner: @escaping @Sendable (CGPoint) -> TopWindow?,
+                 ownMenuItem: @escaping @Sendable (pid_t, CGPoint) -> Bool) {
+        self.windowOwner = windowOwner
+        self.ownMenuItem = ownMenuItem
         self.enabled = enabled
         self.frontmostPID = frontmostPID
         self.target = target
@@ -60,33 +67,56 @@ public struct ForegroundGuard: Sendable {
     /// 不做切换(测试与不在 Vela 进程里跑的装配)
     public static let inactive = ForegroundGuard(
         enabled: false, frontmostPID: { nil }, target: ActionTarget(recent: { nil }), activate: { _ in true },
-        awaitIdleInput: { true }, pointerOwnerPID: { nil })
+        awaitIdleInput: { true }, pointerOwnerPID: { nil }, windowOwner: { _ in nil },
+        ownMenuItem: { _, _ in false })
 
     /// 这一步落在哪个应用:调用里读 LandingExecutor 算好的(与门控同一个),链外(直接调工具)才现算
     private func landing(owner: pid_t?) -> ActionTarget.Resolution {
         ActionTarget.landing ?? target.resolve(owner: owner)
     }
 
-    /// 动作前调用(参数与权限都检查过之后):nil = 可以动手;非 nil = 这一步不执行,原样作为工具结果返回。
-    /// 拒绝一律是 `refused`(执行前被拦,动作没有执行):循环按它数「连着被拦」的步数
-    /// `owner`:动作对象的属主进程(带 ref 时已知),优先于这件任务的目标。
-    public func prepare(owner: pid_t? = nil) async -> ToolResult? {
-        guard enabled else { return nil }
+    /// 没要前台的动作往哪走
+    public enum Route: Sendable {
+        /// 目标本来就在前台(或没有可认的目标而前台也不是 Vela):作用于前台
+        case front
+        /// 目标在后台:直接送给它,不切前台
+        case background(FrontmostApp)
+        /// 这一步不执行,原样作为工具结果返回
+        case refused(ToolResult)
+    }
+
+    /// 只看不切。`owner`:动作对象的属主进程(带 ref 时已知),优先于这件任务的目标
+    public func route(owner: pid_t? = nil) async -> Route {
+        guard enabled else { return .front }
         let front = await frontmostPID()
-        let app: FrontmostApp
         switch landing(owner: owner) {
-        case .app(let resolved):
-            app = resolved
+        case .app(let app) where OwnProcess.owns(app.pid):
+            return .refused(ToolResult(effect: .refused, detail: "不能操作 Vela 自己,这一步没有执行"))
+        case .app(let app):
+            return front == app.pid ? .front : .background(app)
         case .exited(let name):
-            return ToolResult(effect: .refused,
-                              detail: "要操作的「\(name ?? "应用")」已经退出,这一步没有执行——先用 open_app 重新打开它")
+            return .refused(ToolResult(effect: .refused,
+                                       detail: "要操作的「\(name ?? "应用")」已经退出,这一步没有执行——先用 open_app 重新打开它"))
+        case .unrecognized(let name):
+            return .refused(ToolResult(effect: .refused,
+                                       detail: "请求打开了「\(name)」但没认出它的进程,这一步没有执行——用 list_apps 看准确名字再 open_app"))
         case .none:
             // 没有任务目标、也没有最近在前台的别的应用:前台不是 Vela 就照旧作用于前台
-            guard front == Self.ownPID else { return nil }
-            return ToolResult(effect: .refused,
-                              detail: "前台是 Vela 的对话窗口,不知道要操作哪个应用,这一步没有执行——先用 open_app 打开要操作的应用")
+            guard front == Self.ownPID else { return .front }
+            return .refused(ToolResult(effect: .refused,
+                                       detail: "前台是 Vela 的对话窗口,不知道要操作哪个应用,这一步没有执行——先用 open_app 打开要操作的应用"))
         }
-        guard front != app.pid else { return nil }
+    }
+
+    /// 要了前台的动作执行前调用(参数与权限都检查过之后):nil = 可以动手;非 nil = 这一步不执行,原样作为工具结果返回。
+    /// 拒绝一律是 `refused`(执行前被拦,动作没有执行):循环按它数「连着被拦」的步数
+    public func prepare(owner: pid_t? = nil) async -> ToolResult? {
+        let app: FrontmostApp
+        switch await route(owner: owner) {
+        case .front: return nil
+        case .refused(let refusal): return refusal
+        case .background(let target): app = target
+        }
         let name = app.localizedName ?? "要操作的应用"
         // 用户正在操作(对话窗口或自己切去的应用里打字、点、拖、滚):切走会打断他。等停手(有上限),不加确认
         guard await awaitIdleInput() else {
@@ -101,6 +131,25 @@ public struct ForegroundGuard: Sendable {
     }
 
     private static let ownPID = ProcessInfo.processInfo.processIdentifier
+
+    /// 真鼠标在切过去之后、点下去之前调:落点最上面的窗口不是目标应用的就不点。nil = 可以点
+    public func refuseIfPointNotOnTarget(_ point: CGPoint, owner: pid_t? = nil) -> ToolResult? {
+        guard enabled else { return nil }
+        let top = windowOwner(point)
+        let app = landing(owner: owner).app
+        if let app, top?.admitsClick(for: app.pid) == true { return nil }
+        let name = app?.localizedName ?? "目标应用"
+        if top?.isMenuBar == true {
+            if let app, !OwnProcess.owns(app.pid), ownMenuItem(app.pid, point) { return nil }
+            return ToolResult(effect: .rejected,
+                              detail: "没有执行:菜单栏的这个位置不是「\(name)」自己的菜单,没有动鼠标")
+        }
+        if app == nil, let top, !OwnProcess.owns(top.pid) { return nil } // 没有可认的目标:点的是别的应用就照旧
+        return ToolResult(effect: .rejected,
+                          detail: "没有执行:(\(Int(point.x)),\(Int(point.y))) 最上面的窗口不是「\(name)」的"
+                              + "(可能被别的窗口或 Vela 的浮窗挡住),没有动鼠标——重新 look 看它在哪。"
+                              + "要切应用用 open_app,不用点 Dock")
+    }
 
     /// 不指定位置的滚动滚的是鼠标下的区域:鼠标下的窗口不属于这一步的落点应用就不滚
     /// (Vela 自己的窗口、用户切去的别的应用都算;切前台挪不走鼠标)
@@ -128,7 +177,9 @@ extension ForegroundGuard {
             pointerOwnerPID: {
                 guard let location = CGEvent(source: nil)?.location else { return nil }
                 return CoordinateOwnership.ownerPID(at: location)
-            })
+            },
+            windowOwner: { PidWindows.topOwner(at: $0) },
+            ownMenuItem: { AppMenuBar.contains(pid: $0, point: $1) })
     }
 
     /// 距最近一次键鼠操作(按键、左右键按下、拖拽、滚轮,取最近的那个)不足静止间隔就睡到够为止,

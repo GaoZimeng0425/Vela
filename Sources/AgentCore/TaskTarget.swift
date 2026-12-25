@@ -23,19 +23,37 @@ public final class TaskTarget: @unchecked Sendable {
     @TaskLocal public static var current: TaskTarget?
 
     private let lock = NSLock()
-    private var latest: App?
+    private var state = State.empty
+
+    private enum State {
+        case empty
+        case app(App)
+        /// open_app 请求打开了、却认不出是哪个进程:要操作谁是知道的,只是找不到它
+        case unknown(name: String)
+    }
 
     public init() {}
 
-    /// 最近一次记下的应用(还没观察过、没 open_app 过 = nil)
-    public var app: App? { lock.withLock { latest } }
-
-    public func note(pid: pid_t, name: String?) {
-        lock.withLock { latest = App(pid: pid, name: name) }
+    /// 最近一次记下的应用(还没观察过、没 open_app 过、或认不出进程 = nil)
+    public var app: App? {
+        lock.withLock { if case .app(let app) = state { app } else { nil } }
     }
 
-    /// 清掉目标(open_app 打开了却认不出是哪个进程):下一次观察重新记
+    /// 打开了却认不出进程的那个应用名。此时绝不回落到用户的前台应用:动作不执行,观察为空
+    public var unknownName: String? {
+        lock.withLock { if case .unknown(let name) = state { name } else { nil } }
+    }
+
+    public func noteUnknown(name: String) {
+        lock.withLock { state = .unknown(name: name) }
+    }
+
+    public func note(pid: pid_t, name: String?) {
+        lock.withLock { state = .app(App(pid: pid, name: name)) }
+    }
+
+    /// 清掉目标(带到前面打开却认不出是哪个进程):下一次观察重新记
     public func clear() {
-        lock.withLock { latest = nil }
+        lock.withLock { state = .empty }
     }
 }

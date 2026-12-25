@@ -86,7 +86,7 @@ struct InputSafetyTests {
         #expect(result.detail.contains("move_cursor"))
     }
 
-    @Test("move_cursor=true 显式走物理点击(旧行为);无前台 pid / 定向构造失败也回落物理")
+    @Test("只有 move_cursor=true 走真鼠标;没有目标进程 / 定向构造失败都报没执行,不自动动真鼠标")
     func physicalPaths() async {
         // 显式 move_cursor
         let poster = RecordingPoster()
@@ -95,21 +95,20 @@ struct InputSafetyTests {
         #expect(poster.targetedPIDs.isEmpty)
         #expect(poster.globalClicks.count == 1)
 
-        // 无前台 pid → 回落物理
         let noFront = RecordingPoster()
-        _ = await clickTool(poster: noFront, frontmost: nil).execute(
+        let unknown = await clickTool(poster: noFront, frontmost: nil).execute(
             ToolCall(name: "click", args: Self.coordArgs))
-        #expect(noFront.targetedPIDs.isEmpty)
-        #expect(noFront.globalClicks.count == 1)
+        #expect(noFront.globalClicks.isEmpty)
+        #expect(unknown.effect == .rejected)
 
-        // 定向投递失败(构造/预检)→ 回落物理(未投递,安全)
         let targetedFails = RecordingPoster()
         targetedFails.targetedOK = false
         let result = await clickTool(poster: targetedFails, frontmost: 4242).execute(
             ToolCall(name: "click", args: Self.coordArgs))
         #expect(targetedFails.targetedPIDs == [4242])
-        #expect(targetedFails.globalClicks.count == 1)
-        #expect(result.effect == .delivered)
+        #expect(targetedFails.globalClicks.isEmpty)
+        #expect(result.effect == .rejected)
+        #expect(result.detail.contains("move_cursor"))
     }
 
     // MARK: - Secure Input 守卫
@@ -136,14 +135,15 @@ struct InputSafetyTests {
         // 按序返回 [before, after]:after - before - 3(自报:move+down+up)= 7 次真人输入 → 警示
         let seq = SeqCounter([0, 10])
         let poster = RecordingPoster()
+        let real = Self.coordArgs.merging(["move_cursor": "true"]) { a, _ in a }
         let warned = await clickTool(poster: poster, frontmost: nil, physical: { seq() }).execute( // 走物理路径
-            ToolCall(name: "click", args: Self.coordArgs))
+            ToolCall(name: "click", args: real))
         #expect(warned.detail.contains("检测到你的鼠标活动"))
 
         // 静音:计数无增量 → 无警示
         seq.reset([7, 7])
         let quiet = await clickTool(poster: poster, frontmost: nil, physical: { seq() }).execute(
-            ToolCall(name: "click", args: Self.coordArgs))
+            ToolCall(name: "click", args: real))
         #expect(!quiet.detail.contains("检测到你的鼠标活动"))
     }
 }
