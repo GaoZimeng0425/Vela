@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -33,6 +34,7 @@ import com.gaozimeng.vela.android.ui.theme.velaSpatial
 /**
  * 停在 [page] 上时,已经挂在自己那张任务卡上的那些放行(编号):不在底部再出一遍。
  * 看板与详情上一件任务一次只挂一张(最早的那张),同一件任务后面的照样从底部出。
+ * 看板上不挂在任何任务卡上的(主 Agent 自己在问的),面板的「等你」里摆着,也算。
  * [onBoard] 是看板上有卡的任务号,[known] 是详情页拿得出卡的任务号(还在读取的不算)。
  */
 internal fun approvalsOnOwnCards(
@@ -43,7 +45,7 @@ internal fun approvalsOnOwnCards(
 ): Set<String> {
     val firsts = pending.distinctBy { it.taskId }
     return when (page) {
-        is Page.Board -> firsts.filter { it.taskId in onBoard }
+        is Page.Board -> firsts.filter { it.taskId in onBoard } + pending.filter { it.taskId !in onBoard }
         is Page.TaskDetail -> firsts.filter { it.taskId == page.taskId && it.taskId in known }
         else -> emptyList()
     }.mapTo(HashSet()) { it.requestId }
@@ -102,7 +104,10 @@ internal fun ApprovalDock(
             modifier = Modifier.pointerInput(Unit) { detectTapGestures {} }.testTag("approval-dock"),
             risen = { risen },
         ) {
-            Box(Modifier.heightIn(max = tallest).verticalScroll(rememberScrollState())) {
+            val scroll = rememberScrollState()
+            // 叠里换了人就从头看起,不停在上一张留下的位置上、只剩下一张的按钮
+            LaunchedEffect(last.state.pending.map { it.requestId }) { scroll.scrollTo(0) }
+            Box(Modifier.heightIn(max = tallest).verticalScroll(scroll)) {
                 ApprovalStack(
                     state = last.state,
                     answeringIds = answeringIds,

@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.approvals.ApprovalHold
+import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import com.gaozimeng.vela.android.proto.TaskCard
@@ -24,6 +25,7 @@ import com.gaozimeng.vela.android.tasks.TaskLineage
 import com.gaozimeng.vela.android.tasks.TaskState
 import com.gaozimeng.vela.android.tasks.isFinished
 import com.gaozimeng.vela.android.tasks.nowSections
+import com.gaozimeng.vela.android.ui.ApprovalStack
 import com.gaozimeng.vela.android.ui.TaskCardView
 import com.gaozimeng.vela.android.ui.TaskSectionHeader
 import com.gaozimeng.vela.android.ui.components.CapsuleButton
@@ -49,8 +51,12 @@ internal fun NowList(
     answeringIds: Set<String> = emptySet(),
     holds: List<ApprovalHold> = emptyList(),
     answered: Set<String> = emptySet(),
+    /** 哪张任务卡上都挂不下的放行(主 Agent 自己在问的),摆在「等你」里 */
+    loose: ApprovalState = ApprovalState(),
+    onAnswerLoose: (String, ApprovalDecision) -> Unit = { _, _ -> },
 ) {
-    if (state.cards.isEmpty() && state.olderFinished.isEmpty()) {
+    val hasLoose = loose.pending.isNotEmpty() || loose.held.isNotEmpty() || loose.endings.isNotEmpty()
+    if (state.cards.isEmpty() && state.olderFinished.isEmpty() && !hasLoose) {
         EmptyNow(modifier)
         return
     }
@@ -82,7 +88,13 @@ internal fun NowList(
         contentPadding = PaddingValues(vertical = DesignTokens.Spacing.sm.dp),
         verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp),
     ) {
-        section("等你", sections.waiting, card, count = sections.waiting.count { it.taskId !in answered })
+        section(
+            "等你",
+            sections.waiting,
+            card,
+            count = sections.waiting.count { it.taskId !in answered } + loose.pending.size,
+            extra = if (hasLoose) ({ ApprovalStack(loose, answeringIds, onAnswerLoose, onDismissNotice = {}, now = now) }) else null,
+        )
         section("在做", sections.working, card)
         section("刚做完", sections.done, card)
         section("更早的", state.olderFinished, card)
@@ -98,9 +110,11 @@ private fun LazyListScope.section(
     cards: List<TaskCard>,
     content: @Composable (TaskCard) -> Unit,
     count: Int = cards.size,
+    extra: (@Composable () -> Unit)? = null,
 ) {
-    if (cards.isEmpty()) return
+    if (cards.isEmpty() && extra == null) return
     item(key = "header-$title") { TaskSectionHeader(text = title, count = count.takeIf { it > 0 }) }
+    extra?.let { item(key = "extra-$title") { it() } }
     items(cards, key = { it.taskId }) { content(it) }
 }
 

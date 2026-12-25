@@ -35,7 +35,8 @@ class ApprovalOnCardsTest {
     val compose = createComposeRule()
 
     private val awaiting = card("a", TaskColumn.TASK_COLUMN_AWAITING_APPROVAL, "等放行", "清一圈缓存", "desktop")
-    private val app = VelaAppFixture(rows = 3, tasks = TaskState(cards = listOf(awaiting)), holdMs = 3_000)
+    private var cards = listOf(awaiting)
+    private val app by lazy { VelaAppFixture(rows = 3, tasks = TaskState(cards = cards), holdMs = 3_000) }
 
     private fun show() {
         compose.setContent {
@@ -110,5 +111,36 @@ class ApprovalOnCardsTest {
         assertEquals(listOf("r1" to ApprovalDecision.APPROVAL_DECISION_ALLOW), app.answerer.answers)
         compose.onNodeWithText("撤回").assertDoesNotExist()
         compose.onNodeWithText("放行").assertDoesNotExist()
+    }
+
+    /** 主 Agent 自己在问、不挂在任何任务上的那张:条上一样算数,面板「等你」里看得到,底部不再出一遍 */
+    @Test
+    fun anApprovalWithoutATaskCountsAndShowsInThePanel() {
+        show()
+        app.ask(request("r1", task = "a"), request("m", task = "", command = "shutdown -h now"))
+        settle()
+        compose.onNodeWithText("等你 2").assertIsDisplayed()
+
+        app.model.openBoard()
+        settle()
+        compose.onNodeWithText("shutdown -h now").assertExists()
+        shoot("NowPanelLooseApproval")
+        compose.onNodeWithTag("approval-dock").assertDoesNotExist()
+    }
+
+    @Test
+    fun withNoTasksAtAllTheMainAgentsQuestionIsStillInThePanel() {
+        cards = emptyList()
+        show()
+        app.ask(request("m", task = "", command = "shutdown -h now"))
+        settle()
+        compose.onNodeWithText("等你 1").assertIsDisplayed()
+
+        app.model.openBoard()
+        settle()
+        compose.onNodeWithText("等你").assertIsDisplayed()
+        tap("放行")
+        compose.onNodeWithText("撤回").assertIsDisplayed()
+        compose.onNodeWithTag("approval-dock").assertDoesNotExist()
     }
 }

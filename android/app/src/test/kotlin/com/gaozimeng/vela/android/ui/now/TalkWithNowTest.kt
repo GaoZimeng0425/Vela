@@ -24,6 +24,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import com.gaozimeng.vela.android.VelaApp
+import com.gaozimeng.vela.android.net.LinkState
+import com.gaozimeng.vela.android.net.VersionInfo
 import com.gaozimeng.vela.android.proto.TaskColumn
 import com.gaozimeng.vela.android.tasks.TaskState
 import com.gaozimeng.vela.android.ui.card
@@ -219,29 +221,63 @@ class TalkWithNowTest {
         assertEquals(emptyList<Any>(), app.answerer.answers)
     }
 
-    /** 最挤的样子:小屏、大字,放行卡、「现在」条、听写面板叠在一起。截图入基线 */
-    @Test
-    @Config(qualifiers = "w320dp-h640dp-port-xhdpi", fontScale = 1.3f)
-    fun stackedOnASmallScreenTheConversationAndTheButtonsStayOnScreen() {
-        val app = show()
+    private fun askThenLock(app: VelaAppFixture) {
+        app.link.state.value = LinkState.Connected("a:1", VersionInfo("0.9.0", "42", "vela.remote.v1", 1), 0, 0)
         app.ask(request("r", task = "a", command = "rm -rf ~/Downloads/tmp", scope = "这次运行内删这个目录不再问"))
         compose.waitForIdle()
-        holdAndSay("顺手把照片也按月份分一下,发票单独放一个文件夹,分完告诉我")
+        val mic = holdAndSay("顺手把照片也按月份分一下,发票单独放一个文件夹,分完告诉我")
+        compose.onRoot().performTouchInput {
+            moveTo(0, Offset(mic.x - 250f, mic.y))
+            up(0)
+        }
         compose.mainClock.advanceTimeBy(1_000)
         compose.waitForIdle()
+        compose.onNodeWithTag("talk-send").assertExists()
+    }
+
+    /** 最挤的样子:小屏、大字、锁定着听写,放行卡放不下就收成一行,不带按钮;说完原样展开,按钮冷却过了才算数 */
+    @Test
+    @Config(sdk = [30], qualifiers = "w320dp-h640dp-port-xhdpi", fontScale = 1.3f)
+    fun stackedOnASmallScreenTheCardFoldsIntoOneLineWithoutButtons() {
+        val app = show()
+        askThenLock(app)
         compose.onRoot().captureRoboImage("src/test/resources/roborazzi/TalkStackedOnSmallScreen.png")
 
+        compose.onNodeWithText("有 1 件等你放行,说完再看").assertIsDisplayed()
+        compose.onNodeWithText("等你 1").assertIsDisplayed()
+        compose.onNodeWithText("放行").assertDoesNotExist()
+        compose.onNodeWithText("拒绝").assertDoesNotExist()
         val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
-        val bar = bounds("now-bar")
-        val panel = bounds("talk-panel")
-        assertTrue(bar.bottom <= panel.top)
-        assertTrue(panel.bottom <= screen.bottom)
-        compose.onNodeWithText("松开发出", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("放行").assertIsDisplayed()
-        compose.onNodeWithText("拒绝").assertIsDisplayed()
-        // 最新那句整句露在顶栏与放行卡之间
+        assertTrue(bounds("now-bar").bottom <= bounds("talk-panel").top)
+        assertTrue(bounds("talk-panel").bottom <= screen.bottom)
+        // 最新那句整句露在顶栏与底部那一叠之间
         val said = compose.onNodeWithText("第 6 句话").fetchSemanticsNode().boundsInRoot
         val title = compose.onNodeWithText("测试的 Mac").fetchSemanticsNode().boundsInRoot
         assertTrue("said=$said title=$title", said.top >= title.bottom)
+
+        compose.onNodeWithTag("talk-cancel").performClick()
+        compose.mainClock.autoAdvance = false
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNodeWithText("有 1 件等你放行,说完再看").assertDoesNotExist()
+        compose.onNodeWithText("放行").performClick()
+        compose.mainClock.advanceTimeBy(100)
+        assertEquals(emptyList<Any>(), app.answerer.answers)
+
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithText("放行").performClick()
+        compose.mainClock.advanceTimeBy(100)
+        assertEquals(1, app.answerer.answers.size)
+    }
+
+    @Test
+    @Config(sdk = [30], qualifiers = "w400dp-h1100dp-port-xhdpi")
+    fun withRoomToSpareTheCardStaysWholeWhileTalking() {
+        val app = show()
+        askThenLock(app)
+
+        compose.onNodeWithText("放行").assertIsDisplayed()
+        compose.onNodeWithText("rm -rf ~/Downloads/tmp").assertIsDisplayed()
+        compose.onNodeWithText("说完再看", substring = true).assertDoesNotExist()
     }
 }

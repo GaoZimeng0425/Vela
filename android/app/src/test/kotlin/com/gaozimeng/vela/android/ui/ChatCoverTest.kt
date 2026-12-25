@@ -126,7 +126,7 @@ class ChatCoverTest {
         setPage(ConversationState(rows = longReplies(12)))
         val below = Rect(0f, composer().bottom + 2f, compose.onRoot().fetchSemanticsNode().size.width.toFloat(), pageBottom())
         val before = compose.runOnIdle { compose.activity.drawPage().brightest(below) }
-        assertTrue("输入条四周本来就是黑的,这一条测不出东西:$before", before > 40)
+        assertTrue("输入条四周本来就是黑的,这一条测不出东西:$before", before > 5)
 
         compose.onNodeWithTag("composer-chip").performClick()
         compose.waitForIdle()

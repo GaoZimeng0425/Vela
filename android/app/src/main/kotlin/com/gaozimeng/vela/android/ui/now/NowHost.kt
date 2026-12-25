@@ -13,9 +13,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.gaozimeng.vela.android.approvals.ApprovalHold
+import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.proto.ApprovalDecision
-import com.gaozimeng.vela.android.proto.ApprovalRequest
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
 import com.gaozimeng.vela.android.tasks.answeredTasks
 import com.gaozimeng.vela.android.ui.TaskNoticeBar
@@ -31,9 +30,8 @@ internal fun NowHost(
     onOpen: () -> Unit,
     onClose: () -> Unit,
     onOpenTask: (String) -> Unit,
-    pendings: List<ApprovalRequest>,
-    /** 点过放行、还能撤回或正在发的几张 */
-    holds: List<ApprovalHold>,
+    /** 在等的、点过放行还能撤回的、刚结束的放行 */
+    approvals: ApprovalState,
     answeringIds: Set<String>,
     onAnswer: (String, ApprovalDecision) -> Unit,
     /** 连不上:条上写停在几点的进度 */
@@ -47,6 +45,8 @@ internal fun NowHost(
     val state by tasks.tasks.collectAsStateWithLifecycle()
     val notice by tasks.notice.collectAsStateWithLifecycle()
     val stopping by tasks.stopping.collectAsStateWithLifecycle()
+    val pendings = approvals.pending
+    val holds = approvals.held
     val sheet = rememberNowSheetState(open)
     val focus = LocalFocusManager.current
     LaunchedEffect(open) { if (open) focus.clearFocus() }
@@ -77,6 +77,8 @@ internal fun NowHost(
                     holds = holds,
                     answered = answered,
                     onAnswer = { request, decision -> onAnswer(request.requestId, decision) },
+                    loose = approvals.withoutCards(state.cards.mapTo(HashSet()) { it.taskId }),
+                    onAnswerLoose = onAnswer,
                     stopping = stopping,
                     answeringIds = answeringIds,
                 )
@@ -87,6 +89,14 @@ internal fun NowHost(
         }
     }
 }
+
+/** 任务不在 [onBoard] 里的那些放行 */
+private fun ApprovalState.withoutCards(onBoard: Set<String>): ApprovalState =
+    copy(
+        pending = pending.filter { it.taskId !in onBoard },
+        held = held.filter { it.card.taskId !in onBoard },
+        endings = endings.filter { it.resolved.taskId !in onBoard },
+    )
 
 private class Answered {
     var ids: Set<String> = emptySet()

@@ -236,6 +236,7 @@ fun ChatScreen(
             bottomInset = keyboard,
             onHeight = { inputBarHeight = it },
             reserveTop = if (talking) topClear + TalkConversationRoom else 0.dp,
+            waiting = approvals.pending.map { it.requestId },
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
             approvals = {
                 ApprovalStack(
