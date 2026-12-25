@@ -21,6 +21,8 @@ struct ChatInputPlaceholderTests {
             let input = try #require(probe.inputView)
             #expect(probe.item(Self.placeholder) != nil, "空着时该有占位字")
             probe.window.makeFirstResponder(input)
+            // 刚拿到焦点那一会儿,系统会把组着的字收掉(测试里没有真的输入法):等它过去再组字
+            try await Task.sleep(for: .milliseconds(400))
             try await body(probe, input)
         }
     }
@@ -65,6 +67,55 @@ struct ChatInputPlaceholderTests {
             input.unmarkText()
             #expect(await probe.settles { probe.controller.input.draft == "nihao" })
             #expect(input.string == "nihao" && probe.item(Self.placeholder) == nil)
+        }
+    }
+
+    /// 组字结束了、系统却没说一声:回调摘掉再收下
+    private func endQuietly(_ input: NSTextView) throws {
+        let field = try #require(input as? ComposingTextView)
+        let report = field.onComposing
+        field.onComposing = nil
+        field.unmarkText()
+        field.onComposing = report
+    }
+
+    @Test("组字悄悄结束:下一次刷新把字收进草稿,不照空草稿擦掉")
+    func keepsQuietlyEndedText() async throws {
+        try await withInput { probe, input in
+            compose("nihao", in: input)
+            #expect(await probe.settles { probe.item(Self.placeholder) == nil })
+            try endQuietly(input)
+            probe.controller.input.focusToken += 1 // 随便哪样变了,界面都会刷新
+            #expect(await probe.settles { probe.controller.input.draft == "nihao" })
+            #expect(input.string == "nihao")
+        }
+    }
+
+    @Test("组字中草稿被别处改了(发送后清空、语音接了字):以改过的为准,旧字不回来", arguments: ["", "周报 语音接的"], [false, true])
+    func programmaticChangeWins(_ changed: String, commits: Bool) async throws {
+        try await withInput { probe, input in
+            input.insertText("周报", replacementRange: Self.anywhere)
+            #expect(await probe.settles { probe.controller.input.draft == "周报" })
+            compose("ni", in: input)
+            probe.controller.input.draft = changed
+            if commits { input.insertText("你", replacementRange: Self.anywhere) } else { input.unmarkText() }
+            #expect(await probe.settles { input.string == changed })
+            #expect(probe.controller.input.draft == changed)
+        }
+    }
+
+    @Test("组字悄悄结束后语音写进字、又发出去:清空了就是空的,占位字回来")
+    func staysEmptyAfterSend() async throws {
+        try await withInput { probe, input in
+            compose("ni", in: input)
+            #expect(await probe.settles { probe.item(Self.placeholder) == nil })
+            try endQuietly(input)
+            probe.controller.input.draft = "语音写的"
+            #expect(await probe.settles { input.string == "语音写的" })
+            probe.controller.input.draft = ""
+            #expect(await probe.settles { input.string.isEmpty && probe.item(Self.placeholder) != nil })
+            try await Task.sleep(for: .milliseconds(200)) // 收尾排在下一拍,过了它草稿还得是空的
+            #expect(probe.controller.input.draft.isEmpty && input.string.isEmpty)
         }
     }
 

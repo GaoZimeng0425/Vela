@@ -85,6 +85,7 @@ struct ChatInputField: NSViewRepresentable {
             coordinator.isProgrammatic = true
             textView.string = text
             coordinator.isProgrammatic = false
+            coordinator.dropComposing()
             if let menu, menu.state.isOpen { DispatchQueue.main.async { menu.close() } }
             DispatchQueue.main.async { coordinator.recalculateHeight() } // 不在视图更新中改高度状态
         }
@@ -144,7 +145,7 @@ struct ChatInputField: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard let textView else { return }
-            parent.text = textView.string
+            takeTyped(textView.string)
             recalculateHeight()
             if !isProgrammatic { parent.menu?.textChanged(in: textView) }
         }
@@ -165,10 +166,26 @@ struct ChatInputField: NSViewRepresentable {
                 if draftBeforeComposing == nil { draftBeforeComposing = parent.text }
                 recalculateHeight()
             } else if wasComposing || draftBeforeComposing != nil {
-                draftBeforeComposing = nil
-                if parent.text != textView.string { parent.text = textView.string }
+                takeTyped(textView.string)
+                // 没收(草稿被别处改过)就先记着:这一下收尾系统还可能再发一遍「文字变了」,等框里换成新草稿才算完(dropComposing)
+                if parent.text == textView.string { draftBeforeComposing = nil }
                 recalculateHeight()
             }
+        }
+
+        /// 框里的字收进草稿。组字中草稿被别处改过(发送后清空、语音接了字)就不收:以改过的为准,下一次刷新把框里换掉;
+        /// 拿框里的整段盖回去的话,发出去的字又回来了
+        private func takeTyped(_ typed: String) {
+            if let draftBeforeComposing, parent.text != draftBeforeComposing { return }
+            if draftBeforeComposing != nil { draftBeforeComposing = typed }
+            if parent.text != typed { parent.text = typed }
+        }
+
+        /// 程序改了字、框里已经换掉:悄悄结束的那次组字到此为止,别等草稿碰巧变回原样时又当成没收的字
+        func dropComposing() {
+            guard draftBeforeComposing != nil || parent.isComposing.wrappedValue else { return }
+            draftBeforeComposing = nil
+            DispatchQueue.main.async { [weak self] in self?.syncComposing() } // 不在视图更新中改状态
         }
 
         /// 组字悄悄结束了(系统没有说一声)、字还在框里、草稿也没被别处改过:这些字是用户打的,要收进草稿,不能照旧草稿擦掉
