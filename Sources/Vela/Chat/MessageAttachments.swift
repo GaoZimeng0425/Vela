@@ -72,11 +72,13 @@ private struct MessageAttachmentItem: View {
     private var content: some View {
         let shape = RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous)
         if let picture {
+            let size = Self.pictureSize(for: picture.size)
             Image(nsImage: picture)
                 .resizable()
-                .scaledToFit()
-                .frame(maxWidth: min(Self.maxSize.width, picture.size.width), maxHeight: min(Self.maxSize.height, picture.size.height))
+                .scaledToFill()
+                .frame(width: size.width, height: size.height)
                 .clipShape(shape)
+                .contentShape(shape) // 裁掉的那部分不接点击
                 .overlay(shape.strokeBorder(SurfaceColors.edge, lineWidth: 1))
         } else {
             FileLabel(icon: icon, name: attachment.name)
@@ -106,4 +108,12 @@ private struct MessageAttachmentItem: View {
     }
 
     private static let maxSize = CGSize(width: 180, height: 140)
+    /// 长截图缩进去只剩几个点宽:再窄就看不清、也点不准,多出来的裁掉
+    private static let minSide: CGFloat = 44
+
+    /// 图缩进上限之后的大小(只缩不放)。框按它给死:给 `maxWidth` 的话框会撑到上限,竖图两边空出一截
+    private static func pictureSize(for size: CGSize) -> CGSize {
+        let scale = min(1, maxSize.width / max(size.width, 1), maxSize.height / max(size.height, 1))
+        return CGSize(width: max(minSide, size.width * scale), height: max(minSide, size.height * scale))
+    }
 }
