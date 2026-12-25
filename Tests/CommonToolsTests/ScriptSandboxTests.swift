@@ -118,6 +118,16 @@ struct ScriptSandboxTests {
         #expect(try await run("echo ok", on: sandboxedRunner(home: home)).output.contains("ok"))
     }
 
+    @Test("插件的常驻进程用的封写表也不许打开应用:借另一个应用就跑出沙箱了;内核认这份规则")
+    func writeSandboxDeniesLaunchingApps() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let profile = WriteSandbox.profile(home: home, denying: [home.appendingPathComponent("a")],
+                                           allowing: [home.appendingPathComponent("a/b")])
+        #expect(profile.contains("(deny lsopen)"))
+        #expect(await WriteSandbox.isUsable(profile))
+    }
+
     @Test("Vela 的偏好文件写不进(权限档存在里面)")
     func preferencesUnwritable() async throws {
         let (home, base) = try makeTempHome()
