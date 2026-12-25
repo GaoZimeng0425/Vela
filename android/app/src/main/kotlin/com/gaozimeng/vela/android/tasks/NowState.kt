@@ -54,8 +54,7 @@ fun nowLine(
 ): NowLine? {
     val unfinished = cards.filterNot { it.column.isFinished() }
     val awaiting = unfinished.filter { it.column == TaskColumn.TASK_COLUMN_AWAITING_APPROVAL && it.taskId !in answered }
-    val asked = pending.mapTo(HashSet()) { it.taskId }
-    val waiting = pending.size + awaiting.count { it.taskId !in asked }
+    val waiting = waitingCount(cards, pending, answered)
     if (waiting > 0 && !offline) return waitingLine(cards, pending, awaiting, "等你 $waiting")
     if (finished != null) return finishedLine(finished)
     val latest = unfinished.firstOrNull { it.taskId == keep } ?: unfinished.maxByOrNull(::progressAtMs) ?: return null
@@ -71,6 +70,20 @@ fun nowLine(
         tone = if (offline) NowTone.Stalled else NowTone.Working,
         badge = "${unfinished.size} 件",
     )
+}
+
+/** 在等用户点头的有几件,条与面板同一个数:挂着的按请求编号算,加上卡写着等放行、却还没有请求到手的任务 */
+fun waitingCount(
+    cards: List<TaskCard>,
+    pending: List<ApprovalRequest>,
+    answered: Set<String>,
+): Int {
+    val asked = pending.mapTo(HashSet()) { it.taskId }
+    val unasked =
+        cards.count {
+            it.column == TaskColumn.TASK_COLUMN_AWAITING_APPROVAL && it.taskId !in answered && it.taskId !in asked
+        }
+    return pending.distinctBy { it.requestId }.size + unasked
 }
 
 private fun waitingLine(
@@ -102,17 +115,19 @@ fun justFinished(
 ): TaskCard? = cards.filter { it.taskId in wasUnfinished && it.column.isFinished() }.maxByOrNull { it.endedAtMs }
 
 /**
- * 点过放行、卡还没从「等放行」挪走的任务号:扣着撤回的那几秒、发出去以后结局与卡各走各的流,
- * 这期间都不再算「等你」。撤回了(又挂回 [pending])、卡挪走了就不在里头。[previous] 是上一次算的。
+ * 答过了、卡还没从「等放行」挪走的任务号:扣着撤回的那几秒([held])、发出去或别处先答以后结局与卡各走各的流
+ * ([ended] 是刚结束那几张的任务号),这期间都不再算「等你」,卡上也不写「等放行」。
+ * 撤回了(又挂回 [pending])、卡挪走了就不在里头。[previous] 是上一次算的。
  */
 fun answeredTasks(
     previous: Set<String>,
     cards: List<TaskCard>,
     pending: List<ApprovalRequest>,
     held: List<ApprovalRequest>,
+    ended: List<String> = emptyList(),
 ): Set<String> {
     val awaiting = cards.filter { it.column == TaskColumn.TASK_COLUMN_AWAITING_APPROVAL }.mapTo(HashSet()) { it.taskId }
-    val kept = previous.filter { it in awaiting } + held.map { it.taskId }
+    val kept = previous.filter { it in awaiting } + held.map { it.taskId } + ended.filter { it in awaiting }
     return kept.toSet() - pending.mapTo(HashSet()) { it.taskId }
 }
 

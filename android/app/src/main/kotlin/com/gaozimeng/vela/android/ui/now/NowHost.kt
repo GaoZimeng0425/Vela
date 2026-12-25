@@ -53,8 +53,9 @@ internal fun NowHost(
     // 与这一帧的卡一起算出来:晚一帧条会闪一下
     val past = remember { Answered() }
     val answered =
-        remember(state.cards, pendings, holds) {
-            answeredTasks(past.ids, state.cards, pendings, holds.map { it.card }).also { past.ids = it }
+        remember(state.cards, pendings, holds, approvals.endings) {
+            val ended = approvals.endings.map { it.resolved.taskId }
+            answeredTasks(past.ids, state.cards, pendings, holds.map { it.card }, ended).also { past.ids = it }
         }
     val line = rememberNowLine(state.cards, pendings, offline, answered)
 

@@ -2,25 +2,26 @@ package com.gaozimeng.vela.android.ui.nav
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import com.gaozimeng.vela.android.Page
 import com.gaozimeng.vela.android.approvals.ApprovalNotice
 import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
+import com.gaozimeng.vela.android.ui.ApprovalRoom
 import com.gaozimeng.vela.android.ui.ApprovalStack
 import com.gaozimeng.vela.android.ui.components.BottomPanel
 import com.gaozimeng.vela.android.ui.theme.PROGRESS_THRESHOLD
@@ -97,17 +98,21 @@ internal fun ApprovalDock(
     val risen by animateFloatAsState(if (wanted) 1f else 0f, velaSpatial(), PROGRESS_THRESHOLD, label = "approvalDock")
     if (!wanted && risen <= 0f) return
 
-    BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        val tallest = maxHeight * DOCK_MAX_FRACTION
+    // 垫起键盘的高度;不替人收键盘,打到一半的字还在
+    BoxWithConstraints(modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.BottomCenter) {
+        // 键盘升着时上面已经不剩多少,整块都给它
+        val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val tallest = if (typing) maxHeight else maxHeight * DOCK_MAX_FRACTION
         BottomPanel(
             // 面板自己的地方接住点击,不漏给底下的页
             modifier = Modifier.pointerInput(Unit) { detectTapGestures {} }.testTag("approval-dock"),
             risen = { risen },
         ) {
-            val scroll = rememberScrollState()
-            // 叠里换了人就从头看起,不停在上一张留下的位置上、只剩下一张的按钮
-            LaunchedEffect(last.state.pending.map { it.requestId }) { scroll.scrollTo(0) }
-            Box(Modifier.heightIn(max = tallest).verticalScroll(scroll)) {
+            ApprovalRoom(
+                ids = last.state.pending.map { it.requestId },
+                talking = false,
+                modifier = Modifier.heightIn(max = tallest),
+            ) {
                 ApprovalStack(
                     state = last.state,
                     answeringIds = answeringIds,

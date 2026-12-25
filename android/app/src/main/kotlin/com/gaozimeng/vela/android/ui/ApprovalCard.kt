@@ -28,7 +28,6 @@ import com.gaozimeng.vela.android.approvals.ApprovalNotice
 import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.approvals.ENDING_DISPLAY_MS
 import com.gaozimeng.vela.android.approvals.approvalRemainingText
-import com.gaozimeng.vela.android.approvals.withVisibleMarks
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import com.gaozimeng.vela.android.ui.components.GlassCard
@@ -180,9 +179,10 @@ fun ApprovalCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(text = card.question.withVisibleMarks(), style = VelaType.body, color = VelaColors.primary)
-            ApprovalCommand(card.command)
+            val sight = remember { CommandSight() }
+            ApprovalAsked(card.question, card.command, sight)
             ApprovalActions(
+                sight = sight,
                 request = card,
                 moreOpen = moreOpen,
                 enabled = !answering,

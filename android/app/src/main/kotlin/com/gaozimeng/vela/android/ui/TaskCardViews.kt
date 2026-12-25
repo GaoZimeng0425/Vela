@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -26,7 +27,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.approvals.ApprovalHold
-import com.gaozimeng.vela.android.approvals.withVisibleMarks
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import com.gaozimeng.vela.android.proto.TaskCard
@@ -88,16 +88,17 @@ private fun TaskBadge(
     )
 }
 
-/** 卡右上的徽标。点过放行、还能撤回的那几秒(连发出去之前)卡仍在「等放行」那一列,照写会和「已放行」打架:写「刚放行」,撤回了变回去 */
+/** 卡右上的徽标。点过放行、还能撤回的那几秒(连发出去之前)卡仍在「等放行」那一列,照写会和「已放行」打架:写「刚放行」,撤回了变回去。发出去或拒绝之后、卡挪列之前([answered])下面已经没有按钮,这枚徽标收起 */
 @Composable
 private fun CardBadge(
     card: TaskCard,
     justAllowed: Boolean,
+    answered: Boolean,
 ) {
-    if (justAllowed) {
-        TaskBadge(column = TaskColumn.TASK_COLUMN_UNSPECIFIED, label = "刚放行")
-    } else {
-        TaskBadge(column = card.column, label = card.columnLabel)
+    when {
+        justAllowed -> TaskBadge(column = TaskColumn.TASK_COLUMN_UNSPECIFIED, label = "刚放行")
+        answered && card.column == TaskColumn.TASK_COLUMN_AWAITING_APPROVAL -> Unit
+        else -> TaskBadge(column = card.column, label = card.columnLabel)
     }
 }
 
@@ -128,9 +129,9 @@ fun TaskApprovalBar(
                 )
                 ApprovalMore(request = request, open = moreOpen, onToggle = { moreOpen = !moreOpen })
             }
-            Text(text = request.question.withVisibleMarks(), style = VelaType.body, color = VelaColors.primary)
-            ApprovalCommand(request.command)
-            ApprovalActions(request = request, moreOpen = moreOpen, enabled = !answering, onAnswer = onAnswer)
+            val sight = remember { CommandSight() }
+            ApprovalAsked(request.question, request.command, sight)
+            ApprovalActions(request = request, moreOpen = moreOpen, enabled = !answering, onAnswer = onAnswer, sight = sight)
         }
     }
 }
@@ -188,6 +189,8 @@ fun TaskCardView(
     showUsage: Boolean = true,
     /** 点过放行的那张:卡上换成「撤回」那一行 */
     hold: ApprovalHold? = null,
+    /** 这件的放行已经答过、卡还写着「等放行」:那枚徽标不出 */
+    answered: Boolean = false,
 ) {
     val stopStep = rememberTwoStep()
     PressTarget(onClick = onOpen, modifier = modifier.fillMaxWidth()) {
@@ -212,7 +215,7 @@ fun TaskCardView(
                     )
                 }
                 // 停止键变成「真的停掉」时占掉徽标的地方:说明那几行不被挤窄
-                if (!stopStep.armed) CardBadge(card, justAllowed = hold?.card?.taskId == card.taskId)
+                if (!stopStep.armed) CardBadge(card, justAllowed = hold?.card?.taskId == card.taskId, answered = answered)
                 if (onStop != null) {
                     StopTwice(step = stopStep, enabled = !stopping, onStop = onStop) { press ->
                         IconAction(

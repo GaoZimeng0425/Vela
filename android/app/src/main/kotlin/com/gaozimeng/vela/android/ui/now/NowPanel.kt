@@ -25,6 +25,7 @@ import com.gaozimeng.vela.android.tasks.TaskLineage
 import com.gaozimeng.vela.android.tasks.TaskState
 import com.gaozimeng.vela.android.tasks.isFinished
 import com.gaozimeng.vela.android.tasks.nowSections
+import com.gaozimeng.vela.android.tasks.waitingCount
 import com.gaozimeng.vela.android.ui.ApprovalStack
 import com.gaozimeng.vela.android.ui.TaskCardView
 import com.gaozimeng.vela.android.ui.TaskSectionHeader
@@ -81,6 +82,7 @@ internal fun NowList(
             hold = holds.firstOrNull { it.card.taskId == card.taskId },
             onAnswerApproval = pending?.let { request -> { decision -> onAnswer(request, decision) } },
             showUsage = false,
+            answered = card.taskId in answered,
         )
     }
     LazyColumn(
@@ -92,7 +94,7 @@ internal fun NowList(
             "等你",
             sections.waiting,
             card,
-            count = sections.waiting.count { it.taskId !in answered } + loose.pending.size,
+            count = waitingCount(state.cards, pendings, answered),
             extra = if (hasLoose) ({ ApprovalStack(loose, answeringIds, onAnswerLoose, onDismissNotice = {}, now = now) }) else null,
         )
         section("在做", sections.working, card)

@@ -134,6 +134,43 @@ class ApprovalOnCardsTest {
         compose.onNodeWithTag("approval-dock").assertDoesNotExist()
     }
 
+    /** 结局先到、任务卡还没挪列的那一小段:下面没有按钮了,徽标不能跳回「等放行」 */
+    private fun theBadgeDoesNotComeBack(tapped: String) {
+        show()
+        app.model.openBoard()
+        settle()
+        tap(tapped)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(4))
+        settle()
+
+        app.end("r1", "a", "这件事有结果了")
+        settle()
+        compose.onNodeWithText("等放行").assertDoesNotExist()
+
+        // 结局那句停够了撤掉,卡仍没更新
+        app.ask()
+        settle()
+        compose.onNodeWithText("等放行").assertDoesNotExist()
+    }
+
+    @Test
+    fun theBadgeDoesNotComeBackAfterAnAllowIsSent() = theBadgeDoesNotComeBack("放行")
+
+    @Test
+    fun theBadgeDoesNotComeBackAfterADeny() = theBadgeDoesNotComeBack("拒绝")
+
+    @Test
+    fun twoRequestsOnOneTaskCountTheSameOnTheBarAndInThePanel() {
+        show()
+        app.ask(request("r1", task = "a"), request("r2", task = "a"))
+        settle()
+        compose.onNodeWithText("等你 2").assertIsDisplayed()
+
+        app.model.openBoard()
+        settle()
+        compose.onNodeWithText("2").assertIsDisplayed()
+    }
+
     @Test
     fun withNoTasksAtAllTheMainAgentsQuestionIsStillInThePanel() {
         cards = emptyList()
