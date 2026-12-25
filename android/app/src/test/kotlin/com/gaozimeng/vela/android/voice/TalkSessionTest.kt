@@ -15,6 +15,99 @@ class TalkSessionTest {
     private fun release() = talk.release(TALK_HOLD_MS)
 
     @Test
+    fun aStopPressNeverOpensTheMicWhenListeningEndsUnderTheFinger() {
+        rig.dictation.toggle(field.text)
+        rig.say("话")
+        rig.press()
+        lastPiece("话完")
+
+        talk.release(0)
+
+        assertEquals(1, engine.starts)
+        assertEquals(false, rig.listening)
+    }
+
+    @Test
+    fun slidingUpWhileATapStoppedSentenceIsStillOutTouchesNothing() {
+        rig.dictation.toggle(field.text)
+        rig.say("话")
+        rig.dictation.stop()
+        rig.press(tapAllowed = false)
+
+        talk.move(cancel = true, lock = false)
+        talk.release(500)
+        lastPiece("话完")
+
+        assertEquals(1, engine.starts)
+        assertEquals("草 话完", field.text)
+    }
+
+    /** 「停下」这一下:中间发生什么、怎么抬手,都不再开麦 */
+    @Test
+    fun aStopPressNeverStartsListeningWhateverHappens() {
+        val stopping =
+            listOf<TalkRig.() -> Unit>(
+                {
+                    dictation.toggle(field.text)
+                    press()
+                },
+                {
+                    hold()
+                    talk.move(cancel = false, lock = true)
+                    press()
+                },
+                {
+                    finishing()
+                    press()
+                    talk.move(cancel = false, lock = true)
+                    talk.release(0)
+                    press()
+                },
+            )
+        val between =
+            listOf<TalkRig.() -> Unit>(
+                {},
+                { engine.listener?.onFinal("话完") },
+                { engine.listener?.onSilence("没出话") },
+                { engine.listener?.onError("断网了") },
+                { talk.move(cancel = true, lock = false) },
+                { talk.move(cancel = false, lock = true) },
+                { advance(10_000) },
+            )
+        for (arrive in stopping) {
+            for (happen in between) {
+                for (held in listOf(0L, 500L)) {
+                    val each = TalkRig()
+                    each.arrive()
+                    val starts = each.engine.starts
+
+                    each.happen()
+                    each.talk.release(held)
+                    each.advance(10_000)
+
+                    assertEquals(starts, each.engine.starts)
+                    assertEquals(false, each.listening)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun theNextSentenceStartsAsSoonAsTheTapStoppedOneArrives() {
+        rig.dictation.toggle(field.text)
+        rig.say("话")
+        rig.dictation.stop()
+        rig.press(tapAllowed = false)
+
+        lastPiece("话完")
+
+        assertEquals(2, engine.starts)
+        assertEquals("草 话完", field.text)
+        talk.release(0)
+        assertEquals(false, rig.listening)
+    }
+
+    @Test
     fun theDeadlineIsFixedWhenWaitingStarts() {
         rig.finishing()
 
@@ -211,12 +304,12 @@ class TalkSessionTest {
         rig.advance(TALK_HOLD_MS)
         release()
         assertEquals(1, rig.asks)
-        assertEquals(0, rig.taps)
+        assertEquals(0, rig.askedToStart)
 
         rig.press(granted = false)
         talk.release(0)
 
-        assertEquals(1, rig.taps)
+        assertEquals(1, rig.askedToStart)
     }
 
     @Test

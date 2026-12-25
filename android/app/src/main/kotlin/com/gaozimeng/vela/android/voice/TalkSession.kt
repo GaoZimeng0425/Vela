@@ -9,16 +9,26 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-/** 按住说话走到哪一步了。全部状态只在这里,手指那边只报事件 */
+/**
+ * 按住说话走到哪一步了。全部状态只在这里,手指那边只报事件。
+ *
+ * **一下按下是什么意思,按下那一刻就定死**,之后的抬起、上滑、左滑、打断只能把它做完或放弃,换不成别的:
+ * - 开始听:[TalkPhase.Pressing],接着是 [TalkPhase.Holding]、[TalkPhase.Locked]。
+ * - 停下:[TouchKind.Stop]、[TalkPhase.Locked.pressed]、[Waiter.stopPressed]。绝不开麦,也不动上一句。
+ * - 等上一句完再听:[TouchKind.Defer](点一下停的那句)、[TalkPhase.Finishing.waiter](按住说的那句)。
+ * - 要权限:[TouchKind.Ask]。
+ */
 sealed interface TalkPhase {
     data object Idle : TalkPhase
 
-    /** 手指落下了,但这一下没开麦(见 [TouchKind]);[held]:按满了 */
+    /** 手指落下了,这一下还没开麦(意思见 [TouchKind]);[held]:按满了;[cancelArmed]、[locked]:过了哪条线 */
     data class Touching(
         val kind: TouchKind,
         val downAt: Long,
         val tapAllowed: Boolean,
         val held: Boolean = false,
+        val cancelArmed: Boolean = false,
+        val locked: Boolean = false,
     ) : TalkPhase
 
     /** 按下了、已经在听,还不知道是点一下还是按住。[keepOnTap]:松得早就照常听写下去,否则这一次不要 */
@@ -36,7 +46,7 @@ sealed interface TalkPhase {
      */
     data class Finishing(val deadline: Long, val waiter: Waiter? = null) : TalkPhase {
         /** 有没有人在按着(或锁着)等下一句 */
-        val waiting get() = waiter != null && !waiter.cancelArmed
+        val waiting get() = waiter != null && !waiter.cancelArmed && !waiter.stopPressed
 
         val due: Long get() = if (waiter != null && waiting) minOf(deadline, waiter.downAt + TALK_WAITER_MS) else deadline
     }
@@ -52,13 +62,13 @@ data class Waiter(
 )
 
 enum class TouchKind {
-    /** 本来就在点一下的听写里:抬起算点一下(停) */
+    /** 本来就在点一下的听写里:抬起就停 */
     Stop,
 
-    /** 没有麦克风权限:按满了弹权限框,短点走点一下那条路 */
+    /** 没有麦克风权限:按满了弹权限框;短点弹框,给了就开始听 */
     Ask,
 
-    /** 点一下停下的那一次整句还没到:按满了才另开,不丢它 */
+    /** 点一下停下的那一次整句还没到:它到了或按满了才开,短点与上滑都不碰它 */
     Defer,
 }
 
@@ -92,12 +102,14 @@ interface TalkField {
 
 /** 按下的那一下要界面替它做的事 */
 class TalkFinger(
-    /** 这一下算点一下 */
-    val tap: () -> Unit = {},
+    /** 没有权限时的短点:要权限,给了就开始听 */
+    val askToStart: () -> Unit = {},
     /** 按满了才发现没有权限 */
     val askPermission: () -> Unit = {},
     /** 为这一下开麦了 */
     val opened: () -> Unit = {},
+    /** 这一下把听写停了 */
+    val stopped: () -> Unit = {},
 )
 
 /**
@@ -188,8 +200,10 @@ class TalkSession(
         cancel: Boolean,
         lock: Boolean,
     ) {
-        if (cancel || lock) holdReached()
+        if ((cancel || lock) && current is TalkPhase.Pressing) holdReached()
         when (val phase = current) {
+            is TalkPhase.Touching -> moveTouching(phase, cancel, lock)
+
             is TalkPhase.Holding -> go(if (lock) TalkPhase.Locked() else TalkPhase.Holding(cancel))
 
             is TalkPhase.Finishing -> {
@@ -201,17 +215,39 @@ class TalkSession(
         }
     }
 
+    /** 还没开麦时的挪动:停下那一类不理;锁住了就不再变 */
+    private fun moveTouching(
+        touch: TalkPhase.Touching,
+        cancel: Boolean,
+        lock: Boolean,
+    ) {
+        if (touch.kind == TouchKind.Stop || touch.locked) return
+        val moved = touch.copy(cancelArmed = cancel, locked = lock)
+        go(moved)
+        // 按满时手指正停在取消线上面、没开成,滑回来再开
+        if (moved.kind == TouchKind.Defer && moved.held && !cancel) open(phaseFor(moved.downAt, lock, held = true))
+    }
+
+    private fun releaseTouching(touch: TalkPhase.Touching) {
+        // 左滑锁住了才抬手:他要听,现在就开
+        if (touch.kind == TouchKind.Defer && touch.locked) return open(TalkPhase.Locked())
+        go(TalkPhase.Idle)
+        val shortTap = !touch.held && !touch.cancelArmed && !touch.locked && touch.tapAllowed
+        if (touch.kind == TouchKind.Stop) {
+            dictation.stop()
+            finger.stopped()
+        } else if (touch.kind == TouchKind.Ask && shortTap) {
+            finger.askToStart()
+        }
+    }
+
     /** 手指抬起,按了 [heldMillis]。主线程卡着时抬起可能比掐表先到,所以按时间戳再认一次 */
     fun release(heldMillis: Long) {
         if (heldMillis >= TALK_HOLD_MS) holdReached()
         when (val phase = current) {
             TalkPhase.Idle -> Unit
 
-            is TalkPhase.Touching -> {
-                go(TalkPhase.Idle)
-                val tapped = phase.kind == TouchKind.Stop || (phase.kind == TouchKind.Ask && !phase.held && phase.tapAllowed)
-                if (tapped) finger.tap()
-            }
+            is TalkPhase.Touching -> releaseTouching(phase)
 
             // 点一下:听写照常接着跑,写进输入框
             is TalkPhase.Pressing -> if (phase.keepOnTap) go(TalkPhase.Idle) else drop()
@@ -276,8 +312,15 @@ class TalkSession(
     }
 
     override fun ended(end: DictationEnd): Boolean =
-        when (current) {
-            TalkPhase.Idle, is TalkPhase.Touching -> false
+        when (val phase = current) {
+            TalkPhase.Idle -> false
+            is TalkPhase.Touching -> {
+                // 要等的那一句到了:手指还在,现在就开
+                if (phase.kind == TouchKind.Defer && !phase.cancelArmed) {
+                    open(phaseFor(phase.downAt, phase.locked, phase.held))
+                }
+                false
+            }
             is TalkPhase.Finishing -> conclude(end)
             else -> goOn(end)
         }
@@ -330,11 +373,10 @@ class TalkSession(
 
             is TalkPhase.Touching -> {
                 if (phase.held) return
-                if (phase.kind == TouchKind.Defer) open(TalkPhase.Holding())
-                if (phase.kind == TouchKind.Ask) {
-                    go(phase.copy(held = true))
-                    finger.askPermission()
-                }
+                go(phase.copy(held = true))
+                if (phase.cancelArmed) return
+                if (phase.kind == TouchKind.Defer) open(phaseFor(phase.downAt, phase.locked, held = true))
+                if (phase.kind == TouchKind.Ask) finger.askPermission()
             }
 
             else -> Unit
@@ -363,6 +405,11 @@ class TalkSession(
 
     /** 还按着(或锁着)识别自己收了一段:接着听下一段 */
     private fun goOn(end: DictationEnd): Boolean {
+        // 锁着时麦克风正被按着要停,识别自己收了:就停在这里,不接着开
+        if ((current as? TalkPhase.Locked)?.pressed == true) {
+            go(TalkPhase.Idle)
+            return end !is DictationEnd.Failed
+        }
         if (end is DictationEnd.Failed) return giveUp()
         silentSegments = if (text == segmentStart) silentSegments + 1 else 0
         if (silentSegments >= SILENT_SEGMENTS_LIMIT) return giveUp()
@@ -391,15 +438,22 @@ class TalkSession(
         if (end == null) dictation.discard()
         val handled = sendOrSay(end)
         val waiter = phase.waiter
-        if (waiter != null && phase.waiting) open(phaseFor(waiter))
+        if (waiter != null && phase.waiting) {
+            open(phaseFor(waiter.downAt, waiter.locked, held = now() - waiter.downAt >= TALK_HOLD_MS))
+        }
         return handled
     }
 
-    private fun phaseFor(waiter: Waiter): TalkPhase =
+    /** 等到了、现在开麦:手指到这时是哪种按法 */
+    private fun phaseFor(
+        downAt: Long,
+        locked: Boolean,
+        held: Boolean,
+    ): TalkPhase =
         when {
-            waiter.locked -> TalkPhase.Locked(pressed = waiter.stopPressed)
-            now() - waiter.downAt >= TALK_HOLD_MS -> TalkPhase.Holding()
-            else -> TalkPhase.Pressing(downAt = waiter.downAt, keepOnTap = false)
+            locked -> TalkPhase.Locked()
+            held -> TalkPhase.Holding()
+            else -> TalkPhase.Pressing(downAt = downAt, keepOnTap = false)
         }
 
     private fun sendOrSay(end: DictationEnd?): Boolean {

@@ -99,9 +99,10 @@ internal fun DictationCircle(
     val currentEnabled by rememberUpdatedState(enabled)
     val finger by rememberUpdatedState(
         TalkFinger(
-            tap = { if (granted()) onToggle() else ask(thenStart = true) },
+            askToStart = { ask(thenStart = true) },
             askPermission = { ask(thenStart = false) },
             opened = onListen,
+            stopped = onListen,
         ),
     )
 

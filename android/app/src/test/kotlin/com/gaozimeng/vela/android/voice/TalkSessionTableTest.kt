@@ -1,6 +1,5 @@
 package com.gaozimeng.vela.android.voice
 
-import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
@@ -8,102 +7,6 @@ import org.junit.Test
  * 麦克风开没开、还有没有没收的计时。格子的写法是「状态|发出的|框里的字|麦克风|计时」。
  */
 class TalkSessionTableTest {
-    private enum class State(val arrive: TalkRig.() -> Unit) {
-        Idle({}),
-
-        /** 点一下的听写开着时手指又落下 */
-        Touching({
-            dictation.toggle(field.text)
-            say("话")
-            press()
-        }),
-        Pressing({
-            press()
-            say("话")
-        }),
-        Holding({
-            hold()
-            say("话")
-        }),
-        CancelArmed({
-            hold()
-            say("话")
-            talk.move(cancel = true, lock = false)
-        }),
-        Locked({
-            hold()
-            say("话")
-            talk.move(cancel = false, lock = true)
-        }),
-        Finishing({ finishing() }),
-        Waiting({
-            finishing()
-            press()
-        }),
-        LockedWaiting({
-            finishing()
-            press()
-            talk.move(cancel = false, lock = true)
-            talk.release(0)
-        }),
-    }
-
-    private enum class Event(val happen: TalkRig.() -> Unit) {
-        Press({ press() }),
-        SlideUp({ talk.move(cancel = true, lock = false) }),
-        SlideLeft({ talk.move(cancel = false, lock = true) }),
-        LiftShort({ talk.release(0) }),
-        LiftLong({ talk.release(TALK_HOLD_MS) }),
-        Lost({ talk.lost() }),
-        SendButton({ talk.finish() }),
-        CancelButton({ talk.cancel() }),
-        SegmentDone({ engine.listener?.onFinal("话完") }),
-        SegmentSilent({ engine.listener?.onSilence("没出话") }),
-        SegmentFailed({ engine.listener?.onError("断网了") }),
-        TimeRunsOut({ advance(10_000) }),
-        Interrupt({ talk.interrupt() }),
-        Typed({ talk.typed() }),
-        Close({ talk.close() }),
-        OutsideStop({ dictation.stop() }),
-    }
-
-    private fun TalkRig.cell(): String {
-        val phase =
-            when (val now = talk.phase.value) {
-                TalkPhase.Idle -> "Idle"
-                is TalkPhase.Touching -> "Touching"
-                is TalkPhase.Pressing -> "Pressing"
-                is TalkPhase.Holding -> if (now.cancelArmed) "CancelArmed" else "Holding"
-                is TalkPhase.Locked -> if (now.pressed) "LockedPressed" else "Locked"
-                is TalkPhase.Finishing ->
-                    when {
-                        now.waiter == null -> "Finishing"
-                        now.waiter.cancelArmed -> "WaitCancelled"
-                        now.waiter.locked -> if (now.waiter.stopPressed) "LockedWaitPressed" else "LockedWaiting"
-                        else -> "Waiting"
-                    }
-            }
-        val mic = if (listening) "mic" else "-"
-        val timer = if (talk.timerPending) "timer" else "-"
-        return "$phase|${field.sent.joinToString("/")}|${field.text}|$mic|$timer"
-    }
-
-    private fun row(
-        state: State,
-        vararg expected: Pair<Event, String>,
-    ) {
-        assertEquals("$state 那一行漏了事件", Event.entries.toList(), expected.map { it.first })
-        val actual =
-            Event.entries.map { event ->
-                val rig = TalkRig()
-                state.arrive(rig)
-                event.happen(rig)
-                rig.advance(0)
-                event to rig.cell()
-            }
-        assertEquals("$state", expected.joinToString("\n"), actual.joinToString("\n"))
-    }
-
     @Test
     fun idle() {
         val same = "Idle||草|-|-"
@@ -130,7 +33,7 @@ class TalkSessionTableTest {
 
     @Test
     fun touching() {
-        val same = "Touching||草 话|mic|-"
+        val same = "Stop||草 话|mic|-"
         row(
             State.Touching,
             Event.Press to same,
@@ -141,9 +44,9 @@ class TalkSessionTableTest {
             Event.Lost to "Idle||草 话|mic|-",
             Event.SendButton to same,
             Event.CancelButton to same,
-            Event.SegmentDone to "Touching||草 话完|-|-",
-            Event.SegmentSilent to "Touching||草 话|-|-",
-            Event.SegmentFailed to "Touching||草 话|-|-",
+            Event.SegmentDone to "Stop||草 话完|-|-",
+            Event.SegmentSilent to "Stop||草 话|-|-",
+            Event.SegmentFailed to "Stop||草 话|-|-",
             Event.TimeRunsOut to same,
             Event.Interrupt to "Idle||草 话|mic|-",
             Event.Typed to "Idle||草 话|mic|-",
@@ -255,6 +158,183 @@ class TalkSessionTableTest {
     }
 
     @Test
+    fun deferring() {
+        val same = "Defer||草 话|-|timer"
+        val left = "Idle||草 话|-|-"
+        row(
+            State.Defer,
+            Event.Press to same,
+            Event.SlideUp to "DeferCancelled||草 话|-|timer",
+            Event.SlideLeft to "DeferLocked||草 话|-|timer",
+            Event.LiftShort to left,
+            Event.LiftLong to "Finishing||草 话|-|timer",
+            Event.Lost to left,
+            Event.SendButton to same,
+            Event.CancelButton to same,
+            Event.SegmentDone to "PressingDiscard||草 话完|mic|timer",
+            Event.SegmentSilent to "PressingDiscard||草 话|mic|timer",
+            Event.SegmentFailed to "PressingDiscard||草 话|mic|timer",
+            Event.TimeRunsOut to "Holding||草 话|mic|-",
+            Event.Interrupt to left,
+            Event.Typed to left,
+            Event.Close to left,
+            Event.OutsideStop to left,
+        )
+    }
+
+    @Test
+    fun aCancelledDefer() {
+        val same = "DeferCancelled||草 话|-|timer"
+        val left = "Idle||草 话|-|-"
+        row(
+            State.DeferCancelled,
+            Event.Press to same,
+            Event.SlideUp to same,
+            Event.SlideLeft to "DeferLocked||草 话|-|timer",
+            Event.LiftShort to left,
+            Event.LiftLong to left,
+            Event.Lost to left,
+            Event.SendButton to same,
+            Event.CancelButton to same,
+            Event.SegmentDone to "DeferCancelled||草 话完|-|timer",
+            Event.SegmentSilent to same,
+            Event.SegmentFailed to same,
+            Event.TimeRunsOut to "DeferHeldCancelled||草 话|-|-",
+            Event.Interrupt to left,
+            Event.Typed to left,
+            Event.Close to left,
+            Event.OutsideStop to left,
+        )
+    }
+
+    @Test
+    fun asking() {
+        val same = "Ask||草|-|timer"
+        val left = "Idle||草|-|-"
+        row(
+            State.Ask,
+            Event.Press to same,
+            Event.SlideUp to "AskCancelled||草|-|timer",
+            Event.SlideLeft to "AskLocked||草|-|timer",
+            Event.LiftShort to "Idle+askToStart||草|-|-",
+            Event.LiftLong to "Idle+ask||草|-|-",
+            Event.Lost to left,
+            Event.SendButton to same,
+            Event.CancelButton to same,
+            Event.SegmentDone to same,
+            Event.SegmentSilent to same,
+            Event.SegmentFailed to same,
+            Event.TimeRunsOut to "AskHeld+ask||草|-|-",
+            Event.Interrupt to left,
+            Event.Typed to left,
+            Event.Close to left,
+            Event.OutsideStop to left,
+        )
+    }
+
+    @Test
+    fun pressingThatAShortLiftThrowsAway() {
+        val same = "PressingDiscard||草 话|mic|timer"
+        val stopped = "Idle||草 话|-|-"
+        row(
+            State.PressingDiscard,
+            Event.Press to same,
+            Event.SlideUp to "CancelArmed||草 话|mic|-",
+            Event.SlideLeft to "Locked||草 话|mic|-",
+            Event.LiftShort to "Idle||草|-|-",
+            Event.LiftLong to "Finishing||草 话|-|timer",
+            Event.Lost to stopped,
+            Event.SendButton to "Finishing||草 话|-|timer",
+            Event.CancelButton to "Idle||草|-|-",
+            Event.SegmentDone to "PressingDiscard||草 话完|mic|timer",
+            Event.SegmentSilent to same,
+            Event.SegmentFailed to stopped,
+            Event.TimeRunsOut to "Holding||草 话|mic|-",
+            Event.Interrupt to stopped,
+            Event.Typed to stopped,
+            Event.Close to stopped,
+            Event.OutsideStop to stopped,
+        )
+    }
+
+    @Test
+    fun lockedWithTheMicPressedToStop() {
+        val same = "LockedPressed||草 话|mic|-"
+        val stopped = "Idle||草 话|-|-"
+        row(
+            State.LockedPressed,
+            Event.Press to same,
+            Event.SlideUp to same,
+            Event.SlideLeft to same,
+            Event.LiftShort to stopped,
+            Event.LiftLong to stopped,
+            Event.Lost to "Locked||草 话|mic|-",
+            Event.SendButton to "Finishing||草 话|-|timer",
+            Event.CancelButton to "Idle||草|-|-",
+            Event.SegmentDone to "Idle||草 话完|-|-",
+            Event.SegmentSilent to stopped,
+            Event.SegmentFailed to stopped,
+            Event.TimeRunsOut to same,
+            Event.Interrupt to stopped,
+            Event.Typed to stopped,
+            Event.Close to stopped,
+            Event.OutsideStop to stopped,
+        )
+    }
+
+    @Test
+    fun aCancelledWait() {
+        val same = "WaitCancelled||草 话|-|timer"
+        val alone = "Finishing||草 话|-|timer"
+        val kept = "Idle||草 话|-|-"
+        row(
+            State.WaitCancelled,
+            Event.Press to same,
+            Event.SlideUp to same,
+            Event.SlideLeft to "LockedWaiting||草 话|-|timer",
+            Event.LiftShort to alone,
+            Event.LiftLong to alone,
+            Event.Lost to alone,
+            Event.SendButton to same,
+            Event.CancelButton to alone,
+            Event.SegmentDone to "Idle|草 话完||-|-",
+            Event.SegmentSilent to "Idle|草 话||-|-",
+            Event.SegmentFailed to kept,
+            Event.TimeRunsOut to "Idle|草 话||-|-",
+            Event.Interrupt to alone,
+            Event.Typed to kept,
+            Event.Close to kept,
+            Event.OutsideStop to alone,
+        )
+    }
+
+    @Test
+    fun aLockedWaitWithTheMicPressedToStop() {
+        val same = "LockedWaitPressed||草 话|-|timer"
+        val alone = "Finishing||草 话|-|timer"
+        val kept = "Idle||草 话|-|-"
+        row(
+            State.LockedWaitPressed,
+            Event.Press to same,
+            Event.SlideUp to same,
+            Event.SlideLeft to same,
+            Event.LiftShort to alone,
+            Event.LiftLong to alone,
+            Event.Lost to "LockedWaiting||草 话|-|timer",
+            Event.SendButton to same,
+            Event.CancelButton to alone,
+            Event.SegmentDone to "Idle|草 话完||-|-",
+            Event.SegmentSilent to "Idle|草 话||-|-",
+            Event.SegmentFailed to kept,
+            Event.TimeRunsOut to "Idle|草 话||-|-",
+            Event.Interrupt to alone,
+            Event.Typed to kept,
+            Event.Close to kept,
+            Event.OutsideStop to alone,
+        )
+    }
+
+    @Test
     fun finishingWithNobodyWaiting() {
         val same = "Finishing||草 话|-|timer"
         val kept = "Idle||草 话|-|-"
@@ -294,10 +374,10 @@ class TalkSessionTableTest {
             Event.Lost to alone,
             Event.SendButton to same,
             Event.CancelButton to alone,
-            Event.SegmentDone to "Pressing|草 话完||mic|timer",
-            Event.SegmentSilent to "Pressing|草 话||mic|timer",
+            Event.SegmentDone to "PressingDiscard|草 话完||mic|timer",
+            Event.SegmentSilent to "PressingDiscard|草 话||mic|timer",
             // 上一句没发成:字留着当下一句的草稿,手指还在等,照样开听
-            Event.SegmentFailed to "Pressing||草 话|mic|timer",
+            Event.SegmentFailed to "PressingDiscard||草 话|mic|timer",
             Event.TimeRunsOut to "Holding|草 话||mic|-",
             Event.Interrupt to alone,
             Event.Typed to kept,

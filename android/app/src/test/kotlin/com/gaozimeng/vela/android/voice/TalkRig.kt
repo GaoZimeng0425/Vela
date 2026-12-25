@@ -50,19 +50,13 @@ internal class TalkRig {
     val dictation = DictationController(engine)
     val field = Field("草")
     val talk = TalkSession(dictation, CoroutineScope(dispatcher)) { dispatcher.scheduler.currentTime }.also { it.field = field }
-    var taps = 0
+    var askedToStart = 0
     var asks = 0
-    private val finger = TalkFinger(tap = { tap() }, askPermission = { asks += 1 })
+    private val finger = TalkFinger(askToStart = { askedToStart += 1 }, askPermission = { asks += 1 })
 
     init {
         dictation.onText = { field.text = it }
         dictation.onFailed = { field.fail(it) }
-    }
-
-    /** 点一下:在听就停,否则开听(同界面) */
-    private fun tap() {
-        taps += 1
-        dictation.toggle(field.text)
     }
 
     val listening get() = dictation.state.value is DictationState.Listening
