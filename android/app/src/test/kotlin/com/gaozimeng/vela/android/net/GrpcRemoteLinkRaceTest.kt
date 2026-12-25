@@ -121,6 +121,8 @@ class GrpcRemoteLinkRaceTest {
             val session = link.session.value!!
             awaitUntil { channels.filter { it !== session.channel }.all { it.isShutdown } }
             assertFalse("用着的那条不能关", session.channel.isShutdown)
+            // 旁边收集的那个协程可能还没记上
+            awaitUntil { sessions.isNotEmpty() }
             assertEquals(listOf(session), sessions.toList())
             watcher.cancel()
         }

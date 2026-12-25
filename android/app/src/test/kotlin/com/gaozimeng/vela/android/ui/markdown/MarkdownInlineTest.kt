@@ -142,6 +142,16 @@ class MarkdownInlineTest {
         assertEquals(listOf("https://a.cn/x"), inline("https://a.cn/xß").urls())
     }
 
+    /** 断在点或连字符后面、紧跟中日韩文字:主机名没写完,「http://www」是另一个地址 */
+    @Test
+    fun aHostContinuingInChineseIsNotCutToALink() {
+        for (text in listOf("http://www.中文.com", "www 是 http://www.baidu中国.com 吗", "https://my-中文.cn")) {
+            assertEquals(text, emptyList<String>(), inline(text).urls())
+        }
+        assertEquals(listOf("https://a.com"), inline("见 https://a.com。").urls())
+        assertEquals(listOf("https://a.com"), inline("https://a.com是").urls())
+    }
+
     @Test
     fun directionOverridesAreDroppedFromTheWholeReply() {
         val text = inline("前\u202E文 [看\u2066这](https://a.com) 与 `co\u202Dde`")

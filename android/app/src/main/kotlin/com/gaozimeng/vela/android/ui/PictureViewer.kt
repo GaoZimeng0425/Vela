@@ -1,6 +1,5 @@
 package com.gaozimeng.vela.android.ui
 
-import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -52,7 +51,7 @@ internal fun PictureViewer(
 ) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val full = rememberThumbnail(loader, thumbnailId, FULL_EDGE)
-        val small by produceState<Bitmap?>(null, loader, thumbnailId) { value = loader.stored(thumbnailId, THUMBNAIL_EDGE) }
+        val small by produceState(loader.cached(thumbnailId, THUMBNAIL_EDGE), loader, thumbnailId) { value = loader.stored(thumbnailId, THUMBNAIL_EDGE) }
         val bitmap = (full as? Thumbnail.Image)?.bitmap ?: small
         Box(Modifier.fillMaxSize().background(VelaColors.backdrop).testTag("image-viewer")) {
             if (bitmap != null) {

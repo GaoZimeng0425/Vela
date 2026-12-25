@@ -63,9 +63,19 @@ private fun cutsAHost(
 ): Boolean {
     if (next >= text.length || url.substringAfter("://").any { it in "/?#\\" }) return false
     val code = text.codePointAt(next)
-    val partOfAWord =
-        Character.isLetterOrDigit(code) || Character.getType(code).toByte() in JoinedMarks
-    return partOfAWord && Character.UnicodeScript.of(code) !in CjkScripts
+    if (isCjk(code)) return url.last() in ".-" || DomainTail.matchesAt(text, endOfCjk(text, next))
+    return Character.isLetterOrDigit(code) || Character.getType(code).toByte() in JoinedMarks
+}
+
+private fun isCjk(code: Int): Boolean = Character.isLetter(code) && Character.UnicodeScript.of(code) in CjkScripts
+
+private fun endOfCjk(
+    text: String,
+    from: Int,
+): Int {
+    var end = from
+    while (end < text.length && isCjk(text.codePointAt(end))) end += Character.charCount(text.codePointAt(end))
+    return end
 }
 
 private fun trimmedLength(url: String): Int {
@@ -91,6 +101,9 @@ private val Port = Regex(":[0-9]{0,5}")
 private val Ipv6 = Regex("""\[[0-9A-Fa-f:.]+]""")
 private val HostName = Regex("""[A-Za-z0-9._\-]+""")
 private val BareUrl = Regex("""(?<![A-Za-z0-9])[Hh][Tt][Tt][Pp][Ss]?://[!-~&&[^<>"`]]+""")
+
+/** 中文后面又接着 `.com` 这样的:还是同一个主机名 */
+private val DomainTail = Regex("""\.[A-Za-z]""")
 private val Brackets = mapOf(')' to '(', ']' to '[', '}' to '{')
 private val JoinedMarks = setOf(Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.FORMAT)
 private val CjkScripts =
