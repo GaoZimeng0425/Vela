@@ -16,9 +16,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.ui.components.PressTarget
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.Hairline
+import com.gaozimeng.vela.android.ui.theme.PRESSED_ALPHA
 import com.gaozimeng.vela.android.ui.theme.TouchTarget
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
@@ -43,8 +46,10 @@ internal fun ComposerCircleButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     filled: Boolean = false,
+    /** 假 = 此刻点不了:整粒变淡 */
+    enabled: Boolean = true,
 ) {
-    PressTarget(onClick = onClick, modifier = modifier) {
+    PressTarget(onClick = onClick, modifier = modifier.alpha(if (enabled) 1f else PRESSED_ALPHA / 2), enabled = enabled) {
         ComposerCircle(filled = filled) {
             Icon(
                 imageVector = icon,
@@ -67,6 +72,7 @@ internal fun ComposerCircle(
     Box(
         Modifier
             .padding(horizontal = (TouchTarget - ComposerButtonSize) / 2)
+            .testTag(COMPOSER_FACE)
             .size(width = width, height = ComposerButtonSize)
             .clip(CircleShape)
             .background(
@@ -94,6 +100,7 @@ internal fun ComposerChip(
     PressTarget(onClick = onClick, modifier = modifier.semantics { contentDescription = "权限与强度,现在是$text" }) {
         Box(
             Modifier
+                .testTag(COMPOSER_FACE)
                 .height(ComposerButtonSize)
                 .clip(shape)
                 .background(VelaColors.fillHover)
@@ -105,6 +112,9 @@ internal fun ComposerChip(
         }
     }
 }
+
+/** 看得见的那一圈(圆、胶囊)的测试标记:边距量的是它,不是外面那圈透明的触控区 */
+internal const val COMPOSER_FACE = "composer-face"
 
 /** 输入条里一粒圆按钮画出来多大:触控区让一圈 md(48 − 12 = 36)。参照上量到的就是 36 */
 internal val ComposerButtonSize: Dp = TouchTarget - DesignTokens.Spacing.md.dp

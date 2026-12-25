@@ -2,7 +2,6 @@ package com.gaozimeng.vela.android.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -42,6 +41,9 @@ import kotlin.math.max
 /** 收起时的输入条多高:一粒药丸,一行触控区加上下各一档 xs(48 + 4 × 2 = 56)。参照上量到的就是 56 */
 internal val ComposerCollapsedHeight: Dp = TouchTarget + DesignTokens.Spacing.xs.dp * 2
 
+/** 看得见的圆与胶囊离输入条左、右、下(收起时还有上)多远:上下是 (56 − 36) / 2,左右照它 */
+internal val ComposerVisibleEdge: Dp = (ComposerCollapsedHeight - ComposerButtonSize) / 2
+
 /**
  * 展开时的输入条多高:收起的高度再加一行输入框(那一行也按触控区算高)。
  * 参照上量到 102,这里 104:四周留白只能取 4dp 一档,多出来的 2dp 看不出来,不为它往刻度里加新的一档
@@ -49,12 +51,22 @@ internal val ComposerCollapsedHeight: Dp = TouchTarget + DesignTokens.Spacing.xs
 internal val ComposerExpandedHeight: Dp = ComposerCollapsedHeight + TouchTarget
 
 /**
- * 输入条的外壳与里面三样东西的摆法:左边档位胶囊([chip]),右边几粒按钮([actions]),输入框([field])。
+ * 输入条的圆角,收起展开都一样:里面按钮离外框 [ComposerVisibleEdge]、半径是自己高度的一半,
+ * 外框取两者之和就同心(10 + 18 = 28,正好是药丸高度的一半)
+ */
+internal val ComposerCornerRadius: Dp = ComposerCollapsedHeight / 2
+
+/**
+ * 输入条的外壳与里面几样东西的摆法:最左边「+」([plus]),挨着它是档位胶囊([chip]),右边几粒按钮([actions]),
+ * 输入框([field]),有附件时最上面一排附件块([tray])。
  *
- * 收起时三样在一行,输入框夹在中间;展开时([tall])输入框独占上面一层。两种样子之间只有一个 0 到 1 的进度在走,
- * 高度、输入框的位置与宽度都从它算;弹簧可以半路折返,从当下的位置接着走。胶囊与按钮始终贴着底,展开时原地不动。
+ * 收起时一行,输入框夹在中间;展开时([tall])输入框独占上面一层。两种样子之间只有一个 0 到 1 的进度在走,
+ * 高度、输入框的位置与宽度都从它算;弹簧可以半路折返,从当下的位置接着走。「+」、胶囊与按钮始终贴着底,展开时原地不动。
  *
- * 窄屏、大字体时先保住右边的按钮,再保住占位字([hintWidth],px),最后才轮到胶囊:它的名字截得起。
+ * 边距量的是看得见的圆与胶囊([ComposerVisibleEdge]),不是外面那圈透明的触控区:触控区离边 xs,圆在里面再让 6。
+ *
+ * 窄屏、大字体时先保住右边的按钮与「+」,再保住占位字([hintWidth],px),最后才轮到胶囊:它的名字截得起,
+ * 最窄收到一个触控区。
  *
  * 底是实的(页面底色上叠一层白阶):身后滚着消息,透上来会和「说点什么…」叠在一起。
  */
@@ -62,50 +74,59 @@ internal val ComposerExpandedHeight: Dp = ComposerCollapsedHeight + TouchTarget
 internal fun ComposerSurface(
     tall: Boolean,
     hintWidth: Int,
+    plus: @Composable () -> Unit,
     chip: @Composable () -> Unit,
     actions: @Composable () -> Unit,
     field: @Composable () -> Unit,
+    tray: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val corner by animateDpAsState(if (tall) DesignTokens.Radius.xl.dp else ComposerCollapsedHeight / 2, velaSpatial(), label = "corner")
     val expansion = animateFloatAsState(if (tall) 1f else 0f, velaSpatial(), label = "expansion")
-    val shape = RoundedCornerShape(corner)
     Box(
         modifier
-            .barSurface(shape)
+            .barSurface(RoundedCornerShape(ComposerCornerRadius))
             .testTag("composer-surface")
             // 高度一步到位地量、连着变地画:换行、收起几行字也走同一条弹簧。贴着底长,按钮那一行不动
             .animateContentSize(velaSpatial(), alignment = Alignment.BottomStart),
     ) {
-        Layout(contents = listOf(chip, actions, field)) { (chips, buttons, fields), constraints ->
+        Layout(contents = listOf(plus, chip, actions, field, tray)) { (pluses, chips, buttons, fields, trays), constraints ->
             val progress = expansion.value.coerceIn(0f, 1f)
             val edge = DesignTokens.Spacing.xs.dp.roundToPx()
             val gap = DesignTokens.Spacing.sm.dp.roundToPx()
             val inset = DesignTokens.Spacing.md.dp.roundToPx()
+            val trayEdge = ComposerVisibleEdge.roundToPx()
             val row = TouchTarget.roundToPx()
             val width = constraints.maxWidth
 
-            // 按钮先拿够自己的,胶囊用占位字剩下的
+            // 按钮与「+」先拿够自己的,胶囊用占位字剩下的
             val buttonRow = buttons.first().measure(Constraints(maxWidth = width - edge * 2, minHeight = row, maxHeight = row))
-            val room = width - edge * 2 - buttonRow.width - gap
+            val plusBox = pluses.first().measure(Constraints(maxWidth = row, minHeight = row, maxHeight = row))
+            val chipStart = edge + plusBox.width + edge
+            val room = width - chipStart - edge - buttonRow.width - gap
             val chipRoom = room - lerp(hintWidth, 0, progress)
             val chipBox = chips.first().measure(Constraints(maxWidth = chipRoom.coerceAtLeast(row), minHeight = row, maxHeight = row))
+            val files = trays.firstOrNull()?.measure(Constraints(maxWidth = (width - trayEdge * 2).coerceAtLeast(0)))
+            val filesHeight = files?.let { trayEdge + it.height } ?: 0
 
-            val start = lerp(edge + chipBox.width + gap, inset, progress)
+            val start = lerp(chipStart + chipBox.width + gap, inset, progress)
             val end = lerp(edge + buttonRow.width, inset, progress)
             // 展开时抬过整行按钮(连它底下那一档):几行字的时候也不压着按钮的触控区
             val lift = lerp(edge, edge + row, progress)
-            val tallest = if (constraints.hasBoundedHeight) (constraints.maxHeight - edge * 2 - row).coerceAtLeast(row) else Constraints.Infinity
+            val tallest =
+                if (constraints.hasBoundedHeight) (constraints.maxHeight - edge * 2 - row - filesHeight).coerceAtLeast(row) else Constraints.Infinity
             val fieldBox = fields.first().measure(Constraints.fixedWidth((width - start - end).coerceAtLeast(0)).copy(maxHeight = tallest))
 
-            val height =
+            val body =
                 if (tall) {
                     max(ComposerExpandedHeight.roundToPx(), fieldBox.height + edge * 2 + row)
                 } else {
                     max(ComposerCollapsedHeight.roundToPx(), fieldBox.height + edge * 2)
                 }
+            val height = body + filesHeight
             layout(width, height) {
-                chipBox.place(edge, height - edge - row)
+                files?.place(trayEdge, trayEdge)
+                plusBox.place(edge, height - edge - row)
+                chipBox.place(chipStart, height - edge - row)
                 buttonRow.place(width - edge - buttonRow.width, height - edge - row)
                 fieldBox.place(start, height - lift - fieldBox.height)
             }

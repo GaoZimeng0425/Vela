@@ -37,7 +37,7 @@ data class ResumeList(
  *
  * 结果的话都经 [onNotice] 交给对话页现成的末尾提示行:
  * /compact 做成了显示 Mac 回的那句(「已压缩对话上下文」等);错误给一句人话;
- * /new、/resume、/reload 做成了不说话——Mac 上它们是作为提示行进消息列表的,经对话流自己到手机上。
+ * /new 做成了提示能从会话页切回;/resume、/reload 做成了不说话——Mac 上它们是作为提示行进消息列表的,经对话流自己到手机上。
  */
 class CommandModel(
     private val scope: CoroutineScope,
@@ -126,11 +126,12 @@ class CommandModel(
 
     // ── 四条不自动重试的命令(网络层管重试规矩,这里管话) ──
 
-    /** /new 重新开始。做成了不说话(「已重新开始」经对话流的提示行来) */
+    /** /new 重新开始。做成了提示一句刚才那场在哪能切回 */
     fun startOver() {
         runCommand {
             when (val outcome = client.startOver()) {
-                is CommandClient.Outcome.Ok -> Log.i(TAG, "已重新开始,等对话流换场")
+                // 不加确认(照 Mac),做完说一句去哪找回来
+                is CommandClient.Outcome.Ok -> onNotice(ChatNotice.Text(STARTED_OVER))
 
                 is CommandClient.Outcome.Failure -> onNotice(ChatNotice.Text(failureText(outcome, NOT_SAVED_START_OVER)))
             }
@@ -240,6 +241,8 @@ class CommandModel(
         }
 
     private companion object {
+        const val STARTED_OVER = "已重新开始,刚才那场能从「会话」里切回"
+
         const val NOT_SAVED_START_OVER = "没能写入会话记录,没有重新开始"
 
         const val NOT_SAVED_RESUME = "没能写入会话记录,没有切回"

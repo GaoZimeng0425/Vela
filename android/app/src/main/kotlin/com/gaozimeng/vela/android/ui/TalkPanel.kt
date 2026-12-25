@@ -226,7 +226,8 @@ internal fun BindTalkField(
     dictation: DictationController,
     read: () -> String,
     write: (String) -> Unit,
-    onSend: (String) -> Unit,
+    /** 回假 = 这会儿发不出(附件没传完),字留在输入框里 */
+    onSend: (String) -> Boolean,
     onFailed: (String) -> Unit,
 ) {
     val send by rememberUpdatedState(onSend)
@@ -239,8 +240,7 @@ internal fun BindTalkField(
                 override fun send() {
                     val said = read()
                     dictation.discard()
-                    send(said)
-                    write("")
+                    if (send(said)) write("")
                 }
 
                 override fun restore(draft: String) = write(draft)

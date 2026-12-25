@@ -392,22 +392,34 @@ class ComposerBarTest {
 
     @Test
     fun aNarrowScreenWithLargeTextKeepsTheHintAndTheButtons() {
-        // 320dp 宽、系统字体 1.3 倍、名字最长的那一档、有一轮在跑:右边两粒都在
-        setBar(running = true, options = LONG_NAME, pageWidth = 320.dp, fontScale = 1.3f)
+        // 320dp 宽、系统字体 1.3 倍、名字最长的那一档:「+」与麦克风都在,占位字完整,让出宽度的是胶囊
+        setBar(options = LONG_NAME, pageWidth = 320.dp, fontScale = 1.3f)
 
         val results = mutableListOf<TextLayoutResult>()
         val hint = compose.onNodeWithText("说点什么…", useUnmergedTree = true)
         hint.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
         assertFalse("占位字被截了", results.single().hasVisualOverflow)
         val surface = compose.onNodeWithTag("composer-surface").getBoundsInRoot()
-        listOf("composer-stop", "composer-mic").forEach { tag ->
+        listOf("composer-plus", "composer-mic").forEach { tag ->
             val button = compose.onNodeWithTag(tag).getUnclippedBoundsInRoot()
             assertEquals(48f, (button.right - button.left).value, 1f)
             assertTrue("$tag 被挤出了输入条", button.right <= surface.right)
         }
         val field = compose.onNodeWithTag("composer-field").getUnclippedBoundsInRoot()
         assertTrue(field.left >= compose.onNodeWithTag("composer-chip").getUnclippedBoundsInRoot().right)
-        assertTrue(field.right <= compose.onNodeWithTag("composer-stop").getUnclippedBoundsInRoot().left)
+        assertTrue(field.right <= compose.onNodeWithTag("composer-mic").getUnclippedBoundsInRoot().left)
+    }
+
+    @Test
+    fun aNarrowScreenWithARunningTurnKeepsEveryButton() {
+        setBar(running = true, options = LONG_NAME, pageWidth = 320.dp, fontScale = 1.3f)
+
+        val surface = compose.onNodeWithTag("composer-surface").getBoundsInRoot()
+        listOf("composer-plus", "composer-chip", "composer-stop", "composer-mic").forEach { tag ->
+            val button = compose.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+            assertTrue("$tag 比触控区窄", (button.right - button.left).value >= 47f)
+            assertTrue("$tag 被挤出了输入条", button.right <= surface.right)
+        }
     }
 
     @Test

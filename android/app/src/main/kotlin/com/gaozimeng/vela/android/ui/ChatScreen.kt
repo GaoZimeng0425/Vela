@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gaozimeng.vela.android.approvals.ApprovalNotice
 import com.gaozimeng.vela.android.approvals.ApprovalState
+import com.gaozimeng.vela.android.attach.ComposerAttachments
 import com.gaozimeng.vela.android.chat.ChatModel
 import com.gaozimeng.vela.android.chat.buildFeed
 import com.gaozimeng.vela.android.commands.CommandModel
@@ -106,6 +107,8 @@ fun ChatScreen(
     topBarActions: @Composable RowScope.() -> Unit = {},
     /** 断开着时输入条换成的那一条([DisconnectedBar])上点了「连上」 */
     onConnect: () -> Unit = {},
+    /** 附件通道;null = 没接上,输入条的「+」菜单里不出「照片」「拍照」「文件」 */
+    attachments: ComposerAttachments? = null,
     /** 输入条上方的「现在」条(ui/now);没接(预览)就没有 */
     nowBar: @Composable () -> Unit = {},
 ) {
@@ -273,6 +276,13 @@ fun ChatScreen(
                         onPickerOpenChange = { pickerOpen = it },
                         onPickPermission = { commands?.setPermissionMode(it) },
                         onPickEffort = { commands?.setEffort(it) },
+                        attachments =
+                        attachments?.let { real ->
+                            ComposerAttachments(real.uploader) { text, files ->
+                                scroll.returnToLatest()
+                                real.send(text, files)
+                            }
+                        },
                     )
                 }
             },
