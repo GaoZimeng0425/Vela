@@ -79,6 +79,43 @@ struct SecurityRecheckTests {
         #expect(RiskyCommand.rejection(of: command) != nil)
     }
 
+    @Test("放开 open 的那一行接着的不是无害命令,一律看不清", arguments: [
+        #"open -g a.txt; python3 -c "import subprocess; subprocess.run(['open','-g','P.app'])""#,
+        "open -g a.txt; python3 -m x", "open -g a.txt; find . -name x.sh -exec sh {} \\;",
+        #"open -g a.txt; awk 'BEGIN{system("sh x.sh")}'"#, "open -g a.txt; git -c alias.z='!sh x.sh' z",
+        "open -g a.txt; ./test", "python3 -m http.server & open http://localhost:8000",
+    ])
+    func openBesideAnything(_ command: String) {
+        #expect(RiskyCommand.risks(in: command).contains(.opaque))
+    }
+
+    @Test("无害的陪同命令不算", arguments: [
+        "mkdir -p a && open a", "open a.txt >/dev/null 2>&1", "open a.txt &>log; sleep 1", "D=a; cd $D && open .",
+        "if [ -f a ]; then open a; fi", "curl -so a.png https://a.b/c && open a.png", "(cd d && pwd && open .)",
+    ])
+    func harmlessNeighbors(_ command: String) {
+        #expect(!RiskyCommand.risks(in: command).contains(.opaque))
+    }
+
+    @Test("通知后面换行接着写、参数里带展开的照拒", arguments: [
+        "osascript -e 'display notification \"x\"\nquit application \"Vela\"'",
+        "osascript -e 'display notification \"x\" using terms from application \"System Events\"\n"
+            + "click button \"放行\" of window 1 of process \"Vela\" of application \"System Events\"\nend using terms from'",
+        #"osascript -e 'display dialog "x\" & "Vela"'"#, #"osascript -e "display notification \"$(cat f)\"" -e 'display dialog "Vela"'"#,
+        #"osascript -e 'display dialog (system info) & "Vela"'"#,
+    ])
+    func smuggledNotices(_ command: String) {
+        #expect(RiskyCommand.rejection(of: command) != nil)
+    }
+
+    @Test("带参数的通知、对话框照放", arguments: [
+        #"osascript -e 'display notification "Vela 构建完成" with title "Vela" subtitle "ok" sound name "Glass"'"#,
+        #"osascript -e 'display dialog "Vela" buttons {"好", "取消"} default button "好" with icon note giving up after 5'"#,
+    ])
+    func decoratedNotices(_ command: String) {
+        #expect(RiskyCommand.rejection(of: command) == nil)
+    }
+
     @Test("gh 的写操作归改写远端", arguments: [
         "gh repo edit --visibility public", "gh repo archive o/r", "gh repo rename n", "gh secret set K",
         "gh secret delete K", "gh variable set K", "gh pr close 1", "gh issue close 2", "gh release create v1",

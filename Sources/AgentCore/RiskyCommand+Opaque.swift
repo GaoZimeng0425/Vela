@@ -134,7 +134,9 @@ extension RiskyCommand {
     /// 直接写了 open 的整行都放开 LaunchServices:同一行还跑别的代码,或打开什么在命令里看不见
     static func borrowsLaunch(_ command: String) -> Bool {
         guard ScriptCommand.launchesApps(command) else { return false }
-        let commands = ExecutedCommands.list(command)
+        // `2>&1`、`&>` 里的 `&` 不是分隔符,不抹掉会切出个叫「1」的程序
+        let plain = command.replacingOccurrences(of: #"\d*[<>]&[0-9-]|&(?=>)"#, with: " ", options: .regularExpression)
+        let commands = ExecutedCommands.list(plain)
         if commands.contains(where: ScriptCommand.runsOtherCode) { return true }
         // 名字从命令替换、xargs 来的
         let fed = CommandSegments.split(command).contains { segment in

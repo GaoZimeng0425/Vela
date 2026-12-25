@@ -40,13 +40,22 @@ extension RiskyCommand {
             return false
         }
         return stride(from: 0, to: arguments.count, by: 2).allSatisfy { index in
-            let script = arguments[index + 1].lowercased()
-            let more = #"\btell\b|do\s+shell\s+script|run\s+script|load\s+script|\bactivate\b"#
-            return arguments[index] == "-e"
-                && script.range(of: #"^\s*display\s+(notification|dialog)\b"#, options: .regularExpression) != nil
-                && script.range(of: more, options: .regularExpression) == nil
+            arguments[index] == "-e"
+                && arguments[index + 1].range(of: noticeScript, options: [.regularExpression, .caseInsensitive]) != nil
         }
     }
+
+    /// 整段只能是一句 display notification / dialog:值是字面字符串(或数字、图标名),空白不含换行
+    private static let noticeScript: String = {
+        // 反斜杠、换行、shell 会展开的字符都不许进字符串
+        let text = #""[^"\\\r\n$`]*""#
+        let gap = #"[ \t]*"#
+        let list = #"\{\#(gap)\#(text)(\#(gap),\#(gap)\#(text))*\#(gap)\}"#
+        let value = #"(\#(text)|\#(list)|\d+|note|stop|caution)"#
+        let names = "with title|subtitle|sound name|buttons|default button|cancel button|default answer|with icon|giving up after"
+        let option = #"(\#(gap),?\#(gap)\b(\#(names))\b\#(gap)\#(value))"#
+        return #"\A\#(gap)display[ \t]+(notification|dialog)\#(gap)\#(text)\#(option)*\#(gap)\z"#
+    }()
 
     // MARK: - 直接拒
 

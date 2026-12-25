@@ -98,32 +98,20 @@ public enum ScriptCommand {
         }
     }
 
-    /// 除了打开东西,这一条是不是还跑别处的代码:脚本文件、解释器跑文件、构建
+    /// 除了打开东西,这一条是不是还跑别处的代码。白名单:打开东西的、只读的、下面这几个无害的之外都算
     static func runsOtherCode(_ words: [String]) -> Bool {
         guard let first = words.first else { return false }
+        // 按相对路径起的是脚本,叫什么名字都一样
+        if first.hasPrefix("."), first.contains("/") { return true }
         let program = CommandSegment.name(first)
-        let arguments = words.dropFirst()
-        if builders.contains(program) { return true }
-        if let verbs = buildVerbs[program], arguments.contains(where: verbs.contains) { return true }
-        if CommandSegment.shells.contains(program) || ["source", ".", "swift"].contains(program) {
-            return arguments.contains { !$0.hasPrefix("-") && !$0.contains(">") }
-        }
-        if CommandSegment.isInterpreter(program) {
-            // 就地写的代码、`-m 模块` 不算跑文件
-            let file = arguments.first { ["-c", "-e", "-p", "-m", "--eval"].contains($0) || !($0.hasPrefix("-") || $0.contains(">")) }
-            return file.map { !$0.hasPrefix("-") } == true
-        }
-        return first.contains("/") && !readers.contains(program) && !launchers.contains(program)
+        if program.hasPrefix("python"), Array(words.dropFirst().prefix(2)) == ["-m", "webbrowser"] { return false }
+        return !launchers.contains(program) && !harmless.contains(program) && !onlyReads(words)
     }
 
     private static let launchers: Set<String> = ["open", "osascript", "automator", "shortcuts", "gh", "code", "cursor"]
-    private static let builders: Set<String> = [
-        "make", "gmake", "just", "rake", "ninja", "cmake", "xcodebuild", "mvn", "gradle", "tox", "pytest",
-    ]
-    private static let packageVerbs: Set<String> = ["run", "run-script", "test", "start", "build", "install", "ci", "exec", "i"]
-    private static let buildVerbs: [String: Set<String>] = [
-        "npm": packageVerbs, "pnpm": packageVerbs, "yarn": packageVerbs, "bun": packageVerbs,
-        "cargo": ["build", "run", "test", "bench"], "go": ["build", "run", "test", "generate"],
+    private static let harmless: Set<String> = [
+        "cd", "sleep", "true", "false", "test", "[", "[[", "pwd", "date", "export", "basename", "dirname", "realpath",
+        "tr", "cut", "jq", "curl", "fi", "done", "esac", "for",
     ]
 
     /// 命令里有没有直接写着要打开应用、网页(带不带 `-g` 都算),或跑界面脚本(目标应用没开着要先拉起来):
