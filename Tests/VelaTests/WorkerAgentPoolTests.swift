@@ -124,7 +124,8 @@ struct WorkerAgentPoolTests {
                  before: (EventHub) async -> Void = { _ in },
                  afterRunReturned: (@MainActor (String) async -> Void)? = nil,
                  gate: (@MainActor (WorkerAgentRunner.GatePoint, String) async -> Void)? = nil,
-                 wrap: (any LanguageModel) -> any LanguageModel = { $0 }) async -> Rig {
+                 wrap: (any LanguageModel) -> any LanguageModel = { $0 },
+                 permissions: PermissionState? = nil) async -> Rig {
         let store = given ?? EventStore.inMemory()
         let hub = EventHub(store: store, routes: routes)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
@@ -137,7 +138,7 @@ struct WorkerAgentPoolTests {
         signal.watch(approvals.$pending)
         let runners = (profiles ?? AgentProfile.builtinWorkers).map { profile in
             WorkerAgentRunner(profile: profile, occupancy: screen, model: wrap(model), tools: tools,
-                              sensors: Screen(), approvals: approvals, permissions: PermissionState(),
+                              sensors: Screen(), approvals: approvals, permissions: permissions ?? PermissionState(),
                               frontmostBundleID: { nil }, landing: { $0 }, sessions: sessions)
         }
         for runner in runners { runner.testGate = gate }
