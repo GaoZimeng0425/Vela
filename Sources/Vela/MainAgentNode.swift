@@ -85,7 +85,8 @@ final class MainAgentPort {
     }
 
     func receive(_ event: SubscriberEvent, emit: EmitHandle) async throws {
-        guard let input = try await input(for: event) else { return } // 上次进程留下的(ADR-0024 4.4 第 9 条):只有任务结果是既成的事实,没进过收件口也照常收下转述。
+        guard let input = try await input(for: event) else { return }
+        // 上次进程留下的(ADR-0024 4.4 第 9 条):只有任务结果是既成的事实,没进过收件口也照常收下转述。
         // 用户的话、Webhook、定时没进过收件口的不自动跑:上次待取的(还没交到主 Agent 手上进程就退出了)在消息列表上补一行
         // 「未处理」,投递记出错;已经进了收件口的由运行器接着处理,下面只回执
         if event.seq <= startupBoundary, input.source != .task, !runner.hasReceived(input.id) {
