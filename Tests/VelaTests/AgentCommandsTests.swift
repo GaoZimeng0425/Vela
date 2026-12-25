@@ -250,7 +250,8 @@ struct AgentCommandsTests {
         let long = String(repeating: "话", count: 2_400)
         for n in 1...2 {
             main.receive(.person(id: "typed:\(n)", source: .text, transcript: "第\(n)句" + long))
-            await main.settle()
+            // 带上限:例行压缩抢在前面、吃掉了被扣住的摘要请求时,settle 永远不返回,套件时限收不回来
+            try #require(await TestWaits.finished(Task { await main.settle() }, within: .seconds(30)))
         }
         await commands.compact()
         #expect(summarizer.requests.count == 1)
@@ -275,7 +276,8 @@ struct AgentCommandsTests {
         let long = String(repeating: "话", count: 2_400)
         for n in 1...2 {
             main.receive(.person(id: "typed:\(n)", source: .text, transcript: "第\(n)句" + long))
-            await main.settle()
+            // 带上限:例行压缩抢在前面、吃掉了被扣住的摘要请求时,settle 永远不返回,套件时限收不回来
+            try #require(await TestWaits.finished(Task { await main.settle() }, within: .seconds(30)))
         }
         escape.log = []
         let before = try #require(main.session).snapshotEvents()
