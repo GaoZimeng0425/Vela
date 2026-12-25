@@ -15,7 +15,7 @@ struct ChatView: View {
     /// 置顶开关(ADR-0021 第 7 条):右上角的置顶按钮显示并切换,层级由窗口控制器落
     @ObservedObject var pin: ChatPinModel
     let voice: ChatVoiceInput
-    let onSend: (String) -> Void
+    let onSend: (String, [InputAttachment]) -> Void
     /// 审批卡上的放行、任务卡上的停止与读步骤全文(组装根接线;默认不出按钮)
     var taskActions: ChatTaskActions = .inert
     /// 输入框下方的权限档菜单(ADR-0025;组装根接线,不给就不出)
@@ -52,6 +52,10 @@ struct ChatView: View {
                 composerMenu?.close()
                 permissionMenu.isOpen = false
             })
+            .overlay {
+                if input.isDropTargeted { DropHint().transition(.opacity) }
+            }
+            .microInteractionAnimation(value: input.isDropTargeted)
             // 窗口级的大卡:第 1 层玻璃面,窗口透明的阴影交给系统(castsShadow: false)
             .modifier(GlassCard(radius: DesignTokens.Radius.window, castsShadow: false))
             // GlassCard 只画底:滚过的消息内容自己裁进圆角
@@ -417,13 +421,14 @@ struct ComposerCard: View {
     let isRunning: Bool
     /// 审批卡盖着
     let isCovered: Bool
-    let onSend: (String) -> Void
+    let onSend: (String, [InputAttachment]) -> Void
     @State private var inputHeight: CGFloat = 26
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if !input.attachments.isEmpty || input.showsReceiving { ComposerAttachmentStrip(input: input) }
             ChatInputField(text: $input.draft, focusToken: input.focusToken, onSubmit: send, height: $inputHeight, menu: composerMenu,
-                           isCovered: isCovered)
+                           isCovered: isCovered, attachmentInput: input)
                 .frame(height: inputHeight)
                 .overlay(alignment: .topLeading) {
                     if input.draft.isEmpty {
@@ -436,7 +441,10 @@ struct ComposerCard: View {
                     }
                 }
             HStack(spacing: 14) {
-                VoiceInputButton(voice: voice, meter: .microphone)
+                HStack(spacing: DesignTokens.Spacing.sm) {
+                    VoiceInputButton(voice: voice, meter: .microphone)
+                    AttachmentButton { input.pickFiles() }
+                }
                 if let permissions { PermissionOptionsMenu(options: permissions, isOpen: $permissionMenuOpen) }
                 Spacer()
                 sendButton
@@ -463,16 +471,19 @@ struct ComposerCard: View {
     }
 
     private var canSend: Bool {
-        !input.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasText = !input.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return (hasText || !input.attachments.isEmpty) && input.pendingIntakes == 0
     }
 
     private func send() {
         let text = input.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard canSend else { return }
         // 有审批在等就不发。输入框盖着时本来收不到回车,这里管的是审批刚来、界面还没换过来的那一拍
         guard approvals?.pending.isEmpty != false else { return }
+        let attachments = input.attachments.map(\.attachment)
         input.draft = ""
-        onSend(text)
+        input.attachments = []
+        onSend(text, attachments)
     }
 }
 

@@ -193,7 +193,7 @@ struct ChatWindowScrollTests {
         init(feed: ChatFeed, draft: String = "", height: CGFloat = 580) throws {
             suite = "vela.tests.chatScroll.\(UUID().uuidString)"
             controller = ChatWindowController(feed: feed, voice: ChatWindowScrollTests.makeVoice(),
-                                              pinDefaults: UserDefaults(suiteName: suite)!) { _ in }
+                                              pinDefaults: UserDefaults(suiteName: suite)!) { _, _ in }
             controller.input.draft = draft
             window = controller.makeWindow()
             window.setContentSize(NSSize(width: 440, height: height))

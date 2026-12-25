@@ -1,5 +1,6 @@
 import AppKit
 import SessionCore
+import TestTempRoot
 @testable import Session
 @testable import Vela
 
@@ -11,6 +12,11 @@ enum ChatWindowFixture {
                                              agent: AgentAssemblyTests.HoldingDictation())
         return ChatVoiceInput(transcriber: AgentAssemblyTests.Transcriber(""), coordinator: coordinator,
                               onText: { _ in }, onError: { _ in })
+    }
+
+    /// 附件一律存进本进程的临时目录,不碰用户的 ~/.vela
+    static func sandboxStore() -> AttachmentStore {
+        AttachmentStore(root: TestTempRoot.url.appendingPathComponent("chat-attachments-\(UUID().uuidString)"), temporaryRoots: [])
     }
 
     /// `rounds` 个来回,每句都占两三行:滚动之后顶栏与输入卡片底下都压着字。回复要特定的字就给 `answer`
@@ -39,13 +45,14 @@ enum ChatWindowFixture {
     /// 按真实配置建一扇窗(不上屏),交给 `body` 用,用完关掉、清掉它留下的设置
     static func withWindow<Result>(feed: ChatFeed, size: NSSize, permissions: PermissionOptions? = nil,
                                    voice: ChatVoiceInput? = nil, taskActions: ChatTaskActions = .inert,
-                                   onSend: @escaping (String) -> Void = { _ in },
+                                   onSend: @escaping (String, [InputAttachment]) -> Void = { _, _ in },
+                                   store: AttachmentStore = sandboxStore(),
                                    _ body: @MainActor (ChatWindowController, NSWindow) async throws -> Result) async rethrows -> Result {
         _ = NSApplication.shared
         let suite = "vela.tests.chatWindow.\(UUID().uuidString)"
         defer { UserDefaults().removePersistentDomain(forName: suite) }
         let controller = ChatWindowController(feed: feed, voice: voice ?? makeVoice(), permissions: permissions, taskActions: taskActions,
-                                              pinDefaults: UserDefaults(suiteName: suite)!, onSend: onSend)
+                                              pinDefaults: UserDefaults(suiteName: suite)!, store: store, onSend: onSend)
         let window = controller.makeWindow()
         defer {
             window.close()
