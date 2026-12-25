@@ -58,6 +58,17 @@ class TalkSession(private val dictation: DictationController) : DictationObserve
     private var segmentStart = ""
     private var silentSegments = 0
 
+    /** 上一句还在收尾时又按下的那一次:收了尾才开。手指在这期间做了什么先记在这里 */
+    private class Queued(val onStarted: () -> Unit) {
+        var held = false
+        var cancel = false
+        var lock = false
+    }
+
+    private var queued: Queued? = null
+
+    val isQueued: Boolean get() = queued != null
+
     init {
         dictation.observer = this
     }
@@ -68,9 +79,8 @@ class TalkSession(private val dictation: DictationController) : DictationObserve
     /** 这一次还开着、还没决定发不发 */
     private val open get() = _phase.value.let { it != TalkPhase.Idle && it != TalkPhase.Finishing }
 
-    /** 手指按下麦克风。上一句还在等最后一段的,先按已听到的发掉再开新的;已经在听(点一下开的那种)或正开着一次,回假 */
+    /** 手指按下麦克风。已经在听(点一下开的那种)或上一次还没收尾,回假;后者用 [queue] 排上 */
     fun press(): Boolean {
-        timeUp()
         if (_phase.value != TalkPhase.Idle || dictation.state.value is DictationState.Listening) return false
         draft = text
         silentSegments = 0
@@ -79,8 +89,32 @@ class TalkSession(private val dictation: DictationController) : DictationObserve
         return true
     }
 
+    /**
+     * 上一句还在等最后一段时手指又落下:不打断它,等它发出去了马上开新的(开成了调 [onStarted])。
+     * 识别器只有一个,新一句要到那时才开始收音。手指一直按着的,最坏丢开头约 0.55 秒
+     * (按满 0.4 秒,上一句一个字都还没有时再给 150 毫秒),另加识别器起来的时间
+     */
+    fun queue(onStarted: () -> Unit) {
+        if (_phase.value == TalkPhase.Finishing) queued = Queued(onStarted)
+    }
+
+    /** 排着的这一次按满了:上一句已经有字的,按已听到的发掉、开新的;一个字都没有的接着等 */
+    fun cutIn() {
+        if (queued != null && heard) timeUp()
+    }
+
+    /** 这一下不算数(点得太短):排着的撤掉,开了的不要;上一句照常收尾 */
+    fun drop() {
+        if (queued != null) {
+            queued = null
+        } else if (open) {
+            cancel()
+        }
+    }
+
     /** 按够久了,算按住 */
     fun held() {
+        queued?.let { it.held = true }
         if (_phase.value == TalkPhase.Pressing) _phase.value = TalkPhase.Holding()
     }
 
@@ -89,12 +123,21 @@ class TalkSession(private val dictation: DictationController) : DictationObserve
         cancel: Boolean,
         lock: Boolean,
     ) {
+        queued?.let {
+            it.cancel = cancel
+            it.lock = lock
+        }
         if (_phase.value !is TalkPhase.Holding) return
         _phase.value = if (lock) TalkPhase.Locked else TalkPhase.Holding(cancelArmed = cancel)
     }
 
     /** 手指抬起 */
     fun release() {
+        queued?.let {
+            if (!it.held) return drop()
+            // 按满了、上一句刚好还没到:现在收掉它,让这一次开出来再松手
+            timeUp()
+        }
         when (val now = _phase.value) {
             // 点一下:听写照常接着跑,写进输入框
             TalkPhase.Pressing -> _phase.value = TalkPhase.Idle
@@ -122,6 +165,7 @@ class TalkSession(private val dictation: DictationController) : DictationObserve
 
     /** 被打断(手势被系统收走、切后台、放行卡弹出):停止收音、不发,字留着。松开之后的不受影响 */
     fun interrupt() {
+        queued = null
         if (!open) return
         _phase.value = TalkPhase.Idle
         dictation.stop()
@@ -142,17 +186,28 @@ class TalkSession(private val dictation: DictationController) : DictationObserve
         // 先作废再发:迟到的整句不能写回清空了的输入框
         dictation.discard()
         if (heard) field?.send() else field?.fail(NOTHING_HEARD_TEXT)
+        startQueued()
+    }
+
+    private fun startQueued() {
+        val next = queued ?: return
+        queued = null
+        if (!press()) return
+        next.onStarted()
+        if (next.held) held()
+        slide(cancel = next.cancel, lock = next.lock)
     }
 
     override fun ended(end: DictationEnd): Boolean =
         when {
             _phase.value == TalkPhase.Idle -> false
-            _phase.value == TalkPhase.Finishing -> conclude(end)
+            _phase.value == TalkPhase.Finishing -> conclude(end).also { startQueued() }
             else -> goOn(end)
         }
 
     override fun stopped(discarded: Boolean) {
-        // 松手之后已经算说定了:停收音不撤销发送,只有这一次被作废才算完
+        // 松手之后已经算说定了:停收音不撤销发送,只有这一次被作废才算完。外面叫停的,排着的那一次也不开了
+        if (!discarded) queued = null
         if (discarded || open) _phase.value = TalkPhase.Idle
     }
 
@@ -183,10 +238,11 @@ class TalkSession(private val dictation: DictationController) : DictationObserve
     /** 松手后最后一段到了 */
     private fun conclude(end: DictationEnd): Boolean {
         _phase.value = TalkPhase.Idle
-        // 停顿后刚换的那一段是空的,系统常对它报错:前面听到的照发
-        val emptyTail = text == segmentStart
+        // 停顿后刚换的那一段是空的,识别服务常对它报「客户端错」「正忙」:前面听到的照发。
+        // 网络、音频、服务端的错说不准末段丢没丢话,不发,字留着、写明原因
+        val harmless = end is DictationEnd.Failed && end.clientSide && text == segmentStart
         return when {
-            end is DictationEnd.Failed && !(emptyTail && heard) -> false
+            end is DictationEnd.Failed && !(harmless && heard) -> false
             heard -> {
                 field?.send()
                 true

@@ -147,7 +147,7 @@ internal fun ComposerHoldingPreview() {
     TalkPreview {}
 }
 
-/** 窄屏、大字时按住说话:提示分两行,不截断 */
+/** 窄屏、大字时按住说话:提示整句仍排得下、不截断(再窄才分行) */
 @Preview(name = "Composer · Holding narrow with large text", showBackground = true, backgroundColor = 0xFF000000, widthDp = NARROW_WIDTH_DP, heightDp = PHONE_HEIGHT_DP, fontScale = LARGE_TEXT)
 @Composable
 internal fun ComposerHoldingNarrowPreview() {

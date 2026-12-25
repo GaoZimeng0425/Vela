@@ -294,37 +294,93 @@ class ComposerHoldTest {
         compose.waitForIdle()
     }
 
-    @Test
-    fun holdingAgainWhileTheLastSentenceIsOnItsWayStartsAtOnce() {
+    /** 上一句松手了、还在等最后一段时,手指又落在麦克风上 */
+    private fun downWhileTheLastSentenceIsStillOut(heard: String?) {
         setBar()
         pressAndHold()
-        hear("第一句")
+        if (heard != null) hear(heard)
         lift()
-
         compose.onRoot().performTouchInput { down(micCentre()) }
         compose.waitForIdle()
+    }
+
+    private fun pass(millis: Long) {
+        compose.mainClock.advanceTimeBy(millis)
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun theLastSentenceFinishesBeforeTheNextOneStarts() {
+        downWhileTheLastSentenceIsStillOut(heard = null)
+        assertEquals(1, engine.starts)
+
+        finish("第一句")
+
         assertEquals(listOf("第一句"), sent)
         assertEquals(2, engine.starts)
+        pass(500)
         hear("第二句")
-        compose.mainClock.advanceTimeBy(500)
         lift()
         finish("第二句")
-
         assertEquals(listOf("第一句", "第二句"), sent)
     }
 
     @Test
-    fun aShortTapWhileTheLastSentenceIsOnItsWayLeavesNothingListening() {
+    fun holdingLongEnoughSendsWhatWasHeardAndStartsTheNextOne() {
+        downWhileTheLastSentenceIsStillOut(heard = "第一句")
+        assertEquals(emptyList<String>(), sent)
+
+        pass(420)
+
+        assertEquals(listOf("第一句"), sent)
+        assertEquals(2, engine.starts)
+        lift()
+    }
+
+    @Test
+    fun aSentenceWithNoWordsYetGetsALittleLonger() {
         setBar()
         pressAndHold()
-        hear("第一句")
+        lift()
+        // 停掉自动走表:按下算起正好走多久由这里说了算(过了 0.4 秒、没过再加的那一小会儿)
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput { down(micCentre()) }
+
+        compose.mainClock.advanceTimeBy(450)
+        assertEquals(1, engine.starts)
+        finish("第一句")
+
+        assertEquals(listOf("第一句"), sent)
+        assertEquals(2, engine.starts)
+        assertEquals(emptyList<String>(), failures)
+        lift()
+    }
+
+    @Test
+    fun aSentenceThatNeverShowsUpIsGivenUpOutLoud() {
+        downWhileTheLastSentenceIsStillOut(heard = null)
+
+        pass(700)
+
+        assertEquals(listOf("没听清,再试一次"), failures)
+        assertEquals(2, engine.starts)
+        assertEquals(TalkPhase.Holding(), talk.phase.value)
+        lift()
+    }
+
+    @Test
+    fun aShortTapLetsTheLastSentenceFinishInItsOwnTime() {
+        setBar()
+        pressAndHold()
         lift()
 
         tapMic()
+        assertEquals(TalkPhase.Finishing, talk.phase.value)
+        finish("第一句")
 
         assertEquals(listOf("第一句"), sent)
-        assertEquals(engine.starts, engine.cancels)
-        compose.onNodeWithTag("composer-mic").assertContentDescriptionContains("按住说话", substring = true)
+        assertEquals(1, engine.starts)
+        assertEquals(emptyList<String>(), failures)
     }
 
     @Test

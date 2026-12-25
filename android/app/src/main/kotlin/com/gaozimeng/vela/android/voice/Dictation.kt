@@ -57,6 +57,9 @@ interface DictationListener {
 
     /** 只是这一段没出话(没听清、等太久没人说):按住说话时接着听,别处当没听成 */
     fun onSilence(text: String) = onError(text)
+
+    /** 手机这边识别服务自己没接住(客户端出错、正忙),常见于空的一段;网络、音频、服务端的错不走这里 */
+    fun onClientError(text: String) = onError(text)
 }
 
 /** 一段识别怎么收的尾 */
@@ -66,7 +69,8 @@ sealed interface DictationEnd {
     /** 这一段没出话 */
     data class Silent(val reason: String) : DictationEnd
 
-    data class Failed(val reason: String) : DictationEnd
+    /** [clientSide]:是 [DictationListener.onClientError] 那一类 */
+    data class Failed(val reason: String, val clientSide: Boolean = false) : DictationEnd
 }
 
 /** 要跟到底的那一方(按住说话,见 [TalkSession]):一段怎么收的、听写被别人停了没有 */
@@ -137,6 +141,8 @@ class DictationController(private val engine: DictationEngine) {
         override fun onError(text: String) = fail(DictationEnd.Failed(text), text)
 
         override fun onSilence(text: String) = fail(DictationEnd.Silent(text), text)
+
+        override fun onClientError(text: String) = fail(DictationEnd.Failed(text, clientSide = true), text)
 
         private fun fail(
             end: DictationEnd,
@@ -253,10 +259,12 @@ class SystemDictationEngine(private val context: Context) : DictationEngine {
 
             override fun onError(error: Int) {
                 Log.w(TAG, "听写出错:$error")
-                if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                    listener.onSilence(errorText(error))
-                } else {
-                    listener.onError(errorText(error))
+                when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> listener.onSilence(errorText(error))
+
+                    SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> listener.onClientError(errorText(error))
+
+                    else -> listener.onError(errorText(error))
                 }
             }
 

@@ -57,7 +57,9 @@ import com.gaozimeng.vela.android.voice.TalkSession
  *
  * 手指落下起这根指头归它:移动全部吃掉,列表滚动与页面拖回去抢不走。手势被系统收走算打断,不发。
  * 听写刚停下的那一小会儿与松手后等最后一段时([enabled] 为假),点一下不算数;按满 [HOLD_MS] 照常开听,
- * 而且手指一落就已经在听(只有「点一下停、整句还没到」时等按满了才另开,不丢上一次的)。
+ * 而且手指一落就已经在听。两种情形例外,都是为了不丢上一次的:「点一下停、整句还没到」时等按满了才另开;
+ * 上一句松手后还在收尾时排着([TalkSession.queue]),它到齐就开,按满了还没到齐最多再等 [LAST_WORDS_GRACE_MS]——
+ * 这时新一句开头最坏丢约 0.55 秒。短点一律不打断上一句。
  *
  * 首次用要 RECORD_AUDIO 权限:按住时只弹系统的权限框,给了也要重新按;点一下的给了就开始听。
  * 问过一次没给就不再弹,从 [onPermissionDenied] 出一句人话。
@@ -108,12 +110,15 @@ internal fun DictationCircle(
     }
     val listen by rememberUpdatedState { talk.press().also { if (it) onListen() } }
     val press by rememberUpdatedState {
-        val shortIgnored = !enabled || talk.phase.value == TalkPhase.Finishing
         when {
             !granted() -> MicPress.NeedsPermission
-            shortIgnored && talk.phase.value != TalkPhase.Finishing && dictation.awaitingResult -> MicPress.Waiting
+            talk.phase.value == TalkPhase.Finishing -> {
+                talk.queue(onStarted = onListen)
+                MicPress.Queued
+            }
+            !enabled && dictation.awaitingResult -> MicPress.Waiting
             !listen() -> MicPress.Tap
-            shortIgnored -> MicPress.HoldOnly
+            !enabled -> MicPress.HoldOnly
             else -> MicPress.Talking
         }
     }
@@ -186,6 +191,9 @@ private enum class MicPress {
     /** 上一次的整句还没到,按满了才开 */
     Waiting,
 
+    /** 上一句按住说的还在收尾,排在它后面 */
+    Queued,
+
     /** 本来就在听:这一下是点一下停 */
     Tap,
 }
@@ -210,21 +218,36 @@ private suspend fun AwaitPointerEventScope.track(
     var kind = first
     var held = false
 
-    fun talking() = kind == MicPress.Talking || kind == MicPress.HoldOnly
+    fun talking() = kind == MicPress.Talking || kind == MicPress.HoldOnly || kind == MicPress.Queued
 
     fun hold() {
         held = true
         if (kind == MicPress.Waiting && actions.listen()) kind = MicPress.Talking
         if (talking()) talk.held()
         if (kind == MicPress.NeedsPermission) actions.askWhileHolding()
+        if (kind == MicPress.Queued) talk.cutIn()
     }
 
     var waited = 0L
+    // 按满了、上一句还一个字都没有:再等这么一小会儿
+    var graceOver = false
     var last = currentEvent.changes.firstOrNull { it.id == id }?.uptimeMillis ?: 0L
     while (true) {
-        val event = if (held) awaitPointerEvent() else withTimeoutOrNull((HOLD_MS - waited).coerceAtLeast(1)) { awaitPointerEvent() }
+        val grace = held && !graceOver && talk.isQueued
+        val limit =
+            when {
+                !held -> (HOLD_MS - waited).coerceAtLeast(1)
+                grace -> LAST_WORDS_GRACE_MS
+                else -> null
+            }
+        val event = if (limit == null) awaitPointerEvent() else withTimeoutOrNull(limit) { awaitPointerEvent() }
         if (event == null) {
-            hold()
+            if (!held) {
+                hold()
+            } else {
+                graceOver = true
+                talk.timeUp()
+            }
             continue
         }
         val change = event.changes.firstOrNull { it.id == id } ?: return false
@@ -238,7 +261,7 @@ private suspend fun AwaitPointerEventScope.track(
             if (!held && waited >= HOLD_MS) hold()
             when (kind) {
                 MicPress.Talking -> talk.release()
-                MicPress.HoldOnly -> if (held) talk.release() else talk.cancel()
+                MicPress.HoldOnly, MicPress.Queued -> if (held) talk.release() else talk.drop()
                 MicPress.Tap -> actions.tap()
                 MicPress.NeedsPermission -> if (!held) actions.tap()
                 MicPress.Waiting -> Unit
@@ -259,6 +282,9 @@ private const val MIC_DESCRIPTION = "听写。点两下写进输入框,改了再
 
 /** 按住不到这么久算点一下 */
 private const val HOLD_MS = 400L
+
+/** 按满了而上一句一个字都还没到:再给它这么久 */
+private const val LAST_WORDS_GRACE_MS = 150L
 
 /** 上滑取消、左滑锁定要滑过这么远 */
 private val SLIDE = TouchTarget + DesignTokens.Spacing.xl.dp

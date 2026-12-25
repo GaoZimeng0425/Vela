@@ -246,15 +246,23 @@ class TalkSessionTest {
         assertEquals(emptyList<String>(), field.sent)
     }
 
-    @Test
-    fun pressingAgainWhileWaitingSendsTheLastSentenceFirst() {
+    /** 第一句松手了、还在等最后一段时又按下 */
+    private fun queueWhileTheFirstIsStillOut(heard: String?): DictationListener {
         hold()
-        say("第一句")
+        if (heard != null) say(heard)
         talk.release()
-        val first = engine.listener!!
+        talk.queue {}
+        return engine.listener!!
+    }
 
-        hold()
-        first.onFinal("第一句完")
+    @Test
+    fun aQueuedPressStartsOnceTheLastSentenceIsIn() {
+        val first = queueWhileTheFirstIsStillOut(heard = null)
+        assertEquals(1, engine.starts)
+
+        talk.held()
+        first.onFinal("第一句")
+        assertEquals(TalkPhase.Holding(), talk.phase.value)
         say("第二句")
         talk.release()
         engine.listener!!.onFinal("第二句")
@@ -263,12 +271,58 @@ class TalkSessionTest {
     }
 
     @Test
-    fun anEmptyLastSegmentThatFailsDoesNotHoldBackTheSentence() {
+    fun cuttingInOnlyCutsASentenceThatHasWords() {
+        queueWhileTheFirstIsStillOut(heard = null)
+
+        talk.cutIn()
+
+        assertEquals(TalkPhase.Finishing, talk.phase.value)
+        assertEquals(1, engine.starts)
+    }
+
+    @Test
+    fun droppingAQueuedPressLeavesTheLastSentenceAlone() {
+        val first = queueWhileTheFirstIsStillOut(heard = "第一句")
+
+        talk.drop()
+        first.onFinal("第一句完")
+
+        assertEquals(listOf("第一句完"), field.sent)
+        assertEquals(TalkPhase.Idle, talk.phase.value)
+        assertEquals(1, engine.starts)
+    }
+
+    @Test
+    fun anInterruptedQueuedPressNeverStarts() {
+        val first = queueWhileTheFirstIsStillOut(heard = "第一句")
+
+        talk.interrupt()
+        first.onFinal("第一句完")
+
+        assertEquals(listOf("第一句完"), field.sent)
+        assertEquals(1, engine.starts)
+    }
+
+    @Test
+    fun aNetworkFailureOnTheLastSegmentSendsNothingAndSaysWhy() {
         hold()
         engine.listener!!.onFinal("第一句")
 
         talk.release()
         engine.listener!!.onError("听写出了错,再试一次")
+
+        assertEquals("第一句", field.text)
+        assertEquals(emptyList<String>(), field.sent)
+        assertEquals(listOf("听写出了错,再试一次"), field.failures)
+    }
+
+    @Test
+    fun anEmptyLastSegmentThatFailsDoesNotHoldBackTheSentence() {
+        hold()
+        engine.listener!!.onFinal("第一句")
+
+        talk.release()
+        engine.listener!!.onClientError("听写出了错,再试一次")
 
         assertEquals(listOf("第一句"), field.sent)
         assertEquals(emptyList<String>(), field.failures)
