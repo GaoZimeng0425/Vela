@@ -12,7 +12,9 @@ extension MainAgentPort {
         let entries: [InputAttachment] = list.compactMap { element in
             guard case .object(let entry) = element else { return nil }
             let values = fields(.object(entry))
-            guard let path = values["path"], path.hasPrefix("/"), let name = values["name"],
+            // 名字与路径都要写进给模型的正文:藏得下别的话的整件丢掉(与添加时同一个判法)
+            guard let path = values["path"], path.hasPrefix("/"), InputAttachment.isAcceptable(path),
+                  let name = values["name"], InputAttachment.isAcceptable(name),
                   let kind = values["kind"].flatMap(InputAttachment.Kind.init(rawValue:)) else { return nil }
             return InputAttachment(path: path, name: name, kind: kind)
         }

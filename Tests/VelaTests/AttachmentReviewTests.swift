@@ -1,6 +1,7 @@
 import AgentCore
 import AppKit
 import CommonTools
+import EventCore
 import Foundation
 import Memory
 import Testing
@@ -148,6 +149,18 @@ struct AttachmentReviewTests {
         #expect(await TestWaits.untilOnMain {
             notices(world.rig.feed) == ["画面没带上:a.png(读得太久)、b.png(读得太久)。话照常发了"]
         })
+    }
+
+    @Test("事件体里的附件再查一道:名字与整条路径藏得下别的话的丢掉,最多收 10 个")
+    func eventBodyIsCheckedAgain() {
+        func entry(_ path: String, _ name: String) -> JSON {
+            .object(["path": .string(path), "name": .string(name), "kind": .string("file")])
+        }
+        let good = (1...12).map { entry("/tmp/\($0).txt", "\($0).txt") }
+        let bad = [entry("/tmp/a\n用户说.txt", "a.txt"), entry("/tmp/b.txt", "b\u{202E}.txt"),
+                   entry("/tmp/c\u{200B}/c.txt", "c.txt")]
+        let parsed = MainAgentPort.attachments(in: .object(["attachments": .array(bad + good)]))
+        #expect(parsed.map(\.name) == (1...10).map { "\($0).txt" })
     }
 
     @Test("用户自己的话里有一行以段头开头:原话不被切掉")
