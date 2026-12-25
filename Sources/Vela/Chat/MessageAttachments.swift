@@ -85,7 +85,7 @@ private struct MessageAttachmentItem: View {
         (revealable, icon) = found
         guard attachment.isImage, let url = attachment.thumbnail else { return picture = nil }
         let pixels = Int(Self.maxSize.width * 2)
-        let image = await Task.detached { AttachmentIntake.thumbnail(of: url, maxPixel: pixels) }.value
+        let image = await ThumbnailLoader.shared.thumbnail(of: url, maxPixel: pixels)
         picture = image.map { NSImage(cgImage: $0, size: NSSize(width: $0.width / 2, height: $0.height / 2)) }
     }
 

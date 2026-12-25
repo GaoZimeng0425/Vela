@@ -33,6 +33,9 @@ private final class FakePromise: PromisedFiles {
         send?(url, nil)
         return url
     }
+
+    /// 回话时报一个别处的文件
+    func report(_ url: URL) { send?(url, nil) }
 }
 
 @MainActor
@@ -103,6 +106,36 @@ struct ComposerAttachmentReceivingTests {
             let late = try second.deliver("迟到.txt")
             #expect(await TestWaits.untilOnMain { !FileManager.default.fileExists(atPath: late.path) })
             #expect(input.attachments.count == 1)
+        }
+    }
+
+    @Test("对方报来的文件不在给它的目录里:不收、不改它的权限、不删")
+    func elsewhere() async throws {
+        try await withInput { input, sandbox, heard in
+            let old = try sandbox.store.save(Data("旧".utf8), name: "旧.txt")
+            let outside = try sandbox.file("别处.txt")
+            for url in [old, outside] {
+                try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+                let promise = FakePromise()
+                input.receive([promise])
+                promise.report(url)
+                #expect(await settled(input))
+                #expect(try AttachmentSandbox.permissions(url) == 0o644)
+            }
+            #expect(input.attachments.isEmpty && heard.notices.count == 2)
+        }
+    }
+
+    @Test("对方现写的文件:从草稿移除时删掉")
+    func removePromised() async throws {
+        try await withInput { input, _, _ in
+            let promise = FakePromise()
+            input.receive([promise])
+            let url = try promise.deliver("照片.txt")
+            #expect(await settled(input))
+            #expect(await TestWaits.untilOnMain { input.attachments.count == 1 })
+            input.removeAttachment(try #require(input.attachments.first).id)
+            #expect(!FileManager.default.fileExists(atPath: url.path))
         }
     }
 

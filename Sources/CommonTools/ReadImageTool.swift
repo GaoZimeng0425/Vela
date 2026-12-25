@@ -71,6 +71,20 @@ public enum ImageFileLoader {
     /// 原图像素上限:缩略图会先整张解码,再大的内存可能冲到 GB 级,如实拒绝
     public static let maxSourcePixels = 200_000_000
 
+    /// 文件头里写的宽高(不解码);读不出为 nil
+    public static func pixelSize(of source: CGImageSource) -> (width: Int, height: Int)? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        return (width, height)
+    }
+
+    /// 超过 `maxSourcePixels`:出缩略图也会先整张解码,这种图一概不解
+    public static func isTooLarge(width: Int, height: Int) -> Bool {
+        let (pixels, overflow) = width.multipliedReportingOverflow(by: height)
+        return overflow || pixels > maxSourcePixels
+    }
+
     @Sendable public static func jpeg(_ url: URL) -> Load {
         // 先试读:没有文件访问权限(桌面、文稿、下载要系统授权)时 ImageIO 只会读不出类型,别说成「不是图片」
         do {
@@ -85,10 +99,8 @@ public enum ImageFileLoader {
               CGImageSourceGetType(source) != nil, CGImageSourceGetCount(source) > 0 else {
             return .failed("不是图片文件")
         }
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
-        let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? maxPixelSize
-        let height = properties?[kCGImagePropertyPixelHeight] as? Int ?? maxPixelSize
-        guard width * height <= maxSourcePixels else { return .failed("图片太大(\(width)×\(height) 像素),解不了") }
+        let (width, height) = pixelSize(of: source) ?? (maxPixelSize, maxPixelSize)
+        guard !isTooLarge(width: width, height: height) else { return .failed("图片太大(\(width)×\(height) 像素),解不了") }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
