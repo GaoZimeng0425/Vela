@@ -191,7 +191,8 @@ enum AgentProfileStore {
     /// 主 Agent 的 id(`main`)不在这里:它固定是主 Agent 自己那份配置的名字
     static var reservedIDs: Set<String> {
         Set([TaskRouteRules.boardNodeID, BuiltinRoutes.appSource, BuiltinRoutes.voiceEntry,
-             BuiltinRoutes.keyboardEntry, TriggerConfig.webhookEntry, TriggerConfig.scheduleEntry])
+             BuiltinRoutes.keyboardEntry, TriggerConfig.webhookEntry, TriggerConfig.scheduleEntry,
+             PluginRoutes.nodeID])
             .union(TaskEventType.reservedSuffixes)
     }
 

@@ -22,6 +22,8 @@ extension ConfigReloader {
                     if let load = outcome.routes, load.origin == .previous,
                        let first = load.problems.first(where: { $0.severity == .error }) {
                         routeProblem = "\(routes.userTableName) 没采用,沿用上一份:\(first.message)"
+                    } else if outcome.routes?.completed == true {
+                        routeProblem = "\(routes.userTableName) 没写插件,按默认接上了"
                     }
                     return routes.current
                 }

@@ -339,7 +339,7 @@ final class AppEnvironment: ObservableObject {
         let startupRoutes = BuiltinRoutes.startup(workers: workerKinds)
         let routeLoader = RouteTableLoader(defaultTable: startupRoutes.table,
                                            userTableURL: VelaHome.url("routes.json"),
-                                           rules: startupRoutes.rules)
+                                           rules: startupRoutes.rules, completing: PluginRoutes.completing)
         self.routeLoader = routeLoader
         // 入口配置(triggers.json)与路由表共用一条重载队列(TriggerSources):启动时先读路由表,被采用再读入口配置;
         // hub 要拿表构造,这一次在主线程上同步读(与原先 routeLoader.reload() 同口径:监视器未开、队列空,只等读盘),

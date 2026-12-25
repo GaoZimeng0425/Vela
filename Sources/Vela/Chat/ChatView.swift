@@ -803,6 +803,7 @@ struct ChatRow: View {
         case .phone: "iphone"
         case .webhook: "link"
         case .schedule: "clock"
+        case .plugin: "puzzlepiece.extension"
         case .task: "checklist"
         }
     }

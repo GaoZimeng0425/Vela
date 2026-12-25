@@ -250,6 +250,7 @@ extension ChatFeed.Source {
         case .webhook: "Webhook"
         case .schedule: "定时"
         case .task: "任务结果"
+        case .plugin: "插件"
         }
     }
 }

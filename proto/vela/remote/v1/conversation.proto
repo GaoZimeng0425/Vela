@@ -185,6 +185,7 @@ enum Source {
   SOURCE_SCHEDULE = 4;
   SOURCE_TASK = 5;
   SOURCE_PHONE = 6;
+  SOURCE_PLUGIN = 7;
 }
 
 // 输入的标记(ADR-0024 4.7、ADR-0026 4.4)
