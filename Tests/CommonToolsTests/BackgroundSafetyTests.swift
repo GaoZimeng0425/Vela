@@ -153,6 +153,19 @@ struct BackgroundSafetyTests {
         #expect(log.all.isEmpty)
     }
 
+    @Test("要了前台的打字:聚焦不上要点它时,落点被别的窗口挡着就不点")
+    func focusClickNeedsTargetOnTop() async {
+        let log = Log()
+        let target = ActionTarget(recent: { FrontmostApp(pid: 77, localizedName: "备忘录") },
+                                  running: { FrontmostApp(pid: $0, localizedName: "备忘录") })
+        let covered = ForegroundGuard(frontmostPID: { 77 }, target: target, activate: { _ in true },
+                                      pointerOwnerPID: { nil }, windowOwner: { _ in Self.own })
+        let handle = Fakes.Handle(log: log, isTextInput: true, focusOK: false, ownerPID: 77)
+        let result = await type(["text": "x", "ref": "e2", "foreground": "true"], log, covered, handle: handle)
+        #expect(result.effect == .rejected)
+        #expect(log.all == ["focus"])
+    }
+
     struct Secure: BackgroundActing {
         let log: Log
         func selectAll(pid _: pid_t) async -> ToolResult? { nil }
