@@ -426,7 +426,7 @@ struct ComposerCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if !input.attachments.isEmpty { ComposerAttachmentStrip(input: input) }
+            if !input.attachments.isEmpty || input.showsReceiving { ComposerAttachmentStrip(input: input) }
             ChatInputField(text: $input.draft, focusToken: input.focusToken, onSubmit: send, height: $inputHeight, menu: composerMenu,
                            isCovered: isCovered, attachmentInput: input)
                 .frame(height: inputHeight)

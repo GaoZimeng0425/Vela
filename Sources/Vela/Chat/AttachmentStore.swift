@@ -15,7 +15,7 @@ struct AttachmentStore: Sendable {
         URL(fileURLWithPath: "/var/folders"),
     ])
 
-    enum Failure: Error { case notADirectory, notRegular }
+    enum Failure: Error { case notADirectory, notRegular, outside }
 
     /// 在不在系统临时目录里(按解开符号链接后的真实路径比);自己目录里的不算
     func isTemporary(_ url: URL) -> Bool {
@@ -58,6 +58,7 @@ struct AttachmentStore: Sendable {
 
     /// 别人写进我们目录的东西(文件承诺):只认普通文件与文件夹,并收紧权限
     func secure(_ url: URL) throws {
+        guard Self.isInside(url, root) else { throw Failure.outside } // 别处的文件(含指向别处的链接)不改它的权限
         let permissions: Int
         switch Self.type(of: url) {
         case .typeRegular: permissions = 0o600
@@ -65,6 +66,15 @@ struct AttachmentStore: Sendable {
         default: throw Failure.notRegular
         }
         try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path)
+    }
+
+    /// 删掉一个不要了的、自己目录里的文件,连同空下来的那层目录;别处的不动
+    func discard(_ url: URL) {
+        let parent = url.deletingLastPathComponent()
+        guard Self.isInside(parent, root) else { return }
+        let manager = FileManager.default
+        try? manager.removeItem(at: url) // 删不掉的到保留期再清
+        if (try? manager.contentsOfDirectory(atPath: parent.path))?.isEmpty == true { try? manager.removeItem(at: parent) }
     }
 
     /// 删掉超过保留期的附件目录。只删根目录下以 UUID 命名的真目录,链接与别的东西一概不动

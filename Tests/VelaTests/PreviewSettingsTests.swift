@@ -17,7 +17,7 @@ struct PreviewSettingsTests {
                            "任务小窗", "指点工具栏"]
 
     /// 里面有按钮、能点的行的那几节
-    static let sectionsWithButtons = ["待放行", "消息里的附件", "工具组", "任务卡", "审批卡", "输入框", "命令弹窗", "权限档下拉单", "任务小窗", "指点工具栏"]
+    static let sectionsWithButtons = ["待放行", "工具组", "任务卡", "审批卡", "输入框", "命令弹窗", "权限档下拉单", "任务小窗", "指点工具栏"]
 
     /// 遮挡状态由测试说了算的窗
     private final class StagedWindow: NSWindow {

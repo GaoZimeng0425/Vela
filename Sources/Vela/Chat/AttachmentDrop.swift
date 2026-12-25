@@ -22,22 +22,36 @@ enum AttachmentPasteboard {
     /// 只问类型,不读数据:拖动途中每挪一下都要问
     static func offers(_ pasteboard: NSPasteboard, for purpose: Purpose) -> Bool {
         if pasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) { return true }
-        if purpose == .drop, pasteboard.canReadObject(forClasses: [NSFilePromiseReceiver.self], options: nil) { return true }
-        return offersImage(pasteboard, for: purpose)
+        if purpose == .drop, !filePromises(on: pasteboard).isEmpty { return true }
+        return offersImage(pasteboard)
     }
 
-    /// 带文字的按文字收(Excel 复制单元格同时给文字和图)。拖放另放过一种:文字只是一个网址——浏览器里拖图就是这样
-    private static func offersImage(_ pasteboard: NSPasteboard, for purpose: Purpose) -> Bool {
+    /// 要当附件收的承诺。同时给了文字、承诺的只是网址或文字剪贴的(Safari 拖链接给的 webloc)不算:那是在拖文字
+    static func filePromises(on pasteboard: NSPasteboard) -> [NSFilePromiseReceiver] {
+        let all = promises(on: pasteboard)
+        guard pasteboard.string(forType: .string) != nil else { return all }
+        return all.filter { receiver in receiver.contentTypes.isEmpty || !receiver.contentTypes.allSatisfy(isClipping) }
+    }
+
+    private static func isClipping(_ identifier: String) -> Bool {
+        let texts: [UTType] = [.plainText, .utf8PlainText, .utf16PlainText, .rtf, .html]
+        if identifier.hasSuffix("text-clipping") || identifier.hasSuffix("textclipping") { return true }
+        guard let type = UTType(identifier) else { return false }
+        return texts.contains(type) || type.conforms(to: .internetLocation) || type.conforms(to: .url)
+    }
+
+    /// 带文字的按文字收(Excel 复制单元格同时给文字和图);文字只是一个网址的按图收——浏览器里拷图、拖图就是这样
+    private static func offersImage(_ pasteboard: NSPasteboard) -> Bool {
         guard pasteboard.availableType(from: imageTypes.map(pasteboardType)) != nil else { return false }
         guard let text = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return true }
-        return purpose == .drop && !text.contains(where: \.isWhitespace) && ["http", "https", "data"].contains(URL(string: text)?.scheme)
+        return !text.contains(where: \.isWhitespace) && ["http", "https", "data"].contains(URL(string: text)?.scheme)
     }
 
     /// 现成可读的:文件,没有文件才看图片数据
     static func sources(on pasteboard: NSPasteboard, for purpose: Purpose) -> [AttachmentSource] {
         let files = files(on: pasteboard)
         if !files.isEmpty { return files.map { .file($0) } }
-        guard offersImage(pasteboard, for: purpose) else { return [] }
+        guard offersImage(pasteboard) else { return [] }
         let name = purpose == .paste ? "粘贴的图片" : "拖入的图片"
         return (pasteboard.pasteboardItems ?? []).compactMap { item in
             for type in imageTypes {
@@ -76,7 +90,7 @@ struct AttachmentDrop {
         let pasteboard = dragging.draggingPasteboard
         // 有现成文件就用现成的;没有才让对方现写;再没有才收图片数据
         if AttachmentPasteboard.files(on: pasteboard).isEmpty {
-            let promises = AttachmentPasteboard.promises(on: pasteboard)
+            let promises = AttachmentPasteboard.filePromises(on: pasteboard)
             if !promises.isEmpty {
                 input.receive(promises)
                 return true

@@ -11,6 +11,11 @@ struct MessageAttachmentDisplay: Identifiable, Equatable, Sendable {
     let thumbnail: URL?
     /// 点一下在访达里显示它
     let originalPath: String?
+
+    /// 点它能在访达里指给用户看的文件;没有原路径或文件已不在就是 nil
+    var revealable: URL? {
+        originalPath.flatMap { FileManager.default.fileExists(atPath: $0) ? URL(fileURLWithPath: $0) : nil }
+    }
 }
 
 /// 一条消息带的附件,靠右排(用户的话靠右)
@@ -29,14 +34,28 @@ struct MessageAttachments: View {
 private struct MessageAttachmentItem: View {
     let attachment: MessageAttachmentDisplay
     @State private var picture: NSImage?
+    @State private var icon: NSImage?
+    @State private var revealable: URL?
 
     var body: some View {
-        Button(action: reveal) { content }
-            .buttonStyle(.plain)
+        item
             .help(attachment.originalPath ?? attachment.name)
-            .accessibilityLabel("附件 \(attachment.name)")
-            .accessibilityHint("在访达中显示")
-            .task(id: attachment.thumbnail) { await load() }
+            .task(id: attachment) { await load() }
+    }
+
+    /// 文件不在就只是一块展示,不当按钮
+    @ViewBuilder
+    private var item: some View {
+        if revealable != nil {
+            Button(action: reveal) { content }
+                .buttonStyle(.plain)
+                .accessibilityLabel("附件 \(attachment.name)")
+                .accessibilityHint("在访达中显示")
+        } else {
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("附件 \(attachment.name)")
+        }
     }
 
     @ViewBuilder
@@ -50,7 +69,7 @@ private struct MessageAttachmentItem: View {
                 .clipShape(shape)
                 .overlay(shape.strokeBorder(SurfaceColors.edge, lineWidth: 1))
         } else {
-            FileLabel(path: attachment.originalPath, name: attachment.name)
+            FileLabel(icon: icon, name: attachment.name)
                 .padding(DesignTokens.Spacing.sm)
                 .background(SurfaceColors.fill, in: shape)
                 .overlay(shape.strokeBorder(SurfaceColors.edge, lineWidth: 1))
@@ -58,16 +77,22 @@ private struct MessageAttachmentItem: View {
     }
 
     private func load() async {
+        let attachment = attachment
+        let found = await Task.detached {
+            let url = attachment.revealable
+            return (url, url.map { NSWorkspace.shared.icon(forFile: $0.path) })
+        }.value
+        (revealable, icon) = found
         guard attachment.isImage, let url = attachment.thumbnail else { return picture = nil }
         let pixels = Int(Self.maxSize.width * 2)
         let image = await Task.detached { AttachmentIntake.thumbnail(of: url, maxPixel: pixels) }.value
         picture = image.map { NSImage(cgImage: $0, size: NSSize(width: $0.width / 2, height: $0.height / 2)) }
     }
 
-    /// 文件已经不在就不响应
+    /// 看见之后文件又没了的,点了不响应
     private func reveal() {
-        guard let path = attachment.originalPath, FileManager.default.fileExists(atPath: path) else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+        guard let url = attachment.revealable else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
     private static let maxSize = CGSize(width: 180, height: 140)

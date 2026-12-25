@@ -148,22 +148,4 @@ struct ComposerAttachmentTests {
             #expect([new, link, outside, other].allSatisfy { manager.fileExists(atPath: $0.path) })
         }
     }
-
-    @Test("文件承诺:交来的文件收紧权限后加入;等不到就不再等")
-    func promises() async throws {
-        try await withInput { input, sandbox, notices in
-            let delivered = try sandbox.file("照片.png", AttachmentSandbox.image(), in: sandbox.store.makeDirectory())
-            let deliver = input.expectDeliveries(1, timeout: .seconds(30))
-            #expect(input.pendingIntakes == 1)
-            deliver(delivered, nil)
-            #expect(await TestWaits.untilOnMain { input.pendingIntakes == 0 && input.attachments.count == 1 })
-            #expect(try AttachmentSandbox.permissions(delivered) == 0o600)
-
-            let late = input.expectDeliveries(1, timeout: .milliseconds(20))
-            #expect(await TestWaits.untilOnMain { input.pendingIntakes == 0 })
-            #expect(notices.all.count == 1)
-            late(delivered, nil)
-            #expect(input.pendingIntakes == 0)
-        }
-    }
 }

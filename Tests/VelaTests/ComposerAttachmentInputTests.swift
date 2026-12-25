@@ -149,6 +149,12 @@ struct ComposerAttachmentInputTests {
             await TestWaits.value(input.add(files.map { .file($0) }), within: .seconds(20))
             await probe.settles { input.attachments.first?.thumbnail != nil }
             try await WindowSnapshot.shoot(probe.window, behind: "mixed", as: "composer-attachments", dark: dark, frontmost: true) {}
+            try await WindowSnapshot.shoot(probe.window, behind: "mixed", as: "composer-receiving", dark: dark, frontmost: true) {
+                input.receivingDelay = .zero
+                input.pendingIntakes = 1
+                await probe.settles { probe.item("放弃接收附件") != nil }
+            }
+            input.abandonIntakes()
             try await WindowSnapshot.shoot(probe.window, behind: "mixed", as: "composer-drop", dark: dark, frontmost: true) {
                 input.setDropTargeted(true)
             }

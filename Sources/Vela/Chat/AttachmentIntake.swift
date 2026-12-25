@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import ImageIO
 import Session
 import UniformTypeIdentifiers
@@ -20,6 +20,9 @@ enum AttachmentIntake {
         let attachment: InputAttachment
         /// 去重用:用户给的那个文件;图片数据没有来处,按存下的那一份
         let origin: String
+        /// 附件目录里的这一份是这次写的(可以删)
+        let isCopy: Bool
+        let icon: NSImage
     }
 
     struct Outcome: Sendable {
@@ -29,17 +32,21 @@ enum AttachmentIntake {
 
     private struct Refusal: Error { let message: String }
 
-    /// `taken`:草稿里已经有的来处;`capacity`:还能加几个。超出的不存盘,只如实说一句
-    static func prepare(_ sources: [AttachmentSource], store: AttachmentStore, taken: Set<String>, capacity: Int) -> Outcome {
+    /// `taken`:草稿里已经有的来处;`takenNames`:已经有的名字(图片数据按序号起名);`capacity`:还能加几个。
+    /// 超出的不存盘,连同 `alreadyOver` 只如实说一句
+    static func prepare(_ sources: [AttachmentSource], store: AttachmentStore, taken: Set<String>, takenNames: Set<String>,
+                        capacity: Int, alreadyOver: Int = 0) -> Outcome {
         var outcome = Outcome()
         var seen = taken
-        var over = 0
+        var stems = Set(takenNames.map { ($0 as NSString).deletingPathExtension })
+        var over = alreadyOver
         for source in sources {
             if case .file(let url) = source, seen.contains(key(url)) { continue }
             guard outcome.accepted.count < capacity else { over += 1; continue }
             do {
-                let prepared = try prepare(source, store: store)
+                let prepared = try prepare(source, store: store, stems: stems)
                 seen.insert(prepared.origin)
+                stems.insert((prepared.attachment.name as NSString).deletingPathExtension)
                 outcome.accepted.append(prepared)
             } catch let refusal as Refusal {
                 outcome.notices.append(refusal.message)
@@ -55,11 +62,23 @@ enum AttachmentIntake {
 
     static func key(_ url: URL) -> String { url.standardizedFileURL.path }
 
-    private static func prepare(_ source: AttachmentSource, store: AttachmentStore) throws -> Prepared {
+    private static func prepare(_ source: AttachmentSource, store: AttachmentStore, stems: Set<String>) throws -> Prepared {
         switch source {
         case .file(let url): try prepare(file: url, store: store)
-        case .imageData(let data, let type, let name): try prepare(data: data, type: type, name: name, store: store)
+        case .imageData(let data, let type, let name):
+            try prepare(data: data, type: type, name: numbered(name, avoiding: stems), store: store)
         }
+    }
+
+    /// 「粘贴的图片」「粘贴的图片 2」…:读屏靠名字分得清是哪一个
+    private static func numbered(_ name: String, avoiding stems: Set<String>) -> String {
+        guard stems.contains(name) else { return name }
+        return (2...).lazy.map { "\(name) \($0)" }.first { !stems.contains($0) } ?? name
+    }
+
+    private static func prepared(_ url: URL, name: String, kind: InputAttachment.Kind, origin: String, isCopy: Bool) -> Prepared {
+        Prepared(attachment: .init(path: url.path, name: name, kind: kind), origin: origin, isCopy: isCopy,
+                 icon: NSWorkspace.shared.icon(forFile: url.path))
     }
 
     private static func prepare(file url: URL, store: AttachmentStore) throws -> Prepared {
@@ -72,12 +91,12 @@ enum AttachmentIntake {
               FileManager.default.fileExists(atPath: real.path) else { throw Refusal(message: "找不到「\(name)」,没加") }
         if values.isDirectory == true {
             let kind: InputAttachment.Kind = values.isPackage == true ? .file : .folder
-            return Prepared(attachment: .init(path: url.path, name: name, kind: kind), origin: key(url))
+            return prepared(url, name: name, kind: kind, origin: key(url), isCopy: false)
         }
         guard values.isRegularFile == true else { throw Refusal(message: "「\(name)」不是普通文件,没加") }
         let stored = store.isTemporary(url) ? try store.copy(url) : url
         let kind: InputAttachment.Kind = isImage(stored.resolvingSymlinksInPath()) ? .image : .file
-        return Prepared(attachment: .init(path: stored.path, name: name, kind: kind), origin: key(url))
+        return prepared(stored, name: name, kind: kind, origin: key(url), isCopy: stored != url)
     }
 
     private static func prepare(data: Data, type: UTType, name: String, store: AttachmentStore) throws -> Prepared {
@@ -90,7 +109,7 @@ enum AttachmentIntake {
         let bytes = converts ? try png(from: source) : data
         let ending = converts ? "png" : type.preferredFilenameExtension ?? "png"
         let file = try store.save(bytes, name: "\(name).\(ending)")
-        return Prepared(attachment: .init(path: file.path, name: file.lastPathComponent, kind: .image), origin: key(file))
+        return prepared(file, name: file.lastPathComponent, kind: .image, origin: key(file), isCopy: true)
     }
 
     private static func png(from source: CGImageSource) throws -> Data {
@@ -148,7 +167,7 @@ enum AttachmentIntake {
     }
 
     /// 提示里念名字:看不见的换成「?」,免得提示行自己被它带乱
-    private static func visible(_ name: String) -> String {
+    static func visible(_ name: String) -> String {
         String(String.UnicodeScalarView(name.unicodeScalars.map { isAcceptable(String($0)) ? $0 : "?" }))
     }
 }

@@ -12,7 +12,17 @@ final class ChatInputModel: ObservableObject {
     /// 草稿里的附件;添加只走 `add`(ComposerAttachments)
     @Published var attachments: [ComposerAttachment] = []
     /// 还有几批附件没落定(在存盘、在等对方交文件):这期间不让发,免得话走了附件没跟上
-    @Published var pendingIntakes = 0
+    @Published var pendingIntakes = 0 {
+        didSet { pendingChanged(from: oldValue) }
+    }
+
+    /// 附件排里出「正在接收」的占位块
+    @Published var showsReceiving = false
+    var receivingDelay: Duration = .milliseconds(300)
+    var receivingDelayTask: Task<Void, Never>?
+    /// 点掉「正在接收」就换一代:上一代还没落定的都作废
+    var intakeGeneration = 0
+    var promiseBatches: [PromiseBatch] = []
     /// 正拖着能收的东西悬在窗口上
     @Published private(set) var isDropTargeted = false
     var intakeTail: Task<Void, Never>?
