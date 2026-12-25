@@ -13,6 +13,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -91,7 +92,21 @@ internal class ApprovalRoomKept {
     var squeezed = false
 
     /** 放行卡的按钮量完写在这里:命令露够一行、几粒按钮整个摆得下要多高(px)。四粒一行一个时比三行触控区高得多 */
-    var card by mutableIntStateOf(0)
+    private val cards = mutableStateMapOf<String, Int>()
+
+    /** 一叠里要得最多的那张:各记各的,后量的、走掉的都不顶掉别人 */
+    val card: Int get() = cards.values.maxOrNull() ?: 0
+
+    fun need(
+        id: String,
+        height: Int,
+    ) {
+        if (cards[id] != height) cards[id] = height
+    }
+
+    fun gone(id: String) {
+        cards.remove(id)
+    }
 }
 
 internal val LocalApprovalRoomKept = compositionLocalOf<ApprovalRoomKept?> { null }

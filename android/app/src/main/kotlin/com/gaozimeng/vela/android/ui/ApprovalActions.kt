@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
@@ -133,6 +135,14 @@ internal fun ApprovalActions(
     modifier: Modifier = Modifier,
     sight: CommandSight? = null,
 ) {
+    val room = LocalApprovalRoomKept.current
+    val above = with(LocalDensity.current) { (CommandSeenHeight + DesignTokens.Spacing.sm.dp).roundToPx() }
+    // 量到的按钮高度另记一份:编号换了、高度没变时不一定重新量,新编号也得记上
+    val measured = remember { intArrayOf(0) }
+    DisposableEffect(room, request.requestId) {
+        if (measured[0] > 0) room?.need(request.requestId, above + measured[0])
+        onDispose { room?.gone(request.requestId) }
+    }
     val haptics = rememberHaptics()
     val gate = rememberAnswerGate()
     val context = LocalContext.current
@@ -147,9 +157,11 @@ internal fun ApprovalActions(
         if (decision == ApprovalDecision.APPROVAL_DECISION_DENY) haptics.reject() else haptics.confirm()
         onAnswer(decision)
     }
-    val room = LocalApprovalRoomKept.current
-    val above = with(LocalDensity.current) { (CommandSeenHeight + DesignTokens.Spacing.sm.dp).roundToPx() }
-    PairedRows(modifier.fillMaxWidth().answerGate(gate), onHeight = { room?.card = above + it }) {
+    val onHeight: (Int) -> Unit = {
+        measured[0] = it
+        room?.need(request.requestId, above + it)
+    }
+    PairedRows(modifier.fillMaxWidth().answerGate(gate), onHeight = onHeight) {
         choicesOf(request).forEach { choice ->
             CapsuleButton(
                 text = choice.label,

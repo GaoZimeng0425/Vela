@@ -1,20 +1,32 @@
 package com.gaozimeng.vela.android.ui
 
 import android.net.Uri
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.attach.AttachmentUploader
 import com.gaozimeng.vela.android.attach.ComposerAttachments
@@ -34,11 +46,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -65,23 +79,6 @@ class ChatAllowSightTest(
 
     @After
     fun tearDown() = scope.cancel()
-
-    private object Failed : AttachmentUploader {
-        override val state =
-            MutableStateFlow(
-                listOf(
-                    DraftAttachment("d", Uri.parse("content://draft/d"), "周报数据.xlsx", false, UploadState.Failed("超过 50 MB,传不了")),
-                ),
-            )
-
-        override fun add(uris: List<Uri>) = Unit
-
-        override fun remove(id: String) = Unit
-
-        override fun retry(id: String) = Unit
-
-        override fun consume(ids: Set<String>) = Unit
-    }
 
     private fun page() {
         val base = approvalRequest("r1", command = COMMAND, alwaysScope = "以后都放行 rm".takeIf { fourButtons })
@@ -162,5 +159,138 @@ class ChatAllowSightTest(
             listOf("w640dp-h360dp-land", "w936dp-h432dp-land", "w320dp-h568dp-port", "w360dp-h640dp-port").flatMap { screen ->
                 listOf(1.0f, 1.3f).flatMap { font -> listOf(false, true).map { arrayOf<Any>(screen, font, it) } }
             }
+    }
+}
+
+private object Failed : AttachmentUploader {
+    override val state =
+        MutableStateFlow(
+            listOf(
+                DraftAttachment("d", Uri.parse("content://draft/d"), "周报数据.xlsx", false, UploadState.Failed("超过 50 MB,传不了")),
+            ),
+        )
+
+    override fun add(uris: List<Uri>) = Unit
+
+    override fun remove(id: String) = Unit
+
+    override fun retry(id: String) = Unit
+
+    override fun consume(ids: Set<String>) = Unit
+}
+
+/** 一叠里按钮高度不一样的两张卡、加长草稿:给上面那张留的地方不能被下面那张顶掉 */
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [30], qualifiers = "w320dp-h568dp-port-xhdpi", fontScale = 1.3f)
+class ChatStackedAllowTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val allowed = mutableListOf<String>()
+    private val four =
+        approvalRequest("r1", command = "rm -rf ~/Library/Caches/Vela", alwaysScope = "以后都放行 rm")
+            .toBuilder()
+            .setConversationScope("本次对话里放行 rm")
+            .build()
+    private val two = approvalRequest("r2", command = "ls")
+    private var approvals by mutableStateOf(ApprovalState(pending = listOf(four, two)))
+
+    @After
+    fun tearDown() = scope.cancel()
+
+    private fun page() {
+        val chat = chatWith(scope, ConversationState(rows = listOf(replyRow(1, "上一句回复"))))
+        compose.setContent {
+            VelaTheme {
+                ChatScreen(
+                    chat = chat,
+                    linkState = LinkState.Connected("a:1", VersionInfo("0.9.0", "42", "vela.remote.v1", 2), 0, 0),
+                    macName = "测试的 Mac",
+                    onOpenStatus = {},
+                    approvals = approvals,
+                    onAnswer = { id, _ -> allowed += id },
+                    attachments = ComposerAttachments(Failed) { _, _ -> },
+                    nowBar = { NowBar(line = NowLine("a", "把周报写了吧", "终端 导出事项", NowTone.Working, "2 件"), onOpen = {}) },
+                )
+            }
+        }
+        settle()
+        compose.onNodeWithTag("composer-field").performTextInput("一\n二\n三\n四\n五\n六")
+        settle()
+    }
+
+    private fun settle() {
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+    }
+
+    /** 从头一格 4dp 滚到底,每格点一次最上面那张的「放行」;点成过就算 */
+    private fun topCardCanBeAllowed(): Boolean {
+        val room = compose.onNode(hasScrollAction() and hasAnyDescendant(hasText("放行")))
+        room.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -100_000f) }
+        settle()
+        val step = 4f * compose.activity.resources.displayMetrics.density
+        repeat(400) {
+            val target = compose.onAllNodesWithText("放行")[0].fetchSemanticsNode().boundsInRoot
+            if (target.height > 0f) {
+                compose.onRoot().performTouchInput { click(target.center) }
+                settle()
+                if ("r1" in allowed) return true
+            }
+            val range = room.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            if (range.value() >= range.maxValue()) return false
+            room.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, step) }
+            settle()
+        }
+        error("滚了 400 格还没到底")
+    }
+
+    @Test
+    fun aShorterCardBelowDoesNotTakeTheRoomOfTheTopOne() {
+        page()
+        assertTrue("上面那张四粒的怎么滚都点不成", topCardCanBeAllowed())
+    }
+
+    @Test
+    fun theTopCardStillCanBeAllowedAfterTheOtherOneLeaves() {
+        page()
+        approvals = ApprovalState(pending = listOf(four))
+        compose.mainClock.advanceTimeBy(5_000)
+        settle()
+        assertTrue("下面那张走了之后上面那张点不成", topCardCanBeAllowed())
+    }
+
+    /** 矮屏带键盘时附件那一块在输入条里滚:拖开过,一打字就回到光标那一行 */
+    @Test
+    @Config(sdk = [30], qualifiers = "w640dp-h360dp-land-xhdpi", fontScale = 1.0f)
+    fun typingAfterDraggingComesBackToTheCursorLine() {
+        approvals = ApprovalState()
+        page()
+        compose.runOnUiThread {
+            val pixels = (200 * compose.activity.resources.displayMetrics.density).toInt()
+            val insets =
+                WindowInsetsCompat
+                    .Builder()
+                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, pixels))
+                    .setVisible(WindowInsetsCompat.Type.ime(), true)
+                    .build()
+            ViewCompat.dispatchApplyWindowInsets(compose.activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0), insets)
+        }
+        settle()
+
+        fun fieldTop() = compose.onNodeWithTag("composer-field").getUnclippedBoundsInRoot().top.value
+        val before = fieldTop()
+        compose.onNodeWithTag("composer-surface").performTouchInput {
+            swipe(Offset(centerX, 1f), Offset(centerX, height - 1f))
+        }
+        settle()
+        assertTrue("没拖动:$before -> ${fieldTop()}", fieldTop() > before + 1f)
+
+        compose.onNodeWithTag("composer-field").performTextInput("七")
+        settle()
+        assertEquals(before, fieldTop(), 0.5f)
     }
 }
