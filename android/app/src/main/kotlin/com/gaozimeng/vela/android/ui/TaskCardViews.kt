@@ -148,6 +148,7 @@ fun TaskCardView(
     onStopLeftover: (() -> Unit)? = null,
     stopping: Boolean = false,
     answering: Boolean = false,
+    showUsage: Boolean = true,
 ) {
     val stopStep = rememberTwoStep()
     PressTarget(onClick = onOpen, modifier = modifier.fillMaxWidth()) {
@@ -166,7 +167,8 @@ fun TaskCardView(
                         text = taskMetaLine(card, now),
                         style = VelaType.caption,
                         color = VelaColors.textSecondary,
-                        maxLines = 1,
+                        // 窄的时候折行,用时不截掉
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -210,7 +212,7 @@ fun TaskCardView(
                 Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
                 TaskLeftover(kinship, onStopLeftover, stopping = stopping)
             }
-            if (card.hasUsage()) {
+            if (showUsage && card.hasUsage()) {
                 Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
                 Text(
                     text = taskUsageLine(card.usage),

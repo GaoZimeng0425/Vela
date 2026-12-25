@@ -33,7 +33,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.proto.TaskCard
-import com.gaozimeng.vela.android.tasks.taskName
+import com.gaozimeng.vela.android.tasks.instantText
+import com.gaozimeng.vela.android.tasks.taskExcerpt
 import com.gaozimeng.vela.android.ui.components.CapsuleButton
 import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
@@ -49,11 +50,15 @@ import kotlinx.coroutines.delay
 internal fun noteMessage(
     card: TaskCard,
     note: String,
-): String = "给任务「${taskName(card)}」捎句话:${note.trim()}"
+): String {
+    // 只带名字的话,开头相同的几件会捎错:带长一段说明,再加派出的时刻
+    val sent = if (card.dispatchedAtMs > 0) "(${instantText(card.dispatchedAtMs)} 派出)" else ""
+    return "给任务「${taskExcerpt(card)}」${sent}捎句话:${note.trim()}"
+}
 
 /**
  * 详情页底下:「停下」(点两下)与「捎句话」。点「捎句话」就地换成一行输入框,发出走对话页那条发话与排队
- * ([onNote]),发完说一声。[online] 只决定那一声怎么说。[onTop] 为假时返回键不归它。
+ * ([onNote]),发完说一声。[online] 与 [disconnected](用户点了「断开」)只决定那一声怎么说。[onTop] 为假时返回键不归它。
  */
 @Composable
 internal fun TaskDetailBar(
@@ -63,6 +68,7 @@ internal fun TaskDetailBar(
     online: Boolean,
     onNote: ((String) -> Unit)?,
     onTop: Boolean,
+    disconnected: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val stop = onStop?.takeIf { isUnfinished(card.column) }
@@ -96,7 +102,12 @@ internal fun TaskDetailBar(
                     onClick = {
                         if (draft.isNotBlank()) {
                             onNote(noteMessage(card, draft))
-                            said = if (online) "交给 Vela 了,由它转给这件任务" else "连不上,先排着,连上就发"
+                            said =
+                                when {
+                                    disconnected -> "已断开,点「连上」后发"
+                                    online -> "交给 Vela 了,由它转给这件任务"
+                                    else -> "连不上,先排着,连上就发"
+                                }
                             draft = ""
                             writing = false
                         }

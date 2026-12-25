@@ -1,7 +1,10 @@
 package com.gaozimeng.vela.android.ui.now
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -92,6 +95,33 @@ class NowPanelRoutesTest {
         panel.assertIsDisplayed()
         back()
         compose.onNodeWithText("半句话").assertIsDisplayed()
+    }
+
+    @Test
+    fun draggingTheBarPutsTheKeyboardAway() {
+        show()
+        compose.onNodeWithTag("composer-field").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("composer-field").assertIsFocused()
+        compose.onNodeWithTag("now-bar").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -200f))
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("composer-field", useUnmergedTree = true).assertIsNotFocused()
+    }
+
+    @Test
+    fun theDimStopsTakingTapsAsSoonAsItStartsClosing() {
+        val app = show()
+        compose.onNodeWithTag("now-bar").performClick()
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { app.model.closeBoard() }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(50)
+        panel.assertExists()
+        compose.onNodeWithContentDescription("收起").assertDoesNotExist()
     }
 
     @Test

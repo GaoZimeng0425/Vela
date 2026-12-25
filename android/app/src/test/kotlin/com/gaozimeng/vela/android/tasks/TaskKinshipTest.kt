@@ -85,7 +85,8 @@ class TaskKinshipTest {
         assertEquals("查定价", name("查\u200B定\uDB40\uDC41价\uE000\u3164\u202E"))
         assertEquals("给👨\u200D👩\u200D👧订票", name("给👨\u200D👩\u200D👧订票"))
         assertEquals(6, name("a" + "\u200D\u200C".repeat(200) + "b").length)
-        assertEquals("写作", name("\u200D\u200D"))
+        // 手机上认不得的种类不写内部名
+        assertEquals("任务", name("\u200D\u200D"))
         assertEquals("打开 a.txt 看看", name("打开  a.txt\t看看. 然后删掉"))
         assertEquals("能行吗?", name("能行吗? 不行就算了"))
         assertEquals("长".repeat(23) + "…", name("长".repeat(100_000)))

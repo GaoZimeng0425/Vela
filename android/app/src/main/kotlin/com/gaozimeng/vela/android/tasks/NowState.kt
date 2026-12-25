@@ -41,13 +41,14 @@ data class NowSections(
 
 /**
  * 条上写哪一行;没有在做的、没有等的、也没有刚做完的就是 null。先后:等你 > 刚做完([finished]) > 连不上 > 在做。
- * 在做的几件里写最近走过一步的那件。
+ * 在做的几件里写 [keep](条上正盯着的那件,还没结束才算),没有就写最近走过一步的那件。
  */
 fun nowLine(
     cards: List<TaskCard>,
     pending: List<ApprovalRequest>,
     offline: Boolean = false,
     finished: TaskCard? = null,
+    keep: String? = null,
 ): NowLine? {
     val unfinished = cards.filterNot { it.column.isFinished() }
     val awaiting = unfinished.filter { it.column == TaskColumn.TASK_COLUMN_AWAITING_APPROVAL }
@@ -55,7 +56,7 @@ fun nowLine(
     val waiting = pending.size + awaiting.count { it.taskId !in asked }
     if (waiting > 0 && !offline) return waitingLine(cards, pending, awaiting, "等你 $waiting")
     if (finished != null) return finishedLine(finished)
-    val latest = unfinished.maxByOrNull(::progressAtMs) ?: return null
+    val latest = unfinished.firstOrNull { it.taskId == keep } ?: unfinished.maxByOrNull(::progressAtMs) ?: return null
     val step = TaskLineage(cards).kinship(latest).waitingLine ?: currentStepText(latest) ?: latest.columnLabel
     val atMs = progressAtMs(latest)
     return NowLine(

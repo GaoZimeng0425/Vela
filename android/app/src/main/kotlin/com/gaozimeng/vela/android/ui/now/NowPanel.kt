@@ -66,6 +66,7 @@ internal fun NowList(
             answering = pending?.requestId in answeringIds,
             pendingApproval = pending,
             onAnswerApproval = pending?.let { request -> { decision -> onAnswer(request, decision) } },
+            showUsage = false,
         )
     }
     LazyColumn(

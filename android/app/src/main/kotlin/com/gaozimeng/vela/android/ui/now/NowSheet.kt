@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -138,11 +139,16 @@ internal fun Modifier.dragSheet(
     onClose: () -> Unit,
 ): Modifier {
     val isOpen by rememberUpdatedState(open)
+    val focus = LocalFocusManager.current
     return draggable(
         state = rememberDraggableState { state.drag(it) },
         orientation = Orientation.Vertical,
         startDragImmediately = state.moving,
-        onDragStarted = { state.hold() },
+        onDragStarted = {
+            // 键盘开着时面板会被它顶住:开始拖就收掉
+            focus.clearFocus()
+            state.hold()
+        },
         onDragStopped = { velocity ->
             if (state.release(velocity, isOpen)) onOpen() else onClose()
         },
@@ -178,19 +184,23 @@ internal fun NowSheet(
 
     val visible by remember(state) { derivedStateOf { state.progress > 0f } }
     if (!visible && !open) return
+    val tapToClose =
+        Modifier
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClickLabel = "收起",
+                onClick = onClose,
+            )
+            .semantics { contentDescription = "收起" }
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         Box(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = state.progress * DIM }
                 .background(VelaColors.backdrop)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClickLabel = "收起",
-                    onClick = onClose,
-                )
-                .semantics { contentDescription = "收起" },
+                // 收起的途中只剩一层淡出的暗,不再吃点击
+                .then(if (open) tapToClose else Modifier),
         )
         BottomPanel(
             modifier =

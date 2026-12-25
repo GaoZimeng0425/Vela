@@ -328,15 +328,25 @@ fun cardTimeLine(card: TaskCard, now: Long): String =
         else -> ""
     }
 
-/** 卡的元信息一行:第几轮(接着做过的)· 类型 · 谁在做 · 步数 · 用时(空的字段略去) */
+/**
+ * 任务种类的叫法,用内建干活 Agent 说明里的话(Sources/Session/AgentProfile.swift);
+ * 认不得的种类不写:种类 id 是内部名。
+ */
+fun taskKindLabel(kind: String): String =
+    when (kind) {
+        "desktop" -> "操作电脑"
+        "rewrite" -> "改写选中文字"
+        else -> ""
+    }
+
+/** 卡的元信息一行:第几轮(接着做过的)· 类型 · 步数 · 用时(空的字段略去) */
 fun taskMetaLine(
     card: TaskCard,
     now: Long,
 ): String =
     listOf(
         if (card.round > 1) "第 ${card.round} 轮" else "",
-        card.kind,
-        card.worker,
+        taskKindLabel(card.kind),
         if (card.stepCount > 0) "${card.stepCount} 步" else "",
         cardTimeLine(card, now),
     ).filter { it.isNotEmpty() }.joinToString(" · ")

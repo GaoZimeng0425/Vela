@@ -52,10 +52,16 @@ internal fun TaskStepsCard(
     expanded: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 整份还没取到:手里只有最近的几步,句子要说明 */
+    partial: Boolean = false,
 ) {
     PressTarget(onClick = onToggle, modifier = modifier.fillMaxWidth(), onClickLabel = if (expanded) "收起" else "看每一步") {
         GlassCard(Modifier.fillMaxWidth()) {
             TaskSectionHeader(text = "步骤", count = card.stepCount)
+            if (partial && card.stepsList.size < card.stepCount) {
+                Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
+                Text(text = "最近 ${card.stepsList.size} 步:", style = VelaType.caption, color = VelaColors.textSecondary)
+            }
             stepSummary(card.stepsList).forEach {
                 Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
                 Text(text = it, style = VelaType.body, color = VelaColors.primary)

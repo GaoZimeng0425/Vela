@@ -63,6 +63,7 @@ fun TaskDetailScreen(
     onTop: Boolean = true,
     /** 连着 Mac 没有:只决定捎话发出后那一声怎么说 */
     online: Boolean = true,
+    disconnected: Boolean = false,
     /** 捎话:交给对话页那条发话;null 就不出「捎句话」 */
     onNote: ((String) -> Unit)? = null,
 ) {
@@ -110,6 +111,7 @@ fun TaskDetailScreen(
                         stopping = taskId in stopping,
                         answering = answering,
                         online = online,
+                        disconnected = disconnected,
                         onNote = onNote,
                         onTop = onTop,
                     )
@@ -152,6 +154,7 @@ internal fun TaskDetailList(
     stopping: Boolean = false,
     answering: Boolean = false,
     online: Boolean = true,
+    disconnected: Boolean = false,
     onNote: ((String) -> Unit)? = null,
     onTop: Boolean = true,
 ) {
@@ -233,7 +236,7 @@ internal fun TaskDetailList(
                     Text(text = "还没有步骤。", style = VelaType.caption, color = VelaColors.textTertiary)
                 }
             } else {
-                item(key = "steps-summary") { TaskStepsCard(card, expanded = expanded, onToggle = { expanded = !expanded }) }
+                item(key = "steps-summary") { TaskStepsCard(card, expanded = expanded, onToggle = { expanded = !expanded }, partial = !loadedFull) }
             }
             if (expanded) {
                 items(card.stepsList, key = { "s-${it.seq}" }) { step ->
@@ -259,7 +262,7 @@ internal fun TaskDetailList(
             }
         }
         key(card.taskId) {
-            TaskDetailBar(card = card, onStop = onStop, stopping = stopping, online = online, onNote = onNote, onTop = onTop)
+            TaskDetailBar(card = card, onStop = onStop, stopping = stopping, online = online, onNote = onNote, onTop = onTop, disconnected = disconnected)
         }
     }
 }

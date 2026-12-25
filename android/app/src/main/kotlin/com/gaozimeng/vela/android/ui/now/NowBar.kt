@@ -12,11 +12,14 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -39,10 +43,9 @@ import com.gaozimeng.vela.android.tasks.isFinished
 import com.gaozimeng.vela.android.tasks.justFinished
 import com.gaozimeng.vela.android.tasks.nowLine
 import com.gaozimeng.vela.android.ui.components.PressTarget
-import com.gaozimeng.vela.android.ui.components.StatusDot
-import com.gaozimeng.vela.android.ui.components.Tone
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.Hairline
+import com.gaozimeng.vela.android.ui.theme.StatusDotSize
 import com.gaozimeng.vela.android.ui.theme.TouchTarget
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
@@ -60,34 +63,56 @@ internal fun rememberNowLine(
     pending: List<ApprovalRequest>,
     offline: Boolean,
 ): NowLine? {
+    // 刚做完的那件与卡在同一次计算里给出:晚一帧的话,条会先闪一下收起或别的任务
     val watched = remember { Watched() }
-    var finished by remember { mutableStateOf<TaskCard?>(null) }
-    LaunchedEffect(cards) {
-        justFinished(watched.unfinished, cards)?.let { finished = it }
-        watched.unfinished = cards.filterNot { it.column.isFinished() }.mapTo(HashSet()) { it.taskId }
-    }
-    LaunchedEffect(finished) {
-        if (finished == null) return@LaunchedEffect
+    val held = remember(cards) { watched.observe(cards) }
+    var expired by remember { mutableStateOf<TaskCard?>(null) }
+    LaunchedEffect(held) {
+        if (held == null) return@LaunchedEffect
         delay(FINISHED_HOLD_MS)
-        finished = null
+        expired = held
     }
-    return remember(cards, pending, offline, finished) { nowLine(cards, pending, offline, finished) }
+    val finished = held?.takeIf { it !== expired }
+
+    // 几件一起在做时盯住一件,走一步就换的话条会来回跳;盯满 [FOCUS_HOLD_MS] 才轮到别的
+    var focus by remember { mutableStateOf<String?>(null) }
+    val line = remember(cards, pending, offline, finished, focus) { nowLine(cards, pending, offline, finished, focus) }
+    val onScreen = line?.takeIf { it.tone == NowTone.Working || it.tone == NowTone.Stalled }?.taskId
+    // 到点放开后哪怕还是同一件,也要重新盯上、重新计时
+    LaunchedEffect(onScreen, focus) { if (onScreen != null) focus = onScreen }
+    LaunchedEffect(focus) {
+        if (focus == null) return@LaunchedEffect
+        delay(FOCUS_HOLD_MS)
+        focus = null
+    }
+    return line
 }
 
+/** 记着哪几件还没结束,好认出「刚做完」 */
 private class Watched {
-    var unfinished: Set<String> = emptySet()
+    private var unfinished: Set<String> = emptySet()
+    private var held: TaskCard? = null
+
+    fun observe(cards: List<TaskCard>): TaskCard? {
+        val resumed = held?.let { kept -> cards.none { it.taskId == kept.taskId && it.column.isFinished() } } == true
+        if (resumed) held = null
+        justFinished(unfinished, cards)?.let { held = it }
+        unfinished = cards.filterNot { it.column.isFinished() }.mapTo(HashSet()) { it.taskId }
+        return held
+    }
 }
 
 /**
- * 同一件任务换步最快 [STEP_HOLD_MS] 一次,期间来的几步只留最新的那一步;换了一件、换了状态立刻换。
+ * 同一类状态下换行(换步、换任务)最快 [STEP_HOLD_MS] 一次,期间来的只留最新的;
+ * 变成等你、做完、出错,或收起,立刻换。
  */
 @Composable
 private fun rememberPaced(line: NowLine?): NowLine? {
     var shown by remember { mutableStateOf(line) }
     var cooling by remember { mutableStateOf(false) }
     LaunchedEffect(line, cooling) {
-        val sameThread = line != null && line.taskId == shown?.taskId && line.tone == shown?.tone
-        if (line != shown && !(cooling && sameThread)) shown = line
+        val urgent = line == null || (line.tone != shown?.tone && line.tone in URGENT_TONES)
+        if (line != shown && (urgent || !cooling)) shown = line
     }
     LaunchedEffect(shown) {
         cooling = true
@@ -156,7 +181,7 @@ private fun NowRow(line: NowLine) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp),
     ) {
-        StatusDot(dotTone(line.tone))
+        Box(Modifier.size(StatusDotSize).background(nowDotColor(line.tone), CircleShape))
         Text(
             text = line.title,
             style = VelaType.label,
@@ -193,12 +218,14 @@ private fun NowBadge(line: NowLine) {
     )
 }
 
-private fun dotTone(tone: NowTone): Tone =
+/** 点的颜色:琥珀只留给「等你」;在做用任务卡「进行中」那一档的蓝 */
+internal fun nowDotColor(tone: NowTone): Color =
     when (tone) {
-        NowTone.Working, NowTone.Waiting -> Tone.Busy
-        NowTone.Stalled -> Tone.Idle
-        NowTone.Done -> Tone.Ok
-        NowTone.Failed -> Tone.Failed
+        NowTone.Working -> VelaColors.blue
+        NowTone.Waiting -> VelaColors.amber
+        NowTone.Stalled -> VelaColors.textTertiary
+        NowTone.Done -> VelaColors.green
+        NowTone.Failed -> VelaColors.red
     }
 
 private class LastLine {
@@ -207,6 +234,11 @@ private class LastLine {
 
 /** 换步最快这么久一次 */
 private const val STEP_HOLD_MS = 1_000L
+
+/** 盯着一件至少这么久,才因为别的那件走了一步换过去 */
+private const val FOCUS_HOLD_MS = 5_000L
+
+private val URGENT_TONES = setOf(NowTone.Waiting, NowTone.Done, NowTone.Failed)
 
 /** 做完那句停这么久再收 */
 private const val FINISHED_HOLD_MS = 3_000L

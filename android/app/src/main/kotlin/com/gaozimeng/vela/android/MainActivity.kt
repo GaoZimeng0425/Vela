@@ -291,6 +291,7 @@ private fun VelaPage(
                 answering = pending?.requestId in answering,
                 onTop = onTop,
                 online = linkState is LinkState.Connected,
+                disconnected = linkState == LinkState.Disconnected,
                 onNote = chat::send,
             )
         }
