@@ -234,8 +234,10 @@ final class PhoneConversationSource: RemoteConversationSource {
                 // 旧手机不认附件:`text` 末尾照旧补一行名字;新手机读 `plain_text` 与 `attachments`
                 let names = message.attachments.map(\.file.name).joined(separator: "、")
                 $0.user.text = [text, names.isEmpty ? "" : "附件:" + names].filter { !$0.isEmpty }.joined(separator: "\n")
-                $0.user.plainText = text
-                $0.user.attachments = message.attachments.map(proto)
+                if !message.attachments.isEmpty {
+                    $0.user.plainText = text
+                    $0.user.attachments = message.attachments.map(proto)
+                }
                 $0.user.source = Self.proto(source)
                 $0.user.sourceLabel = source.labelName
             case .assistant(let text):

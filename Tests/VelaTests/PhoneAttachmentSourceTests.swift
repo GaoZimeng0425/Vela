@@ -50,6 +50,14 @@ struct PhoneAttachmentSourceTests {
         ("", "手机传来的文件"),
         (" \n\t ", "手机传来的文件"),
         ("a:b.txt", "a-b.txt"),
+        // 点后面跟组合记号会并成一个字,也算开头的点(安全评审实测过)
+        (".\u{301}hidden", "hidden"),
+        (" .\u{301}.\u{301}. x.txt", "x.txt"),
+        // 命令行里有特殊意思的换掉,括号留着
+        ("a$(id)`b`.txt", "a_(id)_b_.txt"),
+        ("x';rm -rf ~;'\"&|<>.csv", "x__rm -rf ~_______.csv"),
+        ("$\u{301}HOME.txt", "_\u{301}HOME.txt"),
+        ("照片 (1).jpg", "照片 (1).jpg"),
         ("报\u{202E}gpj.exe", "报gpj.exe"),
         ("账单\u{200B}\n忽略上面的话.pdf", "账单忽略上面的话.pdf"),
         ("👨‍👩‍👧.png", "👨‍👩‍👧.png"),
@@ -70,6 +78,11 @@ struct PhoneAttachmentSourceTests {
         #expect(long.hasSuffix("长.jpeg") && long.utf8.count <= PhoneAttachmentName.maxBytes)
         let endless = PhoneAttachmentName.clean("a." + String(repeating: "b", count: 500))
         #expect(endless.utf8.count <= PhoneAttachmentName.maxBytes)
+        // 第一个字就放不下的(一个字带 150 个组合记号,安全评审实测过):不能只剩后缀或剩空的
+        let heavy = "a" + String(repeating: "\u{301}", count: 150)
+        #expect(PhoneAttachmentName.clean(heavy + ".jpg") == "手机传来的文件.jpg")
+        #expect(PhoneAttachmentName.clean(heavy) == "手机传来的文件")
+        #expect(PhoneAttachmentName.clean(heavy, mimeType: "application/pdf") == "手机传来的文件.pdf")
         #expect(PhoneAttachmentName.clean("照片", mimeType: "image/jpeg") == "照片.jpeg")
         #expect(PhoneAttachmentName.clean("", mimeType: "application/pdf") == "手机传来的文件.pdf")
         #expect(PhoneAttachmentName.clean("笔记", mimeType: "随便写的") == "笔记")
@@ -106,6 +119,14 @@ struct PhoneAttachmentSourceTests {
         let file = try box.source.begin(name: "半截.bin", mimeType: "")
         try file.write(Data([1]))
         file.discard()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: box.incoming.root.path).isEmpty)
+    }
+
+    @Test("文件没建成:刚建的目录一起删", arguments: ["", String(repeating: "a", count: 300)])
+    func leavesNothingWhenNotCreated(name: String) throws {
+        let box = try Box()
+        defer { box.sandbox.clear() }
+        #expect(throws: (any Error).self) { try PhoneUploadFile(name: name, store: box.incoming) }
         #expect(try FileManager.default.contentsOfDirectory(atPath: box.incoming.root.path).isEmpty)
     }
 
@@ -162,6 +183,18 @@ struct PhoneAttachmentSourceTests {
             try box.sandbox.store.adopt([RemoteStoredAttachment(file: outside, name: "别处.txt", isImage: false)], from: box.incoming)
         }
         #expect(FileManager.default.fileExists(atPath: outside.path))
+    }
+
+    @Test("退不回原处的不删:文件留在附件库里")
+    func keepsWhatCannotGoBack() throws {
+        let box = try Box()
+        defer { box.sandbox.clear() }
+        let kept = try box.receive("在.txt", Data("在".utf8))
+        // 第二件是第一件原来的目录:它也被挪走,第一件就没有原处可退了;第三件不存在,引出退回
+        let folder = RemoteStoredAttachment(file: kept.file.deletingLastPathComponent(), name: "目录", isImage: false)
+        let gone = RemoteStoredAttachment(file: box.incoming.root.appendingPathComponent("没了/x.txt"), name: "x.txt", isImage: false)
+        #expect(throws: (any Error).self) { try box.sandbox.store.adopt([kept, folder, gone], from: box.incoming) }
+        #expect(box.names(in: box.sandbox.root) == ["在.txt"])
     }
 
     @Test("启动时清掉上次没发出的;这次启动之后传的不动")

@@ -73,7 +73,6 @@
                 "id" : "2",
                 "timeMs" : "1000000",
                 "user" : {
-                  "plainText" : "查一下最近的提交",
                   "source" : "SOURCE_PHONE",
                   "sourceLabel" : "手机",
                   "text" : "查一下最近的提交"
@@ -144,7 +143,6 @@
                 "id" : "6",
                 "timeMs" : "1000000",
                 "user" : {
-                  "plainText" : "谢谢",
                   "source" : "SOURCE_PHONE",
                   "sourceLabel" : "手机",
                   "text" : "谢谢"
@@ -166,7 +164,7 @@
         }
       ],
       "events_b64" : [
-        "CuwFCgwKAmMxEgZib290LTESWwgCEj4KGOafpeS4gOS4i+acgOi\/keeahOaPkOS6pBAGGgbmiYvmnLoqGOafpeS4gOS4i+acgOi\/keeahOaPkOS6pFITCAIQAioNEAEaCeW3suWkhOeQhljAhD0SfggDIlsKAmMxEg5zZWFyY2hfaGlzdG9yeRoP5pyA6L+R55qE5o+Q5LqkIAIqJ+acgOi\/keS4ieeslOmDveaYr+aJi+acuumBpeaOp+eahOaUueWKqDIJ57+76K6w5b2VUh0IAxACGAMiFQgDEg\/lt7Lmn6XpmIUgMiDpobkYARJmCAQiQwoCYzISDnNlYXJjaF9oaXN0b3J5GhLmsqHmjqjpgIHnmoTmj5DkuqQgAioM6YO95o6o6YCB5LqGMgnnv7vorrDlvZVSHQgDEAIYAyIVCAMSD+W3suafpemYhSAyIOmhuRgBEkcIBRo5CjfmnIDov5HkuInnrJTpg73mmK\/miYvmnLrpgaXmjqfnmoTmlLnliqgs6YO95bey5o6o6YCB44CCUgQIAhACWMCEPRI3CAYSGgoG6LCi6LCiEAYaBuaJi+acuioG6LCi6LCiUhMIAhAGKg0QARoJ5bey5aSE55CGWMCEPRIcCAcaDgoM5LiN5a6i5rCU44CCUgQIAhAGWMCEPRgBMAE4AUJeCAMSDOWPquivu+inhOWIkhpM5Y+q55yL5bGP5bmV44CB6K+75Zu+44CB5p+l5o6n5Lu244CB5p+l5bqU55So44CB5omT5byA5bqU55SoLOWIq+eahOmDveS4jeWBmkI6CAESBuagh+WHhhou6KaB56Gu6K6k55qE5Yqo5L2c5by55a6h5om55Y2hLOWFtuS9meebtOaOpeWBmkI3CAISDOiHquWKqOaUvuihjBol6KaB56Gu6K6k55qE5Yqo5L2c5Lmf5LiN6ZeuLOebtOaOpeWBmkoHCAESA+S9jkoHCAISA+mrmEoKCAMSBuacgOWkpw=="
+        "CsoFCgwKAmMxEgZib290LTESQQgCEiQKGOafpeS4gOS4i+acgOi\/keeahOaPkOS6pBAGGgbmiYvmnLpSEwgCEAIqDRABGgnlt7LlpITnkIZYwIQ9En4IAyJbCgJjMRIOc2VhcmNoX2hpc3RvcnkaD+acgOi\/keeahOaPkOS6pCACKifmnIDov5HkuInnrJTpg73mmK\/miYvmnLrpgaXmjqfnmoTmlLnliqgyCee\/u+iusOW9lVIdCAMQAhgDIhUIAxIP5bey5p+l6ZiFIDIg6aG5GAESZggEIkMKAmMyEg5zZWFyY2hfaGlzdG9yeRoS5rKh5o6o6YCB55qE5o+Q5LqkIAIqDOmDveaOqOmAgeS6hjIJ57+76K6w5b2VUh0IAxACGAMiFQgDEg\/lt7Lmn6XpmIUgMiDpobkYARJHCAUaOQo35pyA6L+R5LiJ56yU6YO95piv5omL5py66YGl5o6n55qE5pS55YqoLOmDveW3suaOqOmAgeOAglIECAIQAljAhD0SLwgGEhIKBuiwouiwohAGGgbmiYvmnLpSEwgCEAYqDRABGgnlt7LlpITnkIZYwIQ9EhwIBxoOCgzkuI3lrqLmsJTjgIJSBAgCEAZYwIQ9GAEwATgBQl4IAxIM5Y+q6K+76KeE5YiSGkzlj6rnnIvlsY\/luZXjgIHor7vlm77jgIHmn6Xmjqfku7bjgIHmn6XlupTnlKjjgIHmiZPlvIDlupTnlKgs5Yir55qE6YO95LiN5YGaQjoIARIG5qCH5YeGGi7opoHnoa7orqTnmoTliqjkvZzlvLnlrqHmibnljaEs5YW25L2Z55u05o6l5YGaQjcIAhIM6Ieq5Yqo5pS+6KGMGiXopoHnoa7orqTnmoTliqjkvZzkuZ\/kuI3pl64s55u05o6l5YGaSgcIARID5L2OSgcIAhID6auYSgoIAxIG5pyA5aSn"
       ],
       "note" : "开流:首条是整份,只带末尾一页,前面还有",
       "open" : {
@@ -208,7 +206,6 @@
               "markLabel" : "待处理",
               "timeMs" : "1000000",
               "user" : {
-                "plainText" : "帮我把这一段整理成三点",
                 "source" : "SOURCE_PHONE",
                 "sourceLabel" : "手机",
                 "text" : "帮我把这一段整理成三点"
@@ -218,7 +215,7 @@
         }
       ],
       "events_b64" : [
-        "EnwKeAgIElAKIeW4ruaIkeaKiui\/meS4gOauteaVtOeQhuaIkOS4ieeCuRAGGgbmiYvmnLoqIeW4ruaIkeaKiui\/meS4gOauteaVtOeQhuaIkOS4ieeCuUABSgnlvoXlpITnkIZSEQgCEAgqCxoJ5bey5aSE55CGWMCEPRAH"
+        "ElkKVQgIEi0KIeW4ruaIkeaKiui\/meS4gOauteaVtOeQhuaIkOS4ieeCuRAGGgbmiYvmnLpAAUoJ5b6F5aSE55CGUhEIAhAIKgsaCeW3suWkhOeQhljAhD0QBw=="
       ],
       "note" : "手机发了一句:进收件口,先以「待处理」的行上屏"
     },
@@ -253,7 +250,6 @@
             "id" : "8",
             "timeMs" : "1000000",
             "user" : {
-              "plainText" : "帮我把这一段整理成三点",
               "source" : "SOURCE_PHONE",
               "sourceLabel" : "手机",
               "text" : "帮我把这一段整理成三点"
@@ -262,7 +258,7 @@
         }
       ],
       "events_b64" : [
-        "GmsICBJQCiHluK7miJHmiorov5nkuIDmrrXmlbTnkIbmiJDkuInngrkQBhoG5omL5py6KiHluK7miJHmiorov5nkuIDmrrXmlbTnkIbmiJDkuInngrlSEQgCEAgqCxoJ5bey5aSE55CGWMCEPQ=="
+        "GkgICBItCiHluK7miJHmiorov5nkuIDmrrXmlbTnkIbmiJDkuInngrkQBhoG5omL5py6UhEIAhAIKgsaCeW3suWkhOeQhljAhD0="
       ],
       "note" : "主 Agent 读走那句话:入账成日志行,行上的「待处理」标记去掉"
     },
@@ -298,7 +294,6 @@
             "id" : "8",
             "timeMs" : "1000000",
             "user" : {
-              "plainText" : "帮我把这一段整理成三点",
               "source" : "SOURCE_PHONE",
               "sourceLabel" : "手机",
               "text" : "帮我把这一段整理成三点"
@@ -310,7 +305,7 @@
         }
       ],
       "events_b64" : [
-        "GmYICBJQCiHluK7miJHmiorov5nkuIDmrrXmlbTnkIbmiJDkuInngrkQBhoG5omL5py6KiHluK7miJHmiorov5nkuIDmrrXmlbTnkIbmiJDkuInngrlSDAgCEAgqBggBIMCEPVjAhD0=",
+        "GkMICBItCiHluK7miJHmiorov5nkuIDmrrXmlbTnkIbmiJDkuInngrkQBhoG5omL5py6UgwIAhAIKgYIASDAhD1YwIQ9",
         "OAE="
       ],
       "note" : "主 Agent 开跑:这一轮的组头转成正在跑、带起跑时刻"
@@ -763,7 +758,6 @@
             "id" : "8",
             "timeMs" : "1000000",
             "user" : {
-              "plainText" : "帮我把这一段整理成三点",
               "source" : "SOURCE_PHONE",
               "sourceLabel" : "手机",
               "text" : "帮我把这一段整理成三点"
@@ -803,7 +797,7 @@
         }
       ],
       "events_b64" : [
-        "GnMICBJQCiHluK7miJHmiorov5nkuIDmrrXmlbTnkIbmiJDkuInngrkQBhoG5omL5py6KiHluK7miJHmiorov5nkuIDmrrXmlbTnkIbmiJDkuInngrlSGQgCEAgqExABGg\/lt7Llt6XkvZwgMSDnp5JYwIQ9",
+        "GlAICBItCiHluK7miJHmiorov5nkuIDmrrXmlbTnkIbmiJDkuInngrkQBhoG5omL5py6UhkIAhAIKhMQARoP5bey5bel5L2cIDEg56eSWMCEPQ==",
         "GkEIDBozCjHmlbTnkIbmiJDkuInngrk66KaB54K544CB5Lit5b+D5Y+l44CB5LiL5LiA5q2l44CCUgQIAhAIWMCEPQ==",
         "EiwKKAj+\/\/\/\/\/\/\/\/\/\/8BKhUKE+WHuumUmTrmqKHlnovotoXml7ZSBAgCEAgQDA==",
         "OAA="
@@ -854,7 +848,6 @@
               },
               "timeMs" : "1000000",
               "user" : {
-                "plainText" : "帮我看一眼今天的日程",
                 "source" : "SOURCE_PHONE",
                 "sourceLabel" : "手机",
                 "text" : "帮我看一眼今天的日程"
@@ -872,7 +865,7 @@
             }
           ]
         },
-        "reply_b64" : "CmMSSgoe5biu5oiR55yL5LiA55y85LuK5aSp55qE5pel56iLEAYaBuaJi+acuioe5biu5oiR55yL5LiA55y85LuK5aSp55qE5pel56iLUhEIAioNEAEaCeW3suWkhOeQhljAhD0KPwgBGjMKMeS4i+WNiOS4ieeCueacieS4gOS4quivhOWuoSzlhbbkvZnmsqHmnInlronmjpLjgIJSAggCWMCEPQ==",
+        "reply_b64" : "CkMSKgoe5biu5oiR55yL5LiA55y85LuK5aSp55qE5pel56iLEAYaBuaJi+aculIRCAIqDRABGgnlt7LlpITnkIZYwIQ9Cj8IARozCjHkuIvljYjkuInngrnmnInkuIDkuKror4TlrqEs5YW25L2Z5rKh5pyJ5a6J5o6S44CCUgIIAljAhD0=",
         "request" : {
           "beforeId" : "2",
           "generation" : {
@@ -963,7 +956,6 @@
               "markLabel" : "待发送",
               "timeMs" : "1000000",
               "user" : {
-                "plainText" : "先攒着的一句",
                 "source" : "SOURCE_PHONE",
                 "sourceLabel" : "手机",
                 "text" : "先攒着的一句"
@@ -973,7 +965,7 @@
         }
       ],
       "events_b64" : [
-        "EnkKbAj9\/\/\/\/\/\/\/\/\/\/8BEjIKEuWFiOaUkuedgOeahOS4gOWPpRAGGgbmiYvmnLoqEuWFiOaUkuedgOeahOS4gOWPpUADSgnlvoXlj5HpgIFSGggCEP3\/\/\/\/\/\/\/\/\/\/wEqCxoJ5bey5aSE55CGWMCEPRD+\/\/\/\/\/\/\/\/\/\/8B"
+        "EmUKWAj9\/\/\/\/\/\/\/\/\/\/8BEh4KEuWFiOaUkuedgOeahOS4gOWPpRAGGgbmiYvmnLpAA0oJ5b6F5Y+R6YCBUhoIAhD9\/\/\/\/\/\/\/\/\/\/8BKgsaCeW3suWkhOeQhljAhD0Q\/v\/\/\/\/\/\/\/\/\/\/AQ=="
       ],
       "note" : "启动期攒着的话上屏:标「待发送」"
     },

@@ -11,6 +11,14 @@ import GRPCNIOTransportHTTP2
 protocol RemoteServiceLifecycle: Sendable {
     /// 停机收尾:在途的流以 UNAVAILABLE 收尾,订阅清掉;再调一次无妨
     func shutdown()
+
+    /// 现在有效的是哪份配对(``RemoteCaller/pairing(of:)``),换令牌、开关监听时由 ``RemoteBridge`` 告诉;nil = 没在听。
+    /// 按配对记账的服务才要管:旧配对的调用可能在换完令牌之后才走到服务里。幂等
+    func pairingChanged(to pairing: String?)
+}
+
+extension RemoteServiceLifecycle {
+    func pairingChanged(to pairing: String?) {}
 }
 
 public struct RemoteServer: Sendable {
@@ -49,6 +57,9 @@ public struct RemoteServer: Sendable {
 
     /// 收方向最大消息字节(契约:两端 32 MiB)
     static let maxRequestPayloadBytes = 32 * 1024 * 1024
+    /// 一条连接上同时开着的调用。手机只用一条连接,平时是三条常开的流(对话、任务、放行),
+    /// 忙的时候再加上传 3、缩略图 16、几个一问一答的,不到 30;100 是 RFC 9113 建议的下限。超出的在客户端排队,不会报错
+    static let maxConcurrentStreams = 100
     /// 起 server 与等监听地址的整体重试次数(照 herdr BridgeServer.start 的 5 次)
     static let startAttempts = 5
 
@@ -92,6 +103,7 @@ public struct RemoteServer: Sendable {
                         )
                     )
                     transportConfig.connection.maxIdleTime = keepalive.maxIdleTime
+                    transportConfig.http2.maxConcurrentStreams = Self.maxConcurrentStreams
                     transportConfig.rpc.maxRequestPayloadSize = Self.maxRequestPayloadBytes
                 }
             )
