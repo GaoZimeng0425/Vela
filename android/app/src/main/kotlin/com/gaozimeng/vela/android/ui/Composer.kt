@@ -468,8 +468,7 @@ internal fun ComposerBar(
                             }
                             setField(it)
                         },
-                        // 收起时只露一行;展开后最多长到这么多行,再多的在里面滚
-                        maxLines = if (tall) COMPOSER_MAX_LINES else 1,
+                        collapsed = !tall,
                         // 点输入框是要打字了,换挡的小卡让开
                         onTouch = { closeCard() },
                         modifier =
@@ -493,6 +492,3 @@ internal fun ComposerBar(
         )
     }
 }
-
-/** 输入条展开后输入框最多长到这么多行 */
-private const val COMPOSER_MAX_LINES = 6

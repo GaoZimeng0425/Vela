@@ -28,7 +28,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.chat.ChatNotice
 import com.gaozimeng.vela.android.chat.FeedItem
-import com.gaozimeng.vela.android.proto.Attachment
 import com.gaozimeng.vela.android.proto.InputMark
 import com.gaozimeng.vela.android.proto.Row
 import com.gaozimeng.vela.android.proto.Source
@@ -137,7 +136,7 @@ private fun RowView(
             UserBubble(
                 // 带附件的话读 plain_text:text 末尾夹着给旧手机看的附件名
                 text = if (row.user.attachmentsCount > 0) row.user.plainText else row.user.text,
-                attachments = row.user.attachmentsList,
+                attachments = { if (row.user.attachmentsCount > 0) MessageAttachments(row.user.attachmentsList) },
                 // 来源不是「手机」「打字」才标(Mac 的做法);名字用 Mac 下发的 source_label
                 sourceLabel =
                 if (row.user.source == Source.SOURCE_PHONE || row.user.source == Source.SOURCE_TEXT) {
@@ -221,7 +220,8 @@ internal fun UserBubble(
     modifier: Modifier = Modifier,
     selectable: Boolean = false,
     time: String? = null,
-    attachments: List<Attachment> = emptyList(),
+    /** 气泡上方那一叠附件;没带的什么都不画 */
+    attachments: @Composable () -> Unit = {},
 ) {
     val footnote = footnoteLine(markLabel, sourceLabel, time)
     Row(modifier.fillMaxWidth()) {
@@ -232,7 +232,7 @@ internal fun UserBubble(
             verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp),
         ) {
             // 附件各是一项(图点得开),不并进下面那一项里
-            if (attachments.isNotEmpty()) MessageAttachments(attachments)
+            attachments()
             // 话与下面那一行念成一项
             Column(
                 if (time == null) Modifier else Modifier.semantics(mergeDescendants = true) {},

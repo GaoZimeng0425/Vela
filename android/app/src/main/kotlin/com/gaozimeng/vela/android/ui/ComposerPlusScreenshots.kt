@@ -1,5 +1,6 @@
 package com.gaozimeng.vela.android.ui
 
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -7,9 +8,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.attach.AttachmentUploader
@@ -31,7 +35,9 @@ import com.gaozimeng.vela.android.ui.theme.VelaTheme
 import com.gaozimeng.vela.android.voice.DictationController
 import com.gaozimeng.vela.android.voice.DictationEngine
 import com.gaozimeng.vela.android.voice.DictationListener
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import java.io.File
 
 /**
  * 「+」菜单、从它点开的弹窗与附件块给截图回归用,照用户那台手机画:Android 11、432dp 宽、字体 0.91 倍。
@@ -146,6 +152,12 @@ internal fun PhoneSkillsPreview() {
     OnPhone(card = ComposerCard.Skills)
 }
 
+@Preview(name = "Phone · Collapsed draft", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP, fontScale = PHONE_FONT, apiLevel = PHONE_API)
+@Composable
+internal fun PhoneCollapsedDraftPreview() {
+    OnPhone(initialText = "帮我把这周的周报写了吧,顺带看看报价单")
+}
+
 /** 传着、好了、没传上各一个:发送键点不了,下面写着原因 */
 @Preview(name = "Phone · Many skills", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP, fontScale = PHONE_FONT, apiLevel = PHONE_API)
 @Composable
@@ -161,18 +173,33 @@ internal fun PhoneManySkillsPreview() {
 @Preview(name = "Phone · Pending with attachments", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP, fontScale = PHONE_FONT, apiLevel = PHONE_API)
 @Composable
 internal fun PhonePendingAttachmentsPreview() {
+    val context = LocalContext.current
+    // 现画一张图存进缓存:排着的那句画的是手机上的拷贝,没有文件就只剩图标
+    val picture =
+        remember {
+            File(context.cacheDir, "preview-picture.png").also { file ->
+                val bitmap = Bitmap.createBitmap(PICTURE_WIDTH, PICTURE_HEIGHT, Bitmap.Config.ARGB_8888)
+                bitmap.eraseColor(VelaColors.fillActive.toArgb())
+                file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+        }
     val files =
         listOf(
-            PendingAttachment("p1", "截图.png", isImage = true, path = "/nowhere/p1"),
+            PendingAttachment("p1", "截图.png", isImage = true, path = picture.path),
             PendingAttachment("p2", "报价单.pdf", path = "/nowhere/p2"),
         )
     VelaTheme {
-        Column(Modifier.fillMaxSize().background(VelaColors.backdrop).padding(DesignTokens.Spacing.lg.dp)) {
-            PendingBubble(PendingSend("a", "看看这两样", attachments = files), onResend = {}, onDiscard = {})
-            PendingBubble(PendingSend("b", "", attachments = files.take(1), state = SendState.Sending), onResend = {}, onDiscard = {})
+        CompositionLocalProvider(LocalDecodeOn provides Dispatchers.Unconfined) {
+            Column(Modifier.fillMaxSize().background(VelaColors.backdrop).padding(DesignTokens.Spacing.lg.dp)) {
+                PendingBubble(PendingSend("a", "看看这两样", attachments = files), onResend = {}, onDiscard = {})
+                PendingBubble(PendingSend("b", "", attachments = files.take(1), state = SendState.Uploading, progress = HALF), onResend = {}, onDiscard = {})
+            }
         }
     }
 }
+
+private const val PICTURE_WIDTH = 480
+private const val PICTURE_HEIGHT = 320
 
 @Preview(name = "Phone · Attachments", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP, fontScale = PHONE_FONT, apiLevel = PHONE_API)
 @Composable

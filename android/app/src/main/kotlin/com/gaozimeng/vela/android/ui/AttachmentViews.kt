@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -25,6 +26,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -38,7 +40,6 @@ import com.gaozimeng.vela.android.data.ThumbnailLoader
 import com.gaozimeng.vela.android.proto.Attachment
 import com.gaozimeng.vela.android.proto.AttachmentKind
 import com.gaozimeng.vela.android.ui.components.PressTarget
-import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.Hairline
 import com.gaozimeng.vela.android.ui.theme.TouchTarget
@@ -55,19 +56,42 @@ val LocalOpenPicture = compositionLocalOf<(Attachment) -> Unit> { {} }
 /** 一句话带的附件:靠右,一件一行,排在气泡上方(docs/design/chat-window.md「消息列表」) */
 @Composable
 internal fun MessageAttachments(attachments: List<Attachment>) {
-    Column(
-        horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp),
-    ) {
-        attachments.forEach { attachment ->
-            val loader = LocalThumbnails.current
-            if (loader == null || attachment.thumbnailId.isEmpty()) {
-                FileChip(attachment)
-            } else {
-                Picture(attachment, loader)
-            }
-        }
+    AttachmentColumn {
+        attachments.forEach { SentAttachment(it) }
     }
+}
+
+/** 气泡上方那一叠的摆法;送到的与还没送到的同一个 */
+@Composable
+internal fun AttachmentColumn(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(modifier, horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp), content = content)
+}
+
+/** 送到了的一件:图找 Mac 要缩略图([LocalThumbnails]) */
+@Composable
+private fun SentAttachment(attachment: Attachment) {
+    val kind =
+        when (attachment.kind) {
+            AttachmentKind.ATTACHMENT_KIND_FOLDER -> FileKind.Folder
+            AttachmentKind.ATTACHMENT_KIND_IMAGE -> FileKind.Image
+            else -> fileKind(attachment.name)
+        }
+    val loader = LocalThumbnails.current
+    if (loader == null || attachment.thumbnailId.isEmpty()) return AttachmentPiece(kind, attachment.name)
+    val thumbnail = rememberThumbnail(loader, attachment.thumbnailId, THUMBNAIL_EDGE)
+    val bitmap = (thumbnail as? Thumbnail.Image)?.bitmap
+    val picture = remember(bitmap) { bitmap?.asImageBitmap() }
+    val open = LocalOpenPicture.current
+    AttachmentPiece(
+        kind = kind,
+        name = attachment.name,
+        picture = picture,
+        framed = thumbnail != Thumbnail.Gone,
+        onClick = { if (picture != null) open(attachment) },
+    )
 }
 
 /** 这张缩略图现在的样子,null 是还在取;连接换了而还没取到的,再要一次。离开屏幕时协程取消,在途的调用跟着停 */
@@ -88,64 +112,54 @@ internal fun rememberThumbnail(
 }
 
 /**
- * 一张图。图的长宽比取到之前不知道,所以高定死 [PictureHeight]、只有宽跟着图走:到没到列表都不挪。
- * 太宽太窄的裁掉多出来的,整张点开看。
+ * 对话里一件附件的样子。[framed] 是带图框的:框高定死 [PictureHeight]、只有宽跟着图走,图到没到列表都不挪,
+ * 太宽太窄的裁掉多出来的;图还没到时框里写图标加名字。不带框的是图标加名字的一块。[onClick] 只有点得开的给
  */
 @Composable
-private fun Picture(
-    attachment: Attachment,
-    loader: ThumbnailLoader,
+internal fun AttachmentPiece(
+    kind: FileKind,
+    name: String,
+    picture: ImageBitmap? = null,
+    framed: Boolean = false,
+    onClick: (() -> Unit)? = null,
 ) {
-    val thumbnail = rememberThumbnail(loader, attachment.thumbnailId, THUMBNAIL_EDGE)
-    if (thumbnail == Thumbnail.Gone) return FileChip(attachment)
     val shape = RoundedCornerShape(DesignTokens.Radius.md.dp)
-    val open = LocalOpenPicture.current
-    val bitmap = (thumbnail as? Thumbnail.Image)?.bitmap
+    val surface = Modifier.background(VelaColors.fill, shape).border(Hairline, VelaColors.glassEdge, shape)
+    if (!framed) {
+        FileLabel(
+            kind,
+            name,
+            surface.padding(DesignTokens.Spacing.sm.dp).clearAndSetSemantics { contentDescription = "附件 $name" },
+        )
+        return
+    }
     val width =
-        bitmap?.let { (PictureHeight * it.width.toFloat() / it.height).coerceIn(PictureMinWidth, PictureMaxWidth) }
+        picture?.let { (PictureHeight * it.width.toFloat() / it.height).coerceIn(PictureMinWidth, PictureMaxWidth) }
             ?: PictureMaxWidth
-    PressTarget(onClick = { if (bitmap != null) open(attachment) }, onClickLabel = "看大图") {
+    val frame: @Composable () -> Unit = {
         Box(
             Modifier
                 .width(width)
                 .height(PictureHeight)
                 .clip(shape)
-                .background(VelaColors.fill)
-                .border(Hairline, VelaColors.glassEdge, shape)
-                .semantics { contentDescription = "附件 ${attachment.name}" },
+                .then(surface)
+                .semantics { contentDescription = "附件 $name" },
             contentAlignment = Alignment.Center,
         ) {
-            if (bitmap == null) {
-                FileLabel(attachment)
+            if (picture == null) {
+                FileLabel(kind, name)
             } else {
-                Image(
-                    bitmap = remember(bitmap) { bitmap.asImageBitmap() },
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(width, PictureHeight),
-                )
+                Image(picture, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(width, PictureHeight))
             }
         }
     }
-}
-
-/** 图标加名字的一块:文件、文件夹、出不了缩略图的图 */
-@Composable
-private fun FileChip(attachment: Attachment) {
-    val shape = RoundedCornerShape(DesignTokens.Radius.md.dp)
-    FileLabel(
-        attachment,
-        Modifier
-            .background(VelaColors.fill, shape)
-            .border(Hairline, VelaColors.glassEdge, shape)
-            .padding(DesignTokens.Spacing.sm.dp)
-            .clearAndSetSemantics { contentDescription = "附件 ${attachment.name}" },
-    )
+    if (onClick == null) frame() else PressTarget(onClick = onClick, onClickLabel = "看大图") { frame() }
 }
 
 @Composable
 private fun FileLabel(
-    attachment: Attachment,
+    kind: FileKind,
+    name: String,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -154,14 +168,13 @@ private fun FileLabel(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            imageVector =
-            if (attachment.kind == AttachmentKind.ATTACHMENT_KIND_FOLDER) MaterialSymbols.Folder else MaterialSymbols.Description,
+            imageVector = kind.icon,
             contentDescription = null,
             tint = VelaColors.textSecondary,
             modifier = Modifier.size(iconSize(DesignTokens.Typography.iconMd)),
         )
         Text(
-            text = attachment.name,
+            text = name,
             style = VelaType.label,
             color = VelaColors.primary,
             maxLines = 1,
@@ -174,6 +187,6 @@ private fun FileLabel(
 internal const val THUMBNAIL_EDGE = 512
 
 /** 缩略图的框:高 140、宽 44 到 180,同 Mac 的上限与短边下限 */
-private val PictureHeight = TouchTarget * 2 + DesignTokens.Spacing.xxl.dp + DesignTokens.Spacing.xl.dp
+internal val PictureHeight = TouchTarget * 2 + DesignTokens.Spacing.xxl.dp + DesignTokens.Spacing.xl.dp
 private val PictureMaxWidth = TouchTarget * 3 + DesignTokens.Spacing.xxl.dp + DesignTokens.Spacing.md.dp
 private val PictureMinWidth = TouchTarget - DesignTokens.Spacing.xs.dp

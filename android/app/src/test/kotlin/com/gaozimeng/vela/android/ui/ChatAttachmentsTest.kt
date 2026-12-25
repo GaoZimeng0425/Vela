@@ -5,12 +5,14 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -20,6 +22,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import com.gaozimeng.vela.android.chat.ConversationState
+import com.gaozimeng.vela.android.chat.PendingAttachment
+import com.gaozimeng.vela.android.chat.PendingSend
 import com.gaozimeng.vela.android.data.ThumbnailCache
 import com.gaozimeng.vela.android.data.ThumbnailFetch
 import com.gaozimeng.vela.android.data.ThumbnailLoader
@@ -237,6 +241,47 @@ class ChatAttachmentsTest {
         compose.runOnUiThread { ShadowDialog.getLatestDialog().onBackPressed() }
         compose.waitForIdle()
         compose.onNodeWithTag("image-viewer").assertDoesNotExist()
+    }
+
+    /** 排着的那句与送到的那句:附件同样大小、靠同一条右边,发出那一刻不跳 */
+    @Test
+    fun aPendingAttachmentSitsExactlyLikeTheSentOne() {
+        answer.complete(ThumbnailFetch.Got(picture()))
+        val photoFile = tmp.newFile("local.jpg").apply { writeBytes(picture()) }
+        val pendingFiles =
+            listOf(
+                PendingAttachment("p1", "示意图.png", isImage = true, path = photoFile.path),
+                PendingAttachment("p2", "报价单.pdf", path = "/nowhere"),
+            )
+        val sentFiles = arrayOf(photo(), attachment("报价单.pdf", AttachmentKind.ATTACHMENT_KIND_FILE))
+        val loader =
+            ThumbnailLoader(
+                fetch = { _, _ -> answer.await() },
+                cache = ThumbnailCache(File(tmp.root, "thumbs"), 1_000_000),
+                online = MutableStateFlow<Any?>(Unit),
+                io = Dispatchers.Unconfined,
+            )
+        compose.setContent {
+            VelaTheme {
+                CompositionLocalProvider(LocalThumbnails provides loader) {
+                    Column {
+                        UserBubble("看看", null, null, attachments = { MessageAttachments(sentFiles.toList()) })
+                        PendingBubble(PendingSend("r", "看看", attachments = pendingFiles), onResend = {}, onDiscard = {})
+                    }
+                }
+            }
+        }
+
+        for (name in listOf("示意图.png", "报价单.pdf")) {
+            val both = compose.onAllNodesWithContentDescription("附件 $name")
+            compose.waitUntil(timeoutMillis = 5_000) {
+                val widths = both.fetchSemanticsNodes().map { it.size.width }
+                widths.size == 2 && widths.toSet().size == 1
+            }
+            val (sent, pending) = both.fetchSemanticsNodes().map { it.boundsInRoot }
+            assertEquals(sent.height, pending.height, 0.5f)
+            assertEquals(sent.right, pending.right, 0.5f)
+        }
     }
 
     @Test

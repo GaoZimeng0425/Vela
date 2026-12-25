@@ -143,7 +143,7 @@ private fun AttachmentTile(
 }
 
 @Composable
-internal fun Thumbnail(
+private fun Thumbnail(
     uri: Uri,
     name: String,
 ) {
@@ -168,7 +168,7 @@ internal fun Thumbnail(
 }
 
 /** 缩到短边够填满一块;读不了(权限收回、不是图)回 null,画图标 */
-private fun Context.decodeThumbnail(
+internal fun Context.decodeThumbnail(
     uri: Uri,
     pixels: Int,
 ): ImageBitmap? =

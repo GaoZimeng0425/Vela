@@ -102,6 +102,20 @@ class ChatComposerTest {
         compose.onNodeWithTag("composer-field").assertTextContains("草稿")
     }
 
+    /** 收起只有一行:草稿从开头显示、末尾省略号;回到编辑就照旧 */
+    @Test
+    fun aCollapsedDraftShowsItsBeginning() {
+        type("帮我把这周的周报写了吧,顺带看看报价单")
+        compose.onNodeWithTag("composer-draft-line", useUnmergedTree = true).assertDoesNotExist()
+
+        compose.onRoot().performTouchInput { click(center.copy(y = height * 0.3f)) }
+        compose.onNodeWithTag("composer-draft-line", useUnmergedTree = true).assertIsDisplayed()
+
+        compose.onNodeWithTag("composer-field").performClick()
+        compose.onNodeWithTag("composer-field").assertIsFocused()
+        compose.onNodeWithTag("composer-draft-line", useUnmergedTree = true).assertDoesNotExist()
+    }
+
     @Test
     fun hidingTheKeyboardEndsEditing() {
         type("草稿")

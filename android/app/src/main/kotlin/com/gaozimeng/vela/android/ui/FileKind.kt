@@ -7,6 +7,9 @@ import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
 internal enum class FileKind(val icon: ImageVector) {
     Image(MaterialSymbols.Image),
     Document(MaterialSymbols.Description),
+
+    /** 只有 Mac 那边说了是文件夹才用,不按后缀认 */
+    Folder(MaterialSymbols.Folder),
     Media(MaterialSymbols.Movie),
     Archive(MaterialSymbols.FolderZip),
     Other(MaterialSymbols.Draft),
