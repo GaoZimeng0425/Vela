@@ -106,34 +106,60 @@ class ChatModelTest {
             assertEquals(requestId, mac.sendRequests.single().clientRequestId)
         }
 
-    /** 一直发不出去(超时重发一次也不成):占位撤掉,给一句提示 */
+    /** 没等到回执:话留在列表里,用同一个编号接着试,Mac 收下就撤 */
     @Test
-    fun aSendThatKeepsFailingWithdrawsAndReports() =
+    fun aSendWithoutAReceiptStaysAndIsTriedAgain() =
         runBlocking {
             mac.sendAnswer = FakeConversationMac.SendAnswer.Unavailable
 
             model.send("你好")
 
-            awaitUntil { model.notice.value == ChatNotice.SendFailed }
-            assertTrue(model.pending.value.isEmpty())
-            assertEquals("同一个编号重发了一次", 2, mac.sendRequests.size)
-            assertEquals(
-                mac.sendRequests[0].clientRequestId,
-                mac.sendRequests[1].clientRequestId,
-            )
+            awaitUntil { mac.sendRequests.size >= 3 }
+            assertEquals(listOf("你好"), model.pending.value.map { it.text })
+            mac.sendAnswer = FakeConversationMac.SendAnswer.Ok
+            awaitUntil { model.pending.value.isEmpty() }
+            assertEquals("都是同一个编号", 1, mac.sendRequests.map { it.clientRequestId }.toSet().size)
         }
 
-    /** 服务端拒了(bad_request):不重发,如实提示 */
+    /** 服务端拒了(bad_request):字留着,不自动再发 */
     @Test
-    fun aRejectedSendIsReportedWithoutRetrying() =
+    fun aRejectedSendKeepsItsWordsWithoutRetrying() =
         runBlocking {
             mac.sendAnswer = FakeConversationMac.SendAnswer.BadRequest
 
             model.send("你好")
 
-            awaitUntil { model.notice.value == ChatNotice.SendRejected }
-            assertTrue(model.pending.value.isEmpty())
+            awaitUntil { model.pending.value.singleOrNull()?.state == SendState.Rejected }
+            assertEquals("你好", model.pending.value.single().text)
+            assertTrue("说了原因", model.pending.value.single().reason.isNotEmpty())
+            delay(200)
             assertEquals("拒了就不重发", 1, mac.sendRequests.size)
+        }
+
+    /** 没连着时说的话:排着,连上就发 */
+    @Test
+    fun wordsSaidWhileOfflineGoOutOnceConnected() =
+        runBlocking {
+            link.stop()
+            awaitUntil { link.session.value == null }
+            model.send("你好")
+            delay(200)
+            assertEquals(SendState.Queued, model.pending.value.single().state)
+            assertEquals(0, mac.sendRequests.size)
+
+            mac.scripts += { observer ->
+                observer.onNext(
+                    com.gaozimeng.vela.android.proto.ConversationEvent
+                        .newBuilder()
+                        .setSnapshot(com.gaozimeng.vela.android.proto.ConversationSnapshot.getDefaultInstance())
+                        .build(),
+                )
+                mac.held += observer
+            }
+            link.start(Pairing("good-token", listOf("live:7791"), "测试的 Mac"))
+
+            awaitUntil { model.pending.value.isEmpty() }
+            assertEquals(listOf("你好"), mac.sendRequests.map { it.text })
         }
 
     /** 空话不发:占位也不上 */

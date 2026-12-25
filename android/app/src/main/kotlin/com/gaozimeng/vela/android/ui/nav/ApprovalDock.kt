@@ -1,0 +1,124 @@
+package com.gaozimeng.vela.android.ui.nav
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import com.gaozimeng.vela.android.Page
+import com.gaozimeng.vela.android.approvals.ApprovalNotice
+import com.gaozimeng.vela.android.approvals.ApprovalState
+import com.gaozimeng.vela.android.proto.ApprovalDecision
+import com.gaozimeng.vela.android.proto.ApprovalRequest
+import com.gaozimeng.vela.android.ui.ApprovalStack
+import com.gaozimeng.vela.android.ui.components.BottomPanel
+import com.gaozimeng.vela.android.ui.theme.PROGRESS_THRESHOLD
+import com.gaozimeng.vela.android.ui.theme.velaSpatial
+
+/**
+ * 放行到哪一页都看得见、答得了(docs/design/approval-card.md「手机上的放行卡」):对话页自己在输入条上方摆着那一叠;
+ * 停在别的页上时,同一叠([ApprovalStack])从屏幕底升起来,答完、停够结局那句话再落下去。
+ */
+
+/**
+ * 停在 [page] 上时,已经挂在自己那张任务卡上的那些放行(编号):不在底部再出一遍。
+ * 看板与详情上一件任务一次只挂一张(最早的那张),同一件任务后面的照样从底部出。
+ * [onBoard] 是看板上有卡的任务号,[known] 是详情页拿得出卡的任务号(还在读取的不算)。
+ */
+internal fun approvalsOnOwnCards(
+    page: Page,
+    pending: List<ApprovalRequest>,
+    onBoard: Set<String>,
+    known: Set<String>,
+): Set<String> {
+    val firsts = pending.distinctBy { it.taskId }
+    return when (page) {
+        is Page.Board -> firsts.filter { it.taskId in onBoard }
+        is Page.TaskDetail -> firsts.filter { it.taskId == page.taskId && it.taskId in known }
+        else -> emptyList()
+    }.mapTo(HashSet()) { it.requestId }
+}
+
+/** 这一页自己就有那一叠(对话页),或者根本没连着 Mac(还没配对):底部不出 */
+internal fun hasOwnApprovals(page: Page): Boolean =
+    when (page) {
+        Page.Loading, Page.Start, is Page.Chat -> true
+        Page.Scan, is Page.Status, is Page.Board, is Page.TaskDetail, is Page.Conversations -> false
+    }
+
+/**
+ * 底部那一叠要出的:挂着的去掉已经在自己卡上的([onCards]);结局只留 [shown] 里出过的那几张
+ * (在卡上答掉的,卡自己会变,不再从底部冒一句)。
+ */
+internal fun ApprovalState.forDock(
+    onCards: Set<String>,
+    shown: Set<String>,
+): ApprovalState =
+    copy(
+        pending = pending.filter { it.requestId !in onCards },
+        endings = endings.filter { it.resolved.requestId in shown },
+    )
+
+/** 底部那一叠。[state] 已经去掉了挂在自己卡上的;[visible] 为假(回到对话页)时落下去 */
+@Composable
+internal fun ApprovalDock(
+    state: ApprovalState,
+    visible: Boolean,
+    answeringIds: Set<String>,
+    notice: ApprovalNotice?,
+    onAnswer: (String, ApprovalDecision) -> Unit,
+    onDismissNotice: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** 从通知点进来的那张,亮一亮 */
+    highlightId: String? = null,
+    now: Long = System.currentTimeMillis(),
+) {
+    val wanted = visible && (state.pending.isNotEmpty() || state.endings.isNotEmpty() || notice != null)
+    // 往下落的时候状态里多半已经空了:留着最后的样子落完
+    val last = remember { LastShown() }
+    if (wanted) {
+        last.state = state
+        last.notice = notice
+    }
+    val risen by animateFloatAsState(if (wanted) 1f else 0f, velaSpatial(), PROGRESS_THRESHOLD, label = "approvalDock")
+    if (!wanted && risen <= 0f) return
+
+    BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        val tallest = maxHeight * DOCK_MAX_FRACTION
+        BottomPanel(
+            // 面板自己的地方接住点击,不漏给底下的页
+            modifier = Modifier.pointerInput(Unit) { detectTapGestures {} }.testTag("approval-dock"),
+            risen = { risen },
+        ) {
+            Box(Modifier.heightIn(max = tallest).verticalScroll(rememberScrollState())) {
+                ApprovalStack(
+                    state = last.state,
+                    answeringIds = answeringIds,
+                    onAnswer = onAnswer,
+                    onDismissNotice = onDismissNotice,
+                    notice = last.notice,
+                    highlightId = highlightId,
+                    now = now,
+                )
+            }
+        }
+    }
+}
+
+private class LastShown {
+    var state = ApprovalState()
+    var notice: ApprovalNotice? = null
+}
+
+/** 那一叠最高占屏幕的这么多:上面总露得出原来那一页 */
+private const val DOCK_MAX_FRACTION = 0.7f

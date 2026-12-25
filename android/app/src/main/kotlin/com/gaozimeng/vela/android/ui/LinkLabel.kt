@@ -12,69 +12,71 @@ data class LinkLabel(
 )
 
 /**
- * 连接状态怎么说给人听。用词照 CONTEXT.md:「配对」「配对码」「「手机」页」;
- * 出错说出了什么(DESIGN.md「Voice & Content Strategy」的「空与错」)
+ * 「连接设备」页怎么说连接状态。用词照 CONTEXT.md:「配对」「配对码」「「手机」页」;
+ * 出错说出了什么(DESIGN.md「Voice & Content Strategy」的「空与错」)。
+ * [LinkState.Unpaired] 在配对过之后只出现在退到后台的那一瞬,按正在连说
  */
 fun linkLabel(state: LinkState, now: Long = System.currentTimeMillis()): LinkLabel =
     when (state) {
-        is LinkState.Unpaired -> LinkLabel("还没配对", "在 Mac 上打开 Vela 设置的「手机」页,扫那里的二维码", Tone.Idle)
-        is LinkState.Connecting ->
-            LinkLabel(
-                "连接中",
-                if (state.total > 1) {
-                    "正在连 ${state.address}(第 ${state.index} 个地址,共 ${state.total} 个)"
-                } else {
-                    "正在连 ${state.address}"
-                },
-                Tone.Busy,
-            )
+        LinkState.Unpaired, is LinkState.Connecting ->
+            LinkLabel("正在连接", "正在找这台 Mac,它的几个地址一起试", Tone.Busy)
 
-        is LinkState.Connected -> LinkLabel("连着", "已连接 ${durationText(now - state.since)}", Tone.Ok)
+        is LinkState.Connected -> LinkLabel("已连接", "说的话、任务和放行都走这台 Mac", Tone.Ok)
+
+        LinkState.Disconnected ->
+            LinkLabel("已断开", "点「连上」之前,手机不会自己连回去,也收不到放行的通知", Tone.Idle)
+
         is LinkState.TokenRejected ->
             LinkLabel("配对已失效", "Mac 不再认这台手机。在 Mac 上打开 Vela 设置的「手机」页,重新扫码", Tone.Failed)
+
         is LinkState.Refused -> LinkLabel("Mac 不接受这个连接", state.reason, Tone.Failed)
-        is LinkState.Unreachable ->
-            LinkLabel(
-                "连不上",
-                if (state.tried > 1) {
-                    "${state.tried} 个地址都试过了,都没连上。Mac 醒着、和手机在同一个网络里时会自动连上"
-                } else {
-                    "这个地址没连上。Mac 醒着、和手机在同一个网络里时会自动连上"
-                },
-                Tone.Failed,
-            )
+
+        is LinkState.Unreachable -> {
+            val online = state.lastOnlineAt?.let { "${agoText(now - it)}还在线。" }.orEmpty()
+            LinkLabel("连不上", "${online}Mac 醒着、和手机在同一个网络里时会自动连上", Tone.Failed)
+        }
     }
 
-/**
- * 对话页顶栏的状态:连接状态,加上对话流自己的事。Mac 太旧(对话服务整个没注册)时
- * 如实说、不重开;连接停了一瞬(退到后台)按「连接中」显示,与连接状态页同。
- */
+/** 对话页顶栏的那一句([LinkLabel.detail]):短,不跳数字。对话服务整个没注册时如实说 Mac 太旧 */
 fun chatStatusLabel(
     state: LinkState,
     health: ConversationStream.Health,
     now: Long = System.currentTimeMillis(),
-): LinkLabel =
-    when {
-        health == ConversationStream.Health.MacTooOld ->
-            LinkLabel("Mac 太旧", "Mac 上的 Vela 版本太旧,不支持手机遥控。把 Mac 上的 Vela 升级后,这里就能看到对话", Tone.Failed)
+): LinkLabel {
+    val label = linkLabel(state, now)
+    return when {
+        health == ConversationStream.Health.MacTooOld -> LinkLabel("Mac 太旧", "Mac 上的 Vela 太旧,升级后才能看对话", Tone.Failed)
+        state is LinkState.Unreachable && state.lastOnlineAt != null ->
+            label.copy(detail = "连不上 · ${agoText(now - state.lastOnlineAt)}还在线")
+        state is LinkState.TokenRejected -> label.copy(detail = "配对已失效,要重新扫码")
+        label.tone == Tone.Busy -> label.copy(detail = "正在连接…")
+        else -> label.copy(detail = label.title)
+    }
+}
 
-        else ->
-            if (state == LinkState.Unpaired) {
-                LinkLabel("连接中", "正在连 Mac", Tone.Busy)
-            } else {
-                linkLabel(state, now)
-            }
+/**
+ * 列表空着的时候写什么。[known]:知道这场对话里有什么(连上过,或摆着上次存的那份)。
+ * 还不知道的时候不能说「还没有消息」
+ */
+fun emptyChatText(
+    known: Boolean,
+    state: LinkState,
+): String =
+    when {
+        known -> "还没有消息。在 Mac 上说一句,或在这里说一句,就开始了。"
+        state == LinkState.Disconnected -> "已断开。点「连上」,就能看到对话。"
+        state is LinkState.Connected -> "正在取对话…"
+        linkLabel(state).tone == Tone.Failed -> "连不上 Mac。连上之后,对话会出现在这里。"
+        else -> "正在连 Mac…"
     }
 
-/** 过了多久,照 DESIGN.md「Voice」的时间写法:不到一分钟写秒,再往上最多两节 */
-fun durationText(millis: Long): String {
-    val totalSeconds = (millis / 1000).coerceAtLeast(0)
-    val hours = totalSeconds / 3600
-    val minutes = totalSeconds / 60 % 60
-    val seconds = totalSeconds % 60
+/** 多久以前:只到分钟,免得数字一直跳 */
+fun agoText(millis: Long): String {
+    val minutes = millis / 60_000
     return when {
-        totalSeconds < 60 -> "$totalSeconds 秒"
-        hours > 0 -> "$hours 时 $minutes 分"
-        else -> "$minutes 分 $seconds 秒"
+        minutes < 1 -> "刚刚"
+        minutes < 60 -> "$minutes 分钟前"
+        minutes < 24 * 60 -> "${minutes / 60} 小时前"
+        else -> "${minutes / (24 * 60)} 天前"
     }
 }

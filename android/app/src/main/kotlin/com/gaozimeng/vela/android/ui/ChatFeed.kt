@@ -1,5 +1,6 @@
 package com.gaozimeng.vela.android.ui
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,9 +15,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,18 +42,17 @@ import com.gaozimeng.vela.android.ui.theme.Hairline
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
 import com.gaozimeng.vela.android.ui.theme.iconSize
+import com.gaozimeng.vela.android.ui.theme.velaSpatialFast
 
 /**
  * 消息列表的每一条怎么画([com.gaozimeng.vela.android.chat.buildFeed] 拼出来的 [FeedItem])。
- * 视觉概念照 Mac 对话窗口(docs/design/chat-window.md):用户的话靠右、回复靠左,对面留一截空当;
+ * 视觉概念照 Mac 对话窗口(docs/design/chat-window.md):用户的话靠右、对面留一截空当,回复占满宽度;
  * 过程收在组头下;工具组默认收起。数值只从 DesignTokens 取。
  */
 
 /** 本地提示的一句话(空与错:说出了什么,DESIGN.md「Voice & Content Strategy」) */
 fun noticeText(notice: ChatNotice): String =
     when (notice) {
-        ChatNotice.SendFailed -> "没发出去,请再说一次"
-        ChatNotice.SendRejected -> "出错:这句话没发出去,请再说一次"
         ChatNotice.StopFailed -> "没停下来,再试一次"
         is ChatNotice.Text -> notice.text
     }
@@ -67,6 +69,8 @@ fun FeedItemView(
     taskCard: (String) -> TaskCard? = { null },
     onOpenTask: (String) -> Unit = {},
     taskKinship: (TaskCard) -> TaskKinship = { TaskKinship.None },
+    onResend: (String) -> Unit = {},
+    onDiscard: (String) -> Unit = {},
 ) {
     when (item) {
         is FeedItem.RowItem -> RowView(item.row, modifier, now, taskCard, onOpenTask, taskKinship)
@@ -75,11 +79,9 @@ fun FeedItemView(
 
         is FeedItem.ToolGroup -> ToolGroupView(item, onToggle, modifier)
 
-        // 正在流式写的草稿:过程行的轻量排版,总在列表末尾
+        // 正在流式写的草稿:与写完之后同一个气泡,写完换成真行时字不挪位
         is FeedItem.Draft ->
-            Column(modifier.fillMaxWidth().padding(vertical = DesignTokens.Spacing.xs.dp)) {
-                MarkdownText(text = item.text)
-            }
+            ReplyBubble(text = item.text, modifier = modifier)
 
         // 进行中:点它滚回底,与「滚回底部恢复跟随」同一件事
         FeedItem.Running ->
@@ -98,14 +100,8 @@ fun FeedItemView(
                 }
             }
 
-        // 本地占位:发出去还没等到回的那句,标「待发送」
-        is FeedItem.Pending ->
-            UserBubble(
-                text = item.send.text,
-                sourceLabel = null,
-                markLabel = "待发送",
-                modifier = modifier,
-            )
+        // 说了、还没送到的那句
+        is FeedItem.Pending -> PendingBubble(item.send, onResend, onDiscard, modifier)
 
         is FeedItem.Notice ->
             PressTarget(onClick = onDismissNotice, modifier = modifier.fillMaxWidth()) {
@@ -144,13 +140,9 @@ private fun RowView(
                 modifier = modifier,
             )
 
+        // 回复占满宽度:手机本来就窄,再空出一截,一行放不下几个字
         Row.KindCase.ASSISTANT ->
-            Row(modifier.fillMaxWidth()) {
-                Bubble(fill = VelaColors.fill, modifier = Modifier.weight(4f)) {
-                    MarkdownText(text = row.assistant.markdown)
-                }
-                Spacer(Modifier.weight(1f))
-            }
+            ReplyBubble(text = row.assistant.markdown, modifier = modifier)
 
         Row.KindCase.TOOL -> ToolRowView(row, modifier)
 
@@ -211,7 +203,7 @@ private fun markLabelOf(row: Row): String? =
 
 /** 用户话的气泡:靠右,底下挂来源与标记(照 Mac:ChatBubble) */
 @Composable
-private fun UserBubble(
+internal fun UserBubble(
     text: String,
     sourceLabel: String?,
     markLabel: String?,
@@ -234,6 +226,17 @@ private fun UserBubble(
                 Text(text = markLabel, style = VelaType.caption, color = VelaColors.textTertiary)
             }
         }
+    }
+}
+
+/** 回复的气泡:占满宽度,上下留一档(与任务卡一样),连着两段或挨着组头的细线时不贴死。写着的草稿也用它 */
+@Composable
+private fun ReplyBubble(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Bubble(fill = VelaColors.fill, modifier = modifier.fillMaxWidth().padding(vertical = DesignTokens.Spacing.xs.dp)) {
+        MarkdownText(text = text)
     }
 }
 
@@ -301,19 +304,34 @@ private fun TurnHeaderView(
                     color = VelaColors.textSecondary,
                     modifier = Modifier.weight(1f),
                 )
-                Icon(
-                    imageVector = if (item.expanded) MaterialSymbols.ExpandMore else MaterialSymbols.ChevronRight,
-                    contentDescription = if (item.expanded) "收起这一轮的过程" else "展开这一轮的过程",
-                    tint = VelaColors.textTertiary,
-                    modifier = Modifier.size(iconSize(DesignTokens.Typography.iconSm)),
-                )
+                FoldChevron(expanded = item.expanded, contentDescription = if (item.expanded) "收起这一轮的过程" else "展开这一轮的过程")
             }
         }
         HorizontalDivider(thickness = Hairline, color = VelaColors.glassEdge)
     }
 }
 
-/** 一个工具组:默认收起,组头是图标加组头文字(照 Mac 的工具组)。还没闭合时文字是最近一步的说明、图标是进行中 */
+/** 开合的箭头:同一枚图标,展开时原地转 90 度(DESIGN.md「开合只有一种做法」) */
+@Composable
+private fun FoldChevron(
+    expanded: Boolean,
+    contentDescription: String,
+) {
+    val turn by animateFloatAsState(if (expanded) CHEVRON_TURN else 0f, velaSpatialFast(), label = "chevron")
+    Icon(
+        imageVector = MaterialSymbols.ChevronRight,
+        contentDescription = contentDescription,
+        tint = VelaColors.textTertiary,
+        modifier =
+        Modifier
+            .size(iconSize(DesignTokens.Typography.iconSm))
+            .graphicsLayer { rotationZ = turn },
+    )
+}
+
+private const val CHEVRON_TURN = 90f
+
+/** 一个工具组的组头:图标加组头文字(照 Mac 的工具组),默认收起,点开后留着、底下跟着每一步。还没闭合时文字是最近一步的说明、图标是进行中 */
 @Composable
 private fun ToolGroupView(
     item: FeedItem.ToolGroup,
@@ -344,12 +362,7 @@ private fun ToolGroupView(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Icon(
-                imageVector = MaterialSymbols.ChevronRight,
-                contentDescription = "展开这一组",
-                tint = VelaColors.textTertiary,
-                modifier = Modifier.size(iconSize(DesignTokens.Typography.iconSm)),
-            )
+            FoldChevron(expanded = item.expanded, contentDescription = if (item.expanded) "收起这一组" else "展开这一组")
         }
     }
 }

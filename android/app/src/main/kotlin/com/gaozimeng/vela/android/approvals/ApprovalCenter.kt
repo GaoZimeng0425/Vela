@@ -74,12 +74,13 @@ class ApprovalCenter(
         _state.value = answerer.state.value
     }
 
-    /** 流撤了(解除配对、服务停了):回到空状态 */
+    /** 流撤了(解除配对、服务停了):回到空状态,没答上的那句也收掉,不留到下次配对 */
     fun detach() {
         synchronized(lock) {
             mirror?.cancel()
             mirror = null
             answerer = null
+            _notice.value = null
         }
         _state.value = ApprovalState()
     }
@@ -99,15 +100,25 @@ class ApprovalCenter(
         scope.launch {
             try {
                 when (current.answer(requestId, decision)) {
-                    ApprovalStream.AnswerOutcome.NotOffered -> _notice.value = ApprovalNotice.AlwaysNotOffered
+                    ApprovalStream.AnswerOutcome.NotOffered -> say(ApprovalNotice.AlwaysNotOffered, from = current)
 
-                    ApprovalStream.AnswerOutcome.Failed -> _notice.value = ApprovalNotice.AnswerFailed
+                    ApprovalStream.AnswerOutcome.Failed -> say(ApprovalNotice.AnswerFailed, from = current)
 
                     ApprovalStream.AnswerOutcome.Delivered, ApprovalStream.AnswerOutcome.Resolved -> Unit
                 }
             } finally {
                 _answering.value = _answering.value - requestId
             }
+        }
+    }
+
+    /** 给一句提示;答的那条流([from])已经撤了就不说,晚到的不算数 */
+    private fun say(
+        notice: ApprovalNotice,
+        from: ApprovalAnswerer,
+    ) {
+        synchronized(lock) {
+            if (answerer === from) _notice.value = notice
         }
     }
 

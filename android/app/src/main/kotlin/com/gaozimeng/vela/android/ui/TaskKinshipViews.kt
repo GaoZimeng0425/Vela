@@ -38,7 +38,7 @@ internal fun TaskKinshipLine(
     }
 }
 
-/** 自己结束了、派出去的还有没做完的:一句话,下面「停掉这 N 件」([onStop] 不给就只出那句话,对话里的卡) */
+/** 自己结束了、派出去的还有没做完的:一句话,下面「停掉这 N 件」,点两下才停([onStop] 不给就只出那句话,对话里的卡) */
 @Composable
 internal fun TaskLeftover(
     kinship: TaskKinship,
@@ -49,7 +49,11 @@ internal fun TaskLeftover(
     val line = kinship.leftoverLine ?: return
     Column(modifier, verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp)) {
         TaskKinshipLine(line)
-        if (onStop != null) CapsuleButton(text = kinship.stopLeftoverTitle, onClick = onStop, enabled = !stopping)
+        if (onStop != null) {
+            StopTwice(step = rememberTwoStep(), enabled = !stopping, onStop = onStop) { press ->
+                CapsuleButton(text = kinship.stopLeftoverTitle, onClick = press, enabled = !stopping)
+            }
+        }
     }
 }
 

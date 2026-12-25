@@ -435,15 +435,17 @@ struct ComposerCard: View {
     let isCovered: Bool
     let onSend: (String, [InputAttachment]) -> Void
     @State private var inputHeight: CGFloat = 26
+    /// 输入法正在组字:草稿还是空的,但屏上已经有字了
+    @State private var isComposing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !input.attachments.isEmpty || input.showsReceiving { ComposerAttachmentStrip(input: input) }
             ChatInputField(text: $input.draft, focusToken: input.focusToken, onSubmit: send, height: $inputHeight, menu: composerMenu,
-                           isCovered: isCovered, attachmentInput: input)
+                           isCovered: isCovered, attachmentInput: input, isComposing: $isComposing)
                 .frame(height: inputHeight)
                 .overlay(alignment: .topLeading) {
-                    if input.draft.isEmpty {
+                    if input.draft.isEmpty, !isComposing {
                         Text("给 Vela 留言…")
                             .font(DesignTokens.Typography.body) // 与输入框同一个字号(ChatInputField.font)
                             .foregroundStyle(SurfaceColors.secondaryTextOnGlass)
@@ -627,6 +629,7 @@ private struct ReplyCodeBlock: View {
                 }
                 .padding(12)
         }
+        .scrollFade(.horizontal)
         .background(SurfaceColors.fillHover) // 比气泡底(fill)再实一档,才看得出是独立的一块
         .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous))
         .markdownMargin(top: 0, bottom: 16)

@@ -85,6 +85,7 @@ struct TaskListPanel: View {
             .padding(.horizontal, TaskPanelMetrics.listInset)
             .padding(.bottom, TaskPanelMetrics.bottomInset)
         }
+        .scrollFade()
         .frame(minWidth: 300, minHeight: 200)
     }
 
@@ -114,6 +115,7 @@ struct TaskColumnsPanel: View {
                                 }
                             }
                         }
+                        .scrollFade()
                     }
                     .frame(width: 240)
                 }
@@ -121,6 +123,7 @@ struct TaskColumnsPanel: View {
             .padding(.horizontal, TaskPanelMetrics.listInset)
             .padding(.bottom, TaskPanelMetrics.bottomInset)
         }
+        .scrollFade(.horizontal)
         .frame(minWidth: 520, minHeight: 240)
     }
 }
@@ -199,6 +202,7 @@ struct TaskFloatingPanel: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onContentHeight($0) }
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset) // 打开时步骤已经放不下的,一开窗就在最新一步
+            .scrollFade()
             .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in
                 switch scratch.follow.geometryChanged(from: old, to: new, now: .now) {
                 case .none, .userMoved: break

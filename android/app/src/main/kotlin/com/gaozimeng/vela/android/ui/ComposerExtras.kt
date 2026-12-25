@@ -28,7 +28,7 @@ import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.voice.DictationController
 
 /**
- * 浮在输入条上方的那几张玻璃(命令弹窗用的底),画法照 DESIGN.md「下拉单」,数值只从 DesignTokens 取。
+ * 浮在输入条上方的那几张玻璃(命令弹窗、换挡小卡用的底),画法照 DESIGN.md「下拉单」,数值只从 DesignTokens 取。
  * 输入条本身在 Composer.kt。
  */
 
@@ -40,7 +40,7 @@ fun permissionTint(mode: PermissionMode): Color =
         else -> VelaColors.primary
     }
 
-/** 下拉单的底(与输入卡片同一张玻璃:圆角 md、白阶、细边、顶边受光——DESIGN.md「下拉单」) */
+/** 下拉单的底(与输入卡片同一张玻璃:圆角 md、白阶、细边、顶边受光——DESIGN.md「下拉单」)。它直接浮在消息上,底先铺一层页面底色:上面是要读的字 */
 @Composable
 internal fun SheetPanel(
     modifier: Modifier = Modifier,
@@ -51,6 +51,7 @@ internal fun SheetPanel(
         modifier
             .fillMaxWidth()
             .clip(shape)
+            .background(VelaColors.backdrop)
             .background(VelaColors.fill)
             .drawBehind {
                 val inset = HighlightInset.toPx()

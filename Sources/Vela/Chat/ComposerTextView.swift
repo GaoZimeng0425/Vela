@@ -2,7 +2,7 @@ import AppKit
 
 /// 对话输入框的文字视图:拖进来的文件、粘贴的文件与图片变成附件,不插成一行路径;文字照旧。
 /// 没接草稿(`input` 为 nil)时与普通的 NSTextView 一样
-final class ComposerTextView: NSTextView {
+final class ComposerTextView: ComposingTextView {
     weak var input: ChatInputModel?
     /// 粘贴从哪儿读(测试换成自建的,不动用户的通用剪贴板)
     var pasteSource: () -> NSPasteboard = { .general }

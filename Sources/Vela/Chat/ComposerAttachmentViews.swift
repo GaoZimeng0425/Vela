@@ -18,6 +18,7 @@ struct ComposerAttachmentStrip: View {
                     }
                 }
             }
+            .scrollFade(.horizontal)
             .scrollIndicators(.automatic)
             .fixedSize(horizontal: false, vertical: true)
             // 新加的排在末尾,可能在看得见的范围之外:滚过去

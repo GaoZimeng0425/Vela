@@ -107,6 +107,7 @@ private struct ScrollWhenTall<Content: View>: View {
         ViewThatFits(in: .vertical) {
             content
             ScrollView(.vertical) { content }
+                .scrollFade()
                 // 滚动条平时是藏着的:一出来先闪一下,告诉人下面还有
                 .scrollIndicatorsFlash(onAppear: true)
         }

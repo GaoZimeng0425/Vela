@@ -5,6 +5,7 @@ import com.gaozimeng.vela.android.net.SERVER_NOW_MS
 import com.gaozimeng.vela.android.net.approvalRequest
 import com.gaozimeng.vela.android.net.pendingEvent
 import com.gaozimeng.vela.android.proto.ApprovalDecision
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,11 +38,15 @@ class ApprovalCenterTest {
         val answers = CopyOnWriteArrayList<Pair<String, ApprovalDecision>>()
         var outcome: ApprovalStream.AnswerOutcome = ApprovalStream.AnswerOutcome.Delivered
 
+        /** 放开之前回答一直在途;平时是放开的 */
+        var held = CompletableDeferred(Unit)
+
         override suspend fun answer(
             requestId: String,
             decision: ApprovalDecision,
         ): ApprovalStream.AnswerOutcome {
             answers += requestId to decision
+            held.await()
             return outcome
         }
     }
@@ -93,6 +98,42 @@ class ApprovalCenterTest {
             center.detach()
 
             assertEquals(ApprovalState(), center.state.value)
+        }
+
+    /** 流撤了,没答上的那句跟着收:不留到下次配对后冒出来 */
+    @Test
+    fun detachTakesTheNoticeAway() =
+        runBlocking {
+            val center = ApprovalCenter(scope)
+            val fake = FakeAnswerer()
+            fake.outcome = ApprovalStream.AnswerOutcome.Failed
+            center.attach(fake)
+            center.answer("a", ApprovalDecision.APPROVAL_DECISION_ALLOW)
+            awaitUntil { center.notice.value != null }
+
+            center.detach()
+
+            assertNull(center.notice.value)
+        }
+
+    /** 撤流时还在途的那一个,晚到的失败不说:那是上一条流的事 */
+    @Test
+    fun aFailureThatArrivesAfterDetachStaysQuiet() =
+        runBlocking {
+            val center = ApprovalCenter(scope)
+            val fake = FakeAnswerer()
+            fake.outcome = ApprovalStream.AnswerOutcome.Failed
+            fake.held = CompletableDeferred()
+            center.attach(fake)
+            center.answer("a", ApprovalDecision.APPROVAL_DECISION_ALLOW)
+            awaitUntil { fake.answers.isNotEmpty() }
+
+            center.detach()
+            center.attach(FakeAnswerer())
+            fake.held.complete(Unit)
+
+            awaitUntil { center.answering.value.isEmpty() }
+            assertNull(center.notice.value)
         }
 
     /** 没接流的时候答不了:安静地不动 */
@@ -149,11 +190,12 @@ class ApprovalCenterTest {
         runBlocking {
             val center = ApprovalCenter(scope)
             val fake = FakeAnswerer()
-            fake.outcome = ApprovalStream.AnswerOutcome.NotOffered // 卡住一会儿再回来,制造在途窗口
+            fake.held = CompletableDeferred() // 扣住第一个,第二个来时它一定还在途
             center.attach(fake)
 
             center.answer("a", ApprovalDecision.APPROVAL_DECISION_ALLOW)
             center.answer("a", ApprovalDecision.APPROVAL_DECISION_DENY)
+            fake.held.complete(Unit)
 
             awaitUntil { center.answering.value.isEmpty() }
             assertEquals("第二个没送出去", 1, fake.answers.size)

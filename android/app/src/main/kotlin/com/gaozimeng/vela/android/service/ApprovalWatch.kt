@@ -32,7 +32,7 @@ interface ApprovalsNotifier {
  * 放行的常驻逻辑(前台服务 [ApprovalWatchService] 的芯,不依赖 Android 框架):
  * 配对过就自己持一条到 Mac 的连接(不与界面那条共用——界面那条退到后台照旧停),只挂放行流,
  * 接进进程级的 [ApprovalCenter](放行流只有这一条,前台界面读同一份、经同一个入口回答,
- * ADR-0036 第 3.8 节);解除配对才收摊。
+ * ADR-0036 第 3.8 节);解除配对或用户点了「断开」才收摊。
  *
  * 通知跟着 [ApprovalCenter.state] 走:来一张卡且 [foreground] 为假时弹一张;卡撤了撤通知;
  * 回前台把已弹的全撤(卡已经在眼前)。通知里不写命令与令牌,只有任务说明、问的话的头一行与「点开处理」。
@@ -67,10 +67,10 @@ class ApprovalWatch(
             scope.launch {
                 // 地址的先后变了不算换配对(连上之后记住的排序),不重连
                 store.pairing
-                    .distinctUntilChangedBy { it?.token to it?.hosts?.toSet() }
+                    .distinctUntilChangedBy { Triple(it?.token, it?.hosts?.toSet(), it?.paused) }
                     .collect { pairing ->
-                        if (pairing == null) {
-                            Log.i(TAG, "解除配对,收摊")
+                        if (pairing == null || pairing.paused) {
+                            Log.i(TAG, if (pairing == null) "解除配对,收摊" else "断开着,收摊")
                             stopCurrent()
                         } else {
                             startCurrent(pairing)

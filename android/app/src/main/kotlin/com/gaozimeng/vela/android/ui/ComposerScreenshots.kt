@@ -22,13 +22,15 @@ import com.gaozimeng.vela.android.voice.DictationListener
 
 /**
  * 输入条(Composer.kt)的四个样子给截图回归用:收起、展开、带草稿与在跑、在听;
- * 外加「权限与强度」面板。Roborazzi 的预览扫描把它们变成测试,基线在 src/test/resources/roborazzi。
+ * 外加从胶囊往上弹出的换挡小卡。Roborazzi 的预览扫描把它们变成测试,基线在 src/test/resources/roborazzi。
  * 会变的都在这里定死。
  */
 
 private const val PHONE_WIDTH_DP = 360
 private const val PHONE_HEIGHT_DP = 760
 private const val PICKER_BACKDROP_REPEAT = 200
+private const val NARROW_WIDTH_DP = 320
+private const val LARGE_TEXT = 1.3f
 
 private val modes =
     listOf(
@@ -77,7 +79,11 @@ private class PreviewDictationEngine : DictationEngine {
 
 /** 输入条浮在页面底(与对话页同样的水平留白) */
 @Composable
-private fun ComposerAtBottom(listening: Float? = null, content: @Composable (dictation: DictationController) -> Unit) {
+private fun ComposerAtBottom(
+    listening: Float? = null,
+    behind: String = "",
+    content: @Composable (dictation: DictationController) -> Unit,
+) {
     VelaTheme {
         val dictation =
             remember(listening) {
@@ -90,6 +96,7 @@ private fun ComposerAtBottom(listening: Float? = null, content: @Composable (dic
                 }
             }
         Box(Modifier.fillMaxSize().background(VelaColors.backdrop), contentAlignment = Alignment.BottomCenter) {
+            if (behind.isNotEmpty()) Text(text = behind, style = VelaType.body, color = VelaColors.primary, modifier = Modifier.fillMaxSize())
             content(dictation)
         }
     }
@@ -100,19 +107,7 @@ private fun ComposerAtBottom(listening: Float? = null, content: @Composable (dic
 @Composable
 internal fun ComposerCollapsedPreview() {
     ComposerAtBottom { dictation ->
-        ComposerBar(
-            running = false,
-            mode = PermissionMode.PERMISSION_MODE_STANDARD,
-            permissionOptions = modes,
-            effort = Effort.EFFORT_HIGH,
-            efforts = efforts,
-            commands = null,
-            dictation = dictation,
-            onDictationFailed = {},
-            onSend = {},
-            onStop = {},
-            onOpenPicker = {},
-        )
+        PreviewBar(dictation)
     }
 }
 
@@ -121,20 +116,7 @@ internal fun ComposerCollapsedPreview() {
 @Composable
 internal fun ComposerExpandedPreview() {
     ComposerAtBottom { dictation ->
-        ComposerBar(
-            running = false,
-            mode = PermissionMode.PERMISSION_MODE_AUTO_APPROVE,
-            permissionOptions = modes,
-            effort = Effort.EFFORT_HIGH,
-            efforts = efforts,
-            commands = null,
-            dictation = dictation,
-            onDictationFailed = {},
-            onSend = {},
-            onStop = {},
-            onOpenPicker = {},
-            autofocus = true,
-        )
+        PreviewBar(dictation, mode = PermissionMode.PERMISSION_MODE_AUTO_APPROVE, autofocus = true)
     }
 }
 
@@ -143,20 +125,7 @@ internal fun ComposerExpandedPreview() {
 @Composable
 internal fun ComposerDraftPreview() {
     ComposerAtBottom { dictation ->
-        ComposerBar(
-            running = true,
-            mode = PermissionMode.PERMISSION_MODE_STANDARD,
-            permissionOptions = modes,
-            effort = Effort.EFFORT_HIGH,
-            efforts = efforts,
-            commands = null,
-            dictation = dictation,
-            onDictationFailed = {},
-            onSend = {},
-            onStop = {},
-            onOpenPicker = {},
-            initialText = "把周报写了吧",
-        )
+        PreviewBar(dictation, running = true, initialText = "把周报写了吧")
     }
 }
 
@@ -165,37 +134,54 @@ internal fun ComposerDraftPreview() {
 @Composable
 internal fun ComposerListeningPreview() {
     ComposerAtBottom(listening = 0.7f) { dictation ->
-        ComposerBar(
-            running = false,
-            mode = PermissionMode.PERMISSION_MODE_STANDARD,
-            permissionOptions = modes,
-            effort = Effort.EFFORT_HIGH,
-            efforts = efforts,
-            commands = null,
-            dictation = dictation,
-            onDictationFailed = {},
-            onSend = {},
-            onStop = {},
-            onOpenPicker = {},
-        )
+        PreviewBar(dictation)
     }
 }
 
-/** 「权限与强度」面板:当前自动放行、高 */
+/** 换挡的小卡:从左边的胶囊往上弹出,当前自动放行、高。身后垫满字:小卡的底要挡得住它们 */
 @Preview(name = "Composer · Permission and effort", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
 @Composable
 internal fun ComposerPickerPreview() {
-    VelaTheme {
-        // 身后垫满字:面板的底要挡得住它们
-        Text(text = "身后的消息 ".repeat(PICKER_BACKDROP_REPEAT), style = VelaType.body, color = VelaColors.primary)
-        ComposerPickerSheet(
-            mode = PermissionMode.PERMISSION_MODE_AUTO_APPROVE,
-            permissionOptions = modes,
-            effort = Effort.EFFORT_HIGH,
-            efforts = efforts,
-            onPickPermission = {},
-            onPickEffort = {},
-            onClose = {},
-        )
+    ComposerAtBottom(behind = "身后的消息 ".repeat(PICKER_BACKDROP_REPEAT)) { dictation ->
+        PreviewBar(dictation, mode = PermissionMode.PERMISSION_MODE_AUTO_APPROVE, pickerOpen = true)
     }
+}
+
+/** 窄屏、系统字体 1.3 倍、有一轮在跑:占位字与右边两粒都在,让出宽度的是胶囊 */
+@Preview(name = "Composer · Narrow with large text", showBackground = true, backgroundColor = 0xFF000000, widthDp = NARROW_WIDTH_DP, heightDp = PHONE_HEIGHT_DP, fontScale = LARGE_TEXT)
+@Composable
+internal fun ComposerNarrowPreview() {
+    ComposerAtBottom { dictation ->
+        PreviewBar(dictation, running = true, mode = PermissionMode.PERMISSION_MODE_AUTO_APPROVE, pickerOpen = true)
+    }
+}
+
+/** 预览里的输入条:只写与默认不同的几样 */
+@Composable
+private fun PreviewBar(
+    dictation: DictationController,
+    running: Boolean = false,
+    mode: PermissionMode = PermissionMode.PERMISSION_MODE_STANDARD,
+    pickerOpen: Boolean = false,
+    autofocus: Boolean = false,
+    initialText: String = "",
+) {
+    ComposerBar(
+        running = running,
+        mode = mode,
+        permissionOptions = modes,
+        effort = Effort.EFFORT_HIGH,
+        efforts = efforts,
+        commands = null,
+        dictation = dictation,
+        onDictationFailed = {},
+        onSend = {},
+        onStop = {},
+        pickerOpen = pickerOpen,
+        onPickerOpenChange = {},
+        onPickPermission = {},
+        onPickEffort = {},
+        initialText = initialText,
+        autofocus = autofocus,
+    )
 }

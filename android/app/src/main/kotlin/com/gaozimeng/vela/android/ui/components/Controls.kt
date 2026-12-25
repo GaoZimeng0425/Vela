@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -32,6 +33,7 @@ import com.gaozimeng.vela.android.ui.theme.iconSize
  * 只给当前最重要的那一个操作,底提一档([VelaColors.fillEmphasis])。一圈细边;按下整颗变淡;
  * 点不了的字退成说明文字的灰、底退回静止那一层,不响应按下。触控区由 [PressTarget] 保证。
  * 字写它做成的事(「扫码配对」「重试」),不写「好的」「确定」。
+ * [wide] 占满给它的宽、也高一点:一张卡上最要紧的那一两粒,拇指不用瞄准。
  */
 @Composable
 fun CapsuleButton(
@@ -42,6 +44,7 @@ fun CapsuleButton(
     tint: Color = VelaColors.primary,
     enabled: Boolean = true,
     icon: ImageVector? = null,
+    wide: Boolean = false,
 ) {
     PressTarget(onClick = onClick, modifier = modifier, enabled = enabled) {
         val shape = RoundedCornerShape(DesignTokens.Radius.full.dp)
@@ -49,15 +52,16 @@ fun CapsuleButton(
         Row(
             modifier =
             Modifier
+                .then(if (wide) Modifier.fillMaxWidth() else Modifier)
                 .clip(shape)
                 .background(if (enabled) background else VelaColors.fill)
                 .border(Hairline, VelaColors.glassEdge, shape)
                 .padding(
                     horizontal = DesignTokens.Spacing.lg.dp,
-                    vertical = DesignTokens.Spacing.sm.dp,
+                    vertical = if (wide) DesignTokens.Spacing.md.dp else DesignTokens.Spacing.sm.dp,
                 ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp),
+            horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp, Alignment.CenterHorizontally),
         ) {
             if (icon != null) {
                 Icon(
