@@ -23,6 +23,7 @@ extension SecretMasker {
         let external = ["webhook.", "plugin."].contains { event.type.hasPrefix($0) }
         let safe = external ? Self.cleaned(event) : event
         // 打字、语音、定时是用户自己写的;别的来源认出的密钥算成批,名单满了先忘它们
+        // 用户自己的那几类,一次贴一整份 .env 也不按条数算成批
         let bulk = !["input.", "schedule."].contains { event.type.hasPrefix($0) }
         // 整条事件合用一份额度,重来的那一遍也不另给
         let allowance = Self.eventAllowance()
@@ -37,7 +38,7 @@ extension SecretMasker {
 
     private func maskOnce(_ event: SourceEvent, keys: Bool, bulk: Bool, allowance: Allowance) async -> SourceEvent {
         SourceEvent(id: event.id, type: event.type, subject: event.subject,
-                    summary: await mask(event.summary, bulk: bulk, allowance: allowance, caching: false),
+                    summary: await mask(event.summary, bulk: bulk, allowance: allowance, caching: false, byCount: bulk),
                     body: await mask(event.body, keys: keys, bulk: bulk, allowance: allowance), link: event.link,
                     occurredAt: event.occurredAt)
     }
@@ -45,7 +46,7 @@ extension SecretMasker {
     private func mask(_ value: JSON, keys: Bool, bulk: Bool, allowance: Allowance) async -> JSON {
         switch value {
         case .string(let text):
-            return .string(await mask(text, bulk: bulk, allowance: allowance, caching: false))
+            return .string(await mask(text, bulk: bulk, allowance: allowance, caching: false, byCount: bulk))
         case .array(let values):
             var masked: [JSON] = []
             for value in values { masked.append(await mask(value, keys: keys, bulk: bulk, allowance: allowance)) }
@@ -53,7 +54,7 @@ extension SecretMasker {
         case .object(let fields):
             var masked: [String: JSON] = [:]
             for (key, value) in fields.sorted(by: { $0.key < $1.key }) {
-                let name = keys ? await mask(key, bulk: bulk, allowance: allowance, caching: false) : key
+                let name = keys ? await mask(key, bulk: bulk, allowance: allowance, caching: false, byCount: bulk) : key
                 masked[name] = await mask(value, keys: keys, bulk: bulk, allowance: allowance)
             }
             return .object(masked)

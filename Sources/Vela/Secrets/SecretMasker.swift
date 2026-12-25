@@ -18,6 +18,8 @@ actor SecretMasker {
     private static let newPerText = 50
     /// 一段文本里一次冒出这么多条新的,就当是日志里的,不像是用户要用的
     private static let bulkFrom = 6
+    /// 扫的时候别处认出了新的就重扫,至多这么多回,之后在 actor 里扫一遍收尾
+    private static let rescanLimit = 3
 
     private let vault: any SecretVault
     /// 写盘那一道也要查它,在锁里而不在 actor 里:写盘是同步的,等不了
@@ -34,8 +36,12 @@ actor SecretMasker {
 
     var cachedCount: Int { cache.count }
 
-    init(vault: any SecretVault) {
+    /// 测试用:每扫一遍叫一次(在扫的那条线程上)
+    private let onScan: @Sendable (String) -> Void
+
+    init(vault: any SecretVault, onScan: @escaping @Sendable (String) -> Void = { _ in }) {
         self.vault = vault
+        self.onScan = onScan
     }
 
     /// 盯着 Vela 自己用的一条密钥:哪天它从命令输出里冒出来,没有键名、没有前缀也认得出。请求头的值按空格拆开盯,`Bearer` 不像密钥,自己会落选
@@ -74,7 +80,8 @@ actor SecretMasker {
     static func eventAllowance() -> Allowance { Allowance(newPerText) }
 
     /// `caching`:换过的结果要不要留着(事件只来一次,几百个碎字符串只会把历史挤出去)
-    func mask(_ text: String, bulk: Bool, allowance: Allowance, caching: Bool) async -> String {
+    /// `byCount`:一次冒出很多条新的也算成批;来源明确是用户自己的传 false
+    func mask(_ text: String, bulk: Bool, allowance: Allowance, caching: Bool, byCount: Bool = true) async -> String {
         guard !text.isEmpty else { return text }
         if known.watchRevision != cacheRevision {
             cache = [:]
@@ -83,13 +90,14 @@ actor SecretMasker {
         if let known = cache[text] { return known }
         var stored = true
         for _ in 0..<Self.passLimit {
-            let (result, unknown) = scan(text, taking: allowance.count)
+            let (result, unknown) = await scanAside(text, allowance: allowance)
             if unknown.isEmpty {
                 if caching { remember(result, for: text) }
                 return result
             }
             for value in unknown {
-                guard await store(value, bulk: bulk || unknown.count >= Self.bulkFrom) else { stored = false; break }
+                let many = byCount && unknown.count >= Self.bulkFrom
+                guard await store(value, bulk: bulk || many) else { stored = false; break }
             }
             guard stored else { break }
             allowance.take(unknown.count)
@@ -99,18 +107,34 @@ actor SecretMasker {
         }, hidingWatched: true)
     }
 
+    /// 在 actor 外面扫:大段正文要扫很久,期间打字、语音、各个 agent 的请求不能都等它。
+    /// 扫的是一份名单快照;回来时别处认出或盯上了新的,这份结果可能漏抹,换新快照重扫
+    private func scanAside(_ text: String, allowance: Allowance) async -> (result: String, unknown: [String]) {
+        for _ in 0..<Self.rescanLimit {
+            let (snapshot, seen, budget, onScan) = (known, discoveries, allowance.count, onScan)
+            let found = await Task.detached(priority: Task.currentPriority) {
+                onScan(text)
+                return Self.scan(text, with: snapshot, taking: budget)
+            }.value
+            if discoveries == seen, known.watchRevision == snapshot.watchRevision { return found }
+        }
+        onScan(text)
+        return Self.scan(text, with: known, taking: allowance.count)
+    }
+
     /// 认一遍:先按规则认(键名、前缀都还在原处),再在剩下的地方找见过的。认识的换成引用,没见过的记下来
     /// (先拿一个引用的样子占位,规则接着往下走的路子与真换时一样)
-    private func scan(_ text: String, taking budget: Int) -> (result: String, unknown: [String]) {
+    private static func scan(_ text: String, with known: KnownSecrets,
+                             taking budget: Int) -> (result: String, unknown: [String]) {
         var unknown: [String] = []
-        let result = SecretRedactor.replacingSecrets(in: text, minimumConfidence: .high) { [known] value in
+        let result = SecretRedactor.replacingSecrets(in: text, minimumConfidence: .high) { value in
             if let ref = known[value] { return ref.text }
-            if Self.readsVariable(value) { return nil }
+            if readsVariable(value) { return nil }
             // 夹着占位的:里面那条存好之后,下一遍再认外面这层
-            if value.contains(Self.standIn) || unknown.contains(value) { return Self.standIn }
+            if value.contains(standIn) || unknown.contains(value) { return standIn }
             guard unknown.count < budget else { return SecretRedactor.placeholder }
             unknown.append(value)
-            return Self.standIn
+            return standIn
         }
         // 盯着的露面了:也去领一个引用
         let surfaced = known.surfacing(in: result).filter { !unknown.contains($0) }

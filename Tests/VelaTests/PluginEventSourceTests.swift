@@ -66,6 +66,40 @@ struct PluginEventSourceTests {
                            port: port, token: token))
     }
 
+    @Test("一个插件的报事堵着:最多 8 条,再来 503;别的插件照收,放开后又能收")
+    func pendingPerPlugin() async throws {
+        let open = Mutex(false)
+        let store = EventStore.inMemory()
+        let hub = EventHub(store: store, routes: Self.routes, preparing: { event in
+            while event.type == "plugin.slack", !open.withLock({ $0 }), !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            return event
+        })
+        let source = PluginEventSource(exchange: FakeExchange(), handOverTimeout: 0.1) {
+            await hub.submit($0, from: "plugin", lane: $0.type)
+        }
+        defer { source.stop() }
+        let port = try await source.start(port: 0)
+        let rig = Rig(source: source, exchange: FakeExchange(), store: store, clock: FakeClock(), presence: PresenceLog(),
+                      port: port, token: source.issueToken(for: Self.slack))
+        let mail = source.issueToken(for: PluginProcessID(plugin: "mail", service: "watch"))
+        for index in 0..<8 {
+            #expect(try await rig.send(body: report("\(index)")).body.contains("迟迟没回话"))
+        }
+        let ninth = try await rig.send(body: report("9"))
+        #expect(ninth.status == 503 && ninth.retryAfter != nil && ninth.body.contains("还没处理完"))
+        #expect(try await rig.code(body: report("1"), token: mail) == 202)
+        open.withLock { $0 = true }
+        #expect(await TestWaits.until { (try? store.events(ofType: "plugin.slack").events.count) == 8 })
+        var later = 503
+        for _ in 0..<200 where later != 202 {
+            try await Task.sleep(for: .milliseconds(20))
+            later = try await rig.code(body: report("later"))
+        }
+        #expect(later == 202)
+    }
+
     private func report(_ id: String) -> String { #"{"id":"\#(id)","content":"有人找你"}"# }
 
     @Test("报事 202、写进事件库(来源 plugin);同一编号第二次 200")

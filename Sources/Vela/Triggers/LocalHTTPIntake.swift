@@ -42,7 +42,8 @@ final class LocalHTTPIntake: @unchecked Sendable {
     enum Action: Sendable {
         case reply(WebhookResponse)
         /// 要等事件库:占一个「交出未回」的名额,按交付时限兜底
-        case handOver(@Sendable () async -> WebhookResponse)
+        /// `lane`:这一类另按 `perLane` 限,一个发送方堵着不占掉别人的名额
+        case handOver(@Sendable () async -> WebhookResponse, lane: String? = nil)
     }
 
     /// 挂着等:`work` 出结果就回它;到 `limit` 回 `expired`;对方断开、`release`、`stop` 时取消 `work`。
@@ -68,10 +69,16 @@ final class LocalHTTPIntake: @unchecked Sendable {
     private var exchanges: [ObjectIdentifier: Exchange] = [:]
     private var held: [String: Exchange] = [:]
     private var pendingHandOvers = 0
+    private var pendingByLane: [String: Int] = [:]
+    private let maxPending: Int
+    private let perLane: Int
 
     /// readTimeout:一个请求多少秒内要读完;handOverTimeout:交给 hub 后最多等多久(测试调小)
     /// slots 不给 = 不分是谁,同时至多 `maxConnections` 个
-    init(label: String, readTimeout: TimeInterval, handOverTimeout: TimeInterval, slots: Slots? = nil) {
+    init(label: String, readTimeout: TimeInterval, handOverTimeout: TimeInterval, slots: Slots? = nil,
+         maxPending: Int = LocalHTTPIntake.maxPendingHandOvers, perLane: Int = LocalHTTPIntake.maxPendingHandOvers) {
+        self.maxPending = maxPending
+        self.perLane = perLane
         self.slots = slots ?? Slots(unidentified: Self.maxConnections, identifyTimeout: readTimeout, perOwner: 0)
         queue = DispatchQueue(label: label)
         self.readTimeout = readTimeout
@@ -238,13 +245,18 @@ final class LocalHTTPIntake: @unchecked Sendable {
         switch action {
         case .reply(let response):
             exchange.close(response)
-        case .handOver(let deliver):
+        case .handOver(let deliver, let lane):
             // 交付时限到了回过 503 的请求,hub 那边可能还没回:这类交出未回的攒到上限就不再交,直接 503
-            guard pendingHandOvers < Self.maxPendingHandOvers else {
+            if let lane, pendingByLane[lane, default: 0] >= perLane {
+                return exchange.close(WebhookResponse(status: 503, message: "你发来的还没处理完,稍后重发",
+                                                      retryAfter: WebhookResponse.retrySeconds))
+            }
+            guard pendingHandOvers < maxPending else {
                 return exchange.close(WebhookResponse(status: 503, message: "事件日志积压了没回话的请求,稍后重发",
                                                       retryAfter: WebhookResponse.retrySeconds))
             }
             pendingHandOvers += 1
+            if let lane { pendingByLane[lane, default: 0] += 1 }
             exchange.handedOver = true
             // hub 迟迟不回(卡住)也不能一直占着连接名额:到时回 503
             queue.asyncAfter(deadline: .now() + handOverTimeout) { [weak exchange] in
@@ -255,6 +267,7 @@ final class LocalHTTPIntake: @unchecked Sendable {
                 let response = await deliver()
                 queue.async {
                     self?.pendingHandOvers -= 1
+                    if let lane { self?.pendingByLane[lane]? -= 1 }
                     exchange.close(response, force: true)
                 }
             }

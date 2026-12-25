@@ -17,6 +17,9 @@ final class PluginEventSource: @unchecked Sendable {
     private static let unidentifiedSlots = 32
     private static let identifyTimeout: TimeInterval = 2
     private static let slotsPerToken = 4
+    /// 一个插件没处理完的报事至多几条;全部插件加起来的上限放宽,一个堵着时别的还有地方
+    private static let pendingPerPlugin = 8
+    private static let pendingTotal = 64
 
     private let intake: LocalHTTPIntake
     private let exchange: any PluginActionExchange
@@ -42,7 +45,7 @@ final class PluginEventSource: @unchecked Sendable {
         let slots = LocalHTTPIntake.Slots(unidentified: Self.unidentifiedSlots, identifyTimeout: Self.identifyTimeout,
                                           perOwner: Self.slotsPerToken)
         intake = LocalHTTPIntake(label: "vela.plugin-events", readTimeout: readTimeout, handOverTimeout: handOverTimeout,
-                                 slots: slots)
+                                 slots: slots, maxPending: Self.pendingTotal, perLane: Self.pendingPerPlugin)
         self.exchange = exchange
         wait = pollWait
         self.now = now
@@ -170,7 +173,7 @@ final class PluginEventSource: @unchecked Sendable {
         presence(.posted(process))
         let event = report.event(plugin: process.plugin, instruction: instruction(process.plugin), receivedAt: time)
         let deliver = deliver
-        return .handOver { Self.response(await deliver(event)) }
+        return .handOver({ Self.response(await deliver(event)) }, lane: process.plugin)
     }
 
     private static func response(_ outcome: IntakeOutcome) -> WebhookResponse {
