@@ -12,11 +12,19 @@ struct MessageAttachmentDisplay: Identifiable, Equatable, Sendable {
     let thumbnail: URL?
     /// 点一下在访达里显示它
     let originalPath: String?
+    /// 它在对话里的位置;给了的图片点开大图
+    var place: AttachmentPlace?
+    /// 这条消息的时间:原文件在这之后改过的,大图用存下的那份
+    var sentAt: Date?
 
-    /// 点它能在访达里指给用户看的文件;没有原路径或文件已不在就是 nil。
-    /// 链接解开:发出前换过干净链接的,定位到的要是原文件
+    /// 点它能在访达里指给用户看的文件;没有原路径或文件已不在就是 nil。要查盘,界面上放后台调
     var revealable: URL? {
-        originalPath.flatMap { FileManager.default.fileExists(atPath: $0) ? URL(fileURLWithPath: $0).resolvingSymlinksInPath() : nil }
+        originalPath.flatMap(Self.revealableFile(atPath:))
+    }
+
+    /// 链接解开:发出前换过干净链接的,定位到的要是原文件
+    static func revealableFile(atPath path: String) -> URL? {
+        FileManager.default.fileExists(atPath: path) ? URL(fileURLWithPath: path).resolvingSymlinksInPath() : nil
     }
 }
 
@@ -46,6 +54,7 @@ private struct MessageAttachmentItem: View {
     @State private var picture: NSImage?
     @State private var icon: NSImage?
     @State private var revealable: URL?
+    @Environment(\.attachmentGallery) private var gallery
 
     var body: some View {
         item
@@ -53,10 +62,13 @@ private struct MessageAttachmentItem: View {
             .task(id: attachment) { await load() }
     }
 
-    /// 文件不在就只是一块展示,不当按钮
+    /// 有画面的图点开大图;别的点一下在访达里显示,文件不在就只是一块展示,不当按钮
     @ViewBuilder
     private var item: some View {
-        if revealable != nil {
+        if let gallery, let image = viewerImage {
+            content.modifier(OpensImageViewer(gallery: gallery, image: image, order: order,
+                                              canReveal: revealable != nil, label: "附件 \(attachment.name)"))
+        } else if revealable != nil {
             Button(action: reveal) { content }
                 .buttonStyle(.plain)
                 .accessibilityLabel("附件 \(attachment.name)")
@@ -66,6 +78,17 @@ private struct MessageAttachmentItem: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("附件 \(attachment.name)")
         }
+    }
+
+    private var viewerImage: ViewerImage? {
+        guard attachment.isImage, let place = attachment.place, let stored = attachment.thumbnail, let picture else { return nil }
+        return ViewerImage(place: place, source: .sent(originalPath: attachment.originalPath, stored: stored, at: attachment.sentAt),
+                           name: attachment.name, originalPath: attachment.originalPath, thumbnail: picture)
+    }
+
+    /// 同一条消息里翻页的次序
+    private var order: Int {
+        if case let .message(_, _, index) = attachment.place { index } else { 0 }
     }
 
     @ViewBuilder
@@ -103,8 +126,9 @@ private struct MessageAttachmentItem: View {
 
     /// 看见之后文件又没了的,点了不响应
     private func reveal() {
-        guard let url = attachment.revealable else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([url])
+        guard let path = attachment.originalPath else { return }
+        if let gallery { return gallery.reveal(originalPath: path) }
+        if let url = revealable { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     }
 
     private static let maxSize = CGSize(width: 180, height: 140)

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import HotkeyCenter
 import Session
 import SwiftUI
@@ -20,6 +21,10 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     var chooseFiles: @MainActor (NSWindow, @escaping @MainActor ([URL]?) -> Void) -> Void = ChatWindowController.openPanel
 
     private var isPickingFiles = false
+    /// 看大图的入口与缩略图的登记处,一扇窗口一套
+    let viewer: ImageViewerCenter
+    let gallery: AttachmentGallery
+    private var viewerWatches: Set<AnyCancellable> = []
 
     /// 会话附件目录里一张图的位置(名字、会话编号);气泡的缩略图用
     private let attachmentImage: (String, String) -> URL?
@@ -48,12 +53,38 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         self.pin = ChatPinModel(defaults: pinDefaults) // 自己造:一个开关只归这一扇窗口
         self.onSend = onSend
         self.composerMenu = ComposerMenuModel(actions: commands)
+        let viewer = ImageViewerCenter()
+        self.viewer = viewer
+        self.gallery = AttachmentGallery(viewer: viewer)
         super.init()
         pin.onChange = { [weak self] pinned in self?.applyPin(pinned) }
         composerMenu.togglePin = { [pin] in pin.toggle() }
         input.notice = { [feed] text in feed.addNotice(text) }
-        input.canAccept = { [approvals = taskActions.approvals] in approvals?.pending.isEmpty != false }
+        // 大图开着时草稿看不见:拖放、粘贴都不往里加
+        input.canAccept = { [approvals = taskActions.approvals, weak viewer] in
+            approvals?.pending.isEmpty != false && viewer?.isPresented != true
+        }
         input.pickFiles = { [weak self] in self?.pickAttachments() }
+        wireViewer()
+    }
+
+    private func wireViewer() {
+        viewer.yieldEscape = { [weak self] in self?.yieldEscape($0) }
+        viewer.canOpen = { [approvals = taskActions.approvals] in approvals?.pending.isEmpty != false }
+        // 来审批:立刻收起大图让出审批卡
+        taskActions.approvals?.$pending
+            .filter { !$0.isEmpty }
+            .sink { [weak viewer] _ in MainActor.assumeIsolated { viewer?.dismissNow() } }
+            .store(in: &viewerWatches)
+        // 切换对话、重新开始:原位没了,大图淡出。值在改之前发出来,下一拍再看
+        feed.$messages
+            .sink { [weak self] _ in Task { @MainActor in self?.closeStaleViewer() } }
+            .store(in: &viewerWatches)
+    }
+
+    private func closeStaleViewer() {
+        guard case let .message(conversation, _, _) = viewer.model?.current.place, conversation != feed.conversationID else { return }
+        viewer.close(lands: false) // 这一刻旧缩略图可能还登记着,别飞向旧位置
     }
 
     private func pickAttachments() {
@@ -105,7 +136,12 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         raise()
         // 透明窗口的阴影按已画出的像素算:等 SwiftUI 画完卡片再重算,否则首开可能是方的或没有
         DispatchQueue.main.async { window.invalidateShadow() }
-        input.focusToken += 1
+        focusInput()
+    }
+
+    /// 大图开着时焦点归它,不抢回输入框
+    private func focusInput() {
+        if !viewer.isPresented { input.focusToken += 1 }
     }
 
     /// 提到最前(不管激活)。设置窗口开着就跟到同一层级:点一下它就能换到前面,不会被置顶的对话窗口一直压着
@@ -118,7 +154,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     /// 语音输入识别出的文字:接在草稿末尾,输入框拿回焦点(不自动发送,用户确认后再发)。
     func insertDictation(_ text: String) {
         input.draft = ChatVoiceInput.appending(text, to: input.draft)
-        input.focusToken += 1
+        focusInput()
     }
 
     /// 建窗并记住(已经建过就返回那一扇)。内部可见是给测试:不调 show() 窗口不上屏,查得到层级与桌面规则。
@@ -143,7 +179,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         let content = ChatView(feed: feed, input: input, pin: pin, voice: voice, onSend: onSend,
                                taskActions: taskActions, permissions: permissions, composerMenu: composerMenu, clocks: clocks,
-                               attachmentImage: attachmentImage)
+                               attachmentImage: attachmentImage, gallery: gallery)
         let host = ChatHostingView(rootView: CardWindowRoot(in: window, minSize: NSSize(width: 360, height: 392)) { content })
         host.drop = AttachmentDrop(input: input)
         window.contentView = host
@@ -172,8 +208,18 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     private static let autosaveName = "VelaChatWindow"
 
+    /// 切去别的应用或窗口:大图让着的全局 Esc 先还回去,在别处按得动打断
+    func windowDidResignKey(_ notification: Notification) {
+        viewer.releaseEscape()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        viewer.holdEscape()
+    }
+
     func windowWillClose(_ notification: Notification) {
         input.setDropTargeted(false)
+        viewer.dismissNow() // 不走动画;Esc 与能不能拖都还回去
         if let window, let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
         endPicking() // 面板没回话也要把 Esc 还回去
         voice.discard() // 录音中关窗 = 作废,别让麦克风在看不见的地方开着
