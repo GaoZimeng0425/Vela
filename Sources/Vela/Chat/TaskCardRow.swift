@@ -228,7 +228,7 @@ struct ApprovalBar: View {
         if let pending = approvals.pending.first(where: { $0.taskID == taskID }) {
             VStack(alignment: .leading, spacing: GateCardSize.compact.rowSpacing) {
                 GateReasonText(GateReason(pending.reason), size: .compact)
-                GateScopeText(conversation: nil, always: pending.alwaysScope)
+                GateScopeText(conversation: pending.conversationScope, always: pending.alwaysScope)
                 ApprovalButtons(pending: pending, approvals: approvals)
             }
             .padding(.leading, indent)

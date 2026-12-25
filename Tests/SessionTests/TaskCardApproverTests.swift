@@ -153,6 +153,35 @@ struct TaskCardApproverTests {
         #expect(panel.gateChoices == nil)
     }
 
+    // MARK: - 本次一直同意(ADR-0025 第 9 节)
+
+    @Test("浮窗上带着范围与「本次一直同意」,点了回答就是它")
+    func conversationFromPanel() async {
+        let panel = Panel()
+        let center = TaskCardApprover(status: panel)
+        let a = Task { await center.approver(for: "a").approve(ApprovalRequest(reason: "r", conversationScope: "普通命令")) }
+        await TestWaits.first(of: center.$pending) { $0.count == 1 }
+        #expect(panel.gateChoices?.conversation.scope == "普通命令")
+        #expect(panel.gateChoices?.approve != nil)
+        panel.gateChoices?.conversation.choose()
+        #expect(await TestWaits.value(a) == .session)
+        #expect(panel.gateChoices == nil)
+    }
+
+    @Test("只问前台的卡:浮窗不给「放行」")
+    func foregroundOnlyHasNoApprove() async {
+        let panel = Panel()
+        let center = TaskCardApprover(status: panel)
+        let a = Task {
+            await center.approver(for: "a").approve(ApprovalRequest(reason: "r", conversationScope: "用前台,不分应用", offersOnce: false))
+        }
+        await TestWaits.first(of: center.$pending) { $0.count == 1 }
+        #expect(panel.gateChoices != nil)
+        #expect(panel.gateChoices?.approve == nil)
+        panel.gateChoices?.conversation.choose()
+        #expect(await TestWaits.value(a) == .session)
+    }
+
     // MARK: - 始终允许(ADR-0025)
 
     @Test("浮窗上点「始终允许»:按放行处理、回答带「始终」;卡上与浮窗上都带着范围说明;浮窗直接交回空闲")

@@ -100,7 +100,7 @@ private struct ApprovalCover: View {
             GateReasonText(GateReason(current.reason), size: .compact)
                 // 卡比内容高时(输入卡片里草稿有好几行)空的一截落在这儿,按钮照旧贴着卡底
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            GateScopeText(conversation: nil, always: current.alwaysScope)
+            GateScopeText(conversation: current.conversationScope, always: current.alwaysScope)
             ApprovalButtons(pending: current, approvals: approvals)
                 .fixedSize(horizontal: false, vertical: true)
                 .modifier(ClickGrace(id: current.requestID))
@@ -142,8 +142,8 @@ struct ApprovalButtons: View {
         GateButtons(size: .compact, shortcuts: false,
                     deny: { answer(.denied) },
                     alwaysAllow: pending.alwaysScope.map { _ in { answer(.always) } },
-                    conversation: nil,
-                    approve: { answer(.allowed) })
+                    conversation: { answer(.session) },
+                    approve: pending.offersOnce ? { answer(.allowed) } : nil)
     }
 
     private func answer(_ decision: Approval) {

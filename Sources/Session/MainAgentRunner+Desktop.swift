@@ -6,7 +6,7 @@ import SessionCore
 /// (`DesktopAccess.swift`),这里只是按「一轮」接上
 extension MainAgentRunner {
     func beginScreen(for profile: AgentProfile) async -> ScreenSession {
-        let screen = ScreenSession(holder: .init(id: profile.id, label: "主 Agent"), occupancy: desktop.occupancy,
+        let screen = ScreenSession(holder: .init(id: profile.id, label: ForegroundEvent.mainAgent), occupancy: desktop.occupancy,
                                    observation: profile.observesScreen, context: desktop.context,
                                    onForeground: desktop.onForeground)
         turnScreen = screen
