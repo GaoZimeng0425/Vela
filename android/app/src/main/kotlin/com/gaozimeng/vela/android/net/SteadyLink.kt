@@ -31,7 +31,12 @@ fun Flow<LinkState>.steady(now: () -> Long = System::currentTimeMillis): Flow<Li
                         emit(state)
                     }
 
-                    is LinkState.TokenRejected, is LinkState.Refused, LinkState.Disconnected -> emit(state)
+                    is LinkState.TokenRejected, is LinkState.Refused, LinkState.Disconnected -> {
+                        // 到此为止:之后再连是新的一段,先前连着的不能又摆回来
+                        online = null
+                        lostAt = 0L
+                        emit(state)
+                    }
 
                     LinkState.Unpaired, is LinkState.Connecting, is LinkState.Unreachable -> {
                         val last = online

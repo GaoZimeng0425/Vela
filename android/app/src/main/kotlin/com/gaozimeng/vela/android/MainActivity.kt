@@ -66,8 +66,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val app = application as VelaApplication
-        // 点开通知(冷启动):带着请求编号进来,对话页把那张卡亮出来
-        intent?.getStringExtra(ApprovalWatchService.EXTRA_APPROVAL_ID)?.let(model::onApprovalTapped)
+        // 点开通知(冷启动):带着请求编号进来,对话页把那张卡亮出来。
+        // 转屏之类的重建还带着原来的 intent,那不是又点了一次;应用开着时点的走 onNewIntent
+        if (savedInstanceState == null) {
+            intent?.getStringExtra(ApprovalWatchService.EXTRA_APPROVAL_ID)?.let(model::onApprovalTapped)
+        }
         setContent {
             VelaTheme {
                 VelaApp(

@@ -20,7 +20,21 @@ data class Pairing(
     val macName: String? = null,
     /** 用户点了「断开」:配对留着,但不连、不守放行,直到点「连上」。重开应用、重启手机都还断着 */
     val paused: Boolean = false,
+    /**
+     * 手机上存着的那份(上次的对话、没送到的话)记在哪个名下。同一台 Mac 换了令牌、重新扫码之后不变,
+     * 由 [PairingStore.save] 定;刚扫出来、还没存过的先按令牌算
+     */
+    val archiveId: String = archiveOwner(token),
 )
+
+/**
+ * 重新扫的这份与原来的是不是同一台 Mac(它换过令牌)。机器名相同、又至少有一个地址相同才算:
+ * 机器名会撞(出厂都叫「MacBook Pro」),只凭它会把上一台的对话露给另一台。认不准就当另一台
+ */
+fun isSameMac(
+    old: Pairing,
+    new: Pairing,
+): Boolean = old.token == new.token || (old.macName != null && old.macName == new.macName && old.hosts.any { it in new.hosts })
 
 /** 一个地址的两半 */
 data class Target(val host: String, val port: Int)
@@ -39,7 +53,10 @@ interface PairingStore {
     /** 现在的配对;没配对是 null */
     val pairing: Flow<Pairing?>
 
-    /** 扫码之后存下来,覆盖原来的。写不进盘(空间满了、文件坏了)返回 false,原来存的不动 */
+    /**
+     * 扫码之后存下来,覆盖原来的;还是同一台 Mac([isSameMac])就接着用原来的 [Pairing.archiveId]。
+     * 写不进盘(空间满了、文件坏了)返回 false,原来存的不动
+     */
     suspend fun save(pairing: Pairing): Boolean
 
     /** 解除配对。删不掉返回 false,配对还在 */
@@ -56,6 +73,7 @@ private val tokenKey = stringPreferencesKey("token")
 private val hostsKey = stringPreferencesKey("hosts")
 private val nameKey = stringPreferencesKey("name")
 private val pausedKey = booleanPreferencesKey("paused")
+private val archiveKey = stringPreferencesKey("archive")
 
 /** 地址清单在 Preferences 里的存法:一行一个(地址里没有换行) */
 fun encodeAddresses(addresses: List<String>): String = addresses.joinToString("\n")
@@ -76,7 +94,13 @@ fun Preferences.toPairing(): Pairing? {
     val token = this[tokenKey]?.trim().orEmpty()
     val hosts = decodeAddresses(this[hostsKey].orEmpty())
     if (token.isEmpty() || hosts.isEmpty()) return null
-    return Pairing(token, hosts, this[nameKey]?.trim()?.takeIf { it.isNotEmpty() }, this[pausedKey] == true)
+    return Pairing(
+        token = token,
+        hosts = hosts,
+        macName = this[nameKey]?.trim()?.takeIf { it.isNotEmpty() },
+        paused = this[pausedKey] == true,
+        archiveId = this[archiveKey] ?: archiveOwner(token),
+    )
 }
 
 /** 配对存在 DataStore Preferences 里(自 herdr 的 BridgePrefs.kt 搬来):应用私有目录、不允许系统备份,不另加密 */
@@ -85,6 +109,8 @@ class PreferencesPairingStore(private val prefs: DataStore<Preferences>) : Pairi
 
     override suspend fun save(pairing: Pairing): Boolean =
         write {
+            val old = it.toPairing()
+            it[archiveKey] = if (old != null && isSameMac(old, pairing)) old.archiveId else archiveOwner(pairing.token)
             it[tokenKey] = pairing.token
             it[hostsKey] = encodeAddresses(pairing.hosts)
             if (pairing.macName == null) it.remove(nameKey) else it[nameKey] = pairing.macName
@@ -98,6 +124,7 @@ class PreferencesPairingStore(private val prefs: DataStore<Preferences>) : Pairi
             it.remove(hostsKey)
             it.remove(nameKey)
             it.remove(pausedKey)
+            it.remove(archiveKey)
         }
 
     override suspend fun setPaused(paused: Boolean): Boolean =

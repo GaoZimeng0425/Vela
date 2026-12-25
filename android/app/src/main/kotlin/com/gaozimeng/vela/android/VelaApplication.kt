@@ -15,7 +15,6 @@ import com.gaozimeng.vela.android.data.ArchiveKeeper
 import com.gaozimeng.vela.android.data.LocalArchive
 import com.gaozimeng.vela.android.data.PairingStore
 import com.gaozimeng.vela.android.data.PreferencesPairingStore
-import com.gaozimeng.vela.android.data.archiveOwner
 import com.gaozimeng.vela.android.net.CommandClient
 import com.gaozimeng.vela.android.net.ConversationStream
 import com.gaozimeng.vela.android.net.GrpcRemoteLink
@@ -60,8 +59,8 @@ class VelaApplication : Application() {
         Outbox(
             scope = appScope,
             live = conversationStream.live,
-            deliver = { item, mac -> conversationStream.send(item.text, item.requestId, mac.token) },
-            save = { token, items -> archive.write(LocalArchive.Slot.Outbox, archiveOwner(token), encodeOutbox(items)) },
+            deliver = { item, mac -> conversationStream.send(item.text, item.requestId, mac.token, once = item.onlyOnce) },
+            save = { pairing, saved -> archive.write(LocalArchive.Slot.Outbox, pairing.archiveId, encodeOutbox(saved)) },
         )
     }
 

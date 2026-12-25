@@ -403,6 +403,9 @@ class ConversationStreamTest {
 
             assertEquals(ConversationStream.SendOutcome.Failed, outcome)
             assertEquals("最多重发一次", 2, mac.sendRequests.size)
+
+            assertEquals(ConversationStream.SendOutcome.Failed, stream.send("你好", "req-1", once = true))
+            assertEquals("说了只发一回就不重发", 3, mac.sendRequests.size)
         }
 
     /** 停止失败:用同一个调用重试一次 */

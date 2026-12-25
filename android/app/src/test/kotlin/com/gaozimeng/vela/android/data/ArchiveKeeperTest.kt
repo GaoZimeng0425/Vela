@@ -1,5 +1,6 @@
 package com.gaozimeng.vela.android.data
 
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.gaozimeng.vela.android.chat.ConversationState
 import com.gaozimeng.vela.android.chat.Outbox
 import com.gaozimeng.vela.android.chat.encodeOutbox
@@ -24,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -50,9 +52,16 @@ class ArchiveKeeperTest {
     private val scopes = CopyOnWriteArrayList<CoroutineScope>()
 
     /** 一次打开着的应用 */
-    private inner class App(paired: Pairing?) {
+    private inner class App(
+        val pairing: MutableStateFlow<Pairing?>,
+        paired: Flow<Pairing?> = pairing,
+    ) {
+        constructor(paired: Pairing?) : this(MutableStateFlow(paired))
+
+        /** 配对从盘上读,扫码就是 [PairingStore.save] */
+        constructor(store: PairingStore) : this(MutableStateFlow(null), store.pairing)
+
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
-        val pairing = MutableStateFlow(paired)
         val archive = LocalArchive(dir)
         val link =
             GrpcRemoteLink(scope = scope, dial = { host, _ -> InProcessChannelBuilder.forName(if (host == "mac") name else host).build() })
@@ -62,16 +71,17 @@ class ArchiveKeeperTest {
             Outbox(
                 scope,
                 conversation.live,
-                deliver = { item, to -> conversation.send(item.text, item.requestId, to.token) },
-                save = { token, items -> archive.write(LocalArchive.Slot.Outbox, archiveOwner(token), encodeOutbox(items)) },
+                deliver = { item, to -> conversation.send(item.text, item.requestId, to.token, once = item.onlyOnce) },
+                save = { pairing, saved -> archive.write(LocalArchive.Slot.Outbox, pairing.archiveId, encodeOutbox(saved)) },
             )
 
         init {
-            ArchiveKeeper(scope, archive, pairing, conversation, tasks, outbox, saveEveryMs = 20).start()
+            ArchiveKeeper(scope, archive, paired, conversation, tasks, outbox, saveEveryMs = 20).start()
         }
 
         val texts get() = conversation.chat.value.rows.map { it.user.text }
         val cards get() = tasks.tasks.value.cards.map { it.taskId }
+        val unsent get() = outbox.pending.value.map { it.text }
     }
 
     @Before
@@ -214,6 +224,82 @@ class ArchiveKeeperTest {
 
             awaitUntil { again.outbox.pending.value.isEmpty() }
             assertEquals(listOf("路上说的"), mac.sendRequests.map { it.text })
+        }
+
+    /** 同一台 Mac 换了令牌之后「手机」页上的新码 */
+    private val rescanned = Pairing("new-token", listOf("lan:1", "mac:1"), "家里的 Mac")
+
+    private suspend fun pairedStore(): PairingStore {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scopes += it }
+        val prefs = PreferenceDataStoreFactory.create(scope = scope) { File(tmp.root, "pairing.preferences_pb") }
+        return PreferencesPairingStore(prefs).also { it.save(home) }
+    }
+
+    /** Mac 换了令牌、手机对着同一台重新扫码:排着的话不能悄悄没了。隔了一次配对,不自动发,等用户点 */
+    @Test
+    fun rescanningTheSameMacKeepsTheUnsentWordsUntilTapped() =
+        runBlocking {
+            useTheAppOnce("上次的话")
+            val store = pairedStore()
+            val app = App(store)
+            awaitUntil { app.texts == listOf("上次的话") }
+            app.outbox.send("排着的")
+
+            store.save(rescanned)
+            macSays("上次的话", "新的话")
+            app.link.start(rescanned)
+            awaitUntil { app.texts == listOf("上次的话", "新的话") }
+            delay(300)
+
+            assertEquals(listOf("排着的"), app.unsent)
+            assertTrue("没点就不发", mac.sendRequests.isEmpty())
+
+            app.outbox.resend(app.outbox.pending.value.single().requestId)
+            awaitUntil { app.unsent.isEmpty() }
+            assertEquals(listOf("排着的"), mac.sendRequests.map { it.text })
+        }
+
+    /** 刚扫完码应用就被杀:下次打开,排着的话与上次的对话都还在 */
+    @Test
+    fun theUnsentWordsSurviveDyingRightAfterTheRescan() =
+        runBlocking {
+            useTheAppOnce("上次的话")
+            val store = pairedStore()
+            val app = App(store)
+            app.outbox.send("排着的")
+            awaitUntil { File(dir, "outbox").exists() }
+            delay(100)
+            app.scope.cancel()
+            store.save(rescanned)
+
+            val again = App(store)
+            awaitUntil { again.texts == listOf("上次的话") && again.unsent == listOf("排着的") }
+            macSays("上次的话")
+            again.link.start(rescanned)
+            awaitUntil { again.conversation.live.value != null }
+            delay(300)
+
+            assertEquals(listOf("排着的"), again.unsent)
+            assertTrue("没点就不发", mac.sendRequests.isEmpty())
+        }
+
+    /** 机器名一样、地址对不上:当另一台,上一台的一样都不露 */
+    @Test
+    fun aMacThatOnlySharesTheNameIsAnotherMac() =
+        runBlocking {
+            useTheAppOnce("上次的话")
+            val store = pairedStore()
+            val app = App(store)
+            awaitUntil { app.texts == listOf("上次的话") }
+            app.outbox.send("排着的")
+
+            store.save(Pairing("other-token", listOf("other:1"), home.macName))
+
+            awaitUntil { app.texts.isEmpty() && app.unsent.isEmpty() }
+            app.scope.cancel()
+            val again = App(store)
+            delay(300)
+            assertTrue(again.texts.isEmpty() && again.unsent.isEmpty())
         }
 
     private suspend fun awaitUntil(timeoutMs: Long = 5_000, predicate: () -> Boolean) {

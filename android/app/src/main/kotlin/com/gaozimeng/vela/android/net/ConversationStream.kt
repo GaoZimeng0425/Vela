@@ -399,11 +399,15 @@ class ConversationStream(
         }
     }
 
-    /** 发一句话:入口收下就算送到;那句话随后以行的插入从流上来。给了 [token] 就只发给那台 Mac */
+    /**
+     * 发一句话:入口收下就算送到;那句话随后以行的插入从流上来。给了 [token] 就只发给那台 Mac。
+     * [once]:没等到回执也不自己重发(Mac 可能正要忘掉这个编号,再发会执行第二回)
+     */
     suspend fun send(
         text: String,
         clientRequestId: String,
         token: String? = null,
+        once: Boolean = false,
     ): SendOutcome {
         val session = link.session.value ?: return SendOutcome.NotSent
         if (token != null && session.token != token) return SendOutcome.NotSent
@@ -414,7 +418,7 @@ class ConversationStream(
                 .setClientRequestId(clientRequestId)
                 .build()
         // 超时或 UNAVAILABLE 用同一个编号重发,最多一次(服务端按编号去重)
-        repeat(2) { round ->
+        repeat(if (once) 1 else 2) { round ->
             val result = unaryCall(session, ConversationServiceGrpc.getSendMethod(), request)
             when {
                 result.status.isOk -> {
@@ -435,7 +439,7 @@ class ConversationStream(
                 round == 0 && result.status.code in TURNED_AWAY -> return SendOutcome.NotSent
             }
         }
-        Log.w(TAG, "发话没发出去(超时重发过一次):$clientRequestId")
+        Log.w(TAG, "发话没等到回执:$clientRequestId")
         return SendOutcome.Failed
     }
 

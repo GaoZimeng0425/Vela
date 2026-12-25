@@ -22,7 +22,7 @@ class ChatModel(
     private val scope: CoroutineScope,
     private val stream: ConversationStream,
     private val outbox: Outbox =
-        Outbox(scope, stream.live, deliver = { item, mac -> stream.send(item.text, item.requestId, mac.token) }),
+        Outbox(scope, stream.live, deliver = { item, mac -> stream.send(item.text, item.requestId, mac.token, once = item.onlyOnce) }),
 ) {
     /** 对话页的列表状态(整份,旧 → 新) */
     val chat: StateFlow<ConversationState> get() = stream.chat

@@ -20,9 +20,10 @@ import com.gaozimeng.vela.android.ui.theme.VelaType
 /** 没送到的那句底下写什么:走到哪一步、要不要你点(docs/design/chat-window.md「手机上的对话页」) */
 fun pendingNote(send: PendingSend): String =
     when (send.state) {
-        SendState.Queued -> if (send.firstSentAt == null) "连上就发" else "没等到回音,会自动再发"
+        SendState.Queued -> if (send.firstSentAt == null || send.onlyOnce) "连上就发" else "没等到回音,会自动再发"
         SendState.Sending -> "发送中"
         SendState.Stale -> "排了太久没自动发,点一下发出"
+        SendState.Repaired -> "重新配对过,没自动发,点一下发出"
         SendState.Unsure -> "不确定送到没有,点一下再发一次"
         SendState.Rejected ->
             if (send.reason.isEmpty()) "Mac 没收下这句,点一下重发" else "Mac 没收下:${send.reason}。点一下重发"
@@ -32,7 +33,7 @@ fun pendingNote(send: PendingSend): String =
 private fun PendingSend.waitsForATap(): Boolean =
     when (state) {
         SendState.Queued, SendState.Sending -> false
-        SendState.Stale, SendState.Unsure, SendState.Rejected -> true
+        SendState.Stale, SendState.Repaired, SendState.Unsure, SendState.Rejected -> true
     }
 
 /** 说了、还没送到的那句:与送到的同一副气泡,底下一行说明;等你点的那几种点说明就再发,不在发的都能删掉 */
@@ -51,7 +52,8 @@ internal fun PendingBubble(
         ) {
             if (send.waitsForATap()) {
                 PressTarget(onClick = { onResend(send.requestId) }, modifier = Modifier.weight(1f, fill = false)) {
-                    val color = if (send.state == SendState.Stale) VelaColors.textSecondary else VelaColors.red
+                    val neverSent = send.state == SendState.Stale || send.state == SendState.Repaired
+                    val color = if (neverSent) VelaColors.textSecondary else VelaColors.red
                     Text(text = pendingNote(send), style = VelaType.caption, color = color)
                 }
             } else {

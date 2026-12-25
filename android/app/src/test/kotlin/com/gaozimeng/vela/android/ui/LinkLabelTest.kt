@@ -84,7 +84,9 @@ class LinkLabelTest {
         assertEquals("没等到回音,会自动再发", pendingNote(send.copy(firstSentAt = at)))
         assertEquals("发送中", pendingNote(send.copy(state = SendState.Sending)))
         assertEquals("排了太久没自动发,点一下发出", pendingNote(send.copy(state = SendState.Stale)))
+        assertEquals("重新配对过,没自动发,点一下发出", pendingNote(send.copy(state = SendState.Repaired)))
         assertEquals("不确定送到没有,点一下再发一次", pendingNote(send.copy(state = SendState.Unsure)))
+        assertEquals("点了再发的只发这一回", "连上就发", pendingNote(send.copy(firstSentAt = at, onlyOnce = true)))
         assertEquals("Mac 没收下:话太长。点一下重发", pendingNote(send.copy(state = SendState.Rejected, reason = "话太长")))
     }
 }

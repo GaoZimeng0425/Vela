@@ -81,4 +81,22 @@ class SteadyLinkTest {
 
             assertEquals(LinkState.TokenRejected("a:1"), shown.last())
         }
+
+    /** 被拒过、断开过之后再连:先前连着的那一段不作数,不能又摆回「已连接」,也不说「几分钟前还在线」 */
+    @Test
+    fun whatCameBeforeARejectionIsForgotten() =
+        runTest {
+            watch()
+            listOf(LinkState.TokenRejected("a:1"), LinkState.Refused("a:1", "来源不对"), LinkState.Disconnected).forEach { turnedAway ->
+                raw.value = connected
+                raw.value = turnedAway
+
+                raw.value = LinkState.Connecting("a:1", 1, 1)
+                assertEquals("$turnedAway 之后", LinkState.Connecting("a:1", 1, 1), shown.last())
+
+                raw.value = LinkState.Unreachable(1)
+                advanceTimeBy(10_000)
+                assertEquals("$turnedAway 之后", LinkState.Unreachable(1), shown.last())
+            }
+        }
 }

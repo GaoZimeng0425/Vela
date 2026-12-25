@@ -16,14 +16,14 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
  * 管手机上存的那一份([LocalArchive])跟着配对走:
  * 有配对就把上次的对话、任务卡、还没送到的话摆出来,之后有变就存;换了一台 Mac 先清掉手里上一台的;
+ * 同一台 Mac 换了令牌、重新扫码([Pairing.archiveId] 没变)什么都不清。
  * 解除配对连盘上的一起删。断开着([Pairing.paused])照样摆着看。
  */
 class ArchiveKeeper(
@@ -40,22 +40,25 @@ class ArchiveKeeper(
 ) {
     fun start() {
         scope.launch {
-            var previous: String? = null
-            pairing.map { it?.token }.distinctUntilChanged().collectLatest { token ->
-                conversation.forgetOthers(token)
-                tasks.forgetOthers(token)
-                if (previous != null) onLeaveMac()
-                previous = token
-                outbox.forgetOthers(token)
-                if (token == null) archive.clear() else keep(token)
+            var previous: Pairing? = null
+            pairing.distinctUntilChangedBy { it?.token }.collectLatest { current ->
+                if (current == null || current.archiveId != previous?.archiveId) {
+                    conversation.forgetOthers(current?.token)
+                    tasks.forgetOthers(current?.token)
+                    if (previous != null) onLeaveMac()
+                }
+                previous = current
+                outbox.forgetOthers(current)
+                if (current == null) archive.clear() else keep(current)
             }
         }
     }
 
-    private suspend fun keep(token: String) {
-        val owner = archiveOwner(token)
+    private suspend fun keep(pairing: Pairing) {
+        val token = pairing.token
+        val owner = pairing.archiveId
         coroutineScope {
-            launch { outbox.stage(token, archive.read(LocalArchive.Slot.Outbox, owner, ::decodeOutbox)) }
+            launch { outbox.stage(pairing, archive.read(LocalArchive.Slot.Outbox, owner, ::decodeOutbox)) }
             launch {
                 val saved =
                     archive.read(LocalArchive.Slot.Conversation, owner) {
