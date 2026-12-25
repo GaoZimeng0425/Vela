@@ -386,7 +386,9 @@ internal fun ComposerBar(
                 )
             }
         }
+        val trayHeight = trayHeightOf(tray)
         ComposerSurface(
+            trayHeight = trayHeight,
             tall = tall,
             hintWidth = hintWidth,
             plus = {
@@ -409,9 +411,7 @@ internal fun ComposerBar(
                 }
             },
             tray = {
-                if (attachments != null && tray.isNotEmpty()) {
-                    AttachmentTray(tray, onRemove = attachments.uploader::remove, onRetry = attachments.uploader::retry)
-                }
+                if (attachments != null && tray.isNotEmpty()) FittedAttachmentTray(tray, trayHeight, attachments.uploader)
             },
             chip = {
                 // 名字从 Mac 来;还没连上过就写「权限档」,点开说为什么选不了。听写面板开着时让开

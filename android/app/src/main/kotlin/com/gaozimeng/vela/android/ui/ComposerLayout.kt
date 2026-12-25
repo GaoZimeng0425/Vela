@@ -9,20 +9,28 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -81,9 +89,21 @@ internal fun ComposerSurface(
     chip: @Composable () -> Unit,
     actions: @Composable () -> Unit,
     field: @Composable () -> Unit,
+    /** 附件块;给它的高度不到 [trayHeight] 时它自己画成一行矮的 */
     tray: @Composable () -> Unit,
+    /** 没压过的附件块大约多高(没有附件是 0):决定用哪一种时不必两种都组合出来 */
+    trayHeight: Dp,
     modifier: Modifier = Modifier,
 ) {
+    val kept = LocalApprovalRoomKept.current
+    // 压到最矮还放不下时,附件与文字那一块在里面滚:[pulled] 是往下拖出来多少,[hidden] 是量出来顶上藏了多少
+    var pulled by remember { mutableFloatStateOf(0f) }
+    val hidden = remember { intArrayOf(0) }
+    val drag =
+        rememberScrollableState { delta ->
+            val next = (pulled + delta).coerceIn(0f, hidden[0].toFloat())
+            (next - pulled).also { pulled = next }
+        }
     val expansion = animateFloatAsState(if (tall) 1f else 0f, velaSpatial(), label = "expansion")
     // 胶囊让到最窄也得认得出是哪一档:两个字加省略号
     val measurer = rememberTextMeasurer()
@@ -92,6 +112,7 @@ internal fun ComposerSurface(
         modifier
             .barSurface(RoundedCornerShape(ComposerCornerRadius))
             .testTag("composer-surface")
+            .scrollable(drag, Orientation.Vertical)
             // 高度一步到位地量、连着变地画:换行、收起几行字也走同一条弹簧。贴着底长,按钮那一行不动
             .animateContentSize(velaSpatial(), alignment = Alignment.BottomStart),
     ) {
@@ -112,15 +133,24 @@ internal fun ComposerSurface(
             val chipRoom = room - lerp(hintWidth, 0, progress)
             val chipFloor = minOf(shortest + inset * 2, room).coerceAtLeast(row)
             val chipBox = chips.first().measure(Constraints(maxWidth = chipRoom.coerceAtLeast(chipFloor), minHeight = row, maxHeight = row))
-            val files = trays.firstOrNull()?.measure(Constraints(maxWidth = (width - trayEdge * 2).coerceAtLeast(0)))
-            val filesHeight = files?.let { trayEdge + it.height } ?: 0
+            // 能用多高:给放行卡留的那一块扣掉。按钮那一行、一行输入框加附件块放不下时,附件块换矮的
+            val spared = if (trayHeight > 0.dp) kept.intValue else 0
+            val most = if (constraints.hasBoundedHeight) (constraints.maxHeight - spared).coerceAtLeast(0) else Constraints.Infinity
+            val fixed = edge * 2 + row * 2
+            val compact = fixed + trayEdge + trayHeight.roundToPx() > most
+            val top = if (compact) edge else trayEdge
+            // 附件块看给它的高度决定画哪一种
+            val trayRoom = if (compact) ComposerButtonSize.roundToPx() else Constraints.Infinity
+            val trayBounds = Constraints(maxWidth = (width - trayEdge * 2).coerceAtLeast(0), maxHeight = trayRoom)
+            val files = trays.firstOrNull()?.measure(trayBounds)
+            val filesHeight = files?.let { top + it.height } ?: 0
 
             val start = lerp(chipStart + chipBox.width + gap, inset, progress)
             val end = lerp(edge + buttonRow.width, inset, progress)
             // 展开时抬过整行按钮(连它底下那一档):几行字的时候也不压着按钮的触控区
             val lift = lerp(edge, edge + row, progress)
             val tallest =
-                if (constraints.hasBoundedHeight) (constraints.maxHeight - edge * 2 - row - filesHeight).coerceAtLeast(row) else Constraints.Infinity
+                if (constraints.hasBoundedHeight) (most - edge * 2 - row - filesHeight).coerceAtLeast(row) else Constraints.Infinity
             val fieldBox = fields.first().measure(Constraints.fixedWidth((width - start - end).coerceAtLeast(0)).copy(maxHeight = tallest))
 
             val body =
@@ -129,15 +159,34 @@ internal fun ComposerSurface(
                 } else {
                     max(ComposerCollapsedHeight.roundToPx(), fieldBox.height + edge * 2)
                 }
-            val height = body + filesHeight
+            val wanted = body + filesHeight
+            val height = minOf(wanted, constraints.maxHeight)
+            // 按钮那一行钉在底下,永远整个露着;放不下的部分藏在顶上,拖下来看
+            hidden[0] = if (files != null) (wanted - height).coerceAtLeast(0) else 0
+            val shift = minOf(pulled.toInt(), hidden[0])
+            val rowTop = height - edge - row
             layout(width, height) {
-                files?.place(trayEdge, trayEdge)
-                plusBox.place(edge, height - edge - row)
-                chipBox.place(chipStart, height - edge - row)
-                buttonRow.place(width - edge - buttonRow.width, height - edge - row)
-                fieldBox.place(start, height - lift - fieldBox.height)
+                files?.let { placeAbove(it, trayEdge, top - hidden[0] + shift, rowTop.takeIf { hidden[0] > 0 }) }
+                plusBox.place(edge, rowTop)
+                chipBox.place(chipStart, rowTop)
+                buttonRow.place(width - edge - buttonRow.width, rowTop)
+                placeAbove(fieldBox, start, height - lift - fieldBox.height + shift, rowTop.takeIf { hidden[0] > 0 })
             }
         }
+    }
+}
+
+/** 摆在 ([x], [y]);给了 [floor] 时,伸到它下面的部分裁掉(不压到按钮那一行上) */
+private fun Placeable.PlacementScope.placeAbove(
+    placeable: Placeable,
+    x: Int,
+    y: Int,
+    floor: Int?,
+) {
+    if (floor == null) return placeable.place(x, y)
+    placeable.placeWithLayer(x, y) {
+        clip = true
+        shape = GenericShape { size, _ -> addRect(Rect(0f, 0f, size.width, (floor - y).toFloat().coerceAtLeast(0f))) }
     }
 }
 

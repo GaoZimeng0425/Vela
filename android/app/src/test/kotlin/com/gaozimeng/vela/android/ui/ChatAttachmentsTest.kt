@@ -7,6 +7,9 @@ import android.graphics.Paint
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
@@ -21,6 +24,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
+import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.chat.ConversationState
 import com.gaozimeng.vela.android.chat.PendingAttachment
 import com.gaozimeng.vela.android.chat.PendingSend
@@ -29,6 +33,7 @@ import com.gaozimeng.vela.android.data.ThumbnailFetch
 import com.gaozimeng.vela.android.data.ThumbnailLoader
 import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.net.VersionInfo
+import com.gaozimeng.vela.android.net.approvalRequest
 import com.gaozimeng.vela.android.proto.Attachment
 import com.gaozimeng.vela.android.proto.AttachmentKind
 import com.gaozimeng.vela.android.proto.Row
@@ -282,6 +287,50 @@ class ChatAttachmentsTest {
             assertEquals(sent.height, pending.height, 0.5f)
             assertEquals(sent.right, pending.right, 0.5f)
         }
+    }
+
+    /** 大图盖满整屏:新来一张放行卡、点放行通知回来都让开;早就挂着的卡不拦着开图 */
+    @Test
+    fun aNewApprovalOrItsNotificationClosesThePicture() {
+        answer.complete(ThumbnailFetch.Got(picture()))
+        val first = approvalRequest("r1", command = "ls")
+        var approvals by mutableStateOf(ApprovalState(pending = listOf(first)))
+        var highlight by mutableStateOf<String?>(null)
+        val loader =
+            ThumbnailLoader(
+                fetch = { _, _ -> answer.await() },
+                cache = ThumbnailCache(File(tmp.root, "thumbs"), 1_000_000),
+                online = MutableStateFlow<Any?>(Unit),
+                io = Dispatchers.Unconfined,
+            )
+        val chat = chatWith(scope, ConversationState(rows = listOf(said(1, "看图", photo()))))
+        compose.setContent {
+            VelaTheme {
+                CompositionLocalProvider(LocalThumbnails provides loader) {
+                    ChatScreen(
+                        chat = chat,
+                        linkState = LinkState.Unpaired,
+                        macName = "测试的 Mac",
+                        onOpenStatus = {},
+                        approvals = approvals,
+                        highlightId = highlight,
+                    )
+                }
+            }
+        }
+        fun open() {
+            image().performClick()
+            compose.onNodeWithTag("image-viewer").assertIsDisplayed()
+        }
+
+        open()
+        approvals = ApprovalState(pending = listOf(first, approvalRequest("r2", command = "pwd")))
+        compose.onNodeWithTag("image-viewer").assertDoesNotExist()
+        compose.onNodeWithText("pwd").assertExists()
+
+        open()
+        highlight = "r1"
+        compose.onNodeWithTag("image-viewer").assertDoesNotExist()
     }
 
     @Test

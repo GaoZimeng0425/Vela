@@ -177,6 +177,9 @@ fun ChatScreen(
     val thumbnails = LocalThumbnails.current
     var viewing by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(covered) { if (covered) viewing = null }
+    // 大图是盖满整屏的 Dialog:新来一张放行卡、点放行通知回来,让开。早就挂着的卡不拦着开图
+    OnNewApproval(approvals.pending.map { it.requestId }.toSet()) { viewing = null }
+    LaunchedEffect(highlightId) { if (highlightId != null) viewing = null }
     viewing?.let { id -> thumbnails?.let { PictureViewer(id, it, onClose = { viewing = null }) } }
     val today = rememberToday(clock)
 

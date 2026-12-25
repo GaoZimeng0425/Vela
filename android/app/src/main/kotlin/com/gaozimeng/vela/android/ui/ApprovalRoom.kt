@@ -112,7 +112,11 @@ private fun FoldedApprovals(
             .fillMaxWidth()
             .then(if (onOpen == null) Modifier else Modifier.clickable(onClick = onOpen).heightIn(min = TouchTarget))
             .wrapContentHeight()
-            .padding(horizontal = DesignTokens.Spacing.lg.dp, vertical = DesignTokens.Spacing.sm.dp)
+            // 能点的那一行本来就有一个触控区高、字居中:不再加上下内边距,横屏只挤得出三十来 dp 时字不被裁
+            .padding(
+                horizontal = DesignTokens.Spacing.lg.dp,
+                vertical = if (onOpen == null) DesignTokens.Spacing.sm.dp else 0.dp,
+            )
             .testTag("approval-folded"),
     )
 }

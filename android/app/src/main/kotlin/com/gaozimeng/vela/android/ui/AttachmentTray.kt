@@ -7,10 +7,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,6 +49,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.gaozimeng.vela.android.attach.AttachmentUploader
 import com.gaozimeng.vela.android.attach.DraftAttachment
 import com.gaozimeng.vela.android.attach.UploadState
 import com.gaozimeng.vela.android.attach.sendBlocker
@@ -90,6 +95,123 @@ internal fun AttachmentTray(
                 color = VelaColors.textSecondary,
                 modifier = Modifier.padding(horizontal = DesignTokens.Spacing.xs.dp).testTag("attachment-blocker"),
             )
+        }
+    }
+}
+
+/**
+ * 高度不够时的附件块:压成一行矮的,小图标加名字加进度;没传上的原因直接写在那一件里(下面不再单出一行),
+ * 点它重试。放不下横向滚
+ */
+@Composable
+internal fun CompactAttachmentTray(
+    attachments: List<DraftAttachment>,
+    onRemove: (String) -> Unit,
+    onRetry: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scroll = rememberScrollState()
+    ScrollToNewest(scroll, attachments.size)
+    Row(
+        modifier.horizontalScroll(scroll).testTag("attachment-tray-compact"),
+        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp),
+    ) {
+        attachments.forEach { item ->
+            CompactAttachment(item, onRemove = { onRemove(item.id) }, onRetry = { onRetry(item.id) })
+        }
+    }
+}
+
+@Composable
+private fun CompactAttachment(
+    item: DraftAttachment,
+    onRemove: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    val shape = RoundedCornerShape(DesignTokens.Radius.md.dp)
+    val failed = item.state as? UploadState.Failed
+    val status =
+        when (val state = item.state) {
+            is UploadState.Uploading -> "${(state.progress.coerceIn(0f, 1f) * 100).toInt()}%"
+            is UploadState.Failed -> "点此重试:${state.reason}"
+            UploadState.Ready -> null
+        }
+    Row(
+        Modifier
+            .height(ComposerButtonSize)
+            .clip(shape)
+            .background(VelaColors.fill)
+            .border(Hairline, VelaColors.glassEdge, shape)
+            .then(if (failed == null) Modifier else Modifier.clickable(onClick = onRetry))
+            .padding(start = DesignTokens.Spacing.sm.dp)
+            .testTag("attachment-${item.id}"),
+        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            fileKind(item.name).icon,
+            contentDescription = null,
+            tint = VelaColors.textSecondary,
+            modifier = Modifier.size(iconSize(DesignTokens.Typography.iconSm)),
+        )
+        Text(
+            item.name,
+            style = VelaType.caption,
+            color = VelaColors.primary,
+            maxLines = 1,
+            overflow = TextOverflow.MiddleEllipsis,
+            // 没传上时原因比名字要紧:名字让出地方,移除键留在看得见处
+            modifier = Modifier.widthIn(max = if (failed == null) WideTileWidth / 2 else WideTileWidth / 3),
+        )
+        status?.let {
+            Text(
+                it,
+                style = VelaType.caption,
+                color = if (failed == null) VelaColors.textSecondary else VelaColors.red,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = WideTileWidth),
+            )
+        }
+        // 画出来矮,点得到的范围系统会撑到最小触控区
+        Box(
+            Modifier
+                .size(ComposerButtonSize)
+                .clickable(onClick = onRemove)
+                .semantics { contentDescription = "移除 ${item.name}" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(MaterialSymbols.Close, contentDescription = null, tint = VelaColors.primary, modifier = Modifier.size(iconSize(DesignTokens.Typography.iconXs)))
+        }
+    }
+}
+
+/** 原因那一行的行高约是字号的几倍 */
+private const val REASON_LINE = 1.4f
+
+/** 没压过的附件块大约多高:那一排,发不出去时再加下面那句原因(按一行估) */
+@Composable
+internal fun trayHeightOf(attachments: List<DraftAttachment>): Dp {
+    val reason = with(LocalDensity.current) { (DesignTokens.Typography.caption.size * REASON_LINE).sp.toDp() }
+    return when {
+        attachments.isEmpty() -> 0.dp
+        sendBlocker(attachments) == null -> TileSize
+        else -> TileSize + DesignTokens.Spacing.xs.dp + reason
+    }
+}
+
+/** 给的高度够 [full] 就是整块的样子,不够就压成一行矮的 */
+@Composable
+internal fun FittedAttachmentTray(
+    attachments: List<DraftAttachment>,
+    full: Dp,
+    uploader: AttachmentUploader,
+) {
+    BoxWithConstraints {
+        if (constraints.hasBoundedHeight && maxHeight < full) {
+            CompactAttachmentTray(attachments, onRemove = uploader::remove, onRetry = uploader::retry)
+        } else {
+            AttachmentTray(attachments, onRemove = uploader::remove, onRetry = uploader::retry)
         }
     }
 }
