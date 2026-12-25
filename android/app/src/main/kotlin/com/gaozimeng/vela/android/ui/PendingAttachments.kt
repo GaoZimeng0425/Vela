@@ -43,7 +43,7 @@ internal fun PendingAttachments(
                     .background(VelaColors.fill)
                     .border(Hairline, VelaColors.glassEdge, shape),
             ) {
-                if (item.isImage) Thumbnail(Uri.fromFile(File(item.path)), item.name) else FileBody(item.name)
+                if (item.isImage) Thumbnail(Uri.fromFile(File(item.path)), item.label) else FileBody(item.label)
             }
         }
     }

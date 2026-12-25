@@ -43,8 +43,9 @@ internal fun ChatPage(
     val health by chat.health.collectAsStateWithLifecycle()
     // 对话列表里的任务卡按任务号到这里取:与「现在」面板同一份数据
     val taskState by tasks.tasks.collectAsStateWithLifecycle()
-    // 只有确认连着的 Mac 认得附件时才给入口:旧的会只收下文字,不能靠试
-    val revision = (linkState as? LinkState.Connected)?.version?.contractRevision
+    // 认得附件的 Mac 才给入口:旧的会只收下文字,不能靠试。没连着照上次记住的给,选好了连上就发
+    val remembered = attachments?.macRevision?.collectAsStateWithLifecycle()?.value
+    val revision = (linkState as? LinkState.Connected)?.version?.contractRevision ?: remembered
     val offer =
         when {
             revision == null -> AttachmentOffer.Hidden

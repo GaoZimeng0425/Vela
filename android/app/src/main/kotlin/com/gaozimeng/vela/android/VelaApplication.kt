@@ -18,6 +18,7 @@ import com.gaozimeng.vela.android.data.ArchiveKeeper
 import com.gaozimeng.vela.android.data.LocalArchive
 import com.gaozimeng.vela.android.data.PairingStore
 import com.gaozimeng.vela.android.data.PreferencesPairingStore
+import com.gaozimeng.vela.android.data.RememberedRevision
 import com.gaozimeng.vela.android.net.AttachmentClient
 import com.gaozimeng.vela.android.net.CommandClient
 import com.gaozimeng.vela.android.net.ConversationStream
@@ -65,6 +66,8 @@ class VelaApplication : Application() {
         AttachmentFiles(File(filesDir, "outgoing"), open = { contentResolver.openInputStream(it) })
     }
 
+    private val rememberedRevision by lazy { RememberedRevision(appScope, archive, pairingStore.pairing, link.state) }
+
     /** 附件:输入框上的草稿与发件箱要传的都走它 */
     val attachments: GrpcAttachmentUploader by lazy {
         GrpcAttachmentUploader(
@@ -72,6 +75,7 @@ class VelaApplication : Application() {
             files = attachmentFiles,
             client = AttachmentClient(link.session, macRevision = { (link.state.value as? LinkState.Connected)?.version?.contractRevision }),
             describe = { describeUri(this, it) },
+            macRevision = rememberedRevision.revision,
         )
     }
 
@@ -132,6 +136,7 @@ class VelaApplication : Application() {
             },
             onSettled = { queued -> withContext(Dispatchers.IO) { attachmentFiles.sweep(queued, before = startedAt) } },
         ).start()
+        rememberedRevision.start()
         // 配对过了起放行的前台服务,解除配对或点了「断开」才停;服务的连接与流都归服务自己管
         appScope.launch {
             pairingStore.pairing

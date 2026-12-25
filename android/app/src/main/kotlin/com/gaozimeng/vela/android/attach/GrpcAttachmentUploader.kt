@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -58,6 +59,8 @@ class GrpcAttachmentUploader(
     private val client: AttachmentClient,
     private val describe: (Uri) -> Described,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** 现在或上次连着的那台 Mac 的契约修订号;从没连上过是 null。没连着时给不给附件入口看它 */
+    val macRevision: StateFlow<Int?> = MutableStateFlow(null),
 ) : AttachmentUploader,
     OutboxAttachments {
     private val _state = MutableStateFlow<List<DraftAttachment>>(emptyList())
@@ -111,19 +114,36 @@ class GrpcAttachmentUploader(
         files.clear()
     }
 
-    override suspend fun upload(item: PendingSend): Uploaded {
+    override suspend fun upload(
+        item: PendingSend,
+        onProgress: (Float) -> Unit,
+    ): Uploaded {
         if (client.macTooOld()) return Uploaded.Refused(OLD_MAC_HINT)
+        // 进度按字节算:各件大小差得远
+        val sizes = withContext(io) { item.attachments.map { File(it.path).length() } }
+        val total = sizes.sum().coerceAtLeast(1)
+        var before = 0L
+        var percent = -1
         val done = mutableListOf<PendingAttachment>()
-        for (attachment in item.attachments) {
+        for ((index, attachment) in item.attachments.withIndex()) {
+            val size = sizes[index]
             if (attachment.attachmentId.isNotEmpty()) {
                 done += attachment
-                continue
+            } else {
+                val report: (Float) -> Unit = { part ->
+                    val now = ((before + size * part) * PERCENT / total).toInt()
+                    if (now > percent) {
+                        percent = now
+                        onProgress(now / PERCENT.toFloat())
+                    }
+                }
+                when (val result = client.upload(attachment.source(), report)) {
+                    is UploadResult.Done -> done += attachment.copy(attachmentId = result.attachmentId, shownName = result.name)
+                    is UploadResult.Refused -> return Uploaded.Refused("${attachment.label}:${result.reason}")
+                    UploadResult.Superseded, UploadResult.Later -> return Uploaded.Later
+                }
             }
-            when (val result = client.upload(attachment.source()) {}) {
-                is UploadResult.Done -> done += attachment.copy(attachmentId = result.attachmentId)
-                is UploadResult.Refused -> return Uploaded.Refused("${attachment.name}:${result.reason}")
-                UploadResult.Superseded, UploadResult.Later -> return Uploaded.Later
-            }
+            before += size
         }
         return Uploaded.Done(done)
     }
@@ -175,7 +195,7 @@ class GrpcAttachmentUploader(
         kotlin.coroutines.coroutineContext.ensureActive()
         when (result) {
             is UploadResult.Done -> {
-                copies[id] = copy.copy(attachmentId = result.attachmentId, name = result.name)
+                copies[id] = copy.copy(attachmentId = result.attachmentId, shownName = result.name)
                 change(id) { it.copy(name = result.name, state = UploadState.Ready) }
             }
 
@@ -201,3 +221,5 @@ class GrpcAttachmentUploader(
         edit: (DraftAttachment) -> DraftAttachment,
     ) = _state.update { drafts -> drafts.map { if (it.id == id) edit(it) else it } }
 }
+
+private const val PERCENT = 100

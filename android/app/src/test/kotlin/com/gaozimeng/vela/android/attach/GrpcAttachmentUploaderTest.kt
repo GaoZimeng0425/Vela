@@ -99,6 +99,24 @@ class GrpcAttachmentUploaderTest {
             assertTrue("交给发件箱的文件还在", File(handed.path).exists())
         }
 
+    /** Mac 收拾过名字,重传仍报原名,拿回同一个编号 */
+    @Test
+    fun uploadingAgainReportsTheOriginalName() =
+        runBlocking {
+            mac.rename = { it.replace('$', '_') }
+            uploader.add(listOf(pick("a$1.png", 10)))
+            awaitUntil { settled() }
+            val draft = drafts.single()
+            assertEquals("a_1.png", draft.name)
+            val handed = uploader.handOff(listOf(draft.id)).single()
+            assertEquals("a$1.png", handed.name)
+            assertEquals("a_1.png", handed.label)
+
+            val again = uploader.upload(PendingSend("r", "", attachments = listOf(handed.copy(attachmentId = "")))) {}
+
+            assertEquals("att-1", (again as Uploaded.Done).attachments.single().attachmentId)
+        }
+
     @Test
     fun removingDiscardsOnTheMacAndDeletesTheCopy() =
         runBlocking {
@@ -146,10 +164,10 @@ class GrpcAttachmentUploaderTest {
             val handed = uploader.handOff(listOf(drafts.single().id))
             assertEquals("", handed.single().attachmentId)
             val item = PendingSend("r", "看", attachments = handed)
-            assertEquals(Uploaded.Later, uploader.upload(item))
+            assertEquals(Uploaded.Later, uploader.upload(item) {})
 
             session.value = RemoteSession(channel, "token")
-            val done = uploader.upload(item) as Uploaded.Done
+            val done = uploader.upload(item) {} as Uploaded.Done
 
             assertEquals("att-1", done.attachments.single().attachmentId)
         }

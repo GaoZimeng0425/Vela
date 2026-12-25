@@ -10,13 +10,11 @@ import com.gaozimeng.vela.android.proto.HistoryRequest
 import com.gaozimeng.vela.android.proto.OpenConversationRequest
 import com.gaozimeng.vela.android.proto.SendRequest
 import com.gaozimeng.vela.android.proto.StopRequest
-import com.google.rpc.ErrorInfo
 import io.grpc.CallOptions
 import io.grpc.ClientCall
 import io.grpc.Metadata
 import io.grpc.MethodDescriptor
 import io.grpc.Status
-import io.grpc.protobuf.StatusProto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -317,7 +315,7 @@ class ConversationStream(
                 Status.Code.UNIMPLEMENTED -> StreamOutcome.MacTooOld
 
                 Status.Code.UNAVAILABLE ->
-                    if (reasonFrom(status, trailers) == "conversation_switched") {
+                    if (errorReason(status, trailers) == "conversation_switched") {
                         StreamOutcome.Switched
                     } else {
                         StreamOutcome.Dropped(gotFirst)
@@ -335,27 +333,6 @@ class ConversationStream(
                 else -> StreamOutcome.Dropped(gotFirst)
             }
         return outcome
-    }
-
-    /**
-     * 错误原因:先读 `grpc-status-details-bin` 里的 `google.rpc.ErrorInfo.reason`,
-     * 读不到再认 status message 的前缀(冒号前)。`common.proto` 的错误表。
-     */
-    private fun reasonFrom(
-        status: Status,
-        trailers: Metadata?,
-    ): String {
-        if (trailers != null) {
-            val rpc =
-                try {
-                    StatusProto.fromStatusAndTrailers(status, trailers)
-                } catch (e: Exception) {
-                    null
-                }
-            val info = rpc?.detailsList?.filterIsInstance<ErrorInfo>()?.firstOrNull()
-            if (info != null) return info.reason
-        }
-        return status.description?.substringBefore(':')?.trim().orEmpty()
     }
 
     /**
@@ -386,7 +363,7 @@ class ConversationStream(
                     true
                 }
 
-                reasonFrom(result.status, result.trailers) == "cursor_expired" -> {
+                errorReason(result.status, result.trailers) == "cursor_expired" -> {
                     Log.w(TAG, "翻页的游标过期,重开对话流")
                     currentCall?.cancel("翻页的游标过期", null)
                     false

@@ -4,9 +4,13 @@ import com.gaozimeng.vela.android.data.Pairing
 import com.gaozimeng.vela.android.data.archiveOwner
 import com.gaozimeng.vela.android.net.ConversationStream.LiveMac
 import com.gaozimeng.vela.android.net.ConversationStream.SendOutcome
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,6 +24,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.Json
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
@@ -28,6 +33,9 @@ import kotlin.coroutines.coroutineContext
 enum class SendState {
     /** 排着,连上就发 */
     Queued,
+
+    /** 正在传它带的附件,话还没发出去:删得掉 */
+    Uploading,
 
     /** 正在发 */
     Sending,
@@ -64,6 +72,8 @@ data class PendingSend(
     val attachments: List<PendingAttachment> = emptyList(),
     /** Mac 说编号用不了、已经重传过几回 */
     val reuploads: Int = 0,
+    /** 附件传到几成(0 到 1),只在 [SendState.Uploading] 时有意义;不存盘 */
+    @Transient val progress: Float = 0f,
 )
 
 /** 存进手机的那一份 */
@@ -140,7 +150,7 @@ class Outbox(
         change { items ->
             items.map { item ->
                 when {
-                    item.requestId != requestId || item.state == SendState.Queued || item.state == SendState.Sending -> item
+                    item.requestId != requestId || item.state in ON_THE_WAY -> item
                     // 没收下的重新来过:编号换掉,附件的编号也不留着(传过的还在就回同一个)
                     item.state == SendState.Rejected ->
                         PendingSend(UUID.randomUUID().toString(), item.text, createdAt = at, attachments = item.attachments.withoutIds())
@@ -155,7 +165,7 @@ class Outbox(
         scope.launch { persist() }
     }
 
-    /** 删掉一句。正在发的删不掉:它可能已经到了 Mac */
+    /** 删掉一句。正在发的删不掉:它可能已经到了 Mac。正在传附件的删得掉,上传随之取消 */
     fun discard(requestId: String) {
         val gone =
             synchronized(lock) {
@@ -247,24 +257,27 @@ class Outbox(
         var ready = item
         if (item.attachments.isNotEmpty()) {
             // 先传附件再记「发过了」:传得久不该让这句变成「不确定送到没有」
-            val uploading = item.copy(state = SendState.Sending)
-            if (!replace(item, uploading)) return true
-            when (val uploaded = files.upload(uploading)) {
-                is Uploaded.Done -> ready = uploading.copy(attachments = uploaded.attachments)
+            val staged =
+                if (item.attachments.all { it.attachmentId.isNotEmpty() }) item else item.copy(state = SendState.Uploading, progress = 0f)
+            if (!replace(item, staged)) return true
+            if (staged != item) persist()
+            // 传到一半被删掉、换了 Mac、重新配对过:这一回不作数
+            val uploaded = uploadUnlessRemoved(staged) ?: return true
+            when (uploaded) {
+                is Uploaded.Done -> ready = advance(staged) { it.copy(attachments = uploaded.attachments) } ?: return true
 
                 is Uploaded.Refused -> {
-                    settle(item.requestId) { it.copy(state = SendState.Rejected, reason = uploaded.reason) }
+                    advance(staged) { it.copy(state = SendState.Rejected, reason = uploaded.reason) }
                     persist()
                     return true
                 }
 
                 Uploaded.Later -> {
-                    settle(item.requestId) { it.copy(state = SendState.Queued) }
+                    advance(staged) { it.copy(state = SendState.Queued) }
                     persist()
                     return false
                 }
             }
-            if (!replace(uploading, ready)) return true
         }
         val sentAt = readClock()
         val sending =
@@ -300,6 +313,40 @@ class Outbox(
         persist()
         return outcome is SendOutcome.Delivered || outcome is SendOutcome.Rejected
     }
+
+    /** 传这一句的附件;这句不再是传之前那个状态了(删掉了、清掉了、改口了)就取消上传,返回 null */
+    private suspend fun uploadUnlessRemoved(staged: PendingSend): Uploaded? =
+        coroutineScope {
+            val upload = async { files.upload(staged) { done -> advance(staged) { it.copy(progress = done) } } }
+            val watch =
+                launch {
+                    _pending.first { items -> items.none { it.requestId == staged.requestId && it.state == staged.state } }
+                    upload.cancel()
+                }
+            try {
+                upload.await()
+            } catch (e: CancellationException) {
+                ensureActive()
+                null
+            } finally {
+                watch.cancel()
+            }
+        }
+
+    /**
+     * [staged] 那一句还在原来的状态上就改它,返回改后的样子;否则不动,返回 null。
+     * 与 [discard] 同一把锁:删与往下走只有一个算数
+     */
+    private fun advance(
+        staged: PendingSend,
+        next: (PendingSend) -> PendingSend,
+    ): PendingSend? =
+        synchronized(lock) {
+            val current = _pending.value.firstOrNull { it.requestId == staged.requestId && it.state == staged.state } ?: return null
+            val after = next(current)
+            _pending.value = _pending.value.map { if (it === current) after else it }
+            after
+        }
 
     /** 连不上的时候也要到点就改口,不让「连上就发」一直挂着。没有排着的就不看 */
     private suspend fun expireOnTime() {
@@ -386,6 +433,9 @@ class Outbox(
         /** 一句话的附件编号失效后最多重传几回 */
         const val MAX_REUPLOADS = 3
 
+        /** 这几种状态的句子正在走,点「重发」不动它 */
+        private val ON_THE_WAY = setOf(SendState.Queued, SendState.Uploading, SendState.Sending)
+
         private const val RETRY_BACKOFF_MS = 1_000L
         private const val MAX_RETRY_BACKOFF_MS = 15_000L
         private const val EXPIRY_CHECK_MS = 15_000L
@@ -394,54 +444,6 @@ class Outbox(
         private const val SAVE_RETRIES = 10
     }
 }
-
-/** 排着的一句是不是过了自动发的时候。算出来是负的(钟往回拨过)也算过了 */
-private fun PendingSend.overdue(at: Long): SendState? =
-    when {
-        state != SendState.Queued -> null
-        firstSentAt == null -> SendState.Stale.takeIf { at - createdAt !in 0..Outbox.STALE_AFTER_MS }
-        // 用户点了、还没发出去的:从点的那刻算
-        onlyOnce -> SendState.Unsure.takeIf { at - createdAt !in 0..Outbox.STALE_AFTER_MS }
-        else -> SendState.Unsure.takeIf { at - firstSentAt !in 0..Outbox.SAFE_RESEND_MS }
-    }
-
-/** 在路上、没等到回执的:接着排;只发一回的那种等用户点。别的状态不动 */
-private fun PendingSend.withoutAReceipt(): PendingSend =
-    when {
-        state != SendState.Sending -> this
-        onlyOnce -> copy(state = SendState.Unsure)
-        else -> copy(state = SendState.Queued)
-    }
-
-/**
- * Mac 说有几个附件编号用不了:这句话肯定没执行。把那几个的编号抹掉、接着排,下一回重传后用原来的编号再发;
- * 重传了 [Outbox.MAX_REUPLOADS] 回还这样就报失败。[before] 是发这一回之前的样子
- */
-private fun PendingSend.afterLosingAttachments(
-    gone: Set<String>,
-    before: PendingSend,
-): PendingSend {
-    if (reuploads >= Outbox.MAX_REUPLOADS) {
-        return copy(state = SendState.Rejected, reason = "附件传上去了,Mac 又说用不了")
-    }
-    return copy(
-        state = SendState.Queued,
-        attachments = if (gone.isEmpty()) attachments.withoutIds() else attachments.map { if (it.attachmentId in gone) it.copy(attachmentId = "") else it },
-        reuploads = reuploads + 1,
-        firstSentAt = before.firstSentAt,
-        firstSentBoot = before.firstSentBoot,
-    )
-}
-
-private fun List<PendingAttachment>.withoutIds(): List<PendingAttachment> = map { it.copy(attachmentId = "") }
-
-/** 说完之后重新配对过:本来会自动发的都改成等用户点 */
-private fun PendingSend.afterRepairing(): PendingSend =
-    when {
-        state != SendState.Queued && state != SendState.Sending -> this
-        firstSentAt == null -> copy(state = SendState.Repaired)
-        else -> copy(state = SendState.Unsure)
-    }
 
 private val outboxJson = Json { ignoreUnknownKeys = true }
 

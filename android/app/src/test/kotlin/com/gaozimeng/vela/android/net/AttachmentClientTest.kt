@@ -178,6 +178,27 @@ class AttachmentClientTest {
             assertEquals(0, mac.completed.get())
         }
 
+    /** Mac 早就存下了,不等收完就回成功:写端那头的动静不算失败 */
+    @Test
+    fun anEarlyReplyIsASuccess() =
+        runBlocking {
+            val big = source(ByteArray(4 * 1024 * 1024))
+            val first = client.upload(big) {} as UploadResult.Done
+
+            repeat(5) { assertEquals(first, client.upload(big) {}) }
+        }
+
+    @Test
+    fun anOverlongNameIsCutToFitKeepingTheSuffix() =
+        runBlocking {
+            val name = "长".repeat(2_000) + ".pdf"
+
+            client.upload(source(byteArrayOf(1)).copy(name = name, mimeType = "x/" + "y".repeat(300))) {}
+
+            val sent = mac.uploads.single().name
+            assertTrue(sent.toByteArray().size <= 4096 && sent.endsWith(".pdf") && sent.startsWith("长长"))
+        }
+
     @Test
     fun discardTellsTheMac() =
         runBlocking {

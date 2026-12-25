@@ -157,8 +157,8 @@ class AttachmentClient(
                 UploadHeader
                     .newBuilder()
                     .setClientUploadId(source.uploadId)
-                    .setName(source.name)
-                    .setMimeType(source.mimeType)
+                    .setName(fitName(source.name))
+                    .setMimeType(source.mimeType.takeIf { it.toByteArray().size <= MAX_MIME_BYTES }.orEmpty())
                     .setSizeBytes(size)
             emit(UploadRequest.newBuilder().setHeader(header).build())
             source.open().use { input ->
@@ -222,3 +222,20 @@ private const val UNREADABLE_HINT = "手机上这个文件读不到了,要再选
 
 /** 超过单个上限时给用户的那句 */
 const val TOO_LARGE_HINT = "超过 50 MB,传不了"
+
+/** 名字超过 [MAX_NAME_BYTES] 字节 Mac 不收:截短,后缀留着。同一个名字每回截得一样,重传对得上 */
+internal fun fitName(name: String): String {
+    if (name.toByteArray().size <= MAX_NAME_BYTES) return name
+    val dot = name.lastIndexOf('.')
+    val suffix = if (dot > 0 && name.length - dot <= MAX_SUFFIX) name.substring(dot) else ""
+    var stem = name.dropLast(suffix.length)
+    while ((stem + suffix).toByteArray().size > MAX_NAME_BYTES) {
+        // 不从一个补充平面字符中间切开
+        stem = stem.dropLast(if (stem.last().isLowSurrogate()) 2 else 1)
+    }
+    return stem + suffix
+}
+
+private const val MAX_NAME_BYTES = 4096
+private const val MAX_MIME_BYTES = 255
+private const val MAX_SUFFIX = 16
