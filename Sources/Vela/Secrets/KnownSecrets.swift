@@ -174,13 +174,14 @@ struct KnownSecrets {
         guard value.count > fragmentMinimum, hasDistinctEnds(value) else { return text }
         let head = String(value.prefix(fragmentMinimum))
         let tail = String(value.suffix(fragmentMinimum))
+        // 按标量数,不按字:后面紧贴组合符、零宽连接符时找到的边界落在一个字中间,按字退会退过开头(越界就崩)
         let headless = replacingEach(head, in: text) { rest, found in
-            let length = zip(rest[found.lowerBound...], value).prefix { $0 == $1 }.count
-            return found.lowerBound..<rest.index(found.lowerBound, offsetBy: length)
+            let length = zip(rest.unicodeScalars[found.lowerBound...], value.unicodeScalars).prefix { $0 == $1 }.count
+            return found.lowerBound..<rest.unicodeScalars.index(found.lowerBound, offsetBy: length)
         }
         return replacingEach(tail, in: headless) { rest, found in
-            let length = zip(rest[..<found.upperBound].reversed(), value.reversed()).prefix { $0 == $1 }.count
-            return rest.index(found.upperBound, offsetBy: -length)..<found.upperBound
+            let length = zip(rest.unicodeScalars[..<found.upperBound].reversed(), value.unicodeScalars.reversed()).prefix { $0 == $1 }.count
+            return rest.unicodeScalars.index(found.upperBound, offsetBy: -length)..<found.upperBound
         }
     }
 
@@ -194,11 +195,7 @@ struct KnownSecrets {
         while let found = rest.range(of: needle, options: .literal) {
             let replaced = extent(rest, found)
             if restart {
-                var whole = String(rest)
-                let lower = rest.distance(from: rest.startIndex, to: replaced.lowerBound)
-                let start = whole.index(whole.startIndex, offsetBy: lower)
-                whole.replaceSubrange(start..<whole.index(start, offsetBy: rest[replaced].count), with: SecretRedactor.placeholder)
-                rest = whole[...]
+                rest = (rest[..<replaced.lowerBound] + SecretRedactor.placeholder + rest[replaced.upperBound...])[...]
                 continue
             }
             done += rest[..<replaced.lowerBound]

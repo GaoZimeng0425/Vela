@@ -54,6 +54,23 @@ struct SecretLoadTests {
         }
     }
 
+    @Test("截短的密钥后面、前面紧贴组合符、零宽连接符、变体选择符:照样换掉,不越界")
+    func fragmentsNextToCombiningMarks() {
+        let value = "sk-Abc123def456ghi789jklXYZ"
+        for mark in ["\u{301}", "\u{200D}", "\u{FE0F}", "\u{20E3}"] {
+            for piece in [String(value.dropFirst(3)), String(value.dropLast(3)), value] {
+                for text in [piece + mark, mark + piece, "e" + mark + piece + mark + "e"] {
+                    let result = KnownSecrets.replaceFragments(of: value, in: text)
+                    #expect(result.unicodeScalars.elementsEqual(
+                        text.replacingOccurrences(of: piece, with: SecretRedactor.placeholder, options: .literal).unicodeScalars))
+                }
+            }
+        }
+        // 密钥里带着占位符的字(从头再找的那条路)也一样
+        let odd = "抹掉的Abc123def456ghi789密钥jklXYZ"
+        #expect(!KnownSecrets.replaceFragments(of: odd, in: String(odd.dropFirst(3)) + "\u{301}").contains("def456ghi789"))
+    }
+
     @Test("几万处截短的密钥:一遍走完")
     func manyFragments() {
         let value = "Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4z"
@@ -68,11 +85,12 @@ struct SecretLoadTests {
     func manySegments() {
         let values = (0..<200).map { "K\($0)dEf6hIj9kLm2nOp5qRs8tUv1wXy\($0)z" }
         let known = values.enumerated().reduce(KnownSecrets()) { $0.adding($1.element, SecretRef(id: $1.offset + 1)!) }
-        let text = values.joined(separator: "\n") + String(repeating: "token=⟦secret:7⟧ ", count: 6_000)
+        let text = values.joined(separator: "\n") + String(repeating: "token=⟦secret:7⟧ ", count: 12_000)
         let started = ContinuousClock.now
         let result = known.replacingBare(in: text)
-        #expect(ContinuousClock.now - started < .seconds(10))
-        #expect(result == (1...200).map { "⟦secret:\($0)⟧" }.joined(separator: "\n") + String(repeating: "token=⟦secret:7⟧ ", count: 6_000))
+        // 不筛的写法平时就要近 40 秒;筛过的 3 秒,留足机器忙的余地
+        #expect(ContinuousClock.now - started < .seconds(25))
+        #expect(result == (1...200).map { "⟦secret:\($0)⟧" }.joined(separator: "\n") + String(repeating: "token=⟦secret:7⟧ ", count: 12_000))
     }
 
     /// 头一次扫到带 `marker` 的字时停住,等测试放行(最多 5 秒)
