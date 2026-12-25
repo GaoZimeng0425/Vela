@@ -31,7 +31,7 @@ public enum GateCardSize: Sendable {
 }
 
 /// 放行理由给人看时的两段:问的话,与要执行的命令。只有跑脚本的放行带命令,规则表写成「问的话 + 换行 + 命令」
-/// (见 AgentCore 的 Gate.swift);其余几类都是一句问话。几处共用这一份拆法
+/// (见 AgentCore 的 GateChain.swift);其余几类都是一句问话。几处共用这一份拆法
 public struct GateReason: Equatable {
     public let question: String
     /// 这次放行没有命令时是 nil

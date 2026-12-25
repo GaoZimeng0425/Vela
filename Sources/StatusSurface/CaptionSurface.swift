@@ -27,10 +27,10 @@ final class CaptionModel {
         didSet { if oldValue != gateOpen { cardFrame = .zero } }
     }
 
-    /// 放行卡上的几项(ADR-0025)
-    var choices = GateChoices.inert {
+    /// 放行卡上的几项(ADR-0025);nil = 没接放行中心,卡上只有点了没反应的拒绝与放行
+    var choices: GateChoices? {
         // 多了、少了范围说明或按钮:卡片形状要变,旧位置作废,新位置量到之前整块可点
-        didSet { if oldValue.shape != choices.shape { cardFrame = .zero } }
+        didSet { if oldValue?.shape != choices?.shape { cardFrame = .zero } }
     }
 
     /// 浮窗此刻在不在屏上(呈现时置真、淡没藏起后置假):藏起来的窗口里循环动画照样每帧重排,
@@ -87,16 +87,13 @@ final class CaptionModel {
     /// 淡出收尾:清场
     func endSession() {
         beginSession()
-        choices = .inert
+        choices = nil
     }
 }
 
 private extension GateChoices {
-    /// 还没接上放行中心时的样子:拒绝与放行两个按钮,点了什么也不做
-    static let inert = GateChoices(deny: {}, always: nil, conversation: nil, approve: {})
-
     /// 决定卡片长什么样的那几项
-    var shape: [String?] { [always?.scope, conversation?.scope, approve.map { _ in "" }] }
+    var shape: [String?] { [always?.scope, conversation.scope, approve.map { _ in "" }] }
 }
 
 // MARK: - 浮窗视图
@@ -241,13 +238,14 @@ private struct GateCard: View {
                 .fill(SurfaceColors.edge)
                 .frame(height: 1)
             // 点之前说清记多大范围:浮窗上显示的是整条命令,记住的可能只是命令头
-            GateScopeText(conversation: model.choices.conversation?.scope, always: model.choices.always?.scope)
+            let choices = model.choices
+            GateScopeText(conversation: choices?.conversation.scope, always: choices?.always?.scope)
             GateButtons(
                 size: .regular, shortcuts: shortcuts,
-                deny: model.choices.deny,
-                alwaysAllow: model.choices.always.map { option in { option.choose() } },
-                conversation: model.choices.conversation.map { option in { option.choose() } },
-                approve: model.choices.approve)
+                deny: choices?.deny ?? {},
+                alwaysAllow: choices?.always.map { option in { option.choose() } },
+                conversation: choices.map { choices in { choices.conversation.choose() } },
+                approve: choices == nil ? {} : choices?.approve)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

@@ -267,8 +267,8 @@ public final class TaskCardApprover: ObservableObject {
             status.gateChoices = GateChoices(
                 deny: answering(.denied),
                 always: only.alwaysScope.map { GateAlwaysOption(scope: $0, choose: answering(.always)) },
-                conversation: nil,
-                approve: answering(.allowed))
+                conversation: GateAlwaysOption(scope: only.conversationScope, choose: answering(.session)),
+                approve: only.offersOnce ? answering(.allowed) : nil)
             status.show(.awaitingApproval(.one(reason: only.reason)))
             panelShowsApprovals = true
         default:

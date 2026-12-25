@@ -33,16 +33,16 @@ public struct GateAlwaysOption: Sendable {
     }
 }
 
-/// 放行卡上能点的几项。哪项不给,卡上就不出它的按钮与范围说明
+/// 放行卡上能点的几项。「始终允许」与「放行」不给,卡上就不出它的按钮
 public struct GateChoices: Sendable {
     public let deny: @MainActor () -> Void
     public let always: GateAlwaysOption?
     /// 本次一直同意:记到这场对话结束
-    public let conversation: GateAlwaysOption?
+    public let conversation: GateAlwaysOption
     /// nil = 不出「放行」(只问用不用前台的卡)
     public let approve: (@MainActor () -> Void)?
 
-    public init(deny: @escaping @MainActor () -> Void, always: GateAlwaysOption?, conversation: GateAlwaysOption?,
+    public init(deny: @escaping @MainActor () -> Void, always: GateAlwaysOption?, conversation: GateAlwaysOption,
                 approve: (@MainActor () -> Void)?) {
         self.deny = deny
         self.always = always

@@ -53,7 +53,8 @@ struct StatusArbiterTests {
         let arbiter = StatusArbiter(panel: panel)
         let approval = arbiter.presenter(for: .approval)
         let capture = arbiter.presenter(for: .capture)
-        approval.gateChoices = GateChoices(deny: {}, always: GateAlwaysOption(scope: "命令头「git status」") {}, conversation: nil, approve: {})
+        approval.gateChoices = GateChoices(deny: {}, always: GateAlwaysOption(scope: "命令头「git status」") {},
+                                           conversation: GateAlwaysOption(scope: "普通命令") {}, approve: {})
         approval.show(.awaitingApproval(.one(reason: "执行命令?")))
         capture.show(.dictating(partial: "说"))
         capture.show(.idle)
@@ -114,7 +115,8 @@ struct StatusArbiterTests {
         let panel = Panel()
         let arbiter = StatusArbiter(panel: panel)
         let approval = arbiter.presenter(for: .approval)
-        approval.gateChoices = GateChoices(deny: {}, always: nil, conversation: nil, approve: {})
+        approval.gateChoices = GateChoices(deny: {}, always: nil,
+                                           conversation: GateAlwaysOption(scope: "普通命令") {}, approve: {})
         approval.show(.awaitingApproval(.one(reason: "等放行")))
         arbiter.notice("路由表有错")
         #expect(panel.shown == [.awaitingApproval(.one(reason: "等放行"))])

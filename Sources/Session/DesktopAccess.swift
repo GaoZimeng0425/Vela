@@ -6,6 +6,9 @@ import SessionCore
 public enum ForegroundEvent: Sendable, Equatable {
     case began(by: String)
     case ended(by: String, apps: [String], used: Bool)
+
+    /// 主 Agent 在用时的 `by`
+    public static let mainAgent = "主 Agent"
 }
 
 /// 一个 Agent 用电脑要的那一套接线(主 Agent 与干活 Agent 共用,ADR-0037:同一种引擎、同一套)。

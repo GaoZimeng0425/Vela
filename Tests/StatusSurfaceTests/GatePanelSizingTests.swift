@@ -140,14 +140,14 @@ struct GatePanelSizingTests {
         defer { panel.orderOut(nil) }
 
         // 多出来的范围说明这一行与第三个按钮都出得来,窗口跟得上内容:不被裁掉
-        #expect(controller.model.choices.always?.scope == "命令头「git commit」")
+        #expect(controller.model.choices?.always?.scope == "命令头「git commit」")
         let content = try #require(panel.contentView?.subviews.first).fittingSize
         #expect(panel.frame.size == content)
         // 收起「始终允许」(换成说不清范围的规则):范围说明这一行跟着走,卡片矮回去
         controller.gateChoices = choices()
         controller.show(.awaitingApproval(.one(reason: reason)))
         settle(factory)
-        #expect(controller.model.choices.always == nil)
+        #expect(controller.model.choices?.always == nil)
         let plain = try #require(panel.contentView?.subviews.first).fittingSize
         #expect(panel.frame.size == plain)
         #expect(content.height > plain.height + 8)
@@ -155,7 +155,7 @@ struct GatePanelSizingTests {
         controller.gateChoices = choices(always: GateAlwaysOption(scope: "命令头「git commit」") {})
         controller.show(.awaitingApproval(.one(reason: reason)))
         settle(factory)
-        controller.model.choices.always?.choose()
+        controller.model.choices?.always?.choose()
         #expect(!controller.model.gateOpen)
     }
 }

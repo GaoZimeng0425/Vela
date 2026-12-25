@@ -188,16 +188,16 @@ public final class StatusPanelController: StatusPresenting {
         panel?.setIgnoresMouseEvents(!inside)
     }
 
-    /// 放行卡上的按钮接上放行中心:给了哪几项就出哪几个;范围说明与回调一起给浮窗,卡上写了范围就一定有按钮。
-    /// 一项都没给(没接放行中心)时照样出拒绝与放行
+    /// 放行卡上的按钮接上放行中心:给了哪几项就出哪几个;范围说明与回调一起给浮窗,卡上写了范围就一定有按钮
     private func openGate() {
-        let given = gateChoices
-        let approve: @MainActor () -> Void = { [weak self] in self?.answerGate { given?.approve?() } }
-        model.choices = GateChoices(
-            deny: { [weak self] in self?.answerGate { given?.deny() } },
-            always: given?.always.map { answering($0) },
-            conversation: given?.conversation.map { answering($0) },
-            approve: given != nil && given?.approve == nil ? nil : approve)
+        model.choices = gateChoices.map { given in
+            let approve: @MainActor () -> Void = { [weak self] in self?.answerGate { given.approve?() } }
+            return GateChoices(
+                deny: { [weak self] in self?.answerGate { given.deny() } },
+                always: given.always.map { answering($0) },
+                conversation: answering(given.conversation),
+                approve: given.approve == nil ? nil : approve)
+        }
         model.gateOpen = true
     }
 

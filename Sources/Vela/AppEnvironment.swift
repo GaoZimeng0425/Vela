@@ -437,7 +437,10 @@ final class AppEnvironment: ObservableObject {
             drivesScreen: { ScreenTools.drivesScreen($0) },
             landingPID: { actionTarget.current().app?.pid }, shown: shownApp,
             // 高危规则认这次会按到的控件名(ADR-0025 第 9 节)
-            landingControls: { actionTarget.controls(for: $0, elements: snapshotter) })
+            landingControls: { actionTarget.controls(for: $0, elements: snapshotter) },
+            onForeground: { event in // 前台开始用、用完了告诉用户
+                Task { @MainActor in ForegroundNotice.report(event, status: statusArbiter, feed: chatFeed) }
+            })
         // 后台命令(ADR-0039):每件任务、主 Agent 的每一轮各一份登记处,run_script 放后台的命令记在这里,结束时全部终止
         let makeScripts: @Sendable () -> any BackgroundScripting = {
             ScriptJobs(runner: SecretScripts(masker: secrets, shell: ShellScriptRunner(announce: scriptSandboxAnnounce)))
