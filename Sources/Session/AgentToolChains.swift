@@ -41,5 +41,5 @@ struct LiveCatalog: ToolExecuting {
 
 /// 没接放行中心时的放行:一律拒绝——要放行的调用不因为「忘了接」就直通
 struct DenyApproval: Approving {
-    func approve(reason: String, alwaysRule: AlwaysRule?) async -> Approval { .denied }
+    func approve(_ request: ApprovalRequest) async -> Approval { .denied }
 }

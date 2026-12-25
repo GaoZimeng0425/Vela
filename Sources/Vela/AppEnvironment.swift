@@ -437,7 +437,12 @@ final class AppEnvironment: ObservableObject {
             landingName: { actionTarget.landingName }, // 要前台时卡上写的那个应用(与门控、守卫同一个落点)
             landing: { LandingExecutor(inner: $0, target: actionTarget, elements: snapshotter) },
             drivesScreen: { ScreenTools.drivesScreen($0) },
-            landingPID: { actionTarget.current().app?.pid }, shown: shownApp)
+            landingPID: { actionTarget.current().app?.pid }, shown: shownApp,
+            // 高危规则认这次会按到的控件名(ADR-0025 第 9 节)
+            landingControls: { actionTarget.controls(for: $0, elements: snapshotter) },
+            onForeground: { event in // 前台开始用、用完了告诉用户
+                Task { @MainActor in ForegroundNotice.report(event, status: statusArbiter, feed: chatFeed) }
+            })
         // 后台命令(ADR-0039):每件任务、主 Agent 的每一轮各一份登记处,run_script 放后台的命令记在这里,结束时全部终止
         let makeScripts: @Sendable () -> any BackgroundScripting = {
             ScriptJobs(runner: SecretScripts(masker: secrets, shell: ShellScriptRunner(announce: scriptSandboxAnnounce)))
@@ -451,7 +456,7 @@ final class AppEnvironment: ObservableObject {
                 tools: mcp.tools(for: profile, local: workerTools),
                 sensors: desktop.sensors, approvals: approvals, permissions: permissionState,
                 frontmostBundleID: desktop.frontmostBundleID, landing: desktop.landing,
-                gate: RuleTableGateKeeper(), sessions: sessions, modelName: models.decisionModelName,
+                sessions: sessions, modelName: models.decisionModelName,
                 frontmostName: desktop.frontmostName, targetName: desktop.targetName, landingName: desktop.landingName,
                 context: desktop.context,
                 // 干活 Agent 也做摘要(运行不设步数上限,长任务会到那一步),开头的任务说明原样留着
@@ -463,7 +468,8 @@ final class AppEnvironment: ObservableObject {
                 // MCP 的钩子(ADR-0028 第 12 节):这件任务开工时挂在内建挂钩后面
                 mountHooks: { events in await hooks.mount(events) },
                 backgroundScripts: makeScripts,
-                drivesScreen: desktop.drivesScreen, landingPID: desktop.landingPID, shown: desktop.shown)
+                drivesScreen: desktop.drivesScreen, landingPID: desktop.landingPID, shown: desktop.shown,
+                landingControls: desktop.landingControls, onForeground: desktop.onForeground)
         }
         let workers = workerProfiles.map(makeWorker)
         // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)
@@ -471,6 +477,9 @@ final class AppEnvironment: ObservableObject {
                                                 memory: MemoryAccess(store: memory, sessions: sessions), profiles: workerProfiles)
         // 主 Agent 与电脑操作干活 Agent 同一套执行工具(带填密钥真值、按有没有视觉模型过滤),外加它自己那几个;
         // 它自己那几个不填真值:派活说明里留着引用,干活 Agent 动手时才换
+        mainTools.conversations = permissionState.conversations // 派出去的任务沿用当前这场的同意
+        // 别处同意了同一类:挂着的那张卡收掉、重新裁决
+        permissionState.conversations.onChange { Task { @MainActor in approvals.recheckCovered() } }
         let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools)
         let main = MainAgentRunner(
             profile: mainProfile,
@@ -549,7 +558,8 @@ final class AppEnvironment: ObservableObject {
         // 运行中重新加载(/reload,ADR-0031):MCP 重连、skill 重扫、干活 Agent 换 profile 与路由、主 Agent 换配置(下一轮生效)
         // 建在手机遥控的接线之前:手机来的 /reload 也走它
         let configReloader = ConfigReloader.live(mcp: mcp, hooks: hooks, makeWorker: makeWorker, agents: agents,
-                                                 mainLocal: mainLocal, triggers: triggers, routes: routeLoader)
+                                                 mainLocal: mainLocal, triggers: triggers, routes: routeLoader,
+                                                 conversations: permissionState.conversations)
         self.configReloader = configReloader
         // 手机遥控(ADR-0036):令牌落在这里,第一次打开「手机」页的开关才生成;上次退出时开着,启动就把监听打开。
         // 对话与附件两个服务经 extraServices 注册:发话走打字入口(带 via,ADR-0036 第 3.4 节),停止走上面那条 Esc 路

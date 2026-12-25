@@ -35,6 +35,30 @@ class ApprovalNotificationSafetyTest : ApprovalNotificationRig() {
 
     private fun openedCard() = shadowOf(app).nextStartedActivity?.getStringExtra(ApprovalWatchService.EXTRA_APPROVAL_ID)
 
+    /** 只问一次的卡没有「只这一次」:通知上只给「拒绝」,同意要点开 App 看着范围选 */
+    @Test
+    fun aCardAskedOnlyOnceCannotBeAllowedFromTheNotification() {
+        val once = card("a", "git status").toBuilder().setOnceNotOffered(true).build()
+        ask(once)
+
+        notifier.show(once)
+
+        assertEquals(listOf("拒绝"), labels())
+        assertTrue(posted().single().text(Notification.EXTRA_BIG_TEXT).startsWith("要同意请点开"))
+    }
+
+    /** 合卡含前台:「放行」会让前台整场都同意,收起的通知看不出来,同样只给「拒绝」 */
+    @Test
+    fun aCardWhoseAllowRemembersMoreCannotBeAllowedFromTheNotification() {
+        val combined = card("a", "git status").toBuilder().setOnceAlsoRemembers(true).build()
+        ask(combined)
+
+        notifier.show(combined)
+
+        assertEquals(listOf("拒绝"), labels())
+        assertTrue(posted().single().text(Notification.EXTRA_BIG_TEXT).startsWith("要同意请点开"))
+    }
+
     @Test
     fun theCollapsedTextIsTheCommand() {
         show("git push origin develop")

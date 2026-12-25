@@ -12,8 +12,7 @@ import TestWaits
 @Suite("MainAgentProfile", .timeLimit(.minutes(1)))
 struct MainAgentProfileTests {
     final class Panel: StatusPresenting {
-        var onGateDecision: (@MainActor (Bool) -> Void)?
-        var onGateAlways: GateAlwaysOption?
+        var gateChoices: GateChoices?
         func show(_ phase: SessionPhase) {}
         func showHeard(_ text: String?) {}
     }
@@ -174,7 +173,7 @@ struct MainAgentProfileTests {
         #expect(tools.preparations == 2)
     }
 
-    @Test("调 MCP 工具与干活 Agent 同一个口径:先放行才执行,放行挂在主 Agent 名下;放行后同一轮里这个工具换参数不再问;裁决记进这场对话")
+    @Test("调 MCP 工具与干活 Agent 同一个口径:先放行才执行,放行挂在主 Agent 名下;本次一直同意后这个工具换参数不再问;裁决记进这场对话")
     func mcpCallWaitsForApproval() async {
         let model = ControlledModel([ControlledModel.call("mcp__pulse__why", ["app": "Safari"], id: "c1"),
                                      ControlledModel.call("mcp__pulse__why", ["app": "Mail"], id: "c2"), ControlledModel.say("好了")])
@@ -187,7 +186,7 @@ struct MainAgentProfileTests {
         #expect(approvals.pending.first?.reason.contains("pulse / why") == true)
         #expect(approvals.pending.first?.reason.contains("Safari") == true) // 参数原文上卡
         #expect(approvals.pending.first?.alwaysScope == nil) // MCP 工具不给「始终允许」
-        answerApproval(approvals, taskID: "main", approved: true)
+        if let card = approvals.pending.first { _ = approvals.answer(requestID: card.requestID, decision: .session, from: .mac) }
         await settle(main)
         #expect(tools.executed == ["mcp__pulse__why", "mcp__pulse__why"])
         #expect(approvals.pending.isEmpty)

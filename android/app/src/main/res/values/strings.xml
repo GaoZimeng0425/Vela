@@ -13,6 +13,7 @@
     <string name="notification_approval_deny">拒绝</string>
     <string name="notification_approval_too_long">命令太长,这里显示不全。点开看全了再放行。</string>
     <string name="notification_approval_hidden">里面有看不见或会打乱顺序的字符。点开看清了再放行。</string>
+    <string name="notification_approval_open">要同意请点开,看清范围再选。</string>
     <string name="notification_approval_sending">正在发给 Mac…</string>
     <string name="notification_approval_allowed">已放行,接着干了</string>
     <string name="notification_approval_denied">已拒绝</string>

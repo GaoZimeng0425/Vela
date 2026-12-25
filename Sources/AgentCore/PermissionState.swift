@@ -39,6 +39,9 @@ public final class PermissionState: @unchecked Sendable {
         case rules(Set<String>)
     }
 
+    /// 各场对话里记下的同意(ADR-0025 第 9 节):两类 Agent、任务池与设置页拿同一个
+    public let conversations = ConversationBook()
+
     private let lock = NSLock()
     private var current: PermissionMode
     private var rules: Set<String>

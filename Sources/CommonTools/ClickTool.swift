@@ -15,7 +15,7 @@ public struct ClickTool: AgentTool {
         ToolParam(type: "number", name: "y", description: "纵坐标(点;无 ref 时用)", required: false),
         ToolParam(type: "string", name: "button", description: "left(默认)或 right", required: false),
         ToolParam(type: "number", name: "count", description: "1=单击(默认) 2=双击", required: false),
-        ToolParam(type: "boolean", name: "move_cursor", description: "true=切到目标应用、用真鼠标点击(会弹审批卡请用户放行)。默认在后台做、不抢键鼠;只有确认后台没生效或工具说后台做不了才带", required: false),
+        ToolParam(type: "boolean", name: "move_cursor", description: "true=切到目标应用、用真鼠标点击(要用户同意;他不让用前台时改用后台做法)。默认在后台做、不抢键鼠;只有确认后台没生效或工具说后台做不了才带", required: false),
     ]
 
     private let poster: EventSynthesizing
@@ -111,7 +111,8 @@ public struct ClickTool: AgentTool {
             // 票 C4:定向目标优先取**该点的属主**(坐标可能属于截图里非前台的可见窗口),
             // 解析不出(自家窗口盖住/浮动层)才回退前台。语义点击只在属主就是前台应用时做
             let front = await frontmostPID()
-            let pid = pointOwnerPID(point) ?? front
+            let pid = CoordinateOwnership.clickPID(at: point, wantsForeground: false, landing: front,
+                                                   frontmost: front, ownerPID: pointOwnerPID)
             return await quietClick(attempt, pid: pid, semantic: pid == front)
         case .background(let app):
             guard windowCovers(app.pid, point) else {

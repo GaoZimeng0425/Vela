@@ -20,6 +20,9 @@ enum class ApprovalNotice {
     /** `always_not_offered`:这次说不清范围,「始终允许」给不了;请求还挂着,可以再答 */
     AlwaysNotOffered,
 
+    /** `conversation_not_offered`:这张卡给不了「本次一直同意」;请求还挂着,可以再答 */
+    ConversationNotOffered,
+
     /** 超时重发也没答上:卡还在,可以再答 */
     AnswerFailed,
 
@@ -56,7 +59,7 @@ interface ApprovalAnswerer {
  * 前台服务起自己的连接与 [ApprovalStream] 后 [attach] 进来,停了再 [detach]。
  *
  * [state] 是流上的原样(通知跟着它走);[visible] 是给界面看的:点了放行、还在撤回时限里的卡从
- * [ApprovalState.pending] 挪到 [ApprovalState.held]。放行与「始终允许」晚 [holdMs] 才真的发([undo] 撤回,
+ * [ApprovalState.pending] 挪到 [ApprovalState.held]。拒绝以外的回答晚 [holdMs] 才真的发([undo] 撤回,
  * [flush] 立刻发),拒绝立刻发。扣着的只在内存里:进程被杀等于没放行。
  *
  * 一张卡只发一次;手里没有这张卡的编号一律不发。回答的错只在这里翻成给用户看的一句:[ApprovalNotice];
@@ -176,7 +179,7 @@ class ApprovalCenter(
         _committed.value = holds.keys + delivered
     }
 
-    /** 界面上答一张卡:拒绝立刻发;放行与「始终允许」先扣下 [holdMs] */
+    /** 界面上答一张卡:拒绝立刻发;其余几种先扣下 [holdMs] */
     fun answer(
         requestId: String,
         decision: ApprovalDecision,
@@ -310,6 +313,11 @@ class ApprovalCenter(
                 ApprovalStream.AnswerOutcome.NotOffered -> {
                     holds.remove(requestId)
                     _notice.value = ApprovalNotice.AlwaysNotOffered
+                }
+
+                ApprovalStream.AnswerOutcome.ConversationNotOffered -> {
+                    holds.remove(requestId)
+                    _notice.value = ApprovalNotice.ConversationNotOffered
                 }
 
                 ApprovalStream.AnswerOutcome.Failed -> {

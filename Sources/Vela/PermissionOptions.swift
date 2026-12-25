@@ -175,6 +175,9 @@ final class PermissionOptions: ObservableObject {
     /// 「始终允许」清单,按键排序
     @Published private(set) var rules: [Rule]
 
+    /// 当前这场对话里同意过、拒绝过的,按记下的先后;换对话换成新的那份
+    @Published private(set) var conversationEntries: [ConversationApprovals.Entry]
+
     let state: PermissionState
     /// nil = 不落盘(测试)
     private let store: AlwaysAllowStore?
@@ -188,6 +191,10 @@ final class PermissionOptions: ObservableObject {
         self.store = store
         mode = state.mode
         rules = Self.rows(state.alwaysRules)
+        conversationEntries = state.conversations.current.entries
+        state.conversations.onChange { [weak self] in
+            Task { @MainActor [weak self] in self?.reloadConversation() }
+        }
         // 清单也可能被别处改(执行器在 actor 里加一条):跟着 state 走,不在这里另存一份
         state.onChange { [weak self] change in
             Task { @MainActor [weak self] in self?.apply(change) }
@@ -208,6 +215,19 @@ final class PermissionOptions: ObservableObject {
 
     func revokeAll() {
         state.replaceAlwaysRules([])
+    }
+
+    /// 撤掉这场对话里记的一条;对得上的动作下一次照旧问
+    func forgetInConversation(_ key: String) {
+        state.conversations.current.forget(key)
+    }
+
+    func forgetConversation() {
+        state.conversations.current.forgetAll()
+    }
+
+    private func reloadConversation() {
+        conversationEntries = state.conversations.current.entries
     }
 
     private func apply(_ change: PermissionState.Change) {
@@ -245,6 +265,6 @@ final class PermissionOptions: ObservableObject {
     }
 
     private static func rows(_ keys: Set<String>) -> [Rule] {
-        keys.sorted().map { Rule(key: $0, label: RuleTableGateKeeper.describe($0)) }
+        keys.sorted().map { Rule(key: $0, label: AlwaysRuleLabel.describe($0)) }
     }
 }

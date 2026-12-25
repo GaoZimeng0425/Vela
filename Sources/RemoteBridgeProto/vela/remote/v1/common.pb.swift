@@ -44,6 +44,7 @@
 ///   step_unavailable       → FAILED_PRECONDITION 这一步取不到全文(没有调用号、会话记录读不出)
 ///   approval_resolved      → ABORTED             这次放行已结束(别处先答了、超时、运行被停)或请求编号不认识;无副作用
 ///   always_not_offered     → FAILED_PRECONDITION 这次放行说不清范围,没有「始终允许」;请求仍挂着
+///   conversation_not_offered → FAILED_PRECONDITION 这张卡没有 conversation_scope,给不了「本次一直同意」;请求仍挂着
 ///   attachment_unavailable → FAILED_PRECONDITION 发送带的附件编号用不了:不认识、过期、Vela 重启过、换过令牌、已随别的话发走。这句话没有执行;
 ///                                                ErrorInfo.metadata["attachment_ids"] 是用不了的那几个(逗号隔开):重传它们,换上新编号,
 ///                                                用原来的 client_request_id 再发

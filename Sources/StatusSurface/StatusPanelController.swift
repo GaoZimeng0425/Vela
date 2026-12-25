@@ -17,10 +17,8 @@ public final class StatusPanelController: StatusPresenting {
     private let menuUpdateSink: (@MainActor (MenuBarUpdate) -> Void)?
     /// 新会话开场时浮窗落在哪块屏(可用区域);默认取鼠标所在屏
     private let targetFrame: @MainActor () -> NSRect?
-    /// 门控放行回调(任务卡放行中心注入;面板「放行/拒绝」按钮触发)
-    public var onGateDecision: (@MainActor (Bool) -> Void)?
-    /// 放行卡「始终允许」这一项(放行中心注入;nil = 这条规则不能始终允许,卡上不出这个按钮,ADR-0025)
-    public var onGateAlways: GateAlwaysOption?
+    /// 放行卡上的几项,放行中心设
+    public var gateChoices: GateChoices?
     /// 玻璃卡摆定了(窗口尺寸或位置变了)就报一次:卡的屏幕坐标(AppKit 底左原点,不含投影的出血)
     /// 与锚定屏的可用区域。浮窗隐藏时不报。指点工具栏靠它把自己摆在卡旁(ADR-0019 决策 2)
     public var onCardLayout: (@MainActor (_ card: NSRect, _ visible: NSRect) -> Void)?
@@ -106,6 +104,7 @@ public final class StatusPanelController: StatusPresenting {
         // 内容先行(同形态 partial 更新也要刷新字幕)
         apply(phase, previous: previous)
         announceError(phase, after: previous)
+        announceNotice(phase, after: previous)
 
         if plan.presentPanel {
             presentPanel(newSession: Self.startsSession(previous, phase))
@@ -116,6 +115,12 @@ public final class StatusPanelController: StatusPresenting {
         if let fadeAfter = plan.fadeAfter {
             scheduleFade(after: fadeAfter)
         }
+    }
+
+    /// 告知出来时让读屏念一次
+    private func announceNotice(_ phase: SessionPhase, after previous: SessionPhase) {
+        guard case .notice(let message) = phase, phase != previous else { return }
+        announce(message)
     }
 
     /// 进入出错时让读屏念一次;同一条重放不重念。待放行不在这里念,由放行中心那边按请求编号念(ApprovalAnnouncer)
@@ -140,7 +145,7 @@ public final class StatusPanelController: StatusPresenting {
     static func startsSession(_ previous: SessionPhase, _ next: SessionPhase) -> Bool {
         switch (previous, next) {
         case (.idle, _): true
-        case (.error, .dictating), (.error, .thinking): true
+        case (.error, .dictating), (.error, .thinking), (.notice, .dictating): true
         default: false
         }
     }
@@ -149,6 +154,8 @@ public final class StatusPanelController: StatusPresenting {
         switch phase {
         case .dictating, .thinking:
             // 新会话:清上一轮残留,宽度重新积累;同一场里的流式更新、续听不重置宽度
+            if Self.startsSession(previous, phase) { model.beginSession() }
+        case .notice:
             if Self.startsSession(previous, phase) { model.beginSession() }
         case .idle, .awaitingApproval, .speaking, .error: break
         }
@@ -181,14 +188,21 @@ public final class StatusPanelController: StatusPresenting {
         panel?.setIgnoresMouseEvents(!inside)
     }
 
-    /// 放行卡上的按钮接上放行中心。范围说明与回调一起给浮窗:卡上写了范围就一定有按钮
+    /// 放行卡上的按钮接上放行中心:给了哪几项就出哪几个;范围说明与回调一起给浮窗,卡上写了范围就一定有按钮
     private func openGate() {
-        model.approveAction = { [weak self] in self?.answerGate { self?.onGateDecision?(true) } }
-        model.denyAction = { [weak self] in self?.answerGate { self?.onGateDecision?(false) } }
-        model.alwaysOption = onGateAlways.map { option in
-            GateAlwaysOption(scope: option.scope) { [weak self] in self?.answerGate(option.choose) }
+        model.choices = gateChoices.map { given in
+            let approve: @MainActor () -> Void = { [weak self] in self?.answerGate { given.approve?() } }
+            return GateChoices(
+                deny: { [weak self] in self?.answerGate { given.deny() } },
+                always: given.always.map { answering($0) },
+                conversation: answering(given.conversation),
+                approve: given.approve == nil ? nil : approve)
         }
         model.gateOpen = true
+    }
+
+    private func answering(_ option: GateAlwaysOption) -> GateAlwaysOption {
+        GateAlwaysOption(scope: option.scope) { [weak self] in self?.answerGate(option.choose) }
     }
 
     /// 答一次:先让按钮失效、恢复穿透,再告诉放行中心。答过了的(连点、正在淡出)不再作数

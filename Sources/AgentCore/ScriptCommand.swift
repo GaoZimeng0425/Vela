@@ -20,9 +20,9 @@ public enum ScriptCommand {
     /// 这类经 open 转手的——open 本身太常见,按它切前台会误伤普通命令
     public static func drivesUI(_ command: String) -> Bool {
         let patterns = [
-            #"(^|[\s;&|(`$/"'])(osascript|automator)([\s;&|)"'`]|$)"#,
-            #"(^|[\s;&|(`$/"'])shortcuts\s+run([\s;&|)"'`]|$)"#,
-            #"\.(scpt|scptd|applescript)([\s;&|)"'`]|$)"#,
+            #"(^|[\s;&|<>(`$/"'])(osascript|automator)([\s;&|<>)"'`]|$)"#,
+            #"(^|[\s;&|<>(`$/"'])shortcuts\s+run([\s;&|<>)"'`]|$)"#,
+            #"\.(scpt|scptd|applescript)([\s;&|<>)"'`]|$)"#,
         ]
         return patterns.contains { command.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
     }
@@ -75,6 +75,117 @@ public enum ScriptCommand {
             }
         }
         return false
+    }
+
+    /// 命令里有没有不带 `-g` 的 `open`:它会把应用带到眼前,归前台规则管(ADR-0025 第 9 节第 7 条)。
+    /// 不并进 needsForeground——那一条 `run_script` 执行时也在用
+    public static func opensInFront(_ command: String) -> Bool {
+        ExecutedCommands.list(command).contains { words in
+            let program = words.first.map(CommandSegment.name) ?? ""
+            let arguments = words.dropFirst()
+            switch program {
+            case "open":
+                return !arguments.prefix { $0 != "--args" }.contains { word in
+                    word == "--background" || word.range(of: #"^-[A-Za-z]*g[A-Za-z]*$"#, options: .regularExpression) != nil
+                }
+            case "gh": return arguments.contains("--web")
+            // 给了要打开的东西才开窗口;装插件之类的不算
+            case "code", "cursor":
+                return arguments.contains { !$0.hasPrefix("-") } && !arguments.contains { $0.contains("-extension") }
+            default:
+                return program.hasPrefix("python") && zip(arguments, arguments.dropFirst()).contains { $0 == ("-m", "webbrowser") }
+            }
+        }
+    }
+
+    /// 除了打开东西,这一条是不是还跑别处的代码。白名单:打开东西的、只读的、下面这几个无害的之外都算
+    static func runsOtherCode(_ words: [String]) -> Bool {
+        guard let first = words.first else { return false }
+        // 按相对路径起的是脚本,叫什么名字都一样
+        if first.hasPrefix("."), first.contains("/") { return true }
+        let program = CommandSegment.name(first)
+        if program.hasPrefix("python"), Array(words.dropFirst().prefix(2)) == ["-m", "webbrowser"] { return false }
+        return !launchers.contains(program) && !harmless.contains(program) && !onlyReads(words)
+    }
+
+    private static let launchers: Set<String> = ["open", "osascript", "automator", "shortcuts", "gh", "code", "cursor"]
+    private static let harmless: Set<String> = [
+        "cd", "sleep", "true", "false", "test", "[", "[[", "pwd", "date", "export", "basename", "dirname", "realpath",
+        "tr", "cut", "jq", "curl", "fi", "done", "esac", "for",
+    ]
+
+    /// 命令里有没有直接写着要打开应用、网页(带不带 `-g` 都算),或跑界面脚本(目标应用没开着要先拉起来):
+    /// 这样的走过了审批,沙箱不拦 LaunchServices
+    public static func launchesApps(_ command: String) -> Bool {
+        opensInFront(command) || (drivesUI(command) && runsInterfaceScript(command))
+            || ExecutedCommands.list(command).contains { $0.first.map(CommandSegment.name) == "open" }
+    }
+
+    /// 只拿别人的名字当文字看的程序:参数里出现 osascript 不等于要跑它
+    private static let readers: Set<String> = [
+        "rg", "grep", "egrep", "fgrep", "ag", "cat", "head", "tail", "less", "ls", "echo", "printf", "wc", "git", "man",
+        "which", "type", "mdfind", "find", "sort", "uniq", "diff", "file", "stat", "rm", "cp", "mv", "mkdir", "touch", "chmod", "sed",
+    ]
+
+    /// 门控与工具认「这条脚本要不要前台」的那一处:`needsForeground` 认字面,提到就算;
+    /// 这里再看一眼是不是真要跑(`rg osascript` 不算)。拿不准算要
+    public static func usesForeground(_ command: String) -> Bool {
+        needsForeground(command) && runsInterfaceScript(command)
+    }
+
+    /// 只读名单里「会替人跑程序」的参数:带上了就不再当文字看
+    private static let runnerOptions: [String: Set<String>] = [
+        "git": ["-c", "--exec", "-x", "run", "foreach"], "find": ["-exec", "-execdir", "-ok", "-okdir"],
+        "rg": ["--pre"], "man": ["-P"],
+    ]
+
+    private static func onlyReads(_ words: [String]) -> Bool {
+        let program = words.first.map(CommandSegment.name) ?? ""
+        guard readers.contains(program) else { return false }
+        let options = runnerOptions[program] ?? []
+        return !words.dropFirst().contains { word in
+            options.contains(String(word.prefix { $0 != "=" })) || (program == "man" && word.hasPrefix("-P"))
+        }
+    }
+
+    /// 能把文件或喂进来的字当代码跑的:shell、解释器、按路径起的程序
+    private static func mayRunWrittenCode(_ words: [String]) -> Bool {
+        let first = words.first ?? ""
+        let program = CommandSegment.name(first)
+        return CommandSegment.shells.contains(program) || CommandSegment.isInterpreter(program)
+            || ["source", "."].contains(program) || (first.contains("/") && !readers.contains(program))
+    }
+
+    /// 界面脚本是真要跑,还是只提到了名字
+    private static func runsInterfaceScript(_ command: String) -> Bool {
+        // 引号切不齐(`$'a\'b'` 之类),下面的切法就不可信
+        if !ShellWords.commands(in: CommitMessages.strip(command)).closed { return true }
+        let commands = ExecutedCommands.list(command)
+        // 写进文件再跑、heredoc 喂给解释器:提到的名字可能就是要跑的
+        let writes = command.contains("<<") || command.contains(">")
+            || commands.contains { $0.first.map(CommandSegment.name) == "tee" }
+        if writes, commands.contains(where: mayRunWrittenCode) { return true }
+        return commands.contains { words in
+            let program = words.first.map(CommandSegment.name) ?? ""
+            // 程序名是变量拼的;或 shell 从管道、重定向读脚本
+            if program.contains("$") { return true }
+            if CommandSegment.shells.contains(program), words.dropFirst().allSatisfy({ $0.hasPrefix("-") }) { return true }
+            if onlyReads(words) { return false }
+            return drivesUI(words.joined(separator: " "))
+        }
+    }
+
+    /// 有没有不可见字符(与长度无关的那一半 `undisplayableReason`)
+    static func hasHiddenCharacters(_ command: String) -> Bool {
+        command.unicodeScalars.contains(where: isHidden)
+    }
+
+    /// 放不下的只留开头并注明
+    static func cardExcerpt(_ text: String) -> String {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        guard text.count > maxCharacters || lines.count > maxLines else { return text }
+        let head = String(lines.prefix(maxLines - 1).joined(separator: "\n").prefix(maxCharacters))
+        return head + "\n(只显示开头,共 \(text.count) 字)"
     }
 
     /// 是不是一条普通命令:run_script、写了命令、认不出会动界面。认不出不等于不会(如 `open -a`),

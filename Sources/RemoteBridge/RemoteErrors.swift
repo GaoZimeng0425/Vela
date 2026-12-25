@@ -36,6 +36,8 @@ enum RemoteErrorReason: String, Sendable {
     case approvalResolved = "approval_resolved"
     /// FAILED_PRECONDITION:这次放行说不清范围,没有「始终允许」;请求仍挂着
     case alwaysNotOffered = "always_not_offered"
+    /// FAILED_PRECONDITION:这张卡没有 conversation_scope,给不了「本次一直同意」;请求仍挂着
+    case conversationNotOffered = "conversation_not_offered"
     /// FAILED_PRECONDITION:话里带的附件有用不了的(不认识、过期、换过配对、发出过);`ErrorInfo.metadata` 里点出是哪几个
     case attachmentUnavailable = "attachment_unavailable"
     /// INVALID_ARGUMENT:单个附件超过上限
@@ -71,6 +73,7 @@ enum RemoteErrorReason: String, Sendable {
         case .stepUnavailable: .failedPrecondition
         case .approvalResolved: .aborted
         case .alwaysNotOffered: .failedPrecondition
+        case .conversationNotOffered: .failedPrecondition
         case .attachmentUnavailable: .failedPrecondition
         case .attachmentTooLarge: .invalidArgument
         case .attachmentSpaceFull, .tooManyRequests: .resourceExhausted

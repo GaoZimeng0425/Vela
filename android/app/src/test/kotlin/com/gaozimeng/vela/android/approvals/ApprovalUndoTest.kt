@@ -100,6 +100,21 @@ class ApprovalUndoTest {
             assertEquals(emptyList<Any>(), rig.answerer.answers)
         }
 
+    /** 「本次一直同意」放开的比「放行」还宽,同样扣 3 秒、能撤回 */
+    @Test
+    fun aConversationAllowIsHeldAndUndoable() =
+        runTest {
+            val rig = Rig(this, card("a"))
+            rig.center.answer("a", ApprovalDecision.APPROVAL_DECISION_ALLOW_CONVERSATION)
+            rig.pass(1_000)
+            assertEquals(listOf("a"), rig.heldIds)
+
+            rig.center.undo("a")
+            rig.pass(10_000)
+
+            assertEquals(emptyList<Any>(), rig.answerer.answers)
+        }
+
     @Test
     fun denyIsSentAtOnce() =
         runTest {
