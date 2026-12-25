@@ -93,7 +93,7 @@ enum ScriptHead {
         return AlwaysRule(key: prefix + head.joined(separator: " "), scope: scope("命令头", head.joined(separator: " ")))
     }
 
-    private static let prefix = RuleTableGateKeeper.scriptRulePrefix
+    private static let prefix = AlwaysRule.scriptPrefix
 
     /// 词里不经引号也照字面算的字符:文字与数字(含中文路径)、路径与选项里常见的几个符号(含连字符)。别的(含 `%` `!` `^` `#`)
     /// 一律当作 shell 会再解释:宁可少给,不可错给
@@ -283,7 +283,7 @@ enum ScriptHead {
     /// 以 `+` 或 `:` 开头的引用是强推、删远端分支的写法,推送与拉取里都算
     private static let gitRefspecCommands: Set<String> = ["push", "fetch"]
 
-    private static func discardsWork(_ program: String, _ subcommand: String, _ rest: [String]) -> Bool {
+    static func discardsWork(_ program: String, _ subcommand: String, _ rest: [String]) -> Bool {
         guard program == "git" else { return false }
         if gitDiscarding.contains(subcommand) { return true }
         // 子命令之后第一个不是选项的词(`git stash drop`;选项排在它前后都一样认)

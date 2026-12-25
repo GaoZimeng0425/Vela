@@ -9,10 +9,13 @@ extension ConfigReloader {
     static func live(mcp: MCPMounting, hooks: HookMounting,
                      makeWorker: @escaping @MainActor (AgentProfile) -> WorkerAgentRunner,
                      agents: AgentAssembly, mainLocal: any ToolExecuting, triggers: TriggerSources,
-                     routes: RouteTableLoader) -> ConfigReloader {
+                     routes: RouteTableLoader, conversations: ConversationBook) -> ConfigReloader {
         ConfigReloader(.init(
             agentsDirectory: VelaHome.url("agents"), skillsDirectory: VelaHome.url("skills"),
-            reloadMCP: { await mcp.reload() },
+            reloadMCP: {
+                conversations.forgetAll(prefix: "mcp-tool:") // server 换了,之前同意过的工具重问
+                return await mcp.reload()
+            },
             reloadHooks: { hooks.reload() }, makeWorker: makeWorker,
             replaceWorkers: { runners in
                 var routeProblem: String?

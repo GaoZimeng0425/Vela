@@ -19,9 +19,48 @@ struct AlwaysAllowSettingsPage: View {
             }
 
             // 清单单独一个视图、直接观察 PermissionOptions:它的变化不经过 AppEnvironment
+            ConversationSection(options: env.permissionOptions)
             RulesSection(options: env.permissionOptions)
         }
         .formStyle(.grouped)
+    }
+}
+
+extension ConversationApprovals.Entry {
+    /// 设置页这一行写什么:同意的写范围;记住的拒绝只有前台
+    var title: String { allowed ? scope : "不让用前台" }
+}
+
+/// 这场对话里记下的:每行一条,带撤销
+struct ConversationSection: View {
+    @ObservedObject var options: PermissionOptions
+
+    var body: some View {
+        Section {
+            if options.conversationEntries.isEmpty {
+                Text("这场对话里还没有。")
+                    .foregroundStyle(SurfaceColors.secondaryText)
+            }
+            ForEach(options.conversationEntries, id: \.key) { entry in
+                HStack(spacing: DesignTokens.Spacing.sm) {
+                    Image(systemName: entry.allowed ? "checkmark.bubble" : "xmark")
+                        .foregroundStyle(SurfaceColors.secondaryText)
+                    Text(entry.title)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: DesignTokens.Spacing.sm)
+                    Button("撤销") { options.forgetInConversation(entry.key) }
+                        .controlSize(.small)
+                        .help("撤销后,这类动作下一次照旧问")
+                }
+            }
+            if !options.conversationEntries.isEmpty {
+                Button("全部撤销", role: .destructive) { options.forgetConversation() }
+            }
+        } header: {
+            Text("这场对话里")
+        } footer: {
+            SectionFooter("在审批卡上点「本次一直同意」、拒绝用前台,会记在这里,到这场对话结束为止。")
+        }
     }
 }
 

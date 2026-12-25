@@ -47,7 +47,7 @@ struct LedgerQuietSensor: Sensing {
 }
 
 final class LedgerSilentPanel: StatusPresenting, @unchecked Sendable {
-    var onGateDecision: (@MainActor (Bool) -> Void)?
+    var gateChoices: GateChoices?
     func show(_ phase: SessionPhase) {}
     func showHeard(_ text: String?) {}
 }

@@ -32,6 +32,8 @@ extension WorkerAgentPool {
         // 记下之后来的停止,连带停会找到这件下级
         guard dispatchHandle(of: parent) != nil, !isStopping(parent) else { return .failure("现在派不了(这一次运行正在收场)") }
         delegations.adopt(child, kind: kind, by: parent)
+        let book = runners[kind]?.conversations // 下级沿用派它的那件任务的同意记忆
+        book.map { $0.bind(child, to: $0.approvals(for: parent)) }
         let event = SourceEvent(id: "\(child):dispatch", type: type, subject: child, summary: String(instruction.prefix(80)),
                                 body: .object(["instruction": .string(instruction), "by": .string(parent)]))
         await routeProbe?(event.type, false)
@@ -39,11 +41,13 @@ extension WorkerAgentPool {
         await routeProbe?(event.type, true)
         guard let sent else {
             delegations.disown(child)
+            book?.unbind(child)
             return .failure("任务没有发出去(事件没记下)")
         }
         guard await handle.wasRouted(sent, to: kind) else {
             // 记下了、没投给干活 Agent:卡已经建了,补一条「已停止」,不留在「已派」;派活方也不等它
             delegations.disown(child)
+            book?.unbind(child)
             emitInOrder(child, handle: handle, Self.resultEvent(child, result: Self.unroutedResult))
             return .failure("没有派出去:路由表刚换过,这条送不到 \(kind)")
         }

@@ -14,7 +14,7 @@ import Transcriber
 @Suite("UtteranceCapture", .timeLimit(.minutes(1)))
 struct UtteranceCaptureTests {
     final class Panel: StatusPresenting {
-        var onGateDecision: (@MainActor (Bool) -> Void)?
+        var gateChoices: GateChoices?
         var heard: [String?] = []
         func show(_ phase: SessionPhase) {}
         func showHeard(_ text: String?) { heard.append(text) }

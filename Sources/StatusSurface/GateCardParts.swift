@@ -31,7 +31,7 @@ public enum GateCardSize: Sendable {
 }
 
 /// 放行理由给人看时的两段:问的话,与要执行的命令。只有跑脚本的放行带命令,规则表写成「问的话 + 换行 + 命令」
-/// (见 AgentCore 的 Gate.swift);其余几类都是一句问话。几处共用这一份拆法
+/// (见 AgentCore 的 GateChain.swift);其余几类都是一句问话。几处共用这一份拆法
 public struct GateReason: Equatable {
     public let question: String
     /// 这次放行没有命令时是 nil
@@ -132,152 +132,35 @@ private struct HeightLimit: Layout {
     }
 }
 
-/// 「始终允许」管多大范围,点之前看得到(ADR-0025)。整句显示、不截断:范围看不全就不该点「始终」。
+/// 记多大范围,点之前看得到(ADR-0025),一种一行,次序同按钮;两种都没有就什么都不画。整句显示、不截断:范围看不全就不该点。
 /// 字号几处同吃 caption 一档,不随卡的大小变;点之前必须看清,所以用主色,主次靠字号分
 public struct GateScopeText: View {
-    public let scope: String
+    public let conversation: String?
+    public let always: String?
 
-    public init(_ scope: String) {
-        self.scope = scope
+    public init(conversation: String?, always: String?) {
+        self.conversation = conversation
+        self.always = always
     }
 
     public var body: some View {
-        Text("「始终允许」会记住:\(scope)")
+        if conversation != nil || always != nil {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+                if let always {
+                    line("「始终允许」会记住:\(always)")
+                }
+                if let conversation {
+                    line("「本次一直同意」会记到这场对话结束:\(conversation)")
+                }
+            }
+        }
+    }
+
+    private func line(_ text: String) -> some View {
+        Text(text)
             .font(DesignTokens.Typography.caption)
             .foregroundStyle(.primary)
             .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// 放行卡的一排按钮,几处共用:拒绝、始终允许、放行,从左到右(ADR-0025)。
-/// 回车在哪儿都不放行:放行的可能是任意命令,不能当默认按钮(苹果规范 buttons.md › Role),要放行就点。
-/// `shortcuts`:浮窗上 Esc 是拒绝;对话窗口里不挂,两件任务同时等放行时 Esc 给谁说不清
-public struct GateButtons: View {
-    let size: GateCardSize
-    let shortcuts: Bool
-    let deny: () -> Void
-    /// nil:这条规则说不清范围,不出「始终允许」。它同「放行」一样不挂快捷键
-    let alwaysAllow: (() -> Void)?
-    let approve: () -> Void
-
-    public init(size: GateCardSize, shortcuts: Bool, deny: @escaping () -> Void,
-                alwaysAllow: (() -> Void)?, approve: @escaping () -> Void) {
-        self.size = size
-        self.shortcuts = shortcuts
-        self.deny = deny
-        self.alwaysAllow = alwaysAllow
-        self.approve = approve
-    }
-
-    public var body: some View {
-        HStack(spacing: 8) {
-            GateButton(role: .deny, size: size, shortcut: shortcuts ? .cancelAction : nil, action: deny)
-            if let alwaysAllow {
-                Spacer(minLength: 0)
-                GateButton(role: .alwaysAllow, size: size, action: alwaysAllow)
-            }
-            GateButton(role: .approve, size: size, action: approve)
-        }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-    }
-}
-
-/// 放行卡上的一个按钮:带色的图标 + 主色的字 + 与图标同色的淡底(对话窗口里状态徽标的画法),不用实心块也不用描边,
-/// 按下时整颗变淡,悬停时底再实一档。文案、图标、颜色按角色在这里定一次,几处不会走样
-public struct GateButton: View {
-    /// 三个按钮;卡上从左到右的次序在 `GateButtons` 里排
-    public enum Role: CaseIterable {
-        case deny
-        case alwaysAllow
-        case approve
-
-        var title: String {
-            switch self {
-            case .deny: "拒绝"
-            case .alwaysAllow: "始终允许"
-            case .approve: "放行"
-            }
-        }
-
-        var symbol: String {
-            switch self {
-            case .deny: "xmark"
-            case .alwaysAllow: "checkmark.circle"
-            case .approve: "checkmark"
-            }
-        }
-
-        /// 图标的颜色;字一律是主色,染了色在浅色底上读不清
-        var tint: AnyShapeStyle {
-            switch self {
-            case .deny: AnyShapeStyle(SurfaceColors.text)
-            case .alwaysAllow: AnyShapeStyle(SurfaceColors.amberOnGlass)
-            case .approve: AnyShapeStyle(SurfaceColors.greenOnGlass)
-            }
-        }
-
-        var fill: Color {
-            switch self {
-            case .deny: SurfaceColors.fillHover
-            case .alwaysAllow: SurfaceColors.amberTint
-            case .approve: SurfaceColors.greenTint
-            }
-        }
-    }
-
-    let role: Role
-    var size: GateCardSize = .regular
-    /// 只有浮窗上的「拒绝」挂(Esc)
-    var shortcut: KeyboardShortcut?
-    let action: () -> Void
-
-    public init(role: Role, size: GateCardSize = .regular, shortcut: KeyboardShortcut? = nil, action: @escaping () -> Void) {
-        self.role = role
-        self.size = size
-        self.shortcut = shortcut
-        self.action = action
-    }
-
-    public var body: some View {
-        Button(action: action) {
-            Label {
-                Text(role.title)
-            } icon: {
-                Image(systemName: role.symbol).foregroundStyle(role.tint)
-            }
-        }
-        .buttonStyle(GateCapsuleButton(fill: role.fill, size: size))
-        .keyboardShortcut(shortcut)
-        .modifier(GateHelp(text: role == .alwaysAllow ? "以后同一条规则不再问;可以在设置的「始终允许」里撤销" : nil))
-    }
-}
-
-/// 有文字才挂悬停提示
-private struct GateHelp: ViewModifier {
-    let text: String?
-
-    func body(content: Content) -> some View {
-        if let text {
-            content.help(text)
-        } else {
-            content
-        }
-    }
-}
-
-/// 胶囊按钮的画法:主色的字 + 淡淡一层底;悬停与按下见 ControlStateBody(DESIGN.md「胶囊按钮」「控件的状态」)
-struct GateCapsuleButton: ButtonStyle {
-    let fill: Color
-    var size: GateCardSize = .regular
-
-    func makeBody(configuration: Configuration) -> some View {
-        ControlStateBody(
-            label: configuration.label
-                .font(DesignTokens.Typography.label)
-                .frame(height: size.buttonLabelHeight)
-                .foregroundStyle(SurfaceColors.text)
-                .padding(.horizontal, size.buttonHorizontalInset)
-                .padding(.vertical, size.buttonVerticalInset),
-            fill: fill, isPressed: configuration.isPressed)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

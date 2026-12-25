@@ -15,7 +15,7 @@ struct MainAgentNodeTests {
     typealias Model = WorkerAgentPoolTests.Model
 
     final class Panel: StatusPresenting {
-        var onGateDecision: (@MainActor (Bool) -> Void)?
+        var gateChoices: GateChoices?
         func show(_ phase: SessionPhase) {}
         func showHeard(_ text: String?) {}
     }

@@ -6,7 +6,7 @@ import ScreenContext
 /// 参数说明里的 foreground,打字、按键、滚动共用;措辞与提示词一致
 let foregroundParam = ToolParam(
     type: "boolean", name: "foreground",
-    description: "true=先切到目标应用、用真键盘鼠标做(会弹审批卡请用户放行)。默认在后台做、不抢键鼠;只有确认后台没生效或工具说后台做不了才带",
+    description: "true=先切到目标应用、用真键盘鼠标做(要用户同意;他不让用前台时改用后台做法)。默认在后台做、不抢键鼠;只有确认后台没生效或工具说后台做不了才带",
     required: false)
 
 /// type_text:打字。可带 ref 先把焦点移到那个输入框(AX 聚焦,不行就定向点它中心)。

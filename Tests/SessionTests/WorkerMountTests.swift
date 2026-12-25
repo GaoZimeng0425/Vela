@@ -30,23 +30,6 @@ struct WorkerMountTests {
         var executed: [String] { lock.withLock { calls } }
     }
 
-    /// 全放行的门控(这些测试看的不是放行,等放行没人点会把测试挂到超时)
-    struct PassThroughGate: GateKeeping {
-        func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict { .pass }
-    }
-
-    /// 把问到的调用记下来、一律要放行的门控(这些测试里没人点放行:到得了它的调用会把测试挂到超时,所以只用来证明「没问到」)
-    final class AskingGate: GateKeeping, @unchecked Sendable {
-        private let lock = NSLock()
-        private var names: [String] = []
-        func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict {
-            lock.withLock { names.append(call.name) }
-            return .confirm(ruleID: "ask", reason: "放行?")
-        }
-
-        var asked: [String] { lock.withLock { names } }
-    }
-
     final class SkillCounter: @unchecked Sendable {
         private let lock = NSLock()
         private var names: [[String]] = []
@@ -59,11 +42,13 @@ struct WorkerMountTests {
     }
 
     private func runner(_ model: ControlledModel, tools: any ToolExecuting, profile: AgentProfile,
-                        skills: SkillCounter, permissions: PermissionState = PermissionState(),
-                        gate: any GateKeeping = PassThroughGate()) -> WorkerAgentRunner {
+                        skills: SkillCounter,
+                        // 这些测试看的不是放行:默认不问(等放行没人点会把测试挂到超时)
+                        permissions: PermissionState = PermissionState(mode: .autoApprove),
+                        approvals: TaskCardApprover = TaskCardApprover()) -> WorkerAgentRunner {
         WorkerAgentRunner(profile: profile, occupancy: ScreenOccupancy(), model: model, tools: tools, sensors: BlankScreenSensor(),
-                          approvals: TaskCardApprover(), permissions: permissions, frontmostBundleID: { nil },
-                          landing: { $0 }, gate: gate, modelName: "m",
+                          approvals: approvals, permissions: permissions, frontmostBundleID: { nil },
+                          landing: { $0 }, modelName: "m",
                           skillText: { await skills.render($0) })
     }
 
@@ -132,12 +117,15 @@ struct WorkerMountTests {
     @Test("模型编出来的工具名(看着像 MCP 工具):目录里没有,以失败回喂——不问门控、不弹审批")
     func hallucinatedToolSkipsGate() async {
         let model = ControlledModel([ControlledModel.call("mcp__lab__ghost"), ControlledModel.say("没有这个工具")])
-        let gate = AskingGate()
         let tools = LateTools()
-        let result = await runner(model, tools: tools, profile: .desktop, skills: SkillCounter(), gate: gate)
+        let approvals = TaskCardApprover()
+        var asked = 0
+        approvals.onPending = { _ in asked += 1 }
+        let result = await runner(model, tools: tools, profile: .desktop, skills: SkillCounter(),
+                                  permissions: PermissionState(), approvals: approvals)
             .run(task) { _ in }
         #expect(result.outcome == .completed(conclusion: "没有这个工具"))
-        #expect(gate.asked.isEmpty)
+        #expect(asked == 0)
         #expect(tools.executed.isEmpty)
         let fed = model.requests.last?.items.compactMap { item -> String? in
             if case .toolResult(_, _, let result) = item { return result.detail } else { return nil }

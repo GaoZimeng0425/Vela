@@ -100,7 +100,7 @@ struct LoopBatchTests {
         private var count = 0
         private var waiters: [CheckedContinuation<Approval, Never>] = []
 
-        func approve(reason: String, alwaysRule: AlwaysRule?) async -> Approval {
+        func approve(_ request: ApprovalRequest) async -> Approval {
             await withCheckedContinuation { continuation in
                 lock.withLock {
                     count += 1
@@ -445,7 +445,7 @@ struct LoopBatchTests {
         let tools = HoldTools(calm: ["quit_app"])
         let approver = HoldingApprover()
         let decisions = Decisions()
-        let gate = GatedExecutor(inner: tools, gate: RuleTableGateKeeper(), approver: approver, frontmostBundleID: { nil },
+        let gate = GatedExecutor(inner: tools, chain: .standard(), approver: approver,
                                  onDecision: { decisions.note($0) })
         async let first = gate.execute(ToolCall(id: "a", name: "quit_app", args: ["name": "Safari"]))
         async let second = gate.execute(ToolCall(id: "b", name: "quit_app", args: ["name": "Safari"]))
@@ -465,7 +465,7 @@ struct LoopBatchTests {
         let tools = HoldTools(calm: ["quit_app"])
         let approver = HoldingApprover()
         let decisions = Decisions()
-        let gate = GatedExecutor(inner: tools, gate: RuleTableGateKeeper(), approver: approver, frontmostBundleID: { nil },
+        let gate = GatedExecutor(inner: tools, chain: .standard(), approver: approver,
                                  onDecision: { decisions.note($0) })
         async let first = gate.execute(ToolCall(id: "a", name: "quit_app", args: ["name": "Safari"]))
         async let second = gate.execute(ToolCall(id: "b", name: "quit_app", args: ["name": "Safari"]))

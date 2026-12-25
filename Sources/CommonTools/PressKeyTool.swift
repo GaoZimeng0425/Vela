@@ -2,7 +2,7 @@ import AgentCore
 import ComputerUse
 import Foundation
 
-/// press_key:按组合键(门控规则表盯终端 enter / ⌘Q,见 AgentCore.Gate)。
+/// press_key:按组合键(门控规则表盯终端 enter / ⌘Q,见 AgentCore 的 Rules/KeyRules.swift)。
 /// 目标在后台时:全选直接设选区,带 ⌘ 的先按菜单里同一个快捷键,其余定向发给它。
 public struct PressKeyTool: AgentTool {
     public let name = "press_key"

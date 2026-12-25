@@ -70,7 +70,7 @@ enum MainAgentPrompt {
     /// 配置里给主 Agent 挂了 MCP server 时,接在上面那份后面的一段(ADR-0037 第 4 条)。没挂就不接
     static let mountedNote = """
 
-    配置给你挂了 MCP server:工具清单里 mcp__ 开头的工具是它们提供的,每次调用都要用户放行,\
+    配置给你挂了 MCP server:工具清单里 mcp__ 开头的工具是它们提供的,调用要用户同意,\
     被拒或超时就如实告诉用户,不要换个法子再做。
     """
 }

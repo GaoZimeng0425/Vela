@@ -289,4 +289,12 @@ public enum CoordinateOwnership {
     public static func ownerPID(at point: CGPoint) -> pid_t? {
         LivePointHitTest.topmostForeignPID(at: point, selfWindowBlocks: true)
     }
+
+    /// 一次坐标点击真正接到的应用(点击工具与门控共用):没要前台且目标在后台:目标;
+    /// 其余:该点最上层窗口的属主,取不到退回前台应用
+    public static func clickPID(at point: CGPoint, wantsForeground: Bool, landing: pid_t?, frontmost: pid_t?,
+                                ownerPID: (CGPoint) -> pid_t? = ownerPID(at:)) -> pid_t? {
+        if !wantsForeground, let landing, landing != frontmost { return landing }
+        return ownerPID(point) ?? frontmost
+    }
 }

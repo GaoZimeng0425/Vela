@@ -13,8 +13,7 @@ import TestWaits
 @Suite("TaskCardApprover", .timeLimit(.minutes(1)))
 struct TaskCardApproverTests {
     final class Panel: StatusPresenting, ObservableObject {
-        var onGateDecision: (@MainActor (Bool) -> Void)?
-        var onGateAlways: GateAlwaysOption?
+        var gateChoices: GateChoices?
         @Published var shown: [SessionPhase] = []
         func show(_ phase: SessionPhase) { shown.append(phase) }
     }
@@ -79,7 +78,7 @@ struct TaskCardApproverTests {
     func timesOut() async {
         let center = TaskCardApprover(timeout: .milliseconds(20))
         let a = Task { await center.approver(for: "a").approve(reason: "r", alwaysRule: nil) }
-        #expect(await TestWaits.value(a) == .denied)
+        #expect(await TestWaits.value(a) == .expired)
         #expect(center.pending.isEmpty)
         #expect(center.takeTimedOut(taskID: "a"))
         #expect(!center.takeTimedOut(taskID: "a"))
@@ -103,7 +102,7 @@ struct TaskCardApproverTests {
         decide(center, taskID: "a", approved: true)
         #expect(await TestWaits.value(a) == .allowed)
         #expect(panel.shown.last == .awaitingApproval(.one(reason: "rb")))
-        panel.onGateDecision?(true)
+        panel.gateChoices?.approve?()
         #expect(await TestWaits.value(b) == .allowed)
         #expect(panel.shown.suffix(2) == [.awaitingApproval(.one(reason: "rb")), .idle])
     }
@@ -113,19 +112,17 @@ struct TaskCardApproverTests {
         let panel = Panel()
         let center = TaskCardApprover(timeout: .milliseconds(20), status: panel)
         let a = Task { await center.approver(for: "a").approve(reason: "r", alwaysRule: Self.always) }
-        #expect(await TestWaits.value(a) == .denied)
-        #expect(panel.onGateDecision == nil)
-        #expect(panel.onGateAlways == nil)
+        #expect(await TestWaits.value(a) == .expired)
+        #expect(panel.gateChoices == nil)
         #expect(panel.shown.last == .idle)
         let stopped = Panel()
         let other = TaskCardApprover(status: stopped)
         let waiting = Task { await other.approver(for: "b").approve(reason: "r", alwaysRule: Self.always) }
         await TestWaits.first(of: other.$pending) { $0.count == 1 }
         waiting.cancel()
-        #expect(await TestWaits.value(waiting) == .denied)
+        #expect(await TestWaits.value(waiting) == .expired)
         await TestWaits.first(of: stopped.$shown) { $0.last == .idle }
-        #expect(stopped.onGateDecision == nil)
-        #expect(stopped.onGateAlways == nil)
+        #expect(stopped.gateChoices == nil)
     }
 
     @Test("运行被停止:在等的放行立即以拒绝返回")
@@ -134,7 +131,7 @@ struct TaskCardApproverTests {
         let waiting = Task { await center.approver(for: "a").approve(reason: "r", alwaysRule: nil) }
         await TestWaits.first(of: center.$pending) { $0.count == 1 }
         waiting.cancel()
-        #expect(await TestWaits.value(waiting) == .denied)
+        #expect(await TestWaits.value(waiting) == .expired)
         await TestWaits.first(of: center.$pending) { $0.isEmpty }
     }
 
@@ -147,13 +144,42 @@ struct TaskCardApproverTests {
         #expect(panel.shown.last == .awaitingApproval(.one(reason: "执行命令?ls")))
         let b = Task { await center.approver(for: "b").approve(reason: "r2", alwaysRule: Self.always) }
         await TestWaits.first(of: center.$pending) { $0.count == 2 }
-        #expect(panel.onGateDecision == nil)
+        #expect(panel.gateChoices == nil)
         #expect(panel.shown.last == .awaitingApproval(.several(count: 2)))
         decide(center, taskID: "b", approved: false)
         #expect(await TestWaits.value(b) == .denied)
-        panel.onGateDecision?(true) // 只剩 a:浮窗按钮放的是 a
+        panel.gateChoices?.approve?() // 只剩 a:浮窗按钮放的是 a
         #expect(await TestWaits.value(a) == .allowed)
-        #expect(panel.onGateDecision == nil)
+        #expect(panel.gateChoices == nil)
+    }
+
+    // MARK: - 本次一直同意(ADR-0025 第 9 节)
+
+    @Test("浮窗上带着范围与「本次一直同意」,点了回答就是它")
+    func conversationFromPanel() async {
+        let panel = Panel()
+        let center = TaskCardApprover(status: panel)
+        let a = Task { await center.approver(for: "a").approve(ApprovalRequest(reason: "r", conversationScope: "普通命令")) }
+        await TestWaits.first(of: center.$pending) { $0.count == 1 }
+        #expect(panel.gateChoices?.conversation.scope == "普通命令")
+        #expect(panel.gateChoices?.approve != nil)
+        panel.gateChoices?.conversation.choose()
+        #expect(await TestWaits.value(a) == .session)
+        #expect(panel.gateChoices == nil)
+    }
+
+    @Test("只问前台的卡:浮窗不给「放行」")
+    func foregroundOnlyHasNoApprove() async {
+        let panel = Panel()
+        let center = TaskCardApprover(status: panel)
+        let a = Task {
+            await center.approver(for: "a").approve(ApprovalRequest(reason: "r", conversationScope: "用前台,不分应用", offersOnce: false))
+        }
+        await TestWaits.first(of: center.$pending) { $0.count == 1 }
+        #expect(panel.gateChoices != nil)
+        #expect(panel.gateChoices?.approve == nil)
+        panel.gateChoices?.conversation.choose()
+        #expect(await TestWaits.value(a) == .session)
     }
 
     // MARK: - 始终允许(ADR-0025)
@@ -166,11 +192,11 @@ struct TaskCardApproverTests {
         await TestWaits.first(of: center.$pending) { $0.count == 1 }
         #expect(center.pending.first?.alwaysScope == "命令头「git status」")
         // 浮窗上显示的是整条命令;交给它的范围说明说的是记住的那一条
-        #expect(panel.onGateAlways?.scope == "命令头「git status」")
-        panel.onGateAlways?.choose()
+        #expect(panel.gateChoices?.always?.scope == "命令头「git status」")
+        panel.gateChoices?.always?.choose()
         #expect(await TestWaits.value(a) == .always)
         #expect(center.pending.isEmpty)
-        #expect(panel.onGateAlways == nil)
+        #expect(panel.gateChoices?.always == nil)
         #expect(panel.shown == [.awaitingApproval(.one(reason: "执行命令?\ngit status -s")), .idle])
     }
 
@@ -182,7 +208,7 @@ struct TaskCardApproverTests {
         arbiter.presenter(for: .mainAgent).show(.thinking(detail: "想"))
         let a = Task { await center.approver(for: "a").approve(reason: "ra", alwaysRule: nil) }
         _ = await TestWaits.first(of: center.$pending) { $0.count == 1 }
-        panel.onGateDecision?(true)
+        panel.gateChoices?.approve?()
         #expect(await TestWaits.value(a) == .allowed)
         #expect(panel.shown == [.thinking(detail: "想"), .awaitingApproval(.one(reason: "ra")), .thinking(detail: "想")])
     }
@@ -203,7 +229,7 @@ struct TaskCardApproverTests {
         let a = Task { await center.approver(for: "a").approve(reason: "执行命令?\ngit status; rm -rf ~", alwaysRule: nil) }
         await TestWaits.first(of: center.$pending) { $0.count == 1 }
         #expect(center.pending.first?.alwaysScope == nil)
-        #expect(panel.onGateAlways == nil)
+        #expect(panel.gateChoices?.always == nil)
         // 编号不认识:回没生效
         #expect(center.answer(requestID: "不认识的编号", decision: .allowed, from: .mac) == .notPending)
         // 没有可记范围的卡答「始终允许」:回 alwaysNotOffered,请求仍挂着
@@ -220,14 +246,14 @@ struct TaskCardApproverTests {
         let center = TaskCardApprover(status: panel)
         let compound = Task { await center.approver(for: "compound").approve(reason: "rc", alwaysRule: nil) }
         await TestWaits.first(of: center.$pending) { $0.count == 1 }
-        #expect(panel.onGateAlways == nil)
+        #expect(panel.gateChoices?.always == nil)
         let listed = Task { await center.approver(for: "listed").approve(reason: "rl", alwaysRule: Self.always) }
         await TestWaits.first(of: center.$pending) { $0.count == 2 }
-        #expect(panel.onGateAlways == nil) // 两件在等:浮窗只提示去卡上
+        #expect(panel.gateChoices?.always == nil) // 两件在等:浮窗只提示去卡上
         decide(center, taskID: "compound", approved: false)
         #expect(await TestWaits.value(compound) == .denied)
-        #expect(panel.onGateAlways != nil) // 只剩能始终允许的那件
-        panel.onGateAlways?.choose()
+        #expect(panel.gateChoices?.always != nil) // 只剩能始终允许的那件
+        panel.gateChoices?.always?.choose()
         #expect(await TestWaits.value(listed) == .always)
         // 反过来:剩下的是不能始终允许的那件,按钮收起
         let plain = Task { await center.approver(for: "plain").approve(reason: "rp", alwaysRule: nil) }
@@ -235,8 +261,8 @@ struct TaskCardApproverTests {
         await TestWaits.first(of: center.$pending) { $0.count == 2 }
         decide(center, taskID: "other", approved: true)
         #expect(await TestWaits.value(other) == .allowed)
-        #expect(panel.onGateAlways == nil)
-        panel.onGateDecision?(true)
+        #expect(panel.gateChoices?.always == nil)
+        panel.gateChoices?.approve?()
         #expect(await TestWaits.value(plain) == .allowed)
     }
 
@@ -289,7 +315,7 @@ struct TaskCardApproverTests {
         let decided = clock.now
         decide(center, taskID: "a", approved: true)
         #expect(await TestWaits.value(first) == .allowed)
-        #expect(await TestWaits.value(second) == .denied)
+        #expect(await TestWaits.value(second) == .expired)
         // 第二张拿到整段 250ms(从挂出来起算):从放行第一张到它超时约 250ms;若从入队起算,只剩约 150ms
         let elapsed = clock.now - decided
         #expect(elapsed > .milliseconds(200))
@@ -312,8 +338,8 @@ struct TaskCardApproverTests {
         #expect(await TestWaits.value(other) == .allowed)
         #expect(center.waitingCount == 2)
         queued.cancel() // 运行停止:挂着的与排着的一起收
-        #expect(await TestWaits.value(first) == .denied)
-        #expect(await TestWaits.value(queued) == .denied)
+        #expect(await TestWaits.value(first) == .expired)
+        #expect(await TestWaits.value(queued) == .expired)
         #expect(center.waitingCount == 0)
     }
 
@@ -348,9 +374,9 @@ struct TaskCardApproverTests {
         first.cancel()
         second.cancel()
         third.cancel()
-        #expect(await TestWaits.value(first) == .denied)
-        #expect(await TestWaits.value(second) == .denied)
-        #expect(await TestWaits.value(third) == .denied)
+        #expect(await TestWaits.value(first) == .expired)
+        #expect(await TestWaits.value(second) == .expired)
+        #expect(await TestWaits.value(third) == .expired)
         #expect(center.pending.isEmpty)
         #expect(!center.takeTimedOut(taskID: "a")) // 是停止,不是超时
     }
@@ -365,12 +391,12 @@ struct TaskCardApproverTests {
         _ = await TestWaits.untilOnMain { center.waitingCount == 2 } // 第二张排上了再让第一张到点
         #expect(timeouts.asked == [.seconds(60)]) // 排着的还没开始算
         timeouts.expire()
-        #expect(await TestWaits.value(first) == .denied) // 第一张超时
+        #expect(await TestWaits.value(first) == .expired) // 第一张超时
         _ = await TestWaits.first(of: timeouts.$asked) { $0.count == 2 } // 第二张挂出来,从头等它自己的时限
         #expect(center.pending.map(\.reason) == ["r2"])
         #expect(timeouts.asked == [.seconds(60), .seconds(60)])
         timeouts.expire()
-        #expect(await TestWaits.value(second) == .denied)
+        #expect(await TestWaits.value(second) == .expired)
         #expect(center.pending.isEmpty)
     }
 
@@ -418,7 +444,7 @@ struct TaskCardApproverTests {
             await center.approver(for: "a", onPending: {}, onSettled: { settles.append($0) })
                 .approve(reason: "r", alwaysRule: nil)
         }
-        #expect(await TestWaits.value(a) == .denied) // 超时
+        #expect(await TestWaits.value(a) == .expired) // 超时
         #expect(settles == [false])
     }
 
@@ -430,7 +456,7 @@ struct TaskCardApproverTests {
         let a = Task { await center.approver(for: "a").approve(reason: "r", alwaysRule: nil) }
         await TestWaits.first(of: center.$pending) { $0.count == 1 }
         let id = try #require(center.pending.first?.requestID)
-        #expect(await TestWaits.value(a) == .denied)
+        #expect(await TestWaits.value(a) == .expired)
         #expect(log.settled.map(\.outcome) == [.timedOut])
         #expect(center.takeTimedOut(taskID: "a"))
         #expect(center.answer(requestID: id, decision: .allowed, from: .phone) == .notPending)
@@ -446,7 +472,7 @@ struct TaskCardApproverTests {
         await TestWaits.first(of: center.$pending) { $0.count == 1 }
         let id = try #require(center.pending.first?.requestID)
         a.cancel()
-        #expect(await TestWaits.value(a) == .denied)
+        #expect(await TestWaits.value(a) == .expired)
         #expect(log.settled.map(\.outcome) == [.runStopped])
         #expect(!center.takeTimedOut(taskID: "a"))
         #expect(center.answer(requestID: id, decision: .allowed, from: .phone) == .notPending)
@@ -479,7 +505,7 @@ struct TaskCardApproverTests {
         await TestWaits.first(of: center.$pending) { $0.first?.reason == "r3" }
         let id3 = try #require(center.pending.first?.requestID)
         third.cancel() // 第三张:运行被停
-        #expect(await TestWaits.value(third) == .denied)
+        #expect(await TestWaits.value(third) == .expired)
 
         // 三张卡,三笔挂出三笔结局,顺序是挂出 → 结局 → 下一张挂出
         #expect(Set([id1, id2, id3]).count == 3)

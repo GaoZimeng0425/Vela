@@ -128,7 +128,7 @@ final class PhoneApprovalSource: RemoteApprovalSource {
             $0.taskID = card.taskID
             $0.outcome = protoOutcome(outcome)
             $0.decision = protoDecision(outcome)
-            $0.text = text(of: outcome)
+            $0.text = text(of: outcome, offersOnce: card.offersOnce)
         }
     }
 
@@ -139,7 +139,7 @@ final class PhoneApprovalSource: RemoteApprovalSource {
         case .answered(_, .mac): .answeredOnMac
         case .timedOut: .timedOut
         case .runStopped: .runStopped
-        case .withdrawn: .withdrawn
+        case .withdrawn, .covered: .withdrawn
         }
     }
 
@@ -149,25 +149,30 @@ final class PhoneApprovalSource: RemoteApprovalSource {
         case .answered(let decision, _):
             switch decision {
             case .denied: .deny
-            case .allowed: .allow
+            case .allowed, .session: .allow
             case .always: .always
-            case .withdrawn: .unspecified
+            case .withdrawn, .expired, .recheck: .unspecified
             }
-        case .timedOut, .runStopped, .withdrawn: .unspecified
+        case .timedOut, .runStopped, .withdrawn, .covered: .unspecified
         }
     }
 
     /// 结局的一句话(手机卡上直接显示):哪边答的都写清,超时与运行被停写明按拒绝
-    static func text(of outcome: TaskCardApprover.Outcome) -> String {
-        switch outcome {
+    static func text(of outcome: TaskCardApprover.Outcome, offersOnce: Bool = true) -> String {
+        // 只问前台的卡:放行就是这场对话里同意
+        if !offersOnce, case .answered(.allowed, _) = outcome { return "已同意这场对话里用前台" }
+        return switch outcome {
         case .answered(.denied, .mac): "已在 Mac 上拒绝"
         case .answered(.allowed, .mac): "已在 Mac 上放行"
+        case .answered(.session, .mac): "已在 Mac 上同意,这场对话里不再问"
         case .answered(.always, .mac): "已在 Mac 上始终允许"
         case .answered(.denied, .phone): "已在手机上拒绝"
         case .answered(.allowed, .phone): "已在手机上放行"
+        case .answered(.session, .phone): "已在手机上同意,这场对话里不再问"
         case .answered(.always, .phone): "已在手机上始终允许"
-        case .timedOut: "超时按拒绝"
+        case .timedOut, .answered(.expired, _): "超时按拒绝"
         case .runStopped: "任务被停止,按拒绝"
+        case .covered, .answered(.recheck, _): "同一类已经同意,不用再答"
         case .withdrawn, .answered(.withdrawn, _): "你说了新的话,已撤下,没有执行"
         }
     }

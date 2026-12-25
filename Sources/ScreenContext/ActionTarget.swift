@@ -30,6 +30,9 @@ public struct ActionTarget: Sendable {
 
     /// - recent: Vela 以外最近在前台的应用(真机是 FrontmostTracker.effectiveFrontmost)
     /// - running: 按 pid 查运行中的应用(已退出 = nil;默认 NSRunningApplication)
+    /// Vela 以外最近在前台的应用
+    func frontmostPID() -> pid_t? { recent()?.pid }
+
     public init(recent: @escaping @Sendable () -> FrontmostApp?,
                 running: (@Sendable (pid_t) -> FrontmostApp?)? = nil) {
         self.recent = recent
