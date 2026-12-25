@@ -125,6 +125,8 @@ struct ScriptSandboxTests {
         let profile = WriteSandbox.profile(home: home, denying: [home.appendingPathComponent("a")],
                                            allowing: [home.appendingPathComponent("a/b")])
         #expect(profile.contains("(deny lsopen)"))
+        // 不真发 AppleEvent 去试:会在用户机器上弹「自动化」授权框
+        #expect(profile.contains("(deny appleevent-send)"))
         #expect(await WriteSandbox.isUsable(profile))
     }
 
