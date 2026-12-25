@@ -7,6 +7,12 @@ import Foundation
 /// 每次打字前重新捕获焦点(agent 决策期间焦点可能已变)。
 struct TextInjectorTyping: TextTyping {
     let injector: any TextInjecting
+    /// 目标应用不在前台时走这条(不经 TextInjector:它认前台焦点,听写也共用它)
+    var background = BackgroundTextWriter()
+
+    func type(_ text: String, inBackground pid: pid_t) async -> ToolResult {
+        await background.type(text, pid: pid)
+    }
 
     func type(_ text: String) async -> ToolResult {
         injector.captureTarget()

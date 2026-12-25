@@ -51,6 +51,8 @@ public struct ActionTarget: Sendable {
 
     /// 确认门控用(终端回车等规则按它判;调用里就是落点应用)
     public var bundleID: String? { current().app?.bundleID }
+    /// 前台操作放行卡用:这次调用的落点应用名
+    public var landingName: String? { current().app?.localizedName }
     /// 状态块里的动作目标用
     public var name: String? { resolve().app?.localizedName }
 

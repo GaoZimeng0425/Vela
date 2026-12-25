@@ -27,6 +27,10 @@ public protocol EventSynthesizing: Sendable {
     /// 票 A-3:系统 Secure Input 开启中(某处密码框持焦点)——合成键盘事件会被
     /// 系统静默丢弃,发布前必须检测并诚实回报。
     var secureInputActive: Bool { get }
+    /// 后台操作(ADR-0015 第 6 条):按键、文字、滚轮直接发给目标进程。同样必须是 requirement
+    func targetedKeyChord(_ key: String, pid: pid_t) async -> Bool
+    func targetedText(_ text: String, pid: pid_t) async -> Bool
+    func targetedScroll(pid: pid_t, x: Double, y: Double, dyLines: Double) async -> Bool
 }
 
 extension EventSynthesizing {
@@ -35,11 +39,24 @@ extension EventSynthesizing {
 
     /// 默认实现:未开启(真实现查 Carbon IsSecureEventInputEnabled)
     public var secureInputActive: Bool { false }
+
+    public func targetedKeyChord(_ key: String, pid: pid_t) async -> Bool { false }
+    public func targetedText(_ text: String, pid: pid_t) async -> Bool { false }
+    public func targetedScroll(pid: pid_t, x: Double, y: Double, dyLines: Double) async -> Bool { false }
 }
 
 /// 打字注入抽象:真实现走 TextInjector 三级回落(组装层注入),单测给假。
 public protocol TextTyping: Sendable {
     func type(_ text: String) async -> ToolResult
+    /// 目标应用不在前台时打字(不切前台、不动真键盘)
+    func type(_ text: String, inBackground pid: pid_t) async -> ToolResult
+}
+
+extension TextTyping {
+    /// 默认:后台打不了,如实报
+    public func type(_ text: String, inBackground pid: pid_t) async -> ToolResult {
+        ToolResult(effect: .rejected, detail: "没有执行:这里不能在后台打字。确实需要就带 foreground=true")
+    }
 }
 
 /// TextTyping 的键盘兜底实现:逐字符 keyboardSetUnicodeString(0xCC)。
@@ -87,36 +104,6 @@ public struct CGEventPoster: EventSynthesizing {
 
     /// 票 A-3:系统 Secure Input(密码框持焦点时开启)——合成键盘事件会被系统丢弃
     public var secureInputActive: Bool { IsSecureEventInputEnabled() }
-
-    /// 票 A-3:定向投递点击(postToPid)——不动物理光标、不抢全局焦点。
-    /// 配方与全局路径同源(hidSystemState)同字段(clickState 递增,票 E2),
-    /// 仅投递口从 cghidEventTap 换成 postToPid。
-    public func targetedClick(pid: pid_t, x: Double, y: Double, button: String, clickCount: Int) async -> Bool {
-        guard canPostEvents else { return false }
-        let mouseButton: CGMouseButton = button == "right" ? .right : .left
-        let types: [CGEventType] = mouseButton == .right
-            ? [.rightMouseDown, .rightMouseUp]
-            : [.leftMouseDown, .leftMouseUp]
-        let source = CGEventSource(stateID: .hidSystemState)
-        let position = CGPoint(x: x, y: y)
-        var posted = true
-        // 与全局路径同款:先移动(hover 语义),再点击
-        if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: position, mouseButton: mouseButton) {
-            move.postToPid(pid)
-        } else {
-            posted = false
-        }
-        try? await Task.sleep(for: .milliseconds(40))
-        for pair in Self.clickSequence(types: types, clickCount: clickCount) {
-            if let event = Self.makeClickEvent(source: source, type: pair.type, position: position, button: mouseButton, clickState: pair.clickState) {
-                event.postToPid(pid)
-            } else {
-                posted = false
-            }
-            try? await Task.sleep(for: .milliseconds(50))
-        }
-        return posted
-    }
 
     public func pressKeyChord(_ key: String) async -> Bool {
         guard canPostEvents else { return false }

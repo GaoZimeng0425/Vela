@@ -105,8 +105,8 @@ public struct RunScriptTool: AgentTool {
     static let outputTailLimit = 2_000
 
     private let runner: any ScriptRunning
-    /// AppleScript / JXA 会对前台应用动手(按键、取选区):前台是 Vela(对话窗口)时先切到目标应用;
-    /// 普通 shell 命令不碰界面,不切
+    /// 会操作界面的脚本(`ScriptCommand.needsForeground`)只能在前台做:先切到目标应用(放行卡上写明了);
+    /// 只问应用要数据的脚本与普通命令不切
     private let foreground: ForegroundGuard
 
     public init(runner: any ScriptRunning = ShellScriptRunner(), foreground: ForegroundGuard = .inactive) {
@@ -118,7 +118,7 @@ public struct RunScriptTool: AgentTool {
         guard let command = ScriptCommand.text(of: call) else {
             return .failure("run_script 缺少命令")
         }
-        if Self.drivesUI(command), let refusal = await foreground.prepare() { return refusal }
+        if ScriptCommand.needsForeground(command), let refusal = await foreground.prepare() { return refusal }
         if call.bool("background") == true { return await startInBackground(command) }
         let requested = call.number("timeout_seconds") ?? Self.defaultTimeoutSeconds
         let seconds = min(max(requested, Self.timeoutRange.lowerBound), Self.timeoutRange.upperBound)

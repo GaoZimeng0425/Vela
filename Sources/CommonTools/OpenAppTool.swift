@@ -6,9 +6,11 @@ import ProcessRunner
 /// open_app:按名字(英文名/中文名/mdfind 兜底)打开应用。
 public struct OpenAppTool: AgentTool {
     public let name = "open_app"
-    public let description = "打开 macOS 应用(支持中文名/英文名)。会等应用就绪再返回,打开后可直接操作"
+    public let description = "打开 macOS 应用(支持中文名/英文名)。默认在后台打开,不抢用户的前台;会等应用就绪再返回,打开后可直接操作"
     public let parameters: [ToolParam] = [
         ToolParam(type: "string", name: "name", description: "应用名,如 微信/Safari/备忘录"),
+        ToolParam(type: "boolean", name: "show",
+                  description: "true=带到前面(只在用户明说要看到、要切到它时传);false=在后台打开"),
     ]
 
     /// 票 D4:启动就绪结果。ready = isFinishedLaunching 且过了宽限;stillLaunching = 等满
@@ -20,8 +22,8 @@ public struct OpenAppTool: AgentTool {
     /// 启动结果:找不到应用,或已打开(能定位到 .app 路径时带回,据它取 bundleID)
     public enum Launch: Sendable, Equatable { case notFound, opened(appPath: String?) }
 
-    /// 启动动作(注入点;默认 open -a 阶梯)——测试不真启应用
-    private let launch: @Sendable (String) async -> Launch
+    /// 启动动作(注入点;默认 open -a 阶梯;第二个参数 = 带不带到前面)——测试不真启应用
+    private let launch: @Sendable (String, Bool) async -> Launch
     /// 起子进程的工厂(注入点;默认 SystemProcess):测试换成会卡住的真进程(/bin/sleep),
     /// 不真启应用也能测「到上限就返回」。只服务本类型的三处子进程调用(open -a / open <路径> / mdfind)
     typealias SpawnProcess = @Sendable (String, [String]) throws -> any RunningProcess
@@ -39,13 +41,13 @@ public struct OpenAppTool: AgentTool {
 
     public init(
         readiness: (@Sendable (String, String?) async -> Readiness?)? = nil,
-        launch: (@Sendable (String) async -> Launch)? = nil,
+        launch: (@Sendable (String, Bool) async -> Launch)? = nil,
         context: ContextState? = nil,
         runningApp: (@Sendable (String, String?) async -> TaskTarget.App?)? = nil,
         frontmostApp: (@Sendable () async -> TaskTarget.App?)? = nil
     ) {
         self.readiness = readiness ?? Self.waitForReadiness
-        self.launch = launch ?? { await Self.open($0) }
+        self.launch = launch ?? { await Self.open($0, show: $1) }
         self.context = context
         self.runningApp = runningApp ?? Self.findRunningApp
         self.frontmostApp = frontmostApp ?? Self.foreignFrontmostApp
@@ -56,11 +58,12 @@ public struct OpenAppTool: AgentTool {
             return .failure("open_app 缺少应用名")
         }
         guard !name.contains("/") else { return .failure("应用名不合法") }
-        // 打开前的前台(只有要记目标时才读):退路只认换上来的新前台
-        let before = TaskTarget.current == nil ? nil : await frontmostApp()
+        let show = call.bool("show") == true
+        // 打开前的前台(只有带到前面且要记目标时才读):退路只认换上来的新前台。后台打开时前台是用户在用的应用,不能当目标
+        let before = show && TaskTarget.current != nil ? await frontmostApp() : nil
         // 已打开 = open 命令退出码 0:进程已拉起但没核实到前台 → delivered;
         // 找不到应用 = 目标解析失败,未投递 → rejected
-        guard case .opened(let appPath) = await launch(name) else {
+        guard case .opened(let appPath) = await launch(name, show) else {
             return ToolResult(effect: .rejected, detail: "找不到应用「\(name)」")
         }
         await context?.note(apps: [name]) // 回执:成功打开的应用
@@ -75,14 +78,16 @@ public struct OpenAppTool: AgentTool {
         // (open 会把它带到前台;与打开前同一个不算,那多半是没切过来);仍认不出就清掉目标,下一次观察重新记
         if let target = TaskTarget.current {
             var app = await runningApp(name, bundleID)
-            if app == nil, let now = await frontmostApp(), now.pid != before?.pid { app = now }
+            if app == nil, show, let now = await frontmostApp(), now.pid != before?.pid { app = now }
             if let app { target.note(pid: app.pid, name: app.name) } else { target.clear() }
         }
-        switch readied {
-        case .ready: return ToolResult(effect: .delivered, detail: "已打开 \(name)(已就绪)")
-        case .stillLaunching: return ToolResult(effect: .delivered, detail: "已打开 \(name)(还在启动,界面可能要再等一下)")
-        case nil: return ToolResult(effect: .delivered, detail: "已打开 \(name)")
+        let place = show ? "已带到前面" : "在后台打开,没有带到前面"
+        let state = switch readied {
+        case .ready: "已就绪,"
+        case .stillLaunching: "还在启动,界面可能要再等一下,"
+        case nil: ""
         }
+        return ToolResult(effect: .delivered, detail: "已打开 \(name)(\(state)\(place))")
     }
 
     /// 运行中的应用:bundleID 优先,否则按显示名(不分大小写)
@@ -150,14 +155,17 @@ public struct OpenAppTool: AgentTool {
         return sawCandidate ? .stillLaunching : nil
     }
 
+    /// `open` 的参数:后台打开加 `-g`
+    static func openArguments(_ arguments: [String], show: Bool) -> [String] { show ? arguments : ["-g"] + arguments }
+
     /// `open -a` → 应用目录扫描(文件名/Info.plist/lproj)→ mdfind 显示名。
     /// 三处子进程等待都有上限(output(within:)):open 平时亚秒返回,上限只在机器满载把它挂住这类
     /// 异常时兜底,防它占死一个并发线程、不响应取消(SystemProcess 到点整组 SIGTERM,1 秒后 SIGKILL)。
     /// await 进不了 ?? 的自动闭包:目录扫描未中才走 mdfind(保持短路)。
-    @Sendable static func open(_ name: String, spawn: SpawnProcess = OpenAppTool.systemSpawn,
+    @Sendable static func open(_ name: String, show: Bool = true, spawn: SpawnProcess = OpenAppTool.systemSpawn,
                                timeout: Duration = OpenAppTool.subprocessTimeout) async -> Launch {
         do {
-            let out = try await spawn("/usr/bin/open", ["-a", name]).output(within: timeout)
+            let out = try await spawn("/usr/bin/open", openArguments(["-a", name], show: show)).output(within: timeout)
             if out.exitCode == 0 { return .opened(appPath: nil) } // open -a 自己认的名字:路径交给 knownBundleID
         } catch ProcessRunError.timedOut, is CancellationError {
             // 上限到点 / 会话被打断:open -a 的请求多半已送达 LaunchServices(平时亚秒返回,
@@ -169,14 +177,14 @@ public struct OpenAppTool: AgentTool {
         var path = resolveAppPath(named: name)
         if path == nil { path = await spotlightAppPath(named: name, spawn: spawn, timeout: timeout) }
         guard let path else { return .notFound }
-        return await openPath(path, spawn: spawn, timeout: timeout) ? .opened(appPath: path) : .notFound
+        return await openPath(path, show: show, spawn: spawn, timeout: timeout) ? .opened(appPath: path) : .notFound
     }
 
     /// `open <路径>`:把解析出的 .app 路径交给 LaunchServices。
-    @Sendable static func openPath(_ path: String, spawn: SpawnProcess = OpenAppTool.systemSpawn,
+    @Sendable static func openPath(_ path: String, show: Bool = true, spawn: SpawnProcess = OpenAppTool.systemSpawn,
                                    timeout: Duration = OpenAppTool.subprocessTimeout) async -> Bool {
         do {
-            return try await spawn("/usr/bin/open", [path]).output(within: timeout).exitCode == 0
+            return try await spawn("/usr/bin/open", openArguments([path], show: show)).output(within: timeout).exitCode == 0
         } catch ProcessRunError.timedOut, is CancellationError {
             // 上限到点 / 会话被打断:请求多半已送达 LaunchServices,按已打开(true)返回,不重复拉起;
             // 起不来 → false(与现状 catch 一致)

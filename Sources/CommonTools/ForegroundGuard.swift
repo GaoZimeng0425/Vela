@@ -4,16 +4,12 @@ import CoreGraphics
 import Foundation
 import ScreenContext
 
-/// 发往前台的动作之前,确保前台是这件任务要操作的应用。
-///
-/// 对话窗口打字发送后留在前面(ADR-0021 第 4 条 2026-12-14 改正:不再发送即交还焦点)。
-/// 按键、打字、坐标点击、滚动、跑会动界面的脚本 / 快捷指令都作用在前台或屏幕最上层:前台不是要操作的应用时
-/// 会落进对话窗口或用户自己切去的应用。所以这些动作执行前先等用户停手、把动作目标切到前台、等它真到前台
-/// (有上限)再动手;切不过去就让这一步失败并说明原因。
+/// 电脑操作默认在后台做(ADR-0015 第 6 条);这里回答两件事:这一步走前台还是后台(`route`),
+/// 以及明说要前台、已经放行的动作怎么切过去(`prepare`:先等用户停手、把目标切到前台、等它真到前台,有上限)。
+/// 工具从不自己从后台升级到前台:`prepare` 只给要了前台的调用用(和会操作界面的脚本)。
 ///
 /// 要操作的应用由 `ActionTarget` 统一解析(元素属主 → 这件任务的目标 → Vela 以外最近在前台的应用);
 /// 在工具调用里直接读 `LandingExecutor` 这次算好的落点应用(`ActionTarget.landing`),与确认门控同一个结果。
-/// 前台已经是它就什么都不做,不重复激活。
 public struct ForegroundGuard: Sendable {
     /// 切前台等对方到前台的上限(激活等待统一用它)
     public static let activationTimeout: Duration = .milliseconds(500)
@@ -67,26 +63,43 @@ public struct ForegroundGuard: Sendable {
         ActionTarget.landing ?? target.resolve(owner: owner)
     }
 
-    /// 动作前调用(参数与权限都检查过之后):nil = 可以动手;非 nil = 这一步不执行,原样作为工具结果返回。
-    /// 拒绝一律是 `refused`(执行前被拦,动作没有执行):循环按它数「连着被拦」的步数
-    /// `owner`:动作对象的属主进程(带 ref 时已知),优先于这件任务的目标。
-    public func prepare(owner: pid_t? = nil) async -> ToolResult? {
-        guard enabled else { return nil }
+    /// 没要前台的动作往哪走
+    public enum Route: Sendable {
+        /// 目标本来就在前台(或没有可认的目标而前台也不是 Vela):作用于前台
+        case front
+        /// 目标在后台:直接送给它,不切前台
+        case background(FrontmostApp)
+        /// 这一步不执行,原样作为工具结果返回
+        case refused(ToolResult)
+    }
+
+    /// 只看不切。`owner`:动作对象的属主进程(带 ref 时已知),优先于这件任务的目标
+    public func route(owner: pid_t? = nil) async -> Route {
+        guard enabled else { return .front }
         let front = await frontmostPID()
-        let app: FrontmostApp
         switch landing(owner: owner) {
-        case .app(let resolved):
-            app = resolved
+        case .app(let app):
+            return front == app.pid ? .front : .background(app)
         case .exited(let name):
-            return ToolResult(effect: .refused,
-                              detail: "要操作的「\(name ?? "应用")」已经退出,这一步没有执行——先用 open_app 重新打开它")
+            return .refused(ToolResult(effect: .refused,
+                                       detail: "要操作的「\(name ?? "应用")」已经退出,这一步没有执行——先用 open_app 重新打开它"))
         case .none:
             // 没有任务目标、也没有最近在前台的别的应用:前台不是 Vela 就照旧作用于前台
-            guard front == Self.ownPID else { return nil }
-            return ToolResult(effect: .refused,
-                              detail: "前台是 Vela 的对话窗口,不知道要操作哪个应用,这一步没有执行——先用 open_app 打开要操作的应用")
+            guard front == Self.ownPID else { return .front }
+            return .refused(ToolResult(effect: .refused,
+                                       detail: "前台是 Vela 的对话窗口,不知道要操作哪个应用,这一步没有执行——先用 open_app 打开要操作的应用"))
         }
-        guard front != app.pid else { return nil }
+    }
+
+    /// 要了前台的动作执行前调用(参数与权限都检查过之后):nil = 可以动手;非 nil = 这一步不执行,原样作为工具结果返回。
+    /// 拒绝一律是 `refused`(执行前被拦,动作没有执行):循环按它数「连着被拦」的步数
+    public func prepare(owner: pid_t? = nil) async -> ToolResult? {
+        let app: FrontmostApp
+        switch await route(owner: owner) {
+        case .front: return nil
+        case .refused(let refusal): return refusal
+        case .background(let target): app = target
+        }
         let name = app.localizedName ?? "要操作的应用"
         // 用户正在操作(对话窗口或自己切去的应用里打字、点、拖、滚):切走会打断他。等停手(有上限),不加确认
         guard await awaitIdleInput() else {

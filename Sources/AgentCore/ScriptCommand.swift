@@ -27,6 +27,34 @@ public enum ScriptCommand {
         return patterns.contains { command.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
     }
 
+    /// 这条命令要不要先把目标应用切到前台(ADR-0015 第 6 条):会动界面,且是界面脚本(System Events、按键、界面点击),
+    /// 或脚本内容在命令里看不见。内联的、只问应用要数据的 AppleScript 不算;拿不准算「要」
+    public static func needsForeground(_ command: String) -> Bool {
+        guard drivesUI(command) else { return false }
+        func matches(_ pattern: String) -> Bool {
+            command.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        let interfaceScript = #"system\s+events|keystroke|key\s*code|\bclick\b|axpress|perform\s*action"#
+        let unseenFile = #"(^|[\s;&|(`$/"'])automator([\s;&|)"'`]|$)|\.(scpt|scptd|applescript|js)([\s;&|)"'`]|$)"#
+        // -e 后面直接是变量或命令替换:脚本内容同样看不见
+        let unseenInline = #"\s-e\s*["']?\$[({A-Za-z_]"#
+        if matches(interfaceScript) || matches(unseenFile) || matches(unseenInline) { return true }
+        return hasOsascriptWithoutInlineText(command)
+    }
+
+    /// 有没有哪一处 osascript 的脚本既不在 `-e` 里、也不在就地的 heredoc / here-string 里(管道、重定向进来的都看不见)
+    private static func hasOsascriptWithoutInlineText(_ command: String) -> Bool {
+        var rest = Substring(command)
+        let word = #"(^|(?<=[\s;&|(`$/"']))osascript(?=[\s;&|)"'`<>]|$)"#
+        while let found = rest.range(of: word, options: [.regularExpression, .caseInsensitive]) {
+            rest = rest[found.upperBound...]
+            // 只看到这一条简单命令为止:到下一个分隔符或换行
+            let arguments = rest.prefix { !";&|\n".contains($0) }
+            if arguments.range(of: #"(^|\s)-e(\s|["'])|<<"#, options: .regularExpression) == nil { return true }
+        }
+        return false
+    }
+
     /// 是不是一条普通命令:run_script、写了命令、认不出会动界面。认不出不等于不会(如 `open -a`),
     /// 所以排在它后面的会改屏幕的动作要等下一步(`CallRule`)
     static func isPlain(_ call: ToolCall) -> Bool {

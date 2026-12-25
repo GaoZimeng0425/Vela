@@ -32,6 +32,21 @@ struct CommonToolsTests {
 
         func moveMouse(x: Double, y: Double) async -> Bool { log.add("move:\(Int(x)),\(Int(y))"); return true }
         func scroll(dyLines: Double) async -> Bool { log.add("scroll:\(Int(dyLines))"); return true }
+        func targetedClick(pid: pid_t, x: Double, y: Double, button: String, clickCount: Int) async -> Bool {
+            log.add("targeted:\(Int(x)),\(Int(y)):\(button)"); return true
+        }
+
+        func targetedScroll(pid: pid_t, x: Double, y: Double, dyLines: Double) async -> Bool {
+            log.add("tscroll:\(Int(x)),\(Int(y)):\(Int(dyLines))"); return true
+        }
+    }
+
+    /// 只给得出焦点窗口中心:滚动没给位置时用
+    private struct CenterOnly: BackgroundActing {
+        func selectAll(pid: pid_t) async -> ToolResult? { nil }
+        func pressMenuShortcut(_ key: String, pid: pid_t) async -> ToolResult? { nil }
+        func scrollBar(pid: pid_t, at point: CGPoint, dyLines: Double) async -> ToolResult? { nil }
+        func focusedWindowCenter(pid: pid_t) async -> CGPoint? { CGPoint(x: 7, y: 8) }
     }
 
     private struct FakeTyping: TextTyping {
@@ -60,14 +75,15 @@ struct CommonToolsTests {
         /// 坐标 hit-test 命中的元素(nil = 查不到)
         var atPoint: FakeHandle?
         func element(for ref: String) -> (any UIElementHandle)? { table[ref] }
-        func element(at point: CGPoint) -> (any UIElementHandle)? { atPoint }
+        func element(at point: CGPoint, in pid: pid_t) -> (any UIElementHandle)? { atPoint }
     }
 
     private func registry(
         log: Recorder, canPost: Bool = true, elements: [String: FakeHandle] = [:], atPoint: FakeHandle? = nil
     ) -> ToolRegistry {
         ToolRegistry(typing: FakeTyping(log: log), poster: FakePoster(log: log, canPostEvents: canPost),
-                     elements: FakeElements(table: elements, atPoint: atPoint))
+                     elements: FakeElements(table: elements, atPoint: atPoint),
+                     background: CenterOnly(), frontmostPID: { 4242 }, pointOwnerPID: { _ in nil })
     }
 
     // MARK: - 注册表
@@ -132,8 +148,8 @@ struct CommonToolsTests {
         let calls = log.all.joined(separator: " ")
         #expect(calls.contains("type:你好"))
         #expect(calls.contains("key:cmd+a"))
-        #expect(calls.contains("click:100,200:left"))
-        #expect(calls.contains("scroll:-3"))
+        #expect(calls.contains("targeted:100,200:left"))
+        #expect(calls.contains("tscroll:7,8:-3"))
     }
 
     // MARK: - 参数校验
@@ -188,10 +204,10 @@ struct CommonToolsTests {
         handle.pressOutcome = .unsupported
         let reg = registry(log: log, elements: ["e1": handle])
         #expect(await reg.execute(ToolCall(name: "click", args: ["ref": "e1"])).ok)
-        #expect(log.all == ["press:button「菜单」", "click:120,210:left"])
+        #expect(log.all == ["press:button「菜单」", "targeted:120,210:left"])
 
         _ = await reg.execute(ToolCall(name: "click", args: ["ref": "e1", "button": "right"]))
-        #expect(log.all.last == "click:120,210:right")
+        #expect(log.all.last == "targeted:120,210:right")
     }
 
     @Test("click ref:AXPress 结局不确定(应用忙)→ 不补坐标点击(防双击)")
@@ -221,17 +237,17 @@ struct CommonToolsTests {
         let log = Recorder()
         let input = FakeHandle(log: log, summary: "textfield「搜索」", isTextInput: true)
         #expect(await registry(log: log, atPoint: input).execute(ToolCall(name: "click", args: ["x": "300", "y": "400"])).ok)
-        #expect(log.all == ["click:300,400:left"]) // 输入框不聚焦:落点决定光标位置
+        #expect(log.all == ["targeted:300,400:left"]) // 输入框不聚焦:落点决定光标位置
 
         let none = Recorder()
         #expect(await registry(log: none).execute(ToolCall(name: "click", args: ["x": "1", "y": "2"])).ok)
-        #expect(none.all == ["click:1,2:left"])
+        #expect(none.all == ["targeted:1,2:left"])
 
         let flat = Recorder()
         var canvas = FakeHandle(log: flat, summary: "group「」", isTextInput: false)
         canvas.pressOutcome = .unsupported
         #expect(await registry(log: flat, atPoint: canvas).execute(ToolCall(name: "click", args: ["x": "5", "y": "6"])).ok)
-        #expect(flat.all == ["press:group「」", "click:5,6:left"])
+        #expect(flat.all == ["press:group「」", "targeted:5,6:left"])
     }
 
     @Test("click x/y:AXPress 结局不确定 → 不补坐标点击;右键/双击不查 hit-test")
@@ -246,7 +262,7 @@ struct CommonToolsTests {
 
         _ = await reg.execute(ToolCall(name: "click", args: ["x": "300", "y": "400", "button": "right"]))
         _ = await reg.execute(ToolCall(name: "click", args: ["x": "300", "y": "400", "count": "2"]))
-        #expect(Array(log.all.dropFirst()) == ["click:300,400:right", "click:300,400:left"])
+        #expect(Array(log.all.dropFirst()) == ["targeted:300,400:right", "targeted:300,400:left"])
     }
 
     @Test("ref 失效/元素已消失:给出可读指引,不发事件")
@@ -260,10 +276,10 @@ struct CommonToolsTests {
         #expect(!stale.ok && stale.detail.contains("已失效"))
         let vanished = await reg.execute(ToolCall(name: "click", args: ["ref": "e1"]))
         #expect(!vanished.ok && vanished.detail.contains("不在屏幕上"))
-        #expect(!log.all.contains { $0.hasPrefix("click:") })
+        #expect(!log.all.contains { $0.hasPrefix("click:") || $0.hasPrefix("targeted:") })
     }
 
-    @Test("type_text ref:先聚焦再打字;聚焦失败点中心再打")
+    @Test("type_text ref:先聚焦再打字;聚焦失败定向点中心再核对,仍不行就不打")
     func typeIntoRef() async {
         let log = Recorder()
         var stubborn = FakeHandle(log: log, summary: "textfield「b」", isTextInput: true)
@@ -275,15 +291,15 @@ struct CommonToolsTests {
         _ = await reg.execute(ToolCall(name: "type_text", args: ["text": "你好", "ref": "e1"]))
         #expect(log.all == ["focus:textfield「a」", "type:你好"])
         _ = await reg.execute(ToolCall(name: "type_text", args: ["text": "再见", "ref": "e2"]))
-        #expect(Array(log.all.suffix(3)) == ["focus:textfield「b」", "click:120,210:left", "type:再见"])
+        #expect(Array(log.all.suffix(3)) == ["focus:textfield「b」", "targeted:120,210:left", "focus:textfield「b」"])
     }
 
-    @Test("scroll ref:先把鼠标移到元素中心再滚")
+    @Test("scroll ref:定向滚到元素中心,不挪鼠标")
     func scrollAtRef() async {
         let log = Recorder()
         let reg = registry(log: log, elements: ["e1": FakeHandle(log: log, summary: "list「消息」", isTextInput: false)])
         _ = await reg.execute(ToolCall(name: "scroll", args: ["ref": "e1", "dy": "-5"]))
-        #expect(log.all == ["move:120,210", "scroll:-5"])
+        #expect(log.all == ["tscroll:120,210:-5"])
     }
 
     @Test("无设备控制权限:输入类工具失败且不发事件")

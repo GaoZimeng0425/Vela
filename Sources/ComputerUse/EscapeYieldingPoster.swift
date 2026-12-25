@@ -39,5 +39,18 @@ public struct EscapeYieldingPoster: EventSynthesizing {
         await inner.targetedClick(pid: pid, x: x, y: y, button: button, clickCount: clickCount)
     }
 
+    // 定向的不经全局热键,不必让出打断键
+    public func targetedKeyChord(_ key: String, pid: pid_t) async -> Bool {
+        await inner.targetedKeyChord(key, pid: pid)
+    }
+
+    public func targetedText(_ text: String, pid: pid_t) async -> Bool {
+        await inner.targetedText(text, pid: pid)
+    }
+
+    public func targetedScroll(pid: pid_t, x: Double, y: Double, dyLines: Double) async -> Bool {
+        await inner.targetedScroll(pid: pid, x: x, y: y, dyLines: dyLines)
+    }
+
     static let escapeKeyCode: UInt8 = 0x35
 }

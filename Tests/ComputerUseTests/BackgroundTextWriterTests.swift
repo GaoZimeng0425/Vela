@@ -1,0 +1,168 @@
+import AgentCore
+import Foundation
+import Testing
+@testable import ComputerUse
+
+/// 后台打字的各条分支(内存假件,不碰任何应用):任何「可能已经落上」的情况都不补第二次
+@Suite("后台打字", .timeLimit(.minutes(1)))
+struct BackgroundTextWriterTests {
+    final class Field: BackgroundTextElement, @unchecked Sendable {
+        private let lock = NSLock()
+        private var text: String?
+        var subroleName: String?
+        var roleName = "AXTextArea"
+        var acceptsSelected = true
+        var acceptsValue = true
+        var acceptsKeys = true
+        /// 选区写入「慢半拍」:再读这么多次之后才看得见
+        var lateReads = 0
+        private var pending: String?
+        private var range: NSRange?
+        private(set) var writes: [String] = []
+
+        init(_ text: String?) { self.text = text }
+
+        func role() -> String? { roleName }
+        func subrole() -> String? { subroleName }
+        func selectedText() -> String? { nil }
+        func value() -> String? {
+            lock.withLock {
+                if let late = pending {
+                    if lateReads == 0 {
+                        text = late
+                        pending = nil
+                    } else {
+                        lateReads -= 1
+                    }
+                }
+                return text
+            }
+        }
+
+        func setSelectedText(_ new: String) {
+            lock.withLock {
+                writes.append("selected")
+                guard acceptsSelected else { return }
+                if lateReads > 0 { pending = (text ?? "") + new } else { text = text.map { $0 + new } }
+            }
+        }
+
+        func setValue(_ new: String) {
+            lock.withLock {
+                writes.append("value")
+                if acceptsValue { text = new }
+            }
+        }
+
+        func keys(_ new: String) {
+            lock.withLock {
+                writes.append("keys")
+                if acceptsKeys { text = text.map { $0 + new } }
+            }
+        }
+
+        func selectedRange() -> NSRange? { range }
+        func setSelectedRange(_ new: NSRange) { range = new }
+    }
+
+    struct System: BackgroundTextSystem {
+        var field: Field?
+        var hostile = false
+        func focusedElement(pid: pid_t) -> (any BackgroundTextElement)? { field }
+        func isAXHostile(pid: pid_t) -> Bool { hostile }
+    }
+
+    struct Poster: EventSynthesizing {
+        let field: Field?
+        var secureInputActive: Bool { false }
+        var canPostEvents: Bool { true }
+        func pressKeyChord(_ key: String) async -> Bool { false }
+        func click(x: Double, y: Double, button: String, clickCount: Int) async -> Bool { false }
+        func moveMouse(x: Double, y: Double) async -> Bool { false }
+        func scroll(dyLines: Double) async -> Bool { false }
+        func targetedText(_ text: String, pid: pid_t) async -> Bool {
+            field?.keys(text)
+            return true
+        }
+    }
+
+    private func type(_ text: String, into field: Field?, hostile: Bool = false) async -> ToolResult {
+        await BackgroundTextWriter(system: System(field: field, hostile: hostile), poster: Poster(field: field))
+            .type(text, pid: 1)
+    }
+
+    @Test("没有焦点、密码框:不写")
+    func noFocusAndSecure() async {
+        #expect(await type("a", into: nil).effect == .rejected)
+        let secure = Field("")
+        secure.subroleName = "AXSecureTextField"
+        #expect(await type("a", into: secure).effect == .rejected)
+        #expect(secure.writes.isEmpty)
+    }
+
+    @Test("写选区成功:confirmed;读不到值:delivered,且不再补")
+    func selectedWrite() async {
+        let field = Field("x")
+        #expect(await type("ab", into: field).effect == .confirmed)
+        #expect(field.writes == ["selected"])
+        let blind = Field(nil)
+        #expect(await type("ab", into: blind).effect == .delivered)
+        #expect(blind.writes == ["selected"])
+    }
+
+    @Test("慢半拍落上:等得到,不重复打")
+    func lateLanding() async {
+        let field = Field("")
+        field.lateReads = 3
+        #expect(await type("ab", into: field).effect == .confirmed)
+        #expect(field.writes == ["selected"])
+        #expect(field.value() == "ab")
+    }
+
+    @Test("选区写不进:空框整写;非空框走定向键盘")
+    func fallbacks() async {
+        let empty = Field("")
+        empty.acceptsSelected = false
+        #expect(await type("ab", into: empty).effect == .confirmed)
+        #expect(empty.writes == ["selected", "value"])
+        let filled = Field("x")
+        filled.acceptsSelected = false
+        #expect(await type("ab", into: filled).effect == .confirmed)
+        #expect(filled.writes == ["selected", "keys"])
+    }
+
+    @Test("带换行不走键盘;键盘也没变内容:报没执行")
+    func notLanded() async {
+        let newline = Field("x")
+        newline.acceptsSelected = false
+        let refused = await type("a\nb", into: newline)
+        #expect(refused.effect == .rejected)
+        #expect(refused.detail.contains("foreground=true"))
+        #expect(newline.writes == ["selected"])
+        let dead = Field("x")
+        dead.acceptsSelected = false
+        dead.acceptsKeys = false
+        #expect(await type("ab", into: dead).effect == .rejected)
+    }
+
+    @Test("AX 写会假成功的应用:直接走键盘")
+    func hostile() async {
+        let field = Field("x")
+        #expect(await type("ab", into: field, hostile: true).effect == .confirmed)
+        #expect(field.writes == ["keys"])
+    }
+
+    @Test("全选:文本框读得到值才设选区并核对,否则交给别的办法")
+    func selectAll() async {
+        func writer(_ field: Field) -> BackgroundTextWriter {
+            BackgroundTextWriter(system: System(field: field), poster: Poster(field: field))
+        }
+        let field = Field("好好")
+        #expect(await writer(field).selectAll(pid: 1)?.effect == .confirmed)
+        #expect(field.selectedRange() == NSRange(location: 0, length: 2))
+        let table = Field("a")
+        table.roleName = "AXTable"
+        #expect(await writer(table).selectAll(pid: 1) == nil)
+        #expect(await writer(Field(nil)).selectAll(pid: 1) == nil)
+    }
+}
