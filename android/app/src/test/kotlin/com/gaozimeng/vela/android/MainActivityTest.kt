@@ -3,7 +3,11 @@ package com.gaozimeng.vela.android
 import android.content.Intent
 import android.os.Looper
 import androidx.lifecycle.ViewModelProvider
+import com.gaozimeng.vela.android.approvals.ApprovalState
+import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.service.ApprovalWatchService
+import com.gaozimeng.vela.android.ui.nav.VelaAppFixture
+import com.gaozimeng.vela.android.ui.nav.request
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -18,6 +22,25 @@ import java.time.Duration
 @RunWith(RobolectricTestRunner::class)
 class MainActivityTest {
     /** 点通知进来的那个编号只算一次:转个屏页面重建,不能又当成刚点了通知、把人从看板带回对话页 */
+    /** 切后台、锁屏:扣着撤回的放行立刻发;转个屏不算离开 */
+    @Test
+    fun leavingTheAppSendsWhatWasStillUndoable() {
+        val approvals = (RuntimeEnvironment.getApplication() as VelaApplication).approvals
+        val answerer = VelaAppFixture.FakeAnswerer()
+        answerer.state.value = ApprovalState(pending = listOf(request("r1")))
+        approvals.attach(answerer)
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        approvals.answer("r1", ApprovalDecision.APPROVAL_DECISION_ALLOW)
+
+        controller.recreate()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(emptyList<Any>(), answerer.answers)
+
+        controller.pause().stop()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("r1" to ApprovalDecision.APPROVAL_DECISION_ALLOW), answerer.answers)
+    }
+
     @Test
     fun rotatingDoesNotOpenTheNotificationAgain() {
         val tapped =

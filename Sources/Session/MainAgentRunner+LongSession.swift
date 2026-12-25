@@ -32,6 +32,8 @@ extension MainAgentRunner {
     func adopt(_ session: SessionLog, backfill: Backfill) {
         following?.cancel()
         let inbox = SessionCore.AgentInbox(session: session, handle: sessions.inboxHandle)
+        // 换对话换一份同意记忆(ADR-0025 第 9 节);压缩不经过这里
+        if self.session?.id != session.id { permissions?.conversations.startConversation() }
         self.session = session
         self.inbox = inbox
         let events = session.snapshotEvents()

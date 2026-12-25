@@ -3,9 +3,11 @@ package com.gaozimeng.vela.android.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.data.Pairing
 import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.net.RemoteLink
@@ -24,6 +26,8 @@ import com.gaozimeng.vela.android.proto.TokenUsage
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
 import com.gaozimeng.vela.android.tasks.TaskState
 import com.gaozimeng.vela.android.tasks.TaskStepDetail
+import com.gaozimeng.vela.android.ui.now.NowList
+import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaTheme
 import kotlinx.coroutines.CoroutineScope
@@ -32,7 +36,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
- * 看板、卡详情与步全文的几种状态,给截图回归用(Roborazzi 的预览扫描把它们变成测试,基线在
+ * 「现在」面板与条、卡详情与步全文的几种状态,给截图回归用(Roborazzi 的预览扫描把它们变成测试,基线在
  * src/test/resources/roborazzi)。时间与用量都在这里定死。界面有意改了才重录(做法见 android/README.md)。
  * 尺寸取一台常见的手机:360 × 760dp
  */
@@ -139,7 +143,7 @@ internal fun step(
 private fun handling(
     seq: Long,
     text: String,
-    actor: String = "手机",
+    actor: String = "keyboard",
     atMs: Long = NOW,
     action: TaskHandlingAction = TaskHandlingAction.TASK_HANDLING_ACTION_MOVED,
 ): TaskHandling =
@@ -162,15 +166,16 @@ private fun approval(taskId: String): ApprovalRequest =
         .setTaskKind("清理")
         .setQuestion("要在写入方式里跑一条命令")
         .setCommand("rm -rf \"\$HOME/Library/Caches/Vela/scratch\"")
-        .setAlwaysScope("对 Vela 的缓存目录,这次运行内不再问")
+        .setAlwaysScope("「始终允许」会记住:命令头「rm」")
+        .setConversationScope("「本次一直同意」会记到这场对话结束:删除或覆盖文件的命令")
         .setCreatedAtMs(NOW - 90_000)
         .setDeadlineMs(NOW + 20 * 60_000)
         .build()
 
-/** 看板:等放行(带放行条)、进行中、已派、完成、失败(带原因)、已停止,末尾更早的已结束任务 */
-@Preview(name = "Tasks · Board", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
+/** 「现在」面板:等你(带放行条)、在做、刚做完,末尾更早的已结束任务 */
+@Preview(name = "Tasks · Now panel", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
 @Composable
-internal fun TaskBoardPreview() {
+internal fun NowPanelPreview() {
     val state =
         TaskState(
             cards =
@@ -181,15 +186,15 @@ internal fun TaskBoardPreview() {
                     "等放行",
                     "清一圈缓存,把角落的临时文件也扫掉",
                     "清理",
-                    worker = "worker-tidy",
+                    worker = "desktop",
                     dispatchedAtMs = NOW - 240_000,
                     startedAtMs = NOW - 200_000,
                     stepCount = 3,
                     handlings =
                     listOf(
-                        handling(1, "推到「已派」", actor = "定时", action = TaskHandlingAction.TASK_HANDLING_ACTION_MOVED),
-                        handling(2, "推到「进行中」", actor = "worker-tidy", action = TaskHandlingAction.TASK_HANDLING_ACTION_MOVED),
-                        handling(3, "走了一步", actor = "worker-tidy", action = TaskHandlingAction.TASK_HANDLING_ACTION_STEPPED),
+                        handling(1, "推到「已派」", actor = "schedule", action = TaskHandlingAction.TASK_HANDLING_ACTION_MOVED),
+                        handling(2, "推到「进行中」", actor = "desktop", action = TaskHandlingAction.TASK_HANDLING_ACTION_MOVED),
+                        handling(3, "走了一步", actor = "desktop", action = TaskHandlingAction.TASK_HANDLING_ACTION_STEPPED),
                     ),
                 ),
                 card(
@@ -236,7 +241,7 @@ internal fun TaskBoardPreview() {
                     "失败",
                     "把这三张表整理成一个文件",
                     "整理",
-                    worker = "worker-tidy",
+                    worker = "desktop",
                     dispatchedAtMs = NOW - 7_200_000,
                     startedAtMs = NOW - 7_100_000,
                     endedAtMs = NOW - 7_000_000,
@@ -251,7 +256,7 @@ internal fun TaskBoardPreview() {
                     "已停止",
                     "把相册里的截图都归档",
                     "整理",
-                    worker = "worker-tidy",
+                    worker = "desktop",
                     dispatchedAtMs = NOW - 10_800_000,
                     startedAtMs = NOW - 10_700_000,
                     endedAtMs = NOW - 10_650_000,
@@ -268,13 +273,17 @@ internal fun TaskBoardPreview() {
             olderMore = true,
         )
     VelaTheme {
-        TaskBoardScreen(
-            model = seededTasks(state),
-            macName = "测试的 Mac",
-            now = NOW,
-            pendingApproval = approval("t-approval"),
-            onAnswerApproval = {},
-        )
+        Box(Modifier.fillMaxSize().background(VelaColors.backdrop)) {
+            NowList(
+                state = state,
+                now = NOW,
+                onOpenTask = {},
+                onStopTask = {},
+                onLoadOlder = {},
+                pendings = listOf(approval("t-approval")),
+                modifier = Modifier.padding(horizontal = DesignTokens.Spacing.lg.dp),
+            )
+        }
     }
 }
 
@@ -319,6 +328,7 @@ internal fun TaskDetailRunningPreview() {
                 onAnswerApproval = null,
                 onStop = {},
                 onOpenStep = {},
+                onNote = {},
             )
         }
     }
@@ -335,16 +345,16 @@ internal fun TaskDetailApprovalPreview() {
             "等放行",
             "清一圈缓存,把角落的临时文件也扫掉",
             "清理",
-            worker = "worker-tidy",
+            worker = "desktop",
             dispatchedAtMs = NOW - 240_000,
             startedAtMs = NOW - 200_000,
             stepCount = 3,
             handlings =
             listOf(
-                handling(1, "推到「已派」", actor = "定时", atMs = NOW - 240_000),
-                handling(2, "推到「进行中」", actor = "worker-tidy", atMs = NOW - 200_000),
-                handling(3, "走了一步", actor = "worker-tidy", atMs = NOW - 120_000, action = TaskHandlingAction.TASK_HANDLING_ACTION_STEPPED),
-                handling(4, "捎话没送到", actor = "定时", atMs = NOW - 60_000, action = TaskHandlingAction.TASK_HANDLING_ACTION_UNDELIVERED),
+                handling(1, "推到「已派」", actor = "schedule", atMs = NOW - 240_000),
+                handling(2, "推到「进行中」", actor = "desktop", atMs = NOW - 200_000),
+                handling(3, "走了一步", actor = "desktop", atMs = NOW - 120_000, action = TaskHandlingAction.TASK_HANDLING_ACTION_STEPPED),
+                handling(4, "捎话没送到", actor = "schedule", atMs = NOW - 60_000, action = TaskHandlingAction.TASK_HANDLING_ACTION_UNDELIVERED),
             ),
         ).toBuilder()
             .addSteps(
@@ -371,6 +381,7 @@ internal fun TaskDetailApprovalPreview() {
                 onAnswerApproval = {},
                 onStop = {},
                 onOpenStep = {},
+                onNote = {},
             )
         }
     }
@@ -409,7 +420,7 @@ internal fun TaskDetailFailedPreview() {
             "失败",
             "把这三张表整理成一个文件",
             "整理",
-            worker = "worker-tidy",
+            worker = "desktop",
             dispatchedAtMs = NOW - 7_200_000,
             startedAtMs = NOW - 7_100_000,
             endedAtMs = NOW - 7_000_000,
@@ -419,8 +430,8 @@ internal fun TaskDetailFailedPreview() {
             usageOutput = 8_400,
             handlings =
             listOf(
-                handling(1, "推到「已派」", actor = "手机", atMs = NOW - 7_200_000),
-                handling(2, "推到「进行中」", actor = "worker-tidy", atMs = NOW - 7_100_000),
+                handling(1, "推到「已派」", actor = "keyboard", atMs = NOW - 7_200_000),
+                handling(2, "推到「进行中」", actor = "desktop", atMs = NOW - 7_100_000),
             ),
         ).toBuilder()
             .addSteps(step(11, "look", "看屏幕", "第三张表的表头", atMs = NOW - 7_010_000).setCallId("call-11"))
@@ -437,6 +448,7 @@ internal fun TaskDetailFailedPreview() {
                 onAnswerApproval = null,
                 onStop = null,
                 onOpenStep = {},
+                onNote = {},
             )
         }
     }

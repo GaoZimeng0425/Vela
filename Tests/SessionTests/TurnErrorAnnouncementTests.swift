@@ -14,7 +14,7 @@ struct TurnErrorAnnouncementTests {
 
     /// 浮窗收到的两样:上浮窗的出错、只念不上浮窗的出错
     private final class Panel: StatusPresenting {
-        var onGateDecision: (@MainActor (Bool) -> Void)?
+        var gateChoices: GateChoices?
         var shownErrors: [String] = []
         var announcedErrors: [String] = []
         func show(_ phase: SessionPhase) { if case .error(let text) = phase { shownErrors.append(text) } }

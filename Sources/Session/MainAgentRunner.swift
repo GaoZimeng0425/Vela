@@ -140,7 +140,6 @@ public final class MainAgentRunner {
     let approvals: TaskCardApprover?
     /// 权限档与「始终允许」清单(ADR-0025):每一轮都套,不看输入从哪来;nil = 不按档位、不套清单
     let permissions: PermissionState?
-    let gate: any GateKeeping
     let compactor: any Compacting
     /// 一轮最多走多少步;nil = 不设(默认)
     let maxSteps: Int?
@@ -268,7 +267,6 @@ public final class MainAgentRunner {
         skillText: @escaping @Sendable ([String]) async -> String = { _ in "" },
         approvals: TaskCardApprover? = nil,
         permissions: PermissionState? = nil,
-        gate: any GateKeeping = RuleTableGateKeeper(),
         mountHooks: (@Sendable (LoopEvents) async -> Void)? = nil,
         desktop: DesktopAccess = .none,
         backgroundScripts: (@Sendable () -> any BackgroundScripting)? = nil
@@ -288,7 +286,6 @@ public final class MainAgentRunner {
         self.skillText = skillText
         self.approvals = approvals
         self.permissions = permissions
-        self.gate = gate
         self.compactor = compactor
         self.maxSteps = maxSteps
         self.retryPolicy = retryPolicy

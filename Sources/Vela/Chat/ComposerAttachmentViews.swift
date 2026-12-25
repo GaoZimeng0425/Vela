@@ -10,8 +10,8 @@ struct ComposerAttachmentStrip: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 HStack(spacing: DesignTokens.Spacing.sm) {
-                    ForEach(input.attachments) { item in
-                        AttachmentChip(item: item) { input.removeAttachment(item.id) }.id(item.id)
+                    ForEach(Array(input.attachments.enumerated()), id: \.element.id) { order, item in
+                        AttachmentChip(item: item, order: order) { input.removeAttachment(item.id) }.id(item.id)
                     }
                     if input.showsReceiving {
                         ReceivingChip(abandon: input.abandonIntakes).id(Self.receivingID)
@@ -42,18 +42,45 @@ struct ComposerAttachmentStrip: View {
     }
 }
 
-/// 一个附件:图片是缩略图,别的是系统图标加文件名;右上角移除
+/// 一个附件:图片是缩略图(点一下开大图),别的是系统图标加文件名;右上角移除
 private struct AttachmentChip: View {
     let item: ComposerAttachment
+    let order: Int
     let remove: () -> Void
+    @Environment(\.attachmentGallery) private var gallery
+    @State private var canReveal = false
 
     var body: some View {
-        content
-            .modifier(ChipFrame())
+        chip
             .help(item.attachment.path)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(item.attachment.name)
+            // 移除键套在最外面:它骑在缩略图角上,不被点开大图的点击区盖住
             .modifier(ChipRemoveKey(help: "移除", label: "移除 \(item.attachment.name)", action: remove))
+    }
+
+    @ViewBuilder
+    private var chip: some View {
+        if let gallery, let image = viewerImage {
+            content
+                .modifier(ChipFrame())
+                .modifier(OpensImageViewer(gallery: gallery, image: image, order: order,
+                                           canReveal: canReveal, label: item.attachment.name))
+                .task(id: item.attachment.path) {
+                    let path = item.attachment.path
+                    canReveal = await Task.detached { MessageAttachmentDisplay.revealableFile(atPath: path) != nil }.value
+                }
+        } else {
+            content
+                .modifier(ChipFrame())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(item.attachment.name)
+        }
+    }
+
+    private var viewerImage: ViewerImage? {
+        guard let thumbnail = item.thumbnail else { return nil }
+        let path = item.attachment.path
+        return ViewerImage(place: .draft(item.id), source: .draft(URL(fileURLWithPath: path)), name: item.attachment.name,
+                           originalPath: path, thumbnail: thumbnail)
     }
 
     @ViewBuilder
@@ -62,7 +89,8 @@ private struct AttachmentChip: View {
             Image(nsImage: thumbnail)
                 .resizable()
                 .scaledToFill()
-                .frame(width: ChipFrame.side)
+                .frame(width: ChipFrame.side, height: ChipFrame.side)
+                .contentShape(Rectangle()) // 填满裁切只裁画面,不裁点击区:宽图会盖住旁边那块和它的移除键
         } else {
             FileLabel(icon: item.icon, name: item.attachment.name)
                 .padding(.horizontal, DesignTokens.Spacing.sm)

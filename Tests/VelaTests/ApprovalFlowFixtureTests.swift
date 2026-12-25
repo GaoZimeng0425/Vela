@@ -162,15 +162,7 @@ struct ApprovalFlowFixtureTests {
             }
             try await step("手机经 Answer 放行(一元调用不进样例):结局写明是手机答的",
                            until: { self.approvals.pending.isEmpty }) {
-                let card = try #require(self.approvals.pending.first)
-                let request = Vela_Remote_V1_AnswerApprovalRequest.with {
-                    $0.requestID = card.requestID
-                    $0.decision = .allow
-                }
-                _ = try await client.answer(
-                    request: GRPCCore.ClientRequest(
-                        message: request, metadata: RemoteFixtureRecording.metadata(ApprovalFlowFixtureTests.token)),
-                    options: RemoteFixtureRecording.options)
+                try await self.answer(client, .allow)
             }
             try await step("新挂一张:时限拨得很短,先记下它挂出来", until: { self.approvals.pending.count == 1 }) {
                 try await self.show("t-1", reason: "执行命令?\nrm -rf ~/Library/Caches/VelaFixtureDemo")
@@ -192,7 +184,60 @@ struct ApprovalFlowFixtureTests {
                 let card = try #require(self.approvals.pending.first)
                 #expect(self.approvals.answer(requestID: card.requestID, decision: .allowed, from: .mac) == .answered)
             }
+            try await playConversationAnswers(client)
             try await ended("服务端停机:两条流各以 UNAVAILABLE(stream_cancelled) 收尾")
+        }
+
+        /// 带范围的三种卡:可「本次一直同意」的、只问一次的、含前台的合卡
+        private func playConversationAnswers(_ client: Client) async throws {
+            try await step("新挂一张:带「本次一直同意」的范围", until: { self.approvals.pending.count == 1 }) {
+                try await self.show("t-1", ApprovalRequest(reason: "执行命令?\nmake build", conversationScope: "普通命令"))
+            }
+            try await step("手机答「本次一直同意」", until: { self.approvals.pending.isEmpty }) {
+                try await self.answer(client, .allowConversation)
+            }
+            try await step("新挂一张:只问一次的卡(不出「放行」)", until: { self.approvals.pending.count == 1 }) {
+                try await self.show("t-1", ApprovalRequest(
+                    reason: "要用前台操作「访达」吗?会占用你的键盘鼠标,同意后这场对话里不再问",
+                    conversationScope: "任何应用的前台操作", offersOnce: false))
+            }
+            try await step("旧手机对它答「放行」:照收,按本次同意报", until: { self.approvals.pending.isEmpty }) {
+                try await self.answer(client, .allow)
+            }
+            try await step("新挂一张:含前台的合卡(点「放行」还会记住一部分)", until: { self.approvals.pending.count == 1 }) {
+                try await self.show("t-1", ApprovalRequest(
+                    reason: "要用前台操作「终端」吗?同意后这场对话里不再问;要按回车吗?",
+                    conversationScope: "任何应用的前台操作、在终端里按回车。点「放行」:前台整场都同意,其余只这一次",
+                    onceAlsoRemembers: true))
+            }
+            try await step("在 Mac 上拒绝合卡", until: { self.approvals.pending.isEmpty }) {
+                let card = try #require(self.approvals.pending.first)
+                #expect(self.approvals.answer(requestID: card.requestID, decision: .denied, from: .mac) == .answered)
+            }
+        }
+
+        /// 手机经 Answer 答当前这张(一元调用不进样例)
+        private func answer(_ client: Client, _ decision: Vela_Remote_V1_ApprovalDecision) async throws {
+            let card = try #require(approvals.pending.first)
+            let request = Vela_Remote_V1_AnswerApprovalRequest.with {
+                $0.requestID = card.requestID
+                $0.decision = decision
+            }
+            _ = try await client.answer(
+                request: GRPCCore.ClientRequest(
+                    message: request, metadata: RemoteFixtureRecording.metadata(ApprovalFlowFixtureTests.token)),
+                options: RemoteFixtureRecording.options)
+        }
+
+        /// 同下,整个请求由场景给
+        private func show(_ taskID: String, _ request: ApprovalRequest) async throws {
+            let waiting = Task { await approvals.approver(for: taskID).approve(request) }
+            runs[taskID] = waiting
+            guard await TestWaits.first(of: approvals.$pending, where: { !$0.isEmpty }) != nil else {
+                waiting.cancel()
+                Issue.record("卡没挂出来:\(taskID)")
+                throw CancellationError()
+            }
         }
 
         /// 让一件任务挂出一张放行卡(批准的等待任务记下,运行被停那一步取消它)

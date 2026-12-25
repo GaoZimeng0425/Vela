@@ -16,7 +16,6 @@ public final class WorkerAgentRunner {
     private let tools: any ToolExecuting
     /// 用电脑的那一套(观察、状态块、落点、屏幕占用),与主 Agent 同一种
     private let desktop: DesktopAccess
-    private let gate: any GateKeeping
     private let approvals: TaskCardApprover
     /// 权限档与「始终允许」清单(ADR-0025):每件任务都套,不看谁起的头
     private let permissions: PermissionState
@@ -55,7 +54,6 @@ public final class WorkerAgentRunner {
         permissions: PermissionState,
         frontmostBundleID: @escaping @Sendable () async -> String?,
         landing: @escaping @Sendable (any ToolExecuting) -> any ToolExecuting,
-        gate: any GateKeeping = RuleTableGateKeeper(),
         sessions: AgentSessions = AgentSessions(),
         modelName: @autoclosure @escaping @Sendable () -> String? = nil,
         frontmostName: @escaping @Sendable () -> String? = { nil },
@@ -71,7 +69,9 @@ public final class WorkerAgentRunner {
         backgroundScripts: (@Sendable () -> any BackgroundScripting)? = nil,
         drivesScreen: @escaping @Sendable (ToolCall) -> Bool = { _ in false },
         landingPID: @escaping @Sendable () -> pid_t? = { nil },
-        shown: ShownMark = ShownMark()
+        shown: ShownMark = ShownMark(),
+        landingControls: @escaping @Sendable (ToolCall) -> [GateControl] = { _ in [] },
+        onForeground: @escaping @Sendable (ForegroundEvent) -> Void = { _ in }
     ) {
         self.profile = profile
         self.model = model
@@ -80,8 +80,8 @@ public final class WorkerAgentRunner {
         desktop = DesktopAccess(sensors: sensors, context: context, frontmostBundleID: frontmostBundleID,
                                 frontmostName: frontmostName, targetName: targetName,
                                 landingName: landingName, landing: landing,
-                                drivesScreen: drivesScreen, occupancy: occupancy, landingPID: landingPID, shown: shown)
-        self.gate = gate
+                                drivesScreen: drivesScreen, occupancy: occupancy, landingPID: landingPID, shown: shown,
+                                landingControls: landingControls, onForeground: onForeground)
         self.approvals = approvals
         self.permissions = permissions
         self.sessions = sessions
@@ -94,6 +94,9 @@ public final class WorkerAgentRunner {
         self.mountHooks = mountHooks
         self.backgroundScripts = backgroundScripts
     }
+
+    /// 各场对话的同意记忆(任务池派活时绑)
+    public var conversations: ConversationBook { permissions.conversations }
 
     /// 任务池给每次运行添的工具(捎话,ADR-0043);nil = 不添
     public var extraTools: (@MainActor (_ taskID: String, _ base: any ToolExecuting) -> any ToolExecuting)?
@@ -183,7 +186,7 @@ public final class WorkerAgentRunner {
         // 会动屏幕的,任务池已经替它占上了;这里占上的(没经任务池)收尾时放
         let screen = ScreenSession(
             holder: .init(id: task.taskID, label: Self.screenLabel(task)), occupancy: desktop.occupancy,
-            observation: profile.observesScreen, context: desktop.context)
+            observation: profile.observesScreen, context: desktop.context, onForeground: desktop.onForeground)
         await screen.begin(claiming: profile.usesScreen)
         defer { screen.end() }
 
@@ -209,7 +212,8 @@ public final class WorkerAgentRunner {
                                           onSettled: { _ in progress(.approvalSettled) })
         let chain = agentExecutorChain(
             tools: tools, desktop: desktop, screen: screen, observesScreen: profile.observesScreen != .never,
-            gate: gate, approver: approver, permissions: permissions, session: session)
+            approver: approver, permissions: permissions,
+            conversation: permissions.conversations.approvals(for: task.taskID), session: session)
         let watching = profile.observesScreen == .never ? nil : desktop.sensors.map { OnDemandSensor(inner: $0, screen: screen) }
         let loop = AgentLoop(
             model: model, tools: chain,

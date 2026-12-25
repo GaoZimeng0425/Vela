@@ -5,7 +5,7 @@ import Testing
 /// 门控规则 8(ADR-0018 第 5 条):MCP 工具每个都要放行,放行记忆按 server 加工具记;不给「始终允许」(2026-12-17 拍板)。
 @Suite("门控:MCP 工具", .timeLimit(.minutes(1)))
 struct MCPGateTests {
-    let keeper = RuleTableGateKeeper()
+    let keeper = RuleProbe()
 
     final class Inner: ToolExecuting, @unchecked Sendable {
         private let lock = NSLock()
@@ -22,20 +22,20 @@ struct MCPGateTests {
     final class RecordingApprover: Approving, @unchecked Sendable {
         private let lock = NSLock()
         private var reasons: [String] = []
-        private var rules: [AlwaysRule?] = []
+        private var rules: [String?] = []
         let answer: Approval
         init(_ answer: Approval) { self.answer = answer }
-        func approve(reason: String, alwaysRule: AlwaysRule?) async -> Approval {
+        func approve(_ request: ApprovalRequest) async -> Approval {
             lock.withLock {
-                reasons.append(reason)
-                rules.append(alwaysRule)
+                reasons.append(request.reason)
+                rules.append(request.alwaysScope)
             }
             return answer
         }
 
         var asked: [String] { lock.withLock { reasons } }
-        /// 每次被问时给的「始终允许」规则(nil = 卡上不出这个按钮)
-        var alwaysRules: [AlwaysRule?] { lock.withLock { rules } }
+        /// 每次被问时给的「始终允许」范围(nil = 卡上不出这个按钮)
+        var alwaysRules: [String?] { lock.withLock { rules } }
     }
 
     private func verdict(_ name: String, _ arguments: JSONValue) -> Verdict {
@@ -43,7 +43,7 @@ struct MCPGateTests {
     }
 
     private func gated(_ inner: Inner, _ approver: RecordingApprover, permissions: PermissionState? = nil) -> GatedExecutor {
-        GatedExecutor(inner: inner, gate: RuleTableGateKeeper(), approver: approver, frontmostBundleID: { nil },
+        GatedExecutor(inner: inner, chain: .standard(), approver: approver,
                       permissions: permissions)
     }
 
@@ -69,6 +69,8 @@ struct MCPGateTests {
         }
         #expect(ruleID == "mcp-tool:plugin_slack/reply")
         #expect(reason.hasPrefix("让插件「slack」做「reply」?"))
+        let asks = keeper.asks(ToolCall(id: "", name: "mcp__plugin_slack__reply"))
+        #expect(asks.map(\.kind.scope) == ["插件「slack」的「reply」"] && asks.first?.always == nil)
     }
 
     @Test("没有参数:卡上写明空对象")
@@ -78,10 +80,10 @@ struct MCPGateTests {
         #expect(reason.contains("{") && reason.contains("}"))
     }
 
-    @Test("放行记忆按 server 加工具:换参数不重问,换工具重问,换 server 重问")
+    @Test("本次一直同意按 server 加工具记:换参数不重问,换工具重问,换 server 重问")
     func ruleIDIgnoresArguments() async throws {
         let inner = Inner()
-        let approver = RecordingApprover(.allowed)
+        let approver = RecordingApprover(.session)
         let gated = gated(inner, approver)
         _ = try await gated.execute(ToolCall(id: "", name: "mcp__github__create_issue", arguments: .object(["title": .string("a")])))
         _ = try await gated.execute(ToolCall(id: "", name: "mcp__github__create_issue", arguments: .object(["title": .string("b")])))
@@ -93,9 +95,8 @@ struct MCPGateTests {
 
     @Test("不给「始终允许」:规则没有清单里的键,卡上也不出这个按钮(套了权限设置的也不出)")
     func noAlwaysAllow() async throws {
-        #expect(keeper.alwaysRule(for: "mcp-tool:github/create_issue") == nil)
-        #expect(keeper.alwaysMatch(ruleID: "mcp-tool:github/create_issue",
-                                   allowed: ["mcp-tool:github/create_issue"]) == nil)
+        let asks = keeper.asks(ToolCall(id: "", name: "mcp__github__create_issue"))
+        #expect(asks.count == 1 && asks.first?.always == nil)
         let inner = Inner()
         let approver = RecordingApprover(.always)
         _ = try await gated(inner, approver, permissions: PermissionState()).execute(ToolCall(id: "", name: "mcp__github__create_issue"))

@@ -67,6 +67,14 @@ public enum SurfaceColors {
     /// 细边与分隔线
     public static let edge = Color(nsColor: .separatorColor)
 
+    // MARK: 看大图
+
+    /// 黑底与压在图上的那层黑。两种外观同值:大图层固定深色(DESIGN.md「看大图」)
+    public enum Viewer {
+        public static let backdrop = DesignTokens.Colors.Mac.viewerGround
+        public static let scrim = DesignTokens.Colors.Mac.viewerScrim
+    }
+
     // MARK: 玻璃面(画法见 GlassBase)
 
     public enum Glass {

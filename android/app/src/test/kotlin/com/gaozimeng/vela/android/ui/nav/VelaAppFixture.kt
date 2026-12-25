@@ -38,6 +38,7 @@ internal class VelaAppFixture(
     rows: Int = 0,
     tasks: TaskState = TaskState(),
     pairing: Pairing? = Pairing("0123456789abcdef", listOf("100.119.43.15:7791"), "测试的 Mac"),
+    holdMs: Long = 0,
 ) {
     class FakeStore(initial: Pairing?) : PairingStore {
         val current = MutableStateFlow(initial)
@@ -102,7 +103,7 @@ internal class VelaAppFixture(
     val notices = mutableListOf<ChatNotice>()
     val commands = CommandModel(scope, CommandClient(link), onNotice = { notices += it })
     val answerer = FakeAnswerer()
-    val approvals = ApprovalCenter(scope).also { it.attach(answerer) }
+    val approvals = ApprovalCenter(scope, holdMs = holdMs).also { it.attach(answerer) }
 
     /** 摆出这几张在等的放行 */
     fun ask(vararg requests: ApprovalRequest) {
@@ -138,6 +139,8 @@ internal fun request(
     question: String = "要跑一条命令,可以吗?",
     command: String = "",
     scope: String? = null,
+    conversation: String? = null,
+    once: Boolean = true,
 ): ApprovalRequest {
     val builder =
         ApprovalRequest
@@ -149,5 +152,7 @@ internal fun request(
             .setCommand(command)
             .setDeadlineMs(System.currentTimeMillis() + 30 * 60_000L)
     scope?.let { builder.setAlwaysScope(it) }
+    conversation?.let { builder.setConversationScope(it) }
+    builder.setOnceNotOffered(!once)
     return builder.build()
 }

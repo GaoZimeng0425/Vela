@@ -58,7 +58,7 @@ class ChatMenuRoutesTest {
 
     @Test
     fun theBoardRowOpensTheBoard() {
-        pick("任务看板")
+        pick("任务")
         assertTrue(app.model.page.value is Page.Board)
     }
 

@@ -3,9 +3,9 @@ import Testing
 @testable import AgentCore
 
 /// 门控(ADR-0008):规则表纯逻辑 + GatedExecutor 中间件(放行/拒绝/会话内记忆/取消)。
-@Suite("RuleTableGateKeeper", .timeLimit(.minutes(1)))
-struct RuleTableGateKeeperTests {
-    let keeper = RuleTableGateKeeper()
+@Suite("门控规则链", .timeLimit(.minutes(1)))
+struct GateRuleChainTests {
+    let keeper = RuleProbe()
 
     private func verdict(_ name: String, _ args: [String: String], _ bundle: String?) -> Verdict {
         keeper.verdict(for: ToolCall(name: name, args: args), frontmostBundleID: bundle)
@@ -122,9 +122,12 @@ struct RuleTableGateKeeperTests {
             #expect(verdict("press_key", ["key": key], "com.apple.Terminal") == enter, "\(key)")
         }
         let quit = Verdict.confirm(ruleID: "cmd-q", reason: "⌘Q 会退出当前应用,确认吗?")
-        for key in ["cmd+\tq", "cmd+\u{3000}q", "cmd+shift+q", "CMD+Q"] {
+        for key in ["cmd+\tq", "cmd+\u{3000}q", "CMD+Q"] {
             #expect(verdict("press_key", ["key": key], "com.apple.Safari") == quit, "\(key)")
         }
+        // ⇧⌘Q 是注销,另一件事:老的 cmd-q「始终允许」放不过它
+        #expect(verdict("press_key", ["key": "cmd+shift+q"], "com.apple.Safari")
+            == .confirm(ruleID: "logout", reason: "⇧⌘Q 会注销你的账户,确认吗?"))
         #expect(verdict("press_key", ["key": "ctrl+m"], "com.apple.Safari") == .pass) // 非终端不拦
         #expect(verdict("press_key", ["key": "q"], "com.apple.Safari") == .pass)
     }
@@ -146,7 +149,9 @@ struct RuleTableGateKeeperTests {
     @Test("其他工具默认直通")
     func defaultPass() {
         #expect(verdict("open_app", ["name": "微信"], nil) == .pass)
-        #expect(verdict("type_text", ["text": "rm -rf"], "com.apple.Terminal") == .pass) // 没回车不执行
+        #expect(verdict("type_text", ["text": "ls -la"], "com.apple.Terminal") == .pass) // 没回车不执行
+        // 高危命令打进终端就问,不等回车
+        #expect(verdict("type_text", ["text": "rm -rf /tmp/x"], "com.apple.Terminal") != .pass)
         #expect(verdict("click", ["ref": "e1"], "com.apple.Terminal") == .pass)
     }
 }
@@ -171,10 +176,10 @@ struct GatedExecutorTests {
         private var scopes: [String?] = []
         let answer: Approval
         init(_ answer: Approval) { self.answer = answer }
-        func approve(reason: String, alwaysRule: AlwaysRule?) async -> Approval {
+        func approve(_ request: ApprovalRequest) async -> Approval {
             lock.withLock {
-                asked.append(reason)
-                scopes.append(alwaysRule?.scope)
+                asked.append(request.reason)
+                scopes.append(request.alwaysScope)
             }
             return answer
         }
@@ -184,46 +189,38 @@ struct GatedExecutorTests {
         var alwaysScopes: [String?] { lock.withLock { scopes } }
     }
 
-    struct AlwaysConfirm: GateKeeping {
-        func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict {
-            .confirm(ruleID: "r", reason: "测试拦截")
-        }
-    }
-
     private let call = ToolCall(id: "c", name: "press_key", args: ["key": "enter"])
 
     @Test("pass:直接执行,不打扰用户")
     func passThrough() async throws {
         let inner = Inner()
         let approver = ScriptedApprover(.allowed)
-        let gated = GatedExecutor(inner: inner, gate: RuleTableGateKeeper(), approver: approver) { "com.apple.Safari" }
+        let gated = GatedExecutor(inner: inner, chain: .standard(), approver: approver, scene: { _ in GateScene(bundleID: "com.apple.Safari") })
         #expect(try await gated.execute(call).ok)
         #expect(inner.count == 1)
         #expect(approver.reasons.isEmpty)
         #expect(gated.specs == inner.specs) // 目录原样透传
     }
 
-    @Test("confirm + 放行:执行;同规则本会话只问一次")
-    func approveRemembered() async throws {
+    @Test("放行只管这一次:同样的调用下一次还问")
+    func allowedOnce() async throws {
         let inner = Inner()
         let approver = ScriptedApprover(.allowed)
-        let gated = GatedExecutor(inner: inner, gate: AlwaysConfirm(), approver: approver) { nil }
+        let gated = GatedExecutor(inner: inner, chain: .alwaysConfirm, approver: approver)
         _ = try await gated.execute(call)
         _ = try await gated.execute(call)
         #expect(inner.count == 2)
-        #expect(approver.reasons == ["测试拦截"])
+        #expect(approver.reasons == ["测试拦截", "测试拦截"])
     }
 
-    @Test("run_script:同一条命令本会话只问一次,换一条命令重问")
-    func runScriptApprovalPerCommand() async throws {
+    @Test("本次一直同意:同一类这场对话里不再问,换一类重问")
+    func sessionRemembersKind() async throws {
         let inner = Inner()
-        let approver = ScriptedApprover(.allowed)
-        let gated = GatedExecutor(inner: inner, gate: RuleTableGateKeeper(), approver: approver) { nil }
-        let ls = ToolCall(name: "run_script", args: ["command": "ls"])
-        let pwd = ToolCall(name: "run_script", args: ["command": "pwd"])
-        _ = try await gated.execute(ls)
-        _ = try await gated.execute(ls)
-        _ = try await gated.execute(pwd)
+        let approver = ScriptedApprover(.session)
+        let gated = GatedExecutor(inner: inner, chain: .standard(), approver: approver)
+        _ = try await gated.execute(ToolCall(name: "run_script", args: ["command": "ls"]))
+        _ = try await gated.execute(ToolCall(name: "run_script", args: ["command": "pwd"]))
+        _ = try await gated.execute(ToolCall(name: "run_script", args: ["command": "rm x"]))
         #expect(inner.count == 3)
         #expect(approver.reasons.count == 2)
     }
@@ -232,7 +229,7 @@ struct GatedExecutorTests {
     func rejectWithoutAsking() async throws {
         let inner = Inner()
         let approver = ScriptedApprover(.allowed)
-        let gated = GatedExecutor(inner: inner, gate: RuleTableGateKeeper(), approver: approver) { nil }
+        let gated = GatedExecutor(inner: inner, chain: .standard(), approver: approver)
         let result = try await gated.execute(ToolCall(name: "run_script", args: ["command": ""]))
         #expect(!result.ok)
         #expect(inner.count == 0)
@@ -242,52 +239,21 @@ struct GatedExecutorTests {
     @Test("confirm + 拒绝:抛 GateDenied,不执行")
     func denyThrows() async {
         let inner = Inner()
-        let gated = GatedExecutor(inner: inner, gate: AlwaysConfirm(), approver: ScriptedApprover(.denied)) { nil }
+        let gated = GatedExecutor(inner: inner, chain: .alwaysConfirm, approver: ScriptedApprover(.denied))
         await #expect(throws: GateDenied(reason: "测试拦截")) { _ = try await gated.execute(call) }
         #expect(inner.count == 0)
     }
 
-    @Test("新执行器 = 新会话:放行记忆不跨会话")
-    func memoryIsPerExecutor() async throws {
-        let approver = ScriptedApprover(.allowed)
+    @Test("共用一份对话记忆的执行器不重复问;各自一份的照问")
+    func memoryIsPerConversation() async throws {
+        let approver = ScriptedApprover(.session)
         let inner = Inner()
-        _ = try await GatedExecutor(inner: inner, gate: AlwaysConfirm(), approver: approver) { nil }.execute(call)
-        _ = try await GatedExecutor(inner: inner, gate: AlwaysConfirm(), approver: approver) { nil }.execute(call)
+        let shared = ConversationApprovals()
+        _ = try await GatedExecutor(inner: inner, chain: .alwaysConfirm, approver: approver, conversation: shared).execute(call)
+        _ = try await GatedExecutor(inner: inner, chain: .alwaysConfirm, approver: approver, conversation: shared).execute(call)
+        #expect(approver.reasons.count == 1)
+        _ = try await GatedExecutor(inner: inner, chain: .alwaysConfirm, approver: approver).execute(call)
         #expect(approver.reasons.count == 2)
-    }
-
-    // MARK: - 放行记忆跨场延续(ADR-0014:隔离单位从「一场会话」改为「一条延续链」)
-
-    @Test("共享记忆:延续链上的新执行器不再重复问已放行过的规则")
-    func sharedMemoryCarriesAcrossExecutors() async throws {
-        let approver = ScriptedApprover(.allowed)
-        let inner = Inner()
-        let memory = ApprovalMemory()
-        _ = try await GatedExecutor(inner: inner, gate: AlwaysConfirm(), approver: approver, frontmostBundleID: { nil }, memory: memory).execute(call)
-        _ = try await GatedExecutor(inner: inner, gate: AlwaysConfirm(), approver: approver, frontmostBundleID: { nil }, memory: memory).execute(call)
-        #expect(inner.count == 2)
-        #expect(approver.reasons == ["测试拦截"]) // 只问了一次
-    }
-
-    @Test("reset:新对话清链后重新问")
-    func resetMakesItAskAgain() async throws {
-        let approver = ScriptedApprover(.allowed)
-        let inner = Inner()
-        let memory = ApprovalMemory()
-        _ = try await GatedExecutor(inner: inner, gate: AlwaysConfirm(), approver: approver, frontmostBundleID: { nil }, memory: memory).execute(call)
-        memory.reset()
-        _ = try await GatedExecutor(inner: inner, gate: AlwaysConfirm(), approver: approver, frontmostBundleID: { nil }, memory: memory).execute(call)
-        #expect(approver.reasons.count == 2)
-    }
-
-    @Test("快照与恢复:落盘读回后记忆仍在(重启延续)")
-    func snapshotRestoreRoundTrip() async throws {
-        let memory = ApprovalMemory()
-        memory.grant("terminal-enter")
-        let snapshot = memory.snapshot
-        let restored = ApprovalMemory()
-        restored.replaceAll(snapshot)
-        #expect(restored.snapshot == ["terminal-enter"])
     }
 
     // MARK: - 裁决上报(ADR-0020:会话记录的 gate 行)
@@ -299,13 +265,12 @@ struct GatedExecutorTests {
         var all: [GateDecision] { lock.withLock { items } }
     }
 
-    @Test("上报:放行 → 记忆直通 → 直接拒;pass 不上报")
+    @Test("上报:同意 → 记忆直通 → 直接拒;pass 不上报")
     func reportsDecisions() async throws {
         let log = DecisionLog()
-        let approver = ScriptedApprover(.allowed)
+        let approver = ScriptedApprover(.session)
         let gated = GatedExecutor(
-            inner: Inner(), gate: RuleTableGateKeeper(), approver: approver,
-            frontmostBundleID: { nil }, onDecision: { log.add($0) })
+            inner: Inner(), chain: .standard(), approver: approver, onDecision: { log.add($0) })
         let ls = ToolCall(id: "a", name: "run_script", args: ["command": "ls"])
         _ = try await gated.execute(ls)
         _ = try await gated.execute(ls)
@@ -322,8 +287,7 @@ struct GatedExecutorTests {
     func reportsDenial() async {
         let log = DecisionLog()
         let gated = GatedExecutor(
-            inner: Inner(), gate: AlwaysConfirm(), approver: ScriptedApprover(.denied),
-            frontmostBundleID: { nil }, onDecision: { log.add($0) })
+            inner: Inner(), chain: .alwaysConfirm, approver: ScriptedApprover(.denied), onDecision: { log.add($0) })
         await #expect(throws: GateDenied.self) { _ = try await gated.execute(call) }
         #expect(log.all.map(\.outcome) == [.denied])
         #expect(log.all.first?.reason == "测试拦截")
@@ -333,7 +297,7 @@ struct GatedExecutorTests {
 
     @Test("quit_app:按应用名要放行,规则 id 带名字;缺名字或名字带换行直接拒")
     func quitAppRule() {
-        let gate = RuleTableGateKeeper()
+        let gate = RuleProbe()
         let quit = ToolCall(name: "quit_app", args: ["name": " WeChat "])
         guard case .confirm(let ruleID, let reason) = gate.verdict(for: quit, frontmostBundleID: nil) else {
             Issue.record("quit_app 应要求放行"); return

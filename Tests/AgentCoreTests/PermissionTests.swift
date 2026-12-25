@@ -92,15 +92,16 @@ struct GatedPermissionsTests {
     /// 按剧本回答;记下每次被问时给的「始终允许」规则
     final class Approver: Approving, @unchecked Sendable {
         private let lock = NSLock()
-        private var asked: [AlwaysRule?] = []
+        private var asked: [String?] = []
         let answer: Approval
         init(_ answer: Approval) { self.answer = answer }
-        func approve(reason: String, alwaysRule: AlwaysRule?) async -> Approval {
-            lock.withLock { asked.append(alwaysRule) }
+        func approve(_ request: ApprovalRequest) async -> Approval {
+            lock.withLock { asked.append(request.alwaysScope) }
             return answer
         }
 
-        var askedRules: [AlwaysRule?] { lock.withLock { asked } }
+        /// 每次被问时给的「始终允许」范围(nil = 没给这个按钮)
+        var askedScopes: [String?] { lock.withLock { asked } }
     }
 
     final class DecisionLog: @unchecked Sendable {
@@ -111,9 +112,9 @@ struct GatedPermissionsTests {
     }
 
     private func executor(_ inner: Inner, _ approver: Approving, _ permissions: PermissionState?, log: DecisionLog,
-                          memory: ApprovalMemory = ApprovalMemory()) -> GatedExecutor {
-        GatedExecutor(inner: inner, gate: RuleTableGateKeeper(), approver: approver, frontmostBundleID: { nil },
-                      memory: memory, permissions: permissions, onDecision: { log.add($0) })
+                          conversation: ConversationApprovals = ConversationApprovals()) -> GatedExecutor {
+        GatedExecutor(inner: inner, chain: .standard(), approver: approver,
+                      conversation: conversation, permissions: permissions, onDecision: { log.add($0) })
     }
 
     private func script(_ command: String, id: String = UUID().uuidString) -> ToolCall {
@@ -131,7 +132,7 @@ struct GatedPermissionsTests {
         #expect(try await gated.execute(script("rm -rf build")).ok)
         #expect(try await gated.execute(ToolCall(id: "r", name: "run_script", args: ["command": ""])).ok == false)
         #expect(inner.count == 1)
-        #expect(approver.askedRules.isEmpty)
+        #expect(approver.askedScopes.isEmpty)
         #expect(log.all.map(\.outcome) == [.autoApproved, .rejected])
         #expect(log.all[0].ruleID == "run-script:rm -rf build")
     }
@@ -148,7 +149,7 @@ struct GatedPermissionsTests {
                        "rm\u{200B} -rf ~", "echo ok\u{202E}fdm- mr"]
         for command in refused { #expect(try await gated.execute(script(command)).ok == false) }
         #expect(inner.count == 1)
-        #expect(approver.askedRules.isEmpty)
+        #expect(approver.askedScopes.isEmpty)
     }
 
     @Test("对上「始终允许」清单的:不问就过,记下清单里那一条")
@@ -159,7 +160,7 @@ struct GatedPermissionsTests {
         let state = PermissionState(alwaysRules: ["run-script:git status"])
         let gated = executor(inner, approver, state, log: log)
         #expect(try await gated.execute(script("git status -s")).ok) // 同命令头
-        #expect(approver.askedRules.isEmpty)
+        #expect(approver.askedScopes.isEmpty)
         #expect(log.all.map(\.outcome) == [.alwaysAllowed])
         #expect(log.all[0].ruleID == "run-script:git status")
         #expect(log.all[0].always == nil)
@@ -175,23 +176,20 @@ struct GatedPermissionsTests {
         #expect(try await gated.execute(script("git status", id: "a")).ok)
         #expect(try await gated.execute(script("brew list", id: "b")).ok)
         #expect(try await gated.execute(script("git status -s", id: "c")).ok)
-        #expect(approver.askedRules.map(\.?.scope) == ["命令头「git status」", "命令头「brew list」"])
+        #expect(approver.askedScopes == ["命令头「git status」", "命令头「brew list」"])
         #expect(state.alwaysRules == ["run-script:brew list", "run-script:git status"])
         #expect(log.all.map(\.outcome) == [.approved, .approved, .alwaysAllowed])
         #expect(log.all.map(\.always) == [true, true, nil])
-        // 在清单里的时候按清单过(排在运行内记忆前面);撤销了清单,同一条命令这次运行内还是不问——走的是运行内记忆
+        // 「始终允许」只进清单,不进对话记忆:撤销了清单,同一条命令又问了
         #expect(try await gated.execute(script("brew list", id: "d")).ok)
         #expect(log.all.last?.outcome == .alwaysAllowed)
         state.replaceAlwaysRules([])
         #expect(try await gated.execute(script("brew list", id: "e")).ok)
-        #expect(log.all.last?.outcome == .remembered)
-        #expect(try await gated.execute(script("brew list --cask", id: "f")).ok) // 清单已撤销、记忆里没有这一条:又问了
         #expect(log.all.last?.outcome == .approved)
-        #expect(log.all.last?.always == true)
         #expect(state.alwaysRules == ["run-script:brew list"]) // 重新记进去的只有命令头
     }
 
-    @Test("点「放行」只记这次运行;清单不变")
+    @Test("点「放行」只管这一次;清单不变")
     func allowedAnswerDoesNotSave() async throws {
         let inner = Inner()
         let approver = Approver(.allowed)
@@ -207,21 +205,23 @@ struct GatedPermissionsTests {
         private let lock = NSLock()
         private var entered = false
         var isWaiting: Bool { lock.withLock { entered } }
-        func approve(reason: String, alwaysRule: AlwaysRule?) async -> Approval {
+        func approve(_ request: ApprovalRequest) async -> Approval {
+            let reason = request.reason
+            _ = reason
             lock.withLock { entered = true }
             while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
             return .always
         }
     }
 
-    @Test("等放行时运行被停:记「已取消」,用户点的那下不作数——不写清单、不记运行内记忆,会话记录不说「已始终允许」")
+    @Test("等放行时运行被停:记「已取消」,用户点的那下不作数——不写清单、不记对话记忆,会话记录不说「已始终允许」")
     func stoppedWhileWaitingDoesNotRemember() async throws {
         let inner = Inner()
         let approver = AnswersAfterStop()
         let log = DecisionLog()
         let state = PermissionState()
-        let memory = ApprovalMemory() // 两次执行共用:记没记进运行内记忆看得出来
-        let gated = executor(inner, approver, state, log: log, memory: memory)
+        let conversation = ConversationApprovals() // 两次执行共用:记没记进对话记忆看得出来
+        let gated = executor(inner, approver, state, log: log, conversation: conversation)
         let run = Task { try await gated.execute(script("git status", id: "a")) }
         _ = await TestWaits.until { approver.isWaiting } // 实现退化、一直不问时当场报红,而不是空转挂死
         run.cancel()
@@ -230,8 +230,8 @@ struct GatedPermissionsTests {
         #expect(state.alwaysRules.isEmpty)
         #expect(log.all.map(\.outcome) == [.cancelled])
         #expect(log.all.first?.always == nil)
-        // 同一条命令再来(换一个会拒绝的审批人):清单里没有、运行内记忆里也没有,重新问了,问到就被拒
-        let again = executor(inner, Approver(.denied), state, log: log, memory: memory)
+        // 同一条命令再来(换一个会拒绝的审批人):清单里没有、对话记忆里也没有,重新问了,问到就被拒
+        let again = executor(inner, Approver(.denied), state, log: log, conversation: conversation)
         await #expect(throws: GateDenied.self) { _ = try await again.execute(script("git status", id: "b")) }
         #expect(log.all.last?.outcome == .denied)
     }
@@ -246,7 +246,7 @@ struct GatedPermissionsTests {
         for (index, command) in ["git status; rm -rf ~", "bash x.sh", "git status > out"].enumerated() {
             #expect(try await gated.execute(script(command, id: "c\(index)")).ok)
         }
-        #expect(approver.askedRules == [nil, nil, nil])
+        #expect(approver.askedScopes == [nil, nil, nil])
         #expect(state.alwaysRules.isEmpty)
         #expect(log.all.map(\.always) == [false, false, false])
     }
@@ -260,10 +260,10 @@ struct GatedPermissionsTests {
         state.setMode(.autoApprove)
         let gated = executor(inner, approver, nil, log: log)
         #expect(try await gated.execute(script("git status", id: "a")).ok)
-        #expect(try await gated.execute(script("git status", id: "b")).ok) // 这次运行内记住,不问
-        #expect(approver.askedRules.count == 1)
-        #expect(approver.askedRules.first.flatMap { $0 } == nil) // 被问的那一次:没给「始终允许」
-        #expect(log.all.map(\.outcome) == [.approved, .remembered])
+        #expect(try await gated.execute(script("git status", id: "b")).ok) // 放行只管一次,照问
+        #expect(approver.askedScopes.count == 2)
+        #expect(approver.askedScopes.first.flatMap { $0 } == nil) // 被问的那一次:没给「始终允许」
+        #expect(log.all.map(\.outcome) == [.approved, .approved])
     }
 
     @Test("自动放行档下撤销不了的:拒绝与超时照旧抛 GateDenied;清单在标准档才套")

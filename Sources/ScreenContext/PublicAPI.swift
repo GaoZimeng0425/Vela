@@ -8,7 +8,7 @@ import Foundation
 public struct ContextPack: Sendable, Equatable {
     /// 前台应用名(如 "微信")
     public let frontmostApp: String
-    /// 前台应用 bundle id(GateKeeper 终端规则用;读不到为空)
+    /// 前台应用 bundle id(门控的终端规则用;读不到为空)
     public let frontmostBundleID: String
     /// 前台窗口标题(读不到为空)
     public let windowTitle: String

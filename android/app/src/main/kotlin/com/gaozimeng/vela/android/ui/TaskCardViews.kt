@@ -14,27 +14,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.gaozimeng.vela.android.approvals.ApprovalHold
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
 import com.gaozimeng.vela.android.proto.TaskCard
 import com.gaozimeng.vela.android.proto.TaskColumn
 import com.gaozimeng.vela.android.proto.TaskHandling
 import com.gaozimeng.vela.android.proto.TaskStep
-import com.gaozimeng.vela.android.tasks.TaskColumnGroup
 import com.gaozimeng.vela.android.tasks.TaskKinship
-import com.gaozimeng.vela.android.tasks.TaskLineage
 import com.gaozimeng.vela.android.tasks.TaskNotice
+import com.gaozimeng.vela.android.tasks.actorLabel
 import com.gaozimeng.vela.android.tasks.currentStepText
 import com.gaozimeng.vela.android.tasks.instantText
 import com.gaozimeng.vela.android.tasks.stepLine
@@ -52,7 +49,7 @@ import com.gaozimeng.vela.android.ui.theme.iconSize
 
 /**
  * 任务卡与它的零件(DESIGN.md「Mobile (Android)」、docs/design/task-card.md):
- * 看板上的一张卡、状态徽标、放行条(与 Mac 的放行卡同一套零件,小一号,docs/design/approval-card.md)、
+ * 「现在」面板上的一张卡、状态徽标、放行条(与 Mac 的放行卡同一套零件,小一号,docs/design/approval-card.md)、
  * 步进行、经手记录(一步的全文在 TaskStepDetail.kt)。列名、失败那句、经手那句话都是 Mac 下发的,手机照着显示。
  */
 
@@ -87,8 +84,22 @@ private fun TaskBadge(
     )
 }
 
+/** 卡右上的徽标。点过放行、还能撤回的那几秒(连发出去之前)卡仍在「等放行」那一列,照写会和「已放行」打架:写「刚放行」,撤回了变回去。发出去或拒绝之后、卡挪列之前([answered])下面已经没有按钮,这枚徽标收起 */
+@Composable
+private fun CardBadge(
+    card: TaskCard,
+    justAllowed: Boolean,
+    answered: Boolean,
+) {
+    when {
+        justAllowed -> TaskBadge(column = TaskColumn.TASK_COLUMN_UNSPECIFIED, label = "刚放行")
+        answered && card.column == TaskColumn.TASK_COLUMN_AWAITING_APPROVAL -> Unit
+        else -> TaskBadge(column = card.column, label = card.columnLabel)
+    }
+}
+
 /**
- * 放行条:徽标、剩余时间与「⋯」一行,问的话、命令块,底下拒绝与放行两粒;「始终允许」收在「⋯」里。
+ * 放行条:徽标与剩余时间一行,问的话、命令块、范围说明,底下几粒按钮。
  * 零件与对话页的放行卡同一套([ApprovalActions]),剩余时间从截止时刻与 [now] 算。
  * [answering]:答了、回复还没回来,几粒按钮点不了。同一件任务接着挂出下一张时整条换新的:
  * 连点的第二下、按着没松的那一下,都落不到下一张上。
@@ -102,7 +113,6 @@ fun TaskApprovalBar(
     answering: Boolean = false,
 ) {
     key(request.requestId) {
-        var moreOpen by rememberSaveable { mutableStateOf(false) }
         Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
                 TaskBadge(column = TaskColumn.TASK_COLUMN_AWAITING_APPROVAL, label = "待放行")
@@ -112,12 +122,32 @@ fun TaskApprovalBar(
                     color = VelaColors.textSecondary,
                     modifier = Modifier.weight(1f),
                 )
-                ApprovalMore(request = request, open = moreOpen, onToggle = { moreOpen = !moreOpen })
             }
-            Text(text = request.question, style = VelaType.body, color = VelaColors.primary)
-            ApprovalCommand(request.command)
-            ApprovalActions(request = request, moreOpen = moreOpen, enabled = !answering, onAnswer = onAnswer)
+            val sight = remember { CommandSight() }
+            ApprovalAsked(request, sight)
+            ApprovalActions(request = request, enabled = !answering, onAnswer = onAnswer, sight = sight)
         }
+    }
+}
+
+/** 任务卡上放行那一格:点过放行是撤回那一行(与对话页同一份 [ApprovalHeldCard]),还在等是放行条 */
+@Composable
+internal fun CardApproval(
+    taskId: String,
+    hold: ApprovalHold?,
+    pending: ApprovalRequest?,
+    now: Long,
+    onAnswer: ((ApprovalDecision) -> Unit)?,
+    answering: Boolean,
+) {
+    val held = hold?.takeIf { it.card.taskId == taskId }
+    val asked = pending?.takeIf { it.taskId == taskId && onAnswer != null }
+    if (held == null && asked == null) return
+    Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
+    if (held != null) {
+        ApprovalHeldCard(held)
+    } else if (asked != null && onAnswer != null) {
+        TaskApprovalBar(request = asked, now = now, onAnswer = onAnswer, answering = answering)
     }
 }
 
@@ -136,7 +166,7 @@ private fun remainingText(
     }
 }
 
-/** 看板上的一张卡:说明、类型、谁在做、步数、用时、在跑时的当前这一步、结论或失败那句、用量;等放行时卡上出放行条 */
+/** 一张任务卡:说明、类型、谁在做、步数、用时、在跑时的当前这一步、结论或失败那句、用量;等放行时卡上出放行条 */
 @Composable
 fun TaskCardView(
     card: TaskCard,
@@ -150,6 +180,11 @@ fun TaskCardView(
     onStopLeftover: (() -> Unit)? = null,
     stopping: Boolean = false,
     answering: Boolean = false,
+    showUsage: Boolean = true,
+    /** 点过放行的那张:卡上换成「撤回」那一行 */
+    hold: ApprovalHold? = null,
+    /** 这件的放行已经答过、卡还写着「等放行」:那枚徽标不出 */
+    answered: Boolean = false,
 ) {
     val stopStep = rememberTwoStep()
     PressTarget(onClick = onOpen, modifier = modifier.fillMaxWidth()) {
@@ -168,12 +203,13 @@ fun TaskCardView(
                         text = taskMetaLine(card, now),
                         style = VelaType.caption,
                         color = VelaColors.textSecondary,
-                        maxLines = 1,
+                        // 窄的时候折行,用时不截掉
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
                 // 停止键变成「真的停掉」时占掉徽标的地方:说明那几行不被挤窄
-                if (!stopStep.armed) TaskBadge(column = card.column, label = card.columnLabel)
+                if (!stopStep.armed) CardBadge(card, justAllowed = hold?.card?.taskId == card.taskId, answered = answered)
                 if (onStop != null) {
                     StopTwice(step = stopStep, enabled = !stopping, onStop = onStop) { press ->
                         IconAction(
@@ -212,7 +248,7 @@ fun TaskCardView(
                 Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
                 TaskLeftover(kinship, onStopLeftover, stopping = stopping)
             }
-            if (card.hasUsage()) {
+            if (showUsage && card.hasUsage()) {
                 Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
                 Text(
                     text = taskUsageLine(card.usage),
@@ -221,10 +257,7 @@ fun TaskCardView(
                 )
             }
             // 等放行:卡上出放行条(同一件任务一次只挂一张,按任务号对上)
-            if (pendingApproval != null && onAnswerApproval != null && pendingApproval.taskId == card.taskId) {
-                Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
-                TaskApprovalBar(request = pendingApproval, now = now, onAnswer = onAnswerApproval, answering = answering)
-            }
+            CardApproval(card.taskId, hold, pendingApproval, now, onAnswerApproval, answering)
         }
     }
 }
@@ -243,55 +276,6 @@ private fun CardLine(
         maxLines = 3,
         overflow = TextOverflow.Ellipsis,
     )
-}
-
-/** 看板的一节:一列的组头(列名与张数)加这一列的卡。[pendings] 按任务号对到各自的卡上出放行条 */
-@Composable
-fun TaskColumnSection(
-    group: TaskColumnGroup,
-    now: Long,
-    onOpenTask: (String) -> Unit,
-    onStopTask: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    pendings: List<ApprovalRequest> = emptyList(),
-    onAnswer: ((ApprovalRequest, ApprovalDecision) -> Unit)? = null,
-    lineage: TaskLineage = TaskLineage(group.cards),
-    stopping: Set<String> = emptySet(),
-    answeringIds: Set<String> = emptySet(),
-) {
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-            Text(text = group.label.ifBlank { "任务" }, style = VelaType.label, color = VelaColors.textSecondary)
-            Text(text = "${group.cards.size}", style = VelaType.caption, color = VelaColors.textTertiary)
-        }
-        group.cards.forEach { card ->
-            // 按任务号认卡:前面的卡走了、换了次序,停止键的两下、「⋯」的开合都跟着自己那件,不落到顶上来的那张
-            key(card.taskId) {
-                val pending = pendings.firstOrNull { it.taskId == card.taskId }
-                TaskCardView(
-                    card = card,
-                    now = now,
-                    onOpen = { onOpenTask(card.taskId) },
-                    onStop = if (isUnfinished(card.column)) {
-                        { onStopTask(card.taskId) }
-                    } else {
-                        null
-                    },
-                    kinship = lineage.kinship(card),
-                    onStopLeftover = { onStopTask(card.taskId) },
-                    stopping = card.taskId in stopping,
-                    answering = pending?.requestId in answeringIds,
-                    pendingApproval = pending,
-                    onAnswerApproval = if (pending != null && onAnswer != null) {
-                        val request = pending
-                        { decision: ApprovalDecision -> onAnswer(request, decision) }
-                    } else {
-                        null
-                    },
-                )
-            }
-        }
-    }
 }
 
 /** 没结束的列(卡上有停止):已派、进行中、等放行 */
@@ -362,8 +346,9 @@ fun TaskHandlingRow(
             color = VelaColors.textSecondary,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-            if (handling.actor.isNotEmpty()) {
-                Text(text = handling.actor, style = VelaType.caption, color = VelaColors.textTertiary)
+            val actor = actorLabel(handling.actor)
+            if (actor.isNotEmpty()) {
+                Text(text = actor, style = VelaType.caption, color = VelaColors.textTertiary)
             }
             if (handling.atMs > 0) {
                 Text(text = instantText(handling.atMs), style = VelaType.caption, color = VelaColors.textTertiary)

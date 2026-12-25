@@ -26,6 +26,8 @@ struct ChatView: View {
     var clocks: TurnClockMonitor = TurnClockMonitor()
     /// 会话附件目录里一张图的位置(名字、会话编号;组装根接线)
     var attachmentImage: (String, String) -> URL? = { _, _ in nil }
+    /// 缩略图点开大图(窗口控制器持有;不给就不开)
+    var gallery: AttachmentGallery?
 
     /// 各轮的过程展开还是收起:只记用户点过的;没点过的按默认——跑完的收起,还在跑或没有最终回复的摊开
     @State private var historyOverrides: [Int: Bool] = [:]
@@ -48,6 +50,7 @@ struct ChatView: View {
 
     var body: some View {
         messageList
+            .environment(\.attachmentGallery, gallery)
             .overlayPreferenceValue(ComposerCardAnchorKey.self) { permissionMenuLayer($0) }
             .modifier(ComposerMenuHookup(model: composerMenu, permissionMenuOpen: permissions.map { _ in $permissionMenu.isOpen }))
             .modifier(ApprovalCoverHookup(approvals: taskActions.approvals, tasks: feed.tasks, voice: voice, overhang: $coverOverhang) {
@@ -222,10 +225,13 @@ struct ChatView: View {
     }
 
     private func attachments(of message: ChatFeed.Message) -> [MessageAttachmentDisplay] {
-        message.attachments.map { attachment in
-            MessageAttachmentDisplay(attachment) { name in
+        message.attachments.enumerated().map { index, attachment in
+            var shown = MessageAttachmentDisplay(attachment) { name in
                 feed.conversationID.flatMap { attachmentImage(name, $0) }
             }
+            shown.place = .message(conversation: feed.conversationID, message: message.id, index: index)
+            shown.sentAt = message.time
+            return shown
         }
     }
 
