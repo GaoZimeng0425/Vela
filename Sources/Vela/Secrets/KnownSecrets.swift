@@ -132,11 +132,12 @@ struct KnownSecrets {
         }
     }
 
-    /// 整条的全换完再找截短的:两条密钥开头相同时,先找截短的会把另一条整的咬掉一半
+    /// 整条的全换完再找截短的:两条密钥开头相同时,先找截短的会把另一条整的咬掉一半。
+    /// 正文能被引用切成几千小段,每段都要对一遍名单:这一段里没有的先按字节筛掉
     private static func replace(_ needles: [(text: String, mark: String)], in text: String) -> String {
         guard !text.isEmpty else { return text }
-        let whole = needles.reduce(text) { replaceWhole($1.text, with: $1.mark, in: $0) }
-        return needles.reduce(whole) { replaceFragments(of: $1.text, in: $0) }
+        let whole = needles.reduce(text) { has($1.text, in: $0) ? replaceWhole($1.text, with: $1.mark, in: $0) : $0 }
+        return needles.reduce(whole) { has(form: $1.text, in: $0) ? replaceFragments(of: $1.text, in: $0) : $0 }
     }
 
     /// 值里字母数字都有才像密钥;只带一个数字又没有大写的(`us-east-1`、`parts[1]`)、路径与网址也常是这样,但它们是正常内容

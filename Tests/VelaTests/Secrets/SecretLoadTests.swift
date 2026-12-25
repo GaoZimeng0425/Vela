@@ -64,6 +64,17 @@ struct SecretLoadTests {
         #expect(!result.contains(value.prefix(20)))
     }
 
+    @Test("名单记满、正文被引用切成几千小段:每段里没有的密钥直接跳过")
+    func manySegments() {
+        let values = (0..<200).map { "K\($0)dEf6hIj9kLm2nOp5qRs8tUv1wXy\($0)z" }
+        let known = values.enumerated().reduce(KnownSecrets()) { $0.adding($1.element, SecretRef(id: $1.offset + 1)!) }
+        let text = values.joined(separator: "\n") + String(repeating: "token=⟦secret:7⟧ ", count: 6_000)
+        let started = ContinuousClock.now
+        let result = known.replacingBare(in: text)
+        #expect(ContinuousClock.now - started < .seconds(10))
+        #expect(result == (1...200).map { "⟦secret:\($0)⟧" }.joined(separator: "\n") + String(repeating: "token=⟦secret:7⟧ ", count: 6_000))
+    }
+
     /// 头一次扫到带 `marker` 的字时停住,等测试放行(最多 5 秒)
     private final class Stall: Sendable {
         let entered = DispatchSemaphore(value: 0)
