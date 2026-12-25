@@ -46,7 +46,8 @@ public nonisolated struct Vela_Remote_V1_VersionReply: Sendable {
   /// 固定 "vela.remote.v1"
   public var contract: String = String()
 
-  /// v1 内只加不改的修订号,从 1 起;客户端据此判断服务端认不认某个新字段
+  /// v1 内只加不改的修订号,从 1 起;客户端据此判断服务端认不认某个新字段。
+  /// 2 = 附件(AttachmentService、SendRequest.attachment_ids、UserInput.attachments / plain_text)与 Row.time_ms
   public var contractRevision: Int32 = 0
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()

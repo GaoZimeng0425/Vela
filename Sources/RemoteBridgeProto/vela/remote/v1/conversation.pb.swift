@@ -338,6 +338,10 @@ public nonisolated struct Vela_Remote_V1_SendRequest: Sendable {
   /// 客户端每句话一个 UUID,重发时原样带上
   public var clientRequestID: String = String()
 
+  /// 随这句话的附件(UploadReply.attachment_id),按附上的次序,最多 10 个。只在 contract_revision ≥ 2 时用:
+  /// 更旧的 Mac 不认得这个字段,会只收下文字
+  public var attachmentIds: [String] = []
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -737,6 +741,14 @@ public nonisolated struct Vela_Remote_V1_Row: @unchecked Sendable {
   /// Clears the value of `grouping`. Subsequent reads from it will return its default value.
   public mutating func clearGrouping() {_uniqueStorage()._grouping = nil}
 
+  /// 这一行的时刻(Unix 毫秒),与 Mac 上气泡下面写的是同一个:用户的话、来源标签是收下的那一刻,回复是写完的那一刻。
+  /// 0 = 不写时间(工具行、任务卡、提示行),或不知道(旧的 Mac 不发、日志里读不到)。
+  /// 只发时刻不发写好的字:「昨天 14:32」过了零点会变,由手机按自己的时区写(写法见 DESIGN.md「消息的时间」)
+  public var timeMs: Int64 {
+    get {_storage._timeMs}
+    set {_uniqueStorage()._timeMs = newValue}
+  }
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public nonisolated enum OneOf_Kind: Equatable, Sendable {
@@ -765,12 +777,19 @@ public nonisolated struct Vela_Remote_V1_UserInput: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// 用户的原话。带附件时末尾另有一行「附件:名字、名字」,是给不认得 attachments 的旧手机看的;认得的手机改用 plain_text
   public var text: String = String()
 
   public var source: Vela_Remote_V1_Source = .unspecified
 
   /// 来源的名字,如「手机」
   public var sourceLabel: String = String()
+
+  /// 随这句话带的附件,按附上的次序;旧的 Mac 不发(名字仍在 text 末尾)
+  public var attachments: [Vela_Remote_V1_Attachment] = []
+
+  /// 只在 attachments 非空时有意义:不夹附件名的原话;空 = 只附了文件没打字
+  public var plainText: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -1082,7 +1101,7 @@ nonisolated extension Vela_Remote_V1_HistoryReply: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Vela_Remote_V1_SendRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".SendRequest"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}text\0\u{3}client_request_id\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}text\0\u{3}client_request_id\0\u{3}attachment_ids\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1092,6 +1111,7 @@ nonisolated extension Vela_Remote_V1_SendRequest: SwiftProtobuf.Message, SwiftPr
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularStringField(value: &self.text) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self.clientRequestID) }()
+      case 3: try { try decoder.decodeRepeatedStringField(value: &self.attachmentIds) }()
       default: break
       }
     }
@@ -1104,12 +1124,16 @@ nonisolated extension Vela_Remote_V1_SendRequest: SwiftProtobuf.Message, SwiftPr
     if !self.clientRequestID.isEmpty {
       try visitor.visitSingularStringField(value: self.clientRequestID, fieldNumber: 2)
     }
+    if !self.attachmentIds.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.attachmentIds, fieldNumber: 3)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Vela_Remote_V1_SendRequest, rhs: Vela_Remote_V1_SendRequest) -> Bool {
     if lhs.text != rhs.text {return false}
     if lhs.clientRequestID != rhs.clientRequestID {return false}
+    if lhs.attachmentIds != rhs.attachmentIds {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -1592,7 +1616,7 @@ nonisolated extension Vela_Remote_V1_DraftReset: SwiftProtobuf.Message, SwiftPro
 
 nonisolated extension Vela_Remote_V1_Row: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".Row"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}user\0\u{1}assistant\0\u{1}tool\0\u{1}notice\0\u{3}event_label\0\u{1}task\0\u{1}mark\0\u{3}mark_label\0\u{1}grouping\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}user\0\u{1}assistant\0\u{1}tool\0\u{1}notice\0\u{3}event_label\0\u{1}task\0\u{1}mark\0\u{3}mark_label\0\u{1}grouping\0\u{3}time_ms\0")
 
   fileprivate class _StorageClass {
     var _id: Int64 = 0
@@ -1600,6 +1624,7 @@ nonisolated extension Vela_Remote_V1_Row: SwiftProtobuf.Message, SwiftProtobuf._
     var _mark: Vela_Remote_V1_InputMark = .unspecified
     var _markLabel: String = String()
     var _grouping: Vela_Remote_V1_RowGrouping? = nil
+    var _timeMs: Int64 = 0
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1615,6 +1640,7 @@ nonisolated extension Vela_Remote_V1_Row: SwiftProtobuf.Message, SwiftProtobuf._
       _mark = source._mark
       _markLabel = source._markLabel
       _grouping = source._grouping
+      _timeMs = source._timeMs
     }
   }
 
@@ -1715,6 +1741,7 @@ nonisolated extension Vela_Remote_V1_Row: SwiftProtobuf.Message, SwiftProtobuf._
         case 8: try { try decoder.decodeSingularEnumField(value: &_storage._mark) }()
         case 9: try { try decoder.decodeSingularStringField(value: &_storage._markLabel) }()
         case 10: try { try decoder.decodeSingularMessageField(value: &_storage._grouping) }()
+        case 11: try { try decoder.decodeSingularInt64Field(value: &_storage._timeMs) }()
         default: break
         }
       }
@@ -1766,6 +1793,9 @@ nonisolated extension Vela_Remote_V1_Row: SwiftProtobuf.Message, SwiftProtobuf._
       try { if let v = _storage._grouping {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 10)
       } }()
+      if _storage._timeMs != 0 {
+        try visitor.visitSingularInt64Field(value: _storage._timeMs, fieldNumber: 11)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -1780,6 +1810,7 @@ nonisolated extension Vela_Remote_V1_Row: SwiftProtobuf.Message, SwiftProtobuf._
         if _storage._mark != rhs_storage._mark {return false}
         if _storage._markLabel != rhs_storage._markLabel {return false}
         if _storage._grouping != rhs_storage._grouping {return false}
+        if _storage._timeMs != rhs_storage._timeMs {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -1791,7 +1822,7 @@ nonisolated extension Vela_Remote_V1_Row: SwiftProtobuf.Message, SwiftProtobuf._
 
 nonisolated extension Vela_Remote_V1_UserInput: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".UserInput"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}text\0\u{1}source\0\u{3}source_label\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}text\0\u{1}source\0\u{3}source_label\0\u{1}attachments\0\u{3}plain_text\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1802,6 +1833,8 @@ nonisolated extension Vela_Remote_V1_UserInput: SwiftProtobuf.Message, SwiftProt
       case 1: try { try decoder.decodeSingularStringField(value: &self.text) }()
       case 2: try { try decoder.decodeSingularEnumField(value: &self.source) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self.sourceLabel) }()
+      case 4: try { try decoder.decodeRepeatedMessageField(value: &self.attachments) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.plainText) }()
       default: break
       }
     }
@@ -1817,6 +1850,12 @@ nonisolated extension Vela_Remote_V1_UserInput: SwiftProtobuf.Message, SwiftProt
     if !self.sourceLabel.isEmpty {
       try visitor.visitSingularStringField(value: self.sourceLabel, fieldNumber: 3)
     }
+    if !self.attachments.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.attachments, fieldNumber: 4)
+    }
+    if !self.plainText.isEmpty {
+      try visitor.visitSingularStringField(value: self.plainText, fieldNumber: 5)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1824,6 +1863,8 @@ nonisolated extension Vela_Remote_V1_UserInput: SwiftProtobuf.Message, SwiftProt
     if lhs.text != rhs.text {return false}
     if lhs.source != rhs.source {return false}
     if lhs.sourceLabel != rhs.sourceLabel {return false}
+    if lhs.attachments != rhs.attachments {return false}
+    if lhs.plainText != rhs.plainText {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

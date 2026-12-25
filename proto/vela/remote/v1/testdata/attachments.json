@@ -1,0 +1,151 @@
+{
+  "errors" : [
+    {
+      "code" : "FAILED_PRECONDITION",
+      "metadata_key" : "attachment_ids",
+      "reason" : "attachment_unavailable"
+    },
+    {
+      "code" : "INVALID_ARGUMENT",
+      "reason" : "attachment_too_large"
+    },
+    {
+      "code" : "RESOURCE_EXHAUSTED",
+      "reason" : "attachment_space_full"
+    },
+    {
+      "code" : "RESOURCE_EXHAUSTED",
+      "reason" : "too_many_requests"
+    },
+    {
+      "code" : "UNAVAILABLE",
+      "reason" : "upload_stalled"
+    },
+    {
+      "code" : "ABORTED",
+      "reason" : "upload_superseded"
+    },
+    {
+      "code" : "NOT_FOUND",
+      "reason" : "thumbnail_unavailable"
+    }
+  ],
+  "messages" : [
+    {
+      "message" : {
+        "header" : {
+          "clientUploadId" : "5f0c1b9e-2f7a-4a57-9b35-2d6f0f3a1c11",
+          "mimeType" : "image\/jpeg",
+          "name" : "IMG_0412.jpg",
+          "sizeBytes" : "2481152"
+        }
+      },
+      "message_b64" : "CkUKJDVmMGMxYjllLTJmN2EtNGE1Ny05YjM1LTJkNmYwZjNhMWMxMRIMSU1HXzA0MTIuanBnGgppbWFnZS9qcGVnIIC4lwE=",
+      "name" : "upload_header"
+    },
+    {
+      "message" : {
+        "chunk" : "\/9j\/4A=="
+      },
+      "message_b64" : "EgT\/2P\/g",
+      "name" : "upload_chunk"
+    },
+    {
+      "message" : {
+        "attachmentId" : "att-1",
+        "kind" : "ATTACHMENT_KIND_IMAGE",
+        "name" : "IMG_0412.jpg"
+      },
+      "message_b64" : "CgVhdHQtMRIMSU1HXzA0MTIuanBnGAE=",
+      "name" : "upload_reply"
+    },
+    {
+      "message" : {
+        "attachmentIds" : [
+          "att-1",
+          "att-2"
+        ],
+        "clientRequestId" : "0d1f6a52-6c0a-4a6e-8a55-8a0f4a1f7c22"
+      },
+      "message_b64" : "EiQwZDFmNmE1Mi02YzBhLTRhNmUtOGE1NS04YTBmNGExZjdjMjIaBWF0dC0xGgVhdHQtMg==",
+      "name" : "send_only_attachments"
+    },
+    {
+      "message" : {
+        "grouping" : {
+          "placement" : "ROW_PLACEMENT_SHOWN",
+          "turnId" : "12"
+        },
+        "id" : "12",
+        "timeMs" : "1798180325250",
+        "user" : {
+          "attachments" : [
+            {
+              "kind" : "ATTACHMENT_KIND_IMAGE",
+              "name" : "IMG_0412.jpg",
+              "thumbnailId" : "thumb-photo"
+            },
+            {
+              "kind" : "ATTACHMENT_KIND_FILE",
+              "name" : "报价单.pdf"
+            }
+          ],
+          "plainText" : "看看这两样",
+          "source" : "SOURCE_PHONE",
+          "sourceLabel" : "手机",
+          "text" : "看看这两样\n附件:IMG_0412.jpg、报价单.pdf"
+        }
+      },
+      "message_b64" : "CAwSggEKM+eci+eci+i\/meS4pOagtwrpmYTku7Y6SU1HXzA0MTIuanBn44CB5oql5Lu35Y2VLnBkZhAGGgbmiYvmnLoiHQgBEgxJTUdfMDQxMi5qcGcaC3RodW1iLXBob3RvIhEIAhIN5oql5Lu35Y2VLnBkZioP55yL55yL6L+Z5Lik5qC3UgQIAhAMWIKPmd+qNA==",
+      "name" : "row_text_and_attachments"
+    },
+    {
+      "message" : {
+        "grouping" : {
+          "placement" : "ROW_PLACEMENT_SHOWN",
+          "turnId" : "13"
+        },
+        "id" : "13",
+        "timeMs" : "1798180325250",
+        "user" : {
+          "attachments" : [
+            {
+              "kind" : "ATTACHMENT_KIND_IMAGE",
+              "name" : "IMG_0412.jpg",
+              "thumbnailId" : "thumb-photo"
+            }
+          ],
+          "source" : "SOURCE_PHONE",
+          "sourceLabel" : "手机",
+          "text" : "附件:IMG_0412.jpg"
+        }
+      },
+      "message_b64" : "CA0SPgoT6ZmE5Lu2OklNR18wNDEyLmpwZxAGGgbmiYvmnLoiHQgBEgxJTUdfMDQxMi5qcGcaC3RodW1iLXBob3RvUgQIAhANWIKPmd+qNA==",
+      "name" : "row_only_attachments"
+    },
+    {
+      "message" : {
+        "assistant" : {
+          "markdown" : "收到了。"
+        },
+        "grouping" : {
+          "placement" : "ROW_PLACEMENT_SHOWN",
+          "turnId" : "13"
+        },
+        "id" : "14",
+        "timeMs" : "1798180329250"
+      },
+      "message_b64" : "CA4aDgoM5pS25Yiw5LqG44CCUgQIAhANWKKumd+qNA==",
+      "name" : "row_reply_with_time"
+    },
+    {
+      "message" : {
+        "maxEdge" : 512,
+        "thumbnailId" : "thumb-photo"
+      },
+      "message_b64" : "Cgt0aHVtYi1waG90bxCABA==",
+      "name" : "thumbnail_request"
+    }
+  ],
+  "scenario" : "phone-attachments"
+}
