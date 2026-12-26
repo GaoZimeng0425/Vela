@@ -45,7 +45,7 @@ extension PluginManifest {
     }
 
     private static func parse(folderName: String, files: PluginFiles) throws(PluginManifestError) -> PluginManifest {
-        let root = try manifestObject(files)
+        let (root, source) = try manifestObject(files)
         let name = try root["name"].map { value throws(PluginManifestError) in
             guard let text = value as? String else { throw .malformed(place: "name", reason: "要是文字") }
             return text
@@ -57,7 +57,9 @@ extension PluginManifest {
         let skills = try PluginSkillParser.skills(root["skills"], files: files)
         let channels = try PluginParameterParser.channels(root["channels"])
         let declared = try PluginParameterParser.parameters(root["userConfig"]) + channels
-        let parameters = try PluginParameterParser.withUndeclared(declared, services: services, servers: servers.usable)
+        let parameters = try PluginParameterParser.ordered(
+            PluginParameterParser.withUndeclared(declared, services: services, servers: servers.usable), manifest: source
+        )
         try PluginText.check(services: services, servers: servers.usable, skills: skills, parameters: parameters)
         let unsupported = unsupportedParts(root, files: files, bundles: servers.hasBundle)
 
@@ -82,17 +84,19 @@ extension PluginManifest {
     }
 
     /// .vela-plugin 优先、不合并;两个都没有但有 .mcp.json 也认
-    private static func manifestObject(_ files: PluginFiles) throws(PluginManifestError) -> [String: Any] {
-        for path in [".vela-plugin/plugin.json", ".claude-plugin/plugin.json"] {
-            if let data = try files.readIfPresent(path) { return try PluginJSON.object(data, file: "plugin.json") }
+    private static func manifestObject(_ files: PluginFiles) throws(PluginManifestError) -> ([String: Any], Data) {
+        for path in manifestPaths {
+            if let data = try files.readIfPresent(path) { return try (PluginJSON.object(data, file: "plugin.json"), data) }
         }
-        if try files.readIfPresent(".mcp.json") != nil { return [:] }
+        if try files.readIfPresent(".mcp.json") != nil { return ([:], Data()) }
         let folders = collectionFolders(files)
         throw folders.isEmpty ? .noPlugin : .collection(folders)
     }
 
+    static let manifestPaths = [".vela-plugin/plugin.json", ".claude-plugin/plugin.json"]
+
     /// 一批插件:合集清单里指到本仓库的,或下一两层里像插件的目录
-    private static func collectionFolders(_ files: PluginFiles) -> [String] {
+    static func collectionFolders(_ files: PluginFiles) -> [String] {
         var found = Set<String>()
         if let data = files.read(".claude-plugin/marketplace.json"),
            let entries = (try? PluginJSON.object(data, file: "marketplace.json"))?["plugins"] as? [[String: Any]] {
@@ -105,8 +109,8 @@ extension PluginManifest {
             for parent in parents {
                 for child in files.list(String(parent.dropLast())) ?? [] {
                     let path = parent + child
-                    let marks = [".claude-plugin/plugin.json", ".vela-plugin/plugin.json", ".mcp.json"]
-                    if marks.contains(where: { files.read(path + "/" + $0) != nil }) { found.insert(path) }
+                    // 清单超了大小、读不了的也要认出来:列出来带原因,不能当没有
+                    if (manifestPaths + [".mcp.json"]).contains(where: { files.exists(path + "/" + $0) }) { found.insert(path) }
                 }
             }
         }
