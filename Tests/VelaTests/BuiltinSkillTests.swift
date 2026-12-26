@@ -92,7 +92,7 @@ struct BuiltinSkillTests {
     func exampleList() {
         #expect(Set(examples.keys) == [
             "triggers.json", "mcp.json", "hooks.json", "agents/main.json", "agents/git.json", "skills/commit-style.md",
-            "routes.json", "plugin.json", "plugins/folder-watch/state.json",
+            "routes.json", "plugin.json",
         ])
     }
 
@@ -129,14 +129,13 @@ struct BuiltinSkillTests {
         }
     }
 
-    @Test("插件的清单与 state.json 示例读得进")
-    func pluginExamples() throws {
+    @Test("插件的清单示例读得进")
+    func pluginExample() throws {
         let manifest = try example("plugin.json")
         let parsed = try PluginManifest.parse(folderName: "folder-watch",
                                               read: { $0 == ".claude-plugin/plugin.json" ? manifest : nil },
                                               list: { _ in nil }).get()
         #expect(parsed.name == "folder-watch" && parsed.services.count == 1)
-        #expect(try PluginRecord.decode(example("plugins/folder-watch/state.json")).enabled)
     }
 
     // MARK: - 名字

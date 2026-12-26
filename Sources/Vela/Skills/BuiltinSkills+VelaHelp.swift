@@ -20,7 +20,7 @@ extension BuiltinSkills {
     - MCP(接外部工具)、skill(固定做法,消息里写 $名字 点名)、钩子(循环节点上跑命令):设置「Agent 配置」页。
     - 插件:常驻进程报事、提供动作。
     - 权限三档(输入框下方切):只读规划(只看和开应用)、标准(要确认的动作弹审批卡)、自动放行(只有高危动作才问)。
-    - 审批卡:拒绝、始终允许(同类以后都不问,设置「始终允许」页可撤)、允许(只这一次);30 分钟不答按拒绝。
+    - 审批卡:拒绝、始终允许(同类以后都不问,设置「始终允许」页可撤)、允许(只这一次,用前台的记到这场对话结束);30 分钟不答按拒绝。
       高危每次都问,卡上没有「始终允许」:发送、删除、付款、改系统、往外传、改写远端、看不清的命令。
     - 对话窗口的命令:`/new` `/resume` `/stop` `/compact` `/settings` `/permission` `/model` `/effort low` `/effort high` `/effort max`
       `/mcp` `/skills` `/tasks` `/pin` `/reload`。
@@ -34,7 +34,7 @@ extension BuiltinSkills {
     |agents/|agent 配置|设置「Agent 配置」|自动重新加载|不要|
     |skills/|skill|设置「Agent 配置」(正文用编辑器)|下一轮 / 下一件任务|不要|
     |routes.json|事件路由表|只能改文件|自动|不要|
-    |plugins/|插件|只能改文件|`/reload`|不用管|
+    |plugins/|插件|设置「插件」|立刻(手改的发 `/reload`)|不用管|
     |always-allow.json|始终允许清单|设置「始终允许」|立刻|你改不了|
     |remote-token|手机配对令牌|设置「手机」|立刻|你改不了|
     其余是记忆、记录与数据,别手改。
@@ -118,18 +118,14 @@ extension BuiltinSkills {
     ```
 
     ## 插件
-    只启动本机文件夹插件的 services;GitHub 来源、插件里的 mcpServers 与 skill、钥匙串参数都还不接。
-    代码放用户的文件夹(名字只用小写字母、数字、-),清单是 .claude-plugin/plugin.json:
+    请用户在设置「插件」页点「添加仓库…」,填 GitHub 公开仓库或本机文件夹。加进来都关着,第一次打开要用户看过要跑的命令再认可;参数、密钥(存钥匙串)、给谁用也在那里填。
+    只跑插件的 services,带的 mcpServers 与 skill 还不接。插件以用户的身份运行,能读文件、能上网,别人写的先提醒用户看清来源。
+    自己写一个:新建文件夹(名字只用小写字母、数字、-),清单是 .claude-plugin/plugin.json,写好请用户把这个文件夹加进来。服务的接口这里没写。
     ```json plugin.json
     {"name":"folder-watch","description":"盯住一个文件夹",
      "services":{"watcher":{"command":"python3","args":["${CLAUDE_PLUGIN_ROOT}/watch.py"],
       "actions":[{"name":"scan","description":"现在扫一遍","inputSchema":{}}]}}}
     ```
-    再建 ~/.vela/plugins/folder-watch/state.json(目录名要和清单的 name 一样):
-    ```json plugins/folder-watch/state.json
-    {"version": 1, "source": {"kind": "folder", "path": "/Users/me/folder-watch"}, "enabled": true}
-    ```
-    名字写进 agent 的 plugins 数组才用得到动作,再让用户发 `/reload`。服务的接口这里没写。
 
     ## 密钥
     - 不要让用户把密钥发进对话。请他在设置页表单里填,或对已写进文件的明文点「存进钥匙串」,文件里只留 ${keychain}。
@@ -138,7 +134,7 @@ extension BuiltinSkills {
 
     ## 改了没生效
     1. 写错或权限不对:triggers.json、mcp.json、hooks.json、routes.json 沿用上一份;agents/ 里坏的那份不采用(覆盖内建的退回内建,新定义的就没有了);坏的 skill 不加载。
-       原因列在对应设置页上;routes.json 看弹出的提示,插件看 `/reload` 的摘要。
+       原因列在对应设置页上;routes.json 看弹出的提示,插件看设置「插件」页。
     2. 权限不对:`chmod 600 ~/.vela/mcp.json`(或 triggers.json)。
     3. 查 JSON 写法与多余字段;按上表等下一件任务,或发 `/reload`。
     """#
