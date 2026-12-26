@@ -86,6 +86,27 @@ struct PluginControlTests {
         await repo.fixture.finish()
     }
 
+    @Test("用不上的两种(什么都没有、只带工具或技能)记成用不上;清单写坏、文件夹不见了、正常的不算")
+    func usable() async throws {
+        let repo = try await PluginRepositoryFixture()
+        let manifests = [
+            "empty": #"{"name":"empty"}"#, "broken": #"{"name":"broken","services":1}"#,
+            "tools": #"{"name":"tools","mcpServers":{"a":{"command":"x"}}}"#,
+        ]
+        for (name, manifest) in manifests {
+            let folder = repo.repository.appendingPathComponent("\(name)/.claude-plugin")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(manifest.utf8).write(to: folder.appendingPathComponent("plugin.json"))
+        }
+        try await repo.add()
+        try FileManager.default.removeItem(at: repo.repository.appendingPathComponent("beta"))
+        for (name, expected) in [("empty", false), ("tools", false), ("broken", true), ("beta", true), ("alpha", true)] {
+            let info = try await repo.info(name)
+            #expect(info.isUsable == expected, "\(name): \(info.problem ?? "")")
+        }
+        await repo.fixture.finish()
+    }
+
     @Test("只带工具或技能的开不了,说原因;有常驻服务又带这些的写一条说明")
     func nothingToRun() async throws {
         let repo = try await PluginRepositoryFixture()

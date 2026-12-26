@@ -11,6 +11,8 @@ public struct InstalledPlugin: Sendable, Equatable {
     /// ${CLAUDE_PLUGIN_DATA}
     public let dataDirectory: URL
     public let problem: String?
+    /// 清单没写错,只是里面没有 Vela 能用的东西(`problem` 里是那句话)
+    public let nothingUsable: Bool
 }
 
 public enum PluginStoreError: Error, Equatable {
@@ -113,6 +115,7 @@ public actor PluginStore {
         var record: PluginRecord?
         var manifest: PluginManifest?
         var problem: String?
+        var nothingUsable = false
         var code = folder(name).appendingPathComponent("code")
         do {
             guard PluginName.isValid(name) else { throw PluginStoreError.invalidName(name) }
@@ -123,10 +126,10 @@ public actor PluginStore {
                 if let repository, isDirectory(URL(fileURLWithPath: repository)), !isDirectory(code) {
                     problem = Self.gone
                 } else {
-                    (manifest, problem) = readManifest(code, name: name)
+                    (manifest, problem, nothingUsable) = readManifest(code, name: name)
                 }
             } else if isDirectory(code) {
-                (manifest, problem) = readManifest(code, name: name)
+                (manifest, problem, nothingUsable) = readManifest(code, name: name)
             } else {
                 problem = Self.gone
             }
@@ -138,23 +141,25 @@ public actor PluginStore {
             problem = "state.json 读不出:\(error.localizedDescription)"
         }
         return InstalledPlugin(name: name, record: record, manifest: manifest, codeDirectory: code,
-                               dataDirectory: folder(name).appendingPathComponent("data"), problem: problem.map(PluginText.line))
+                               dataDirectory: folder(name).appendingPathComponent("data"), problem: problem.map(PluginText.line),
+                               nothingUsable: nothingUsable)
     }
 
     static let gone = "仓库里没有它了"
 
     /// 清单每次现读:本机文件夹随时在改,GitHub 的 code/ 插件自己写不进
-    private func readManifest(_ code: URL, name: String) -> (PluginManifest?, String?) {
-        guard isDirectory(code) else { return (nil, "找不到文件夹 \(code.path)") }
+    private func readManifest(_ code: URL, name: String) -> (PluginManifest?, String?, nothingUsable: Bool) {
+        guard isDirectory(code) else { return (nil, "找不到文件夹 \(code.path)", false) }
         // GitHub 的目录叫 code,清单没写名字时用插件名
         let fallback = code.path == folder(name).appendingPathComponent("code").path ? name : code.lastPathComponent
         switch PluginDirectory(root: code).manifest(folderName: fallback) {
         case let .failure(error):
-            return (nil, error.message)
+            let nothingUsable = if case .nothingUsable = error { true } else { false }
+            return (nil, error.message, nothingUsable)
         case let .success(manifest) where manifest.name != name:
-            return (nil, "state.json 所在的目录叫「\(name)」,清单里的名字是「\(manifest.name)」,两个要一样。")
+            return (nil, "state.json 所在的目录叫「\(name)」,清单里的名字是「\(manifest.name)」,两个要一样。", false)
         case let .success(manifest):
-            return (manifest, nil)
+            return (manifest, nil, false)
         }
     }
 

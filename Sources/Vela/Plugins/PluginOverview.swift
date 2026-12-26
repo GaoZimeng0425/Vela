@@ -50,7 +50,8 @@ enum PluginOverview {
         return PluginInfo(
             id: plugin.name, title: record?.title ?? manifest?.title ?? plugin.name, version: manifest?.version,
             summary: manifest?.summary ?? "", enabled: record?.enabled ?? false, state: state(plugin, live),
-            problem: problem(plugin).map(live.redact), review: review(plugin), fingerprint: manifest?.fingerprint,
+            problem: problem(plugin).map(live.redact),
+            isUsable: !plugin.nothingUsable && manifest?.services.isEmpty != true, review: review(plugin), fingerprint: manifest?.fingerprint,
             commands: manifest?.services.map { live.redact(command($0)) } ?? [],
             actions: manifest?.services.flatMap(\.actions).map {
                 PluginActionInfo(name: $0.name, summary: $0.summary, suggested: $0.suggested)
