@@ -235,8 +235,8 @@ private struct ScheduleRow: View {
     }
 
     private func row(now: Date) -> some View {
-        // 状态行:谁写的、下次 / 已暂停 / 已结束、上次
-        let status = ([ScheduleStatus.author(schedule)]
+        // 状态行:Vela 动过的标出来(看这页的就是用户,自己写的不标)、下次 / 已暂停 / 已结束、上次
+        let status = ((schedule.byAgent ? [ScheduleStatus.author(schedule)] : [])
             + ScheduleStatus.parts(schedule, history: history, now: now, calendar: .current)).joined(separator: " · ")
         // 一次性的完了,暂停与继续都没有意义
         let finished = ScheduleStatus.isFinished(schedule, history: history, now: now, calendar: .current)
