@@ -296,7 +296,7 @@ struct PermissionAwareContext: RuntimeContextProviding {
         case .standard:
             nil
         case .autoApprove:
-            "权限档是「自动放行」:要确认的动作不问用户,直接做。"
+            "权限档是「自动放行」:高危动作(发送、删除、付款、改系统、往外传……)仍会问用户,其余直接做。"
         case .readOnly:
             "权限档是「只读规划」:现在只能看、不能动手——点击、打字、按键、跑脚本、跑快捷指令、退出应用都做不了,"
                 + "你和干活 Agent 手里都只有看屏幕、查控件、查应用、打开应用。要动手的事不要做、也不要派执行类的活;直接告诉用户现在是只读规划,"
