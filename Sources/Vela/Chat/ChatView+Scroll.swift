@@ -53,7 +53,6 @@ extension ChatView {
     private func glide(entering id: Int?, proxy: ScrollViewProxy) -> Bool {
         let scratch = scrollScratch
         scratch.jumpTask?.cancel() // 正跳向某一句时发出一句、点「回到最新」:改走这一段
-        scratch.rail.unpin()
         let started = scratch.glide.start(entering: id, shouldContinue: { scratch.follow.follows }) { ending in
             switch ending {
             case .arrived:
@@ -73,7 +72,6 @@ extension ChatView {
     /// 动画作废(换了一场对话、窗口重新出现)
     func stopGlide() {
         scrollScratch.jumpTask?.cancel()
-        scrollScratch.rail.unpin()
         scrollScratch.glide.cancel()
         scrollScratch.follow.glideEnded(now: .now)
     }
@@ -143,10 +141,13 @@ extension ChatView {
 @MainActor
 final class ScrollScratch {
     var follow = ChatScrollFollow() {
-        didSet { latest.update(follow.offersLatest) }
+        didSet {
+            latest.update(follow.offersLatest)
+            rail.setAtLatest(!follow.offersLatest)
+        }
     }
 
-    /// 「回到最新」出不出:跟着 `follow` 走
+    /// 「回到最新」出不出、指示条亮不亮最后一条:跟着 `follow` 走
     let latest = LatestOffer()
     let glide = ScrollGlide()
     /// 指示条认当前那一条

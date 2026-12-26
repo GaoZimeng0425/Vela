@@ -32,8 +32,7 @@ struct ChatWindowRailTests {
         return try #require(probe.list)
     }
 
-    /// 这一轮的顶离可视范围的顶还差多远(0 = 正停在顶栏底下)
-    /// 没排出来是 nil(轮询时会遇到,不能在这儿记失败)
+    /// 这一轮的顶离可视范围的顶还差多远(0 = 正停在顶栏底下);没排出来是 nil(轮询时会遇到,不能在这儿记失败)
     private func gap(_ probe: ChatWindowApprovalProbe, _ round: Int) throws -> CGFloat? {
         let list = try #require(probe.list), model = try rail(probe)
         let mark = try #require(model.marks.items.first { $0.summary.hasPrefix("第 \(round) 句") })
@@ -97,18 +96,35 @@ struct ChatWindowRailTests {
         }
     }
 
-    @Test("当前那一条跟着滚动走:停在底时是最后那几句之一,翻到顶是第一句")
+    @Test("当前那一条:停在底时是最后一句;往上翻按可视范围顶上那一行算,翻到顶是第一句")
     func currentFollowsScrolling() async throws {
         try await ChatMotion.run(reduced: true) {
             try await ChatWindowApprovalProbe.run(feed: ChatWindowFixture.conversation(rounds: 12)) { probe in
                 let list = try await opened(probe)
                 let model = try rail(probe)
-                let atEnd = try #require(model.marks.items.firstIndex { $0.id == model.currentID })
-                #expect(atEnd >= 7 && atEnd < 11, "\(atEnd)")
-                let above = try #require(try gap(probe, atEnd)), below = try #require(try gap(probe, atEnd + 1))
-                #expect(above <= 2 && below > 2, "\(above) \(below)")
+                await probe.settles { model.currentID == model.marks.items[11].id }
+                #expect(try #require(try gap(probe, 11)) > 2, "最后一轮没到顶上,亮它靠的是停在底")
+                ScrollGlide.place(list, at: list.contentView.bounds.minY - 200)
+                await probe.settles { model.currentID != model.marks.items[11].id }
+                let shown = try #require(model.marks.items.firstIndex { $0.id == model.currentID })
+                let above = try #require(try gap(probe, shown)), below = try #require(try gap(probe, shown + 1))
+                #expect(above <= 2 && below > 2, "\(shown) \(above) \(below)")
                 probe.scroll(list, to: .minY)
                 await probe.settles { model.currentID == model.marks.items[0].id }
+            }
+        }
+    }
+
+    @Test("内容不满一屏:停在最新,亮最后一句")
+    func shortConversationMarksTheLast() async throws {
+        try await ChatMotion.run(reduced: true) {
+            try await ChatWindowApprovalProbe.run(feed: ChatWindowFixture.conversation(rounds: 2),
+                                                  size: NSSize(width: 440, height: 800)) { probe in
+                await probe.settles { ticks(probe).count == 2 }
+                let model = try rail(probe)
+                await probe.settles { model.currentID == model.marks.items[1].id }
+                try await Task.sleep(for: .milliseconds(400))
+                #expect(model.currentID == model.marks.items[1].id)
             }
         }
     }
@@ -147,7 +163,7 @@ struct ChatWindowRailTests {
         }
     }
 
-    @Test("跳的路上发出一句:改走到最末,当前那一条照顶上认,不卡在要跳的那条上")
+    @Test("跳的路上发出一句:改走到最末,亮新发的那句,不接着跳过去")
     func sendingCancelsTheJump() async throws {
         try await ChatMotion.run(reduced: false) {
             let script = try MotionScript(rounds: 30)
@@ -155,12 +171,11 @@ struct ChatWindowRailTests {
                 let list = try await opened(probe)
                 let model = try rail(probe)
                 probe.click(try tick(probe, 1))
-                #expect(model.currentID == model.marks.items[1].id)
                 try script.say("新的一句")
                 await probe.settles { model.marks.items.count == 31 }
-                await probe.settles { abs(remaining(list)) < 2 && model.currentID != model.marks.items[1].id }
+                await probe.settles { abs(remaining(list)) < 2 && model.currentID == model.marks.items[30].id }
                 try await Task.sleep(for: .milliseconds(600))
-                #expect(model.currentID != model.marks.items[1].id && probe.item("回到最新") == nil)
+                #expect(model.currentID == model.marks.items[30].id && probe.item("回到最新") == nil)
             }
         }
     }

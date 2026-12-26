@@ -72,6 +72,21 @@ struct MessageRailTests {
         #expect(layout.fadesBottom == (layout.range.upperBound < 200))
     }
 
+    @Test("渐隐:没露全的那一头,靠边 4 条越往外越淡;露全的那头不淡")
+    func fading() {
+        let middle = MessageRail.Layout(count: 200, current: 100, maxHeight: 300)
+        let ends = [0, 1, 2, 3, 4].map { middle.opacity(at: middle.range.lowerBound + $0) }
+        #expect(ends == [0.25, 0.5, 0.75, 1, 1])
+        #expect(middle.opacity(at: middle.range.upperBound - 1) == 0.25)
+        let first = MessageRail.Layout(count: 200, current: 0, maxHeight: 300)
+        #expect(first.opacity(at: 0) == 1 && first.opacity(at: first.range.upperBound - 1) == 0.25)
+    }
+
+    @Test("间距的两档:常规 12、下限 6,同手机")
+    func pitches() {
+        #expect(MessageRail.pitch == 12 && MessageRail.minPitch == 6)
+    }
+
     @Test("不到两条、或地方连两格都放不下:不出")
     func hidden() {
         #expect(MessageRail.Layout(count: 1, current: 0, maxHeight: 300).range.isEmpty)

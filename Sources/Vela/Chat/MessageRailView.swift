@@ -41,10 +41,10 @@ private struct MessageRailColumn: View {
         VStack(spacing: 0) {
             ForEach(Array(layout.range), id: \.self) { index in
                 tick(index, isCurrent: index == current, isPointed: index == shown)
+                    .opacity(layout.opacity(at: index))
                     .frame(width: MessageRail.width, height: layout.pitch)
             }
         }
-        .mask(fade(layout))
         .contentShape(Rectangle())
         .onContinuousHover { phase in
             switch phase {
@@ -70,7 +70,7 @@ private struct MessageRailColumn: View {
         return Button { jump(marks[index].id) } label: {
             Capsule()
                 .fill(isCurrent || isPointed ? SurfaceColors.text : SurfaceColors.disabledText)
-                .frame(width: length, height: Self.thickness)
+                .frame(width: length, height: MessageRail.thickness)
                 .padding(.leading, DesignTokens.Spacing.xs)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -98,19 +98,6 @@ private struct MessageRailColumn: View {
             .accessibilityHidden(true)
     }
 
-    /// 只露一段时,没露全的那头渐隐
-    private func fade(_ layout: MessageRail.Layout) -> some View {
-        let edge = layout.height > 0 ? min(0.5, DesignTokens.Spacing.xxl / layout.height) : 0
-        return LinearGradient(stops: [
-            .init(color: .black.opacity(layout.fadesTop ? 0 : 1), location: 0),
-            .init(color: .black, location: edge),
-            .init(color: .black, location: 1 - edge),
-            .init(color: .black.opacity(layout.fadesBottom ? 0 : 1), location: 1),
-        ], startPoint: .top, endPoint: .bottom)
-    }
-
-    /// 线的粗细(没有对应的令牌)
-    private static let thickness: CGFloat = 2
     /// 浮层里那句话的宽:最窄的窗口(360)里也放得下
     private static let previewWidth: CGFloat = 240
 }

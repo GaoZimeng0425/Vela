@@ -10,13 +10,17 @@ import SwiftUI
 enum MessageRail {
     /// 一句话一格:常规的高、压缩到的下限、点得到的宽
     static let pitch = DesignTokens.Spacing.md
-    static let minPitch = DesignTokens.Spacing.sm
+    static let minPitch = DesignTokens.Spacing.xs + thickness
+    /// 线的粗细(没有对应的令牌)
+    static let thickness: CGFloat = 2
+    /// 只露一段时,没露全的那头靠边这么多条越往外越淡
+    static let fadeSteps = 4
     /// 正文从离左边 18 起:热区只压进去 2
     static let width = DesignTokens.Spacing.xl
     /// 整列最多占可视范围的几成
     static let heightShare: CGFloat = 0.6
     /// 开头那句话最多留几个字(浮层里只摆两行,读屏也念它)
-    static let summaryLength = 80
+    static let summaryLength = 60
 
     struct Mark: Equatable, Identifiable {
         /// 那句话的行号,也是它那一轮的号
@@ -72,6 +76,13 @@ enum MessageRail {
 
         var height: CGFloat { pitch * CGFloat(range.count) }
 
+        /// 第 `index` 条有多实
+        func opacity(at index: Int) -> Double {
+            let fromTop = fadesTop ? index - range.lowerBound + 1 : MessageRail.fadeSteps
+            let fromBottom = fadesBottom ? range.upperBound - index : MessageRail.fadeSteps
+            return Double(min(fromTop, fromBottom, MessageRail.fadeSteps)) / Double(MessageRail.fadeSteps)
+        }
+
         init(count: Int, current: Int, maxHeight: CGFloat) {
             let fitting = max(0, Int(maxHeight / MessageRail.minPitch))
             let shown = count < 2 || fitting < 2 ? 0 : min(count, fitting)
@@ -94,8 +105,8 @@ final class MessageRailModel {
     var hovered: Int?
     @ObservationIgnored private(set) var marks = MessageRail.Marks()
     @ObservationIgnored private let anchors = NSHashTable<MessageRailAnchorView>.weakObjects()
-    /// 点了某一条之后认它:最后一轮停不到顶上,只看顶上那一行的话点了它亮的还是前一条。列表一挪开就作废
-    @ObservationIgnored private var pinned: (id: Int, offset: CGFloat?)?
+    /// 列表停在底(「回到最新」不该出的那个判定):亮最后一条。内容不满一屏、点了停不到顶上的最后一轮都靠它
+    @ObservationIgnored private var isAtLatest = true
     @ObservationIgnored private var updatePending = false
 
     func setMarks(_ marks: MessageRail.Marks) {
@@ -110,21 +121,9 @@ final class MessageRailModel {
         anchors.allObjects.first { $0.turn == turn && $0.isLaidOut(in: list) }?.top(in: list)
     }
 
-    /// 要跳到 `id` 了:路上就认它
-    func pin(_ id: Int) {
-        pinned = (id, nil)
-        show(id)
-    }
-
-    /// 不跳了(改走别的滚动、用户接手):照顶上那一行认
-    func unpin() {
-        pinned = nil
-        setNeedsUpdate()
-    }
-
-    /// 跳到了,停在 `offset`
-    func arrived(at offset: CGFloat) {
-        pinned = pinned.map { ($0.id, offset) }
+    func setAtLatest(_ value: Bool) {
+        guard isAtLatest != value else { return }
+        isAtLatest = value
         setNeedsUpdate()
     }
 
@@ -139,14 +138,10 @@ final class MessageRailModel {
     }
 
     private func update() {
+        guard !isAtLatest else { return show(marks.items.last?.id) }
         guard let list = anchors.allObjects.lazy.compactMap(\.enclosingScrollView).first else { return }
-        let offset = list.contentView.bounds.minY
-        if let pinned {
-            guard let stopped = pinned.offset, abs(stopped - offset) > 1 else { return show(pinned.id) }
-            self.pinned = nil
-        }
         // 可视范围顶上那一行;差半个点到一个点也算停在那儿
-        let line = offset + list.contentInsets.top + 2
+        let line = list.contentView.bounds.minY + list.contentInsets.top + 2
         let above = anchors.allObjects.filter { $0.isLaidOut(in: list) }.map { (turn: $0.turn, top: $0.top(in: list)) }
             .filter { $0.top <= line }
         show(marks.owner(of: above.max { $0.top < $1.top }?.turn))
