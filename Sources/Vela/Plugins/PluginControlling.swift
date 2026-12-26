@@ -46,6 +46,8 @@ struct PluginInfo: Sendable, Equatable, Identifiable {
     let state: PluginState
     /// 清单读不出、文件夹不见了这类:开不了,原因给用户看
     let problem: String?
+    /// false = 插件没坏,只是没有 Vela 能用的东西,或带的是这一版还接不了的工具、技能;`problem` 里有原因。列表把它们收成一行
+    let isUsable: Bool
     /// 开之前要先给用户看一眼的原因;nil = 不用看,直接开关
     let review: PluginReview?
     /// 现在这份清单要跑的东西的指纹;认可时原样带回来。清单读不出是 nil
