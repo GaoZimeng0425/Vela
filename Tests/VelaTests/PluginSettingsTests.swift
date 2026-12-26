@@ -9,12 +9,15 @@ import TestWaits
 private actor FakePlugins: PluginControlling {
     var repositories: [PluginRepositoryInfo]
     var failure: PluginControlError?
+    /// 只让开关那一步失败
+    var enableFailure: PluginControlError?
     var change = PluginRepositoryChange(id: .github("a/b"), added: ["slack"])
     private(set) var calls: [String] = []
     private(set) var edits: [PluginEdit] = []
 
-    init(_ repositories: [PluginRepositoryInfo] = [], failure: String? = nil) {
+    init(_ repositories: [PluginRepositoryInfo] = [], failure: String? = nil, enableFailure: String? = nil) {
         self.repositories = repositories
+        self.enableFailure = enableFailure.map { PluginControlError(message: $0) }
         self.failure = failure.map { PluginControlError(message: $0) }
     }
 
@@ -29,7 +32,12 @@ private actor FakePlugins: PluginControlling {
     func add(_ address: String) -> Result<PluginRepositoryChange, PluginControlError> { answer("add \(address)", change) }
     func update(_: PluginRepositoryID) -> Result<PluginRepositoryChange, PluginControlError> { answer("update", change) }
     func remove(_: PluginRepositoryID) -> Result<Void, PluginControlError> { answer("remove", ()) }
-    func setEnabled(_ enabled: Bool, plugin: String) -> Result<Void, PluginControlError> { answer("\(enabled) \(plugin)", ()) }
+    func setEnabled(_ enabled: Bool, plugin: String) -> Result<Void, PluginControlError> {
+        let result = answer("\(enabled) \(plugin)", ())
+        if let enableFailure { return .failure(enableFailure) }
+        return result
+    }
+
     func save(_ edit: PluginEdit, plugin: String) -> Result<Void, PluginControlError> {
         edits.append(edit)
         return answer("save \(plugin)", ())
@@ -76,7 +84,7 @@ struct PluginStatusTextTests {
         (info(), "正在启动…"),
         (info(state: .launched(at: now.addingTimeInterval(-3), lostAt: nil)), "正在启动…"),
         (info(state: .launched(at: now.addingTimeInterval(-30), lostAt: nil), actions: [act]), "已启动,还没接入"),
-        (info(state: .launched(at: now.addingTimeInterval(-30), lostAt: nil)), "已启动,还没报过事"),
+        (info(state: .launched(at: now.addingTimeInterval(-30), lostAt: nil)), "在运行,还没报过事"),
         (info(state: .connected(services: 1), actions: [act, asked]), "已接入 · 1 个工具"),
         (info(state: .connected(services: 1)), "已接入"),
         (info(state: .failed(PluginFailure(reason: "端口被占用", retryAt: now.addingTimeInterval(7.2), attempt: 2))),
@@ -117,6 +125,19 @@ struct PluginStatusTextTests {
 }
 
 struct PluginDraftTests {
+    @Test("空格子里的灰字:默认值、必填、可不填;敏感的默认值不写出来")
+    @MainActor
+    func prompts() {
+        func prompt(_ parameter: PluginParameter) -> String {
+            PluginParameterField(parameter: parameter, isStored: false,
+                                 draft: .constant(PluginDraft(info(), defaultAgent: "main"))).prompt
+        }
+        #expect(prompt(parameter("a", defaultValue: .number(15))) == "15")
+        #expect(prompt(parameter("a", required: true)) == "必填")
+        #expect(prompt(parameter("a")) == "可不填")
+        #expect(prompt(parameter("a", required: true, sensitive: true, defaultValue: .string("s"))) == "必填")
+    }
+
     @Test("样例清单读得出参数:界面预览与出图靠它")
     func sampleParameters() {
         #expect(SamplePlugins.parameters.map(\.key).sorted() == ["channels", "interval", "token"])
@@ -200,6 +221,31 @@ struct PluginSettingsModelTests {
         let fake = FakePlugins()
         #expect(await PluginSettingsModel(plugins: fake).save(edit, plugin: "p") == nil)
         #expect(await fake.edits == [edit])
+    }
+
+    @Test("缺参数时拨开关弹出的那张:存好接着打开")
+    func saveThenEnable() async {
+        let fake = FakePlugins()
+        #expect(await PluginSettingsModel(plugins: fake).saveAndEnable(PluginEdit(values: [:], agents: []), plugin: "p") == nil)
+        #expect(await fake.calls == ["save p", "true p"])
+    }
+
+    @Test("存不上就不去打开;打开失败时说参数已经存了")
+    func saveThenEnableFailures() async {
+        let edit = PluginEdit(values: [:], agents: [])
+        let unsaved = FakePlugins(failure: "写不进")
+        #expect(await PluginSettingsModel(plugins: unsaved).saveAndEnable(edit, plugin: "p") == "写不进")
+        #expect(await unsaved.calls == ["save p"])
+        let unopened = FakePlugins(enableFailure: "起不来")
+        let reason = await PluginSettingsModel(plugins: unopened).saveAndEnable(edit, plugin: "p")
+        #expect(reason == "参数已经存好了,没打开成:起不来")
+        #expect(await unopened.edits == [edit])
+    }
+
+    @Test func confirmButtonTitle() {
+        #expect(PluginDialog.confirmTitle(review: .firstOpen, enables: true) == "打开")
+        #expect(PluginDialog.confirmTitle(review: nil, enables: true) == "保存并打开")
+        #expect(PluginDialog.confirmTitle(review: nil, enables: false) == "保存")
     }
 
     @Test func updateAndRemoveLeaveNotes() async {

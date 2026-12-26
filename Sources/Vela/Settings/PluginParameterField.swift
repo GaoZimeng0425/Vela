@@ -11,6 +11,12 @@ struct PluginParameterField: View {
     private var key: String { parameter.key }
     private var label: String { parameter.required ? "\(parameter.title)(必填)" : parameter.title }
 
+    /// 空格子里的灰字:让人看得出能填。敏感的默认值不往外写
+    var prompt: String {
+        if !parameter.sensitive, let value = parameter.defaultValue?.text, !value.isEmpty { return value }
+        return parameter.required ? "必填" : "可不填"
+    }
+
     /// 作者的说明,接上范围、默认值、多值写法
     var hint: String {
         var parts = [parameter.summary]
@@ -40,11 +46,11 @@ struct PluginParameterField: View {
         } else if let options = parameter.options {
             Hinted(hint: hint) { choices(options) }
         } else if parameter.multiple {
-            LongField(name: label, text: text, lines: 2...6, hint: hint)
+            LongField(name: label, text: text, lines: 2...6, hint: hint, prompt: prompt)
         } else if parameter.type == .directory || parameter.type == .file {
             Hinted(hint: hint) { path }
         } else {
-            Hinted(hint: hint) { TextField(label, text: text) }
+            Hinted(hint: hint) { TextField(label, text: text, prompt: Text(prompt)) }
         }
     }
 
@@ -64,7 +70,8 @@ struct PluginParameterField: View {
                     .accessibilityLabel("清空「\(parameter.title)」")
             }
         } else {
-            SecureField(label, text: Binding(get: { draft.secrets[key] ?? "" }, set: { draft.secrets[key] = $0 }))
+            SecureField(label, text: Binding(get: { draft.secrets[key] ?? "" }, set: { draft.secrets[key] = $0 }),
+                        prompt: Text(prompt))
         }
     }
 
@@ -87,7 +94,7 @@ struct PluginParameterField: View {
 
     private var path: some View {
         HStack(spacing: DesignTokens.Spacing.sm) {
-            TextField(label, text: text)
+            TextField(label, text: text, prompt: Text(prompt))
             Button("选择…") {
                 if let picked = PluginPaths.pick(directory: parameter.type == .directory) { draft.texts[key] = picked }
             }

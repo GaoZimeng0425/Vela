@@ -22,12 +22,13 @@ struct PluginsSettingsForm: View {
 
     private enum Sheet: Identifiable {
         case add
-        case plugin(PluginInfo)
+        /// `enables`:拨开关时弹出来的
+        case plugin(PluginInfo, enables: Bool)
 
         var id: String {
             switch self {
             case .add: "add"
-            case .plugin(let plugin): "plugin-\(plugin.id)"
+            case .plugin(let plugin, _): "plugin-\(plugin.id)"
             }
         }
     }
@@ -46,7 +47,7 @@ struct PluginsSettingsForm: View {
             }
             ForEach(model.repositories) { repository in
                 PluginRepositorySection(model: model, repository: repository,
-                                        open: { sheet = .plugin($0) }, remove: { removal = repository })
+                                        open: { sheet = .plugin($0, enables: $1) }, remove: { removal = repository })
             }
             Section {
                 Button("添加仓库…") { sheet = .add }
@@ -58,7 +59,8 @@ struct PluginsSettingsForm: View {
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .add: AddRepositoryDialog(model: model)
-            case .plugin(let plugin): PluginDialog(model: model, plugin: plugin, agents: choices(for: plugin))
+            case .plugin(let plugin, let enables):
+                PluginDialog(model: model, plugin: plugin, agents: choices(for: plugin), enables: enables)
             }
         }
         .confirmationDialog(removal.map { "移除「\($0.title)」?" } ?? "",
@@ -81,7 +83,8 @@ struct PluginsSettingsForm: View {
 struct PluginRepositorySection: View {
     @ObservedObject var model: PluginSettingsModel
     let repository: PluginRepositoryInfo
-    let open: (PluginInfo) -> Void
+    /// 第二个值:是不是拨开关带出来的
+    let open: (PluginInfo, Bool) -> Void
     let remove: () -> Void
 
     private var isBusy: Bool { model.busy.contains(repository.id) }
@@ -94,10 +97,10 @@ struct PluginRepositorySection: View {
 
     private func row(_ plugin: PluginInfo) -> some View {
         PluginRow(plugin: plugin, isOn: model.isOn(plugin), isSwitching: model.switching[plugin.id] != nil,
-                  failure: model.rowErrors[plugin.id], open: { open(plugin) }) { enabled in
+                  failure: model.rowErrors[plugin.id], open: { open(plugin, false) }) { enabled in
             // 没认可过命令、或还差参数:不直接开,先给他看弹窗
             if enabled, plugin.needsDialogToEnable {
-                open(plugin)
+                open(plugin, true)
             } else {
                 Task { await model.setEnabled(enabled, plugin: plugin.id) }
             }

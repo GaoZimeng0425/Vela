@@ -19,20 +19,28 @@ struct PluginDialog: View {
     /// 打开弹窗那一刻的样子:「打开」认可的就是这里列出来的命令
     let plugin: PluginInfo
     let agents: [PluginAgentChoice]
+    /// 是拨开关时弹出来的:存好接着打开
+    var enables = false
     @State private var draft: PluginDraft
     @State private var failure: String?
     @State private var log: [String] = []
     @Environment(\.dismiss) private var dismiss
 
-    init(model: PluginSettingsModel, plugin: PluginInfo, agents: [PluginAgentChoice]) {
+    init(model: PluginSettingsModel, plugin: PluginInfo, agents: [PluginAgentChoice], enables: Bool = false) {
         self.model = model
         self.plugin = plugin
         self.agents = agents
+        self.enables = enables
         _draft = State(initialValue: PluginDraft(plugin, defaultAgent: AgentProfile.mainID))
     }
 
+    static func confirmTitle(review: PluginReview?, enables: Bool) -> String {
+        if review != nil { return "打开" }
+        return enables ? "保存并打开" : "保存"
+    }
+
     private var problems: [String] {
-        return draft.problems(plugin.parameters, stored: plugin.stored, kind: PluginPaths.kind)
+        draft.problems(plugin.parameters, stored: plugin.stored, kind: PluginPaths.kind)
             + (model.changedSinceOpened(plugin) ? ["要跑的东西刚变了,关掉重新看一眼"] : [])
             + (failure.map { [$0] } ?? [])
     }
@@ -42,7 +50,7 @@ struct PluginDialog: View {
                     isSaving: model.saving, problems: problems,
                     cancel: { dismiss() }, save: { Task { await confirm() } },
                     sectioned: true, nextStep: plugin.problem,
-                    confirmTitle: plugin.review != nil ? "打开" : "保存",
+                    confirmTitle: Self.confirmTitle(review: plugin.review, enables: enables),
                     confirmsOnReturn: plugin.review == nil) {
             PluginDialogSections(plugin: plugin, agents: agents, draft: $draft, log: log,
                                  restart: { Task { await restart() } })
@@ -53,7 +61,11 @@ struct PluginDialog: View {
     }
 
     private func confirm() async {
-        failure = await model.save(draft.edit(for: plugin, approving: plugin.review != nil), plugin: plugin.id)
+        let edit = draft.edit(for: plugin, approving: plugin.review != nil)
+        // 带认可的那次保存本来就连着打开
+        failure = enables && plugin.review == nil
+            ? await model.saveAndEnable(edit, plugin: plugin.id)
+            : await model.save(edit, plugin: plugin.id)
         if failure == nil { dismiss() }
     }
 

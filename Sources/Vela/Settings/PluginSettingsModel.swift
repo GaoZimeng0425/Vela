@@ -66,6 +66,15 @@ final class PluginSettingsModel: ObservableObject {
         return error.message
     }
 
+    /// 拨开关时缺参数弹出来的那张:存好接着打开。nil = 都成了
+    func saveAndEnable(_ edit: PluginEdit, plugin: String) async -> String? {
+        if let failure = await save(edit, plugin: plugin) { return failure }
+        let result = await plugins.setEnabled(true, plugin: plugin)
+        await refresh()
+        guard case .failure(let error) = result else { return nil }
+        return "参数已经存好了,没打开成:\(error.message)"
+    }
+
     func restart(_ plugin: String) async {
         await plugins.restart(plugin)
         await refresh()

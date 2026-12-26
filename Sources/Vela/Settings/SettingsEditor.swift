@@ -42,9 +42,11 @@ struct EditorFrame<Fields: View>: View {
             .navigationTitle(title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消", action: cancel) }
-                // `.confirmationAction` 与 `.primaryAction` 的按钮系统都会配上回车;不要回车的放 `.destructiveAction`
-                ToolbarItem(placement: confirmsOnReturn ? .confirmationAction : .destructiveAction) {
-                    Button(confirmTitle, action: save).disabled(!problems.isEmpty || nextStep != nil || isSaving)
+                ToolbarItem(placement: .confirmationAction) {
+                    // 这个位置系统默认配回车;不要的明说不配
+                    Button(confirmTitle, action: save)
+                        .keyboardShortcut(confirmsOnReturn ? KeyboardShortcut.defaultAction : nil)
+                        .disabled(!problems.isEmpty || nextStep != nil || isSaving)
                 }
             }
         }
@@ -89,6 +91,8 @@ struct LongField: View {
     /// 等宽字体(代码、一行一条的清单)
     var monospaced = false
     let hint: String
+    /// 空格子里的灰字;不给就用名字
+    var prompt: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
@@ -96,7 +100,7 @@ struct LongField: View {
                 .font(DesignTokens.Typography.caption)
                 .foregroundStyle(SurfaceColors.secondaryText)
             // 名字只当格子里的占位:表单会给带名字的格子排一个左边的名字,这里把它藏掉
-            TextField(name, text: $text, axis: .vertical)
+            TextField(name, text: $text, prompt: prompt.map { Text($0) }, axis: .vertical)
                 .labelsHidden()
                 .lineLimit(lines)
                 .multilineTextAlignment(.leading)

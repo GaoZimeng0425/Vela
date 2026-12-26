@@ -34,6 +34,14 @@ struct PluginSettingsSnapshotTests {
                                   added: SamplePlugins.largeChange, submit: {})
         }.formStyle(.grouped)
         try await picture(added, "added-many", 480, 520, dark: dark)
+        // 一个都没填的头一次打开:格子得看得出能填
+        let blank = SamplePlugins.plugin("slack", "Slack", enabled: false, state: .off, review: .firstOpen,
+                                         parameters: SamplePlugins.parameters)
+        let fields = Form {
+            PluginDialogSections(plugin: blank, agents: agents,
+                                 draft: .constant(PluginDraft(blank, defaultAgent: "main")), log: [], restart: {})
+        }.formStyle(.grouped)
+        try await picture(fields, "first-blank", 540, 1100, dark: dark)
         try await picture(AddRepositoryDialog(model: PluginSettingsModel(plugins: SamplePlugins())), "add", 480, 320, dark: dark)
     }
 

@@ -48,7 +48,9 @@ struct PluginStatusText: Equatable {
     private static func launched(_ plugin: PluginInfo, at: Date, lostAt: Date?, now: Date) -> PluginStatusText {
         if let lostAt { return PluginStatusText("断开了(\(clock(lostAt))),进程还在", .attention) }
         if now.timeIntervalSince(at) < startingWindow { return PluginStatusText("正在启动…", .quiet) }
-        return PluginStatusText(plugin.actions.isEmpty ? "已启动,还没报过事" : "已启动,还没接入", .attention)
+        // 只报事的好几天没事可报是常事,不算要人留意
+        if plugin.actions.isEmpty { return PluginStatusText("在运行,还没报过事", .quiet) }
+        return PluginStatusText("已启动,还没接入", .attention)
     }
 
     private static func failed(_ failure: PluginFailure, now: Date) -> PluginStatusText {
