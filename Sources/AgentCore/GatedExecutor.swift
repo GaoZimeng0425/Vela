@@ -68,13 +68,12 @@ public actor GatedExecutor: ToolExecuting {
         if let permissions {
             // 档位与清单一次拿齐:分两次拿,中间被改了就对不上是按哪一份放的行
             let settings = permissions.snapshot()
-            if settings.mode == .autoApprove {
-                for item in items { await report(call, item.ask, outcome: .autoApproved) }
-                return .run
-            }
             remaining = []
             for item in items {
-                if let matched = item.rule.alwaysMatch(item.ask, allowed: settings.rules) {
+                // 自动放行档:只有改 Vela 自己的配置还要问(ADR-0025 第 10 节)
+                if settings.mode == .autoApprove, item.ask.kind.key != ScriptRule.configKey {
+                    await report(call, item.ask, outcome: .autoApproved)
+                } else if let matched = item.rule.alwaysMatch(item.ask, allowed: settings.rules) {
                     await report(call, ruleID: matched, reason: Self.text(item.ask), outcome: .alwaysAllowed)
                 } else {
                     remaining.append(item)

@@ -11,7 +11,7 @@ struct AlwaysAllowSettingsPage: View {
         Form {
             Section {
                 Text("权限档在对话窗口输入框下方切换:只读规划(只留看屏、查控件、查应用、打开应用)、"
-                    + "标准(要确认的动作弹审批卡)、自动放行(要确认的也不问)。重启后仍是上次选的。"
+                    + "标准(要确认的动作弹审批卡)、自动放行(要确认的也不问,只有改 Vela 自己的配置还问)。重启后仍是上次选的。"
                     + "这一档和下面的清单,对哪种来源起头的任务都一样算,Webhook 与定时也在内。")
                     .font(DesignTokens.Typography.body)
             } header: {

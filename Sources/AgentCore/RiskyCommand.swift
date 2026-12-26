@@ -1,7 +1,7 @@
 import Foundation
 
 /// 命令踩中的危险类(ADR-0025 第 9 节第 5 条)
-public enum CommandRisk: String, CaseIterable, Sendable { case delete, system, remote, exfil, opaque, ui }
+public enum CommandRisk: String, CaseIterable, Sendable { case delete, system, config, remote, exfil, opaque, ui }
 
 /// 命令归类(纯函数)。挡的是误操作和直白的注入,挡不住存心绕的(ADR-0025 第 9.3 节)
 public enum RiskyCommand {
@@ -18,6 +18,7 @@ public enum RiskyCommand {
             risks.insert(.opaque)
         }
         if deletesInCode(stripped, segments) { risks.insert(.delete) }
+        if editsOwnPrograms(stripped, segments) { risks.insert(.config) }
         // 密钥标记看原文:写在提交说明里的也会换成真密钥
         if command.contains("⟦secret:") { risks.insert(.exfil) }
         for inner in embeddedCommands(stripped, quoted) { risks.formUnion(Self.risks(in: inner)) }

@@ -97,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppEnvironment.shared.agents.releasePowerForExit()
         // 停掉 hooks.json 的监视(自动重读)
         AppEnvironment.shared.hooks.stopWatching()
+        AppEnvironment.shared.configReloader.stopWatching()
         // 断开 Webhook 连接、撤定时闹钟,最多等 1 秒
         AppEnvironment.shared.triggers.stopForExit(timeout: 1)
         // 断开全部 MCP server(本地进程收掉),最多等 2 秒(ADR-0018)
