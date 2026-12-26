@@ -33,6 +33,8 @@ final class ScrollGlide {
         var elapsed: TimeInterval = 0
         var previous: TimeInterval?
         var carriedUntil: TimeInterval = -.infinity
+        /// 走到哪儿:nil 是走到最末
+        var destination: (@MainActor (NSScrollView) -> CGFloat?)?
         let shouldContinue: @MainActor () -> Bool
         let end: @MainActor (Ending) -> Void
     }
@@ -47,6 +49,9 @@ final class ScrollGlide {
     private var liveScroll: NSObjectProtocol?
     private var wheelMonitor: Any?
 
+    /// 消息列表的滚动视图
+    var list: NSScrollView? { anchor?.enclosingScrollView }
+
     /// 能走动画:窗口在屏上、系统没开「减少动态效果」
     private var scrollView: NSScrollView? {
         guard !ReducedMotion.isOn(), let scroll = anchor?.enclosingScrollView, scroll.window?.isVisible == true else { return nil }
@@ -54,13 +59,13 @@ final class ScrollGlide {
     }
 
     /// 开始走。走不了(见 scrollView)交回假,调用方照旧瞬时到位。`shouldContinue` 每拍问一次
-    func start(entering id: Int?, shouldContinue: @escaping @MainActor () -> Bool,
-               end: @escaping @MainActor (Ending) -> Void) -> Bool {
+    func start(entering id: Int? = nil, to destination: (@MainActor (NSScrollView) -> CGFloat?)? = nil,
+               shouldContinue: @escaping @MainActor () -> Bool, end: @escaping @MainActor (Ending) -> Void) -> Bool {
         cancel()
         guard let scroll = scrollView, let anchor else { return false }
         if let id { entrance.begin(id) }
         hold(scroll)
-        run = Run(shouldContinue: shouldContinue, end: end)
+        run = Run(destination: destination, shouldContinue: shouldContinue, end: end)
         watchHand(on: scroll)
         let clock = makeClock()
         self.clock = clock
@@ -83,7 +88,9 @@ final class ScrollGlide {
     /// 走着时的一个滚轮事件:用户新拨的一下就交给他,惯性余拍记一笔(它带出来的位移不算用户)。交回怎么处置这个事件
     @discardableResult
     func wheel(_ input: WheelInput) -> WheelInput.Verdict {
-        guard run != nil else { return .ignore }
+        guard let current = run else { return .ignore }
+        var input = input
+        input.bothWays = current.destination != nil // 跳到某一句时两个方向的拨动都算接手
         switch input.verdict {
         case .takeOver: handTookOver()
         case .swallow:
@@ -133,9 +140,15 @@ final class ScrollGlide {
         guard var path = run?.path else { return nil }
         let clip = scroll.contentView
         let content = scroll.documentView?.frame.height ?? 0
-        let offset = clip.bounds.minY, target = Self.end(of: scroll)
+        let offset = clip.bounds.minY
+        var target = Self.end(of: scroll)
+        if let destination = run?.destination {
+            guard let wanted = destination(scroll) else { return .arrived } // 目标那一行不在了
+            target = Self.clamped(wanted, in: scroll)
+        }
         let viewport = clip.bounds.height - scroll.contentInsets.top - scroll.contentInsets.bottom
-        let carried = time <= (run?.carriedUntil ?? -.infinity)
+        // 走向某一句时可能是往上走,系统改估值带出来的往回认不准,只认手势与滚轮
+        let carried = run?.destination != nil || time <= (run?.carriedUntil ?? -.infinity)
         switch path.step(offset: offset, target: target, content: content, viewport: viewport, progress: progress, carried: carried) {
         case .userTookOver(let from):
             return .userTookOver(from: from, to: offset, distanceToEnd: target - offset)
@@ -176,6 +189,23 @@ final class ScrollGlide {
             clip.scroll(to: point)
             scroll.reflectScrolledClipView(clip)
         }
+    }
+
+    /// 直接摆到 `offset`(超出滚得到的范围就停在头上)
+    static func place(_ scroll: NSScrollView, at offset: CGFloat) {
+        let clip = scroll.contentView
+        let next = clamped(offset, in: scroll)
+        guard abs(next - clip.bounds.minY) > 0.5 else { return }
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: next))
+        scroll.reflectScrolledClipView(clip)
+    }
+
+    static func isAtEnd(_ scroll: NSScrollView) -> Bool {
+        end(of: scroll) - scroll.contentView.bounds.minY <= ChatScrollFollow.atEndTolerance
+    }
+
+    private static func clamped(_ offset: CGFloat, in scroll: NSScrollView) -> CGFloat {
+        min(max(offset, -scroll.contentInsets.top), end(of: scroll))
     }
 
     /// 滚到最末时的偏移(内容不满一屏时停在顶上)
