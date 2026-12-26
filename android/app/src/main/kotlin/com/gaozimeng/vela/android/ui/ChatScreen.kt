@@ -221,6 +221,14 @@ fun ChatScreen(
             )
         }
 
+        // 左边缘的用户消息指示条:只占可视的对话区,顶栏、放行卡与输入条、小卡都盖在它上面
+        MessageRail(
+            scroll = scroll,
+            feed = feed,
+            onJump = { scope.launch { scroll.jumpTo(it) } },
+            modifier = Modifier.fillMaxSize().then(behindPicker).padding(top = topClear, bottom = bottomClear),
+        )
+
         LatestPill(
             visible = awayFromLatest,
             onClick = { scope.launch { scroll.glideToLatest() } },

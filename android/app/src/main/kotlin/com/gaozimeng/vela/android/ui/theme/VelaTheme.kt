@@ -154,6 +154,12 @@ const val PRESSED_ALPHA = 0.65f
 /** 状态点这一粒圆的大小(DESIGN.md「状态点」;1pt 在手机上读作 1dp) */
 val StatusDotSize: Dp = 7.dp
 
+/** 对话页左边缘用户消息指示条的触摸带宽(ui/MessageRail.kt);画着的短横线在页面左留白之内 */
+val RailBandWidth: Dp = 28.dp
+
+/** 指示条短横线的粗细;长短与间距取间距刻度 */
+val RailBarThickness: Dp = 2.dp
+
 /** 细边与受光那一道的宽度(DESIGN.md「Elevation & Depth」;1pt 在手机上读作 1dp) */
 val Hairline: Dp = 1.dp
 
