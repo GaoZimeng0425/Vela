@@ -5,13 +5,13 @@ import com.gaozimeng.vela.android.net.ConversationStream
 import com.gaozimeng.vela.android.net.FakeConversationMac
 import com.gaozimeng.vela.android.net.FakeMeta
 import com.gaozimeng.vela.android.net.GrpcRemoteLink
+import com.gaozimeng.vela.android.net.stopClientsThenServer
 import io.grpc.Server
 import io.grpc.inprocess.InProcessChannelBuilder
 import io.grpc.inprocess.InProcessServerBuilder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -21,7 +21,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.util.concurrent.TimeUnit
 
 /**
  * 对话页的动作:发话的占位怎么上、怎么撤,失败的提示,停止,翻页只翻一次,展开与收起。
@@ -83,9 +82,7 @@ class ChatModelTest {
 
     @After
     fun stopEverything() {
-        scope.cancel()
-        server.shutdownNow()
-        server.awaitTermination(5, TimeUnit.SECONDS)
+        stopClientsThenServer(listOf(scope), server)
     }
 
     /** 发话:占位先上,Mac 收下就撤(真行随后从流上来,不按文字去对) */

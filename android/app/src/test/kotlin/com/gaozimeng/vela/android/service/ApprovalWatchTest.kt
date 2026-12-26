@@ -13,6 +13,7 @@ import com.gaozimeng.vela.android.net.approvalRequest
 import com.gaozimeng.vela.android.net.pendingEvent
 import com.gaozimeng.vela.android.net.resolvedEvent
 import com.gaozimeng.vela.android.net.snapshotEvent
+import com.gaozimeng.vela.android.net.stopClientsThenServer
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalEvent
 import com.gaozimeng.vela.android.proto.ApprovalRequest
@@ -24,7 +25,6 @@ import io.grpc.stub.StreamObserver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,7 +36,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.TimeUnit
 
 /**
  * 放行的常驻逻辑,对着进程内的假 Mac 钉住:配对过就自己起连接、开放行流接进放行中心;
@@ -117,9 +116,7 @@ class ApprovalWatchTest {
     @After
     fun stopEverything() {
         watch.stop()
-        scope.cancel()
-        server.shutdownNow()
-        server.awaitTermination(5, TimeUnit.SECONDS)
+        stopClientsThenServer(listOf(scope), server)
     }
 
     /** 配对上、流开起来、整份到了;[observer] 留着往流上推事件 */

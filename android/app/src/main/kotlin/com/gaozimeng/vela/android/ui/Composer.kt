@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
@@ -338,8 +339,9 @@ internal fun ComposerBar(
     // 底下留一档 lg,离键盘(或屏幕底)这么远
     Column(modifier.fillMaxWidth().padding(BottomBarMargins)) {
         // 命令弹窗、「+」菜单与换挡的小卡摆在输入条正上方,不占高度(floatAbove):开合时输入条和身后的消息都不挪位。
-        // 高度不够时输入条先拿够自己的(它不带 weight),小卡用剩下的、在里面滚
-        Box(Modifier.weight(1f, fill = false).floatAbove()) {
+        // 高度不够时输入条先拿够自己的(它不带 weight),小卡用剩下的、在里面滚。
+        // 几张都贴着底:上一张还在收、占着自己的高度时,新的一张不会先悬在上面、等它走了再掉下来
+        Box(Modifier.weight(1f, fill = false).floatAbove(), contentAlignment = Alignment.BottomStart) {
             CommandSheetPop(
                 open = open,
                 browsing = browsing,
