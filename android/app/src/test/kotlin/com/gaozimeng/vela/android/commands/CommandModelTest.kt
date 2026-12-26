@@ -6,6 +6,7 @@ import com.gaozimeng.vela.android.net.CommandClient
 import com.gaozimeng.vela.android.net.FakeCommandMac
 import com.gaozimeng.vela.android.net.FakeMeta
 import com.gaozimeng.vela.android.net.GrpcRemoteLink
+import com.gaozimeng.vela.android.net.stopClientsThenServer
 import com.gaozimeng.vela.android.proto.Effort
 import com.gaozimeng.vela.android.proto.EffortOption
 import com.gaozimeng.vela.android.proto.PermissionMode
@@ -16,7 +17,6 @@ import io.grpc.inprocess.InProcessServerBuilder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -26,7 +26,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.TimeUnit
 
 /**
  * 命令的执行与话:八条调用的重试规矩(读类与幂等写类重试一次,StartOver / Resume / Compact / Reload 不重试)、
@@ -78,9 +77,7 @@ class CommandModelTest {
 
     @After
     fun stopEverything() {
-        scope.cancel()
-        server.shutdownNow()
-        server.awaitTermination(5, TimeUnit.SECONDS)
+        stopClientsThenServer(listOf(scope), server)
     }
 
     /** /new:超时不自动重试(契约:做没做成看对话流,由用户再点) */

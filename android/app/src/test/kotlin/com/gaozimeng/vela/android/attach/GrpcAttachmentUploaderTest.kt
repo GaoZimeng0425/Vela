@@ -7,6 +7,7 @@ import com.gaozimeng.vela.android.chat.Uploaded
 import com.gaozimeng.vela.android.net.AttachmentClient
 import com.gaozimeng.vela.android.net.FakeAttachmentMac
 import com.gaozimeng.vela.android.net.RemoteSession
+import com.gaozimeng.vela.android.net.stopClientsThenServer
 import io.grpc.Server
 import io.grpc.inprocess.InProcessChannelBuilder
 import io.grpc.inprocess.InProcessServerBuilder
@@ -14,7 +15,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -69,9 +69,8 @@ class GrpcAttachmentUploaderTest {
 
     @After
     fun stop() {
-        scope.cancel()
+        stopClientsThenServer(listOf(scope), server)
         channel.shutdownNow()
-        server.shutdownNow()
     }
 
     private fun pick(
