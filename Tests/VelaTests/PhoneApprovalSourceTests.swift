@@ -55,7 +55,7 @@ struct PhoneApprovalSourceTests {
             return approvals.pending[0]
         }
 
-        /// 同上,整个请求由测试给(合了前台的卡)
+        /// 同上,整个请求由测试给(带范围、含前台)
         func show(_ taskID: String, _ request: ApprovalRequest) async throws -> TaskCardApprover.Pending {
             let waiting = Task { await approvals.approver(for: taskID).approve(request) }
             guard await TestWaits.first(of: approvals.$pending, where: { !$0.isEmpty }) != nil else {
@@ -106,19 +106,20 @@ struct PhoneApprovalSourceTests {
         // 手机答「始终允许」而这张卡没有可记的范围:不生效,请求仍挂着
         #expect(rig.source.answer(requestID: plain.requestID, decision: .always) == .alwaysNotOffered)
         #expect(rig.source.snapshot().pending.count == 1)
-        // 旧手机发来的「对话内同意」:现在没有任何卡给它,不生效;编号不认识的照旧按已结束
-        #expect(rig.source.answer(requestID: plain.requestID, decision: .conversation) == .conversationNotOffered)
-        #expect(rig.source.answer(requestID: "nobody", decision: .conversation) == .notPending)
+        // 编号不认识的照旧按已结束
+        #expect(rig.source.answer(requestID: "nobody", decision: .always) == .notPending)
         #expect(rig.source.snapshot().pending.count == 1)
         rig.answer(plain, .denied)
     }
 
-    @Test("含前台的卡下发 once_also_remembers;答「允许」按允许报")
-    func foregroundCardCarriesFlag() async throws {
+    @Test("只问前台的卡:「始终允许」照出、下发 once_also_remembers;答「允许」按只这一次报")
+    func foregroundCard() async throws {
         let rig = Rig()
         let card = try await rig.show(
             "t-1", ApprovalRequest(reason: "要用前台吗?", alwaysScope: "任何应用的前台操作", onceAlsoRemembers: true))
-        #expect(rig.source.snapshot().pending[0].onceAlsoRemembers)
+        let shown = rig.source.snapshot().pending[0]
+        #expect(shown.onceAlsoRemembers)
+        #expect(shown.alwaysScope == "「始终允许」以后不再问:任何应用的前台操作")
 
         #expect(rig.source.answer(requestID: card.requestID, decision: .allow) == .answered)
         guard case .resolved(let resolved) = rig.events[1].kind else {

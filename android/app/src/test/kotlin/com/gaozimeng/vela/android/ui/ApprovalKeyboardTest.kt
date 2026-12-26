@@ -44,7 +44,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowToast
 
-/** 整条命令没摆在眼前就点不到「放行」:键盘升着放不下、底部那一叠让开键盘、叠着时命令滚出去了的那张 */
+/** 整条命令没摆在眼前就点不到「允许」:键盘升着放不下、底部那一叠让开键盘、叠着时命令滚出去了的那张 */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [30], qualifiers = "w360dp-h640dp-port-xhdpi", fontScale = 1.3f)
@@ -86,7 +86,7 @@ class ApprovalKeyboardTest {
         keyboard(visible = true)
 
         compose.onNodeWithText("有 1 件等你放行,收起键盘再看").assertIsDisplayed()
-        compose.onNodeWithText("放行").assertDoesNotExist()
+        compose.onNodeWithText("允许").assertDoesNotExist()
         compose.onRoot().captureRoboImage("src/test/resources/roborazzi/ApprovalFoldedOverKeyboard.png")
 
         compose.mainClock.autoAdvance = false
@@ -95,12 +95,12 @@ class ApprovalKeyboardTest {
         compose.onNodeWithTag("composer-field", useUnmergedTree = true).assertIsNotFocused()
         compose.runOnUiThread { compose.activity.dispatchKeyboard(false) }
         compose.mainClock.advanceTimeBy(100)
-        compose.onNodeWithText("放行").performClick()
+        compose.onNodeWithText("允许").performClick()
         compose.mainClock.advanceTimeBy(100)
         assertEquals(emptyList<Any>(), app.answerer.answers)
 
         compose.mainClock.advanceTimeBy(1_500)
-        compose.onNodeWithText("放行").performClick()
+        compose.onNodeWithText("允许").performClick()
         compose.mainClock.advanceTimeBy(100)
         assertEquals(listOf("r" to ApprovalDecision.APPROVAL_DECISION_ALLOW), app.answerer.answers)
     }
@@ -135,13 +135,13 @@ class ApprovalKeyboardTest {
         val line = "有 1 件等你放行,收起键盘再看"
         compose.onNodeWithText(line).assertIsDisplayed()
         assertTrue("${bounds(line)}", bounds(line).bottom <= keyboardTop())
-        compose.onNodeWithText("放行").assertDoesNotExist()
+        compose.onNodeWithText("允许").assertDoesNotExist()
         compose.onRoot().performTouchInput { click(send) }
         settle()
         assertEquals(emptyList<Any>(), app.answerer.answers)
 
         keyboard(visible = false)
-        compose.onNodeWithText("放行").assertIsDisplayed()
+        compose.onNodeWithText("允许").assertIsDisplayed()
         compose.onNodeWithTag("note-field").assertTextContains("捎话里的半句")
     }
 
@@ -153,11 +153,11 @@ class ApprovalKeyboardTest {
         val line = "有 1 件等你放行,收起键盘再看"
         compose.onNodeWithText(line).assertIsDisplayed()
         assertTrue(bounds(line).bottom <= keyboardTop())
-        compose.onNodeWithText("放行").assertDoesNotExist()
+        compose.onNodeWithText("允许").assertDoesNotExist()
 
         compose.onNodeWithText(line).performClick()
         keyboard(visible = false)
-        compose.onNodeWithText("放行").assertExists()
+        compose.onNodeWithText("允许").assertExists()
         compose.onNodeWithTag("note-field").assertTextContains("捎话里的半句")
     }
 
@@ -178,7 +178,7 @@ class ApprovalKeyboardTest {
         }
         settle()
 
-        fun allow() = compose.onAllNodesWithText("放行")[0]
+        fun allow() = compose.onAllNodesWithText("允许")[0]
         fun scrollBy(dy: Float) {
             compose.onNodeWithTag("window").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, dy) }
             settle()

@@ -1,9 +1,7 @@
 package com.gaozimeng.vela.android.ui
 
 import android.widget.Toast
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,7 +60,7 @@ internal fun ApprovalAsked(
         color = VelaColors.primary,
         modifier = if (command.isEmpty()) watched else Modifier,
     )
-    ApprovalScopes(request)
+    ApprovalScope(request)
     if (command.isNotEmpty()) Box(watched) { ApprovalCommand(command) }
 }
 
@@ -74,30 +72,20 @@ private class Choice(
     val tint: Color = VelaColors.primary,
 )
 
-/** 这张卡给得出的几粒,次序照 Mac:拒绝 / 始终允许 / 本次一直同意 / 放行 */
+/** 这张卡给得出的几粒,次序照 Mac:拒绝 / 始终允许 / 允许;没有 always_scope(高危)就只有两头两粒 */
 private fun choicesOf(request: ApprovalRequest): List<Choice> =
     listOfNotNull(
         Choice(ApprovalDecision.APPROVAL_DECISION_DENY, "拒绝"),
         Choice(ApprovalDecision.APPROVAL_DECISION_ALWAYS, "始终允许", VelaColors.amberTint, VelaColors.amber)
             .takeIf { request.hasAlwaysScope() },
-        Choice(ApprovalDecision.APPROVAL_DECISION_ALLOW_CONVERSATION, "本次一直同意", tint = VelaColors.green)
-            .takeIf { request.hasConversationScope() },
-        Choice(ApprovalDecision.APPROVAL_DECISION_ALLOW, "放行", VelaColors.greenTint, VelaColors.green)
-            .takeUnless { request.onceNotOffered },
+        Choice(ApprovalDecision.APPROVAL_DECISION_ALLOW, "允许", VelaColors.greenTint, VelaColors.green),
     )
 
-/** 记多大范围,点之前看得到:一种一句,次序同按钮,整句显示不截断 */
+/** 「始终允许」记多大范围,点之前看得到:整句显示不截断 */
 @Composable
-private fun ApprovalScopes(request: ApprovalRequest) {
-    val scopes =
-        listOfNotNull(
-            request.alwaysScope.takeIf { request.hasAlwaysScope() },
-            request.conversationScope.takeIf { request.hasConversationScope() },
-        )
-    if (scopes.isEmpty()) return
-    Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp)) {
-        scopes.forEach { Text(text = it.withVisibleMarks(), style = VelaType.caption, color = VelaColors.primary) }
-    }
+private fun ApprovalScope(request: ApprovalRequest) {
+    if (!request.hasAlwaysScope()) return
+    Text(text = request.alwaysScope.withVisibleMarks(), style = VelaType.caption, color = VelaColors.primary)
 }
 
 /**
@@ -127,7 +115,7 @@ internal fun ApprovalActions(
         if (decision == ApprovalDecision.APPROVAL_DECISION_DENY) haptics.reject() else haptics.confirm()
         onAnswer(decision)
     }
-    PairedRows(modifier.fillMaxWidth().answerGate(gate)) {
+    EqualRow(modifier.fillMaxWidth().answerGate(gate)) {
         choicesOf(request).forEach { choice ->
             CapsuleButton(
                 text = choice.label,
@@ -142,34 +130,33 @@ internal fun ApprovalActions(
 }
 
 /**
- * 一行两个、平分宽度,落单的那个占满整行;只要有一个的内容半行放不下,就全部一个一行。
- * 量的是每个孩子不折行时要多宽,所以字号、屏宽怎么变都算得准。
+ * 几粒一行、平分宽度;只要有一个的内容分到的那一份放不下,就全部一个一行。
+ * 量的是每个孩子不折行时要多宽,所以粒数、字号、屏宽怎么变都算得准。
  */
 @Composable
-private fun PairedRows(
+private fun EqualRow(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     Layout(content = content, modifier = modifier) { measurables, constraints ->
         val gap = DesignTokens.Spacing.sm.dp.roundToPx()
         val width = constraints.maxWidth
-        val half = (width - gap) / 2
-        val pairs = measurables.all { it.maxIntrinsicWidth(Constraints.Infinity) <= half }
-        val rows =
-            measurables.chunked(if (pairs) 2 else 1).map { row ->
-                val each = (width - gap * (row.size - 1)) / row.size
-                row.map { it.measure(Constraints.fixedWidth(each)) }
+        val share = (width - gap * (measurables.size - 1)) / measurables.size.coerceAtLeast(1)
+        val inOneRow = measurables.all { it.maxIntrinsicWidth(Constraints.Infinity) <= share }
+        val each = Constraints.fixedWidth(if (inOneRow) share else width)
+        val placeables = measurables.map { it.measure(each) }
+        val height =
+            if (inOneRow) {
+                placeables.maxOfOrNull { it.height } ?: 0
+            } else {
+                placeables.sumOf { it.height } + gap * (placeables.size - 1)
             }
-        val heights = rows.map { row -> row.maxOf { it.height } }
-        layout(width, heights.sum() + gap * (rows.size - 1).coerceAtLeast(0)) {
+        layout(width, height) {
+            var x = 0
             var y = 0
-            rows.forEachIndexed { index, row ->
-                var x = 0
-                row.forEach {
-                    it.placeRelative(x, y)
-                    x += it.width + gap
-                }
-                y += heights[index] + gap
+            placeables.forEach {
+                it.placeRelative(x, y)
+                if (inOneRow) x += it.width + gap else y += it.height + gap
             }
         }
     }

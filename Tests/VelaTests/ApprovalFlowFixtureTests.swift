@@ -152,7 +152,7 @@ struct ApprovalFlowFixtureTests {
             // 开流之前就挂着一张:干活 Agent 的任务,带命令块与可记的范围
             try await show("t-1", reason: "执行命令?\ngit status -s --long", alwaysScope: "普通命令")
             try await open(client, note: "开流:首条是此刻在等的全部,已有一张挂着的卡")
-            try await step("在 Mac 上放行:结局写明是 Mac 答的", until: { self.approvals.pending.isEmpty }) {
+            try await step("在 Mac 上允许:结局写明是 Mac 答的", until: { self.approvals.pending.isEmpty }) {
                 let card = try #require(self.approvals.pending.first)
                 #expect(self.approvals.answer(requestID: card.requestID, decision: .allowed, from: .mac) == .answered)
             }
@@ -160,7 +160,7 @@ struct ApprovalFlowFixtureTests {
                            until: { self.approvals.pending.count == 1 }) {
                 try await self.show("main", reason: "调用 MCP 工具?")
             }
-            try await step("手机经 Answer 放行(一元调用不进样例):结局写明是手机答的",
+            try await step("手机经 Answer 允许(一元调用不进样例):结局写明是手机答的",
                            until: { self.approvals.pending.isEmpty }) {
                 try await self.answer(client, .allow)
             }
@@ -180,31 +180,31 @@ struct ApprovalFlowFixtureTests {
                 try await self.show("t-1", reason: "执行命令?\nls -la", alwaysScope: "普通命令")
             }
             try await open2(client, note: "第二条流中途打开:它的首条是此刻在等的全部,与第一条此刻的一致")
-            try await step("在 Mac 上放行:两条流各收各的,同一笔结局", until: { self.approvals.pending.isEmpty }) {
+            try await step("在 Mac 上允许:两条流各收各的,同一笔结局", until: { self.approvals.pending.isEmpty }) {
                 let card = try #require(self.approvals.pending.first)
                 #expect(self.approvals.answer(requestID: card.requestID, decision: .allowed, from: .mac) == .answered)
             }
-            try await playForegroundCards(client)
+            try await playScopedAnswers(client)
             try await ended("服务端停机:两条流各以 UNAVAILABLE(stream_cancelled) 收尾")
         }
 
-        /// 手机答「始终允许」,再两张含前台的卡(点「允许」还会记住前台)
-        private func playForegroundCards(_ client: Client) async throws {
-            try await step("新挂一张:带可记的范围", until: { self.approvals.pending.count == 1 }) {
+        /// 三种卡:能始终允许的、只问前台的、含前台的合卡
+        private func playScopedAnswers(_ client: Client) async throws {
+            try await step("新挂一张:能始终允许的普通命令", until: { self.approvals.pending.count == 1 }) {
                 try await self.show("t-1", reason: "执行命令?\nmake build", alwaysScope: "普通命令")
             }
             try await step("手机答「始终允许」", until: { self.approvals.pending.isEmpty }) {
                 try await self.answer(client, .always)
             }
-            try await step("新挂一张:只问前台的卡(点「允许」记住这场对话)", until: { self.approvals.pending.count == 1 }) {
+            try await step("新挂一张:只问能不能用前台", until: { self.approvals.pending.count == 1 }) {
                 try await self.show("t-1", ApprovalRequest(
                     reason: "要用前台操作「访达」吗?会占用你的键盘鼠标,同意后这场对话里不再问",
                     alwaysScope: "任何应用的前台操作", onceAlsoRemembers: true))
             }
-            try await step("手机答「允许」", until: { self.approvals.pending.isEmpty }) {
+            try await step("手机答「允许」:前台记到这场对话", until: { self.approvals.pending.isEmpty }) {
                 try await self.answer(client, .allow)
             }
-            try await step("新挂一张:含前台的合卡", until: { self.approvals.pending.count == 1 }) {
+            try await step("新挂一张:含前台的合卡(点「允许」还会记住前台)", until: { self.approvals.pending.count == 1 }) {
                 try await self.show("t-1", ApprovalRequest(
                     reason: "要用前台操作「终端」吗?同意后这场对话里不再问;要按回车吗?",
                     alwaysScope: "任何应用的前台操作、在终端里按回车", onceAlsoRemembers: true))

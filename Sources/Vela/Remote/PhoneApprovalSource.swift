@@ -60,8 +60,6 @@ final class PhoneApprovalSource: RemoteApprovalSource {
         case .deny: approval = .denied
         case .allow: approval = .allowed
         case .always: approval = .always
-        case .conversation: // 这个按钮撤掉了;卡已结束的照旧按结束回
-            return approvals.pending.contains { $0.requestID == requestID } ? .conversationNotOffered : .notPending
         }
         switch approvals.answer(requestID: requestID, decision: approval, from: .phone) {
         case .answered: return .answered

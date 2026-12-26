@@ -25,7 +25,7 @@ private const val TAIL = "; rm -rf ~"
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [30], qualifiers = "w432dp-h936dp-400dpi")
 class NotificationFitTest : ApprovalNotificationRig() {
-    private fun Notification.allows() = actions.any { it.title.toString() == "放行" }
+    private fun Notification.allows() = actions.any { it.title.toString() == "允许" }
 
     private fun text(
         views: RemoteViews,

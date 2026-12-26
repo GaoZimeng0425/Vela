@@ -282,25 +282,6 @@ class ApprovalStreamTest {
             assertEquals(1, mac.answerRequests.size)
         }
 
-    /** `conversation_not_offered`:决定原样发出去,报回给界面,不重发 */
-    @Test
-    fun aConversationAnswerWithoutAScopeIsReported() =
-        runBlocking {
-            mac.scripts += { observer ->
-                observer.onNext(snapshotEvent(approvalRequest("a")))
-                mac.held += observer
-            }
-            startLink()
-            val stream = stream()
-            awaitSession()
-            mac.answerMode = FakeApprovalMac.AnswerMode.ConversationNotOffered
-
-            val outcome = stream.answer("a", ApprovalDecision.APPROVAL_DECISION_ALLOW_CONVERSATION)
-
-            assertEquals(ApprovalStream.AnswerOutcome.ConversationNotOffered, outcome)
-            assertEquals(ApprovalDecision.APPROVAL_DECISION_ALLOW_CONVERSATION, mac.answerRequests.single().decision)
-        }
-
     /** 回答超时:重发一次,第二次成 */
     @Test
     fun aTimedOutAnswerRetriesOnce() =

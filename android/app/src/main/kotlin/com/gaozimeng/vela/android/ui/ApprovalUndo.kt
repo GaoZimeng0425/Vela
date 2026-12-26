@@ -19,18 +19,13 @@ import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
 
-/** 点了放行之后卡收成的那一行:「已放行 · 撤回」;发出去以后撤回收掉,等 Mac 的结局 */
+/** 点了允许之后卡收成的那一行:「已允许 · 撤回」;发出去以后撤回收掉,等 Mac 的结局 */
 @Composable
 internal fun ApprovalHeldCard(
     hold: ApprovalHold,
     modifier: Modifier = Modifier,
 ) {
-    val done =
-        when (hold.decision) {
-            ApprovalDecision.APPROVAL_DECISION_ALWAYS -> "已设为始终允许"
-            ApprovalDecision.APPROVAL_DECISION_ALLOW_CONVERSATION -> "本次一直同意"
-            else -> "已放行"
-        }
+    val done = if (hold.decision == ApprovalDecision.APPROVAL_DECISION_ALWAYS) "已设为始终允许" else "已允许"
     GlassCard(modifier = modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
