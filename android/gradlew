@@ -64,6 +64,17 @@
 #
 ##############################################################################
 
+# ── vela 排队 ──
+# 全机重活排队(仓库的 .githooks/queue.pl,它看任务决定排不排)。重新生成 wrapper 后要补回这一段。
+if [ -n "${VELA_QUEUE_PASS:-}" ]; then
+    unset VELA_QUEUE_PASS
+elif vela_common=$( unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
+        git -C "$( dirname "$0" )" rev-parse --path-format=absolute --git-common-dir 2>/dev/null ) &&
+    [ -f "$vela_common/../.githooks/queue.pl" ]; then
+    exec perl "$vela_common/../.githooks/queue.pl" "$0" "$@"
+fi
+# ── vela 排队结束 ──
+
 # Attempt to set APP_HOME
 
 # Resolve links: $0 may be a link
