@@ -19,7 +19,7 @@ extension PluginMounting: PluginControlling {
         let name = plugin.name
         let (naming, redact) = (naming(name), parts.redact)
         let unsandboxed = shared.board.withLock { $0.unsandboxed.contains { $0.plugin == name } }
-        let notes = (unsandboxed ? ["没套上沙箱,照常运行"] : [])
+        let notes = (unsandboxed ? ["没套上沙箱,照常运行:它能改 Vela 的配置,也能录音录屏"] : [])
             + (omitted[name].map { [Self.omission(name, $0)] } ?? [])
         return PluginOverview.Live(state: state(of: name), keychain: PluginKeychain.read(plugin, from: parts.secrets),
                                    agents: agents, notes: notes, redact: { redact(naming($0)) })
@@ -132,7 +132,8 @@ extension PluginMounting: PluginControlling {
             }
         }
         let saving: PluginSaving
-        switch PluginSaving.make(edit, plugin: name, manifest: manifest, record: record) {
+        let keychain = PluginKeychain.read(plugin, from: parts.secrets)
+        switch PluginSaving.make(edit, plugin: name, manifest: manifest, record: record, keychain: keychain) {
         case .success(let made): saving = made
         case .failure(let error): return (.failure(error), false)
         }

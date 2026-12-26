@@ -7,14 +7,16 @@ enum PluginRedaction {
     /// 再短的不换:会把正常文字换花
     private static let shortest = 4
 
-    /// 这个插件里要换掉的值 → 参数名
+    /// 这个插件里要换掉的值 → 参数名。钥匙串里的一律算,不看清单现在怎么说;默认值是清单里公开的,不换
     static func values(of plugin: InstalledPlugin, keychain: PluginKeychain = .init()) -> [String: String] {
+        let written = (plugin.manifest?.parameters ?? []).filter(\.sensitive).compactMap { parameter in
+            plugin.record?.values[parameter.key].map { (parameter.key, $0.text) }
+        }
         var found: [String: String] = [:]
-        for parameter in plugin.manifest?.parameters ?? [] where parameter.sensitive {
-            let given = [plugin.record?.values[parameter.key], parameter.defaultValue].compactMap(\.?.text)
-                + [keychain.values[parameter.key]].compactMap(\.self)
-            for value in given where value.count >= shortest && value != ConfigSecrets.mark {
-                found[value] = parameter.key
+        for (key, value) in written + keychain.values.map({ ($0.key, $0.value) }) where value != ConfigSecrets.mark {
+            // 打印出来是一行一行的,多行的值每一行也单独换
+            for piece in [value] + value.split(whereSeparator: \.isNewline).map(String.init) where piece.count >= shortest {
+                found[piece] = key
             }
         }
         return found

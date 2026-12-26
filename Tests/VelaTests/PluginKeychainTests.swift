@@ -32,6 +32,22 @@ struct PluginKeychainTests {
         await fixture.finish()
     }
 
+    @Test("钥匙串里的不看清单怎么说都换掉,多行的逐行换;公开的默认值不换")
+    func multiline() async throws {
+        let fixture = try await PluginFixture()
+        try put("first-secret-line\nsecond-secret-line", in: fixture)
+        let open = #""userConfig":{"token":{"type":"string","title":"t","description":"d"},"#
+            + #""room":{"type":"string","title":"r","description":"d","sensitive":true,"default":"public-room"}},"#
+        try fixture.install(script: #"echo "$KEY"; echo "$ROOM"; cat > /dev/null"#,
+                            extra: #","env":{"KEY":"${user_config.token}","ROOM":"${user_config.room}"}"#,
+                            top: open, values: stored)
+        _ = await fixture.mounting.reload()
+        #expect(await TestWaits.until(within: .seconds(20)) { fixture.logs.all.contains { $0.hasSuffix("public-room") } })
+        let lines = await fixture.mounting.log(of: "folder-watch")
+        #expect(lines.filter { $0.hasSuffix("(token)") }.count == 2 && !lines.contains { $0.contains("secret") }, "\(lines)")
+        await fixture.finish()
+    }
+
     @Test("钥匙串里没有:缺参数,不起进程")
     func absent() async throws {
         let fixture = try await PluginFixture()
@@ -39,6 +55,29 @@ struct PluginKeychainTests {
         let summary = try #require(await fixture.mounting.reload())
         #expect(summary.contains("缺参数 token"), "\(summary)")
         #expect(fixture.running().isEmpty)
+        await fixture.finish()
+    }
+
+    @Test("别的插件的代码、登记过的仓库里别的文件,进程都改不了;自己的 data 写得进")
+    func repositoriesReadOnly() async throws {
+        let fixture = try await PluginFixture(started: false)
+        let repository = fixture.base.appendingPathComponent("repo")
+        let other = repository.appendingPathComponent("other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let alone = fixture.base.appendingPathComponent("code/alone")
+        try fixture.installOther("alone", actions: "")
+        try fixture.state("other", enabled: false, path: other)
+        let record = fixture.root.appendingPathComponent("other/state.json")
+        let written = try String(contentsOf: record, encoding: .utf8)
+        try Data(written.replacingOccurrences(of: #""kind":"folder","#,
+                                              with: #""kind":"folder","repository":"\#(repository.path)","#).utf8)
+            .write(to: record)
+        let targets = [repository.appendingPathComponent("sibling"), alone.appendingPathComponent("planted")]
+        let writes = targets.map { #"echo x > "\#($0.path)";"# }.joined(separator: " ")
+        try fixture.install(script: writes + #" echo done > "$CLAUDE_PLUGIN_DATA/done"; cat > /dev/null"#)
+        await fixture.mounting.start()
+        #expect(await TestWaits.until(within: .seconds(20)) { fixture.output("done") != nil })
+        #expect(!targets.contains { FileManager.default.fileExists(atPath: $0.path) })
         await fixture.finish()
     }
 

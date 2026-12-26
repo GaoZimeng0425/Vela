@@ -66,6 +66,7 @@ struct PluginPlan: Equatable {
         }
     }
 
+    /// `/reload` 摘要用的说明:先不给 agent 的动作,加上下面那几条
     static func notes(_ manifest: PluginManifest) -> [String] {
         let withheld = manifest.services.flatMap(\.actions).compactMap { action -> String? in
             switch action.suggested {
@@ -74,10 +75,15 @@ struct PluginPlan: Equatable {
             case .follow, .allow, nil: nil
             }
         }
+        return withheld + partial(manifest)
+    }
+
+    /// 这一版做不到的部分。动作的不在里面:设置页的动作行自己写着
+    static func partial(_ manifest: PluginManifest) -> [String] {
         // 一个常驻服务都没有的不写这条:那种整个开不了,原因已经在 `problem` 里
         let hasMore = !manifest.services.isEmpty && !(manifest.servers.isEmpty && manifest.skills.isEmpty)
         let later = hasMore ? ["它还带了工具或技能,这一版先不接"] : []
-        return withheld + later + manifest.notices
+        return later + manifest.notices
     }
 
     static func fileKind(_ path: String) -> PluginFileKind? {

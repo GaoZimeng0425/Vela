@@ -51,6 +51,9 @@ actor PluginMounting {
         /// 这次起来没套上沙箱的进程;提示过的插件另记,重起不再弹
         var unsandboxed: Set<PluginProcessID> = []
         var warned: Set<String> = []
+        /// 登记过的本机仓库(单独的插件是它自己的目录):里面的代码插件进程不能改。起进程时现取,
+        /// 之后才添加的仓库,对已经在跑的插件要到它下次重启才生效
+        var repositories: [URL] = []
         /// 给用户看的字里要换掉的敏感参数值(插件 → 值 → 参数名)。换过值的旧值留着:旧进程晚到的字里还是它
         var sensitive: [String: [String: String]] = [:]
     }
@@ -132,6 +135,7 @@ actor PluginMounting {
         await apply()
         // 定义变了的,上面那一遍已经重起过
         guard plans[name]?.verdict == before, let service = shared.board.withLock({ $0.services[name] }) else { return }
+        forgetConsent(for: name)
         await ledger.drain(name, limit: .seconds(3), restarting: true)
         forgetSandboxing(of: name)
         service.restart()
@@ -227,6 +231,10 @@ actor PluginMounting {
             ($0.name, PluginPlan.make($0, system: system, keychain: keychain[$0.name] ?? .init()))
         })
         shared.board.withLock { board in
+            board.repositories = installed.compactMap { plugin in
+                guard case let .folder(path, repository)? = plugin.record?.source else { return nil }
+                return URL(fileURLWithPath: repository ?? path, isDirectory: true)
+            }
             for plugin in installed {
                 let found = PluginRedaction.values(of: plugin, keychain: keychain[plugin.name] ?? .init())
                 board.sensitive[plugin.name, default: [:]].merge(found) { _, new in new }
@@ -241,6 +249,8 @@ actor PluginMounting {
         let catalog = PluginActionTools.fit(Dictionary(uniqueKeysWithValues: actions.map {
             ($0.key, Self.usable($0.value, plugin: $0.key))
         }))
+        // 换动作表之前就清:新定义一换上 agent 就看得到,旧进程还要排空几秒。重起好了下面再清一次
+        Set(previous.keys).union(plans.keys).filter { previous[$0]?.verdict != plans[$0]?.verdict }.forEach(forgetConsent)
         shared.board.withLock { $0.actions = catalog.kept }
         tellOmitted(catalog.omitted)
         await stopUnwanted()
@@ -324,7 +334,7 @@ actor PluginMounting {
                 board.unsandboxed.insert(process)
                 return board.warned.insert(name).inserted
             }
-            if first { notice("插件「\(name)」没套上沙箱,照常运行") }
+            if first { notice("插件「\(name)」没套上沙箱,照常运行:它能改 Vela 的配置,也能录音录屏") }
             shared.changes.send()
         }
     }
@@ -362,6 +372,7 @@ actor PluginMounting {
     func halt(_ names: [String]) async {
         for name in names {
             guard let service = shared.board.withLock({ $0.services[name] }) else { continue }
+            forgetConsent(for: name)
             await ledger.drain(name, limit: .seconds(3))
             service.stop()
             await service.settled()
@@ -419,7 +430,8 @@ actor PluginMounting {
             notice: notice,
             leftovers: leftovers, processes: shared.processes,
             lost: { [ledger] process in Task { await ledger.lose(process) } },
-            sandboxUsable: parts.sandboxUsable, sandboxed: sandboxed)
+            sandboxUsable: parts.sandboxUsable, sandboxed: sandboxed,
+            repositories: { [shared] in shared.board.withLock { $0.repositories } })
     }
 
     // MARK: - /events 入口

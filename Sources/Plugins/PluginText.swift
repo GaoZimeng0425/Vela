@@ -36,17 +36,39 @@ enum PluginText {
         scalar.properties.generalCategory == .format || scalar.properties.isDefaultIgnorableCodePoint
     }
 
-    /// 给人看的命令:换行显示成 ⏎、制表符成 ⇥,别的看不见的成 U+FFFD,不让它比实际短
+    /// 给人看的命令:换行显示成 ⏎、制表符成 ⇥,别的看不见的成 U+FFFD,不让它比实际短。
+    /// 连着 4 个以上的空白收成「␣×个数」(里面有换行的前面带 ⏎):不让一长串把后面的命令顶出视野
     static func commandLine(_ command: String, _ arguments: [String]) -> String {
         var shown = String.UnicodeScalarView()
+        var blanks: [Unicode.Scalar] = []
+        func flush() {
+            if blanks.count < 4 {
+                shown.append(contentsOf: blanks.map(visible))
+            } else {
+                shown.append(contentsOf: ((blanks.contains("\n") ? "⏎" : "") + "␣×\(blanks.count)").unicodeScalars)
+            }
+            blanks = []
+        }
         for scalar in ([command] + arguments).joined(separator: " ").unicodeScalars {
-            switch scalar {
-            case "\n": shown.append("⏎")
-            case "\t": shown.append("⇥")
-            default: shown.append(isUnsafe(scalar) || isInvisible(scalar) ? "\u{FFFD}" : scalar)
+            if scalar.properties.isWhitespace || visible(scalar) == "\u{FFFD}" {
+                blanks.append(scalar)
+            } else {
+                flush()
+                shown.append(scalar)
             }
         }
+        flush()
         return String(shown)
+    }
+
+    private static func visible(_ scalar: Unicode.Scalar) -> Unicode.Scalar {
+        switch scalar {
+        case "\n": "⏎"
+        case "\t": "⇥"
+        // 盲文空白不算空白字符,也不算零宽,可画出来什么都没有
+        case "\u{2800}": "\u{FFFD}"
+        default: isUnsafe(scalar) || isInvisible(scalar) ? "\u{FFFD}" : scalar
+        }
     }
 
     /// 会执行或当标识用的每一处;出现就拒装,不悄悄改

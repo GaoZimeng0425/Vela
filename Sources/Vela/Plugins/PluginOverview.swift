@@ -40,24 +40,43 @@ enum PluginOverview {
     static func info(_ plugin: InstalledPlugin, _ live: Live) -> PluginInfo {
         let manifest = plugin.manifest
         let record = plugin.record
-        let sensitive = manifest.flatMap { manifest in record.map { PluginSaving.sensitiveKeys(manifest, $0) } } ?? []
-        let values = (record?.values ?? [:]).filter { !sensitive.contains($0.key) && $0.value.text != ConfigSecrets.mark }
+        let sensitive = (manifest.flatMap { manifest in record.map { PluginSaving.sensitiveKeys(manifest, $0) } } ?? [])
+            .union(live.keychain.values.keys)
+        // 只给清单里声明了、又不敏感的:state.json 里别的东西可能是手写的密钥;多给了设置页原样交回来也存不了
+        let declared = manifest?.parameters ?? []
+        let open = Set(declared.map(\.key)).subtracting(sensitive)
+        let values = (record?.values ?? [:]).filter { open.contains($0.key) && $0.value.text != ConfigSecrets.mark }
         let stored = sensitive.filter { key in
             let text = record?.values[key]?.text ?? ""
             return text == ConfigSecrets.mark ? live.keychain.values[key] != nil : !text.isEmpty
         }
-        let notes = (manifest.map(PluginPlan.notes) ?? []) + live.notes
+        let notes = (manifest.map { reminders($0, sensitive: sensitive) + PluginPlan.partial($0) } ?? []) + live.notes
         return PluginInfo(
             id: plugin.name, title: record?.title ?? manifest?.title ?? plugin.name, version: manifest?.version,
             summary: manifest?.summary ?? "", enabled: record?.enabled ?? false, state: state(plugin, live),
             problem: problem(plugin).map(live.redact),
             isUsable: !plugin.nothingUsable && manifest?.services.isEmpty != true, review: review(plugin), fingerprint: manifest?.fingerprint,
-            commands: manifest?.services.map { live.redact(command($0)) } ?? [],
+            commands: manifest.map { manifest in manifest.services.map(manifest.shownCommand) } ?? [],
             actions: manifest?.services.flatMap(\.actions).map {
                 PluginActionInfo(name: $0.name, summary: $0.summary, suggested: $0.suggested)
             } ?? [],
-            parameters: manifest?.parameters ?? [], values: values, stored: stored,
+            parameters: declared.map { sensitive.contains($0.key) ? $0.markedSensitive() : $0 }, values: values, stored: stored,
             reportInstruction: record?.reportInstruction, agents: live.agents, notes: notes.map(live.redact))
+    }
+
+    /// 会自己再去下载程序来跑的命令
+    private static let downloaders: Set<String> = ["npx", "bunx", "uvx", "bun", "npm", "pip"]
+
+    /// 打开之前要提醒的:光看命令看不出来的事
+    private static func reminders(_ manifest: PluginManifest, sensitive: Set<String>) -> [String] {
+        var found: [String] = []
+        if manifest.services.contains(where: { downloaders.contains(($0.command as NSString).lastPathComponent) }) {
+            found.append("启动时会另外从网上下载程序,那部分不在你看到的命令里")
+        }
+        if manifest.services.contains(where: { !$0.commandReferences.isDisjoint(with: sensitive) }) {
+            found.append("密钥会出现在命令行里,这台 Mac 上别的程序看得到")
+        }
+        return found
     }
 
     /// 开不了的原因:清单读不出这类,或里面没有这一版接得了的东西
@@ -86,15 +105,5 @@ enum PluginOverview {
             guard case .failed(let failure)? = live.state else { return live.state ?? .off }
             return .failed(PluginFailure(reason: live.redact(failure.reason), retryAt: failure.retryAt, attempt: failure.attempt))
         }
-    }
-
-    /// 认可的是命令连同环境变量,给人看的也要带上;看不见的控制字符换掉
-    private static func command(_ spec: PluginProcessSpec) -> String {
-        let variables = spec.environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value) " }.joined()
-        let shown = variables.unicodeScalars.map { scalar -> Character in
-            [.control, .format, .lineSeparator, .paragraphSeparator].contains(scalar.properties.generalCategory)
-                ? " " : Character(scalar)
-        }
-        return String(shown) + spec.commandLine
     }
 }
