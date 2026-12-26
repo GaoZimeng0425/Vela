@@ -40,18 +40,19 @@ extension PluginManifest {
     public func shownCommand(_ spec: PluginProcessSpec) -> String {
         let variables = spec.environment.sorted { $0.key < $1.key }
         let words = variables.map { "\($0.key)=\($0.value)" } + [spec.command] + spec.arguments
-        var keys: [String] = []
-        for text in variables.map(\.value) + [spec.command] + spec.arguments {
-            for case let .reference(name, _) in PluginTemplate.segments(text) where !PluginTemplate.isBuiltin(name) {
-                let key = PluginTemplate.configKey(name) ?? name
-                if !keys.contains(key) { keys.append(key) }
-            }
-        }
+        let keys = PluginTemplate.keys(in: variables.map(\.value) + [spec.command] + spec.arguments)
         let defaults = keys.compactMap { key -> String? in
             guard let text = parameters.first(where: { $0.key == key })?.defaultValue?.text, !text.isEmpty else { return nil }
             return "\(PluginText.commandLine(key, [])) 没填时是:\(PluginText.commandLine(text, []))"
         }
         return ([PluginText.commandLine(words[0], Array(words.dropFirst()))] + defaults).joined(separator: "\n")
+    }
+}
+
+extension PluginProcessSpec {
+    /// 命令和命令行参数里引用到的参数名(环境变量里的不算)
+    public var commandReferences: Set<String> {
+        Set(PluginTemplate.keys(in: [command] + arguments))
     }
 }
 

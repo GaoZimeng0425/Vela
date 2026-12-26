@@ -50,7 +50,7 @@ enum PluginOverview {
             let text = record?.values[key]?.text ?? ""
             return text == ConfigSecrets.mark ? live.keychain.values[key] != nil : !text.isEmpty
         }
-        let notes = (manifest.map(PluginPlan.notes) ?? []) + live.notes
+        let notes = (manifest.map { reminders($0, sensitive: sensitive) + PluginPlan.partial($0) } ?? []) + live.notes
         return PluginInfo(
             id: plugin.name, title: record?.title ?? manifest?.title ?? plugin.name, version: manifest?.version,
             summary: manifest?.summary ?? "", enabled: record?.enabled ?? false, state: state(plugin, live),
@@ -62,6 +62,21 @@ enum PluginOverview {
             } ?? [],
             parameters: declared.map { sensitive.contains($0.key) ? $0.markedSensitive() : $0 }, values: values, stored: stored,
             reportInstruction: record?.reportInstruction, agents: live.agents, notes: notes.map(live.redact))
+    }
+
+    /// 会自己再去下载程序来跑的命令
+    private static let downloaders: Set<String> = ["npx", "bunx", "uvx", "bun", "npm", "pip"]
+
+    /// 打开之前要提醒的:光看命令看不出来的事
+    private static func reminders(_ manifest: PluginManifest, sensitive: Set<String>) -> [String] {
+        var found: [String] = []
+        if manifest.services.contains(where: { downloaders.contains(($0.command as NSString).lastPathComponent) }) {
+            found.append("启动时会另外从网上下载程序,那部分不在你看到的命令里")
+        }
+        if manifest.services.contains(where: { !$0.commandReferences.isDisjoint(with: sensitive) }) {
+            found.append("密钥会出现在命令行里,这台 Mac 上别的程序看得到")
+        }
+        return found
     }
 
     /// 开不了的原因:清单读不出这类,或里面没有这一版接得了的东西

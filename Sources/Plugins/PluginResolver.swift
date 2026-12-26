@@ -23,6 +23,18 @@ enum PluginTemplate {
         name.contains(".") && configKey(name) == nil
     }
 
+    /// 这些字里引用到的参数名,按先后、不重复
+    static func keys(in texts: [String]) -> [String] {
+        var keys: [String] = []
+        for text in texts {
+            for case let .reference(name, _) in segments(text) where !isBuiltin(name) {
+                let key = configKey(name) ?? name
+                if !keys.contains(key) { keys.append(key) }
+            }
+        }
+        return keys
+    }
+
     /// 不是「${变量}」「${变量:-默认}」写法的原样留着。花括号先一遍配好,整体是线性的:清单是别人写的
     static func segments(_ text: String) -> [Segment] {
         let bytes = Array(text.utf8)

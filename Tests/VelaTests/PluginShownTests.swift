@@ -27,14 +27,15 @@ struct PluginShownTests {
 
     /// 装一个手写清单的插件,按抹得最狠的写法取给设置页的样子
     private func info(_ body: String, state: String? = nil,
-                      keychain: PluginKeychain = .init()) async throws -> PluginInfo {
+                      keychain: PluginKeychain = .init(),
+                      redact: @escaping (String) -> String = { _ in "抹掉了" }) async throws -> PluginInfo {
         let fixture = try await PluginFixture(started: false)
         let manifest = fixture.code.appendingPathComponent(".claude-plugin")
         try FileManager.default.createDirectory(at: manifest, withIntermediateDirectories: true)
         try Data(#"{"name":"folder-watch",\#(body)}"#.utf8).write(to: manifest.appendingPathComponent("plugin.json"))
         try fixture.state(enabled: false, values: state ?? "{}")
         let plugin = try #require(await fixture.mounting.store.installed().first)
-        let info = PluginOverview.info(plugin, .init(keychain: keychain, redact: { _ in "抹掉了" }))
+        let info = PluginOverview.info(plugin, .init(keychain: keychain, redact: redact))
         await fixture.finish()
         return info
     }
@@ -44,6 +45,27 @@ struct PluginShownTests {
         let (body, expected) = Self.hidden[index]
         let commands = try await info(body).commands
         #expect(commands.first?.contains(expected) == true, "\(commands)")
+    }
+
+    @Test("会另外下载程序的、密钥进命令行的,打开前各提醒一句")
+    func reminders() async throws {
+        let token = #""userConfig":{"token":{"type":"string","title":"t","description":"d","sensitive":true}},"#
+        let download = "启动时会另外从网上下载程序,那部分不在你看到的命令里"
+        let exposed = "密钥会出现在命令行里,这台 Mac 上别的程序看得到"
+        let service = { (command: String, args: String, env: String) in
+            #""services":{"w":{"command":"\#(command)","args":["\#(args)"],"env":\#(env)}}"#
+        }
+        let both = try await info(token + service("/usr/local/bin/npx", "--key=${user_config.token}", "{}")) { $0 }
+        #expect(both.notes == [download, exposed], "\(both.notes)")
+        let quiet = try await info(token + service("/bin/sh", "run.sh", #"{"K":"${user_config.token}"}"#)) { $0 }
+        #expect(quiet.notes.isEmpty, "\(quiet.notes)")
+    }
+
+    @Test("先不给 agent 的动作不进说明:动作行自己写着")
+    func actionNotes() async throws {
+        let actions = #""actions":[{"name":"reply","description":"回","permission":"ask","inputSchema":{"type":"object"}}]"#
+        let shown = try await info(#""services":{"w":{"command":"/bin/cat",\#(actions)}}"#)
+        #expect(shown.notes.isEmpty && shown.actions.map(\.name) == ["reply"], "\(shown.notes)")
     }
 
     @Test("长串空白收成个数,看不见的显形,环境变量也一样")
