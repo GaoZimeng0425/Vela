@@ -45,7 +45,7 @@ struct PluginFolderWatchTests {
                 delivered.events.withLock { $0.append(event) }
                 return .duplicate
             },
-            watch: { _ in }, unwatch: { _ in }, log: { _ in }, notice: { _ in }))
+            watch: { _ in }, unwatch: { _ in }, secrets: ConfigSecrets(store: MemoryKeychain()), log: { _ in }, notice: { _ in }))
         defer {
             mounting.stopForExit()
             try? FileManager.default.removeItem(at: base)
@@ -77,7 +77,7 @@ struct PluginFolderWatchTests {
             root: base.appendingPathComponent("plugins"), home: base,
             environment: { ["HOME": base.path, "PATH": "/usr/bin:/bin"] },
             deliver: { await hub.submit($0, from: PluginRoutes.nodeID) },
-            watch: { _ in }, unwatch: { _ in }, log: { _ in }, notice: { _ in }))
+            watch: { _ in }, unwatch: { _ in }, secrets: ConfigSecrets(store: MemoryKeychain()), log: { _ in }, notice: { _ in }))
         defer {
             mounting.stopForExit()
             try? FileManager.default.removeItem(at: base)

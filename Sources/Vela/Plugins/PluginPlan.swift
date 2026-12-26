@@ -18,29 +18,38 @@ struct PluginPlan: Equatable {
     /// 要交给遮密钥那一层盯着的值
     var secrets: [String] = []
 
-    static func make(_ plugin: InstalledPlugin, system: [String: String]) -> PluginPlan {
+    static func make(_ plugin: InstalledPlugin, system: [String: String], keychain: PluginKeychain = .init()) -> PluginPlan {
         if let problem = plugin.problem { return PluginPlan(verdict: .blocked(problem)) }
         guard let record = plugin.record, let manifest = plugin.manifest else {
             return PluginPlan(verdict: .blocked("清单读不出"))
         }
         guard record.enabled else { return PluginPlan(verdict: .off) }
-        if record.values.values.contains(where: { $0.text == "${keychain}" }) {
-            return PluginPlan(verdict: .blocked("这一版还不会从钥匙串取插件的参数,先把值直接写在 state.json 里"))
-        }
+        if let failure = keychain.failure { return PluginPlan(verdict: .blocked(failure)) }
         guard !manifest.services.isEmpty else {
             return PluginPlan(verdict: .blocked("只有 mcpServers 或 skill,这一版还不接"))
         }
-        let resolver = PluginResolver(parameters: manifest.parameters, values: record.values,
+        let values = keychain.filling(record.values)
+        let resolver = PluginResolver(parameters: manifest.parameters, values: values,
                                       root: plugin.codeDirectory, data: plugin.dataDirectory, system: system)
-        if !resolver.missing.isEmpty { return PluginPlan(verdict: .needsConfig(resolver.missing)) }
+        let missing = missing(manifest, record: record, resolver: resolver, filled: values)
+        if !missing.isEmpty { return PluginPlan(verdict: .needsConfig(missing)) }
         for parameter in manifest.parameters {
-            guard let value = record.values[parameter.key], !value.text.isEmpty else { continue }
+            guard let value = values[parameter.key], !value.text.isEmpty else { continue }
             if let problem = parameter.problem(with: value, kind: fileKind) {
                 return PluginPlan(verdict: .blocked("参数 \(parameter.key):\(problem)"))
             }
         }
-        let secrets = manifest.parameters.filter(\.sensitive).compactMap { record.values[$0.key]?.text }
+        let secrets = manifest.parameters.filter { $0.sensitive || keychain.values[$0.key] != nil }
+            .compactMap { values[$0.key]?.text }
         return PluginPlan(verdict: .ready(manifest.services.map(resolver.resolve)), notes: notes(manifest), secrets: secrets)
+    }
+
+    /// 必填没填的,加上存过钥匙串、现在里面没有的(选填的也算:用户填过,不能悄悄按没填跑)
+    private static func missing(_ manifest: PluginManifest, record: PluginRecord, resolver: PluginResolver,
+                                filled: [String: PluginValue]) -> [String] {
+        manifest.parameters.map(\.key).filter { key in
+            resolver.missing.contains(key) || (record.values[key] != nil && filled[key] == nil)
+        }
     }
 
     private static func notes(_ manifest: PluginManifest) -> [String] {

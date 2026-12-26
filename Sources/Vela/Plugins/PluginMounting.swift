@@ -17,6 +17,8 @@ actor PluginMounting {
         let deliver: @Sendable (SourceEvent) async -> IntakeOutcome
         let watch: @Sendable (String) -> Void
         let unwatch: @Sendable (String) -> Void
+        /// 敏感参数存在这里(钥匙串)
+        let secrets: ConfigSecrets
         let log: @Sendable (String) -> Void
         /// 对话窗口里的一行
         let notice: @Sendable (String) -> Void
@@ -48,6 +50,7 @@ actor PluginMounting {
     private final class Shared: Sendable {
         let board = Mutex(Board())
         let processes = PluginProcesses()
+        let logs = PluginLogs()
     }
 
     private let parts: Parts
@@ -151,15 +154,27 @@ actor PluginMounting {
         shared.board.withLock { $0.services[name] }?.state
     }
 
+    /// 最近打印的几行。进来时抹过一遍,出去前再抹一遍:后来才认出来的值也要换掉
+    func log(of name: String) -> [String] {
+        let (naming, redact) = (naming(name), parts.redact)
+        return shared.logs.lines(of: name).map { redact(naming($0)) }
+    }
+
     private func rescan() async -> String? {
         let installed = await store.installed()
         // 一个插件也没有就不取环境变量:头一次取要起一个登录 shell
         let system = installed.isEmpty ? [:] : await parts.environment()
         let previous = plans
-        plans = Dictionary(uniqueKeysWithValues: installed.map { ($0.name, PluginPlan.make($0, system: system)) })
+        let keychain = Dictionary(uniqueKeysWithValues: installed.map {
+            ($0.name, PluginKeychain.read($0, from: parts.secrets))
+        })
+        plans = Dictionary(uniqueKeysWithValues: installed.map {
+            ($0.name, PluginPlan.make($0, system: system, keychain: keychain[$0.name] ?? .init()))
+        })
         shared.board.withLock { board in
             for plugin in installed {
-                board.sensitive[plugin.name, default: [:]].merge(PluginRedaction.values(of: plugin)) { _, new in new }
+                let found = PluginRedaction.values(of: plugin, keychain: keychain[plugin.name] ?? .init())
+                board.sensitive[plugin.name, default: [:]].merge(found) { _, new in new }
             }
             board.instructions = Dictionary(uniqueKeysWithValues: installed.compactMap { plugin in
                 plugin.record?.reportInstruction.map { (plugin.name, $0) }
@@ -303,14 +318,20 @@ actor PluginMounting {
     }
 
     private func host(for plugin: String) -> PluginHost {
-        let (log, naming) = (parts.log, naming(plugin))
+        let (log, redact, naming, logs) = (parts.log, parts.redact, naming(plugin), shared.logs)
         return PluginHost(
             home: parts.home, environment: parts.environment,
             endpoint: { [weak self] process in
                 guard let self else { throw PluginLaunchError("Vela 正在退出") }
                 return try await self.endpoint(for: process)
             },
-            watch: parts.watch, unwatch: parts.unwatch, log: { log(naming($0)) }, notice: notice,
+            watch: parts.watch, unwatch: parts.unwatch,
+            log: { line in
+                let shown = redact(naming(line))
+                logs.append(shown, to: plugin)
+                log(shown)
+            },
+            notice: notice,
             leftovers: leftovers, processes: shared.processes,
             lost: { [ledger] process in Task { await ledger.lose(process) } },
             sandboxUsable: parts.sandboxUsable, sandboxed: sandboxed)

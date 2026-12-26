@@ -8,11 +8,12 @@ enum PluginRedaction {
     private static let shortest = 4
 
     /// 这个插件里要换掉的值 → 参数名
-    static func values(of plugin: InstalledPlugin) -> [String: String] {
+    static func values(of plugin: InstalledPlugin, keychain: PluginKeychain = .init()) -> [String: String] {
         var found: [String: String] = [:]
         for parameter in plugin.manifest?.parameters ?? [] where parameter.sensitive {
             let given = [plugin.record?.values[parameter.key], parameter.defaultValue].compactMap(\.?.text)
-            for value in given where value.count >= shortest {
+                + [keychain.values[parameter.key]].compactMap(\.self)
+            for value in given where value.count >= shortest && value != ConfigSecrets.mark {
                 found[value] = parameter.key
             }
         }

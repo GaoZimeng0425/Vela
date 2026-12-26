@@ -74,7 +74,7 @@ struct PluginActionFlowTests {
             root: base.appendingPathComponent("plugins"), home: base,
             environment: { ["HOME": base.path, "PATH": "/usr/bin:/bin"] },
             deliver: { await hub.submit($0, from: PluginRoutes.nodeID) },
-            watch: { _ in }, unwatch: { _ in }, log: { _ in }, notice: { _ in }))
+            watch: { _ in }, unwatch: { _ in }, secrets: ConfigSecrets(store: MemoryKeychain()), log: { _ in }, notice: { _ in }))
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
         let startup = Task { await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in }) }
         let feed = ChatFeed()

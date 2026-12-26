@@ -18,6 +18,8 @@ struct ConfigSecrets: Sendable {
         case mcpVariable(server: String, field: String)
         /// 网页登录换来的令牌(ADR-0018),也按地址的来源存。配置文件里没有它的记号
         case mcpLogin(server: String, origin: String)
+        /// 插件的敏感参数(ADR-0045);state.json 里那一格写记号
+        case plugin(String, parameter: String)
 
         var account: String {
             switch self {
@@ -25,6 +27,7 @@ struct ConfigSecrets: Sendable {
             case .mcpHeader(let server, let origin, let field): "mcp/\(server)/header/\(origin)/\(field)"
             case .mcpVariable(let server, let field): "mcp/\(server)/env/\(field)"
             case .mcpLogin(let server, let origin): "mcp/\(server)/login/\(origin)"
+            case .plugin(let name, let parameter): "plugin/\(name)/\(parameter)"
             }
         }
 
@@ -34,6 +37,7 @@ struct ConfigSecrets: Sendable {
             case .webhook(let name): "Vela Webhook 密钥(\(name))"
             case .mcpHeader(let server, _, let field), .mcpVariable(let server, let field): "Vela MCP 密钥(\(server) 的 \(field))"
             case .mcpLogin(let server, _): "Vela MCP 登录(\(server))"
+            case .plugin(let name, let parameter): "Vela 插件参数(\(name):\(parameter))"
             }
         }
 
