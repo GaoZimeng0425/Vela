@@ -45,17 +45,24 @@ public actor PluginStore {
 
     let root: URL
     let fetcher: PluginFetcher
+    /// 移除的插件目录往哪扔:撤得回
+    let trash: @Sendable (URL) throws -> Void
     /// 正在添加、更新的仓库:中途要等网络,别的操作不许插进来
     var busy: [PluginRepository] = []
 
-    /// `root` 是 ~/.vela/plugins;测试给临时目录
-    public init(root: URL) {
-        self.init(root: root, fetcher: PluginFetcher())
+    /// `root` 是 ~/.vela/plugins;测试给临时目录与假的废纸篓
+    public init(root: URL, trash: @escaping @Sendable (URL) throws -> Void = PluginStore.moveToTrash) {
+        self.init(root: root, fetcher: PluginFetcher(), trash: trash)
     }
 
-    init(root: URL, fetcher: PluginFetcher) {
+    init(root: URL, fetcher: PluginFetcher, trash: @escaping @Sendable (URL) throws -> Void) {
         self.root = root
         self.fetcher = fetcher
+        self.trash = trash
+    }
+
+    public static let moveToTrash: @Sendable (URL) throws -> Void = {
+        try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
     }
 
     public func installed() -> [InstalledPlugin] {
@@ -80,7 +87,7 @@ public actor PluginStore {
         tighten(root, to: 0o700)
         // 先在临时目录里备齐再改名:半路断了不会占住这个名字
         let staging = try makeStaging()
-        defer { PluginCode.remove(staging) } // 改名成功后它已经不在了
+        defer { try? FileManager.default.removeItem(at: staging) } // 改名成功后它已经不在了
         try prepare(name, record: record, in: staging)
         try FileManager.default.moveItem(at: staging, to: folder(name))
     }
@@ -179,7 +186,9 @@ public actor PluginStore {
         for name in names where name.hasPrefix(".staging-") {
             let url = folder(name)
             let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
-            if let modified, Date().timeIntervalSince(modified) > Self.stagingLifetime { PluginCode.remove(url) }
+            if let modified, Date().timeIntervalSince(modified) > Self.stagingLifetime {
+                try? FileManager.default.removeItem(at: url)
+            }
         }
     }
 

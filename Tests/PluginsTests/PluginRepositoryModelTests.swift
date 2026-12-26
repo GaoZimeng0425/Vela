@@ -106,15 +106,16 @@ struct PluginRepositoryScanTests {
 }
 
 struct PluginFolderRepositoryTests {
-    private func setup() throws -> (store: PluginStore, repository: URL, plugins: URL) {
+    private func setup() throws -> (store: PluginStore, repository: URL, plugins: URL, bin: URL) {
         let repository = try temporary()
         try put(repository, pluginFiles("a", at: "a").merging(pluginFiles("b", at: "b")) { first, _ in first })
         let plugins = try temporary("plugins")
-        return (PluginStore(root: plugins), repository, plugins)
+        let bin = try fakeTrash()
+        return (PluginStore(root: plugins, trash: bin.trash), repository, plugins, bin.url)
     }
 
     @Test func addRegistersEverythingOff() async throws {
-        let (store, repository, _) = try setup()
+        let (store, repository, _, _) = try setup()
         try await store.add("b", record: PluginRecord(source: .folder("/elsewhere/b"), enabled: true))
         let report = try await store.add(.folder(repository.path))
         #expect(report.added == ["a"])
@@ -129,7 +130,7 @@ struct PluginFolderRepositoryTests {
     }
 
     @Test func approveUpdateRemove() async throws {
-        let (store, repository, plugins) = try setup()
+        let (store, repository, plugins, bin) = try setup()
         _ = try await store.add(.folder(repository.path))
         let seen = try #require(await store.installed().first?.manifest?.fingerprint)
         try await store.approve(seen, for: "a")
@@ -145,12 +146,13 @@ struct PluginFolderRepositoryTests {
         #expect(a.enabled && a.approved == seen && a.reportInstruction == "只说要紧的")
         #expect(try await store.remove(.folder(repository.path)) == ["a", "b", "c"])
         #expect(await store.installed().isEmpty)
+        #expect(trashed(bin) == ["a", "b", "c"])
         #expect(FileManager.default.fileExists(atPath: repository.appendingPathComponent("a/run.sh").path))
         #expect(try FileManager.default.contentsOfDirectory(atPath: plugins.path).isEmpty)
     }
 
     @Test func oldStagingIsCleared() async throws {
-        let (store, _, plugins) = try setup()
+        let (store, _, plugins, _) = try setup()
         for name in [".staging-old", ".staging-new"] {
             try put(plugins, [name + "/x": "x"])
         }

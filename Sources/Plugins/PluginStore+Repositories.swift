@@ -32,7 +32,7 @@ extension PluginStore {
         defer { release(repository) }
         guard records(of: repository).isEmpty else { throw Self.alreadyAdded }
         let staging = try makeStaging()
-        defer { PluginCode.remove(staging) }
+        defer { try? FileManager.default.removeItem(at: staging) }
         let snapshot: Snapshot
         switch source {
         case let .folder(path, _):
@@ -53,7 +53,7 @@ extension PluginStore {
         return report
     }
 
-    /// GitHub 的拉最新的一份,本机文件夹的重新扫一遍;参数与 data 留着。
+    /// GitHub 的拉最新的一份,本机文件夹的重新扫一遍;参数与 data 留着。提交号没变的只补登记还没登记的。
     /// `willReplace`:换代码之前叫一次,给出要先停的插件
     public func update(_ repository: PluginRepository,
                        willReplace: @Sendable ([String]) async -> Void) async throws -> PluginRepositoryReport {
@@ -62,8 +62,9 @@ extension PluginStore {
         let existing = records(of: repository)
         guard let first = existing.first else { throw PluginStoreError.repository("没有添加过这个仓库。") }
         let staging = try makeStaging()
-        defer { PluginCode.remove(staging) }
+        defer { try? FileManager.default.removeItem(at: staging) }
         let snapshot: Snapshot
+        var sameCommit = false
         switch first.record.source {
         case .folder:
             guard case let .folder(root) = repository else { throw PluginStoreError.repository("没有添加过这个仓库。") }
@@ -72,25 +73,22 @@ extension PluginStore {
             let deadline = fetcher.deadline()
             let resolved = try await fetcher.resolve(repo: github.repo, ref: github.ref, path: "",
                                                      scratch: staging, deadline: deadline)
-            let current = existing.allSatisfy { entry in
+            sameCommit = existing.allSatisfy { entry in
                 if case let .github(source) = entry.record.source { source.commit == resolved.commit } else { false }
             }
-            if current { return PluginRepositoryReport(repository: repository, alreadyLatest: true) }
             snapshot = try await download(github.repo, resolved: resolved, scope: github.scope, into: staging, deadline: deadline)
         }
+        if sameCommit { return try registerMissing(snapshot, of: repository, staging: staging) }
         return try await apply(snapshot, to: repository, staging: staging, willReplace: willReplace)
     }
 
-    /// 移除整个仓库:里面插件的登记、代码、data 都删;本机文件夹本身不动。先停插件再调
+    /// 移除整个仓库:里面插件的目录(登记、代码、data)挪进废纸篓;本机文件夹本身不动。先停插件再调
     public func remove(_ repository: PluginRepository) throws -> [String] {
         try claim(repository)
         defer { release(repository) }
         let names = records(of: repository).map(\.name)
-        let trash = try makeStaging()
-        defer { PluginCode.remove(trash) }
         for name in names {
-            // 先整个挪走再删:删到一半断了也不会留半个插件
-            try FileManager.default.moveItem(at: folder(name), to: trash.appendingPathComponent(name))
+            try trash(folder(name))
         }
         return names
     }
@@ -178,7 +176,7 @@ extension PluginStore {
                 moved.append(name)
             }
         } catch {
-            moved.forEach { PluginCode.remove(folder($0)) }
+            moved.forEach { try? FileManager.default.removeItem(at: folder($0)) }
             throw error
         }
         return moved
@@ -191,14 +189,7 @@ extension PluginStore {
     private func apply(_ snapshot: Snapshot, to repository: PluginRepository, staging: URL,
                        willReplace: @Sendable ([String]) async -> Void) async throws -> PluginRepositoryReport {
         var report = PluginRepositoryReport(repository: repository, skipped: snapshot.scanned.skipped)
-        var remaining = snapshot.scanned.plugins
-        var found: [String: ScannedPlugin] = [:]
-        for (name, record) in records(of: repository) {
-            // 先按名字对;清单坏了读不出名字的按目录对
-            let index = remaining.firstIndex { $0.name == name }
-                ?? remaining.firstIndex { $0.manifest == nil && snapshot.source($0.path).label == record.source.label }
-            if let index { found[name] = remaining.remove(at: index) }
-        }
+        let (found, remaining) = match(snapshot, with: repository)
         if snapshot.copies {
             for (name, plugin) in found {
                 try PluginCode.copy(directory(of: plugin, in: snapshot),
@@ -223,6 +214,30 @@ extension PluginStore {
         return report
     }
 
+    /// 扫到的里哪些是已经登记的,哪些还没有
+    private func match(_ snapshot: Snapshot,
+                       with repository: PluginRepository) -> (found: [String: ScannedPlugin], rest: [ScannedPlugin]) {
+        var remaining = snapshot.scanned.plugins
+        var found: [String: ScannedPlugin] = [:]
+        for (name, record) in records(of: repository) {
+            // 先按名字对;清单坏了读不出名字的按目录对
+            let index = remaining.firstIndex { $0.name == name }
+                ?? remaining.firstIndex { $0.manifest == nil && snapshot.source($0.path).label == record.source.label }
+            if let index { found[name] = remaining.remove(at: index) }
+        }
+        return (found, remaining)
+    }
+
+    /// 提交号没变:已经登记的不动,只把上回没登记上的补进来(重名的那个可能删掉了)
+    private func registerMissing(_ snapshot: Snapshot, of repository: PluginRepository,
+                                 staging: URL) throws -> PluginRepositoryReport {
+        var report = PluginRepositoryReport(repository: repository, skipped: snapshot.scanned.skipped)
+        report.added = try register(match(snapshot, with: repository).rest, of: snapshot, staging: staging,
+                                    skipped: &report.skipped)
+        report.alreadyLatest = report.added.isEmpty
+        return report
+    }
+
     /// 仓库里没有了的:目录照旧记着,提交号跟上
     private func gone(_ old: PluginSource, snapshot: Snapshot) -> PluginSource {
         guard case let .github(previous) = old, case let .github(latest) = snapshot.source("") else { return old }
@@ -237,17 +252,10 @@ extension PluginStore {
         let old = staging.appendingPathComponent("old/\(name)", isDirectory: true)
         try makeDirectory(old.deletingLastPathComponent())
         let had = isDirectory(code)
-        if had {
-            // 只读目录换不了父目录(要改它自己的 ..)
-            try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: code.path)
-            try manager.moveItem(at: code, to: old)
-        }
+        if had { try manager.moveItem(at: code, to: old) }
         guard let new else { return }
-        let fresh = staging.appendingPathComponent(new, isDirectory: true)
         do {
-            try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fresh.path)
-            try manager.moveItem(at: fresh, to: code)
-            try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: code.path)
+            try manager.moveItem(at: staging.appendingPathComponent(new, isDirectory: true), to: code)
         } catch {
             if had { try? manager.moveItem(at: old, to: code) }
             throw error

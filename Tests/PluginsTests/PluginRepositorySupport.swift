@@ -66,6 +66,16 @@ struct FakeRemote {
     }
 }
 
+/// 假的废纸篓:挪进临时目录,不碰真的
+func fakeTrash() throws -> (url: URL, trash: @Sendable (URL) throws -> Void) {
+    let bin = try temporary("trash")
+    return (bin, { try FileManager.default.moveItem(at: $0, to: bin.appendingPathComponent($0.lastPathComponent)) })
+}
+
+func trashed(_ bin: URL) -> [String] {
+    ((try? FileManager.default.contentsOfDirectory(atPath: bin.path)) ?? []).sorted()
+}
+
 func github(_ ref: String? = nil, path: String = "") -> PluginSource {
     .github(PluginSource.GitHub(repo: "o/r", path: path, ref: ref))
 }

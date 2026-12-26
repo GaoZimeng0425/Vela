@@ -6,6 +6,7 @@ import TestWaits
 private struct Setup {
     let remote: FakeRemote
     let plugins: URL
+    let bin: URL
     let store: PluginStore
 
     init(_ change: (inout PluginFetcher) -> Void = { _ in }) async throws {
@@ -13,7 +14,9 @@ private struct Setup {
         plugins = try temporary("plugins")
         var fetcher = remote.fetcher
         change(&fetcher)
-        store = PluginStore(root: plugins, fetcher: fetcher)
+        let trash = try fakeTrash()
+        bin = trash.url
+        store = PluginStore(root: plugins, fetcher: fetcher, trash: trash.trash)
     }
 
     func code(_ path: String) -> URL { plugins.appendingPathComponent(path) }
@@ -38,13 +41,9 @@ private struct Setup {
     }
 }
 
-private func permissions(_ url: URL) throws -> Int? {
-    try (FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber)?.intValue
-}
-
 @Suite(.timeLimit(.minutes(3)))
 struct PluginFetchTests {
-    @Test func copiesEachPluginReadOnlyAndWithoutGit() async throws {
+    @Test func copiesEachPluginWithoutGit() async throws {
         let setup = try await Setup()
         try put(setup.remote.url, ["plugins/a/tool": "#!/bin/sh\n"])
         try FileManager.default.setAttributes([.posixPermissions: 0o755],
@@ -57,13 +56,13 @@ struct PluginFetchTests {
         let a = try #require(await setup.store.installed().first)
         #expect(a.record?.source == .github(.init(repo: "o/r", path: "plugins/a", commit: commit)))
         #expect(a.manifest?.name == "a" && a.problem == nil)
-        #expect(try permissions(setup.code("a/code")) == 0o500)
-        #expect(try permissions(setup.code("a/code/run.sh")) == 0o400)
-        #expect(try permissions(setup.code("a/code/tool")) == 0o500)
+        #expect(FileManager.default.isExecutableFile(atPath: setup.code("a/code/tool").path))
+        #expect(FileManager.default.isWritableFile(atPath: setup.code("a/code").path))
         #expect(!FileManager.default.fileExists(atPath: setup.code("a/code/.git").path))
         #expect(setup.leftovers().sorted() == ["a", "b"])
         _ = try await setup.store.remove(.github("O/R"))
         #expect(setup.leftovers().isEmpty)
+        #expect(trashed(setup.bin) == ["a", "b"])
     }
 
     @Test func branchNamedLikeACommitIsRefused() async throws {
@@ -197,11 +196,29 @@ struct PluginFetchTests {
         let without = try await Setup { $0.git.isAvailable = { false } }
         #expect(await without.failure().contains("xcode-select --install"))
         let absent = try await Setup { $0.git.remote = { _ in "file:///nonexistent-repository" } }
-        #expect(await absent.failure().hasPrefix("拉不到"))
+        #expect(await absent.failure() == "拉不到:仓库不存在、改过名,或者是私有的。私有仓库先克隆到本机,再选本机文件夹。")
         // 产品里只许 https:同样的假仓库,协议不放行就拉不到
         let guarded = try await Setup { $0.git.protocolName = "https" }
         try await guarded.remote.commit(pluginFiles("a"))
         #expect(await guarded.failure().hasPrefix("拉不到"))
+    }
+
+    @Test func updateAtTheSameCommitOnlyRegistersWhatIsMissing() async throws {
+        let setup = try await Setup()
+        try await setup.remote.commit(pluginFiles("a", at: "a").merging(pluginFiles("b", at: "b")) { first, _ in first })
+        try await setup.store.add("b", record: PluginRecord(source: .folder("/elsewhere/b"), enabled: false))
+        #expect(try await setup.store.add(github()).added == ["a"])
+        try put(setup.code("a/code"), ["mark": "old"])
+        let stopped = Stopped()
+        let update = { try await setup.store.update(.github("o/r")) { await stopped.record($0, code: nil) } }
+        let blocked = try await update()
+        #expect(blocked.alreadyLatest && blocked.added.isEmpty && blocked.skipped["b"] != nil)
+        _ = try await setup.store.remove(.folder("/elsewhere/b"))
+        let report = try await update()
+        #expect(report.added == ["b"] && !report.alreadyLatest)
+        #expect(await stopped.names.isEmpty)
+        #expect(setup.text("a/code/mark") == "old")
+        #expect(setup.text("b/code/run.sh") != nil)
     }
 
     @Test func updateSwapsCodeAndKeepsSettings() async throws {
@@ -225,7 +242,6 @@ struct PluginFetchTests {
         #expect(await stopped.code?.contains("/bin/cat") == true)
         #expect(setup.text("a/code/.claude-plugin/plugin.json")?.contains("/bin/echo") == true)
         #expect(setup.text("a/data/kept") == "1")
-        #expect(try permissions(setup.code("a/code")) == 0o500)
         let installed = await setup.store.installed()
         #expect(installed.first { $0.name == "b" }?.problem == "仓库里没有它了")
         let a = try #require(installed.first?.record)
