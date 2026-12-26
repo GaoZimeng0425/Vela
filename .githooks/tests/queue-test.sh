@@ -33,6 +33,8 @@ fi
 
 T="$VELA_TEST_INNER"
 SRC="${VELA_TEST_SRC:-$(cd "$(dirname "$0")/.." && pwd -P)}"
+for file in "$SRC"/queue*.pl; do perl -c "$file" 2>"$T/syntax" || { cat "$T/syntax"; exit 2; }; done
+for file in "$SRC/queue-front.sh" "$SRC/limits.sh"; do sh -n "$file" || exit 2; done
 GRADLEW="${VELA_TEST_GRADLEW:-$(cd "$(dirname "$0")/../.." && pwd -P)/android/gradlew}"
 
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX
@@ -340,7 +342,7 @@ for shell in /bin/sh /bin/bash /bin/zsh; do
 done
 
 begin "swift 链接不会调到自己(PATH 里有多份 queue-bin)"
-run env PATH="$SHIM:$T/wt-a/.githooks/queue-bin:$SHIM:$PATH" swift --version
+run env PATH="$SHIM:$T/wt-a/.githooks/queue-bin:$SHIM//:$PATH" swift --version
 check "rc=$rc" [ "$rc" = 0 ]
 check "没走到真的那个" grep -qx "light: --version" "$T/out"
 

@@ -92,8 +92,11 @@ sub run_direct {
     print STDERR "✋ 起不来 $cmd[0]: $!\n";
     POSIX::_exit(127);
   }
-  # 在终端前台按 Ctrl-C,子进程自己也收得到,不转发第二次。
-  my $in_front = (POSIX::tcgetpgrp(0) // -1) == getpgrp();
+  # 在终端前台按 Ctrl-C,子进程自己也收得到,不转发第二次;timeout 会自立进程组,收不到,要转发。
+  my $in_front = 0;
+  if (basename($cmd[0]) !~ /\Ag?timeout\z/ && open(my $tty, "<", "/dev/tty")) {
+    $in_front = (POSIX::tcgetpgrp(fileno $tty) // -1) == getpgrp();
+  }
   $SIG{INT} = sub { kill("INT", $pid) unless $in_front } unless $ignored{INT};
   for my $name (grep { !$ignored{$_} } qw(TERM HUP)) {
     $SIG{$name} = sub { kill($name, $pid) };
@@ -202,7 +205,9 @@ sub wait_turn {
   my @running = locked(sub { grep { $_->{live} && $_->{state} eq "run" } scan() });
   if (@running) {
     load_tools();
-    if (my $outer = ancestor_ticket(@running)) {
+    my $outer = ancestor_ticket(@running);
+    exit(128 + $signal) if $signal;
+    if ($outer) {
       $ENV{VELA_QUEUE_TICKET} = $outer->{path};
       run_direct(@cmd);
     }

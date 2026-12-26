@@ -175,6 +175,19 @@ rc=$?
 check "应 143,rc=$rc" [ "$rc" = 143 ]
 refute "打断后命令还在" pgrep -f "^sleep 72$"
 
+begin "终端里按 Ctrl-C:不排队的命令收到,且只收到一次"
+cat >"$T/int.sh" <<'INT'
+trap 'echo int >>"$1.int"' INT
+: >"$1.ready"
+n=0
+while [ "$n" -lt 30 ]; do sleep 0.1; n=$((n + 1)); done
+INT
+for how in "" "timeout 20" "gtimeout 20"; do
+  f="$T/int.${how%% *}"
+  { until_ok 300 [ -e "$f.ready" ]; printf '\003'; sleep 4; } | run script -q /dev/null perl "$Q" $how sh "$T/int.sh" "$f"
+  check "$how 应收到 1 次,实为 $(grep -c int "$f.int" 2>/dev/null)" [ "$(grep -c int "$f.int" 2>/dev/null)" = 1 ]
+done
+
 begin "queue*.pl 里 exec 只出现在 fork 出来的子进程里"
 bad=$(awk '/^ *#/ {next} /if \(!\$(pid|child)\) \{/ {forked = 1} /^  \}/ {forked = 0} /(^|[^A-Za-z_])exec[ (]/ && !forked {print FILENAME ":" FNR}' "$MAIN"/.githooks/queue*.pl)
 check "原地 exec: $bad" [ -z "$bad" ]

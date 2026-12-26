@@ -12,7 +12,7 @@ vela_front_real=
 set -f
 IFS=:
 for vela_front_dir in $PATH; do
-  case "$vela_front_dir" in '' | */.githooks/queue-bin | */.githooks/queue-bin/) continue ;; esac
+  case "$vela_front_dir" in '' | */.githooks/queue-bin | */.githooks/queue-bin/*) continue ;; esac
   if [ -f "$vela_front_dir/$vela_front_name" ] && [ -x "$vela_front_dir/$vela_front_name" ]; then
     vela_front_real=$vela_front_dir/$vela_front_name
     break
