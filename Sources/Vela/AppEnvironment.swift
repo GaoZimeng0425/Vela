@@ -123,6 +123,8 @@ final class AppEnvironment: ObservableObject {
     let configReloader: ConfigReloader
     /// 「Agent 配置」设置页的数据(ADR-0038):读四份配置、保存后重新加载
     let agentConfigSettings: AgentConfigSettingsModel
+    /// 「插件」页的数据;接上 `PluginControlling` 的实现后在组装时赋值
+    var pluginSettings: PluginSettingsModel?
     /// 设置「模型」页的数据(ADR-0041)
     let modelSettings: ModelSettingsModel
     /// 对话窗口(菜单栏项与全局热键开关)

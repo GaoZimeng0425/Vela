@@ -1,0 +1,173 @@
+import StatusSurface
+import SwiftUI
+
+/// 「插件」页(ADR-0045 第 9 条):一个仓库一节,一个插件一行
+struct PluginsSettingsPage: View {
+    @ObservedObject var model: PluginSettingsModel
+    @ObservedObject var agentConfig: AgentConfigSettingsModel
+
+    var body: some View {
+        PluginsSettingsForm(model: model, agents: agents)
+            .task { await model.watch() }
+    }
+
+    private var agents: [PluginAgentChoice] {
+        ([agentConfig.agents.main] + agentConfig.agents.profiles).map { PluginAgentChoice(id: $0.id) }
+    }
+}
+
+struct PluginsSettingsForm: View {
+    @ObservedObject var model: PluginSettingsModel
+    let agents: [PluginAgentChoice]
+
+    private enum Sheet: Identifiable {
+        case add
+        case plugin(PluginInfo)
+
+        var id: String {
+            switch self {
+            case .add: "add"
+            case .plugin(let plugin): "plugin-\(plugin.id)"
+            }
+        }
+    }
+
+    @State private var sheet: Sheet?
+    @State private var removal: PluginRepositoryInfo?
+
+    var body: some View {
+        Form {
+            if model.repositories.isEmpty {
+                Section {
+                    Text("还没有插件。插件是别人写好的服务:它能主动报事给 Vela,例如 Slack 来了新消息;"
+                        + "agent 也能让它做事,例如回一条。点「添加仓库…」,填一个 GitHub 仓库或本机文件夹。")
+                        .foregroundStyle(SurfaceColors.secondaryText)
+                }
+            }
+            ForEach(model.repositories) { repository in
+                PluginRepositorySection(model: model, repository: repository,
+                                        open: { sheet = .plugin($0) }, remove: { removal = repository })
+            }
+            Section {
+                Button("添加仓库…") { sheet = .add }
+            } footer: {
+                SectionFooter("插件以你的身份在这台 Mac 上运行。关掉就停,Vela 重启后会把开着的再打开。")
+            }
+        }
+        .formStyle(.grouped)
+        .sheet(item: $sheet) { sheet in
+            switch sheet {
+            case .add: AddRepositoryDialog(model: model)
+            case .plugin(let plugin): PluginDialog(model: model, plugin: plugin, agents: choices(for: plugin))
+            }
+        }
+        .confirmationDialog(removal.map { "移除「\($0.title)」?" } ?? "",
+                            isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
+                            titleVisibility: .visible, presenting: removal) { repository in
+            Button("移除", role: .destructive) { Task { await model.remove(repository.id) } }
+        } message: { repository in
+            Text(PluginChangeText.removal(repository, agentTitle: PluginAgentChoice.title(of:)))
+        }
+    }
+
+    /// 插件记着、但配置里已经没有的 agent 也列出来,能取消勾选
+    private func choices(for plugin: PluginInfo) -> [PluginAgentChoice] {
+        let known = Set(agents.map(\.id))
+        return agents + plugin.agents.filter { !known.contains($0) }.map { PluginAgentChoice(id: $0) }
+    }
+}
+
+/// 一个仓库一节
+struct PluginRepositorySection: View {
+    @ObservedObject var model: PluginSettingsModel
+    let repository: PluginRepositoryInfo
+    let open: (PluginInfo) -> Void
+    let remove: () -> Void
+
+    private var isBusy: Bool { model.busy.contains(repository.id) }
+    private var isFolder: Bool {
+        if case .folder = repository.id { true } else { false }
+    }
+
+    private var subtitle: String {
+        if case .folder(let path) = repository.id { return path }
+        return repository.commit.map { "提交 \($0.prefix(7))" } ?? ""
+    }
+
+    var body: some View {
+        Section {
+            ForEach(repository.plugins) { plugin in
+                PluginRow(plugin: plugin, isOn: model.isOn(plugin), isSwitching: model.switching[plugin.id] != nil,
+                          failure: model.rowErrors[plugin.id], open: { open(plugin) }) { enabled in
+                    // 没认可过命令、或还差参数:不直接开,先给他看弹窗
+                    if enabled, plugin.needsDialogToEnable {
+                        open(plugin)
+                    } else {
+                        Task { await model.setEnabled(enabled, plugin: plugin.id) }
+                    }
+                }
+                .disabled(isBusy)
+            }
+            ForEach(model.notes[repository.id] ?? [], id: \.self) { Caption($0).textSelection(.enabled) }
+            HStack(spacing: DesignTokens.Spacing.sm) {
+                Spacer()
+                if isBusy { ProgressView().controlSize(.small) }
+                Button(isFolder ? "重新读取" : "更新") { Task { await model.update(repository.id) } }
+                    .accessibilityLabel("\(isFolder ? "重新读取" : "更新")「\(repository.title)」")
+                Button("移除…", role: .destructive, action: remove)
+                    .accessibilityLabel("移除「\(repository.title)」")
+            }
+            .controlSize(.small)
+            .disabled(isBusy)
+        } header: {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+                Text(repository.title)
+                Text(subtitle)
+                    .font(DesignTokens.Typography.caption)
+                    .foregroundStyle(SurfaceColors.secondaryText)
+                    .textSelection(.enabled)
+            }
+        }
+    }
+}
+
+/// 一个插件一行:名字、一句状态、「设置…」、小号开关
+struct PluginRow: View {
+    let plugin: PluginInfo
+    let isOn: Bool
+    let isSwitching: Bool
+    let failure: String?
+    let open: () -> Void
+    let toggle: (Bool) -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: DesignTokens.Spacing.sm) {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+                Text(plugin.title)
+                // 「正在启动」与重启倒数随时间变
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    status(PluginStatusText.of(plugin, now: context.date))
+                }
+                if let failure { Warning(failure) }
+            }
+            Spacer(minLength: DesignTokens.Spacing.sm)
+            Button("设置…", action: open)
+                .controlSize(.small)
+                .accessibilityLabel("设置「\(plugin.title)」")
+            Toggle("打开「\(plugin.title)」", isOn: Binding(get: { isOn }, set: toggle))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .disabled(isSwitching || plugin.problem != nil)
+        }
+    }
+
+    @ViewBuilder private func status(_ status: PluginStatusText) -> some View {
+        switch status.tone {
+        case .quiet: Caption(status.text)
+        case .good: StatusCaption(status.text, symbol: "checkmark.circle.fill", tint: SurfaceColors.green)
+        case .attention: StatusCaption(status.text, symbol: "exclamationmark.circle.fill", tint: SurfaceColors.orange)
+        case .bad: Warning(status.text)
+        }
+    }
+}

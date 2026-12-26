@@ -14,7 +14,8 @@ import TestWaits
 struct PreviewSettingsTests {
     static let sections = ["听写中", "思考中", "待放行", "几件一起等放行", "播报中", "出错",
                            "消息气泡", "消息里的附件", "工具步骤", "工具组", "任务卡", "审批卡", "输入框", "命令弹窗", "权限档下拉单",
-                           "任务小窗", "指点工具栏"]
+                           "任务小窗", "指点工具栏",
+                           "插件页·空的", "插件页·仓库与状态", "插件页·窄", "插件弹窗·头一次打开", "插件弹窗·平时", "添加仓库弹窗"]
 
     /// 里面有按钮、能点的行的那几节
     static let sectionsWithButtons = ["待放行", "工具组", "任务卡", "审批卡", "输入框", "命令弹窗", "权限档下拉单", "任务小窗", "指点工具栏"]
@@ -29,7 +30,7 @@ struct PreviewSettingsTests {
     }
 
     /// 开一扇装着整页的窗(高到不用滚),等样例的放行都挂上
-    private func withPage(height: CGFloat = 4600, _ body: @MainActor (StagedWindow, PreviewSamples) async throws -> Void) async throws {
+    private func withPage(height: CGFloat = 10400, _ body: @MainActor (StagedWindow, PreviewSamples) async throws -> Void) async throws {
         _ = NSApplication.shared
         let samples = PreviewSamples()
         let window = StagedWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: height), styleMask: [.borderless], backing: .buffered, defer: false)
