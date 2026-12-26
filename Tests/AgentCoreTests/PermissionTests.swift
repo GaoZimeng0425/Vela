@@ -143,12 +143,14 @@ struct GatedPermissionsTests {
         let state = PermissionState(mode: .autoApprove)
         let write = "cp /tmp/a.json ~/.vela/mcp.json"
         let refusing = Approver(.denied)
-        #expect(try await executor(inner, refusing, state, log: DecisionLog()).execute(script(write)).ok == false)
+        await #expect(throws: GateDenied.self) {
+            try await executor(inner, refusing, state, log: DecisionLog()).execute(script(write))
+        }
         #expect(refusing.askedScopes.count == 1 && inner.count == 0)
         // 同时踩中别的类:别的照旧放行,卡只为改配置弹
         let log = DecisionLog()
         let mixed = executor(inner, Approver(.denied), state, log: log)
-        #expect(try await mixed.execute(script("rm a; " + write)).ok == false)
+        await #expect(throws: GateDenied.self) { try await mixed.execute(script("rm a; " + write)) }
         #expect(log.all.contains { $0.outcome == .autoApproved } && inner.count == 0)
         let remembered = ConversationApprovals()
         remembered.remember([GateClass(key: ScriptRule.configKey, scope: "改 Vela 配置的命令")], allowed: true)
