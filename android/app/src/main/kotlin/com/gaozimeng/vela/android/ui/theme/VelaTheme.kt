@@ -154,6 +154,16 @@ const val PRESSED_ALPHA = 0.65f
 /** 状态点这一粒圆的大小(DESIGN.md「状态点」;1pt 在手机上读作 1dp) */
 val StatusDotSize: Dp = 7.dp
 
+/**
+ * 对话页左边缘用户消息指示条的触摸带宽(ui/MessageRail.kt);画着的短横线在页面左留白(16dp)之内。
+ * 取舍:带比留白宽 12dp。气泡从 16dp 起、字从 28dp 起,盖住的只是气泡的左内边;收到 16dp 手指太难点中。
+ * 不在气泡里的行(组头、来源标签、工具行的图标)最左 12dp 落在带里,那一小条点了算指示条的(只在整列那么高的范围内)。
+ */
+val RailBandWidth: Dp = 28.dp
+
+/** 指示条短横线的粗细;长短与间距取间距刻度 */
+val RailBarThickness: Dp = 2.dp
+
 /** 细边与受光那一道的宽度(DESIGN.md「Elevation & Depth」;1pt 在手机上读作 1dp) */
 val Hairline: Dp = 1.dp
 

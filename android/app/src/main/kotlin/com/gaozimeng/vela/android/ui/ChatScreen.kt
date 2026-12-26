@@ -158,7 +158,7 @@ fun ChatScreen(
     val feed = remember(chatState, pending, notice, expanded) { buildFeed(chatState, pending, notice, expanded) }
     val scope = rememberCoroutineScope()
     val scroll = rememberFeedScroll()
-    val awayFromLatest by remember(scroll) { derivedStateOf { !scroll.following && !scroll.nearLatest } }
+    val awayFromLatest by remember(scroll) { derivedStateOf { !scroll.atLatest } }
 
     // 浮层的身后:API 31+ 且列表有内容时才把内容记进层、真的糊开;更早的系统铺实底(ScrimBack)
     val layer = rememberGraphicsLayer()
@@ -220,6 +220,14 @@ fun ChatScreen(
                     .recordForScrim(layer, blurEnabled),
             )
         }
+
+        // 左边缘的用户消息指示条:只占可视的对话区,顶栏、放行卡与输入条、小卡都盖在它上面
+        MessageRail(
+            scroll = scroll,
+            feed = feed,
+            onJump = { scope.launch { scroll.jumpTo(it) } },
+            modifier = Modifier.fillMaxSize().then(behindPicker).padding(top = topClear, bottom = bottomClear),
+        )
 
         LatestPill(
             visible = awayFromLatest,

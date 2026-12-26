@@ -4,6 +4,7 @@ import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyListItemInfo
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -20,6 +21,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.chat.FeedItem
 import com.gaozimeng.vela.android.ui.theme.velaSpatial
+import kotlin.math.abs
 
 /** 离底超过这么远就算翻上去了:不再自动跟着新内容走,并给出「回到最新」(docs/research/mobile-prd.md 第 6 节) */
 val LatestThreshold: Dp = 56.dp
@@ -143,6 +145,10 @@ internal class FeedScroll(val list: LazyListState, private val threshold: Int) {
     val nearLatest: Boolean
         get() = list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset <= threshold
 
+    /** 停在底:跟着新内容走,或离底不远。不算停在底时才出「回到最新」 */
+    val atLatest: Boolean
+        get() = following || nearLatest
+
     /** 自己发了一句:翻在哪儿都回到底 */
     fun returnToLatest() {
         returning = true
@@ -250,6 +256,67 @@ internal class FeedScroll(val list: LazyListState, private val threshold: Int) {
             glides -= 1
         }
     }
+
+    /** 可视范围顶上(顶栏底下)那一条的键,只认 [known] 的;在 derivedStateOf 里读 */
+    fun topKey(known: (Any) -> Boolean): Any? {
+        val info = list.layoutInfo
+        // 差不到一个像素的不算:停在顶上的那一条上面还挨着上一条
+        return info.visibleItemsInfo.lastOrNull { it.offset < info.topLine - 1 && known(it.key) }?.key
+    }
+
+    /**
+     * 跳到列表上 [key] 那一条,让它的上沿停在可视范围顶上;离得远先跳近、只走最后一段。
+     * 这是翻去看历史:不再跟着新内容走;够不到顶上、停在离底不远处的(最后一轮)照旧跟着。
+     * 系统关了动画时 Compose 自己让它直接到位。
+     */
+    suspend fun jumpTo(key: Any) {
+        if (indexOf(key) == null) return
+        glides += 1
+        anchor = null
+        glideDue = false
+        returning = false
+        following = false
+        try {
+            var assumed = if (onScreen(key) == null) approach(key) else 0f
+            for (attempt in 0 until MAX_GLIDES) {
+                // 量不到的时候按跳近那一步摆的距离走
+                val left = aboveTop(key) ?: assumed
+                assumed = 0f
+                if (abs(left) < 1f || list.animateScrollBy(left, velaSpatial()) == 0f) break
+            }
+        } finally {
+            glides -= 1
+        }
+        following = nearLatest
+    }
+
+    /** 不在屏上的:先摆到离终点半屏的地方,从它来的那个方向。回还要走多远(px) */
+    private suspend fun approach(key: Any): Float {
+        val index = indexOf(key) ?: return 0f
+        val older = index > list.firstVisibleItemIndex
+        list.scrollToItem(index)
+        val size = onScreen(key)?.size ?: return 0f
+        val line = list.layoutInfo.topLine
+        val travel = if (older) line / 2 else -line / 2
+        list.scrollToItem(indexOf(key) ?: return 0f, -(line - size + travel))
+        return travel.toFloat()
+    }
+
+    // 找屏上的、要滚去的那一条都按键现找:跳到一半最末来了新行,下标就全往后挪了
+
+    /** 这个键现在排第几(从屏幕底数);列表上没有了是 null */
+    private fun indexOf(key: Any): Int? {
+        val at = entries.indexOfLast { it.key == key }
+        return if (at < 0) null else entries.lastIndex - at
+    }
+
+    private fun onScreen(key: Any): LazyListItemInfo? = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
+
+    /** 这一条的上沿还高出可视范围顶上多少(px);不在屏上是 null */
+    private fun aboveTop(key: Any): Float? = onScreen(key)?.let { (it.offset + it.size - list.layoutInfo.topLine).toFloat() }
+
+    /** 可视范围顶上离列表起点(屏幕底)多远 */
+    private val LazyListLayoutInfo.topLine: Int get() = viewportEndOffset - afterContentPadding
 
     /** 离底多远(px);底下还没量过的几条按看得见的平均高度估 */
     private fun distanceToLatest(): Float {
