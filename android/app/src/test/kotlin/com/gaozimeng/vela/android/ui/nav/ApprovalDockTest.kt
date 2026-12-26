@@ -1,5 +1,6 @@
 package com.gaozimeng.vela.android.ui.nav
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
@@ -9,7 +10,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import com.gaozimeng.vela.android.VelaApp
 import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.net.ApprovalStream
@@ -193,6 +196,33 @@ class ApprovalDockTest {
         app.end("r1", task = "t1", text = "已允许")
         compose.waitForIdle()
         compose.onNodeWithTag(DOCK).assertDoesNotExist()
+    }
+
+    @Test
+    fun pullingTheDockDownGivesALittleAndSpringsBackUnanswered() {
+        val app = VelaAppFixture()
+        show(app)
+        app.model.openStatus()
+        app.ask(request("r1"))
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(SETTLED)
+
+        fun top() = compose.onNodeWithText("允许").fetchSemanticsNode().boundsInRoot.top
+        val rest = top()
+        compose.onNodeWithText("允许").performTouchInput {
+            down(center)
+            repeat(20) { moveBy(Offset(0f, 20f)) }
+        }
+        compose.waitForIdle()
+        val pulled = top() - rest
+        assertTrue("挪了 $pulled", pulled > 10f && pulled <= 96f)
+
+        compose.onRoot().performTouchInput { up() }
+        compose.waitForIdle()
+
+        assertEquals(rest, top(), 1f)
+        compose.onNodeWithTag(DOCK).assertIsDisplayed()
+        assertEquals(emptyList<Pair<String, ApprovalDecision>>(), app.answerer.answers)
     }
 
     @Test
