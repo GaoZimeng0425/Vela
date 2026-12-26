@@ -13,7 +13,7 @@ protocol PluginControlling: Sendable {
     func update(_ repository: PluginRepositoryID) async -> Result<PluginRepositoryChange, PluginControlError>
     /// 停掉里面的插件,连同参数、钥匙串里的密钥一起删;本机文件夹本身不动
     func remove(_ repository: PluginRepositoryID) async -> Result<Void, PluginControlError>
-    /// 开着的关、关着的开。`needsReview` 的不能直接开,先经 `save` 认可
+    /// 开着的关、关着的开。`review` 不是 nil 的不能直接开,先经 `save` 认可
     func setEnabled(_ enabled: Bool, plugin: String) async -> Result<Void, PluginControlError>
     func save(_ edit: PluginEdit, plugin: String) async -> Result<Void, PluginControlError>
     func restart(_ plugin: String) async
@@ -46,8 +46,8 @@ struct PluginInfo: Sendable, Equatable, Identifiable {
     let state: PluginState
     /// 清单读不出、文件夹不见了这类:开不了,原因给用户看
     let problem: String?
-    /// 没打开过,或要跑的命令和上次认可的不一样:开之前先给用户看
-    let needsReview: Bool
+    /// 开之前要先给用户看一眼的原因;nil = 不用看,直接开关
+    let review: PluginReview?
     /// 一直运行的命令,参数写全
     let commands: [String]
     let actions: [PluginActionInfo]
@@ -61,6 +61,13 @@ struct PluginInfo: Sendable, Equatable, Identifiable {
     let agents: [String]
     /// 起得来、但有一部分做不到;没套上沙箱也写在这里
     let notes: [String]
+}
+
+enum PluginReview: Sendable, Equatable {
+    /// 没认可过要跑的命令
+    case firstOpen
+    /// 认可过,但现在要跑的命令和那一份不一样了
+    case commandsChanged
 }
 
 struct PluginActionInfo: Sendable, Equatable {
