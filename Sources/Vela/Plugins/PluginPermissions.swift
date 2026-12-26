@@ -1,0 +1,63 @@
+import AgentCore
+import MCPServer
+import Plugins
+
+/// 插件动作单独选的权限(ADR-0045 第 6 条):动作对应哪个键、作者建议了什么、作废时说什么
+enum PluginPermissions {
+    static func toolName(plugin: String, action: String) -> String {
+        MCPToolName.make(server: "plugin_" + plugin, tool: action)
+    }
+
+    /// 清单与单独选法里的键,和门控从工具名读出来的是同一个
+    static func key(plugin: String, action: String) -> String {
+        MCPToolRule.key(for: toolName(plugin: plugin, action: action)) ?? ""
+    }
+
+    /// 没选过时按作者写的算;写 allow 只是建议,照跟随
+    static func standing(_ suggested: PluginPermission?) -> ActionPermission {
+        switch suggested {
+        case .ask: .ask
+        case .deny: .deny
+        case .follow, .allow, nil: .follow
+        }
+    }
+
+    static func suggestions(_ plugins: [InstalledPlugin]) -> [String: ActionPermission] {
+        let pairs = plugins.flatMap { plugin in
+            (plugin.manifest?.services ?? []).flatMap(\.actions).map {
+                (key(plugin: plugin.name, action: $0.name), standing($0.suggested))
+            }
+        }
+        return Dictionary(pairs) { first, _ in first }
+    }
+
+    /// 定义变了、放宽的选法作废时在对话窗口里说的话,一个插件一句
+    static func voidedNotices(_ voided: [String: ActionPermission], plugins: [InstalledPlugin]) -> [String] {
+        plugins.sorted { $0.name < $1.name }.compactMap { plugin in
+            let prefix = key(plugin: plugin.name, action: "x").dropLast()
+            let names = (plugin.manifest?.services ?? []).flatMap(\.actions).map(\.name)
+            var named: [ActionPermission: [String]] = [:]
+            for (key, choice) in voided where key.hasPrefix(prefix) {
+                let action = names.first { self.key(plugin: plugin.name, action: $0) == key }
+                named[choice, default: []].append(action ?? String(key.dropFirst(prefix.count)))
+            }
+            let parts = ActionPermission.allCases.compactMap { choice in
+                named[choice].map { "\($0.sorted().joined(separator: "、")) 的「\(choice.title)」" }
+            }
+            guard !parts.isEmpty else { return nil }
+            return "插件「\(plugin.name)」变了,\(parts.joined(separator: "、"))不算数了,要的话重新选"
+        }
+    }
+}
+
+extension ActionPermission {
+    /// 设置页选单与提示里的叫法
+    var title: String {
+        switch self {
+        case .follow: "跟随权限档"
+        case .ask: "每次都问"
+        case .allow: "直接允许"
+        case .deny: "不允许"
+        }
+    }
+}

@@ -46,9 +46,12 @@ final class PluginSettingsModel: ObservableObject {
         repositories.lazy.flatMap(\.plugins).first { $0.id == id }
     }
 
-    /// 弹窗开着的工夫,要认可的那一份变了没有(命令、参数默认值都算在指纹里)
-    func changedSinceOpened(_ shown: PluginInfo) -> Bool {
-        shown.review != nil && plugin(shown.id).map { $0.fingerprint != shown.fingerprint } == true
+    /// 弹窗开着的工夫,要认可的那一份变了没有(命令、参数默认值都算在指纹里);
+    /// `loosening`:改了放宽权限的,动作那些也不能变
+    func changedSinceOpened(_ shown: PluginInfo, loosening: Bool = false) -> Bool {
+        guard let now = plugin(shown.id) else { return false }
+        return (shown.review != nil && now.fingerprint != shown.fingerprint)
+            || (loosening && now.definition != shown.definition)
     }
 
     func isOn(_ plugin: PluginInfo) -> Bool { switching[plugin.id] ?? plugin.enabled }

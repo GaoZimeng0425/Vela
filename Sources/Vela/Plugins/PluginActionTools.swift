@@ -30,7 +30,7 @@ struct PluginActionEntry: Sendable, Equatable {
     }
 
     var toolName: String {
-        MCPToolName.make(server: "plugin_" + process.plugin, tool: action.name)
+        PluginPermissions.toolName(plugin: process.plugin, action: action.name)
     }
 }
 

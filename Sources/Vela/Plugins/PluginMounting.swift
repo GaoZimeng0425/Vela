@@ -177,10 +177,7 @@ actor PluginMounting {
                            asked: @escaping @MainActor @Sendable (String, Bool) -> Void = { _, _ in }) -> any ToolExecuting {
         let names = profile.plugins
         guard !names.isEmpty else { return local }
-        let shared = shared
-        let actions: @Sendable () -> [PluginActionEntry] = {
-            shared.board.withLock { board in names.flatMap { board.actions[$0] ?? [] } }
-        }
+        let actions = offered(to: names)
         let plugins = PluginActionTools(caller: caller, actions: actions, ledger: ledger, handle: handle, asked: asked)
         // 工具名单对插件的工具同样生效(和 MCP 工具一样);干活 Agent 的挂在运行器那层名单之外,这里自己过一遍
         let listed: any ToolExecuting = profile.toolNames.map { AllowlistedTools(inner: plugins, names: $0) } ?? plugins
@@ -214,8 +211,8 @@ actor PluginMounting {
     /// `reviving`:停下了的里面重试哪几个;nil = 全部
     private func rescan(reviving: Set<String>?) async -> String? {
         let installed = await turningOffChanged(store.installed())
-        // 新的动作给出去之前先撤旧的同意:命令、动作、参数、来源变了的,没了的;开关、重启不撤
-        let redefined = parts.permissions.map { ConsentDefinitions.reconcile(plugins: installed, in: $0) } ?? []
+        // 新的动作给出去之前先撤旧的同意
+        let redefined = consent(installed)
         // 一个插件也没有就不取环境变量:头一次取要起一个登录 shell
         let system = installed.isEmpty ? [:] : await parts.environment()
         let previous = plans
@@ -242,7 +239,7 @@ actor PluginMounting {
             if case .ready(let specs) = plan.verdict { specs } else { [] }
         }
         let catalog = PluginActionTools.fit(Dictionary(uniqueKeysWithValues: actions.map {
-            ($0.key, Self.usable($0.value, plugin: $0.key))
+            ($0.key, Self.entries($0.value, plugin: $0.key))
         }))
         shared.board.withLock { $0.actions = catalog.kept }
         tellOmitted(catalog.omitted)
@@ -328,11 +325,9 @@ actor PluginMounting {
         }
     }
 
-    /// 作者建议每次都问、或不允许的,这一版做不到照办:先不给 agent 用
-    private static func usable(_ specs: [PluginProcessSpec], plugin: String) -> [PluginActionEntry] {
+    private static func entries(_ specs: [PluginProcessSpec], plugin: String) -> [PluginActionEntry] {
         specs.flatMap { spec in
-            spec.actions.filter { $0.suggested != .ask && $0.suggested != .deny }
-                .map { PluginActionEntry(process: PluginProcessID(plugin: plugin, service: spec.name), action: $0) }
+            spec.actions.map { PluginActionEntry(process: PluginProcessID(plugin: plugin, service: spec.name), action: $0) }
         }
     }
 

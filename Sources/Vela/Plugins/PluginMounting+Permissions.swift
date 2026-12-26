@@ -1,0 +1,27 @@
+import AgentCore
+import Plugins
+
+/// 动作权限那一头的接线(ADR-0045 第 6 条)
+extension PluginMounting {
+    /// 这几个插件此刻给得出去的动作:用户不允许的不给。拿的那一刻现算,改选法不用重扫、不重启进程
+    nonisolated func offered(to plugins: [String]) -> @Sendable () -> [PluginActionEntry] {
+        let (shared, permissions) = (shared, parts.permissions)
+        return {
+            let entries = shared.board.withLock { board in plugins.flatMap { board.actions[$0] ?? [] } }
+            guard let settings = permissions?.snapshot() else { return entries }
+            return entries.filter {
+                settings.permission(PluginPermissions.key(plugin: $0.process.plugin, action: $0.action.name)) != .deny
+            }
+        }
+    }
+
+    /// 对一遍同意:交进作者建议;命令、动作、参数、来源变了的,没了的,撤掉(开关、重启不撤),放宽的作废说一声。
+    /// 回撤掉的前缀
+    func consent(_ installed: [InstalledPlugin]) -> Set<String> {
+        guard let permissions = parts.permissions else { return [] }
+        permissions.suggest(PluginPermissions.suggestions(installed))
+        let done = ConsentDefinitions.reconcile(plugins: installed, in: permissions)
+        PluginPermissions.voidedNotices(done.voided, plugins: installed).forEach { parts.notice(parts.redact($0)) }
+        return done.changed
+    }
+}

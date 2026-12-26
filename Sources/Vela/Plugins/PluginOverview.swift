@@ -1,3 +1,4 @@
+import AgentCore
 import Foundation
 import Plugins
 
@@ -12,6 +13,8 @@ enum PluginOverview {
         var notes: [String] = []
         /// 敏感参数值换成参数名、抹过密钥
         var redact: (String) -> String = { $0 }
+        /// 用户给动作单独选的:清单与另存的那几种
+        var permissions = PermissionState.Stored()
     }
 
     /// 仓库在前面的那个插件决定顺序(插件按名字扫)
@@ -51,17 +54,26 @@ enum PluginOverview {
             return text == ConfigSecrets.mark ? live.keychain.values[key] != nil : !text.isEmpty
         }
         let notes = (manifest.map { reminders($0, sensitive: sensitive) + PluginPlan.partial($0) } ?? []) + live.notes
-        return PluginInfo(
+        var info = PluginInfo(
             id: plugin.name, title: record?.title ?? manifest?.title ?? plugin.name, version: manifest?.version,
             summary: manifest?.summary ?? "", enabled: record?.enabled ?? false, state: state(plugin, live),
             problem: problem(plugin).map(live.redact),
             isUsable: !plugin.nothingUsable && manifest?.services.isEmpty != true, review: review(plugin), fingerprint: manifest?.fingerprint,
             commands: manifest.map { manifest in manifest.services.map(manifest.shownCommand) } ?? [],
-            actions: manifest?.services.flatMap(\.actions).map {
-                PluginActionInfo(name: $0.name, summary: $0.summary, suggested: $0.suggested)
-            } ?? [],
+            actions: manifest?.services.flatMap(\.actions).map { action($0, of: plugin.name, live) } ?? [],
             parameters: declared.map { sensitive.contains($0.key) ? $0.markedSensitive() : $0 }, values: values, stored: stored,
             reportInstruction: record?.reportInstruction, agents: live.agents, notes: notes.map(live.redact))
+        info.definition = ConsentDefinitions.fingerprint(of: plugin)
+        return info
+    }
+
+    private static func action(_ action: PluginAction, of plugin: String, _ live: Live) -> PluginActionInfo {
+        let key = PluginPermissions.key(plugin: plugin, action: action.name)
+        let chosen = live.permissions.rules.contains(key) ? .allow : live.permissions.choices[key]
+        return PluginActionInfo(
+            name: action.name, summary: action.summary, suggested: action.suggested,
+            permission: chosen ?? PluginPermissions.standing(action.suggested),
+            highRisk: MCPToolRule.isHighRisk(toolName: PluginPermissions.toolName(plugin: plugin, action: action.name)))
     }
 
     /// 会自己再去下载程序来跑的命令

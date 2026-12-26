@@ -1,3 +1,4 @@
+import AgentCore
 import Foundation
 import Plugins
 
@@ -21,8 +22,10 @@ extension PluginMounting: PluginControlling {
         let unsandboxed = shared.board.withLock { $0.unsandboxed.contains { $0.plugin == name } }
         let notes = (unsandboxed ? ["没套上沙箱,照常运行:它能改 Vela 的配置,也能录音录屏"] : [])
             + (omitted[name].map { [Self.omission(name, $0)] } ?? [])
-        return PluginOverview.Live(state: state(of: name), keychain: PluginKeychain.read(plugin, from: parts.secrets),
-                                   agents: agents, notes: notes, redact: { redact(naming($0)) })
+        var live = PluginOverview.Live(state: state(of: name), keychain: PluginKeychain.read(plugin, from: parts.secrets),
+                                       agents: agents, notes: notes, redact: { redact(naming($0)) })
+        if let permissions = parts.permissions { live.permissions = permissions.persisted }
+        return live
     }
 
     /// 只下载、登记,不动在跑的,所以拉取不占队
@@ -119,7 +122,10 @@ extension PluginMounting: PluginControlling {
     }
 
     private func saving(_ edit: PluginEdit, _ name: String) async -> (Result<Void, PluginControlError>, reassigned: Bool) {
-        guard let plugin = await installed(name) else { return (.failure(Self.notInstalled(name)), false) }
+        // 先按盘上现在的对一遍:在设置页之外改过的,旧的同意照旧作废,不能被这次保存带过去
+        let scanned = await store.installed()
+        _ = consent(scanned)
+        guard let plugin = scanned.first(where: { $0.name == name }) else { return (.failure(Self.notInstalled(name)), false) }
         guard let record = plugin.record, let manifest = plugin.manifest, plugin.problem == nil else {
             return (.failure(PluginControlError(message: plugin.problem ?? "清单读不出")), false)
         }
@@ -131,6 +137,7 @@ extension PluginMounting: PluginControlling {
                 return (.failure(PluginControlError(message: "要跑的命令刚变了,再看一眼")), false)
             }
         }
+        if let problem = problem(in: edit, of: plugin) { return (.failure(problem), false) }
         let saving: PluginSaving
         let keychain = PluginKeychain.read(plugin, from: parts.secrets)
         switch PluginSaving.make(edit, plugin: name, manifest: manifest, record: record, keychain: keychain) {
@@ -146,6 +153,7 @@ extension PluginMounting: PluginControlling {
             return (.failure(failure(error)), false)
         }
         parts.secrets.forget(saving.forgets)
+        await choosing(edit.permissions, after: plugin)
         var result: Result<Void, PluginControlError> = .success(())
         var reassigned = false
         do {
@@ -155,6 +163,30 @@ extension PluginMounting: PluginControlling {
         }
         await apply(reviving: [name])
         return (result, reassigned)
+    }
+
+    private func problem(in edit: PluginEdit, of plugin: InstalledPlugin) -> PluginControlError? {
+        let actions = Set((plugin.manifest?.services ?? []).flatMap(\.actions).map(\.name))
+        if let unknown = Set(edit.permissions.keys).subtracting(actions).min() {
+            return PluginControlError(message: "没有叫「\(unknown)」的动作")
+        }
+        if edit.loosens, edit.definition != ConsentDefinitions.fingerprint(of: plugin) {
+            shared.changes.send()
+            return PluginControlError(message: "要跑的东西刚变了,关掉重新看一眼")
+        }
+        return nil
+    }
+
+    /// 存参数改了定义,不该把选的权限冲掉:记着的指纹换成存完的这一份,再记这次选的
+    private func choosing(_ permissions: [String: ActionPermission], after before: InstalledPlugin) async {
+        guard let state = parts.permissions else { return }
+        if let after = await installed(before.name) {
+            state.carry(ConsentDefinitions.prefix(plugin: before.name),
+                        from: ConsentDefinitions.fingerprint(of: before), to: ConsentDefinitions.fingerprint(of: after))
+        }
+        for (action, permission) in permissions {
+            state.choose(permission, for: PluginPermissions.key(plugin: before.name, action: action))
+        }
     }
 
     /// 钥匙串先写、读回来对过,再写 state.json;哪一步没成都放回原样

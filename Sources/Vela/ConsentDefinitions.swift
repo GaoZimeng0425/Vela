@@ -10,15 +10,19 @@ enum ConsentDefinitions {
     private static let mcpPrefix = "mcp-tool:"
     private static let pluginPrefix = "mcp-tool:plugin_"
 
-    static func reconcile(servers: [MCPServerConfig], in permissions: PermissionState) -> Set<String> {
+    @discardableResult
+    static func reconcile(servers: [MCPServerConfig], in permissions: PermissionState) -> PermissionState.Reconciliation {
         let now = servers.map { ("\(mcpPrefix)\($0.name)/", fingerprint(of: $0)) }
         return permissions.reconcile(definitions: Dictionary(now) { _, last in last }) { key in
             key.hasPrefix(mcpPrefix) && !key.hasPrefix(pluginPrefix)
         }
     }
 
-    static func reconcile(plugins: [InstalledPlugin], in permissions: PermissionState) -> Set<String> {
-        let now = plugins.map { ("\(pluginPrefix)\($0.name)/", fingerprint(of: $0)) }
+    static func prefix(plugin: String) -> String { "\(pluginPrefix)\(plugin)/" }
+
+    @discardableResult
+    static func reconcile(plugins: [InstalledPlugin], in permissions: PermissionState) -> PermissionState.Reconciliation {
+        let now = plugins.map { (prefix(plugin: $0.name), fingerprint(of: $0)) }
         return permissions.reconcile(definitions: Dictionary(now) { _, last in last }) { $0.hasPrefix(pluginPrefix) }
     }
 
@@ -34,7 +38,7 @@ enum ConsentDefinitions {
 
     /// 清单里写的进程与动作、装它时记下的来源与参数。代进本机环境变量之前的样子:PATH 变了不算;
     /// 开关也不算:关了再开还是同一个东西
-    private static func fingerprint(of plugin: InstalledPlugin) -> String {
+    static func fingerprint(of plugin: InstalledPlugin) -> String {
         let services = (plugin.manifest?.services ?? []).map { service -> [String: Any] in
             let actions = service.actions.map { action -> [String: Any] in
                 let schema = try? JSONSerialization.jsonObject(with: action.inputSchema, options: .fragmentsAllowed)

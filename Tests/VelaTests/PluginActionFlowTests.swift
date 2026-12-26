@@ -128,7 +128,7 @@ struct PluginActionFlowTests {
         MainAgentNodeTests.call(name, args)
     }
 
-    @Test("主 Agent:改名交出去当场返回;做成了不为它开一轮,下一次说话带上一行;要确认的动作不在目录里")
+    @Test("主 Agent:改名交出去当场返回;做成了不为它开一轮,下一次说话带上一行;作者要每次都问的动作也在目录里")
     func mainAction() async throws {
         let model = Model([call("mcp__plugin_box__rename_file", ["name": "a"]), WorkerAgentPoolTests.say("交给插件了"),
                            WorkerAgentPoolTests.say("嗯")])
@@ -138,7 +138,7 @@ struct PluginActionFlowTests {
         #expect(await wait { (try? rig.store.events(ofType: "outcome.*").events.count) == 1 })
         #expect(await wait { !rig.main.isRunning && model.requests.count >= 2 })
         let names = model.requests[0].tools.map(\.name)
-        #expect(names.contains("mcp__plugin_box__rename_file") && !names.contains("mcp__plugin_box__wipe"))
+        #expect(names.contains("mcp__plugin_box__rename_file") && names.contains("mcp__plugin_box__wipe"))
         #expect(texts(model).contains { $0.contains("交给插件「box」了") })
         #expect(model.requests.count == 2)
         rig.agents.entries.typed("好了吗")

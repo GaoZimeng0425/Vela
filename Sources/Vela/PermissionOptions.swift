@@ -31,6 +31,8 @@ struct AlwaysAllowStore: @unchecked Sendable {
         var rules: [String] = []
         /// 同意是对哪一份定义给的(规则键前缀 → 指纹),见 `PermissionState.reconcile`
         var definitions: [String: String] = [:]
+        /// 插件动作单独选的(直接允许的在 `rules` 里)
+        var choices: [String: ActionPermission] = [:]
         /// 没加载(或没整份加载)的原因,要说给用户听;nil = 正常(包括还没有这个文件)
         var problem: String?
     }
@@ -40,6 +42,7 @@ struct AlwaysAllowStore: @unchecked Sendable {
         var version = 1
         var rules: [String]
         var definitions: [String: String]?
+        var choices: [String: ActionPermission]?
     }
 
     let url: URL
@@ -81,10 +84,14 @@ struct AlwaysAllowStore: @unchecked Sendable {
             // 对不上、或没记过指纹:不是 Vela 最后写下的那一份
             let keptAs = setAside()
             defaults.removeObject(forKey: Self.fingerprintKey)
-            return Loaded(problem: refused(keptAs,
-                                           because: "和 Vela 最后一次写下的不一致(在 Vela 之外改过,或不是这台机器上 Vela 写的)"))
+            // 放宽的不采用;收紧的照收,整份丢反而更松。当场写回去,退出得早也不丢
+            let tightened = (file.choices ?? [:]).filter { $0.value == .ask || $0.value == .deny }
+            if !tightened.isEmpty { try? save([], choices: tightened) }
+            let note = tightened.isEmpty ? "" : "。插件动作里「每次都问」「不允许」照收"
+            return Loaded(choices: tightened, problem: refused(keptAs,
+                                                               because: "和 Vela 最后一次写下的不一致(在 Vela 之外改过,或不是这台机器上 Vela 写的)") + note)
         }
-        return Loaded(rules: Set(file.rules).sorted(), definitions: file.definitions ?? [:])
+        return Loaded(rules: Set(file.rules).sorted(), definitions: file.definitions ?? [:], choices: file.choices ?? [:])
     }
 
     /// 留底最多留这么多份:再多的删掉最旧的
@@ -112,10 +119,11 @@ struct AlwaysAllowStore: @unchecked Sendable {
     }
 
     /// 整份写入(原子替换)并记下指纹
-    func save(_ rules: [String], definitions: [String: String] = [:]) throws {
+    func save(_ rules: [String], definitions: [String: String] = [:], choices: [String: ActionPermission] = [:]) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(File(rules: Set(rules).sorted(), definitions: definitions.isEmpty ? nil : definitions))
+        let data = try encoder.encode(File(rules: Set(rules).sorted(), definitions: definitions.isEmpty ? nil : definitions,
+                                           choices: choices.isEmpty ? nil : choices))
         try RegularFile.write(data, to: url)
         defaults.set(Self.fingerprint(of: data), forKey: Self.fingerprintKey)
     }
@@ -240,19 +248,20 @@ final class PermissionOptions: ObservableObject {
         case .rules(let keys):
             rules = Self.rows(keys)
             persist()
+        case .choices:
+            persist()
         }
     }
 
     private func persist() {
         guard let store else { return }
-        let snapshot = Array(state.alwaysRules)
-        let definitions = state.definitions
+        let snapshot = state.persisted
         let previous = writes
         // 落盘带 fsync,挪出主线程;仍排成一条队,后一次写排在后一次之后,最后落盘的是最后的状态
         writes = Task.detached(priority: .utility) { [weak self] in
             await previous?.value
             do {
-                try store.save(snapshot, definitions: definitions)
+                try store.save(Array(snapshot.rules), definitions: snapshot.definitions, choices: snapshot.choices)
             } catch {
                 await self?.reportSaveFailure(error)
             }

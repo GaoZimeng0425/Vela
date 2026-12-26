@@ -1,3 +1,4 @@
+import AgentCore
 import AppKit
 import Plugins
 import Session
@@ -41,7 +42,8 @@ struct PluginDialog: View {
 
     private var problems: [String] {
         draft.problems(plugin.parameters, stored: plugin.stored, kind: PluginPaths.kind)
-            + (model.changedSinceOpened(plugin) ? ["要跑的东西刚变了,关掉重新看一眼"] : [])
+            + (model.changedSinceOpened(plugin, loosening: draft.edit(for: plugin, approving: false).loosens)
+                ? ["要跑的东西刚变了,关掉重新看一眼"] : [])
     }
 
     var body: some View {
@@ -142,16 +144,15 @@ struct PluginDialogSections: View {
         if !plugin.actions.isEmpty {
             Section("能让它做") {
                 ForEach(plugin.actions, id: \.name) { action in
-                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-                        Text(action.name).font(DesignTokens.Typography.mono)
-                        Caption(action.summary)
-                        if action.suggested == .ask { Caption("要每次都问,这一版还做不到,先不给 agent 用") }
-                        if action.suggested == .deny { Caption("作者建议不允许,不给 agent 用") }
-                    }
-                    .accessibilityElement(children: .combine)
+                    PluginActionRow(action: action, permission: permission(of: action))
                 }
             }
         }
+    }
+
+    private func permission(of action: PluginActionInfo) -> Binding<ActionPermission> {
+        Binding(get: { draft.permissions[action.name] ?? action.permission },
+                set: { draft.permissions[action.name] = $0 })
     }
 
     @ViewBuilder private var parameterSection: some View {
