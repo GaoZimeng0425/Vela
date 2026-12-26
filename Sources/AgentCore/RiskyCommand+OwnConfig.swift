@@ -37,13 +37,14 @@ extension RiskyCommand {
     private static func fillsConfigFolder(_ segment: CommandSegment) -> Bool {
         let arguments = segment.arguments
         let after = { (option: String) in arguments.firstIndex(of: option).flatMap { arguments.dropFirst($0 + 1).first } }
-        let target: String? = switch segment.program {
-        case "cp", "mv", "rsync", "ditto": arguments.last
-        case "unzip": after("-d")
-        case "tar": after("-C")
-        default: nil
+        let targets: [String] = switch segment.program {
+        // 第一个是来源(`cp -R ~/.vela 备份` 是读);不只看最后一个:后面可能跟着重定向
+        case "cp", "mv", "rsync", "ditto": Array(arguments.filter { !$0.hasPrefix("-") }.dropFirst())
+        case "unzip": [after("-d")].compactMap(\.self)
+        case "tar": [after("-C")].compactMap(\.self)
+        default: []
         }
-        return target.map { matches(#"(^|/)\.vela/?$"#, $0) } ?? false
+        return targets.contains { matches(#"(^|/)\.vela/?$"#, $0) }
     }
 
     private static func matches(_ pattern: String, _ text: String) -> Bool {

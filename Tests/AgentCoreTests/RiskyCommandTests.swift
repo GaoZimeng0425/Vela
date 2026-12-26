@@ -36,6 +36,7 @@ struct RiskyCommandTests {
         "cd ~/.vela && cp -r /tmp/x plugins/x", "cd ~/.vela && sed -i '' 's/a/b/' ./plugins/foo/run.py",
         "sed -Ei '' 's/a/b/' ~/.vela/mcp.json", "cp a ~/.VELA/MCP.json",
         #"echo '{}' > "$HOME"/.vela/mcp.json"#, "echo '{}' >! ~/.vela/mcp.json", "cp -R backup/. ~/.vela/", "rsync -a x/ ~/.vela",
+        "cp -R backup/. ~/.vela/ 2>&1", "rsync -av x/ ~/.vela/ 2>/dev/null | tail -5",
         "unzip a.zip -d ~/.vela", "tar -xf a.tgz -C ~/.vela", "find ~/.vela -name mcp.json -exec sed -i '' 's/a/b/' {} +",
     ])
     func ownConfig(_ command: String) {
@@ -46,7 +47,7 @@ struct RiskyCommandTests {
         "cat ~/.vela/mcp.json", "ls -la ~/.vela", "jq .servers ~/.vela/mcp.json", "python3 -m json.tool ~/.vela/mcp.json",
         "cat ~/.vela/mcp.json > /tmp/copy.json", "cat ~/.vela/mcp.json 2>/dev/null", "sed -n 1,5p ~/.vela/mcp.json",
         "cd ~/.vela && cat mcp.json | head -5", "cp a.json ~/work/mcp.json", "echo '{}' > ~/.vela/agents/desktop.json",
-        "rg mcp.json ~/Learn/mine/Vela", "cd ~/.vela && ls plugins", "cp -R ~/.vela /tmp/backup", "find ~/.vela -name mcp.json", #"git commit -m "~/.vela/mcp.json 写得进了""#,
+        "rg mcp.json ~/Learn/mine/Vela", "cd ~/.vela && ls plugins", "cp -R ~/.vela /tmp/backup", "cp -R ~/.vela/ /tmp/backup 2>&1", "find ~/.vela -name mcp.json", #"git commit -m "~/.vela/mcp.json 写得进了""#,
     ])
     func ownConfigReads(_ command: String) {
         #expect(!risks(command).contains(.config))
