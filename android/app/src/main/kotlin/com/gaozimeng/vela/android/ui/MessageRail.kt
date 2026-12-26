@@ -62,7 +62,7 @@ private data class Scrub(
 )
 
 /**
- * 对话页左边缘的用户消息指示条:用户说过的一句话一条短横线,当前读到的那一轮那条更长更亮。
+ * 对话页左边缘的用户消息指示条:用户说过的一句话一条短横线,当前读到的那一轮(停在底时是最后一句)那条更长更亮。
  * 点一下跳过去,按住上下滑先看那句话的开头、松手跳(怎么摆见 [railFit],手势见 [railGestures])。
  *
  * [modifier] 给出可视的对话区(顶栏与输入条之间),整列在里面竖向居中;除了那条触摸带,别处不接触摸。
@@ -102,7 +102,11 @@ private fun Rail(
     var scrub by remember { mutableStateOf<Scrub?>(null) }
     val reading =
         remember(scroll, rail) {
-            derivedStateOf { scroll.topKey { rail.owner(it) != null }?.let(rail::owner) ?: marks.lastIndex }
+            // 停在底时亮最后一句(三处界面同一条规则),翻上去了按可视范围顶上那一行算
+            derivedStateOf {
+                val top = if (scroll.atLatest) null else scroll.topKey { rail.owner(it) != null }
+                top?.let(rail::owner) ?: marks.lastIndex
+            }
         }
     // 按着的时候亮手指指的那一句
     val current =

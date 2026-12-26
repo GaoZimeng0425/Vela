@@ -165,6 +165,32 @@ class MessageRailTest {
     }
 
     @Test
+    fun atTheBottomTheLastOneIsMarked() {
+        setPage(ConversationState(rows = turns(6)))
+
+        mark(6).assertIsSelected()
+    }
+
+    @Test
+    fun scrolledUpTheMarkIsTheTurnAtTheTop() {
+        setPage(ConversationState(rows = turns(6)))
+
+        compose.onRoot().performTouchInput { swipe(center, center.copy(y = center.y + 300f), durationMillis = 400) }
+        compose.waitForIdle()
+
+        mark(6).assertIsNotSelected()
+        compose.onNodeWithTag("feed-latest").assertIsDisplayed()
+    }
+
+    @Test
+    fun aConversationThatFitsOnOneScreenMarksTheLastOne() {
+        setPage(ConversationState(rows = (1L..3L).flatMap { listOf(saidRow(it * 10, "第 $it 问"), replyRow(it * 10 + 1, "好。", turnId = it * 10)) }))
+
+        mark(3).assertIsSelected()
+        mark(1).assertIsNotSelected()
+    }
+
+    @Test
     fun tappingABarPutsThatSentenceAtTheTopAndStopsFollowing() {
         val chat = setPage(ConversationState(rows = turns(8)))
 
@@ -187,6 +213,7 @@ class MessageRailTest {
 
         tapMark(6)
 
+        mark(6).assertIsSelected()
         compose.onNodeWithTag("feed-latest").assertDoesNotExist()
         compose.runOnIdle { chat.announce("新来的一行") }
         compose.waitForIdle()

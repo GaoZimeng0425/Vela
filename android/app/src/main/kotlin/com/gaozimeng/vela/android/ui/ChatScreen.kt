@@ -158,7 +158,7 @@ fun ChatScreen(
     val feed = remember(chatState, pending, notice, expanded) { buildFeed(chatState, pending, notice, expanded) }
     val scope = rememberCoroutineScope()
     val scroll = rememberFeedScroll()
-    val awayFromLatest by remember(scroll) { derivedStateOf { !scroll.following && !scroll.nearLatest } }
+    val awayFromLatest by remember(scroll) { derivedStateOf { !scroll.atLatest } }
 
     // 浮层的身后:API 31+ 且列表有内容时才把内容记进层、真的糊开;更早的系统铺实底(ScrimBack)
     val layer = rememberGraphicsLayer()

@@ -145,6 +145,10 @@ internal class FeedScroll(val list: LazyListState, private val threshold: Int) {
     val nearLatest: Boolean
         get() = list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset <= threshold
 
+    /** 停在底:跟着新内容走,或离底不远。不算停在底时才出「回到最新」 */
+    val atLatest: Boolean
+        get() = following || nearLatest
+
     /** 自己发了一句:翻在哪儿都回到底 */
     fun returnToLatest() {
         returning = true
