@@ -37,7 +37,8 @@ enum ConsentDefinitions {
     }
 
     /// 清单里写的进程与动作、参数默认值、装它时记下的来源。代进本机环境变量之前的样子:PATH 变了不算;
-    /// 开关与用户填的参数值也不算:能在设置页外改 state.json 的,本来就能改来源、认可与开关,拿参数值挡没有用
+    /// 开关与用户填的参数值也不算:GitHub 插件的代码就在 ~/.vela/plugins/<名>/code,沙箱没封、指纹里没有代码内容,
+    /// 能改 state.json 的直接改代码同意照样留着。代价:在 Vela 外面改了参数,直接允许留着、不提示
     static func fingerprint(of plugin: InstalledPlugin) -> String {
         let services = (plugin.manifest?.services ?? []).map { service -> [String: Any] in
             let actions = service.actions.map { action -> [String: Any] in

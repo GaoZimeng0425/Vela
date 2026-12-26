@@ -23,7 +23,12 @@ struct PluginActionFlowTests {
       [ -n "$n" ] || continue
       ok=true
       # 问出去的那句要晚一点回:回得太快会在问它的这一轮里就读到,测不到「叫醒」
-      case "$job" in *fast*) ;; *slow*|*list_files*) sleep 1 ;; esac
+      # hold:等测试放行才回,最多等 20 秒
+      case "$job" in
+        *fast*) ;;
+        *hold*) k=0; while [ ! -e "${0%/*}/release" ] && [ $k -lt 200 ]; do k=$((k+1)); sleep 0.1; done ;;
+        *slow*|*list_files*) sleep 1 ;;
+      esac
       case "$job" in *bad*) ok=false ;; esac
       body="{\\"action\\":\\"$n\\",\\"ok\\":$ok,\\"content\\":\\"回话-$n\\"}"
       curl -s -m 5 -H "Authorization: Bearer $VELA_EVENT_TOKEN" -d "$body" "$VELA_EVENT_URL" >/dev/null
@@ -192,8 +197,8 @@ struct PluginActionFlowTests {
         (try? rig.store.events(ofType: "outcome.*").events.first).flatMap { MainAgentPort.fields($0.body)["sure"] }
     }
 
-    private func slowRename() -> Model {
-        Model([call("mcp__plugin_box__rename_file", ["name": "slow"]), WorkerAgentPoolTests.say("交给插件了"),
+    private func slowRename(_ name: String = "slow") -> Model {
+        Model([call("mcp__plugin_box__rename_file", ["name": name]), WorkerAgentPoolTests.say("交给插件了"),
                WorkerAgentPoolTests.say("知道了")])
     }
 
@@ -211,7 +216,7 @@ struct PluginActionFlowTests {
 
     @Test("关插件、改定义重起:先等手上那件回话", arguments: [false, true])
     func drainsFirst(changed: Bool) async throws {
-        let rig = try await makeRig(main: slowRename(), worker: Model([WorkerAgentPoolTests.say("x")]))
+        let rig = try await makeRig(main: slowRename("hold"), worker: Model([WorkerAgentPoolTests.say("x")]))
         defer { finish(rig) }
         rig.agents.entries.typed("改个名")
         try await claimed(rig)
@@ -229,7 +234,15 @@ struct PluginActionFlowTests {
             let state = try String(contentsOf: file, encoding: .utf8)
             try Data(state.replacingOccurrences(of: #""enabled":true"#, with: #""enabled":false"#).utf8).write(to: file)
         }
-        _ = await rig.plugins.reload()
+        async let reloaded = rig.plugins.reload()
+        // 改定义:撤完同意才放行;关插件没有可等的信号,稍等一下让它进到排空
+        if changed {
+            #expect(await wait { !answered.all.isEmpty })
+        } else {
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        try Data().write(to: rig.base.appendingPathComponent("code/release"))
+        _ = await reloaded
         #expect(try rig.store.events(ofType: "outcome.*").events.map(\.type) == ["outcome.completed.box.rename_file"])
         #expect(answered.all == (changed ? [0] : []), "\(answered.all)")
     }

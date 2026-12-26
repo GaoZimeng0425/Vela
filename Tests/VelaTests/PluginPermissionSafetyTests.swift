@@ -155,6 +155,8 @@ struct PluginPermissionSafetyTests {
     func beforeStart() async throws {
         let fixture = try await PluginFixture(started: false)
         try install(fixture)
+        // 上次运行记下的指纹(从 always-allow.json 读回来的):对得上也不能记,还没重扫过
+        ConsentDefinitions.reconcile(plugins: await PluginStore(root: fixture.root).installed(), in: fixture.permissions)
         let change = try await edit(fixture, ["go": .allow, "never": .ask])
         #expect(await save(fixture, change) == "参数存好了,放宽的没记:要跑的东西刚变了,关掉重新看一眼")
         #expect(fixture.permissions.alwaysRules.isEmpty && fixture.permissions.permission(of: key("never")) == .ask)
