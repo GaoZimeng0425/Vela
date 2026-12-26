@@ -66,7 +66,7 @@ struct PluginFetcher: Sendable {
     private static func unreachable(_ stderr: String) -> PluginStoreError {
         let network = ["Could not resolve host", "Failed to connect", "Couldn't connect", "SSL", "timed out"]
         if network.contains(where: stderr.contains) { return .repository("连不上 GitHub:\(lastLine(stderr))") }
-        return .repository("拉不到:仓库不存在,或者是私有的。私有仓库先克隆到本机,再用「添加本机文件夹」。")
+        return .repository("拉不到:仓库不存在、改过名,或者是私有的。私有仓库先克隆到本机,再选本机文件夹。")
     }
 
     private static func failed(_ stderr: String) -> PluginStoreError {

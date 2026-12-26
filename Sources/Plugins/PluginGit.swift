@@ -1,3 +1,4 @@
+import CFNetwork
 import Foundation
 import ProcessRunner
 
@@ -9,6 +10,11 @@ struct PluginGit: Sendable {
         var files = 20000
     }
 
+    struct Proxy: Equatable {
+        let host: String
+        let port: Int
+    }
+
     /// ls-remote 与 ls-tree 的输出上限;顶到了就当太多,不拿半截当全部
     static let outputLimit = 16 << 20
 
@@ -18,6 +24,22 @@ struct PluginGit: Sendable {
     var remote: @Sendable (_ repo: String) -> String = { "https://github.com/\($0).git" }
     var limits = Limits()
     var isAvailable: @Sendable () async -> Bool = { await PluginGit.hasDeveloperTools() }
+    var systemProxy: @Sendable () -> Proxy? = { PluginGit.currentSystemProxy() }
+    var inherited: @Sendable () -> [String: String] = { ProcessInfo.processInfo.environment }
+
+    /// 从访达启动的应用环境里没有 https_proxy,系统自带的 git 又不读系统代理:这里替它取
+    static func currentSystemProxy() -> Proxy? {
+        let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any]
+        return settings.flatMap(proxy)
+    }
+
+    static func proxy(from settings: [String: Any]) -> Proxy? {
+        guard settings[kCFNetworkProxiesHTTPSEnable as String] as? Int == 1,
+              let host = settings[kCFNetworkProxiesHTTPSProxy as String] as? String, !host.isEmpty,
+              let port = settings[kCFNetworkProxiesHTTPSPort as String] as? Int
+        else { return nil }
+        return Proxy(host: host, port: port)
+    }
 
     /// 没装命令行工具时 /usr/bin/git 只是个弹安装框的壳,所以先问 xcode-select
     static func hasDeveloperTools() async -> Bool {
@@ -67,9 +89,16 @@ struct PluginGit: Sendable {
         .repository("超过 \(limits.bytes >> 20) MB,没有装。")
     }
 
-    private func environment(_ scratch: URL) -> [String] {
-        let proxies = ProcessInfo.processInfo.environment.filter {
+    /// git 拿到的全部环境变量
+    func environment(_ scratch: URL) -> [String] {
+        var proxies = inherited().filter {
             ["http_proxy", "https_proxy", "all_proxy", "no_proxy"].contains($0.key.lowercased())
+        }
+        if let proxy = systemProxy() {
+            // 大小写两种写法并存时以系统的为准
+            proxies = proxies.filter { $0.key.lowercased() != "https_proxy" }
+            let host = proxy.host.contains(":") ? "[\(proxy.host)]" : proxy.host
+            proxies["https_proxy"] = "http://\(host):\(proxy.port)"
         }
         let fixed = [
             "HOME": scratch.path, "XDG_CONFIG_HOME": scratch.path, "PATH": "/usr/bin:/bin",
