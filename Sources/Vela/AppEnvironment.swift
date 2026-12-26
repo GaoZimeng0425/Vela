@@ -379,7 +379,9 @@ final class AppEnvironment: ObservableObject {
         // 记录目录不进 Time Machine 备份:保留期管不到备份里的副本。保留期清理:启动时等看板重放完再对账
         // (重放到一半的卡看着像没结束,会被当成在跑或照记录补);之后每天清一次(菜单栏应用常驻不重启,
         // 只在启动时清录音会远超 7 天)
+        let launchedAt = Date()
         Task.detached { [taskBoardStartup, upgrade] in
+            AttachmentStore.phoneIncoming.clearLeftovers(before: launchedAt) // 手机上次传来、没随话发出的(ADR-0036 第 7 节)
             _ = await taskBoardStartup.value
             _ = await upgrade.value
             sessions.excludeFromBackup()
@@ -571,10 +573,13 @@ final class AppEnvironment: ObservableObject {
                                                  conversations: permissionState.conversations)
         self.configReloader = configReloader
         // 手机遥控(ADR-0036):令牌落在这里,第一次打开「手机」页的开关才生成;上次退出时开着,启动就把监听打开。
-        // 对话服务经 extraServices 注册:发话走打字入口(带 via,ADR-0036 第 3.4 节),停止走上面那条 Esc 路
+        // 对话与附件两个服务经 extraServices 注册:发话走打字入口(带 via,ADR-0036 第 3.4 节),停止走上面那条 Esc 路
         let phoneConversation = PhoneConversationSource.wired(
             feed: chatFeed, clocks: turnClocks, permissions: permissionState,
-            send: { [weak agents] text in agents?.entries.typed(text, via: InputEntries.phoneVia) },
+            imageURL: { [sessions] name, session in sessions.imageURL(name: name, session: session) },
+            send: { [weak agents, pathAltered] text, attachments in
+                agents?.entries.sendTyped(text, via: InputEntries.phoneVia, attachments: attachments, altered: pathAltered)
+            },
             stop: { [commands] in commands.interruptAll() })
         // 命令服务(ADR-0036 第 4 节):新开、切回、压缩走主 Agent 的运行器,成败经状态码回手机;
         // 重读的摘要照 Mac 一样作提示行进消息列表;权限档与思考强度全机一份

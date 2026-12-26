@@ -30,7 +30,7 @@ struct RemoteStatusTests {
 
     @Test("应用版本:契约名与修订号定死;测试进程里读不到 app 包,两项是空的")
     func appVersion() {
-        #expect(AppVersion.contract == "vela.remote.v1" && AppVersion.contractRevision == 1)
+        #expect(AppVersion.contract == "vela.remote.v1" && AppVersion.contractRevision == 2)
         #expect(AppVersion.runningApp.version.isEmpty && AppVersion.runningApp.build.isEmpty)
     }
 }

@@ -30,8 +30,11 @@ final class PhoneConversationSource: RemoteConversationSource {
     private let clocks: TurnClockMonitor
     private let permissions: PermissionState
     /// 发话与停止,组装根接的(入口与 Esc 同一路)
-    private let sendText: @MainActor (String) -> Void
+    private let deliver: @MainActor (String, [InputAttachment]) -> Void
     private let stopAll: @MainActor () -> Void
+    /// 手机传好的几件挪进附件库;会话目录里那份 JPEG 的位置(图名、会话编号)
+    private let adopt: @MainActor ([RemoteStoredAttachment]) throws -> [InputAttachment]
+    private let imageURL: @MainActor (String, String) -> URL?
     /// Vela 这次启动的随机编号(代里的 `boot_id`,适配器建一次)
     private let bootID = UUID().uuidString
 
@@ -50,11 +53,15 @@ final class PhoneConversationSource: RemoteConversationSource {
     private var lastEffort: String
 
     init(feed: ChatFeed, clocks: TurnClockMonitor, permissions: PermissionState,
-         send: @escaping @MainActor (String) -> Void, stop: @escaping @MainActor () -> Void) {
+         adopt: @escaping @MainActor ([RemoteStoredAttachment]) throws -> [InputAttachment],
+         imageURL: @escaping @MainActor (String, String) -> URL?,
+         send: @escaping @MainActor (String, [InputAttachment]) -> Void, stop: @escaping @MainActor () -> Void) {
         self.feed = feed
         self.clocks = clocks
         self.permissions = permissions
-        self.sendText = send
+        self.adopt = adopt
+        self.imageURL = imageURL
+        self.deliver = send
         self.stopAll = stop
         lastMessages = feed.messages
         lastDraftID = feed.draftID
@@ -144,8 +151,13 @@ final class PhoneConversationSource: RemoteConversationSource {
             })
     }
 
-    func send(text: String) {
-        sendText(text)
+    func send(text: String, attachments: [RemoteStoredAttachment]) throws {
+        do {
+            deliver(text, try adopt(attachments))
+        } catch {
+            DebugLog.write("手机传来的附件没挪进附件库:\(error)")
+            throw error
+        }
     }
 
     func stop() {
@@ -215,12 +227,17 @@ final class PhoneConversationSource: RemoteConversationSource {
             $0.grouping.placement = placement
             $0.grouping.turnID = turnID
             $0.grouping.segmentID = segmentID
+            $0.timeMs = message.time.map { Int64(($0.timeIntervalSince1970 * 1_000).rounded()) } ?? 0
             if let toolGroup { $0.grouping.toolGroup = toolGroup }
             switch message.kind {
             case .user(let text, let source):
-                // 手机端不画附件,正文后补一行名字(proto 不改)
+                // 旧手机不认附件:`text` 末尾照旧补一行名字;新手机读 `plain_text` 与 `attachments`
                 let names = message.attachments.map(\.file.name).joined(separator: "、")
                 $0.user.text = [text, names.isEmpty ? "" : "附件:" + names].filter { !$0.isEmpty }.joined(separator: "\n")
+                if !message.attachments.isEmpty {
+                    $0.user.plainText = text
+                    $0.user.attachments = message.attachments.map(proto)
+                }
                 $0.user.source = Self.proto(source)
                 $0.user.sourceLabel = source.labelName
             case .assistant(let text):
@@ -260,6 +277,29 @@ final class PhoneConversationSource: RemoteConversationSource {
         }
     }
 
+    /// 一个附件:名字、种类、取缩略图的编号(没存下画面的没有)。Mac 上的路径不下发
+    private func proto(_ attachment: ChatAttachment) -> Vela_Remote_V1_Attachment {
+        .with {
+            $0.name = attachment.file.name
+            $0.kind = switch attachment.file.kind {
+            case .image: .image
+            case .file: .file
+            case .folder: .folder
+            }
+            if let image = attachment.image, let session = feed.conversationID {
+                $0.thumbnailID = PhoneAttachmentSource.thumbnailID(session: session, image: image)
+            }
+        }
+    }
+
+    /// 缩略图编号 → 图的位置。只在此刻列表里的行上找:编号是算出来的,找不到的一概没有
+    func picture(_ thumbnailID: String) -> URL? {
+        guard let session = feed.conversationID else { return nil }
+        return feed.messages.lazy.flatMap(\.attachments).compactMap(\.image)
+            .first { PhoneAttachmentSource.thumbnailID(session: session, image: $0) == thumbnailID }
+            .flatMap { imageURL($0, session) }
+    }
+
     // MARK: - 契约的枚举
 
     private static func proto(_ source: ChatFeed.Source) -> Vela_Remote_V1_Source {
@@ -288,17 +328,23 @@ final class PhoneConversationSource: RemoteConversationSource {
 
     // MARK: - 组装根的装配
 
-    /// 接线(ADR-0036 第 3.1 节):数据源适配 + 对话服务,`extraServices` 每次起服务端时算一遍、
+    /// 接线(ADR-0036 第 3.1、7 节):数据源适配 + 对话服务 + 附件服务,`extraServices` 每次起服务端时算一遍、
     /// 返回同一个服务实例——每个监听地址各起一个服务端,注册的是同一份(去重表、流注册表全机一份)。
     /// 单独成函数,接线测试从这里核对(AppEnvironment 在单测里建不起来,测试直接调它)
     @MainActor
     static func wired(feed: ChatFeed, clocks: TurnClockMonitor, permissions: PermissionState,
-                      send: @escaping @MainActor (String) -> Void,
+                      incoming: AttachmentStore = .phoneIncoming, store: AttachmentStore = .standard,
+                      imageURL: @escaping @MainActor (String, String) -> URL? = { _, _ in nil },
+                      send: @escaping @MainActor (String, [InputAttachment]) -> Void,
                       stop: @escaping @MainActor () -> Void
     ) -> (source: PhoneConversationSource, service: RemoteConversationService,
           services: @Sendable () -> [any RegistrableRPCService]) {
-        let source = PhoneConversationSource(feed: feed, clocks: clocks, permissions: permissions, send: send, stop: stop)
-        let service = RemoteConversationService(source: source)
-        return (source, service, { [service] in [service] })
+        let source = PhoneConversationSource(
+            feed: feed, clocks: clocks, permissions: permissions,
+            adopt: { try store.adopt($0, from: incoming) }, imageURL: imageURL, send: send, stop: stop)
+        let attachments = RemoteAttachmentService(
+            source: PhoneAttachmentSource(incoming: incoming, picture: { [weak source] in source?.picture($0) }))
+        let service = RemoteConversationService(source: source, attachments: attachments)
+        return (source, service, { [service, attachments] in [service, attachments] })
     }
 }

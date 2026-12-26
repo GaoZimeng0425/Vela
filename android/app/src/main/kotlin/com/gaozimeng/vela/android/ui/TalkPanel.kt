@@ -203,17 +203,27 @@ internal fun rememberTalkSession(dictation: DictationController): TalkSession {
     return remember(dictation) { TalkSession(dictation, scope) }
 }
 
+/** 放行卡新来一张时做一件事;一上来就挂着的、走掉的都不算。[ids] 是还在等的那几张 */
+@Composable
+internal fun OnNewApproval(
+    ids: Set<String>,
+    action: () -> Unit,
+) {
+    var seen by remember { mutableStateOf(ids) }
+    val act by rememberUpdatedState(action)
+    LaunchedEffect(ids) {
+        if (!seen.containsAll(ids)) act()
+        seen = ids
+    }
+}
+
 /** 放行卡新来一张就打断:不能说着说着发给了别的事。[ids] 是还在等的那几张 */
 @Composable
 internal fun InterruptOnNewApproval(
     talk: TalkSession,
     ids: Set<String>,
 ) {
-    var seen by remember { mutableStateOf(ids) }
-    LaunchedEffect(ids) {
-        if (!seen.containsAll(ids)) talk.interrupt()
-        seen = ids
-    }
+    OnNewApproval(ids, talk::interrupt)
 }
 
 /**
@@ -226,7 +236,8 @@ internal fun BindTalkField(
     dictation: DictationController,
     read: () -> String,
     write: (String) -> Unit,
-    onSend: (String) -> Unit,
+    /** 回假 = 这会儿发不出(附件没传完),字留在输入框里 */
+    onSend: (String) -> Boolean,
     onFailed: (String) -> Unit,
 ) {
     val send by rememberUpdatedState(onSend)
@@ -239,8 +250,7 @@ internal fun BindTalkField(
                 override fun send() {
                     val said = read()
                     dictation.discard()
-                    send(said)
-                    write("")
+                    if (send(said)) write("")
                 }
 
                 override fun restore(draft: String) = write(draft)

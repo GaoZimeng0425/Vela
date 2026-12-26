@@ -6,9 +6,13 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gaozimeng.vela.android.approvals.ApprovalCenter
+import com.gaozimeng.vela.android.attach.AttachmentOffer
+import com.gaozimeng.vela.android.attach.ComposerAttachments
+import com.gaozimeng.vela.android.attach.GrpcAttachmentUploader
 import com.gaozimeng.vela.android.chat.ChatModel
 import com.gaozimeng.vela.android.commands.CommandModel
 import com.gaozimeng.vela.android.data.Pairing
+import com.gaozimeng.vela.android.net.ATTACHMENT_REVISION
 import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
 import com.gaozimeng.vela.android.tasks.TaskLineage
@@ -27,6 +31,7 @@ internal fun ChatPage(
     tasks: TaskBoardModel,
     commands: CommandModel,
     approvals: ApprovalCenter,
+    attachments: GrpcAttachmentUploader?,
 ) {
     val linkState by model.linkState.collectAsStateWithLifecycle()
     val nowOpen by model.nowOpen.collectAsStateWithLifecycle()
@@ -38,6 +43,21 @@ internal fun ChatPage(
     val health by chat.health.collectAsStateWithLifecycle()
     // 对话列表里的任务卡按任务号到这里取:与「现在」面板同一份数据
     val taskState by tasks.tasks.collectAsStateWithLifecycle()
+    // 认得附件的 Mac 才给入口:旧的会只收下文字,不能靠试。没连着照上次记住的给,选好了连上就发
+    val remembered = attachments?.macRevision?.collectAsStateWithLifecycle()?.value
+    val revision = (linkState as? LinkState.Connected)?.version?.contractRevision ?: remembered
+    val offer =
+        when {
+            revision == null -> AttachmentOffer.Hidden
+            revision < ATTACHMENT_REVISION -> AttachmentOffer.OldMac
+            else -> AttachmentOffer.Offered
+        }
+    val composerAttachments =
+        remember(attachments, chat, offer) {
+            attachments?.let { real ->
+                ComposerAttachments(real, offer) { text, drafts -> chat.send(text, real.handOff(drafts.map { it.id })) }
+            }
+        }
     // 换了另一台 Mac 就是另一场对话:草稿与翻到的位置不带过去。同一台换了令牌的,archiveId 不变,都留着
     key(pairing.archiveId) {
         NowHost(
@@ -58,6 +78,7 @@ internal fun ChatPage(
                 macName = pairing.macName,
                 onOpenStatus = model::openStatus,
                 commands = commands,
+                attachments = composerAttachments,
                 approvals = approvalState,
                 answeringIds = answering,
                 // 被盖着时这句在底部那一叠里说

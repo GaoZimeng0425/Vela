@@ -17,11 +17,13 @@ public final class RemoteConversationService: Vela_Remote_V1_ConversationService
     public nonisolated static let dedupWindow: TimeInterval = 600
 
     private let source: any RemoteConversationSource
+    /// 手机传来的附件(发话时按编号认领);nil = 没接,带编号的话一律不收
+    private let attachments: RemoteAttachmentService?
     /// 「现在」的注入口(去重的 10 分钟窗口按它对;测试拨表)
     private let now: @Sendable () -> Date
 
-    /// 全机一份的去重表:client_request_id → (文字, 时刻)
-    private var sentRequests: [String: (text: String, at: Date)] = [:]
+    /// 全机一份的去重表:client_request_id → (文字, 附件编号, 时刻)
+    private var sentRequests: [String: (text: String, files: [String], at: Date)] = [:]
     /// 在途的流(多台手机各开各的):账与续体在主线程上广播用,收尾通道给停机用
     private var streams: [OpenStream] = []
     private let closers = RemoteOpenStreams<Vela_Remote_V1_ConversationEvent>()
@@ -35,8 +37,10 @@ public final class RemoteConversationService: Vela_Remote_V1_ConversationService
         let failure: RemoteStreamFailure
     }
 
-    public init(source: any RemoteConversationSource, now: @escaping @Sendable () -> Date = Date.init) {
+    public init(source: any RemoteConversationSource, attachments: RemoteAttachmentService? = nil,
+                now: @escaping @Sendable () -> Date = Date.init) {
         self.source = source
+        self.attachments = attachments
         self.now = now
     }
 
@@ -113,21 +117,36 @@ public final class RemoteConversationService: Vela_Remote_V1_ConversationService
         context: ServerContext
     ) async throws -> Vela_Remote_V1_SendReply {
         let text = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !request.clientRequestID.isEmpty else {
+        let files = request.attachmentIds
+        guard !text.isEmpty || !files.isEmpty, !request.clientRequestID.isEmpty else {
             throw remoteRejection(.badRequest, detail: "话与编号都不能为空")
         }
         let at = now()
         // 过期的先清掉(同一个编号过了窗口可以再来)
         sentRequests = sentRequests.filter { at.timeIntervalSince($0.value.at) < Self.dedupWindow }
         if let seen = sentRequests[request.clientRequestID] {
-            guard seen.text == text else {
-                throw remoteRejection(.badRequest, detail: "同一个编号配了不同的话,像是客户端的 bug,不执行")
+            guard seen.text == text, seen.files == files else {
+                throw remoteRejection(.badRequest, detail: "同一个编号配了不同的话或附件,像是客户端的 bug,不执行")
             }
             return Vela_Remote_V1_SendReply() // 已收下过:不再执行,回同一个空回复
         }
-        sentRequests[request.clientRequestID] = (text, at)
-        source.send(text: text)
+        try deliver(text, files: files)
+        // 收下了才占去重的位子:附件用不了被拒的,手机补传后拿原来的编号再发
+        sentRequests[request.clientRequestID] = (text, files, at)
         return Vela_Remote_V1_SendReply()
+    }
+
+    /// 认领附件、连话一起交出去;没交成的附件放回去。从头到尾不让出主线程,同一句的重发插不进来
+    private func deliver(_ text: String, files: [String]) throws {
+        guard !files.isEmpty else { return try source.send(text: text, attachments: []) }
+        guard let attachments else { throw remoteRejection(.badRequest, detail: "这台 Mac 现在收不了附件") }
+        let claimed = try attachments.claim(files)
+        do {
+            try source.send(text: text, attachments: claimed.map(\.stored))
+        } catch {
+            attachments.uploads.putBack(claimed)
+            throw remoteRejection(.internal, detail: "Mac 上没收下这句话带的附件,请再发一次")
+        }
     }
 
     // MARK: - Stop

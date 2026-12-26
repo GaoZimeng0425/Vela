@@ -1,5 +1,5 @@
 // vela.remote.v1 — 手机 ↔ Mac 的遥控契约(ADR-0036)。本文件放传输、鉴权、错误表、重试规矩与几处共用的类型;
-// 各服务各一个文件(meta / conversation / tasks / approvals / commands),同一个包。两端共用这一份:
+// 各服务各一个文件(meta / conversation / attachments / tasks / approvals / commands),同一个包。两端共用这一份:
 // Mac 端由 scripts/gen-proto.sh 生成 Swift(RemoteBridgeProto target,生成文件提交进仓),Android 端由 gradle 插件构建时生成。
 // 改契约 = 改 proto + 重新生成 + 两端代码同步,同一个提交。只加不改:删掉的字段号与名字用 reserved 占住。
 //
@@ -35,6 +35,15 @@
 //   approval_resolved      → ABORTED             这次放行已结束(别处先答了、超时、运行被停)或请求编号不认识;无副作用
 //   always_not_offered     → FAILED_PRECONDITION 这次放行说不清范围,没有「始终允许」;请求仍挂着
 //   conversation_not_offered → FAILED_PRECONDITION 这张卡没有 conversation_scope,给不了「本次一直同意」;请求仍挂着
+//   attachment_unavailable → FAILED_PRECONDITION 发送带的附件编号用不了:不认识、过期、Vela 重启过、换过令牌、已随别的话发走。这句话没有执行;
+//                                                ErrorInfo.metadata["attachment_ids"] 是用不了的那几个(逗号隔开):重传它们,换上新编号,
+//                                                用原来的 client_request_id 再发
+//   attachment_too_large   → INVALID_ARGUMENT    一个文件超过 50 MiB(头里报的,或实际传到的);重试没用
+//   attachment_space_full  → RESOURCE_EXHAUSTED  传好还没发出的到了上限(个数或总量):发掉或删掉一些再传,不自动重试
+//   too_many_requests      → RESOURCE_EXHAUSTED  同时在传的文件、在取的缩略图太多:退避后可以自动再试
+//   upload_stalled         → UNAVAILABLE         上传太慢:连着 30 秒没有新的一块,或一件传了 15 分钟还没完
+//   upload_superseded      → ABORTED             同一个 client_upload_id 另开了一次上传,或用户不要了(Discard),这一次作废;不重试
+//   thumbnail_unavailable  → NOT_FOUND           缩略图取不到:编号不在此刻的对话列表里,或那张图不在、解不开
 //   internal               → INTERNAL            兜底:其余没料到的错,原因在后
 // 服务还没接上数据源(实施中途的版本)时那个服务整个不注册,调用得 UNIMPLEMENTED。
 //
@@ -43,7 +52,7 @@
 // 一元调用超时或 UNAVAILABLE 后:
 //   - 可以自动重试:读类(GetVersion、History、GetTask、ListFinished、GetStepDetail、ListResumable、ListSkills)、
 //     Stop、StopTask(重试遇 task_finished 当已停)、SetPermissionMode、SetEffort(都是幂等的);
-//     Send 用同一个 client_request_id 重发(服务端去重)。
+//     Send 用同一个 client_request_id 原样重发(服务端去重;带附件的也不要先重传附件,见 Send);Upload 用同一个 client_upload_id 从头再传;Discard、Thumbnail。
 //   - 不自动重试:StartOver、Resume、Compact、Reload——做没做成看对话流(换了对话会以 conversation_switched 收尾,
 //     压缩、重读有提示行),由用户决定要不要再点。
 //   - Answer 可以重试;遇 ABORTED(approval_resolved)不算失败,结局以放行流上的 resolved 为准。

@@ -386,6 +386,26 @@ class ConversationStreamTest {
             assertEquals("拒了就不重发", 1, mac.sendRequests.size)
         }
 
+    /** 附件编号用不了:点出是哪几个,不在流里重发 */
+    @Test
+    fun unusableAttachmentsAreNamed() =
+        runBlocking {
+            mac.scripts += { observer ->
+                observer.onNext(snapshotEvent("c1", userRow(1, "一场")))
+                mac.held += observer
+            }
+            startLink()
+            val stream = stream()
+            awaitSession()
+            mac.sendAnswer = FakeConversationMac.SendAnswer.AttachmentGone
+
+            val outcome = stream.send("", "req-1", attachmentIds = listOf("att-1", "att-2"))
+
+            assertEquals(ConversationStream.SendOutcome.AttachmentsGone(setOf("att-2")), outcome)
+            // 机器忙时第一回可能超时再发一回,带的编号还得是这两个
+            assertEquals(setOf(listOf("att-1", "att-2")), mac.sendRequests.map { it.attachmentIdsList.toList() }.toSet())
+        }
+
     /** 一直收不下(超时重发一次也不成):报失败 */
     @Test
     fun aSendThatKeepsFailingIsReported() =

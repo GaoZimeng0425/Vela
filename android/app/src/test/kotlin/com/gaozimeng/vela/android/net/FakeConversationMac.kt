@@ -14,7 +14,10 @@ import com.gaozimeng.vela.android.proto.StopReply
 import com.gaozimeng.vela.android.proto.StopRequest
 import com.gaozimeng.vela.android.proto.UserInput
 import com.gaozimeng.vela.android.proto.VersionReply
+import com.google.protobuf.Any
+import com.google.rpc.ErrorInfo
 import io.grpc.Status
+import io.grpc.protobuf.StatusProto
 import io.grpc.stub.StreamObserver
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -44,6 +47,9 @@ class FakeConversationMac : ConversationServiceGrpc.ConversationServiceImplBase(
 
         /** 收不下:服务端停机 */
         Unavailable,
+
+        /** 附件编号用不了:ErrorInfo.metadata 里点出 att-2 */
+        AttachmentGone,
     }
 
     enum class StopAnswer {
@@ -127,8 +133,26 @@ class FakeConversationMac : ConversationServiceGrpc.ConversationServiceImplBase(
             SendAnswer.Unavailable ->
                 responseObserver.onError(Status.UNAVAILABLE.withDescription("internal: 没收下").asRuntimeException())
 
+            SendAnswer.AttachmentGone -> responseObserver.onError(attachmentUnavailable())
+
             SendAnswer.Hold -> Unit
         }
+    }
+
+    private fun attachmentUnavailable(): Throwable {
+        val info =
+            ErrorInfo
+                .newBuilder()
+                .setReason("attachment_unavailable")
+                .putMetadata("attachment_ids", "att-2")
+        return StatusProto.toStatusRuntimeException(
+            com.google.rpc.Status
+                .newBuilder()
+                .setCode(Status.Code.FAILED_PRECONDITION.value())
+                .setMessage("attachment_unavailable: 过期了")
+                .addDetails(Any.pack(info.build()))
+                .build(),
+        )
     }
 
     override fun stop(

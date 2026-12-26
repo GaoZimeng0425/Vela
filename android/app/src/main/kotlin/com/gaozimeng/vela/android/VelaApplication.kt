@@ -6,6 +6,11 @@ import android.content.Intent
 import android.util.Log
 import androidx.datastore.preferences.preferencesDataStore
 import com.gaozimeng.vela.android.approvals.ApprovalCenter
+import com.gaozimeng.vela.android.attach.AttachmentFiles
+import com.gaozimeng.vela.android.attach.GrpcAttachmentUploader
+import com.gaozimeng.vela.android.attach.describeUri
+import com.gaozimeng.vela.android.attach.discardCapture
+import com.gaozimeng.vela.android.attach.sweepCaptures
 import com.gaozimeng.vela.android.chat.ChatModel
 import com.gaozimeng.vela.android.chat.ChatNotice
 import com.gaozimeng.vela.android.chat.Outbox
@@ -15,11 +20,17 @@ import com.gaozimeng.vela.android.data.ArchiveKeeper
 import com.gaozimeng.vela.android.data.LocalArchive
 import com.gaozimeng.vela.android.data.PairingStore
 import com.gaozimeng.vela.android.data.PreferencesPairingStore
+import com.gaozimeng.vela.android.data.RememberedRevision
+import com.gaozimeng.vela.android.data.ThumbnailCache
+import com.gaozimeng.vela.android.data.ThumbnailLoader
+import com.gaozimeng.vela.android.net.AttachmentClient
 import com.gaozimeng.vela.android.net.CommandClient
 import com.gaozimeng.vela.android.net.ConversationStream
 import com.gaozimeng.vela.android.net.GrpcRemoteLink
+import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.net.RemoteLink
 import com.gaozimeng.vela.android.net.TaskStream
+import com.gaozimeng.vela.android.net.ThumbnailClient
 import com.gaozimeng.vela.android.net.defaultNetworkChanges
 import com.gaozimeng.vela.android.service.ApprovalWatchService
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
@@ -30,6 +41,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 private val Context.dataStore by preferencesDataStore(name = "vela")
@@ -55,11 +67,36 @@ class VelaApplication : Application() {
 
     private val taskStream by lazy { TaskStream(appScope, link) }
 
+    private val attachmentFiles by lazy {
+        AttachmentFiles(File(filesDir, "outgoing"), open = { contentResolver.openInputStream(it) })
+    }
+
+    private val rememberedRevision by lazy { RememberedRevision(appScope, archive, pairingStore.pairing, link.state) }
+
+    /** 附件:输入框上的草稿与发件箱要传的都走它 */
+    val attachments: GrpcAttachmentUploader by lazy {
+        GrpcAttachmentUploader(
+            scope = appScope,
+            files = attachmentFiles,
+            client = AttachmentClient(link.session, macRevision = { (link.state.value as? LinkState.Connected)?.version?.contractRevision }),
+            describe = { describeUri(this, it) },
+            macRevision = rememberedRevision.revision,
+            dispose = { discardCapture(this, it) },
+        )
+    }
+
+    /** 这次打开应用的时刻:比它早、又没人要的附件拷贝是上次留下的 */
+    private val startedAt = System.currentTimeMillis()
+
     private val outbox by lazy {
         Outbox(
             scope = appScope,
             live = conversationStream.live,
-            deliver = { item, mac -> conversationStream.send(item.text, item.requestId, mac.token, once = item.onlyOnce) },
+            deliver = { item, mac ->
+                val ids = item.attachments.map { it.attachmentId }
+                conversationStream.send(item.text, item.requestId, mac.token, once = item.onlyOnce, attachmentIds = ids)
+            },
+            files = attachments,
             save = { pairing, saved -> archive.write(LocalArchive.Slot.Outbox, pairing.archiveId, encodeOutbox(saved)) },
         )
     }
@@ -77,6 +114,11 @@ class VelaApplication : Application() {
      */
     val commands: CommandModel by lazy {
         CommandModel(appScope, CommandClient(link), onNotice = { notice: ChatNotice -> chat.showNotice(notice) })
+    }
+
+    /** 消息里图片附件的缩略图:缓存目录里存一份,换 Mac、解除配对时删 */
+    val thumbnails: ThumbnailLoader by lazy {
+        ThumbnailLoader(ThumbnailClient(link)::fetch, ThumbnailCache(File(cacheDir, "thumbnails")), online = link.session)
     }
 
     /** 放行中心:放行流只有一条(前台服务那条),前台界面读这里的状态、经这里回答 */
@@ -101,8 +143,21 @@ class VelaApplication : Application() {
                 chat.dismissNotice()
                 taskBoard.forget()
                 commands.forget()
+                attachments.forget()
+                appScope.launch { thumbnails.clear() }
+            },
+            onSettled = { queued ->
+                withContext(Dispatchers.IO) {
+                    attachmentFiles.sweep(queued, before = startedAt)
+                    sweepCaptures(this@VelaApplication, startedAt)
+                }
             },
         ).start()
+        rememberedRevision.start()
+        // 解除配对时上面那条不一定走到(应用是带着没有配对的状态起来的):这里再守一道
+        appScope.launch {
+            pairingStore.pairing.collect { if (it == null) thumbnails.clear() }
+        }
         // 配对过了起放行的前台服务,解除配对或点了「断开」才停;服务的连接与流都归服务自己管
         appScope.launch {
             pairingStore.pairing

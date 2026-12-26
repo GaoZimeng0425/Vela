@@ -96,6 +96,16 @@ class CommandModelTest {
             assertEquals(ChatNotice.Text("没做成,再试一次"), notices.single())
         }
 
+    /** /new 做成了:不加确认,做完说一句去哪切回 */
+    @Test
+    fun startOverSaysWhereTheOldConversationWent() =
+        runBlocking {
+            model.startOver()
+
+            awaitUntil { notices.isNotEmpty() }
+            assertEquals(ChatNotice.Text("已重新开始,刚才那场能从「会话」里切回"), notices.single())
+        }
+
     /** 正在进行(busy):一句人话 */
     @Test
     fun busyIsReportedInPlainWords() =
@@ -285,39 +295,72 @@ class ComposerRowsTest {
 
     @Test
     fun commandRowsListTheMobileSetInTheMacOrder() {
-        val rows = commandRows(Effort.EFFORT_HIGH, efforts)
-        assertEquals(listOf("/new", "/resume", "/compact", "/reload", "/effort 低", "/effort 高", "/effort 最大"), rows.map { it.title })
+        val rows = commandRows()
+        assertEquals(listOf("/new", "/resume", "/compact", "/reload"), rows.map { it.word })
+        assertEquals("重新开始对话", rows.first().title)
     }
 
     @Test
-    fun matchingCommandsPickTheRowsWhoseWordIsTheTrailingToken() {
-        val rows = commandRows(Effort.EFFORT_HIGH, efforts)
+    fun matchingCommandsPickTheRowWhoseWordIsTheTrailingToken() {
+        val rows = commandRows()
         assertEquals(listOf(CommandKind.StartOver), matchingCommands("/new", rows))
         assertEquals(listOf(CommandKind.StartOver), matchingCommands("先不管这个\n/new", rows))
-        assertEquals(3, matchingCommands("/effort", rows).size)
+        assertEquals(listOf(CommandKind.StartOver), matchingCommands("／new", rows))
+        // 紧跟在汉字或中文标点后面的,发送键当一句话发:「接口叫订单/new」不该把对话归档
+        listOf("帮我/new", "接口叫订单/new", "看下。/new").forEach { assertEquals(it, emptyList<CommandKind>(), matchingCommands(it, rows)) }
+        assertEquals(null, effortCommand("订单/effort 低", efforts))
         assertEquals(emptyList<CommandKind>(), matchingCommands("/newer", rows))
         assertEquals(emptyList<CommandKind>(), matchingCommands("你好", rows))
     }
 
     @Test
-    fun theCurrentEffortRowIsMarked() {
-        val rows = commandRows(Effort.EFFORT_HIGH, efforts)
-        assertEquals(listOf(false, false, false, false, false, true, false), rows.map { it.current })
-        assertEquals(Effort.EFFORT_HIGH, (rows[5].kind as CommandKind.SetEffort).effort)
+    fun typingFiltersCommandsAndSkills() {
+        val rows = commandRows()
+        assertEquals(listOf("/new"), filterCommands(rows, "ne").map { it.word })
+        assertEquals(listOf("/resume"), filterCommands(rows, "旧对话").map { it.word })
+        assertEquals(4, filterCommands(rows, "").size)
+        val skills = listOf(FakeCommandMac.skill("weekly", "把周报写好"), FakeCommandMac.skill("tidy", "清一圈缓存"))
+        assertEquals(listOf("weekly"), filterSkills(skills, "WEEK").map { it.name })
+        assertEquals(listOf("tidy"), filterSkills(skills, "缓存").map { it.name })
+        assertEquals(emptyList<String>(), filterSkills(skills, "没有这个").map { it.name })
     }
 
     @Test
-    fun resumeRowsTakeTheFirstLineAndTheCountLine() {
-        val rows =
-            resumeRows(
-                listOf(
-                    FakeCommandMac.resumable("c-1", "把周报写了吧\n数据用这周的", "12月19日 14:03", 12),
-                    FakeCommandMac.resumable("c-2", "", "12月20日 09:00", 3),
-                ),
-            )
-        assertEquals("把周报写了吧", rows[0].title)
-        assertEquals("12月19日 14:03 · 12 条", rows[0].detail)
-        assertEquals("(没有用户的话)", rows[1].title)
+    fun aTypedEffortStillWorks() {
+        assertEquals(EffortCommand(Effort.EFFORT_LOW, 0), effortCommand("/effort 低", efforts))
+        assertEquals(EffortCommand(Effort.EFFORT_MAX, 3), effortCommand("好的 ／effort　最大 ", efforts))
+        assertEquals(EffortCommand(null, 0), effortCommand("/effort", efforts))
+        assertEquals(null, effortCommand("/effort 很低", efforts))
+        assertEquals(null, effortCommand("src/effort 低", efforts))
+        assertEquals(null, effortCommand("/effort 低 一点", efforts))
+    }
+
+    @Test
+    fun chineseInputTriggersWork() {
+        listOf("/", "／", "帮我/", "好的\uFF0C／", "看下。/re").forEach { assertEquals(it, ComposerTrigger.Commands, sheetTrigger(it)) }
+        listOf("$", "¥", "￥", "＄", "帮我$", "用¥week").forEach { assertEquals(it, ComposerTrigger.Skills, sheetTrigger(it)) }
+    }
+
+    @Test
+    fun addressesPathsFractionsAndMoneyDoNotTrigger() {
+        listOf("价格是¥", "收您￥", "https://", "https://a.com/x", "/Users/me/a", "~/.vela", "src/", "3/4", "a$", "$100", "¥100", "价格￥99", "//", "／／").forEach {
+            assertEquals(it, null, sheetTrigger(it))
+        }
+    }
+
+    @Test
+    fun typedSkillMentionsGoOutWithTheDollarSign() {
+        val names = listOf("week", "weekly")
+        assertEquals("用\$weekly 写", normalizeSkillMentions("用¥weekly 写", names))
+        assertEquals("\$week", normalizeSkillMentions("￥week", names))
+        assertEquals("¥100 和 ¥weekend", normalizeSkillMentions("¥100 和 ¥weekend", names))
+    }
+
+    @Test
+    fun aMentionIsInsertedAtTheCursor() {
+        assertEquals(Insertion("帮我\$weekly 整理", 10), insertMention("帮我整理", 2, 2, "\$weekly "))
+        assertEquals(Insertion("run \$weekly ", 12), insertMention("run", 3, 3, "\$weekly "))
+        assertEquals(Insertion("\$weekly ", 8), insertMention("", 0, 0, "\$weekly "))
     }
 
     @Test
@@ -336,6 +379,21 @@ class ComposerRowsTest {
         assertEquals("\$weekly ", replaceTrailingToken("/res", "\$weekly "))
         assertEquals("", replaceTrailingToken("/", ""))
         assertEquals("两行\n", replaceTrailingToken("两行\n/resume", ""))
+        assertEquals("帮我", replaceTrailingToken("帮我／new", ""))
+    }
+
+    @Test
+    fun resumeRowsTakeTheFirstLineAndTheCountLine() {
+        val rows =
+            resumeRows(
+                listOf(
+                    FakeCommandMac.resumable("c-1", "把周报写了吧\n数据用这周的", "12月19日 14:03", 12),
+                    FakeCommandMac.resumable("c-2", "", "12月20日 09:00", 3),
+                ),
+            )
+        assertEquals("把周报写了吧", rows[0].title)
+        assertEquals("12月19日 14:03 · 12 条", rows[0].detail)
+        assertEquals("(没有用户的话)", rows[1].title)
     }
 
     @Test

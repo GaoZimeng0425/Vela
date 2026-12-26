@@ -16,6 +16,10 @@ struct AttachmentSandbox {
     var shots: URL { base.appendingPathComponent("shots", isDirectory: true) }
     var files: URL { base.appendingPathComponent("files", isDirectory: true) }
     var store: AttachmentStore { AttachmentStore(root: root, temporaryRoots: [shots]) }
+    /// 手机传来还没发出的那一处
+    var incoming: AttachmentStore {
+        AttachmentStore(root: base.appendingPathComponent("incoming", isDirectory: true), temporaryRoots: [])
+    }
 
     /// `name`:要拿真抹密钥规则过一遍路径的测试给个短的——带整个 UUID 的目录名本身就像密钥
     init(name: String = "vela-attach-\(UUID().uuidString)") throws {
