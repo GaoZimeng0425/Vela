@@ -258,7 +258,7 @@ struct MainAgentDesktopTests {
 
     @Test("自动放行档、清单对得上的:不问就做——哪种来源开的轮都一样", arguments: Opener.allCases, [true, false])
     func allowedWithoutAsking(opener: Opener, auto: Bool) async {
-        let permissions = auto ? PermissionState(mode: .autoApprove) : PermissionState(alwaysRules: ["run-script:git status"])
+        let permissions = auto ? PermissionState(mode: .autoApprove) : PermissionState(alwaysRules: ["script"])
         let r = rig(gitStatus(), permissions: permissions)
         open(r.main, opener)
         await settle(r.main)

@@ -50,6 +50,11 @@ public enum MCPToolName {
         return head + kept + "-" + hash
     }
 
+    /// 超长截短过的名字(正好顶到上限、尾部是哈希):工具原名看不全
+    public static func isShortened(_ name: String) -> Bool {
+        name.count == maxLength && name.range(of: "-[0-9a-f]{\(hashLength)}$", options: .regularExpression) != nil
+    }
+
     /// 是不是 MCP 工具
     public static func isMCP(_ name: String) -> Bool {
         name.hasPrefix(prefix)

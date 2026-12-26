@@ -20,6 +20,8 @@ final class MCPMounting: @unchecked Sendable {
     private let lock = NSLock()
     /// 上次报过的 mcp.json 问题(同一批不重复报)
     private var reportedConfigProblems: [String] = []
+    /// 「始终允许」清单在哪:读到的定义同记着的指纹对不上就撤(见 `guardConsent`)
+    private var permissions: PermissionState?
 
     /// `notice`:一条给人看的说明。MCP server 出事时调(server 没启动好、退出、调用超时、配置里没有它),同类节流由调用方做;
     /// stderr 的最后几行只记日志。`namedVariables`:mcp.json 里写了 `${变量}` 才给的(模型 key 走这里,不进 server 继承的环境)
@@ -56,6 +58,18 @@ final class MCPMounting: @unchecked Sendable {
         // 顺手提前问一次登录 shell 要 PATH:第一次拉它时不用现等
         let configured = loadConfig()
         if configured.servers.contains(where: Self.needsShellPath) { client.prewarm() }
+    }
+
+    /// 组装根接上清单:现读一遍对一次(退出后改过的在这里撤),之后每次读到都对
+    func guardConsent(_ permissions: PermissionState) {
+        lock.withLock { self.permissions = permissions }
+        _ = load()
+    }
+
+    /// 比对只这一处,开工现读与 /reload 共用。文件有错时手里是上一份(启动时是空的),不拿它撤
+    private func reconcile(_ load: MCPConfigLoad) {
+        guard load.origin != .previous, let permissions = lock.withLock({ permissions }) else { return }
+        _ = ConsentDefinitions.reconcile(servers: load.config.servers, in: permissions)
     }
 
     /// 这段时间里这些 server 报过的问题(给 agent 的事实;任务收尾时取,带进结果)
@@ -101,13 +115,21 @@ final class MCPMounting: @unchecked Sendable {
     /// 运行中重新加载(ADR-0031):现读 mcp.json,断开全部已开的 server,之后用到按新配置重新拉起。
     /// 在途的调用等它做完再断(见 MCPClient.reconnectAll),这里不等
     func reload() async -> ReloadReport {
+        let before = lock.withLock { permissions }?.definitions ?? [:]
         let load = loader.reload()
         let problems = load.origin == .previous ? load.problems : []
         problems.forEach { DebugLog.write("MCP 配置:\($0)") }
         // 摘要里已经说了:同一批问题下一件任务开工时不再弹一次
         lock.withLock { reportedConfigProblems = problems }
+        reconcile(load) // 断开要等在途的调用:撤同意不等它
         let reconnection = await client.reconnectAll()
         if load.config.servers.contains(where: Self.needsShellPath) { client.prewarm() }
+        reconcile(load)
+        // 重连当口对旧 server 点的也一起撤
+        if let permissions = lock.withLock({ permissions }) {
+            let after = permissions.definitions
+            before.filter { after[$0.key] != $0.value }.keys.forEach { permissions.forgetAlways(prefix: $0) }
+        }
         return ReloadReport(configured: load.config.servers.count, disconnected: reconnection.disconnected, problems: problems)
     }
 
@@ -132,6 +154,7 @@ final class MCPMounting: @unchecked Sendable {
     /// 现读 mcp.json,带回整份结果(设置页打开、保存后对一遍用,ADR-0038);提示的做法同 `loadConfig`
     func load() -> MCPConfigLoad {
         let load = loader.reload()
+        reconcile(load)
         guard load.origin == .previous else {
             lock.withLock { reportedConfigProblems = [] }
             return load

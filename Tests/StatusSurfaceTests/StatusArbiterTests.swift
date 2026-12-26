@@ -53,15 +53,14 @@ struct StatusArbiterTests {
         let arbiter = StatusArbiter(panel: panel)
         let approval = arbiter.presenter(for: .approval)
         let capture = arbiter.presenter(for: .capture)
-        approval.gateChoices = GateChoices(deny: {}, always: GateAlwaysOption(scope: "命令头「git status」") {},
-                                           conversation: GateAlwaysOption(scope: "普通命令") {}, approve: {})
+        approval.gateChoices = GateChoices(deny: {}, always: GateAlwaysOption(scope: "普通命令") {}, approve: {})
         approval.show(.awaitingApproval(.one(reason: "执行命令?")))
         capture.show(.dictating(partial: "说"))
         capture.show(.idle)
         #expect(panel.shown == [.awaitingApproval(.one(reason: "执行命令?"))])
         #expect(panel.gateChoices != nil)
         // 范围说明原样带到浮窗
-        #expect(panel.gateChoices?.always?.scope == "命令头「git status」")
+        #expect(panel.gateChoices?.always?.scope == "普通命令")
         capture.show(.dictating(partial: "又说"))
         approval.gateChoices = nil
         approval.show(.idle)
@@ -115,8 +114,7 @@ struct StatusArbiterTests {
         let panel = Panel()
         let arbiter = StatusArbiter(panel: panel)
         let approval = arbiter.presenter(for: .approval)
-        approval.gateChoices = GateChoices(deny: {}, always: nil,
-                                           conversation: GateAlwaysOption(scope: "普通命令") {}, approve: {})
+        approval.gateChoices = GateChoices(deny: {}, always: nil, approve: {})
         approval.show(.awaitingApproval(.one(reason: "等放行")))
         arbiter.notice("路由表有错")
         #expect(panel.shown == [.awaitingApproval(.one(reason: "等放行"))])

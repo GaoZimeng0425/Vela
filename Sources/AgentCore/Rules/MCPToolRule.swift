@@ -1,7 +1,7 @@
 import Foundation
 
 /// MCP 工具(ADR-0018 第 5 条)。server 是外部程序,它自报的「只读」不可信,所以每个工具都要放行;
-/// 按 server 加工具记,换参数不重问。不给「始终允许」(同一个工具换个参数就能删文件,范围说不清)。
+/// 按 server 加工具记,换参数不重问。工具名里带发送、删除、付款一类词的是高危,其余能「始终允许」。
 /// 参数原文上卡:显示不下或带不可见字符的直接拒
 public struct MCPToolRule: GateRule {
     static let prefix = "mcp-tool:"
@@ -25,6 +25,34 @@ public struct MCPToolRule: GateRule {
         let plugin = parts.server.hasPrefix("plugin_") ? parts.server.dropFirst("plugin_".count) : nil
         let scope = plugin.map { "插件「\($0)」的「\(parts.tool)」" } ?? "「\(parts.server)」的工具「\(parts.tool)」"
         let question = plugin.map { "让插件「\($0)」做「\(parts.tool)」?" } ?? "调用 MCP 工具「\(parts.server) / \(parts.tool)」?"
-        return .ask([GateAsk(ruleID: id, kind: GateClass(key: id, scope: scope), question: question, detail: "参数:\(arguments)")])
+        let kind = GateClass(key: id, scope: scope)
+        // 名字截短过的看不全,当高危
+        let highRisk = MCPToolName.isShortened(call.name) || Self.isHighRisk(parts.tool)
+        return .ask([GateAsk(ruleID: id, kind: kind, always: highRisk ? nil : kind.always,
+                             question: question, detail: "参数:\(arguments)")])
+    }
+
+    /// 与 `DangerWords` 对齐,再加改远端、花钱、执行一类。按词头认:`sendmessage`、`deletefile` 这类不分词的也算
+    private static let highRiskWords: [String] = [
+        "send", "post", "publish", "delete", "remove", "pay", "purchase", "transfer", "checkout", "reply", "forward",
+        "submit", "drop", "destroy", "erase", "purge", "trash", "truncate", "uninstall", "merge", "push", "buy",
+        "order", "refund", "charge", "subscribe", "unsubscribe", "discard", "execute",
+    ]
+
+    /// 以上面的词开头、意思无关的
+    private static let lookalikes: Set<String> = ["postgres", "postgresql", "postal", "payload", "dropdown"]
+
+    /// 第一个词是这些的只是在查;带 `and` 的是查完还要做别的(`find_one_and_delete`),不算
+    private static let readingVerbs: Set<String> = [
+        "get", "list", "read", "search", "find", "fetch", "describe", "count",
+    ]
+
+    /// 工具名按 `_`、`-`、驼峰拆词
+    static func isHighRisk(_ tool: String) -> Bool {
+        let spaced = tool.replacingOccurrences(of: #"([a-z0-9])([A-Z])"#, with: "$1 $2", options: .regularExpression)
+            .replacingOccurrences(of: #"([A-Z]+)([A-Z][a-z])"#, with: "$1 $2", options: .regularExpression)
+        let words = spaced.lowercased().split { !$0.isLetter }.map(String.init)
+        if let first = words.first, readingVerbs.contains(first), !words.contains("and") { return false }
+        return words.contains { word in !lookalikes.contains(word) && highRiskWords.contains(where: word.hasPrefix) }
     }
 }

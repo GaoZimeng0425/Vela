@@ -91,12 +91,12 @@ class ApprovalSettleTest {
     @Test
     fun aCardThatJustAppearedDoesNotCount() {
         showStack(request("r1"))
-        compose.onNodeWithText("放行").performClick()
+        compose.onNodeWithText("允许").performClick()
         compose.onNodeWithText("拒绝").performClick()
         assertEquals(emptyList<Any>(), answers)
 
         settle()
-        compose.onNodeWithText("放行").performClick()
+        compose.onNodeWithText("允许").performClick()
         assertEquals(listOf("r1" to allowed), answers)
     }
 
@@ -106,11 +106,11 @@ class ApprovalSettleTest {
         settle()
         change { state = ApprovalState(pending = listOf(request("r1"), request("r2"))) }
         compose.mainClock.advanceTimeBy(100)
-        compose.onAllNodesWithText("放行").onFirst().performClick()
+        compose.onAllNodesWithText("允许").onFirst().performClick()
         assertEquals(emptyList<Any>(), answers)
 
         settle()
-        compose.onAllNodesWithText("放行").onFirst().performClick()
+        compose.onAllNodesWithText("允许").onFirst().performClick()
         assertEquals(listOf("r1" to allowed), answers)
     }
 
@@ -124,20 +124,20 @@ class ApprovalSettleTest {
         }
         settle()
         change { risen = 1f }
-        compose.onNodeWithText("放行").performClick()
+        compose.onNodeWithText("允许").performClick()
         assertEquals(emptyList<Any>(), answers)
 
         settle()
-        compose.onNodeWithText("放行").performClick()
+        compose.onNodeWithText("允许").performClick()
         assertEquals(listOf("r1" to allowed), answers)
     }
 
     @Test
     fun aPressThatBeganTooEarlyDoesNotCount() {
         showStack(request("r1"))
-        compose.onNodeWithText("放行").performTouchInput { down(center) }
+        compose.onNodeWithText("允许").performTouchInput { down(center) }
         settle()
-        compose.onNodeWithText("放行").performTouchInput { up() }
+        compose.onNodeWithText("允许").performTouchInput { up() }
         assertEquals(emptyList<Any>(), answers)
     }
 
@@ -145,9 +145,9 @@ class ApprovalSettleTest {
     fun aSecondTapDoesNotAnswerTheNextOne() {
         showBar(next = request("r2", task = "t"))
         settle()
-        compose.onNodeWithText("放行").performClick()
+        compose.onNodeWithText("允许").performClick()
         compose.mainClock.advanceTimeBy(FRAMES)
-        compose.onNodeWithText("放行").performClick()
+        compose.onNodeWithText("允许").performClick()
         assertEquals(listOf("r1" to allowed), answers)
     }
 
@@ -155,10 +155,10 @@ class ApprovalSettleTest {
     fun lettingGoAfterTheCardChangedDoesNotCount() {
         showBar()
         settle()
-        compose.onNodeWithText("放行").performTouchInput { down(center) }
+        compose.onNodeWithText("允许").performTouchInput { down(center) }
         change { onCard = request("r2", task = "t") }
         settle()
-        compose.onNodeWithText("放行").performTouchInput { up() }
+        compose.onNodeWithText("允许").performTouchInput { up() }
         assertEquals(emptyList<Any>(), answers)
     }
 
@@ -167,7 +167,7 @@ class ApprovalSettleTest {
     fun theScreenReaderCanStillAnswer() {
         showBar()
         settle()
-        compose.onNodeWithText("放行").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText("允许").performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(listOf("r1" to allowed), answers)
     }
 

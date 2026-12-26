@@ -1,7 +1,17 @@
 import Foundation
 
-/// 命令踩中的危险类(ADR-0025 第 9 节第 5 条)
-public enum CommandRisk: String, CaseIterable, Sendable { case delete, system, config, remote, exfil, opaque, ui }
+/// 命令踩中的类(ADR-0025 第 9 节)。一类都没踩的是普通命令
+public enum CommandRisk: String, CaseIterable, Sendable {
+    case delete, system, config, remote, exfil, opaque, send, pay, ui, fetch, push, run, kill
+
+    /// 高危:每次都问,没有「始终允许」
+    public var isHighRisk: Bool {
+        switch self {
+        case .delete, .system, .config, .remote, .exfil, .opaque, .send, .pay: true
+        case .ui, .fetch, .push, .run, .kill: false
+        }
+    }
+}
 
 /// 命令归类(纯函数)。挡的是误操作和直白的注入,挡不住存心绕的(ADR-0025 第 9.3 节)
 public enum RiskyCommand {
@@ -10,23 +20,33 @@ public enum RiskyCommand {
         let loose = CommandSegments.split(stripped)
         // 尊重引号的那一遍切不出来(引号没合上)就拿前一遍顶
         let quoted = CommandSegments.quoted(stripped) ?? loose
-        let segments = withFoundCommands(loose + quoted)
-        var risks = segments.reduce(into: Set<CommandRisk>()) { $0.formUnion(Self.risks(of: $1)) }
+        let plain = withoutDescriptorRedirects(stripped)
+        let plainQuoted = CommandSegments.quoted(plain) ?? CommandSegments.split(plain)
+        // 写出去或喂给别人、同一条里又有跑它的:只读程序的参数照认
+        let fed = feedsRunner(plain, plainQuoted)
+        // 整条都是只读的(grep、echo…):引号里的字不再按分隔符切开认
+        let reading = !fed && isReadingOnly(plain, plainQuoted)
+        let segments = withFoundCommands(reading ? plainQuoted : loose + quoted)
+        var risks = segments.reduce(into: Set<CommandRisk>()) { $0.formUnion(Self.risks(of: $1, exempting: !fed)) }
         risks.formUnion(launchRisks(quoted))
+        risks.formUnion(interfaceRisks(stripped, segments))
         if ScriptCommand.drivesUI(stripped) || drivesOtherApps(stripped, segments) { risks.insert(.ui) }
-        if quoted.contains(where: isUnseenProgram) || runsDownload(loose) || borrowsLaunch(command) {
+        if quoted.contains(where: isUnseenProgram) || runsDownload(loose) || borrowsLaunch(command)
+            || hidesWhatRuns(stripped, segments) {
             risks.insert(.opaque)
         }
-        if deletesInCode(stripped, segments) { risks.insert(.delete) }
+        risks.formUnion(actionRisks(command, quoted))
+        if !reading, deletesInCode(stripped, segments) { risks.insert(.delete) }
         if editsOwnPrograms(stripped, segments) { risks.insert(.config) }
         // 密钥标记看原文:写在提交说明里的也会换成真密钥
         if command.contains("⟦secret:") { risks.insert(.exfil) }
         for inner in embeddedCommands(stripped, quoted) { risks.formUnion(Self.risks(in: inner)) }
+        if risks.contains(.opaque) { risks.remove(.run) } // 看不清的已经说了「运行代码」
         return risks
     }
 
     /// `find -exec 命令 ;` 里的命令单独当一段
-    private static func withFoundCommands(_ segments: [CommandSegment]) -> [CommandSegment] {
+    static func withFoundCommands(_ segments: [CommandSegment]) -> [CommandSegment] {
         segments + segments.filter { $0.program == "find" }.flatMap { segment -> [CommandSegment] in
             let words = segment.arguments
             return words.indices.filter { ["-exec", "-execdir", "-ok", "-okdir"].contains(words[$0]) }.map { index in
@@ -44,6 +64,7 @@ public enum RiskyCommand {
     private static let strongWords: [String: CommandRisk] = [
         "rm": .delete, "rmdir": .delete, "unlink": .delete, "shred": .delete, "dd": .delete,
         "srm": .delete, "zf_rm": .delete, "sudo": .system, "doas": .system, "mkfs": .system, "eval": .opaque,
+        "dropdb": .delete,
     ]
 
     private static func strongRisk(of word: String) -> CommandRisk? {
@@ -54,18 +75,23 @@ public enum RiskyCommand {
     }
 
     private static let systemPrograms: Set<String> = [
-        "su", "diskutil", "launchctl", "crontab", "shutdown", "reboot", "killall", "kill", "pkill", "at",
-        "csrutil", "spctl", "tccutil", "networksetup", "dscl",
+        "su", "diskutil", "shutdown", "reboot", "at", "csrutil", "spctl", "tccutil", "networksetup", "dscl",
     ]
 
-    private static func risks(of segment: CommandSegment) -> Set<CommandRisk> {
-        var risks = Set(segment.words.compactMap(strongRisk))
+    static func risks(of segment: CommandSegment, exempting: Bool = true) -> Set<CommandRisk> {
+        // 只读程序的参数不认危险程序名;前面的包装(`sudo cat`)照认
+        let named = exempting && onlyReads(segment) ? Array(segment.words.dropLast(segment.arguments.count)) : segment.words
+        var risks = programRisks(of: segment, words: named)
+        if segment.words.contains(where: namesCredentials) { risks.insert(.exfil) }
+        return risks
+    }
+
+    /// 由程序名与它的子命令认出来的;`words` 是要拿去认危险程序名的那些
+    static func programRisks(of segment: CommandSegment, words: [String]) -> Set<CommandRisk> {
+        var risks = Set(words.compactMap(strongRisk))
         let program = segment.program
         let arguments = segment.arguments
-        if systemPrograms.contains(program) { risks.insert(.system) }
-        if program == "defaults", ["write", "delete", "import"].contains(defaultsCall(arguments).verb) {
-            risks.insert(.system)
-        }
+        if systemPrograms.contains(program) || changesSystem(program, arguments) { risks.insert(.system) }
         if ["chmod", "chown"].contains(program),
            arguments.contains(where: { $0 == "--recursive" || CommandSegment.isShortFlag($0, containing: "R") }) {
             risks.insert(.system)
@@ -74,9 +100,14 @@ public enum RiskyCommand {
         if program == "find", arguments.contains("-delete") { risks.insert(.delete) }
         if program == "rsync", arguments.contains(where: isRsyncRemoval) { risks.insert(.delete) }
         if program == "git", let risk = gitRisk(arguments) { risks.insert(risk) }
-        if program == "git-filter-repo" || changesRemote(program, arguments) { risks.insert(.remote) }
-        if sendsOut(segment) || segment.words.contains(where: namesCredentials) { risks.insert(.exfil) }
+        if program == "git-filter-repo" || changesRemote(program, arguments) || changesRemoteByVerb(program, arguments) {
+            risks.insert(.remote)
+        }
+        if sendsOut(segment) { risks.insert(.exfil) }
+        if fetches(segment) { risks.insert(.fetch) }
         if isOpaque(segment) { risks.insert(.opaque) }
+        // `npx wrangler deploy`:包运行器里面那条再认一遍
+        if let inner = runByPackageRunner(segment) { risks.formUnion(programRisks(of: inner, words: [])) }
         return risks
     }
 
@@ -101,8 +132,14 @@ public enum RiskyCommand {
 
     /// 解释器代码里的删除调用、SQL 里的删表删行。按整条认:切段会在括号处把代码切开
     private static func deletesInCode(_ command: String, _ segments: [CommandSegment]) -> Bool {
-        let sql = #"\b(drop\s+(table|database)|delete\s+from)\b"#
+        let sql = #"\b(drop\s+(table|database)|delete\s+from|truncate\s+table)\b"#
         if command.range(of: sql, options: [.regularExpression, .caseInsensitive]) != nil { return true }
+        // `TRUNCATE 表名` 只在数据库客户端里认:别处的 truncate 是一句话
+        let clients: Set<String> = ["psql", "mysql", "mariadb", "sqlite3", "clickhouse"]
+        if segments.contains(where: { clients.contains($0.program) }),
+           command.range(of: #"\btruncate\b"#, options: [.regularExpression, .caseInsensitive]) != nil {
+            return true
+        }
         guard segments.contains(where: { CommandSegment.isInterpreter($0.program) }) else { return false }
         let calls = #"os\.(remove|unlink|rmdir)|shutil\.rmtree|\bfs(\.promises)?\.(rm|unlink)|(rm|unlink|rmdir)Sync"#
             + #"|\.unlink\(|File\.delete"#
@@ -146,33 +183,19 @@ public enum RiskyCommand {
     private static let gitHarmless: Set<String> = [
         "log", "diff", "show", "grep", "status", "ls-files", "ls-remote", "rev-parse", "blame", "add", "commit", "config",
     ]
-    private static let gitValueOptions: Set<String> = ["-C", "-c", "--git-dir", "--work-tree", "--namespace"]
 
-    private static func gitRisk(_ arguments: [String]) -> CommandRisk? {
-        var rest = arguments[...]
-        while let word = rest.first, word.hasPrefix("-") {
-            rest = rest.dropFirst(gitValueOptions.contains(word) ? 2 : 1)
-        }
-        guard let subcommand = rest.first?.lowercased(), !gitHarmless.contains(subcommand) else { return nil }
-        let tail = Array(rest.dropFirst())
+    static func gitRisk(_ arguments: [String]) -> CommandRisk? {
+        guard let call = gitCall(arguments), !gitHarmless.contains(call.verb) else { return nil }
+        let subcommand = call.verb
         switch subcommand {
+        case "send-email": return .send
+        case "reflog" where ["expire", "delete"].contains(call.rest.first { !$0.hasPrefix("-") } ?? ""): return .delete
         case "filter-branch", "filter-repo": return .remote // 改写历史,接着就是强推
-        case "checkout": return discardsCheckout(tail) ? .delete : nil
-        case "switch": return forces(tail) || tail.contains("--discard-changes") ? .delete : nil
         default:
-            guard ScriptHead.discardsWork("git", subcommand, tail) else { return nil }
+            guard CommandTables.discardsWork("git", subcommand, call.rest) else {
+                return subcommand == "push" ? .push : nil
+            }
             return subcommand == "push" ? .remote : .delete
         }
-    }
-
-    /// 切分支不算;`checkout .`、`-- 文件`、`-f` 才丢东西
-    private static func discardsCheckout(_ words: [String]) -> Bool {
-        if forces(words) || words.contains(where: { [".", "./", ":/", "--ours", "--theirs"].contains($0) }) { return true }
-        guard let separator = words.firstIndex(of: "--") else { return false }
-        return separator < words.count - 1
-    }
-
-    private static func forces(_ words: [String]) -> Bool {
-        words.contains { $0 == "--force" || CommandSegment.isShortFlag($0, containing: "f") }
     }
 }

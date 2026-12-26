@@ -106,7 +106,7 @@ struct PermissionViewsTests {
         }
 
         let plain = try await measure(alwaysRule: nil)
-        let withAlways = try await measure(alwaysRule: AlwaysRule(key: "run-script:git status", scope: "命令头「git status」"))
+        let withAlways = try await measure(alwaysRule: AlwaysRule(key: "script", scope: "普通命令"))
         #expect(plain > 20)
         #expect(withAlways > plain)
     }
@@ -143,7 +143,7 @@ struct PermissionViewsTests {
         let reason = "执行命令?\ngit status -s"
 
         func height(scope: String) async throws -> CGFloat {
-            let rule = AlwaysRule(key: "run-script:k", scope: scope)
+            let rule = AlwaysRule(key: "script", scope: scope)
             let waiting = Task { await approvals.approver(for: "t1").approve(reason: reason, alwaysRule: rule) }
             try await signal.until { approvals.pending.count == 1 }
             let height = size(TaskCardRow(taskID: "t1", entry: nil, actions: actions), width: 404).height
@@ -153,7 +153,7 @@ struct PermissionViewsTests {
         }
 
         // 长范围取规则表允许的最长一档(对象名上限 80 字):在卡上折成三行,比一行多出两行
-        let short = try await height(scope: "命令头「git status」")
+        let short = try await height(scope: "普通命令")
         let long = try await height(scope: "快捷指令「" + String(repeating: "每天早上整理下载目录并归档", count: 6) + "」")
         #expect(long > short + 15)
     }

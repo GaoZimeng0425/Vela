@@ -29,7 +29,7 @@ class ApprovalNotificationTest : ApprovalNotificationRig() {
         assertEquals("推送代码", n.text(Notification.EXTRA_TITLE))
         val big = n.text(Notification.EXTRA_BIG_TEXT)
         assertTrue(big, "要跑一条命令,可以吗?" in big && "git push origin develop" in big)
-        assertEquals(listOf("拒绝", "放行"), n.actions.map { it.title.toString() })
+        assertEquals(listOf("拒绝", "允许"), n.actions.map { it.title.toString() })
     }
 
     @Test
@@ -76,7 +76,7 @@ class ApprovalNotificationTest : ApprovalNotificationRig() {
     fun aForgedOrStaleButtonDoesNothing() {
         ask(card("a"))
         notifier.show(card("a"))
-        val real = saved(posted().single().action("放行"))
+        val real = saved(posted().single().action("允许"))
         val forged = Intent(real).setData(real.data!!.buildUpon().path("/nope/0000").build())
         unlockScreen(forged)
         ask(card("a", command = "rm -rf /"))
@@ -92,7 +92,7 @@ class ApprovalNotificationTest : ApprovalNotificationRig() {
         notifier.show(card("a"))
         lock()
 
-        val activity = unlockScreen(saved(posted().single().action("放行")))
+        val activity = unlockScreen(saved(posted().single().action("允许")))
         assertEquals("还没解锁就不发", emptyList<Any>(), answerer.answers)
 
         keyguard.setIsDeviceLocked(false)
@@ -101,7 +101,7 @@ class ApprovalNotificationTest : ApprovalNotificationRig() {
 
         assertEquals(listOf("a" to ALLOW), answerer.answers)
         assertTrue(activity.get().isFinishing)
-        assertEquals("已放行,接着干了", posted().single().text(Notification.EXTRA_TEXT))
+        assertEquals("已允许,接着干了", posted().single().text(Notification.EXTRA_TEXT))
     }
 
     @Test
@@ -109,7 +109,7 @@ class ApprovalNotificationTest : ApprovalNotificationRig() {
         ask(card("a"))
         notifier.show(card("a"))
         lock()
-        val activity = unlockScreen(saved(posted().single().action("放行")))
+        val activity = unlockScreen(saved(posted().single().action("允许")))
 
         // 影子实现:再设一次「锁着」就是用户取消了解锁
         keyguard.setKeyguardLocked(true)
@@ -125,7 +125,7 @@ class ApprovalNotificationTest : ApprovalNotificationRig() {
         ask(card("a"))
         notifier.show(card("a"))
         lock()
-        val activity = unlockScreen(saved(posted().single().action("放行")))
+        val activity = unlockScreen(saved(posted().single().action("允许")))
 
         idleFor(120)
         assertTrue(activity.get().isFinishing)
@@ -140,11 +140,11 @@ class ApprovalNotificationTest : ApprovalNotificationRig() {
     fun anUnlockedOrUnsecuredPhoneAllowsStraightAway() {
         ask(card("a"), card("b"))
         notifier.show(card("a"))
-        unlockScreen(saved(posted().single().action("放行")))
+        unlockScreen(saved(posted().single().action("允许")))
         manager.cancelAll()
         notifier.show(card("b"))
         lock(secure = false)
-        unlockScreen(saved(posted().single().action("放行")))
+        unlockScreen(saved(posted().single().action("允许")))
 
         assertEquals(listOf("a" to ALLOW, "b" to ALLOW), answerer.answers)
     }
@@ -155,7 +155,7 @@ class ApprovalNotificationTest : ApprovalNotificationRig() {
         ask(card("a"))
         notifier.show(card("a"))
 
-        receive(saved(posted().single().action("放行")))
+        receive(saved(posted().single().action("允许")))
 
         assertEquals(emptyList<Any>(), answerer.answers)
     }
@@ -166,7 +166,7 @@ class ApprovalNotificationTest : ApprovalNotificationRig() {
         ask(card("a"))
         notifier.show(card("a"))
         val notification = posted().single()
-        val allow = notification.actions.single { it.title.toString() == "放行" }
+        val allow = notification.actions.single { it.title.toString() == "允许" }
         assertTrue(allow.isAuthenticationRequired)
         assertFalse(notification.actions.single { it.title.toString() == "拒绝" }.isAuthenticationRequired)
 
@@ -191,7 +191,7 @@ class ApprovalNotificationTest : ApprovalNotificationRig() {
 
         val n = posted().single()
         assertTrue("没送到" in n.text(Notification.EXTRA_TITLE))
-        assertEquals(listOf("拒绝", "放行"), n.actions.map { it.title.toString() })
+        assertEquals(listOf("拒绝", "允许"), n.actions.map { it.title.toString() })
         assertEquals(0L, n.timeoutAfter)
         // 之后在 Mac 上答了:照旧撤掉
         notifier.withdraw("a")
@@ -203,7 +203,7 @@ class ApprovalNotificationTest : ApprovalNotificationRig() {
         val info = app.packageManager.getPackageInfo(app.packageName, 0x1 or 0x2)
         assertFalse(info.activities!!.single { it.name == ApprovalUnlockActivity::class.java.name }.exported)
         assertFalse(info.receivers!!.single { it.name == ApprovalActionReceiver::class.java.name }.exported)
-        // 解锁页不进最近任务:免得从那里再翻出一次「放行」
+        // 解锁页不进最近任务:免得从那里再翻出一次「允许」
         val unlock = info.activities!!.single { it.name == ApprovalUnlockActivity::class.java.name }
         assertNotEquals(0, unlock.flags and ActivityInfo.FLAG_EXCLUDE_FROM_RECENTS)
     }

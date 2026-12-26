@@ -48,7 +48,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
-/** 矮屏、横屏带着附件:底下那排按钮整个在屏内,「放行」点得动 */
+/** 矮屏、横屏带着附件:底下那排按钮整个在屏内,「允许」点得动 */
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30])
@@ -132,14 +132,14 @@ class ChatShortScreenTest {
     }
 
     private fun assertAllowWorks() {
-        compose.onNodeWithText("放行").performScrollTo()
+        compose.onNodeWithText("允许").performScrollTo()
         settle()
         // 点的时候命令那一行整个还在眼前,不是只露个边
         val line = compose.onNodeWithText("rm -rf ~/Library/Caches/Vela")
         val whole = line.getUnclippedBoundsInRoot()
         val shown = line.getBoundsInRoot()
         assertEquals("命令被裁了", (whole.bottom - whole.top).value, (shown.bottom - shown.top).value, 0.5f)
-        compose.onNodeWithText("放行").performClick()
+        compose.onNodeWithText("允许").performClick()
         settle()
         assertEquals(listOf(ApprovalDecision.APPROVAL_DECISION_ALLOW), answers)
     }

@@ -64,13 +64,13 @@ struct MCPGateTests {
 
     @Test("插件的动作说成让哪个插件做什么,规则 id 照旧")
     func pluginWording() {
-        guard case .confirm(let ruleID, let reason) = verdict("mcp__plugin_slack__reply", .object([:])) else {
+        guard case .confirm(let ruleID, let reason) = verdict("mcp__plugin_slack__react", .object([:])) else {
             Issue.record("没要放行"); return
         }
-        #expect(ruleID == "mcp-tool:plugin_slack/reply")
-        #expect(reason.hasPrefix("让插件「slack」做「reply」?"))
-        let asks = keeper.asks(ToolCall(id: "", name: "mcp__plugin_slack__reply"))
-        #expect(asks.map(\.kind.scope) == ["插件「slack」的「reply」"] && asks.first?.always == nil)
+        #expect(ruleID == "mcp-tool:plugin_slack/react")
+        #expect(reason.hasPrefix("让插件「slack」做「react」?"))
+        let asks = keeper.asks(ToolCall(id: "", name: "mcp__plugin_slack__react"))
+        #expect(asks.map(\.kind.scope) == ["插件「slack」的「react」"] && asks.first?.always?.key == "mcp-tool:plugin_slack/react")
     }
 
     @Test("没有参数:卡上写明空对象")
@@ -80,11 +80,11 @@ struct MCPGateTests {
         #expect(reason.contains("{") && reason.contains("}"))
     }
 
-    @Test("本次一直同意按 server 加工具记:换参数不重问,换工具重问,换 server 重问")
+    @Test("始终允许按 server 加工具记:换参数不重问,换工具重问,换 server 重问")
     func ruleIDIgnoresArguments() async throws {
         let inner = Inner()
-        let approver = RecordingApprover(.session)
-        let gated = gated(inner, approver)
+        let approver = RecordingApprover(.always)
+        let gated = gated(inner, approver, permissions: PermissionState())
         _ = try await gated.execute(ToolCall(id: "", name: "mcp__github__create_issue", arguments: .object(["title": .string("a")])))
         _ = try await gated.execute(ToolCall(id: "", name: "mcp__github__create_issue", arguments: .object(["title": .string("b")])))
         _ = try await gated.execute(ToolCall(id: "", name: "mcp__github__list_issues", arguments: .object([:])))
@@ -93,13 +93,13 @@ struct MCPGateTests {
         #expect(approver.asked.count == 3)
     }
 
-    @Test("不给「始终允许」:规则没有清单里的键,卡上也不出这个按钮(套了权限设置的也不出)")
+    @Test("删除一类的工具是高危:卡上不出「始终允许」(套了权限设置的也不出)")
     func noAlwaysAllow() async throws {
-        let asks = keeper.asks(ToolCall(id: "", name: "mcp__github__create_issue"))
+        let asks = keeper.asks(ToolCall(id: "", name: "mcp__github__delete_repo"))
         #expect(asks.count == 1 && asks.first?.always == nil)
         let inner = Inner()
         let approver = RecordingApprover(.always)
-        _ = try await gated(inner, approver, permissions: PermissionState()).execute(ToolCall(id: "", name: "mcp__github__create_issue"))
+        _ = try await gated(inner, approver, permissions: PermissionState()).execute(ToolCall(id: "", name: "mcp__github__delete_repo"))
         #expect(approver.alwaysRules.count == 1)
         if approver.alwaysRules.count == 1 { #expect(approver.alwaysRules[0] == nil) }
     }
