@@ -25,6 +25,15 @@ struct PluginSettingsSnapshotTests {
             await model.refresh()
             try await picture(PluginDialog(model: model, plugin: plugin, agents: agents), name, 540, 1000, dark: dark)
         }
+        let large = PluginSettingsModel(plugins: SamplePlugins(repositories: [SamplePlugins.large]))
+        await large.refresh()
+        try await picture(PluginsSettingsForm(model: large, agents: agents), "large-window", 620, 700, dark: dark)
+        try await picture(PluginsSettingsForm(model: large, agents: agents), "large-full", 620, 2400, dark: dark)
+        let added = Form {
+            AddRepositorySections(address: .constant(""), isPulling: false, failure: nil,
+                                  added: SamplePlugins.largeChange, submit: {})
+        }.formStyle(.grouped)
+        try await picture(added, "added-many", 480, 520, dark: dark)
         try await picture(AddRepositoryDialog(model: PluginSettingsModel(plugins: SamplePlugins())), "add", 480, 320, dark: dark)
     }
 

@@ -37,6 +37,27 @@ struct SamplePlugins: PluginControlling {
         ]
     }
 
+    /// 像官方合集那样的大仓库:几十个能用的,一批 Vela 用不了的
+    static var large: PluginRepositoryInfo {
+        let usable = (1...29).map { index in
+            plugin("tool-\(index)", "工具 \(index)", enabled: index <= 3,
+                   state: index <= 3 ? .connected(services: 1) : .off, review: index <= 3 ? nil : .firstOpen)
+        }
+        let unusable = (1...26).map { index in
+            plugin("commands-\(index)", "只带命令 \(index)", enabled: false, state: .off,
+                   problem: PluginManifestError.nothingUsable(["commands"]).message)
+        }
+        return PluginRepositoryInfo(id: .github("example/official"), title: "example/official",
+                                    commit: "0f1e2d3c4b5a", plugins: usable + unusable)
+    }
+
+    /// 加完那个大仓库:登记 55 个、跳过 261 个
+    static var largeChange: PluginRepositoryChange {
+        let skipped = (1...261).map { ("elsewhere-\($0)", "合集清单把它指到了别的仓库,没有登记") }
+        return PluginRepositoryChange(id: large.id, added: large.plugins.map(\.id),
+                                      skipped: Dictionary(uniqueKeysWithValues: skipped))
+    }
+
     static func slack(review: PluginReview? = nil) -> PluginInfo {
         plugin("slack", "Slack", enabled: review == nil, state: review == nil ? .connected(services: 1) : .off,
                review: review, actions: [reply, PluginActionInfo(name: "delete", summary: "删一条消息", suggested: .ask)],
@@ -68,9 +89,9 @@ struct SamplePlugins: PluginControlling {
                        problem: String? = nil, review: PluginReview? = nil,
                        actions: [PluginActionInfo] = [], parameters: [PluginParameter] = [],
                        values: [String: PluginValue] = [:], stored: Set<String> = [],
-                       agents: [String]? = nil) -> PluginInfo {
+                       agents: [String]? = nil, fingerprint: String? = nil) -> PluginInfo {
         PluginInfo(id: id, title: title, version: "0.1.0", summary: "样例插件", enabled: enabled, state: state,
-                   problem: problem, review: review,
+                   problem: problem, review: review, fingerprint: fingerprint ?? "sample-\(id)",
                    commands: ["/usr/bin/python3 -u /Users/me/.vela/plugins/\(id)/code/serve.py"], actions: actions,
                    parameters: parameters, values: values, stored: stored, reportInstruction: nil,
                    agents: agents ?? (review == .firstOpen ? [] : ["main"]), notes: [])

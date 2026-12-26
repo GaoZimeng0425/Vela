@@ -32,9 +32,8 @@ struct PluginDialog: View {
     }
 
     private var problems: [String] {
-        let commandsMoved = plugin.review != nil && model.plugin(plugin.id).map { $0.commands != plugin.commands } == true
         return draft.problems(plugin.parameters, stored: plugin.stored, kind: PluginPaths.kind)
-            + (commandsMoved ? ["要跑的命令刚变了,关掉重新看一眼"] : [])
+            + (model.changedSinceOpened(plugin) ? ["要跑的东西刚变了,关掉重新看一眼"] : [])
             + (failure.map { [$0] } ?? [])
     }
 
@@ -109,7 +108,8 @@ struct PluginDialogSections: View {
             } header: {
                 Text("会一直运行")
             } footer: {
-                SectionFooter("以你的身份运行,能读你的文件、能上网。Vela 挡住它改 Vela 的配置、密钥目录和登录启动项。")
+                SectionFooter("以你的身份运行,能读你的文件、能上网,也看得到别的插件的密钥。"
+                    + "Vela 挡住它改 Vela 的配置、密钥目录和登录启动项,也不让它录音、用摄像头、录屏。")
             }
         }
     }

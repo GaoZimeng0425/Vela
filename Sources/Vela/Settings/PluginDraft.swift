@@ -96,6 +96,6 @@ struct PluginDraft: Equatable {
         let instruction = reportInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
         return PluginEdit(values: values, secrets: fresh, cleared: cleared.subtracting(fresh.keys),
                           reportInstruction: instruction.isEmpty ? nil : instruction,
-                          agents: agents.sorted(), approvesAndEnables: approving)
+                          agents: agents.sorted(), approves: approving ? plugin.fingerprint : nil)
     }
 }

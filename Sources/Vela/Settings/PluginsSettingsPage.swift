@@ -89,6 +89,22 @@ struct PluginRepositorySection: View {
         if case .folder = repository.id { true } else { false }
     }
 
+    /// 合集仓库里常有一大批只带命令、子代理的:收起来
+    private var unusable: [PluginInfo] { repository.plugins.filter(\.isUnusable) }
+
+    private func row(_ plugin: PluginInfo) -> some View {
+        PluginRow(plugin: plugin, isOn: model.isOn(plugin), isSwitching: model.switching[plugin.id] != nil,
+                  failure: model.rowErrors[plugin.id], open: { open(plugin) }) { enabled in
+            // 没认可过命令、或还差参数:不直接开,先给他看弹窗
+            if enabled, plugin.needsDialogToEnable {
+                open(plugin)
+            } else {
+                Task { await model.setEnabled(enabled, plugin: plugin.id) }
+            }
+        }
+        .disabled(isBusy)
+    }
+
     private var subtitle: String {
         if case .folder(let path) = repository.id { return path }
         return repository.commit.map { "提交 \($0.prefix(7))" } ?? ""
@@ -96,19 +112,14 @@ struct PluginRepositorySection: View {
 
     var body: some View {
         Section {
-            ForEach(repository.plugins) { plugin in
-                PluginRow(plugin: plugin, isOn: model.isOn(plugin), isSwitching: model.switching[plugin.id] != nil,
-                          failure: model.rowErrors[plugin.id], open: { open(plugin) }) { enabled in
-                    // 没认可过命令、或还差参数:不直接开,先给他看弹窗
-                    if enabled, plugin.needsDialogToEnable {
-                        open(plugin)
-                    } else {
-                        Task { await model.setEnabled(enabled, plugin: plugin.id) }
-                    }
+            ForEach(repository.plugins.filter { !$0.isUnusable }) { row($0) }
+            if !unusable.isEmpty {
+                DisclosureGroup("另有 \(unusable.count) 个 Vela 用不了") {
+                    ForEach(unusable) { row($0) }
                 }
-                .disabled(isBusy)
+                .foregroundStyle(SurfaceColors.secondaryText)
             }
-            ForEach(model.notes[repository.id] ?? [], id: \.self) { Caption($0).textSelection(.enabled) }
+            ForEach(model.notes[repository.id] ?? [], id: \.self) { PluginNoteRow(note: $0) }
             HStack(spacing: DesignTokens.Spacing.sm) {
                 Spacer()
                 if isBusy { ProgressView().controlSize(.small) }
@@ -144,9 +155,12 @@ struct PluginRow: View {
         HStack(alignment: .center, spacing: DesignTokens.Spacing.sm) {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
                 Text(plugin.title)
-                // 「正在启动」与重启倒数随时间变
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    status(PluginStatusText.of(plugin, now: context.date))
+                if changesWithTime {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        status(PluginStatusText.of(plugin, now: context.date))
+                    }
+                } else {
+                    status(PluginStatusText.of(plugin, now: Date()))
                 }
                 if let failure { Warning(failure) }
             }
@@ -162,12 +176,37 @@ struct PluginRow: View {
         }
     }
 
+    /// 「正在启动」与重启倒数随时间变;别的行不挂定时器,一个仓库能有几十行
+    private var changesWithTime: Bool {
+        switch plugin.state {
+        case .launched, .failed: true
+        default: false
+        }
+    }
+
     @ViewBuilder private func status(_ status: PluginStatusText) -> some View {
         switch status.tone {
         case .quiet: Caption(status.text)
         case .good: StatusCaption(status.text, symbol: "checkmark.circle.fill", tint: SurfaceColors.green)
         case .attention: StatusCaption(status.text, symbol: "exclamationmark.circle.fill", tint: SurfaceColors.orange)
         case .bad: Warning(status.text)
+        }
+    }
+}
+
+/// 仓库底下、加完仓库之后的一行话
+struct PluginNoteRow: View {
+    let note: PluginNote
+
+    var body: some View {
+        if note.names.isEmpty {
+            Caption(note.text).textSelection(.enabled)
+        } else {
+            DisclosureGroup {
+                Caption(note.names.joined(separator: "、")).textSelection(.enabled)
+            } label: {
+                Caption(note.text)
+            }
         }
     }
 }

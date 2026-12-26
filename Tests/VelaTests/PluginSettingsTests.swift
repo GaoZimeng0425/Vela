@@ -41,10 +41,10 @@ private actor FakePlugins: PluginControlling {
 
 private func info(enabled: Bool = true, state: PluginState = .off, problem: String? = nil, review: PluginReview? = nil,
                   actions: [PluginActionInfo] = [], parameters: [PluginParameter] = [],
-                  values: [String: PluginValue] = [:], stored: Set<String> = [], agents: [String]? = nil) -> PluginInfo {
+                  values: [String: PluginValue] = [:], stored: Set<String> = [], agents: [String]? = nil, fingerprint: String? = nil) -> PluginInfo {
     SamplePlugins.plugin("p", "P", enabled: enabled, state: state, problem: problem, review: review,
                          actions: actions, parameters: parameters,
-                         values: values, stored: stored, agents: agents)
+                         values: values, stored: stored, agents: agents, fingerprint: fingerprint)
 }
 
 private func parameter(_ key: String, _ type: PluginParameter.Kind = .string, required: Bool = false,
@@ -95,6 +95,16 @@ struct PluginStatusTextTests {
     @Test func disconnectedSaysWhen() {
         let text = PluginStatusText.of(info(state: .launched(at: now, lostAt: now)), now: now).text
         #expect(text.wholeMatch(of: /断开了\(\d\d:\d\d\),进程还在/) != nil, "\(text)")
+    }
+
+    @Test("用不了又没开着的才收起来")
+    func unusable() {
+        let reason = PluginManifestError.nothingUsable(["commands"]).message
+        #expect(info(enabled: false, problem: reason).isUnusable)
+        #expect(info(enabled: false, problem: PluginManifestError.nothingUsable([]).message).isUnusable)
+        #expect(!info(enabled: true, problem: reason).isUnusable)
+        #expect(!info(enabled: false, problem: "plugin.json 读不出").isUnusable)
+        #expect(SamplePlugins.large.plugins.filter(\.isUnusable).count == 26)
     }
 
     @Test("没认可过或缺必填的,拨开关要先弹窗")
@@ -156,7 +166,7 @@ struct PluginDraftTests {
         #expect(edit.secrets == ["token": "s"])
         #expect(edit.reportInstruction == nil)
         #expect(edit.agents == ["main"])
-        #expect(edit.approvesAndEnables)
+        #expect(edit.approves == "sample-p")
     }
 
     @Test("主 Agent 只在头一次打开时预先勾上")
@@ -195,12 +205,12 @@ struct PluginSettingsModelTests {
     @Test func updateAndRemoveLeaveNotes() async {
         let model = PluginSettingsModel(plugins: FakePlugins([repository]))
         await model.update(repository.id)
-        #expect(model.notes[repository.id] == ["加了:slack"])
+        #expect(model.notes[repository.id] == [PluginNote(text: "加了:slack")])
         await model.remove(repository.id)
         #expect(model.notes[repository.id] == nil)
         let failing = PluginSettingsModel(plugins: FakePlugins(failure: "删不掉"))
         await failing.remove(repository.id)
-        #expect(failing.notes[repository.id] == ["删不掉"])
+        #expect(failing.notes[repository.id] == [PluginNote(text: "删不掉")])
         #expect(failing.busy.isEmpty)
     }
 
@@ -243,10 +253,39 @@ struct PluginSettingsModelTests {
         #expect(!form.isPulling)
     }
 
+    @Test("同一个原因超过三个的合成一行,名字点开才看")
+    func manySkippedAreGrouped() {
+        let skipped = ["d": "别处", "a": "别处", "c": "别处", "b": "别处", "z": "重名", "y": "重名", "x": "重名"]
+        let notes = PluginChangeText.notes(PluginRepositoryChange(id: .folder("/x"), skipped: skipped))
+        #expect(notes == [PluginNote(text: "跳过了 x、y、z:重名"),
+                          PluginNote(text: "另有 4 个跳过了:别处", names: ["a", "b", "c", "d"])])
+    }
+
+    @Test("几十个插件的仓库,移除时只写个数")
+    func removingManyWritesTheCount() {
+        let text = PluginChangeText.removal(SamplePlugins.large, agentTitle: PluginAgentChoice.title(of:))
+        #expect(text.hasPrefix("会停掉 这 55 个插件,"))
+    }
+
+    @Test("弹窗开着时清单变了,认得出")
+    func noticesTheManifestMoved() async {
+        let shown = info(review: .firstOpen)
+        let same = PluginSettingsModel(plugins: FakePlugins([repo(shown)]))
+        await same.refresh()
+        #expect(!same.changedSinceOpened(shown))
+        let moved = PluginSettingsModel(plugins: FakePlugins([repo(info(review: .firstOpen, fingerprint: "new"))]))
+        await moved.refresh()
+        #expect(moved.changedSinceOpened(shown))
+    }
+
+    private func repo(_ plugin: PluginInfo) -> PluginRepositoryInfo {
+        PluginRepositoryInfo(id: .folder("/x"), title: "x", commit: nil, plugins: [plugin])
+    }
+
     @Test func changeAndRemovalWording() {
         let change = PluginRepositoryChange(id: .folder("/x"), skipped: ["b": "重名"], paused: ["a"])
-        #expect(PluginChangeText.lines(change) == ["要跑的命令变了,先关上等你看一眼:a", "跳过了 b:重名"])
-        #expect(PluginChangeText.lines(PluginRepositoryChange(id: .folder("/x"))) == ["没有变化。"])
+        #expect(PluginChangeText.notes(change).map(\.text) == ["要跑的命令变了,先关上等你看一眼:a", "跳过了 b:重名"])
+        #expect(PluginChangeText.notes(PluginRepositoryChange(id: .folder("/x"))).map(\.text) == ["没有变化。"])
         #expect(PluginChangeText.removal(repository, agentTitle: PluginAgentChoice.title(of:)) == """
         会停掉 P,删掉它们的参数和存在钥匙串里的 2 个密钥。
         这些 agent 会用不了:desktop、主 Agent。

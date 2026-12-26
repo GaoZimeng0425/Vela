@@ -12,7 +12,7 @@ final class PluginSettingsModel: ObservableObject {
     /// 正在更新或移除的仓库
     @Published private(set) var busy: Set<PluginRepositoryID> = []
     /// 更新、移除之后给用户看的话,写在那个仓库底下
-    @Published private(set) var notes: [PluginRepositoryID: [String]] = [:]
+    @Published private(set) var notes: [PluginRepositoryID: [PluginNote]] = [:]
     @Published private(set) var saving = false
 
     let plugins: any PluginControlling
@@ -34,6 +34,11 @@ final class PluginSettingsModel: ObservableObject {
 
     func plugin(_ id: String) -> PluginInfo? {
         repositories.lazy.flatMap(\.plugins).first { $0.id == id }
+    }
+
+    /// 弹窗开着的工夫,要认可的那一份变了没有(命令、参数默认值都算在指纹里)
+    func changedSinceOpened(_ shown: PluginInfo) -> Bool {
+        shown.review != nil && plugin(shown.id).map { $0.fingerprint != shown.fingerprint } == true
     }
 
     func isOn(_ plugin: PluginInfo) -> Bool { switching[plugin.id] ?? plugin.enabled }
@@ -73,20 +78,20 @@ final class PluginSettingsModel: ObservableObject {
     func update(_ repository: PluginRepositoryID) async {
         await working(on: repository) {
             switch await plugins.update(repository) {
-            case .success(let change): PluginChangeText.lines(change)
-            case .failure(let error): [error.message]
+            case .success(let change): PluginChangeText.notes(change)
+            case .failure(let error): [PluginNote(text: error.message)]
             }
         }
     }
 
     func remove(_ repository: PluginRepositoryID) async {
         await working(on: repository) {
-            if case .failure(let error) = await plugins.remove(repository) { return [error.message] }
+            if case .failure(let error) = await plugins.remove(repository) { return [PluginNote(text: error.message)] }
             return []
         }
     }
 
-    private func working(on repository: PluginRepositoryID, _ work: () async -> [String]) async {
+    private func working(on repository: PluginRepositoryID, _ work: () async -> [PluginNote]) async {
         guard !busy.contains(repository) else { return }
         busy.insert(repository)
         notes[repository] = nil
@@ -97,23 +102,46 @@ final class PluginSettingsModel: ObservableObject {
     }
 }
 
+/// 更新、添加之后的一行话;`names` 不空的,点开才看名字
+struct PluginNote: Hashable {
+    let text: String
+    var names: [String] = []
+}
+
 /// 加、更新、移除仓库时说给人听的话
 enum PluginChangeText {
-    static func lines(_ change: PluginRepositoryChange) -> [String] {
+    /// 同一个原因、同一类不超过这么多个时直接写名字
+    private static let namedLimit = 3
+    /// 「移除…」里超过这么多个只写个数
+    private static let listedLimit = 5
+
+    static func notes(_ change: PluginRepositoryChange) -> [PluginNote] {
         var lines: [String] = []
         if change.alreadyLatest { lines.append("已经是最新的。") }
         if !change.added.isEmpty { lines.append("加了:\(change.added.joined(separator: "、"))") }
         if !change.missing.isEmpty { lines.append("仓库里没有它们了:\(change.missing.joined(separator: "、"))") }
         if !change.paused.isEmpty { lines.append("要跑的命令变了,先关上等你看一眼:\(change.paused.joined(separator: "、"))") }
-        lines += change.skipped.sorted { $0.key < $1.key }.map { "跳过了 \($0.key):\($0.value)" }
-        return lines.isEmpty ? ["没有变化。"] : lines
+        let notes = lines.map { PluginNote(text: $0) } + skipped(change.skipped)
+        return notes.isEmpty ? [PluginNote(text: "没有变化。")] : notes
+    }
+
+    /// 合集仓库一跳就是几百个:按原因合并
+    private static func skipped(_ skipped: [String: String]) -> [PluginNote] {
+        Dictionary(grouping: skipped.keys.sorted()) { skipped[$0] ?? "" }
+            .sorted { ($0.value.count, $0.value.first ?? "") < ($1.value.count, $1.value.first ?? "") }
+            .map { reason, names in
+                names.count <= namedLimit
+                    ? PluginNote(text: "跳过了 \(names.joined(separator: "、")):\(reason)")
+                    : PluginNote(text: "另有 \(names.count) 个跳过了:\(reason)", names: names)
+            }
     }
 
     /// 「移除…」的确认:停掉哪几个、删掉什么、谁会用不了
     static func removal(_ repository: PluginRepositoryInfo, agentTitle: (String) -> String) -> String {
-        let names = repository.plugins.map(\.title).joined(separator: "、")
+        let count = repository.plugins.count
+        let names = count > listedLimit ? "这 \(count) 个插件" : repository.plugins.map(\.title).joined(separator: "、")
         let secrets = repository.plugins.reduce(0) { $0 + $1.stored.count }
-        var lines = names.isEmpty ? [] : ["会停掉 \(names),删掉它们的参数" + (secrets > 0 ? "和存在钥匙串里的 \(secrets) 个密钥。" : "。")]
+        var lines = count == 0 ? [] : ["会停掉 \(names),删掉它们的参数" + (secrets > 0 ? "和存在钥匙串里的 \(secrets) 个密钥。" : "。")]
         let agents = Set(repository.plugins.flatMap(\.agents)).map(agentTitle).sorted()
         if !agents.isEmpty { lines.append("这些 agent 会用不了:\(agents.joined(separator: "、"))。") }
         if case .folder(let path) = repository.id { lines.append("不会动这个文件夹:\(path)") }

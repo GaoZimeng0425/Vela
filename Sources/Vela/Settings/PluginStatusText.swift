@@ -77,6 +77,12 @@ extension PluginInfo {
         }
     }
 
+    /// 清单里没有 Vela 能用的部分、又没开着:收起来
+    var isUnusable: Bool {
+        let prefix = PluginManifestError.nothingUsable([]).message.dropLast()
+        return !enabled && problem?.hasPrefix(prefix) == true
+    }
+
     /// 拨开开关时要先弹出它的弹窗:没认可过命令,或还差参数
     var needsDialogToEnable: Bool { review != nil || !missingRequired.isEmpty }
 }

@@ -48,7 +48,7 @@ struct AddRepositorySections: View {
     var body: some View {
         if let added {
             Section("加好了,插件都还关着") {
-                ForEach(PluginChangeText.lines(added), id: \.self) { Text($0).textSelection(.enabled) }
+                ForEach(PluginChangeText.notes(added), id: \.self) { PluginNoteRow(note: $0) }
             }
         } else {
             Section {
