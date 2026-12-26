@@ -94,6 +94,10 @@ final class TriggerConfigLoader: @unchecked Sendable {
             throw .unwritable("配置写不成文件:\(error.localizedDescription)")
         }
         if case .failure(let errors) = TriggerConfig.parse(data) { throw .refused(errors.problems) }
+        // 读的一侧超了上限整份不采用,这样的文件不能写出去
+        guard data.count <= Self.maxBytes else {
+            throw .refused(["\(fileName) 会超过 \(Self.maxBytes / 1024) KiB,没有写:任务说明缩短些,或删掉几条"])
+        }
         do {
             try RegularFile.write(data, to: url.resolvingSymlinksInPath())
         } catch let failure as RegularFile.Failure {
