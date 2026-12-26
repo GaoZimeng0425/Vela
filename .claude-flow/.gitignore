@@ -13,3 +13,6 @@ mods/install.json
 # swarm_init、task_create 的运行时状态(2026-12-23)
 swarm/
 tasks/
+
+# 派活结果的流水,每完成一个任务就追加一条,只在本机用(2026-12-26)
+routing-outcomes.json
