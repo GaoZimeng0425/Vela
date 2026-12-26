@@ -13,13 +13,22 @@ public struct PluginRepositoryReport: Sendable, Equatable {
     public var alreadyLatest = false
 }
 
+/// 拉好、扫好、还没落地的一次更新
+public struct PluginRepositoryUpdate: Sendable {
+    let repository: PluginRepository
+    fileprivate let staging: URL
+    fileprivate let snapshot: Snapshot
+    /// GitHub 的:拉到的提交号;本机文件夹没有
+    fileprivate let commit: String?
+}
+
 /// 一次添加、更新手里的那份仓库内容
-private struct Snapshot {
+private struct Snapshot: Sendable {
     /// 扫的目录
     let directory: URL
     var scanned: ScannedRepository
     /// 仓库里这个目录的插件记成什么来源
-    let source: (_ path: String) -> PluginSource
+    let source: @Sendable (_ path: String) -> PluginSource
     /// GitHub 的要把代码拷走
     let copies: Bool
 }
@@ -53,39 +62,71 @@ extension PluginStore {
         return report
     }
 
-    /// GitHub 的拉最新的一份,本机文件夹的重新扫一遍;参数与 data 留着。提交号没变的只补登记还没登记的。
-    /// `willReplace`:换代码之前叫一次,给出要先停的插件
-    public func update(_ repository: PluginRepository,
-                       willReplace: @Sendable ([String]) async -> Void) async throws -> PluginRepositoryReport {
+    /// 更新的第一步:GitHub 的拉最新的一份,本机文件夹的重新扫一遍。只读不写,要等网络,期间别的操作照做。
+    /// 拉成了的要交给 `applyUpdate`:临时目录与「正在更新」都由它收
+    public func fetchUpdate(_ repository: PluginRepository) async throws -> PluginRepositoryUpdate {
         try claim(repository)
-        defer { release(repository) }
+        do {
+            guard let first = records(of: repository).first else { throw PluginStoreError.repository("没有添加过这个仓库。") }
+            let staging = try makeStaging()
+            do {
+                return try await fetch(first.record.source, of: repository, into: staging)
+            } catch {
+                try? FileManager.default.removeItem(at: staging)
+                throw error
+            }
+        } catch {
+            release(repository)
+            throw error
+        }
+    }
+
+    /// 第二步:落地;参数与 data 留着。记录在这里重新读——拉取那会儿仓库可能移除了,开关、参数可能改过。
+    /// 提交号没变的只补登记还没登记的。`willReplace`:换代码之前叫一次,给出要先停的插件
+    public func applyUpdate(_ update: PluginRepositoryUpdate,
+                            willReplace: @Sendable ([String]) async -> Void) async throws -> PluginRepositoryReport {
+        let (repository, staging) = (update.repository, update.staging)
+        defer {
+            try? FileManager.default.removeItem(at: staging)
+            release(repository)
+        }
         let existing = records(of: repository)
-        guard let first = existing.first else { throw PluginStoreError.repository("没有添加过这个仓库。") }
-        let staging = try makeStaging()
-        defer { try? FileManager.default.removeItem(at: staging) }
-        let snapshot: Snapshot
-        var sameCommit = false
-        switch first.record.source {
+        guard !existing.isEmpty else { throw PluginStoreError.repository("更新时它被移除了。") }
+        let sameCommit = update.commit.map { commit in
+            existing.allSatisfy { entry in
+                if case let .github(source) = entry.record.source { source.commit == commit } else { false }
+            }
+        }
+        if sameCommit == true { return try registerMissing(update.snapshot, of: repository, staging: staging) }
+        return try await apply(update.snapshot, to: repository, staging: staging, willReplace: willReplace)
+    }
+
+    /// 两步接着做
+    func update(_ repository: PluginRepository,
+                willReplace: @Sendable ([String]) async -> Void) async throws -> PluginRepositoryReport {
+        try await applyUpdate(fetchUpdate(repository), willReplace: willReplace)
+    }
+
+    private func fetch(_ recorded: PluginSource, of repository: PluginRepository,
+                       into staging: URL) async throws -> PluginRepositoryUpdate {
+        switch recorded {
         case .folder:
             guard case let .folder(root) = repository else { throw PluginStoreError.repository("没有添加过这个仓库。") }
-            snapshot = try folderSnapshot(root)
+            return try PluginRepositoryUpdate(repository: repository, staging: staging, snapshot: folderSnapshot(root),
+                                              commit: nil)
         case let .github(github):
             let deadline = fetcher.deadline()
             let resolved = try await fetcher.resolve(repo: github.repo, ref: github.ref, path: "",
                                                      scratch: staging, deadline: deadline)
-            sameCommit = existing.allSatisfy { entry in
-                if case let .github(source) = entry.record.source { source.commit == resolved.commit } else { false }
-            }
-            snapshot = try await download(github.repo, resolved: resolved, scope: github.scope, into: staging, deadline: deadline)
+            let snapshot = try await download(github.repo, resolved: resolved, scope: github.scope, into: staging,
+                                              deadline: deadline)
+            return PluginRepositoryUpdate(repository: repository, staging: staging, snapshot: snapshot,
+                                          commit: resolved.commit)
         }
-        if sameCommit { return try registerMissing(snapshot, of: repository, staging: staging) }
-        return try await apply(snapshot, to: repository, staging: staging, willReplace: willReplace)
     }
 
     /// 移除整个仓库:里面插件的目录(登记、代码、data)挪进废纸篓;本机文件夹本身不动。先停插件再调
     public func remove(_ repository: PluginRepository) throws -> [String] {
-        try claim(repository)
-        defer { release(repository) }
         let names = records(of: repository).map(\.name)
         for name in names {
             try trash(folder(name))
