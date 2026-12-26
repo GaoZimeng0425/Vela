@@ -8,8 +8,9 @@ extension RiskyCommand {
         if segments.contains(where: fillsConfigFolder) { return true }
         guard matches(#"(^|[\s/~"'=(])\.vela(?![\w.-])"#, command), matches(programFiles, command) else { return false }
         if matches(#">[|!]?\s*[^\s;|&]*("# + programFiles + ")", command) { return true }
-        // `cd ~/.vela/plugins && ls`:别的段都只读时,挪进去不算写
-        let onlyLooks = segments.allSatisfy { $0.program == "cd" || onlyReadsConfig($0) }
+        // `cd ~/.vela/plugins && ls`:别的段都只读、也没有往文件里写,挪进去才不算写
+        let writesOut = matches(#">(?!\s*/dev/null)"#, withoutDescriptorRedirects(command))
+        let onlyLooks = !writesOut && segments.allSatisfy { $0.program == "cd" || onlyReadsConfig($0) }
         return segments.contains { segment in
             segment.words.contains { matches(programFiles, $0) } && !onlyReadsConfig(segment)
                 && !(segment.program == "cd" && onlyLooks)
