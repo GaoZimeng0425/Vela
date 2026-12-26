@@ -21,6 +21,7 @@ struct PluginActionFlowTests {
       job=$(curl -s -m 30 -H "Authorization: Bearer $VELA_EVENT_TOKEN" "$VELA_EVENT_URL") || break
       n=$(printf %s "$job" | sed -n 's/.*"action":"\\([a-z0-9]*\\)".*/\\1/p')
       [ -n "$n" ] || continue
+      echo "领走 $n"
       ok=true
       # 问出去的那句要晚一点回:回得太快会在问它的这一轮里就读到,测不到「叫醒」
       # hold:等测试放行才回,最多等 20 秒
@@ -187,10 +188,9 @@ struct PluginActionFlowTests {
         #expect(try rig.store.events(ofType: "outcome.*").events.count == 2)
     }
 
-    /// 动作事件记下以后再等一下,让服务领走
+    /// 等到服务真领走:它领到就打一行日志
     private func claimed(_ rig: Rig) async throws {
-        #expect(await wait { (try? rig.store.events(ofType: "action.*").events.count) == 1 })
-        try await Task.sleep(for: .milliseconds(300))
+        #expect(await wait { await rig.plugins.log(of: "box").contains { $0.contains("领走") } })
     }
 
     private func sure(_ rig: Rig) -> String? {
@@ -204,7 +204,7 @@ struct PluginActionFlowTests {
 
     @Test("做到一半进程被杀:说不确定做没做")
     func processKilled() async throws {
-        let rig = try await makeRig(main: slowRename(), worker: Model([WorkerAgentPoolTests.say("x")]))
+        let rig = try await makeRig(main: slowRename("hold"), worker: Model([WorkerAgentPoolTests.say("x")]))
         defer { finish(rig) }
         rig.agents.entries.typed("改个名")
         try await claimed(rig)
