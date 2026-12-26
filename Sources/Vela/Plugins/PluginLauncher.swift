@@ -89,8 +89,9 @@ struct PluginLauncher: PluginConnecting {
     private func sandboxed(_ process: PluginProcessID, _ command: String, _ arguments: [String],
                            allowing data: String) async -> (String, [String]) {
         let literal = data.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-        // 后写的规则盖过先写的
-        let profile = WriteSandbox.profile(home: host.home, denying: [folder.deletingLastPathComponent(), folder])
+        // 本机仓库里的代码改了不会要求重看,所以一个插件不能改别的插件(和自己)的。后写的规则盖过先写的
+        let denied = [folder.deletingLastPathComponent(), folder] + host.repositories()
+        let profile = WriteSandbox.profile(home: host.home, denying: denied)
             + "\n(allow file-write* (subpath \"\(literal)\"))"
         let usable = await host.sandboxUsable(profile)
         host.sandboxed(process, usable)
@@ -125,6 +126,8 @@ struct PluginHost: Sendable {
     var sandboxUsable: @Sendable (String) async -> Bool = { await WriteSandbox.isUsable($0) }
     /// 这个进程这次套没套上沙箱
     var sandboxed: @Sendable (PluginProcessID, Bool) -> Void = { _, _ in }
+    /// 登记过的本机仓库,沙箱里不让写
+    var repositories: @Sendable () -> [URL] = { [] }
 }
 
 /// 在跑的进程名册:应用退出时一次收完。收过之后不让新的进来

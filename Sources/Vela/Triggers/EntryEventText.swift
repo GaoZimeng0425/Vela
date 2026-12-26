@@ -57,9 +57,12 @@ enum EntryEventText {
         let raw: String
         let header: String
         if event.type.hasPrefix("plugin.") {
-            // 先 content,再是 meta 的 JSON(插件设计 d.3)
+            // 先附带信息(meta 的 JSON),再正文:超长时截掉的只是正文。反过来的话正文写满就把真 meta 挤没了,
+            // 正文末尾编一段假的,agent 会当真。两段都写名字、没有 meta 也写「没有」,正文开头冒充不了它
             let fields = object(payload)
-            raw = [fields["content"].flatMap(string), fields["meta"].map(text)].compactMap { $0 }.joined(separator: "\n")
+            let meta = fields["meta"].map { "\n" + text($0) } ?? "没有"
+            let content = fields["content"].flatMap(string).map { "\n" + $0 } ?? "没有"
+            raw = "附带信息:\(meta)\n正文:\(content)"
             let name = oneLine(sanitized(object(event.body)["name"].flatMap(string) ?? event.type))
             header = "插件 \(name) 送来的内容"
         } else {

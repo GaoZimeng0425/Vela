@@ -32,7 +32,8 @@ enum ConsentDefinitions {
         }
     }
 
-    /// 清单里写的进程与动作、装它时记下的来源与参数、开着没有。代进本机环境变量之前的样子:PATH 变了不算
+    /// 清单里写的进程与动作、装它时记下的来源与参数。代进本机环境变量之前的样子:PATH 变了不算;
+    /// 开关也不算:关了再开还是同一个东西
     private static func fingerprint(of plugin: InstalledPlugin) -> String {
         let services = (plugin.manifest?.services ?? []).map { service -> [String: Any] in
             let actions = service.actions.map { action -> [String: Any] in
@@ -44,7 +45,8 @@ enum ConsentDefinitions {
                     "env": service.environment, "actions": actions]
         }
         return hash([
-            "enabled": plugin.record?.enabled ?? false,
+            // 认可命令时的那份指纹,含用到的参数的默认值:要重新看的,同意也不算数了
+            "approval": plugin.manifest?.fingerprint ?? "",
             "source": plugin.record.map { String(describing: $0.source) } ?? "",
             "values": plugin.record?.values.mapValues(\.text) ?? [:],
             "services": services, "problem": plugin.problem ?? "",

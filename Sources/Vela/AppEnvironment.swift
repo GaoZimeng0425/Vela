@@ -123,6 +123,8 @@ final class AppEnvironment: ObservableObject {
     let configReloader: ConfigReloader
     /// 「Agent 配置」设置页的数据(ADR-0038):读四份配置、保存后重新加载
     let agentConfigSettings: AgentConfigSettingsModel
+    /// 「插件」页的数据
+    let pluginSettings: PluginSettingsModel
     /// 设置「模型」页的数据(ADR-0041)
     let modelSettings: ModelSettingsModel
     /// 对话窗口(菜单栏项与全局热键开关)
@@ -499,10 +501,12 @@ final class AppEnvironment: ObservableObject {
         // 定时工具只给主 Agent(ADR-0046):建与改经 EventHub 交给定时节点
         let scheduleTools = ScheduleTools(handle: { mainTools.currentHandle }, snapshot: { triggers.scheduleSnapshot() })
         let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools, schedule: scheduleTools)
-        let plugins = PluginMounting.live(hub: eventHub, secrets: secrets, permissions: permissionState) { [chatFeed] text in
+        let plugins = PluginMounting.live(hub: eventHub, secrets: secrets, keychain: configSecrets,
+                                          permissions: permissionState) { [chatFeed] text in
             Task { @MainActor in chatFeed.addNotice(text) }
         }
         self.plugins = plugins
+        pluginSettings = PluginSettingsModel(plugins: plugins)
         // 主 Agent 的工具目录:挂了插件的,插件动作接在它本机那几个前面(换配置时照这个重算)
         let mainCatalog: @MainActor (AgentProfile) -> any ToolExecuting = { profile in
             plugins.tools(for: profile, local: mainLocal, caller: .main, handle: { mainTools.currentHandle })
@@ -576,6 +580,8 @@ final class AppEnvironment: ObservableObject {
         let configReloader = ConfigReloader.live(mcp: mcp, hooks: hooks, makeWorker: makeWorker, agents: agents,
                                                  mainLocal: mainCatalog, triggers: triggers, routes: routeLoader, plugins: plugins)
         self.configReloader = configReloader
+        // 插件设置里改了「给谁用」:走同一套重新加载
+        Task { [plugins] in await plugins.whenAgentsChange { _ = await configReloader.reload() } }
         // 手机遥控(ADR-0036):令牌落在这里,第一次打开「手机」页的开关才生成;上次退出时开着,启动就把监听打开。
         // 对话与附件两个服务经 extraServices 注册:发话走打字入口(带 via,ADR-0036 第 3.4 节),停止走上面那条 Esc 路
         let phoneConversation = PhoneConversationSource.wired(

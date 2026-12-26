@@ -9,20 +9,26 @@ public struct PluginRecord: Sendable, Equatable {
     /// 密钥的值写成 ${keychain},这个模块原样带着
     public let values: [String: PluginValue]
     public let reportInstruction: String?
+    /// 用户看过并认可的那份命令的指纹(`PluginManifest.fingerprint`)
+    public let approved: String?
 
     public init(title: String? = nil, source: PluginSource, installedAt: String? = nil, enabled: Bool,
-                values: [String: PluginValue] = [:], reportInstruction: String? = nil) {
+                values: [String: PluginValue] = [:], reportInstruction: String? = nil, approved: String? = nil) {
         self.title = title
         self.source = source
         self.installedAt = installedAt
         self.enabled = enabled
         self.values = values
         self.reportInstruction = reportInstruction
+        self.approved = approved
     }
 
-    func with(enabled: Bool? = nil, values: [String: PluginValue]? = nil) -> PluginRecord {
-        PluginRecord(title: title, source: source, installedAt: installedAt, enabled: enabled ?? self.enabled,
-                     values: values ?? self.values, reportInstruction: reportInstruction)
+    /// 两个可空的字段套一层:不传 = 照旧,传 nil = 清掉
+    func with(source: PluginSource? = nil, enabled: Bool? = nil, values: [String: PluginValue]? = nil,
+              reportInstruction: String?? = nil, approved: String?? = nil) -> PluginRecord {
+        PluginRecord(title: title, source: source ?? self.source, installedAt: installedAt, enabled: enabled ?? self.enabled,
+                     values: values ?? self.values, reportInstruction: reportInstruction ?? self.reportInstruction,
+                     approved: approved ?? self.approved)
     }
 }
 
@@ -32,7 +38,7 @@ struct PluginRecordError: Error {
 }
 
 extension PluginRecord {
-    private static let fields = ["version", "title", "source", "installedAt", "enabled", "values", "reportInstruction"]
+    private static let fields = ["version", "title", "source", "installedAt", "enabled", "values", "reportInstruction", "approved"]
 
     /// 认不得的字段算读不出:写了却没人理的设定(例如这一版还不管的权限)不能当没看见
     static func decode(_ data: Data) throws(PluginRecordError) -> PluginRecord {
@@ -58,7 +64,8 @@ extension PluginRecord {
         }
         return try PluginRecord(
             title: text(object, "title"), source: source, installedAt: text(object, "installedAt"),
-            enabled: enabled, values: values, reportInstruction: text(object, "reportInstruction")
+            enabled: enabled, values: values, reportInstruction: text(object, "reportInstruction"),
+            approved: text(object, "approved")
         )
     }
 
@@ -74,8 +81,8 @@ extension PluginRecord {
         guard let object = value as? [String: Any] else { throw wrong }
         let known: [String]
         switch object["kind"] as? String {
-        case "folder": known = ["kind", "path"]
-        case "github": known = ["kind", "repo", "path", "ref", "commit"]
+        case "folder": known = ["kind", "path", "repository"]
+        case "github": known = ["kind", "repo", "path", "ref", "commit", "scope"]
         default: throw wrong
         }
         if let field = object.keys.sorted().first(where: { !known.contains($0) }) {
@@ -95,6 +102,7 @@ extension PluginRecord {
         object["title"] = title
         object["installedAt"] = installedAt
         object["reportInstruction"] = reportInstruction
+        object["approved"] = approved
         // NaN、无穷大会让 JSONSerialization 抛 Objective-C 异常,直接崩进程
         guard JSONSerialization.isValidJSONObject(object) else { throw PluginRecordError(reason: "有写不进 JSON 的数") }
         return try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
@@ -106,11 +114,14 @@ extension PluginSource {
         switch json["kind"] as? String {
         case "folder":
             guard let path = json["path"] as? String, path.hasPrefix("/") else { return nil }
-            self = .folder(path)
+            let repository = json["repository"] as? String
+            guard repository?.hasPrefix("/") != false else { return nil }
+            self = .folder(path, repository: repository)
         case "github":
             guard let repo = json["repo"] as? String else { return nil }
             self = .github(GitHub(repo: repo, path: json["path"] as? String ?? "",
-                                  ref: json["ref"] as? String, commit: json["commit"] as? String))
+                                  ref: json["ref"] as? String, commit: json["commit"] as? String,
+                                  scope: json["scope"] as? String))
         default:
             return nil
         }
@@ -118,12 +129,15 @@ extension PluginSource {
 
     var json: [String: Any] {
         switch self {
-        case let .folder(path):
-            return ["kind": "folder", "path": path]
+        case let .folder(path, repository):
+            var object: [String: Any] = ["kind": "folder", "path": path]
+            object["repository"] = repository
+            return object
         case let .github(source):
             var object: [String: Any] = ["kind": "github", "repo": source.repo, "path": source.path]
             object["ref"] = source.ref
             object["commit"] = source.commit
+            object["scope"] = source.scope
             return object
         }
     }
