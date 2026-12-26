@@ -81,3 +81,100 @@ wait "$n1" || fail "在跑的那个没跑完"
 wait "$n2" || fail "排队的那个没跑完"
 check "没跑完" logged "E hold-n1"
 check "没跑完" logged "E nohup2"
+
+# ── ps 卡住(2026-12-26 整台机器起新程序被系统挡住,ps 十几分钟不返回)──
+mkdir -p "$T/slowps"
+printf '#!/bin/sh\nsleep 60\n' >"$T/slowps/ps"
+chmod +x "$T/slowps/ps"
+# since <开始秒>:过了几秒
+since() { echo $(($(date +%s) - $1)); }
+
+begin "ps 卡住:到点与被打断照样收掉,不等 ps"
+at=$(date +%s)
+run env PATH="$T/slowps:$PATH" VELA_QUEUE_RUN_LIMIT=2 swift build tree
+check "应 124,rc=$rc" [ "$rc" = 124 ]
+check "到点后等了 $(since "$at") 秒" [ "$(since "$at")" -lt 45 ]
+refute "同组的子进程还活着" alive "$(cat "$RUN_LOG.grandchild")"
+rm -f "$RUN_LOG.grandchild"
+bg "$T/wt-a" tree.out env PATH="$T/slowps:$PATH" swift build tree
+tree=$pid
+until_ok 600 [ -s "$RUN_LOG.grandchild" ] || fail "没起来"
+at=$(date +%s)
+kill -TERM "$tree"
+wait "$tree"
+rc=$?
+check "应 143,rc=$rc" [ "$rc" = 143 ]
+check "打断后等了 $(since "$at") 秒" [ "$(since "$at")" -lt 45 ]
+refute "同组的子进程还活着" alive "$(cat "$RUN_LOG.grandchild")"
+
+begin "ps 卡住:排队脚本被 kill -9,任务照样很快收掉"
+bg "$T/wt-a" tree.out env PATH="$T/slowps:$PATH" swift build tree
+holder=$pid
+until_ok 600 [ -s "$RUN_LOG.grandchild" ] || fail "没起来"
+at=$(date +%s)
+kill -KILL "$holder"
+until_ok 600 sh -c '! kill -0 "$(cat "$1")"' x "$RUN_LOG.grandchild" || fail "原任务还活着"
+check "收掉用了 $(since "$at") 秒" [ "$(since "$at")" -lt 45 ]
+
+begin "ps 卡住:查上级最多等几秒,查不到就照常排队"
+hold
+at=$(date +%s)
+run env PATH="$T/slowps:$PATH" VELA_QUEUE_LIMIT=2 swift build never
+check "应 75,rc=$rc" [ "$rc" = 75 ]
+check "等了 $(since "$at") 秒" [ "$(since "$at")" -lt 45 ]
+release
+
+begin "清了环境的里层调用不发票,同一工作树保住的位置还在"
+rm -f "$RUN_LOG.release"
+bg "$T/wt-a" hc.out swift build holdclean
+holder=$pid
+until_ok 600 logged "S holdclean" || fail "占位任务没起来"
+bg "$T/wt-a" w.out swift build reserved
+waiting=$pid
+until_ok 600 grep -q "排队中" "$T/w.out" || fail "没排上"
+kill -TERM "$waiting"
+wait "$waiting"
+release
+check "里层没跑" logged "E inner"
+check "保住的位置丢了(剩 $(tickets) 张票)" [ "$(tickets)" = 1 ]
+
+# ── 不排队的调用怎么换成真命令(原因见 queue-front.sh 文件头)──
+begin "轻活与重入由 sh 直接换成真命令,不进 perl"
+mkdir -p "$T/perlbin"
+printf '#!/bin/sh\necho "$*" >>"%s/perl.seen"\nexec /usr/bin/perl "$@"\n' "$T" >"$T/perlbin/perl"
+chmod +x "$T/perlbin/perl"
+rm -f "$T/perl.seen"
+for args in "swift package resolve" "swift --version" "timeout 5 ls /" "gtimeout 5 ls /"; do
+  run env PATH="$T/perlbin:$PATH" $args
+  check "$args 失败 rc=$rc" [ "$rc" = 0 ]
+done
+refute "轻活进了 perl" [ -e "$T/perl.seen" ]
+run env PATH="$T/perlbin:$PATH" swift build nest
+check "rc=$rc" [ "$rc" = 0 ]
+check "里层没跑" logged "E inner"
+check "外层应进 perl" grep -q "build nest" "$T/perl.seen"
+refute "里层进了 perl" grep -q "inner" "$T/perl.seen"
+
+begin "同名的环境变量原样传给真命令"
+run env name=a dir=b real=c IFS=x swift run env-check
+check "rc=$rc" [ "$rc" = 0 ]
+check "变量被改了: $(cat "$T/out")" grep -qx "vars: a b c" "$T/out"
+
+begin "queue.pl 里不排队的命令:退出码、打断、外面的时限都照传"
+run perl "$Q" sh -c 'exit 7'
+check "rc=$rc" [ "$rc" = 7 ]
+run perl -e 'alarm shift; exec @ARGV' 1 perl "$Q" sleep 71
+check "应 142,rc=$rc" [ "$rc" = 142 ]
+refute "到点后命令还在" pgrep -f "^sleep 71$"
+bg "$T/wt-a" direct.out perl "$Q" sleep 72
+direct=$pid
+until_ok 100 pgrep -f "^sleep 72$" || fail "没起来"
+kill -TERM "$direct"
+wait "$direct"
+rc=$?
+check "应 143,rc=$rc" [ "$rc" = 143 ]
+refute "打断后命令还在" pgrep -f "^sleep 72$"
+
+begin "queue*.pl 里 exec 只出现在 fork 出来的子进程里"
+bad=$(awk '/^ *#/ {next} /if \(!\$(pid|child)\) \{/ {forked = 1} /^  \}/ {forked = 0} /(^|[^A-Za-z_])exec[ (]/ && !forked {print FILENAME ":" FNR}' "$MAIN"/.githooks/queue*.pl)
+check "原地 exec: $bad" [ -z "$bad" ]

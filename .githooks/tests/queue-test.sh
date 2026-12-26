@@ -1,5 +1,5 @@
 #!/bin/sh
-# 全机重活排队(.githooks/queue.pl、queue-bin/、android/gradlew 里那一段)的自动化测试。
+# 全机重活排队(.githooks/queue.pl、queue-front.sh、android/gradlew 里那一段)的自动化测试。
 #
 # 怎么跑:  sh .githooks/tests/queue-test.sh
 # 要多久:  三到五分钟;总时限 VELA_TEST_LIMIT 秒(默认 600),到点杀掉、清理并返回 124。
@@ -46,6 +46,7 @@ export VELA_LIMIT_GRACE=1
 # 假 swift:build/test 时记下开始与结束;第三个参数决定干什么。
 cat >"$T/bin/swift" <<'FAKE'
 #!/bin/sh
+case "$*" in "run env-check") echo "vars: $name $dir $real"; exit 0 ;; esac
 case "$1" in build|test) ;; *) echo "light: $*"; exit 0 ;; esac
 case "$*" in *--show-bin-path*|*--help*) echo "light: $*"; exit 0 ;; esac
 tag=${2:-none}
@@ -55,6 +56,10 @@ case "$tag" in
   pass*) shift 2; for a in "$@"; do printf '[%s]\n' "$a"; done; echo to-stderr >&2; rc=7 ;;
   nest*) swift build inner; rc=$? ;;
   clean*) env -i PATH="$PATH" HOME="$HOME" RUN_LOG="$RUN_LOG" swift build inner; rc=$? ;;
+  # 放行后清掉环境再调一次
+  holdclean*) n=0
+    while [ ! -e "$RUN_LOG.release" ] && [ "$n" -lt 1200 ]; do sleep 0.1; n=$((n + 1)); done
+    env -i PATH="$PATH" HOME="$HOME" RUN_LOG="$RUN_LOG" swift build inner; rc=$? ;;
   # hold 开头的占着位置,直到测试放行(最多 120 秒)
   hold*) echo $$ >"$RUN_LOG.$tag.pid"; n=0
     while [ ! -e "$RUN_LOG.release" ] && [ "$n" -lt 1200 ]; do sleep 0.1; n=$((n + 1)); done ;;

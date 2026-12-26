@@ -12,9 +12,11 @@
 #   进来时 HUP 已经是忽略的(nohup)就不接手,子进程也保持忽略。
 #   queue.pl 另传两个只用一次的变量,读走就删,里层的 vela_limit 看不到:
 #     VELA_LIMIT_GRACE_ONCE  只给这一层的宽限秒数,优先于 VELA_LIMIT_GRACE。
-#     VELA_LIMIT_OWNER       起它的排队脚本的进程号;那个进程没了(被 kill -9,位置已经放出)就当收到 TERM。
+#     VELA_LIMIT_OWNER       起它的排队脚本的票文件。主人活着就一直持有它的 flock;锁拿得到或文件没了,
+#                            就是主人没了(被 kill -9,位置已经放出),当收到 TERM。
 #   SwiftPM 起的子进程另立进程组,只发给组会漏,所以连后代一起发;
 #   Gradle 守护进程除外(别的 worktree 可能在用)。
+#   找后代要用 ps,最多等 3 秒(机器起新程序被系统挡住时它不返回),没答上来只发给那一组。
 #
 # vela_queued
 #   这会儿用不着去排队(.githooks/queue.pl)时返回 0:外层已经占着位置,或指定了不排。
@@ -28,6 +30,7 @@ vela_limit() {
     use strict;
     use warnings;
     use POSIX qw(:sys_wait_h);
+    use Fcntl qw(:flock);
     use Time::HiRes qw(time sleep);
 
     my ($secs, $desc, @cmd) = @ARGV;
@@ -39,7 +42,7 @@ vela_limit() {
     my $grace = $once // $ENV{VELA_LIMIT_GRACE};
     $grace = 5 unless defined $grace && $grace =~ /\A[0-9]+\z/;
     my $owner = delete $ENV{VELA_LIMIT_OWNER};
-    undef $owner unless defined $owner && $owner =~ /\A[1-9][0-9]*\z/;
+    undef $owner unless defined $owner && $owner ne "";
 
     my $got;
     my @caught = grep { $_ ne "HUP" || ($SIG{HUP} // "") ne "IGNORE" } qw(INT TERM HUP);
@@ -60,10 +63,35 @@ vela_limit() {
     my $status;
     my $reap = sub { $status = $? if !defined $status && waitpid($pid, WNOHANG) == $pid };
 
+    # 问一条命令,最多等几秒;没答完返回空。反引号和 open "-|" 关句柄、退出时都会等子进程,等于没时限。
+    sub ask {
+      my ($wait, @query) = @_;
+      pipe(my $read, my $write) or return "";
+      my $child = fork() // return "";
+      if (!$child) {
+        close($read);
+        open(STDOUT, ">&", $write) or POSIX::_exit(127);
+        { exec { $query[0] } @query; }
+        POSIX::_exit(127);
+      }
+      close($write);
+      my ($out, $end) = ("", time + $wait);
+      while ((my $left = $end - time) > 0) {
+        vec(my $ready = "", fileno($read), 1) = 1;
+        next unless select($ready, undef, undef, $left) > 0;
+        my $n = sysread($read, $out, 65536, length $out);
+        next unless defined $n && $n == 0;
+        waitpid($child, WNOHANG);
+        return $out;
+      }
+      kill "KILL", $child;
+      return "";
+    }
+
     sub descendants {
       my ($root) = @_;
       my %kids;
-      for (`ps -axo pid=,ppid=,command=`) {
+      for (split /\n/, ask(3, "ps", "-axo", "pid=,ppid=,command=")) {
         my ($p, $pp, $c) = /\A\s*(\d+)\s+(\d+)\s+(.*)/ or next;
         push @{ $kids{$pp} }, $p unless $c =~ /GradleDaemon/;
       }
@@ -92,10 +120,11 @@ vela_limit() {
       waitpid($pid, 0) unless defined $status;
     };
 
-    # 僵尸还应 kill 0,另看一眼 ps;ps 没答上来不算没了。
+    # 只试一下锁,试完随句柄放掉。进程一死(僵尸也算)内核就放锁;打不开但文件还在,不算没了。
     sub gone {
-      my ($p) = @_;
-      return !kill(0, $p) || `ps -o stat= -p $p` =~ /\A\s*Z/;
+      my ($path) = @_;
+      open(my $fh, "<", $path) or return $! == POSIX::ENOENT();
+      return flock($fh, LOCK_SH | LOCK_NB);
     }
 
     my $deadline = time + $secs;

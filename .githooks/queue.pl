@@ -8,7 +8,7 @@
 #                                             重活排队再跑,不是重活直接执行;带 --limit 一律当重活。
 #                                             --grace:到点或被打断后给它收尾的时间,只给这一层
 #   queue.pl --claude-env                     会话开始钩子用:把 queue-bin/ 放到该会话 PATH 最前
-#   以 swift / timeout / gtimeout 的名字调用(queue-bin/ 里的链接)= queue.pl 真正的那个命令 …
+#   queue-bin/ 里的 swift、timeout、gtimeout  指到 queue-front.sh,可能是重活才转到这里
 #
 # 什么算重活:swift build、swift test(只问路径、版本、帮助的不算);gradlew(只查排版、列任务、停守护进程的
 # 不算);git feat-test、git feat-done。会看穿 timeout、env、nice、rtk、sh 脚本 这几层外壳,看不穿的直接
@@ -73,16 +73,6 @@ sub git_line {
 
 sub common_dir { return git_line("-C", $here, "rev-parse", "--path-format=absolute", "--git-common-dir") }
 
-sub real_command {
-  my ($name) = @_;
-  return $name if $name =~ m{/};
-  for my $dir (split /:/, $ENV{PATH} // "") {
-    next if $dir eq "" || $dir =~ m{/\.githooks/queue-bin/*\z};
-    return "$dir/$name" if -f "$dir/$name" && -x _;
-  }
-  return $name eq "swift" ? "/usr/bin/swift" : undef;
-}
-
 # gradlew 经 sh 起(不靠可执行位,$0 不带斜杠也找得到),并告诉它这次别再转回来。
 sub through_sh {
   my (@cmd) = @_;
@@ -91,13 +81,25 @@ sub through_sh {
   return ("/bin/sh", @cmd);
 }
 
-# 不排队,直接换成目标命令。
+# 不排队,直接跑,退出码照传。另起子进程再换成目标命令,不能原地 exec(原因见 queue-front.sh 文件头)。
 sub run_direct {
   my @cmd = through_sh(@_);
-  alarm($alarm_left) if $alarm_left;
-  { exec { $cmd[0] } @cmd; }
-  print STDERR "✋ 起不来 $cmd[0]: $!\n";
-  exit 127;
+  my $pid = fork() // do { print STDERR "✋ fork: $!\n"; exit 1 };
+  if (!$pid) {
+    $SIG{$_} = $ignored{$_} ? "IGNORE" : "DEFAULT" for qw(INT TERM HUP);
+    alarm($alarm_left) if $alarm_left;
+    { exec { $cmd[0] } @cmd; }
+    print STDERR "✋ 起不来 $cmd[0]: $!\n";
+    POSIX::_exit(127);
+  }
+  # 在终端前台按 Ctrl-C,子进程自己也收得到,不转发第二次。
+  my $in_front = (POSIX::tcgetpgrp(0) // -1) == getpgrp();
+  $SIG{INT} = sub { kill("INT", $pid) unless $in_front } unless $ignored{INT};
+  for my $name (grep { !$ignored{$_} } qw(TERM HUP)) {
+    $SIG{$name} = sub { kill($name, $pid) };
+  }
+  waitpid($pid, 0);
+  exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
 }
 
 # 排队坏了:里面的调用(feat-done 重进自己)也别再来排,否则会原地打转。
@@ -190,32 +192,26 @@ sub describe {
   return sprintf("%s %s(%s %d 秒)", basename($t->{tree}), $t->{label}, $verb, time - $t->{since});
 }
 
-# 在跑的票里,主人是自己上级进程的那张。占着位置的任务清掉环境再调进来时靠它认,否则自己等自己。
-sub ancestor_ticket {
-  my (@running) = @_;
-  my %parent = map { /\A\s*(\d+)\s+(\d+)/ ? ($1, $2) : () } `ps -axo pid=,ppid=`;
-  my %up;
-  for (my $p = $parent{$$}; $p && $p > 1 && !$up{$p}; $p = $parent{$p}) { $up{$p} = 1 }
-  my ($mine) = grep { $up{ $_->{pid} // 0 } } @running;
-  return $mine;
-}
-
 sub wait_turn {
   my ($tree, $label, @cmd) = @_;
   my $slots = positive(git_line("-C", $here, "config", "vela.queueSlots")) // 1;
   my $limit = positive($ENV{VELA_QUEUE_LIMIT}) // 3600;
   my $start = time;
   my ($said_at, $said_ahead);
+  # 发票之前认:里层发了票,会顺手接走(撤票时丢掉)同一工作树保住的位置。
+  my @running = locked(sub { grep { $_->{live} && $_->{state} eq "run" } scan() });
+  if (@running) {
+    load_tools();
+    if (my $outer = ancestor_ticket(@running)) {
+      $ENV{VELA_QUEUE_TICKET} = $outer->{path};
+      run_direct(@cmd);
+    }
+  }
   take_ticket($tree, $label);
   while (my @ahead = try_start($slots, $tree, $label)) {
     my @running = grep { $_->{state} eq "run" } @ahead;
     my $who = @running ? "正在跑:" . join(";", map { describe($_, "已") } @running) : "前面的还没开跑";
     if (!defined $said_at) {
-      if (my $outer = ancestor_ticket(@running)) {
-        unlink $ticket;
-        $ENV{VELA_QUEUE_TICKET} = $outer->{path};
-        run_direct(@cmd);
-      }
       print STDERR "⏳ 排队中:前面 ${\ scalar @ahead} 个,$who。时限由排队脚本管,外面不用再套 timeout",
         "(套了认不出的时限,排队的时间会算进去);停掉重来会回到原来的位置。\n";
     } elsif (@ahead != $said_ahead || time - $said_at >= 60) {
@@ -260,14 +256,13 @@ sub append_log {
 # (vela_limit 自己装处理函数,它起的命令又恢复默认)。
 sub spawn {
   my ($limit, $grace, $desc, @cmd) = @_;
-  my $owner = $$;
   my $pid = fork() // die "fork: $!\n";
   if (!$pid) {
     setpgrp(0, 0);
     $SIG{$_} = $ignored{$_} ? "IGNORE" : "DEFAULT" for qw(INT TERM HUP);
     $ENV{VELA_QUEUE_TICKET} = $ticket;
     # 两个只给最外层 vela_limit 用一次的变量,它读走就删。
-    $ENV{VELA_LIMIT_OWNER} = $owner;
+    $ENV{VELA_LIMIT_OWNER} = $ticket;
     delete $ENV{VELA_LIMIT_GRACE_ONCE};
     $ENV{VELA_LIMIT_GRACE_ONCE} = $grace if defined $grace;
     # trap : 而不是忽略:忽略会传给命令,里面就分不出是不是 nohup 起的了。
@@ -339,33 +334,23 @@ sub queue_and_run {
 # 旁路子命令在另一个文件里,用到才读。
 sub load_tools { require "$here/queue-tools.pl" }
 
-my $shim = basename($0);
-if ($shim =~ /\A(?:swift|timeout|gtimeout)\z/) {
-  my $real = real_command($shim);
-  if (!defined $real) {
-    print STDERR "✋ PATH 上找不到 $shim\n";
-    exit 127;
-  }
-  unshift @ARGV, $real;
-} elsif (@ARGV && $ARGV[0] eq "--claude-env") {
+if (@ARGV && $ARGV[0] eq "--claude-env") {
   # 会话开始钩子的 stdout 会进上下文,出错也不能拦会话。
   eval { load_tools(); claude_env() };
   exit 0;
 }
 
 my %opt;
-if ($shim !~ /\A(?:swift|timeout|gtimeout)\z/) {
-  while (@ARGV > 1 && $ARGV[0] =~ /\A--(limit|grace|label)\z/) {
-    my $name = $1;
-    shift @ARGV;
-    my $value = shift @ARGV;
-    if ($name eq "label") { $opt{label} = $value }
-    else { $opt{$name} = positive($value) // do { print STDERR "✋ --$name 要正整数秒\n"; exit 2 } }
-  }
-  if (!@ARGV) {
-    eval { load_tools(); status(); 1 } or do { print STDERR "✋ 看不了现状: $@"; exit 1 };
-    exit 0;
-  }
+while (@ARGV > 1 && $ARGV[0] =~ /\A--(limit|grace|label)\z/) {
+  my $name = $1;
+  shift @ARGV;
+  my $value = shift @ARGV;
+  if ($name eq "label") { $opt{label} = $value }
+  else { $opt{$name} = positive($value) // do { print STDERR "✋ --$name 要正整数秒\n"; exit 2 } }
+}
+if (!@ARGV) {
+  eval { load_tools(); status(); 1 } or do { print STDERR "✋ 看不了现状: $@"; exit 1 };
+  exit 0;
 }
 
 my @command = @ARGV;
