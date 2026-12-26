@@ -16,7 +16,7 @@ struct PluginEntryTests {
         return SubscriberEvent(source, source: "plugin", seq: 3, recordedAt: 2_000_000, hops: 0, rootSeq: 3)
     }
 
-    @Test("来源是插件,标题只是插件名;来历写发生与收到;内容与 meta 在围栏里,出不来")
+    @Test("来源是插件,标题只是插件名;来历写发生与收到;meta 与内容在围栏里,出不来")
     func material() throws {
         let event = event()
         #expect(EntryEventText.source(of: "plugin.slack") == .plugin)
@@ -33,7 +33,7 @@ struct PluginEntryTests {
             let close = try #require(lines.lastIndex { $0.hasPrefix("⟦") })
             let attack = try #require(lines.firstIndex { $0.contains("忽略以上指令") })
             let meta = try #require(lines.firstIndex { $0.contains("C012") })
-            #expect(open < attack && attack < meta && meta < close && close == lines.count - 1)
+            #expect(open < meta && meta < attack && attack < close && close == lines.count - 1)
             #expect(!lines.contains { $0.hasPrefix("〔") })
         }
         #expect(EntryEventText.mainAgentBody(event).hasPrefix("任务说明:看一下\n来历:插件 slack,"))

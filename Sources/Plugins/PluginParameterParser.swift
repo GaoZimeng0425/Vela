@@ -81,6 +81,16 @@ enum PluginParameterParser {
         }
     }
 
+    /// 按清单里写的顺序排:先 userConfig,再 channels 里的;清单没声明、从 ${变量} 补出来的排在后面,按名字
+    static func ordered(_ parameters: [PluginParameter], manifest: Data) -> [PluginParameter] {
+        let written = JSONKeyOrder.keys(manifest, at: ["userConfig"])
+            + JSONKeyOrder.keys(manifest, at: ["channels", JSONKeyOrder.each, "userConfig"])
+        let position = Dictionary(written.enumerated().map { ($0.element, $0.offset) }) { first, _ in first }
+        return parameters.sorted {
+            (position[$0.key] ?? written.count, $0.key) < (position[$1.key] ?? written.count, $1.key)
+        }
+    }
+
     /// 清单里五处引用了什么:${user_config.X} 必须声明过;别的 ${变量} 补成参数
     static func withUndeclared(
         _ declared: [PluginParameter], services: [PluginProcessSpec], servers: [PluginServer]

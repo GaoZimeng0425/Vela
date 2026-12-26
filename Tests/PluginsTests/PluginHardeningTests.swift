@@ -38,6 +38,18 @@ struct PluginTemplateSpeedTests {
         #expect(spent < .seconds(10))
     }
 
+    /// 几万个不同的 ${变量}:查重、找默认值不能一个个比
+    @Test func manyReferencesStayLinear() {
+        let text = (0..<60_000).map { "${v\($0)}" }.joined()
+        var said: String?
+        let spent = ContinuousClock().measure {
+            said = message(manifest(#"{"name": "p", "services": {"s": {"command": "x", "args": ["\#(text)"]}}}"#))
+        }
+        #expect(said?.contains("放进文件里") == true, "\(said ?? "")")
+        // 逐个比的写法 8 分钟跑不完;机器忙时调试版要十几秒
+        #expect(spent < .seconds(60), "\(spent)")
+    }
+
     @Test func bracesAndOtherTextKeepTheirMeaning() {
         #expect(PluginTemplate.segments("汉${a:-{x}y}字${b:-${c}}") == [
             .literal("汉"), .reference(name: "a", defaultText: "{x}y"), .literal("字"), .reference(name: "b", defaultText: "${c}"),
