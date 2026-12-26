@@ -113,9 +113,32 @@ struct DesignTokenSet {
         var monospaced: Bool { family.lowercased().contains("mono") }
     }
 
-    /// CSS 的缓动名;两端各自对应到自己的曲线
-    enum Timing: String {
-        case easeInOut = "ease-in-out", easeOut = "ease-out", easeIn = "ease-in", linear
+    /// CSS 的缓动名或 `cubic-bezier(x1, y1, x2, y2)`;两端各自对应到自己的曲线
+    enum Timing: Equatable {
+        case easeInOut, easeOut, easeIn, linear
+        case bezier([Double])
+
+        private static let names: [String: Timing] = ["ease-in-out": .easeInOut, "ease-out": .easeOut, "ease-in": .easeIn, "linear": .linear]
+
+        /// 控制点都要在 0–1 里:出了界就是回弹,DESIGN.md「动效」不收
+        init?(css: String) {
+            if let named = Self.names[css] {
+                self = named
+                return
+            }
+            guard css.hasPrefix("cubic-bezier("), css.hasSuffix(")") else { return nil }
+            let parts = css.dropFirst("cubic-bezier(".count).dropLast().split(separator: ",", omittingEmptySubsequences: false)
+            let points = parts.compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+            guard parts.count == 4, points.count == 4, points.allSatisfy((0...1).contains) else { return nil }
+            self = .bezier(points)
+        }
+
+        var css: String {
+            if case .bezier(let points) = self {
+                return "cubic-bezier(" + points.map { String(format: "%g", $0) }.joined(separator: ", ") + ")"
+            }
+            return Self.names.first { $0.value == self }!.key
+        }
     }
 
     struct MotionToken {
@@ -162,7 +185,7 @@ struct DesignTokenSet {
             guard let duration = fields["duration"], duration.hasSuffix("ms"),
                   let milliseconds = Int(duration.dropLast(2)), (0...10_000).contains(milliseconds),
                   let timing = fields["timingFunction"] else { throw Unsupported(key: "motion.\(name).duration") }
-            guard let curve = Timing(rawValue: timing) else { throw Unsupported(key: "motion.\(name).timingFunction") }
+            guard let curve = Timing(css: timing) else { throw Unsupported(key: "motion.\(name).timingFunction") }
             return MotionToken(name: name, milliseconds: milliseconds, timing: curve)
         }
         // 手机的字号档与 Mac 的一档对一档:缺了哪档、多了哪档都报出来
@@ -353,20 +376,36 @@ enum DesignTokensGenerator {
     }
 
     private static func motion(_ tokens: [DesignTokenSet.MotionToken]) -> [String] {
-        // CSS 的缓动名对应到 SwiftUI 的曲线
-        let curves: [DesignTokenSet.Timing: String] = [.easeInOut: "easeInOut", .easeOut: "easeOut", .easeIn: "easeIn", .linear: "linear"]
         var lines = ["    public enum Motion {"]
         for token in tokens {
             let seconds = shown(Double(token.milliseconds) / 1000)
-            lines.append("        /// motion.\(token.name) · \(token.milliseconds)ms \(token.timing.rawValue)")
-            lines.append("        public static let \(swiftName(token.name)) = Animation.\(curves[token.timing]!)(duration: \(seconds))")
+            lines.append("        /// motion.\(token.name) · \(token.milliseconds)ms \(token.timing.css)")
+            lines.append("        public static let \(swiftName(token.name)) = Animation.\(animation(token.timing, seconds: seconds))")
             lines.append("        /// motion.\(token.name) 的时长(秒):给 AppKit 那边自己起动画的地方用")
             lines.append("        public static let \(swiftName(token.name))Duration: TimeInterval = \(seconds)")
+            if case .bezier(let points) = token.timing {
+                lines.append("        /// motion.\(token.name) 的曲线:给自己一拍拍推进的地方用")
+                lines.append("        public static let \(swiftName(token.name))Curve = UnitCurve.bezier("
+                    + "startControlPoint: UnitPoint(x: \(shown(points[0])), y: \(shown(points[1]))),"
+                    + " endControlPoint: UnitPoint(x: \(shown(points[2])), y: \(shown(points[3]))))")
+            }
             lines.append("")
         }
         if lines.count > 1 { lines.removeLast() }
         lines.append("    }")
         return lines
+    }
+
+    /// CSS 的缓动对应到 SwiftUI 的曲线
+    private static func animation(_ timing: DesignTokenSet.Timing, seconds: String) -> String {
+        switch timing {
+        case .easeInOut: "easeInOut(duration: \(seconds))"
+        case .easeOut: "easeOut(duration: \(seconds))"
+        case .easeIn: "easeIn(duration: \(seconds))"
+        case .linear: "linear(duration: \(seconds))"
+        case .bezier(let points):
+            "timingCurve(\(points.map(shown).joined(separator: ", ")), duration: \(seconds))"
+        }
     }
 
     // MARK: - 名字与数值的写法

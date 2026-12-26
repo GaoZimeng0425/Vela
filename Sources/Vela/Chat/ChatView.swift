@@ -36,13 +36,13 @@ struct ChatView: View {
     @State private var openTools: Set<Int> = []
     /// 列表往哪儿滚(发出的话贴顶、该在的位置保持住;逻辑在 ChatScrollFollow)。视图的代码只读得到「贴顶的是哪一句」:
     /// 用户滚动时每一拍都在变的那些(这一回从哪儿开始、谁刚动过列表……)不进视图状态,放 ScrollScratch
-    @State private var sentTurnID: Int?
+    @State var sentTurnID: Int?
     /// 列表可视范围的高:顶栏底下那段过渡的末尾到输入卡片上沿。只在窗口大小变了的时候才变——视图状态一变整个列表都要重算
-    @State private var listHeight: CGFloat = 0
-    @State private var scrollScratch = ScrollScratch()
+    @State var listHeight: CGFloat = 0
+    @State var scrollScratch = ScrollScratch()
     /// 审批卡比输入卡片高出多少(没有审批就是 0):列表末尾多留这么多空,最末一条才滚得到卡的上方。
     /// 留在内容里、不算进底部的安全区:窗口最小时顶栏加上它比窗口还高,输入卡片会被挤下去,卡跟着错位
-    @State private var coverOverhang: CGFloat = 0
+    @State var coverOverhang: CGFloat = 0
     /// 权限档的下拉单:开没开、键盘高亮在第几档。下拉单与「点别处收起」画在这一层(见 permissionMenuLayer):
     /// 点窗口里任何别处都要收起;它按输入卡片的位置摆,胶囊只管开合
     @State private var permissionMenu = PermissionMenuState()
@@ -177,6 +177,7 @@ struct ChatView: View {
                 .padding(.top, -Self.listSpacing) // 第一块顶上不留
                 .padding(.horizontal, 18)
                 .padding(.bottom, Self.listBottomInset + coverOverhang) // 滚到底时,最后一条消息与输入卡片(盖着时是审批卡)之间留一道空
+                .background(ScrollGlideAnchor(glide: scrollScratch.glide))
                 // 列表的最末:跟底时滚到它,底部那道空才留在可视范围里。它包在按需排版的列表外面、总在,不用等哪个块排出来
                 Color.clear.frame(width: 0, height: 0).id(Self.listEndID)
             }
@@ -190,16 +191,15 @@ struct ChatView: View {
         .scrollEdgeEffectStyle(.soft, for: .bottom)
         .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in geometryChanged(from: old, to: new, proxy: proxy) }
         .onChange(of: feed.messages) { old, new in
-            if scrollScratch.follow.messagesChanged(from: old, to: new) {
+            if followMessages(from: old, to: new, proxy: proxy) {
                 historyOverrides = [:] // 换了一场对话:行号从头排,上一场里点开着的那几轮在这儿是别的轮
                 openGroups = []
                 openTools = []
             }
-            syncSentTurn()
-            scrollToTarget(proxy)
         }
         .onChange(of: feed.isRunning) { scrollToTarget(proxy) }
         .onAppear {
+            stopGlide()
             scrollScratch.follow.reappeared()
             scrollToTarget(proxy)
         }
@@ -221,6 +221,7 @@ struct ChatView: View {
         } else {
             ChatRow(kind: message.kind, mark: message.mark, time: message.time, isDraft: message.id == feed.draftID,
                     attachments: attachments(of: message))
+                .modifier(SentEntranceEffect(entrance: scrollScratch.glide.entrance, messageID: message.id))
                 .id(message.id)
         }
     }
@@ -349,78 +350,9 @@ struct ChatView: View {
     /// 列表里行与块的间距
     private static let listSpacing: CGFloat = 12
     /// 滚到底时,最后一条消息与输入卡片之间留的空(DESIGN.md「卡的留白」:窗口级大卡的列表底 10–12)
-    private static let listBottomInset: CGFloat = 10
+    static let listBottomInset: CGFloat = 10
     /// 列表最末那个看不见的记号的标识;与块的标识(「turn-」「loose-」开头)不会撞
     static let listEndID = "list-end"
-
-    /// 发出的那句话的这一轮(得是列表的最后一块)底下至少留多高:可视范围的高减去底部那道空(连同审批卡高出来的)。别的块不留(nil)
-    private func room(underSentTurn turn: ChatTurns.Turn, in blocks: [ChatTurns.Block]) -> CGFloat? {
-        guard turn.firstID == sentTurnID, sentTurnIsLast(in: blocks) else { return nil }
-        return max(0, listHeight - Self.listBottomInset - coverOverhang)
-    }
-
-    /// 记着的那一轮是不是列表的最后一块。只有这时留得出那份高:后面还有别的块的话,留白落不到它底下
-    private func sentTurnIsLast(in blocks: [ChatTurns.Block]) -> Bool {
-        sentTurnID.map { $0 == blocks.last?.firstID } ?? false
-    }
-
-    /// 贴顶的那一句换了才动视图状态(列表要重排);没换不惊动视图
-    private func syncSentTurn() {
-        if sentTurnID != scrollScratch.follow.sentID { sentTurnID = scrollScratch.follow.sentID }
-    }
-
-    /// 回到该在的位置:列表的最末对到可视范围的底部(发出的话为什么这样就贴在顶上,见 room(underSentTurn:in:))。
-    /// 不追时、用户的手还搭在列表上时什么都不做(见 ChatScrollFollow.handIsOn)。不加动画:流式每个增量都滚,动画会抖
-    private func scrollToTarget(_ proxy: ScrollViewProxy) {
-        guard scrollScratch.follow.follows, !scrollScratch.follow.handIsOn(now: .now) else { return }
-        guard !scrollScratch.follow.isFolding(now: .now) else { return correctWhenSettled(proxy) }
-        scrollScratch.follow.noteScrollRequested() // 接下来那一拍是它自己滚过去的结果,别当成用户挪的
-        proxy.scrollTo(Self.listEndID, anchor: .bottom)
-    }
-
-    /// 「回到最新」那一层:点它直接到最末、重新跟着走,同自动滚动一样不加动画
-    private func latestLayer(_ card: Anchor<CGRect>?, proxy: ScrollViewProxy) -> some View {
-        LatestButtonLayer(offer: scrollScratch.latest, card: card, coverOverhang: coverOverhang, listHeight: listHeight) {
-            scrollScratch.follow.latestRequested(now: .now)
-            scrollToTarget(proxy)
-            correctWhenSettled(proxy) // 一步跳过一大段没排过的行时高度估不准,到位之后再看一眼
-        } returnFocus: {
-            input.focusToken += 1
-        }
-    }
-
-    /// 列表的几何变了一拍:谁动的、该不该补由 ChatScrollFollow.geometryChanged 定,这里只照做
-    private func geometryChanged(from old: ScrollGeometry, to new: ScrollGeometry, proxy: ScrollViewProxy) {
-        if listHeight != new.containerSize.height { listHeight = new.containerSize.height }
-        scrollScratch.atEnd = ChatScrollFollow.atBottom(new)
-        switch scrollScratch.follow.geometryChanged(from: old, to: new, now: .now) {
-        case .none, .userMoved:
-            break
-        case .catchUp, .realign(againLater: false):
-            scrollToTarget(proxy)
-        case .realign(againLater: true):
-            scrollToTarget(proxy)
-            correctWhenSettled(proxy)
-        case .afterFold:
-            correctWhenSettled(proxy)
-        }
-    }
-
-    /// 窗口大小变了之后,系统后面还有几拍自己的更新;它们要是把列表带离了最末,几何那一拍不会补(认成系统的就不补)。
-    /// 所以过一会儿再看一眼:还该跟、用户没在滚、还没到底,就再补一次。离屏出图里用不上它(去掉它 ChatWindowScrollTests
-    /// 照样过),留着是防上屏才有的那几拍。只排一个,没触发之前不重复排
-    private func correctWhenSettled(_ proxy: ScrollViewProxy) {
-        guard !scrollScratch.settleCheckPending else { return }
-        scrollScratch.settleCheckPending = true
-        Task { @MainActor in
-            // 点开的一处还在收的,等到它收完
-            repeat { try? await Task.sleep(for: .milliseconds(150)) } while scrollScratch.follow.isFolding(now: .now) && !Task.isCancelled
-            scrollScratch.settleCheckPending = false
-            let follow = scrollScratch.follow
-            guard follow.follows, !follow.handIsOn(now: .now), !scrollScratch.atEnd else { return }
-            scrollToTarget(proxy)
-        }
-    }
 
     // MARK: - 输入卡片
 
@@ -517,22 +449,6 @@ struct ComposerCard: View {
         input.attachments = []
         onSend(text, attachments)
     }
-}
-
-/// 对话窗口列表滚动的判定(ChatScrollFollow)和它旁边的零碎(见 ChatView.scrollScratch)。引用类型放进视图状态:
-/// 用户滚动时每拍都在改它,放视图状态里整个列表每拍都要重算;视图只认「贴顶的是哪一句」那一个状态(ChatView.syncSentTurn)
-@MainActor
-private final class ScrollScratch {
-    var follow = ChatScrollFollow() {
-        didSet { latest.update(follow.offersLatest) }
-    }
-
-    /// 「回到最新」出不出:跟着 `follow` 走
-    let latest = LatestOffer()
-    /// 列表此刻在不在底
-    var atEnd = true
-    /// 已经排了一个「等系统更新完再补一次」,没触发之前不重复排
-    var settleCheckPending = false
 }
 
 /// 卡片样式常量:只剩没有令牌对应的(气泡内边距、对面留的空当、控件的高);圆角、字号从 `DesignTokens` 取,颜色从 `SurfaceColors` 取

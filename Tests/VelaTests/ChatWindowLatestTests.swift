@@ -9,7 +9,7 @@ import Testing
 /// 对话窗口的「回到最新」(docs/design/chat-window.md「消息列表」)在真窗口里:出不出、摆在哪、点了停在哪。
 /// 出不出的判定在 ChatScrollFollowTests
 @MainActor
-@Suite("对话窗口回到最新", .serialized, .windowTurn, .timeLimit(.minutes(3))) // 逐条跑:理由见 ChatWindowApprovalProbe
+@Suite("对话窗口回到最新", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(3))) // 逐条跑:理由见 ChatWindowApprovalProbe
 struct ChatWindowLatestTests {
     private let title = "回到最新"
 
@@ -29,6 +29,10 @@ struct ChatWindowLatestTests {
 
     @Test("停在底时没有这一粒;往上翻出来了,在输入卡片顶边上方正中,列表不因它挪动;翻回底就收走")
     func appearsWhileAway() async throws {
+        // 量位置要的是停下来的样子:过渡关掉(它靠屏幕刷新推进,屏幕睡着时停在起始的样子)
+        let system = ReducedMotion.isOn
+        defer { ReducedMotion.isOn = system }
+        ReducedMotion.isOn = { true }
         try await ChatWindowApprovalProbe.run(feed: ChatWindowFixture.conversation(rounds: 12)) { probe in
             let list = try await opened(probe)
             let end = offset(list)
@@ -82,6 +86,9 @@ struct ChatWindowLatestTests {
 
     @Test("审批卡盖着时,这一粒在审批卡上方")
     func sitsAboveApprovalCover() async throws {
+        let system = ReducedMotion.isOn
+        defer { ReducedMotion.isOn = system }
+        ReducedMotion.isOn = { true }
         try await ChatWindowApprovalProbe.run(feed: ChatWindowFixture.conversation(rounds: 12)) { probe in
             let list = try await opened(probe)
             await probe.ask("t1", "执行命令?\n" + (1...12).map { "echo \($0)" }.joined(separator: "\n"))

@@ -371,9 +371,10 @@ public final class ChatFeed: ObservableObject {
         render()
     }
 
+    /// 撤下与重读投影在同一次上屏里:收下的那句,投影的通知要下一个主线程任务才到,只撤不读的话中间有一拍这句话哪儿都没有
     func removeLocalRow(_ id: Int) {
         local.removeAll { $0.id == id }
-        render()
+        if followed == nil || (try? refresh()) == nil { render() }
     }
 
     /// 启动期入口攒着的话:先上屏标「待发送」,`id` 是入口自己的编号

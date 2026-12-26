@@ -248,5 +248,12 @@ public enum DesignTokens {
         public static let microInteraction = Animation.easeInOut(duration: 0.1)
         /// motion.micro-interaction 的时长(秒):给 AppKit 那边自己起动画的地方用
         public static let microInteractionDuration: TimeInterval = 0.1
+
+        /// motion.travel · 300ms cubic-bezier(0.2, 0, 0, 1)
+        public static let travel = Animation.timingCurve(0.2, 0, 0, 1, duration: 0.3)
+        /// motion.travel 的时长(秒):给 AppKit 那边自己起动画的地方用
+        public static let travelDuration: TimeInterval = 0.3
+        /// motion.travel 的曲线:给自己一拍拍推进的地方用
+        public static let travelCurve = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.2, y: 0), endControlPoint: UnitPoint(x: 0, y: 1))
     }
 }

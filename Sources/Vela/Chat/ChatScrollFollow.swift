@@ -45,6 +45,18 @@ struct ChatScrollFollow {
     /// 历史,重新开始之后),列表只是跟底。它只管排版——它那一轮是列表的最后一块时,底下留出可视范围剩下的高
     /// (ChatView.room(underSentTurn:in:));滚到哪儿只看 `follows`
     private(set) var sentID: Int?
+    /// 最近一次内容变化对发出的话意味着什么
+    enum SentChange: Equatable {
+        case none
+        /// 新发出了一句:走一段动画
+        case sent(Int)
+        /// 同一句换了行号(临时行换成真的那一行):不是新发的
+        case renamed(Int, Int)
+    }
+
+    private(set) var sentChange = SentChange.none
+    /// 刚撤下去的、发出的那句的临时行(启动期「待发送」撤下后,真的那一行过一会儿才到)
+    private var withdrawn: ChatFeed.Kind?
     /// 列表是不是该停在最末(该在的位置)
     private(set) var follows = true
     /// 用户点开、还没收起的过程(一轮的过程、一个工具组、一张任务卡、一步),按传入的记号记
@@ -54,8 +66,10 @@ struct ChatScrollFollow {
 
     /// 上一拍几何里离最末还有多远
     private var distance: CGFloat = 0
-    /// 刚点过「回到最新」,到这个时刻之前挪动不算用户的:触控板、滚轮的惯性还没停的几拍
-    private var jumpingUntil: ContinuousClock.Instant?
+    /// 动画正在把列表带向最末(ScrollGlide):这期间的几拍是它自己走的,不认人;用户接手由 glideInterrupted 进来
+    private(set) var isGliding = false
+    /// 动画刚走完,到这个时刻之前往下的挪动是它最后几拍迟到的结果
+    private var glideSettlingUntil: ContinuousClock.Instant?
 
     /// 该不该给「回到最新」。跟着底的时候不给:内容瞬间长高、还没滚到的那一拍不能闪出来
     var offersLatest: Bool { !follows && distance > Self.latestGap }
@@ -86,21 +100,51 @@ struct ChatScrollFollow {
     /// 交回「换了一场对话」:行号每场从头排,视图里按号记的别的东西(哪几轮点开着)也得跟着清
     @discardableResult
     mutating func messagesChanged(from old: [ChatFeed.Message], to new: [ChatFeed.Message]) -> Bool {
+        sentChange = .none
+        // 发出的那句是临时行的话,它要撤下去了
+        let temporary = old.first { $0.id == sentID && $0.id < 0 }.flatMap { row in
+            new.contains { $0.id == row.id } ? nil : row
+        }
+        if let temporary, let real = replacement(of: temporary, in: new, from: old) {
+            sentID = real
+            sentChange = .renamed(temporary.id, real)
+            return false
+        }
         if new.count == old.count + 1, let sent = new.last(where: \.isSpokenByUser), isAppended(sent, after: old, in: new) {
+            let isReturning = withdrawn == sent.kind
+            withdrawn = nil
             sentID = sent.id
+            sentChange = isReturning ? .none : .sent(sent.id)
             follows = true
             dropGesture()
         } else if isAnotherConversation(old, now: new) {
             sentID = nil
+            // 整张列表只有那一行临时的话时,撤下它看着像换了一场对话
+            withdrawn = new.isEmpty ? temporary.flatMap(Self.returning) : nil
             follows = true
             openedHistory = []
             followsWhenHistoryOpened = false
             dropGesture()
             return true
         }
+        if let kind = temporary.flatMap(Self.returning) { withdrawn = kind }
         // 记着的那句被撤走了(还没轮到的一句可以撤):号留着也不会再有哪一块对得上,顺手忘掉
         if let sentID, !new.contains(where: { $0.id == sentID }) { self.sentID = nil }
         return false
+    }
+
+    /// 撤下之后真的那一行还会来的,只有启动期「待发送」的那种;别的撤下(发送被拒)不记,原样重发是新发的一句
+    private static func returning(_ temporary: ChatFeed.Message) -> ChatFeed.Kind? {
+        temporary.mark == .unsent ? temporary.kind : nil
+    }
+
+    /// `temporary` 撤下的同一拍里,列表多了一行内容一样的、别的行一行没动:交回它的号
+    private func replacement(of temporary: ChatFeed.Message, in new: [ChatFeed.Message], from old: [ChatFeed.Message]) -> Int? {
+        let known = Set(old.map(\.id))
+        let added = new.filter { !known.contains($0.id) }
+        guard added.count == 1, let real = added.first, real.kind == temporary.kind,
+              new.filter({ $0.id != real.id }).map(\.id) == old.filter({ $0.id != temporary.id }).map(\.id) else { return nil }
+        return real.id
     }
 
     /// 是不是换了一场对话:原来列表上的行,一行都没原样留下来(清空了,或者每一行的号、内容都对不上)。
@@ -122,10 +166,32 @@ struct ChatScrollFollow {
     }
 
     /// 用户点了「回到最新」:等于自己翻回了底部。手上那一回滚动作废;点开着的过程不动
-    mutating func latestRequested(now: ContinuousClock.Instant) {
+    mutating func latestRequested() {
         follows = true
         dropGesture()
-        jumpingUntil = now + Self.idleAfter
+    }
+
+    // MARK: - 动画走着
+
+    mutating func glideBegan() {
+        isGliding = true
+        scrollRequested = false
+    }
+
+    /// 走完了(或作废了):交回瞬时跟底
+    mutating func glideEnded(now: ContinuousClock.Instant) {
+        guard isGliding else { return }
+        isGliding = false
+        glideSettlingUntil = now + Self.settlingAfter
+    }
+
+    /// 动画走着时用户接手,把列表从 `from` 挪到了 `to`:从这一刻起照他自己翻的算
+    mutating func glideInterrupted(from: CGFloat, to: CGFloat, distanceToEnd: CGFloat, now: ContinuousClock.Instant) {
+        isGliding = false
+        distance = distanceToEnd
+        scrollBegan(at: from)
+        scrolled(to: to, distanceToEnd: distanceToEnd)
+        movedAt = now
     }
 
     /// 用户点开一轮的过程、一个工具组、一张任务卡(`key` 是调用方给这一处的记号):是在看历史。列表停住不追,
@@ -189,13 +255,10 @@ struct ChatScrollFollow {
         if viewportChanged { viewportChangedAt = now }
         if new.containerSize.height > 0 { distance = Self.distanceToEnd(new) } // 还没量过的那一拍不记
 
-        // 刚点过「回到最新」:惯性的余拍把列表带离最末,不记成用户翻走,补回去
-        if let jumpingUntil, now < jumpingUntil {
-            guard follows, !Self.atBottom(new) else { return .none }
-            return .realign(againLater: true)
-        }
+        if isGliding { return .none }
 
         let moved = new.contentOffset.y != old.contentOffset.y
+        let glideTail = new.contentOffset.y > old.contentOffset.y && glideSettlingUntil.map { now < $0 } ?? false
         let idle = isIdle(now)
         let systemSettling = old.containerSize.height == 0 || Self.distanceToEnd(old) < -Self.atEndTolerance
             || viewportChangedAt.map { now - $0 < Self.settlingAfter } ?? false
@@ -203,7 +266,7 @@ struct ChatScrollFollow {
             // 回弹、被拉回底部:这一回的起点挪到这儿,免得回弹之后轻拨一下被算成翻远了
             scrolled(to: new.contentOffset.y, distanceToEnd: Self.distanceToEnd(new))
         }
-        if moved, !requested, !systemSettling {
+        if moved, !requested, !systemSettling, !glideTail {
             if idle { // 上一回收尾,另起一回
                 scrollEnded(at: old.contentOffset.y, atBottom: Self.atBottom(old))
                 scrollBegan(at: old.contentOffset.y)
@@ -240,7 +303,6 @@ struct ChatScrollFollow {
 
     /// 手上这一回作废:换了一段内容(发出一句、换了对话、点开历史),它是冲着上一段内容翻的
     private mutating func dropGesture() {
-        jumpingUntil = nil
         gesture = nil
         movedAt = nil
     }

@@ -9,27 +9,27 @@ import Testing
 @MainActor
 @Suite("对话窗口往哪儿滚", .timeLimit(.minutes(1)))
 struct ChatScrollFollowTests {
-    private func message(_ id: Int, _ kind: ChatFeed.Kind, mark: ChatFeed.InputMark? = nil) -> ChatFeed.Message {
+    func message(_ id: Int, _ kind: ChatFeed.Kind, mark: ChatFeed.InputMark? = nil) -> ChatFeed.Message {
         .init(id: id, kind: kind, mark: mark)
     }
 
     /// 一句人说的(上屏标「待处理」)
-    private func said(_ id: Int, _ source: ChatFeed.Source = .text) -> ChatFeed.Message {
+    func said(_ id: Int, _ source: ChatFeed.Source = .text) -> ChatFeed.Message {
         message(id, .user("第 \(id) 句", source), mark: .pending)
     }
 
-    private func replied(_ id: Int) -> ChatFeed.Message { message(id, .assistant("回。")) }
+    func replied(_ id: Int) -> ChatFeed.Message { message(id, .assistant("回。")) }
 
     /// 列表的一拍几何:窗高 580 的对话窗口,顶栏 64、输入卡片 104、可视范围 412 高。
     /// `offset` 是列表的偏移,`content` 是内容的高;停在底时偏移 = 内容的高 − 476
-    private func list(_ offset: CGFloat, content: CGFloat, container: CGFloat = 412) -> ScrollGeometry {
+    func list(_ offset: CGFloat, content: CGFloat, container: CGFloat = 412) -> ScrollGeometry {
         ScrollGeometry(contentOffset: CGPoint(x: 0, y: offset), contentSize: CGSize(width: 440, height: content),
                        contentInsets: EdgeInsets(top: 64, leading: 0, bottom: 104, trailing: 0),
                        containerSize: CGSize(width: 440, height: container))
     }
 
     /// 一份往上翻着、没在追的状态
-    private func scrolledAway() -> ChatScrollFollow {
+    func scrolledAway() -> ChatScrollFollow {
         var scroll = ChatScrollFollow()
         #expect(scroll.geometryChanged(from: list(524, content: 1000), to: list(200, content: 1000), now: .now) == .userMoved)
         #expect(!scroll.follows)
@@ -81,7 +81,7 @@ struct ChatScrollFollowTests {
     func latestRequestedFollowsAgain() {
         var scroll = scrolledAway()
         let now = ContinuousClock.now
-        scroll.latestRequested(now: now)
+        scroll.latestRequested()
         #expect(scroll.follows && !scroll.offersLatest && !scroll.isScrolling)
         scroll.noteScrollRequested()
         #expect(scroll.geometryChanged(from: list(200, content: 1000), to: list(524, content: 1000), now: now) == .none)
@@ -89,21 +89,14 @@ struct ChatScrollFollowTests {
         #expect(scroll.geometryChanged(from: list(524, content: 1000), to: list(524, content: 1040), now: later) == .realign(againLater: false))
     }
 
-    @Test("点了之后惯性还没停的几拍不算翻走,接着补回最末;过了这一会儿再往上翻照旧算")
-    func momentumAfterLatestIsIgnored() {
+    @Test("点了之后马上往上翻:立刻算他的,不拽回去")
+    func scrollingUpRightAfterLatestTakesOver() {
         var scroll = scrolledAway()
         let now = ContinuousClock.now
-        scroll.latestRequested(now: now)
+        scroll.latestRequested()
         scroll.noteScrollRequested()
         _ = scroll.geometryChanged(from: list(200, content: 1000), to: list(524, content: 1000), now: now)
-        #expect(scroll.geometryChanged(from: list(524, content: 1000), to: list(470, content: 1000), now: now + .milliseconds(50))
-            == .realign(againLater: true))
-        #expect(scroll.follows && !scroll.offersLatest)
-        // 流式正在写时点:滚过去的结果还没到,回复又长了一截,也不算翻走
-        #expect(scroll.geometryChanged(from: list(470, content: 1000), to: list(460, content: 1100), now: now + .milliseconds(120))
-            == .realign(againLater: true))
-        #expect(scroll.follows && !scroll.offersLatest)
-        #expect(scroll.geometryChanged(from: list(624, content: 1100), to: list(300, content: 1100), now: now + .seconds(1)) == .userMoved)
+        #expect(scroll.geometryChanged(from: list(524, content: 1000), to: list(300, content: 1000), now: now + .milliseconds(50)) == .userMoved)
         #expect(!scroll.follows && scroll.offersLatest)
     }
 

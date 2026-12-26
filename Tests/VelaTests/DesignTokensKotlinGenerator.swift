@@ -114,19 +114,26 @@ enum DesignTokensKotlinGenerator {
     }
 
     private static func motion(_ tokens: [DesignTokenSet.MotionToken]) -> [String] {
-        // CSS 缓动名的标准控制点;macOS 的 easeIn / easeOut / easeInOut 是同一组
-        let curves: [DesignTokenSet.Timing: [Double]] = [
-            .easeInOut: [0.42, 0, 0.58, 1], .easeOut: [0, 0, 0.58, 1], .easeIn: [0.42, 0, 1, 1], .linear: [0, 0, 1, 1],
-        ]
         var lines = ["    object Motion {"]
         for token in tokens {
-            let points = curves[token.timing]!.map(float)
-            lines.append("        /** motion.\(token.name) · \(token.milliseconds)ms \(token.timing.rawValue) */")
+            let points = controlPoints(token.timing).map(float)
+            lines.append("        /** motion.\(token.name) · \(token.milliseconds)ms \(token.timing.css) */")
             lines.append("        val \(kotlinName(token.name)) = MotionSpec(durationMillis = \(token.milliseconds),"
                 + " x1 = \(points[0]), y1 = \(points[1]), x2 = \(points[2]), y2 = \(points[3]))")
         }
         lines.append("    }")
         return lines
+    }
+
+    /// CSS 缓动名的标准控制点;macOS 的 easeIn / easeOut / easeInOut 是同一组
+    private static func controlPoints(_ timing: DesignTokenSet.Timing) -> [Double] {
+        switch timing {
+        case .easeInOut: [0.42, 0, 0.58, 1]
+        case .easeOut: [0, 0, 0.58, 1]
+        case .easeIn: [0.42, 0, 1, 1]
+        case .linear: [0, 0, 1, 1]
+        case .bezier(let points): points
+        }
     }
 
     // MARK: - 名字与数值的写法
