@@ -94,6 +94,14 @@ final class ScrollGlide {
         return input.verdict
     }
 
+    /// 监听到的一个滚轮事件吞不吞:别的窗口的不管
+    func swallows(window: NSWindow?, at point: NSPoint, phase: NSEvent.Phase, momentum: NSEvent.Phase, delta: CGSize) -> Bool {
+        guard let scroll = anchor?.enclosingScrollView, window === scroll.window else { return false }
+        let input = WheelInput(phase: phase, momentum: momentum, deltaX: delta.width, deltaY: delta.height,
+                               onList: WheelInput.reaches(scroll, at: point))
+        return wheel(input) == .swallow
+    }
+
     private func finish(_ ending: Ending) {
         guard let end = run?.end else { return }
         cancel()
@@ -112,7 +120,7 @@ final class ScrollGlide {
         guard let scroll = anchor?.enclosingScrollView, current.shouldContinue() else { return finish(.arrived) }
         let step = current.previous.map { min(max(0, time - $0), Self.longestStep) } ?? Self.firstStep
         run?.elapsed += step
-        run?.previous = time
+        run?.previous = max(time, current.previous ?? time) // 节拍换路(链接与定时器)时时刻可能略往回
         let fraction = (current.elapsed + step) / DesignTokens.Motion.travelDuration
         let progress = fraction >= 1 ? 1 : DesignTokens.Motion.travelCurve.value(at: fraction)
         if let ending = advance(scroll, to: progress, at: time) { return finish(ending) }
@@ -150,13 +158,10 @@ final class ScrollGlide {
                                                             object: scroll, queue: nil) { [weak self] _ in
             MainActor.assumeIsolated { self?.handTookOver() }
         }
-        wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self, weak scroll] event in
+        wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
             let swallowed = MainActor.assumeIsolated {
-                guard let self, let scroll, event.window === scroll.window else { return false }
-                let input = WheelInput(phase: event.phase, momentum: event.momentumPhase,
-                                       deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY,
-                                       onList: WheelInput.reaches(scroll, at: event.locationInWindow))
-                return self.wheel(input) == .swallow
+                self?.swallows(window: event.window, at: event.locationInWindow, phase: event.phase, momentum: event.momentumPhase,
+                               delta: CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY)) ?? false
             }
             return swallowed ? nil : event
         }

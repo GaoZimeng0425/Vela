@@ -19,19 +19,27 @@ struct ChatWindowInterruptTests {
                 let track = try await ChatMotion.opened(probe)
                 let list = track.list
                 var touched = false
+                /// 停住时已经记了几拍
+                var stopped = 0
                 track.onStep = { count in
                     guard count == 4, !touched else { return }
                     touched = true
                     Task { @MainActor in
                         NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
-                        guard delta != 0 else { return }
-                        list.contentView.scroll(to: NSPoint(x: 0, y: list.contentView.bounds.minY + delta))
-                        list.reflectScrolledClipView(list.contentView)
+                        if delta != 0 {
+                            list.contentView.scroll(to: NSPoint(x: 0, y: list.contentView.bounds.minY + delta))
+                            list.reflectScrolledClipView(list.contentView)
+                        }
+                        stopped = track.offsets.count
                     }
                 }
                 try script.say("新的一句")
                 await probe.settles { touched && abs(track.remaining) < 2 }
                 #expect(abs(track.remaining) < 2, "\(track.remaining) \(track.offsets)")
+                // 从停住处到最末接着走一段,不是一步跳过去
+                let rest = Array(track.offsets.dropFirst(max(0, stopped - 1)))
+                let from = rest.first ?? 0, end = rest.last ?? 0
+                #expect(rest.filter { $0 > from + 2 && $0 < end - 2 }.count >= 3, "\(rest)")
             }
         }
     }

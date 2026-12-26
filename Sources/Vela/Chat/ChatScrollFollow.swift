@@ -120,17 +120,22 @@ struct ChatScrollFollow {
         } else if isAnotherConversation(old, now: new) {
             sentID = nil
             // 整张列表只有那一行临时的话时,撤下它看着像换了一场对话
-            withdrawn = new.isEmpty ? temporary?.kind : nil
+            withdrawn = new.isEmpty ? temporary.flatMap(Self.returning) : nil
             follows = true
             openedHistory = []
             followsWhenHistoryOpened = false
             dropGesture()
             return true
         }
-        if let temporary { withdrawn = temporary.kind }
+        if let kind = temporary.flatMap(Self.returning) { withdrawn = kind }
         // 记着的那句被撤走了(还没轮到的一句可以撤):号留着也不会再有哪一块对得上,顺手忘掉
         if let sentID, !new.contains(where: { $0.id == sentID }) { self.sentID = nil }
         return false
+    }
+
+    /// 撤下之后真的那一行还会来的,只有启动期「待发送」的那种;别的撤下(发送被拒)不记,原样重发是新发的一句
+    private static func returning(_ temporary: ChatFeed.Message) -> ChatFeed.Kind? {
+        temporary.mark == .unsent ? temporary.kind : nil
     }
 
     /// `temporary` 撤下的同一拍里,列表多了一行内容一样的、别的行一行没动:交回它的号

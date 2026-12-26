@@ -56,15 +56,16 @@ struct ScrollGlideTests {
         #expect(path.step(offset: 1060, target: 1200, content: 2000, viewport: 400, progress: 0.75, carried: true) == .move(1130))
     }
 
-    @Test("滚轮事件算不算接手:新拨的一下算(手势开头与中途、普通滚轮);惯性余拍吞掉;手势收尾、横滑、列表以外的不管")
+    @Test("滚轮事件算不算接手:往回新拨的一下算(手势开头与中途、普通滚轮);往最末拨与动画同向、不算;惯性余拍吞掉;手势收尾、横滑、列表以外的不管")
     func wheelVerdicts() {
         func verdict(_ phase: NSEvent.Phase = [], momentum: NSEvent.Phase = [], x: CGFloat = 0, y: CGFloat, onList: Bool = true) -> WheelInput.Verdict {
             WheelInput(phase: phase, momentum: momentum, deltaX: x, deltaY: y, onList: onList).verdict
         }
         for y: CGFloat in [20, -20] {
-            #expect(verdict(y: y) == .takeOver)
-            #expect(verdict(.began, y: y) == .takeOver)
-            #expect(verdict(.changed, y: y) == .takeOver)
+            let flick: WheelInput.Verdict = y > 0 ? .takeOver : .ignore
+            #expect(verdict(y: y) == flick)
+            #expect(verdict(.began, y: y) == flick)
+            #expect(verdict(.changed, y: y) == flick)
             #expect(verdict(momentum: .began, y: y) == .swallow)
             #expect(verdict(momentum: .changed, y: y) == .swallow)
             #expect(verdict(momentum: .ended, y: y) == .swallow)

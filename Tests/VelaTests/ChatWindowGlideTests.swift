@@ -65,6 +65,8 @@ struct ChatWindowGlideTests {
             #expect(glide.wheel(WheelInput(deltaY: 3)) == .takeOver)
             #expect(clock.isStopped)
             let list = try #require(probe.list)
+            await probe.settles { !clock.isStopped } // 手离开之后接着走一段
+            clock.finish()
             await probe.settles { abs(ScrollTrack(list).remaining) < 2 }
         }
     }
@@ -81,10 +83,55 @@ struct ChatWindowGlideTests {
         }
     }
 
+    @Test("动画中途临时行换成真的那一行:进场接着走、不重放,列表不往回跳")
+    func swappingTheRowMidGlide() async throws {
+        var row = 0
+        try await gliding(sending: { row = $0.feed.addPreparingInput(text: "新的一句", source: .text, attachments: [], mark: .pending) },
+                          then: { probe, script, glide, clock in
+                              clock.step(4)
+                              let progress = glide.entrance.progress
+                              #expect(glide.entrance.messageID == row)
+                              let track = ScrollTrack(try #require(probe.list))
+                              try script.say("新的一句")
+                              script.feed.removeLocalRow(row)
+                              await probe.settles { glide.entrance.messageID != row }
+                              let swapped = try #require(glide.entrance.messageID, "进场还在走")
+                              #expect(swapped > 0 && glide.entrance.progress == progress, "\(swapped) \(glide.entrance.progress)")
+                              try await Task.sleep(for: .milliseconds(200))
+                              clock.finish()
+                              await probe.settles { abs(track.remaining) < 2 }
+                              #expect(zip(track.offsets, track.offsets.dropFirst()).allSatisfy { $1 >= $0 - 0.5 }, "\(track.offsets)")
+                          })
+    }
+
+    @Test("监听到的滚轮事件:列表上的惯性余拍吞掉;别处的、别的窗口的、新拨的一下都放行")
+    func monitorSwallowsMomentum() async throws {
+        try await gliding { probe, glide, clock in
+            clock.step(4)
+            let list = try #require(probe.list), input = try #require(probe.inputView)
+            let onList = list.convert(NSPoint(x: list.bounds.midX, y: list.bounds.midY), to: nil)
+            let onInput = input.convert(NSPoint(x: input.bounds.midX, y: input.bounds.midY), to: nil)
+            @MainActor func swallows(_ window: NSWindow?, _ point: NSPoint, momentum: NSEvent.Phase = .changed) -> Bool {
+                glide.swallows(window: window, at: point, phase: [], momentum: momentum, delta: CGSize(width: 0, height: 30))
+            }
+            #expect(swallows(probe.window, onList))
+            #expect(!swallows(probe.window, onInput))
+            #expect(!swallows(nil, onList))
+            #expect(!clock.isStopped)
+            #expect(!swallows(probe.window, onList, momentum: []), "新拨的一下:放行给列表")
+            #expect(clock.isStopped)
+        }
+    }
+
     // MARK: - 道具
 
     /// 长对话里发出一句,节拍换成假的,停在动画刚开始
     private func gliding(_ body: (ChatWindowApprovalProbe, ScrollGlide, ManualClock) async throws -> Void) async throws {
+        try await gliding(sending: { try $0.say("新的一句") }, then: { probe, _, glide, clock in try await body(probe, glide, clock) })
+    }
+
+    private func gliding(sending send: (MotionScript) throws -> Void,
+                         then body: (ChatWindowApprovalProbe, MotionScript, ScrollGlide, ManualClock) async throws -> Void) async throws {
         try await ChatMotion.run(reduced: false) {
             let script = try MotionScript(rounds: 12)
             try await ChatWindowApprovalProbe.run(feed: script.feed) { probe in
@@ -92,9 +139,9 @@ struct ChatWindowGlideTests {
                 let glide = try #require(anchor(in: probe.window.contentView)?.glide)
                 let clock = ManualClock()
                 glide.makeClock = { clock }
-                try script.say("新的一句")
+                try send(script)
                 await probe.settles { !clock.isStopped }
-                try await body(probe, glide, clock)
+                try await body(probe, script, glide, clock)
             }
         }
     }

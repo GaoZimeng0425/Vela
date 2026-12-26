@@ -11,11 +11,11 @@ protocol GlideClock: AnyObject {
 }
 
 /// 跟着屏幕刷新走(`NSView.displayLink`:窗口挪到别的屏、刷新率变了它自己跟);屏幕睡着、窗口没上屏时它不回调,
-/// 静默超过 `silence` 就换成定时器,不让列表停在半路
+/// 静默超过 `silence` 就由定时器顶着,不让列表停在半路;链接不撤,一恢复回调就回到它
 @MainActor
 final class DisplayLinkClock: NSObject, GlideClock {
     static let silence: Duration = .milliseconds(50)
-    /// 退回定时器之后多久一拍
+    /// 定时器顶着的时候多久一拍
     private static let beat: Duration = .milliseconds(8)
     /// 一段路几百毫秒;到这个时限还没被叫停就自己停
     private static let lifetime: Duration = .seconds(30)
@@ -23,11 +23,18 @@ final class DisplayLinkClock: NSObject, GlideClock {
     private var link: CADisplayLink?
     private var watch: Task<Void, Never>?
     private var tick: (@MainActor (TimeInterval) -> Void)?
-    private var heard = false
+    /// 链接最近一次回调(开始打拍时也算一次)
+    private var heardAt = ContinuousClock.now
+    private let silence: Duration
+
+    init(silence: Duration = DisplayLinkClock.silence) {
+        self.silence = silence
+    }
 
     func start(on view: NSView, tick: @escaping @MainActor (TimeInterval) -> Void) {
         stop()
         self.tick = tick
+        heardAt = .now
         let link = view.displayLink(target: self, selector: #selector(refreshed(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
@@ -51,23 +58,22 @@ final class DisplayLinkClock: NSObject, GlideClock {
         tick = nil
     }
 
-    private var pause: Duration { link == nil ? Self.beat : Self.silence }
+    private var isSilent: Bool { ContinuousClock.now - heardAt > silence }
 
-    /// 睡醒一次:还挂着链接就看它这一段回调过没有,没有就撤掉;已经撤掉了就自己打一拍
+    private var pause: Duration { isSilent ? Self.beat : silence }
+
+    /// 睡醒一次:链接静默着就自己打一拍
     private func woke() {
-        guard let link else {
-            tick?(CACurrentMediaTime())
-            return
-        }
-        if !heard {
-            link.invalidate()
-            self.link = nil
-        }
-        heard = false
+        if isSilent { tick?(CACurrentMediaTime()) }
     }
 
     @objc private func refreshed(_ link: CADisplayLink) {
-        heard = true
-        tick?(link.targetTimestamp)
+        linkRefreshed(at: link.targetTimestamp)
+    }
+
+    /// 链接回调了一次
+    func linkRefreshed(at time: TimeInterval) {
+        heardAt = .now
+        tick?(time)
     }
 }

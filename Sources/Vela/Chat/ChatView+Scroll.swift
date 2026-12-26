@@ -14,8 +14,13 @@ extension ChatView {
     /// 记着的是临时行(号是负的)、列表里已经没有它了:它刚换成真的那一行,内容变化的通知还没到。这一拍最后一块照样留着,
     /// 不然内容先矮一截,列表被系统拉回来、认成用户往上翻
     func sentTurnIsLast(in blocks: [ChatTurns.Block]) -> Bool {
-        guard let sent = sentTurnID, let last = blocks.last else { return false }
-        return last.firstID == sent || (sent < 0 && !blocks.contains { $0.firstID == sent })
+        Self.isLast(sent: sentTurnID, among: blocks.map(\.firstID))
+    }
+
+    /// `ids` 是各块第一行的号
+    static func isLast(sent: Int?, among ids: [Int?]) -> Bool {
+        guard let sent, let last = ids.last else { return false }
+        return last == sent || (sent < 0 && !ids.contains(sent))
     }
 
     /// 列表的内容变了:记下发出的话,发出的走一段动画,别的瞬时跟底。交回「换了一场对话」
@@ -55,7 +60,7 @@ extension ChatView {
                 correctWhenSettled(proxy) // 一步跳过一大段没排过的行时高度估不准,到位之后再看一眼
             case .userTookOver(let from, let to, let distance):
                 scratch.follow.glideInterrupted(from: from, to: to, distanceToEnd: distance, now: .now)
-                correctWhenSettled(proxy) // 没翻出一行字的:手离开之后补到底,不停在半路
+                correctWhenSettled(proxy, walking: true) // 没翻出一行字的:手离开之后接着走到底,不停在半路
             }
         }
         // 走不了的也要交回:上一段可能正走着,start 已经把它停了
@@ -103,8 +108,10 @@ extension ChatView {
 
     /// 过一会儿再看一眼,两种用处。窗口大小变了之后,系统后面还有几拍自己的更新;它们要是把列表带离了最末,几何那一拍不会补
     /// (认成系统的就不补)。动画被手打断、又没翻出一行字:没有几何变化会再来补。所以:还该跟、用户没在滚、还没到底,就再补一次。离屏出图里用不上它(去掉它 ChatWindowScrollTests
-    /// 照样过),留着是防上屏才有的那几拍。只排一个,没触发之前不重复排
-    private func correctWhenSettled(_ proxy: ScrollViewProxy) {
+    /// 照样过),留着是防上屏才有的那几拍。只排一个,没触发之前不重复排。
+    /// `walking`:补的时候走一段,不一步跳过去;记在账上,正等着的那一个检查读走
+    private func correctWhenSettled(_ proxy: ScrollViewProxy, walking: Bool = false) {
+        if walking { scrollScratch.walkWanted = true }
         guard !scrollScratch.settleCheckPending else { return }
         scrollScratch.settleCheckPending = true
         Task { @MainActor in
@@ -115,8 +122,12 @@ extension ChatView {
                 if !follow.isFolding(now: .now), !follow.handIsOn(now: .now) { break }
             }
             scrollScratch.settleCheckPending = false
+            let walking = scrollScratch.walkWanted
+            scrollScratch.walkWanted = false
             let follow = scrollScratch.follow
-            guard follow.follows, !follow.handIsOn(now: .now), !scrollScratch.atEnd else { return }
+            // 动画走着(等的时候又发了一句):它自己会走到底,别重开一段把气泡进场掐掉
+            guard follow.follows, !follow.isGliding, !follow.handIsOn(now: .now), !scrollScratch.atEnd else { return }
+            if walking, glide(entering: nil, proxy: proxy) { return }
             scrollToTarget(proxy)
         }
     }
@@ -137,4 +148,6 @@ final class ScrollScratch {
     var atEnd = true
     /// 已经排了一个「等系统更新完再补一次」,没触发之前不重复排
     var settleCheckPending = false
+    /// 那一次补要走一段(见 correctWhenSettled)
+    var walkWanted = false
 }

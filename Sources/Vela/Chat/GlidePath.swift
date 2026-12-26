@@ -62,6 +62,7 @@ struct WheelInput: Equatable {
     var verdict: Verdict {
         guard onList, abs(deltaY) > abs(deltaX) else { return .ignore }
         if !momentum.isEmpty { return .swallow }
+        if deltaY < 0 { return .ignore } // 往最末拨:和动画同一个方向,不用停
         if phase.isEmpty || phase.contains(.began) || phase.contains(.changed) { return .takeOver }
         return .ignore
     }

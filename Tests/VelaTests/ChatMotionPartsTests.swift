@@ -77,6 +77,34 @@ struct ChatMotionPartsTests {
         #expect(zip(times, times.dropFirst()).allSatisfy { $0 < $1 }, "\(times)")
     }
 
+    @Test("节拍:链接静默时定时器顶着;链接一回调就交还给它,不撤")
+    func clockReturnsToTheLink() async throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let clock = DisplayLinkClock(silence: .seconds(1))
+        var times: [TimeInterval] = []
+        clock.start(on: try #require(window.contentView)) { times.append($0) }
+        defer { clock.stop() }
+        #expect(await TestWaits.untilOnMain { times.count >= 3 }, "静默了:定时器打拍")
+        clock.linkRefreshed(at: 1)
+        let count = times.count
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(times.count == count, "链接回来了,定时器让开")
+        #expect(await TestWaits.untilOnMain { times.count > count }, "又静默了,定时器接着顶")
+    }
+
+    @Test("贴顶的那一轮是不是最后一块:号对上算;临时行号没了(刚换成真的那一行)也算;别的不算")
+    func sentTurnStaysLast() {
+        #expect(ChatView.isLast(sent: 5, among: [1, 5]))
+        #expect(ChatView.isLast(sent: -1, among: [1, 9]))
+        #expect(!ChatView.isLast(sent: -1, among: [-1, 9]))
+        #expect(!ChatView.isLast(sent: 5, among: [5, 9]))
+        #expect(!ChatView.isLast(sent: 5, among: [1, 9]))
+        #expect(!ChatView.isLast(sent: nil, among: [1]) && !ChatView.isLast(sent: -1, among: []))
+    }
+
     // MARK: - 道具
 
     private struct LatestHost: View {
