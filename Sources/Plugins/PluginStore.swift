@@ -14,6 +14,8 @@ public struct InstalledPlugin: Sendable, Equatable {
 }
 
 public enum PluginStoreError: Error, Equatable {
+    /// 添加、更新、移除仓库时的原因,整句给用户看
+    case repository(String)
     case alreadyInstalled(name: String, source: String)
     case invalidName(String)
     case notInstalled(String)
@@ -26,6 +28,7 @@ public enum PluginStoreError: Error, Equatable {
 
     private var rawMessage: String {
         switch self {
+        case let .repository(reason): reason
         case let .alreadyInstalled(name, source): "已经装了一个叫「\(name)」的插件(来自 \(source))。先删掉它,再装这个。"
         case let .invalidName(name): PluginManifestError.invalidName(name).message
         case let .notInstalled(name): "没有装叫「\(name)」的插件。"
@@ -37,16 +40,28 @@ public enum PluginStoreError: Error, Equatable {
 
 /// 插件目录与各自的 state.json。一个插件一个子目录,没有总清单文件(设计 b.1)
 public actor PluginStore {
-    private let root: URL
+    /// 没收拾掉的临时目录过这么久就清
+    private static let stagingLifetime: TimeInterval = 3600
+
+    let root: URL
+    let fetcher: PluginFetcher
+    /// 正在添加、更新的仓库:中途要等网络,别的操作不许插进来
+    var busy: [PluginRepository] = []
 
     /// `root` 是 ~/.vela/plugins;测试给临时目录
     public init(root: URL) {
+        self.init(root: root, fetcher: PluginFetcher())
+    }
+
+    init(root: URL, fetcher: PluginFetcher) {
         self.root = root
+        self.fetcher = fetcher
     }
 
     public func installed() -> [InstalledPlugin] {
         tighten(root, to: 0o700)
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+        cleanStaging(names)
         return names.sorted().filter { !$0.hasPrefix(".") && isDirectory(folder($0)) }.map { name in
             tighten(folder(name), to: 0o700)
             tighten(folder(name).appendingPathComponent("state.json"), to: 0o600)
@@ -64,12 +79,19 @@ public actor PluginStore {
         try makeDirectory(root)
         tighten(root, to: 0o700)
         // 先在临时目录里备齐再改名:半路断了不会占住这个名字
-        let staging = root.appendingPathComponent(".staging-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: staging) } // 改名成功后它已经不在了
-        try makeDirectory(staging)
-        try makeDirectory(staging.appendingPathComponent("data"))
-        try save(record, name: name, in: staging)
+        let staging = try makeStaging()
+        defer { PluginCode.remove(staging) } // 改名成功后它已经不在了
+        try prepare(name, record: record, in: staging)
         try FileManager.default.moveItem(at: staging, to: folder(name))
+    }
+
+    /// 记下用户认可的那份命令,同时打开。`fingerprint` 传用户看到的那一份,不是现算的
+    public func approve(_ fingerprint: String, for name: String) throws {
+        try save(load(name).with(enabled: true, approved: fingerprint), name: name, in: folder(name))
+    }
+
+    public func setReportInstruction(_ text: String?, for name: String) throws {
+        try save(load(name).with(reportInstruction: text), name: name, in: folder(name))
     }
 
     public func setEnabled(_ enabled: Bool, for name: String) throws {
@@ -89,11 +111,17 @@ public actor PluginStore {
             guard PluginName.isValid(name) else { throw PluginStoreError.invalidName(name) }
             let loaded = try load(name)
             record = loaded
-            if case let .folder(path) = loaded.source {
+            if case let .folder(path, repository) = loaded.source {
                 code = URL(fileURLWithPath: path)
-                (manifest, problem) = folderManifest(code, name: name)
+                if let repository, isDirectory(URL(fileURLWithPath: repository)), !isDirectory(code) {
+                    problem = Self.gone
+                } else {
+                    (manifest, problem) = readManifest(code, name: name)
+                }
+            } else if isDirectory(code) {
+                (manifest, problem) = readManifest(code, name: name)
             } else {
-                problem = "这个插件是从 GitHub 装的,这一版还读不了。"
+                problem = Self.gone
             }
         } catch let PluginStoreError.unreadable(_, reason) {
             problem = "state.json 读不出:\(reason)"
@@ -106,10 +134,14 @@ public actor PluginStore {
                                dataDirectory: folder(name).appendingPathComponent("data"), problem: problem.map(PluginText.line))
     }
 
-    /// 本机文件夹的插件每次现读
-    private func folderManifest(_ code: URL, name: String) -> (PluginManifest?, String?) {
+    static let gone = "仓库里没有它了"
+
+    /// 清单每次现读:本机文件夹随时在改,GitHub 的 code/ 插件自己写不进
+    private func readManifest(_ code: URL, name: String) -> (PluginManifest?, String?) {
         guard isDirectory(code) else { return (nil, "找不到文件夹 \(code.path)") }
-        switch PluginDirectory(root: code).manifest(folderName: code.lastPathComponent) {
+        // GitHub 的目录叫 code,清单没写名字时用插件名
+        let fallback = code.path == folder(name).appendingPathComponent("code").path ? name : code.lastPathComponent
+        switch PluginDirectory(root: code).manifest(folderName: fallback) {
         case let .failure(error):
             return (nil, error.message)
         case let .success(manifest) where manifest.name != name:
@@ -119,16 +151,39 @@ public actor PluginStore {
         }
     }
 
-    private func folder(_ name: String) -> URL {
+    func folder(_ name: String) -> URL {
         root.appendingPathComponent(name, isDirectory: true)
     }
 
-    private func isDirectory(_ url: URL) -> Bool {
+    func isDirectory(_ url: URL) -> Bool {
         var directory: ObjCBool = false
         return FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) && directory.boolValue
     }
 
-    private func makeDirectory(_ url: URL) throws {
+    func makeStaging() throws -> URL {
+        try makeDirectory(root)
+        tighten(root, to: 0o700)
+        let staging = root.appendingPathComponent(".staging-\(UUID().uuidString)", isDirectory: true)
+        try makeDirectory(staging)
+        return staging
+    }
+
+    /// 在 `directory` 里备一个插件目录(除了 code/)
+    func prepare(_ name: String, record: PluginRecord, in directory: URL) throws {
+        try makeDirectory(directory.appendingPathComponent("data"))
+        try save(record, name: name, in: directory)
+    }
+
+    /// 强退、断电留下的临时目录
+    private func cleanStaging(_ names: [String]) {
+        for name in names where name.hasPrefix(".staging-") {
+            let url = folder(name)
+            let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+            if let modified, Date().timeIntervalSince(modified) > Self.stagingLifetime { PluginCode.remove(url) }
+        }
+    }
+
+    func makeDirectory(_ url: URL) throws {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     }
 
@@ -139,7 +194,7 @@ public actor PluginStore {
         try? FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
     }
 
-    private func load(_ name: String) throws -> PluginRecord {
+    func load(_ name: String) throws -> PluginRecord {
         guard PluginName.isValid(name), isDirectory(folder(name)) else { throw PluginStoreError.notInstalled(name) }
         guard let data = PluginDirectory(root: folder(name)).read("state.json") else {
             throw PluginStoreError.unreadable(name: name, reason: "没有这个文件,或超过 1 MiB")
@@ -151,7 +206,7 @@ public actor PluginStore {
         }
     }
 
-    private func save(_ record: PluginRecord, name: String, in directory: URL) throws {
+    func save(_ record: PluginRecord, name: String, in directory: URL) throws {
         let data: Data
         do {
             data = try record.encoded()
