@@ -111,7 +111,8 @@ struct ChatWindowStepsTests {
                 heights.append(list.documentView?.frame.height ?? 0)
                 return probe.item("正在执行,第 14 步,已收起") != nil && heights.count > 6 && Set(heights.suffix(6)).count == 1
             }
-            #expect(probe.item("回到最新") == nil, "停在底")
+            let short = (list.documentView?.frame.height ?? 0) + list.contentInsets.bottom - list.contentView.bounds.maxY
+            #expect(abs(short) < 2, "离底还有 \(short)")
             let last = try #require(probe.item("正在执行,第 14 步,已收起")).frame
             #expect(last.maxY <= cover.minY, "\(last) \(cover)")
             try await probe.clickWhenReady("已执行,第 13 步,已收起")
