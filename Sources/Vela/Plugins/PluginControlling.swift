@@ -105,7 +105,12 @@ struct PluginEdit: Sendable, Equatable {
     var definition: String?
 
     /// 有放宽的:这种不能落到没看过的动作上
-    var loosens: Bool { permissions.values.contains { $0 == .allow || $0 == .follow } }
+    var loosens: Bool { permissions.values.contains(where: \.loosens) }
+}
+
+extension ActionPermission {
+    /// 直接允许、跟随是放宽;每次都问、不允许是收紧
+    var loosens: Bool { self == .allow || self == .follow }
 }
 
 /// 加、更新仓库之后给用户看的一句
@@ -123,6 +128,4 @@ struct PluginRepositoryChange: Sendable, Equatable {
 
 struct PluginControlError: Error, Equatable {
     let message: String
-    /// 要保存的已经写进去了,没成的是后面一步
-    var saved = false
 }

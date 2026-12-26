@@ -332,19 +332,6 @@ struct PluginSettingsModelTests {
         #expect(await unopened.edits == [edit])
     }
 
-    @Test("写进去了的记下存完的那一份;没写进去的不记")
-    func remembersWhatItSaved() async {
-        let edit = PluginEdit(values: [:], agents: [])
-        let unsaved = PluginSettingsModel(plugins: FakePlugins([repository], failure: "写不进"))
-        await unsaved.refresh()
-        _ = await unsaved.save(edit, plugin: "p")
-        #expect(unsaved.lastSaved == nil)
-        let unopened = PluginSettingsModel(plugins: FakePlugins([repository], enableFailure: "起不来"))
-        await unopened.refresh()
-        _ = await unopened.saveAndEnable(edit, plugin: "p")
-        #expect(unopened.lastSaved?.id == "p")
-    }
-
     @Test func confirmButtonTitle() {
         #expect(PluginDialog.confirmTitle(review: .firstOpen, enables: true) == "打开")
         #expect(PluginDialog.confirmTitle(review: nil, enables: true) == "保存并打开")

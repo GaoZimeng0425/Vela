@@ -55,8 +55,9 @@ enum PluginOverview {
         }
         let notes = (manifest.map { reminders($0, sensitive: sensitive) + PluginPlan.partial($0) } ?? []) + live.notes
         var info = PluginInfo(
-            id: plugin.name, title: record?.title ?? manifest?.title ?? plugin.name, version: manifest?.version,
-            summary: manifest?.summary ?? "", enabled: record?.enabled ?? false, state: state(plugin, live),
+            id: plugin.name, title: AuthoredText.oneLine(record?.title ?? manifest?.title ?? plugin.name),
+            version: manifest?.version.map(AuthoredText.oneLine), summary: AuthoredText.oneLine(manifest?.summary ?? ""),
+            enabled: record?.enabled ?? false, state: state(plugin, live),
             problem: problem(plugin).map(live.redact),
             isUsable: !plugin.nothingUsable && manifest?.services.isEmpty != true, review: review(plugin), fingerprint: manifest?.fingerprint,
             commands: manifest.map { manifest in manifest.services.map(manifest.shownCommand) } ?? [],
@@ -71,7 +72,7 @@ enum PluginOverview {
         let key = PluginPermissions.key(plugin: plugin, action: action.name)
         let chosen = live.permissions.rules.contains(key) ? .allow : live.permissions.choices[key]
         return PluginActionInfo(
-            name: action.name, summary: action.summary, suggested: action.suggested,
+            name: action.name, summary: AuthoredText.oneLine(action.summary), suggested: action.suggested,
             permission: chosen ?? PluginPermissions.standing(action.suggested),
             highRisk: MCPToolRule.isHighRisk(toolName: PluginPermissions.toolName(plugin: plugin, action: action.name)))
     }

@@ -42,7 +42,16 @@ struct AlwaysAllowStore: @unchecked Sendable {
         var version = 1
         var rules: [String]
         var definitions: [String: String]?
-        var choices: [String: ActionPermission]?
+        /// 按原文存:认不得的值只跳过那一格
+        var choices: [String: String]?
+
+        var knownChoices: [String: ActionPermission] {
+            (choices ?? [:]).compactMapValues(ActionPermission.init(rawValue:))
+        }
+    }
+
+    struct TooLarge: LocalizedError {
+        var errorDescription: String? { "清单超过大小上限 \(AlwaysAllowStore.maxBytes) 字节,写下去下次读不回来" }
     }
 
     let url: URL
@@ -67,7 +76,7 @@ struct AlwaysAllowStore: @unchecked Sendable {
                 return "\(fileName) 的权限是 \(String(mode, radix: 8)),别的用户也改得了,不采用;要改成只有自己能读写:chmod 600 \(url.path)"
             }
             return nil
-        }) else { return Loaded() } // 没有这个文件 = 空清单
+        }) else { return missing() }
 
         let name = fileName
         let data: Data
@@ -78,21 +87,31 @@ struct AlwaysAllowStore: @unchecked Sendable {
 
         // 读得了但不采用:与指纹对不上同样收——原文件改名留着(用户想看还看得到,不删),只提示这一次
         guard let file = try? JSONDecoder().decode(File.self, from: data) else {
-            return Loaded(problem: refused(setAside(), because: "\(name) 不是 Vela 写的清单格式,读不出"))
+            let keptAs = setAside()
+            // 挪走了的指纹跟着清掉,不然下次启动当成文件没了
+            if keptAs != nil { defaults.removeObject(forKey: Self.fingerprintKey) }
+            return Loaded(problem: refused(keptAs, because: "\(name) 不是 Vela 写的清单格式,读不出"))
         }
         guard defaults.string(forKey: Self.fingerprintKey) == Self.fingerprint(of: data) else {
             // 对不上、或没记过指纹:不是 Vela 最后写下的那一份
             let keptAs = setAside()
             defaults.removeObject(forKey: Self.fingerprintKey)
             // 放宽的不采用;收紧的照收,整份丢反而更松。当场写回去,退出得早也不丢
-            let tightened = (file.choices ?? [:]).filter { $0.value == .ask || $0.value == .deny }
+            let tightened = file.knownChoices.filter { $0.value == .ask || $0.value == .deny }
             // 原文件挪不动(keptAs 为 nil)的不写:写就把它盖掉了
             if keptAs != nil, !tightened.isEmpty { try? save([], choices: tightened) }
             let note = tightened.isEmpty ? "" : "。插件动作里「每次都问」「不允许」照收"
             return Loaded(choices: tightened, problem: refused(keptAs,
                                                                because: "和 Vela 最后一次写下的不一致(在 Vela 之外改过,或不是这台机器上 Vela 写的)") + note)
         }
-        return Loaded(rules: Set(file.rules).sorted(), definitions: file.definitions ?? [:], choices: file.choices ?? [:])
+        return Loaded(rules: Set(file.rules).sorted(), definitions: file.definitions ?? [:], choices: file.knownChoices)
+    }
+
+    /// 没有这个文件:从没写过是空清单;写过(指纹还在)的要说一声,收紧的选法也跟着没了
+    private func missing() -> Loaded {
+        guard defaults.string(forKey: Self.fingerprintKey) != nil else { return Loaded() }
+        defaults.removeObject(forKey: Self.fingerprintKey)
+        return Loaded(problem: "「始终允许」清单 \(fileName) 不见了,这次按没有清单处理;插件动作里选的「每次都问」「不允许」也没了,要的话重新选")
     }
 
     /// 留底最多留这么多份:再多的删掉最旧的
@@ -124,7 +143,8 @@ struct AlwaysAllowStore: @unchecked Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(File(rules: Set(rules).sorted(), definitions: definitions.isEmpty ? nil : definitions,
-                                           choices: choices.isEmpty ? nil : choices))
+                                           choices: choices.isEmpty ? nil : choices.mapValues(\.rawValue)))
+        guard data.count <= Self.maxBytes else { throw TooLarge() }
         try RegularFile.write(data, to: url)
         defaults.set(Self.fingerprint(of: data), forKey: Self.fingerprintKey)
     }
@@ -220,9 +240,7 @@ final class PermissionOptions: ObservableObject {
 
     /// 撤销一条;对得上的动作下一次照旧弹审批卡
     func revoke(_ key: String) {
-        var remaining = state.alwaysRules
-        remaining.remove(key)
-        state.replaceAlwaysRules(remaining)
+        state.revoke(key)
     }
 
     func revokeAll() {

@@ -232,43 +232,47 @@ struct ActionPermissionTests {
         #expect(state.alwaysRules.isEmpty && state.persisted.choices == ["p/d": .ask, "p/e": .deny])
     }
 
-    @Test("没了的:名下全删,不算「作废」")
+    @Test("没了的:放宽的撤掉,每次都问与不允许也留着;移除才全删")
     func definitionGone() {
         let state = PermissionState(definitions: ["p/": "1"])
         Self.choosing(state)
         let done = state.reconcile(definitions: [:]) { _ in true }
-        #expect(done.voided.isEmpty && state.alwaysRules.isEmpty && state.persisted.choices.isEmpty)
+        #expect(done.voided.isEmpty && state.alwaysRules.isEmpty)
+        #expect(state.persisted.choices == ["p/d": .ask, "p/e": .deny])
+        state.forget(prefix: "p/")
+        #expect(state.persisted == .init())
     }
 
-    @Test("只有收紧的选法时指纹不单独落盘:它们不靠指纹留着")
-    func tighteningAloneIsNotRewritten() {
+    @Test("只记指纹不落盘:清单没敢读的那次启动不能盖掉原文件")
+    func fingerprintsAloneAreNotWritten() {
         let state = PermissionState()
         state.choose(.deny, for: "p/a")
         nonisolated(unsafe) var notified = 0
         state.onChange { _ in notified += 1 }
-        state.reconcile(definitions: ["p/": "1"]) { _ in true }
-        state.carry("p/", from: "1", to: "2")
-        #expect(notified == 0 && state.definitions == ["p/": "2"] && state.persisted.choices == ["p/a": .deny])
-    }
-
-    @Test("盖过作者建议的跟随靠指纹留着:要落盘")
-    func followIsPersisted() {
-        let state = PermissionState()
-        state.suggest(["p/a": .ask])
-        state.reconcile(definitions: ["p/": "1"]) { _ in true }
-        state.choose(.follow, for: "p/a")
-        nonisolated(unsafe) var notified = 0
-        state.onChange { _ in notified += 1 }
         state.reconcile(definitions: ["p/": "1", "q/": "1"]) { _ in true }
-        #expect(notified == 1 && state.persisted.choices == ["p/a": .follow])
+        #expect(notified == 0 && state.definitions == ["p/": "1", "q/": "1"])
+        #expect(state.persisted.definitions == ["p/": "1"])
     }
 
-    @Test("定义只在与记着的相同时换成新的")
-    func carriesDefinition() {
-        let state = PermissionState(definitions: ["p/": "1"])
-        state.carry("p/", from: "0", to: "2")
-        #expect(state.definitions == ["p/": "1"])
-        state.carry("p/", from: "1", to: "2")
-        #expect(state.definitions == ["p/": "2"])
+    @Test("放宽带着看到的那一份定义:对不上不改")
+    func loosensOnlyWhatWasSeen() {
+        let state = PermissionState(definitions: ["p/": "2"])
+        state.choose(.deny, for: "p/a")
+        #expect(!state.choose(.allow, for: "p/a", definedAs: (prefix: "p/", fingerprint: "1")))
+        #expect(!state.choose(.allow, for: "p/a", definedAs: (prefix: "q/", fingerprint: nil)))
+        #expect(state.permission(of: "p/a") == .deny)
+        #expect(state.choose(.allow, for: "p/a", definedAs: (prefix: "p/", fingerprint: "2")))
+        #expect(state.alwaysRules == ["p/a"])
+    }
+
+    @Test("撤销只删那一条,同时记下的别的不丢")
+    func revokeKeepsConcurrentAdds() {
+        let state = PermissionState()
+        DispatchQueue.concurrentPerform(iterations: 2_000) { index in
+            state.allowAlways("k\(index)")
+            state.revoke("none")
+            if index.isMultiple(of: 2) { state.revoke("k\(index)") }
+        }
+        #expect(state.alwaysRules.count == 1_000)
     }
 }

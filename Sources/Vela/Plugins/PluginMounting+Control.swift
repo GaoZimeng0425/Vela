@@ -86,6 +86,8 @@ extension PluginMounting: PluginControlling {
             let slots = members.reduce(into: Set<ConfigSecrets.Slot>()) { $0.formUnion(PluginSaving.slots(of: $1)) }
             try parts.secrets.delete(slots)
             _ = try await store.remove(repository)
+            // 用户点了移除,名下选的才全删(收紧的也删)
+            members.forEach { parts.permissions?.forget(prefix: ConsentDefinitions.prefix(plugin: $0.name)) }
             members.forEach { shared.logs.forget($0.name) }
         } catch {
             result = .failure(PluginControlError(message: failure(error).message + "。插件还留着,已关闭。"))
@@ -122,10 +124,7 @@ extension PluginMounting: PluginControlling {
     }
 
     private func saving(_ edit: PluginEdit, _ name: String) async -> (Result<Void, PluginControlError>, reassigned: Bool) {
-        // 先按盘上现在的对一遍:在设置页之外改过的,旧的同意照旧作废,不能被这次保存带过去
-        let scanned = await store.installed()
-        _ = consent(scanned)
-        guard let plugin = scanned.first(where: { $0.name == name }) else { return (.failure(Self.notInstalled(name)), false) }
+        guard let plugin = await installed(name) else { return (.failure(Self.notInstalled(name)), false) }
         guard let record = plugin.record, let manifest = plugin.manifest, plugin.problem == nil else {
             return (.failure(PluginControlError(message: plugin.problem ?? "清单读不出")), false)
         }
@@ -153,15 +152,19 @@ extension PluginMounting: PluginControlling {
             return (.failure(failure(error)), false)
         }
         parts.secrets.forget(saving.forgets)
-        await choosing(edit.permissions, after: plugin)
+        // 收紧的马上记;放宽的等新定义换上了,对得上用户看到的那一份才记
+        tighten(edit, plugin: name)
         var result: Result<Void, PluginControlError> = .success(())
         var reassigned = false
         do {
             try agents.assign(name, to: Set(edit.agents), changed: &reassigned)
         } catch {
-            result = .failure(PluginControlError(message: "参数存好了,「给谁用」没改成:\(error.message)", saved: true))
+            result = .failure(PluginControlError(message: "参数存好了,「给谁用」没改成:\(error.message)"))
         }
         await apply(reviving: [name])
+        if !loosen(edit, plugin: name) {
+            result = .failure(PluginControlError(message: "动作刚变了,权限没改,关掉重新看一眼(别的改动已经存好了)"))
+        }
         return (result, reassigned)
     }
 
@@ -177,15 +180,18 @@ extension PluginMounting: PluginControlling {
         return nil
     }
 
-    /// 存参数改了定义,不该把选的权限冲掉:记着的指纹换成存完的这一份,再记这次选的
-    private func choosing(_ permissions: [String: ActionPermission], after before: InstalledPlugin) async {
-        guard let state = parts.permissions else { return }
-        if let after = await installed(before.name) {
-            state.carry(ConsentDefinitions.prefix(plugin: before.name),
-                        from: ConsentDefinitions.fingerprint(of: before), to: ConsentDefinitions.fingerprint(of: after))
+    private func tighten(_ edit: PluginEdit, plugin: String) {
+        for (action, permission) in edit.permissions where !permission.loosens {
+            parts.permissions?.choose(permission, for: PluginPermissions.key(plugin: plugin, action: action))
         }
-        for (action, permission) in permissions {
-            state.choose(permission, for: PluginPermissions.key(plugin: before.name, action: action))
+    }
+
+    /// false = 弹窗里看到的那一份定义已经不是现在的,有放宽的没记
+    private func loosen(_ edit: PluginEdit, plugin: String) -> Bool {
+        guard let state = parts.permissions else { return true }
+        let seen = (prefix: ConsentDefinitions.prefix(plugin: plugin), fingerprint: edit.definition)
+        return edit.permissions.filter(\.value.loosens).allSatisfy { action, permission in
+            state.choose(permission, for: PluginPermissions.key(plugin: plugin, action: action), definedAs: seen)
         }
     }
 

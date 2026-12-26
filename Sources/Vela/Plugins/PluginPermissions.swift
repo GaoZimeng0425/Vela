@@ -31,6 +31,20 @@ enum PluginPermissions {
         return Dictionary(pairs) { first, _ in first }
     }
 
+    /// 作者原来建议每次都问、不允许,新版放宽了、用户又没自己选过的:一个动作一句。
+    /// `previous` 是上一次扫到的建议,只在内存里:Vela 没开着的时候换的版本比不出来
+    static func loosenedNotices(since previous: [String: ActionPermission], plugins: [InstalledPlugin],
+                                chosen: Set<String>) -> [String] {
+        plugins.sorted { $0.name < $1.name }.flatMap { plugin in
+            (plugin.manifest?.services ?? []).flatMap(\.actions).compactMap { action -> String? in
+                let key = key(plugin: plugin.name, action: action.name)
+                let now = standing(action.suggested)
+                guard !chosen.contains(key), let old = previous[key], old != now, now != .deny else { return nil }
+                return "插件「\(plugin.name)」的作者不再建议「\(action.name)」\(old.title),现在\(now.title)"
+            }
+        }
+    }
+
     /// 定义变了、放宽的选法作废时在对话窗口里说的话,一个插件一句
     static func voidedNotices(_ voided: [String: ActionPermission], plugins: [InstalledPlugin]) -> [String] {
         plugins.sorted { $0.name < $1.name }.compactMap { plugin in

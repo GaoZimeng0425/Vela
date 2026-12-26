@@ -100,13 +100,19 @@ public final class PermissionState: @unchecked Sendable {
 
     public var definitions: [String: String] { lock.withLock { stored } }
 
+    /// 要写盘的:定义指纹只带名下有清单条目或选法的那几份(内存里的全留着,卡挂着时比定义要用)
     public var persisted: Stored {
-        lock.withLock { Stored(rules: rules, definitions: stored, choices: chosen) }
+        lock.withLock {
+            let keys = rules.union(chosen.keys)
+            let backing = stored.filter { prefix, _ in keys.contains { $0.hasPrefix(prefix) } }
+            return Stored(rules: rules, definitions: backing, choices: chosen)
+        }
     }
 
-    /// 现在的定义同记着的比:变了、没了、从没记过指纹的,清单里它名下的键撤掉,指纹换成现在这一份。
-    /// 单独选的:没了的全删;只是变了的,放宽的作废,「每次都问」「不允许」留着。
-    /// `covering`:这次比的是哪一类前缀,别的不动
+    /// 现在的定义同记着的比:变了、没了、从没记过指纹的,它名下放宽的撤掉(清单里的、盖过作者建议的跟随),
+    /// 指纹换成现在这一份。「每次都问」「不允许」留着,只有用户能删。
+    /// `covering`:这次比的是哪一类前缀,别的不动。
+    /// 只在撤掉了东西时落盘:放宽的留下来说明指纹没变,清单没敢读的那次启动也就不会盖掉原文件
     @discardableResult
     public func reconcile(definitions now: [String: String], covering: (String) -> Bool) -> Reconciliation {
         let (result, dirty, snapshot) = lock.withLock {
@@ -115,57 +121,49 @@ public final class PermissionState: @unchecked Sendable {
             let known = Set(ruled).union(stored.keys.filter(covering))
             let changed = known.filter { stored[$0] == nil || stored[$0] != now[$0] }
             var voided: [String: ActionPermission] = [:]
-            let kept = rules.filter { key in
-                guard let prefix = changed.first(where: { key.hasPrefix($0) }) else { return true }
-                if now[prefix] != nil { voided[key] = .allow }
-                return false
+            // 东西还在的才算「作废」,要说给用户听
+            let void = { (key: String, choice: ActionPermission) in
+                guard let prefix = changed.first(where: { key.hasPrefix($0) }) else { return false }
+                if now[prefix] != nil { voided[key] = choice }
+                return true
             }
-            let choices = chosen.filter { key, choice in
-                guard let prefix = changed.first(where: { key.hasPrefix($0) }) else { return true }
-                guard now[prefix] != nil else { return false }
-                if choice == .follow { voided[key] = .follow }
-                return choice != .follow
-            }
-            let next = stored.filter { !covering($0.key) }.merging(now) { _, new in new }
+            let kept = rules.filter { !void($0, .allow) }
+            let choices = chosen.filter { $0.value != .follow || !void($0.key, .follow) }
             let dirty = kept != rules || choices != chosen
-                || (next != stored && Self.needsDefinitions(kept, choices))
             rules = kept
             chosen = choices
-            stored = next
+            stored = stored.filter { !covering($0.key) }.merging(now) { _, new in new }
             return (Reconciliation(changed: changed, voided: voided), dirty, kept)
         }
-        // 指纹变了也要落盘,走清单变化这一路
         if dirty { notify(.rules(snapshot)) }
         return result
     }
 
-    /// Vela 自己改了定义(设置页存参数):记着的还是改之前那一份才换成新的,否则留给 `reconcile` 作废
-    public func carry(_ prefix: String, from before: String, to after: String) {
+    /// 东西被用户移除了:名下的全删,收紧的也删
+    public func forget(prefix: String) {
         let (changed, snapshot) = lock.withLock {
-            guard stored[prefix] == before, before != after else { return (false, rules) }
-            stored[prefix] = after
-            return (Self.needsDefinitions(rules, chosen), rules)
+            let (oldRules, oldChoices) = (rules, chosen)
+            rules = rules.filter { !$0.hasPrefix(prefix) }
+            chosen = chosen.filter { !$0.key.hasPrefix(prefix) }
+            stored[prefix] = nil
+            return (rules != oldRules || chosen != oldChoices, rules)
         }
         if changed { notify(.rules(snapshot)) }
     }
 
-    /// 指纹只有放宽的选法靠它留着(收紧的定义变了也留):一条放宽的都没有时不为指纹单独写盘,
-    /// 清单没敢读的那次启动才不会盖掉原文件
-    private static func needsDefinitions(_ rules: Set<String>, _ choices: [String: ActionPermission]) -> Bool {
-        !rules.isEmpty || choices.values.contains(.follow)
-    }
-
     // MARK: - 动作单独选的
 
-    /// 整份替换作者建议(只收每次都问、不允许)
-    public func suggest(_ suggestions: [String: ActionPermission]) {
-        let changed = lock.withLock {
-            let next = suggestions.filter { $0.value == .ask || $0.value == .deny }
-            guard next != suggested else { return false }
+    /// 整份替换作者建议(只收每次都问、不允许),回原来那一批
+    @discardableResult
+    public func suggest(_ suggestions: [String: ActionPermission]) -> [String: ActionPermission] {
+        let next = suggestions.filter { $0.value == .ask || $0.value == .deny }
+        let previous = lock.withLock {
+            let previous = suggested
             suggested = next
-            return true
+            return previous
         }
-        if changed { notify(.suggestions) }
+        if previous != next { notify(.suggestions) }
+        return previous
     }
 
     /// 这个键现在按哪一种算:清单里的就是直接允许,再看用户选的、作者建议的
@@ -173,9 +171,13 @@ public final class PermissionState: @unchecked Sendable {
         snapshot().permission(key)
     }
 
-    /// 改一个键的选法,唯一的入口:锁内一次改完,一个键同一时刻只有一种
-    public func choose(_ permission: ActionPermission, for key: String) {
-        let (ruled, changed, snapshot) = lock.withLock {
+    /// 改一个键的选法,唯一的入口:锁内一次改完,一个键同一时刻只有一种。
+    /// `definedAs`:放宽时带上用户看到的那一份定义;记着的指纹(同一把锁里比)已经不是它就不改,回 false
+    @discardableResult
+    public func choose(_ permission: ActionPermission, for key: String,
+                       definedAs seen: (prefix: String, fingerprint: String?)? = nil) -> Bool {
+        let outcome: (ruled: Bool, changed: Bool, rules: Set<String>)? = lock.withLock {
+            if let seen, stored[seen.prefix] == nil || stored[seen.prefix] != seen.fingerprint { return nil }
             let (oldRules, oldChoice) = (rules, chosen[key])
             rules.remove(key)
             chosen[key] = nil
@@ -187,7 +189,9 @@ public final class PermissionState: @unchecked Sendable {
             }
             return (rules != oldRules, chosen[key] != oldChoice, rules)
         }
-        if ruled { notify(.rules(snapshot)) } else if changed { notify(.choices) }
+        guard let outcome else { return false }
+        if outcome.ruled { notify(.rules(outcome.rules)) } else if outcome.changed { notify(.choices) }
+        return true
     }
 
     public var mode: PermissionMode { lock.withLock { current } }
@@ -232,6 +236,12 @@ public final class PermissionState: @unchecked Sendable {
             return true
         }
         if changed { notify(.rules(newRules)) }
+    }
+
+    /// 撤销清单里的一条。锁内删:先读出来再整份写回,中间记下的会被盖掉
+    public func revoke(_ key: String) {
+        let (removed, snapshot) = lock.withLock { (rules.remove(key) != nil, rules) }
+        if removed { notify(.rules(snapshot)) }
     }
 
     /// 撤掉键以这个开头的各条(MCP server 换了,同名的可能已是另一个东西)

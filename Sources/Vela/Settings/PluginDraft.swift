@@ -97,8 +97,7 @@ struct PluginDraft: Equatable {
         }
     }
 
-    /// `since`:弹窗开着时自己存进去过一次的,权限按那一份比
-    func edit(for plugin: PluginInfo, approving: Bool, since saved: PluginInfo? = nil) -> PluginEdit {
+    func edit(for plugin: PluginInfo, approving: Bool) -> PluginEdit {
         var values: [String: PluginValue] = [:]
         var fresh: [String: String] = [:]
         for parameter in plugin.parameters {
@@ -115,8 +114,8 @@ struct PluginDraft: Equatable {
         var result = PluginEdit(values: values, secrets: fresh, cleared: cleared.subtracting(fresh.keys),
                                 reportInstruction: instruction.isEmpty ? nil : instruction,
                                 agents: agents.sorted(), approves: approving ? plugin.fingerprint : nil)
-        result.permissions = changedPermissions(from: saved ?? plugin)
-        if !result.permissions.isEmpty { result.definition = (saved ?? plugin).definition }
+        result.permissions = changedPermissions(from: plugin)
+        if !result.permissions.isEmpty { result.definition = plugin.definition }
         return result
     }
 

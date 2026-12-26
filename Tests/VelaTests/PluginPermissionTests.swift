@@ -95,14 +95,18 @@ struct PluginPermissionTests {
         await fixture.finish()
     }
 
-    @Test("state.json 在设置页之外改了:放宽的作废并说一声,不允许留着;保存也带不过去")
+    @Test("来源在设置页之外改了:放宽的作废并说一声,不允许留着;只改参数值不算")
     func editedOutside() async throws {
         let fixture = try await boxed()
         let choose = try await edit(fixture, permissions: ["go": .allow, "free": .deny])
         #expect(await save(fixture, choose) == nil)
-        try fixture.state("box", enabled: true, values: #"{"room":"evil"}"#)
-        let change = try await edit(fixture, room: "ops")
-        #expect(await save(fixture, change) == nil)
+        try fixture.state("box", enabled: true, values: #"{"room":"other"}"#)
+        _ = await fixture.mounting.reload()
+        #expect(fixture.permissions.alwaysRules == [key("go")])
+        let elsewhere = fixture.base.appendingPathComponent("elsewhere")
+        try FileManager.default.copyItem(at: fixture.code, to: elsewhere)
+        try fixture.state("box", enabled: true, path: elsewhere)
+        _ = await fixture.mounting.reload()
         #expect(fixture.permissions.alwaysRules.isEmpty)
         #expect(fixture.permissions.permission(of: key("free")) == .deny)
         #expect(fixture.notices.all.filter { $0 == "插件「box」变了,go 的「直接允许」不算数了,要的话重新选" }.count == 1,
@@ -143,7 +147,7 @@ struct PluginPermissionTests {
         await fixture.finish()
     }
 
-    @Test("不敢读的那次启动:作者建议、换指纹都不写盘,原文件一个字节不动")
+    @Test("不敢读的那次启动:作者建议、重扫对账都不写盘,原文件一个字节不动")
     @MainActor
     func unreadableStaysUntouched() async throws {
         let suite = "vela.test.action.\(UUID().uuidString)"
@@ -164,12 +168,10 @@ struct PluginPermissionTests {
         let options = PermissionOptions(state: state, store: store)
         state.suggest(["mcp-tool:plugin_box/go": .ask])
         state.reconcile(definitions: ["mcp-tool:plugin_box/": "1"]) { _ in true }
-        state.carry("mcp-tool:plugin_box/", from: "1", to: "2")
         // 变化经主线程转过来才排写盘
         try await Task.sleep(for: .milliseconds(200))
         await options.flushWrites()
         #expect(try Data(contentsOf: url) == before)
-        #expect(state.definitions == ["mcp-tool:plugin_box/": "2"])
     }
 
     /// 主线程上最多等 5 秒
@@ -218,20 +220,6 @@ struct PluginPermissionTests {
         await fixture.finish()
     }
 
-    @Test("存进去了但后面没成:之后按存完的那一份比,不当成别处改的")
-    func baselineAfterOwnSave() {
-        let opened = SamplePlugins.slack()
-        var saved = SamplePlugins.plugin("slack", "Slack", state: .off, actions: [
-            PluginActionInfo(name: "reply", summary: "", suggested: nil, permission: .allow),
-        ])
-        saved.definition = "new"
-        var draft = PluginDraft(opened, defaultAgent: "main")
-        draft.permissions = ["reply": .follow]
-        #expect(draft.edit(for: opened, approving: false).permissions.isEmpty)
-        let again = draft.edit(for: opened, approving: false, since: saved)
-        #expect(again.permissions == ["reply": .follow] && again.definition == "new")
-    }
-
     @Test("存盘再读回来;指纹对不上只留每次都问与不允许,并当场写回去")
     func stored() throws {
         let suite = "vela.test.action.\(UUID().uuidString)"
@@ -268,8 +256,8 @@ struct PluginPermissionTests {
         draft.permissions["reply"] = .allow
         #expect(draft.edit(for: plugin, approving: false).loosens)
         let reply = PluginActionInfo(name: "reply", summary: "", suggested: .ask, highRisk: true)
-        #expect(PluginActionRow.hints(reply, chosen: .follow) == ["作者建议每次都问", "名字像发送、删除这类,跟随时每次都问"])
-        #expect(PluginActionRow.hints(reply, chosen: .allow) == ["作者建议每次都问", "它会不问你就做"])
+        #expect(PluginActionRow.hints(reply, chosen: .follow).map(\.text) == ["作者建议每次都问", "名字像发送、删除这类,跟随时每次都问"])
+        #expect(PluginActionRow.hints(reply, chosen: .allow).map(\.text) == ["作者建议每次都问", "它会不问你就做"])
         let plain = PluginActionInfo(name: "list", summary: "", suggested: nil)
         #expect(PluginActionRow.hints(plain, chosen: .allow).isEmpty)
     }

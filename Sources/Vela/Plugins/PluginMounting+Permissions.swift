@@ -24,13 +24,17 @@ extension PluginMounting {
         }
     }
 
-    /// 对一遍同意:交进作者建议;命令、动作、参数、来源变了的,没了的,撤掉(开关、重启不撤),放宽的作废说一声。
-    /// 回撤掉的前缀
+    /// 对一遍同意:交进作者建议;命令、动作、来源变了的,没了的,撤掉放宽的(开关、重启、参数值不算),
+    /// 作废的、作者不再建议收紧的各说一声。只在重扫里做。回撤掉的前缀
     func consent(_ installed: [InstalledPlugin]) -> Set<String> {
         guard let permissions = parts.permissions else { return [] }
-        permissions.suggest(PluginPermissions.suggestions(installed))
+        let had = permissions.persisted
+        let previous = permissions.suggest(PluginPermissions.suggestions(installed))
         let done = ConsentDefinitions.reconcile(plugins: installed, in: permissions)
-        PluginPermissions.voidedNotices(done.voided, plugins: installed).forEach { parts.notice(parts.redact($0)) }
+        let notices = PluginPermissions.voidedNotices(done.voided, plugins: installed)
+            + PluginPermissions.loosenedNotices(since: previous, plugins: installed,
+                                                chosen: had.rules.union(had.choices.keys))
+        notices.forEach { parts.notice(parts.redact($0)) }
         return done.changed
     }
 }
