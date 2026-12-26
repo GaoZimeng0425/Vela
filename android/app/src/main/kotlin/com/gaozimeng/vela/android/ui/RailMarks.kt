@@ -11,6 +11,11 @@ import kotlin.math.min
 /** 读屏与浮出来的那一行最多带这么多字:只是认出是哪一句,界面上还按一行截断 */
 internal const val RAIL_LABEL_LIMIT = 60
 
+/** 开头那一行只从话的前这么多字里压出来:流式写着回复时整列每来一段重算一次,不能每次扫完几千字 */
+private const val RAIL_LABEL_SOURCE = RAIL_LABEL_LIMIT * 4
+
+private val Blanks = Regex("\\s+")
+
 /** 指示条上的一条。[key] 是那句话在列表上的键([feedKey]) */
 internal data class RailMark(
     val key: Any,
@@ -59,7 +64,7 @@ private fun opening(
     text: String,
     attachments: () -> List<String>,
 ): String {
-    val line = text.trim().replace(Regex("\\s+"), " ")
+    val line = text.trimStart().take(RAIL_LABEL_SOURCE).replace(Blanks, " ").trimEnd()
     return line.ifEmpty { attachments().joinToString("、") }.take(RAIL_LABEL_LIMIT)
 }
 

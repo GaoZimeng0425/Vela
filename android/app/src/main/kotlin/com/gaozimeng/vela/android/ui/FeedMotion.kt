@@ -270,19 +270,17 @@ internal class FeedScroll(val list: LazyListState, private val threshold: Int) {
      * 系统关了动画时 Compose 自己让它直接到位。
      */
     suspend fun jumpTo(key: Any) {
-        val at = entries.indexOfLast { it.key == key }
-        if (at < 0) return
-        val index = entries.lastIndex - at
+        if (indexOf(key) == null) return
         glides += 1
         anchor = null
         glideDue = false
         returning = false
         following = false
         try {
-            var assumed = if (onScreen(index) == null) approach(index) else 0f
+            var assumed = if (onScreen(key) == null) approach(key) else 0f
             for (attempt in 0 until MAX_GLIDES) {
                 // 量不到的时候按跳近那一步摆的距离走
-                val left = aboveTop(index) ?: assumed
+                val left = aboveTop(key) ?: assumed
                 assumed = 0f
                 if (abs(left) < 1f || list.animateScrollBy(left, velaSpatial()) == 0f) break
             }
@@ -293,20 +291,29 @@ internal class FeedScroll(val list: LazyListState, private val threshold: Int) {
     }
 
     /** 不在屏上的:先摆到离终点半屏的地方,从它来的那个方向。回还要走多远(px) */
-    private suspend fun approach(index: Int): Float {
+    private suspend fun approach(key: Any): Float {
+        val index = indexOf(key) ?: return 0f
         val older = index > list.firstVisibleItemIndex
         list.scrollToItem(index)
-        val size = onScreen(index)?.size ?: return 0f
+        val size = onScreen(key)?.size ?: return 0f
         val line = list.layoutInfo.topLine
         val travel = if (older) line / 2 else -line / 2
-        list.scrollToItem(index, -(line - size + travel))
+        list.scrollToItem(indexOf(key) ?: return 0f, -(line - size + travel))
         return travel.toFloat()
     }
 
-    private fun onScreen(index: Int): LazyListItemInfo? = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+    // 找屏上的、要滚去的那一条都按键现找:跳到一半最末来了新行,下标就全往后挪了
 
-    /** 第 [index] 条的上沿还高出可视范围顶上多少(px);不在屏上是 null */
-    private fun aboveTop(index: Int): Float? = onScreen(index)?.let { (it.offset + it.size - list.layoutInfo.topLine).toFloat() }
+    /** 这个键现在排第几(从屏幕底数);列表上没有了是 null */
+    private fun indexOf(key: Any): Int? {
+        val at = entries.indexOfLast { it.key == key }
+        return if (at < 0) null else entries.lastIndex - at
+    }
+
+    private fun onScreen(key: Any): LazyListItemInfo? = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
+
+    /** 这一条的上沿还高出可视范围顶上多少(px);不在屏上是 null */
+    private fun aboveTop(key: Any): Float? = onScreen(key)?.let { (it.offset + it.size - list.layoutInfo.topLine).toFloat() }
 
     /** 可视范围顶上离列表起点(屏幕底)多远 */
     private val LazyListLayoutInfo.topLine: Int get() = viewportEndOffset - afterContentPadding

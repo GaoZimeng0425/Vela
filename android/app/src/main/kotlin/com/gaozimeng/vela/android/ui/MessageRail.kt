@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -76,36 +77,57 @@ internal fun MessageRail(
     modifier: Modifier = Modifier,
 ) {
     val rail = remember(feed) { railMarks(feed) }
-    if (rail.marks.size < 2) return
+    // 话没变就还是原来那一份:流式写着的时候列表每来一段换一次,短横线不能跟着重组
+    val marks = rememberByContent(rail.marks)
+    // 归哪一句的表跟着列表换,放在普通的格子里:放进组合里写的 State,读它的几条每次都重组。
+    // 算当前那条的 derivedStateOf 靠列表量完的 layoutInfo 重算,那时这里已经是新的
+    val latest = remember { Latest(rail) }
+    SideEffect { latest.rail = rail }
+    if (marks.size < 2) return
     BoxWithConstraints(modifier) {
         val tightest = DesignTokens.Spacing.xs.dp + RailBarThickness
         val fit =
             railFit(
-                count = rail.marks.size,
+                count = marks.size,
                 height = maxHeight.value,
                 comfortable = DesignTokens.Spacing.md.toFloat(),
                 tightest = tightest.value,
             )
-        if (fit != null) Rail(scroll, rail, fit, onJump, available = maxHeight)
+        if (fit != null) Rail(scroll, marks, latest, fit, onJump, available = maxHeight)
     }
+}
+
+/** 最新算出来的那一份 */
+private class Latest(
+    var rail: RailMarks,
+)
+
+/** 内容相等就还给原来那一份(remember(键) 对 List 按实例比) */
+@Composable
+private fun <T : Any> rememberByContent(value: T): T {
+    val kept = remember { mutableListOf(value) }
+    if (kept[0] != value) kept[0] = value
+    return kept[0]
 }
 
 @Composable
 private fun Rail(
     scroll: FeedScroll,
-    rail: RailMarks,
+    marks: List<RailMark>,
+    /** 哪一行归哪一句随列表变,话没变时 [marks] 还是原来那一份 */
+    latest: Latest,
     fit: RailFit,
     onJump: (Any) -> Unit,
     available: Dp,
 ) {
-    val marks = rail.marks
     var scrub by remember { mutableStateOf<Scrub?>(null) }
     val reading =
-        remember(scroll, rail) {
+        remember(scroll, marks) {
             // 停在底时亮最后一句(三处界面同一条规则),翻上去了按可视范围顶上那一行算
             derivedStateOf {
-                val top = if (scroll.atLatest) null else scroll.topKey { rail.owner(it) != null }
-                top?.let(rail::owner) ?: marks.lastIndex
+                val owners = latest.rail
+                val top = if (scroll.atLatest) null else scroll.topKey { owners.owner(it) != null }
+                top?.let(owners::owner) ?: marks.lastIndex
             }
         }
     // 按着的时候亮手指指的那一句
