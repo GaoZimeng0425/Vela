@@ -121,6 +121,13 @@ final class MessageRailModel {
         anchors.allObjects.first { $0.turn == turn && $0.isLaidOut(in: list) }?.top(in: list)
     }
 
+    /// 正跳向哪一句:路上只认它,不管经过了谁;停下(`nil`)之后照停在底、顶上那一行认
+    @ObservationIgnored var destination: Int? {
+        didSet {
+            if let destination { show(destination) } else { setNeedsUpdate() }
+        }
+    }
+
     func setAtLatest(_ value: Bool) {
         guard isAtLatest != value else { return }
         isAtLatest = value
@@ -138,6 +145,7 @@ final class MessageRailModel {
     }
 
     private func update() {
+        if let destination { return show(destination) }
         guard !isAtLatest else { return show(marks.items.last?.id) }
         guard let list = anchors.allObjects.lazy.compactMap(\.enclosingScrollView).first else { return }
         // 可视范围顶上那一行;差半个点到一个点也算停在那儿

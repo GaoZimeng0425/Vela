@@ -115,6 +115,26 @@ struct ChatWindowRailTests {
         }
     }
 
+    @Test("跟着底走的时候,发一句、回复一段段写长,亮的一直是最后一条")
+    func streamingKeepsTheLastMarked() async throws {
+        try await ChatMotion.run(reduced: true) {
+            let script = try MotionScript(rounds: 12)
+            try await ChatWindowApprovalProbe.run(feed: script.feed) { probe in
+                let list = try await opened(probe)
+                let model = try rail(probe)
+                try script.say("新的一句")
+                await probe.settles { model.marks.items.count == 13 && model.currentID == model.marks.items[12].id }
+                for _ in 0..<4 {
+                    try script.reply(String(repeating: "又写长了一段,要占好几行。", count: 12))
+                    try await Task.sleep(for: .milliseconds(300))
+                    #expect(model.currentID == model.marks.items[12].id)
+                }
+                await probe.settles { abs(remaining(list)) < 2 }
+                #expect(model.currentID == model.marks.items[12].id && probe.item("回到最新") == nil)
+            }
+        }
+    }
+
     @Test("内容不满一屏:停在最新,亮最后一句")
     func shortConversationMarksTheLast() async throws {
         try await ChatMotion.run(reduced: true) {
@@ -137,6 +157,12 @@ struct ChatWindowRailTests {
                 let list = try await opened(probe)
                 probe.click(try tick(probe, 2))
                 await probe.settles { probe.item("回到最新") != nil }
+                // 倒数第二条后面太短、停下时已在底:亮最后一条
+                let near = try rail(probe)
+                probe.click(try tick(probe, 10))
+                await probe.settles { abs(remaining(list)) < 2 && near.currentID == near.marks.items[11].id }
+                probe.click(try tick(probe, 2))
+                await probe.settles { probe.item("回到最新") != nil && near.currentID == near.marks.items[2].id }
                 probe.click(try tick(probe, 11))
                 await probe.settles { abs(remaining(list)) < 2 && probe.item("回到最新") == nil }
                 let model = try rail(probe)
@@ -185,9 +211,15 @@ struct ChatWindowRailTests {
         try await ChatMotion.run(reduced: false) {
             try await ChatWindowApprovalProbe.run(feed: ChatWindowFixture.conversation(rounds: 30)) { probe in
                 _ = try await opened(probe)
+                let model = try rail(probe)
+                let clicked = model.marks.items[1].id
                 probe.click(try tick(probe, 1))
+                #expect(model.currentID == clicked, "一点就认它,不等滚到")
                 let track = ScrollTrack(try #require(probe.list))
+                var onTheWay: [Int?] = []
+                track.onStep = { _ in onTheWay.append(model.currentID) }
                 await probe.settles { isAtTop(probe, 1) }
+                #expect(!onTheWay.isEmpty && onTheWay.allSatisfy { $0 == clicked }, "\(onTheWay)")
                 try await Task.sleep(for: .milliseconds(500))
                 #expect(isAtTop(probe, 1), "\(track.offsets)")
                 let last = try #require(track.offsets.last)

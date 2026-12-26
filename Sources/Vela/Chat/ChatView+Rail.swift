@@ -16,6 +16,7 @@ extension ChatView {
         let scratch = scrollScratch
         scratch.follow.jumpRequested()
         scratch.follow.glideBegan() // 路上的几拍是它自己走的,不认人
+        scratch.rail.destination = id
         scratch.jumpTask = Task { @MainActor in
             await bringNear(id, proxy: proxy)
             guard !Task.isCancelled else { return }
@@ -25,7 +26,9 @@ extension ChatView {
             let started = scratch.glide.start(to: destination, shouldContinue: { true }) { ending in
                 switch ending {
                 case .arrived: finishJump(to: destination)
-                case .userTookOver: scratch.follow.glideEnded(now: .now)
+                case .userTookOver:
+                    scratch.follow.glideEnded(now: .now)
+                    scratch.rail.destination = nil
                 }
             }
             if !started { finishJump(to: destination) }
@@ -73,8 +76,8 @@ extension ChatView {
     private func jumpEnded() {
         let scratch = scrollScratch
         scratch.follow.glideEnded(now: .now)
+        scratch.rail.destination = nil
         guard let list = scratch.glide.list else { return }
-        scratch.rail.setNeedsUpdate()
         if ScrollGlide.isAtEnd(list) { scratch.follow.latestRequested() }
     }
 }
