@@ -150,6 +150,10 @@ public final class MainAgentRunner {
     /// 内建挂钩都注册完之后调,往事件实例上挂别的来源(MCP 的钩子,ADR-0028 第 12 节);每轮开头调一次
     /// (开场那一轮与之后排队的每一轮;实例跨轮长住,所以每轮都要调)。不给就什么都不挂
     let mountHooks: (@Sendable (LoopEvents) async -> Void)?
+    /// 步边界上要带给主 Agent 的几行(插件动作做成了;只在内存里,取走就没了)。闲着时不为它开一轮
+    public var stepNotes: (@MainActor @Sendable () async -> [String])? {
+        didSet { if oldValue == nil { mountStepNotes() } }
+    }
 
     /// 当前这场对话与它的收件口;一条输入都没收过、也没接回旧对话时为 nil
     public internal(set) var session: SessionLog?
@@ -660,6 +664,14 @@ public final class MainAgentRunner {
         events.on("主 Agent 运行器") { [weak self] (_: Thinking) in await self?.thought() }
         events.on("主 Agent 运行器") { [weak self] (event: TextDelta) in await self?.streamed(event) }
         events.on("主 Agent 运行器") { [weak self] (event: Executing) in await self?.executing(event) }
+    }
+
+    /// 接上了才挂:没有插件这一路时步边界上不多一个挂钩
+    private func mountStepNotes() {
+        events.on("插件") { [weak self] (event: StepBoundary) -> StepDecision in
+            guard !event.last, let notes = await self?.stepNotes else { return .noOpinion }
+            return StepDecision(added: AddedEntries(await notes()))
+        }
     }
 
     /// 一条用户的话入账了(开头的与步边界上读进的插队都走这里,ADR-0028):记下当前输入、这一轮读了谁的话

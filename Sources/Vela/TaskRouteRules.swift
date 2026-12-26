@@ -15,7 +15,7 @@ import TaskBoard
 /// 7. 各发出方的 produces 声明了它要发的类型(hub 按 declares 拒收未声明的产出,拒收只记日志,不校验就会静默丢事件):
 ///    主 Agent 对每种能派的活声明任务、捎话、停止三类;每个干活 Agent 声明进度与结果三类;组装根在表里时声明 task.failed。
 ///    判定与 hub 同一套(`RouteTable.declares(node:produces:)`)。
-/// 8. 直通(4.10 第 6 条):有 webhook.* / schedule.* 路由投到的干活 Agent,要逐字吃 task.<自己>、声明产出 task.<自己>,
+/// 8. 直通(4.10 第 6 条):有 webhook.* / schedule.* / plugin.* 路由投到的干活 Agent,要逐字吃 task.<自己>、声明产出 task.<自己>,
 ///    且它交回的 task.<自己> 有路由回到它自己与看板——它把入口事件包成这条任务事件交回,缺一样就到点只记一笔日志。
 struct TaskRouteRules: Sendable {
     /// 主 Agent、看板在配置里的 id(ADR-0023 第 9 节第 3 条)。主 Agent 的 id 就是它那份配置的 id(ADR-0037)
@@ -24,6 +24,8 @@ struct TaskRouteRules: Sendable {
     /// 只认 task.*:这类事件只有本应用的节点发得出,外来正文进不来
     static let programFields = [ProgramField(type: "task.*", field: "by"), ProgramField(type: "task.*", field: "to"),
                                 ProgramField(type: "task.*", field: "toKind"),
+                                // 插件动作的发起人与结果的收件人(任务号):抹坏了结果找不回家。这两类只有本应用的节点发得出
+                                ProgramField(type: "action.*", field: "by"), ProgramField(type: "outcome.*", field: "to"),
                                 // 用户附件的路径与名字:抹坏了工具就打不开文件。`input.*` 只收语音、键盘两个入口,外来正文进不来
                                 ProgramField(type: "input.typed", field: "attachments")]
     static let boardNodeID = "board"
@@ -79,7 +81,8 @@ struct TaskRouteRules: Sendable {
 
     /// 规则 1:表里的节点 app 都认得
     func unknownNodes(_ table: RouteTable) -> [EventCoreProblem] {
-        let known = workerKinds.union(entries.keys).union([Self.mainNodeID, Self.boardNodeID, appSource])
+        let known = workerKinds.union(entries.keys)
+            .union([Self.mainNodeID, Self.boardNodeID, PluginRoutes.nodeID, appSource])
         let mentioned = Set(table.nodes.keys).union(table.routes.map(\.to))
         return mentioned.subtracting(known).sorted().map { id in
             .error("节点 \(id) app 不认得:只能是 \(Self.mainNodeID)、\(Self.boardNodeID)、入口(\(entries.keys.sorted().joined(separator: "、")))"
@@ -198,12 +201,13 @@ struct TaskRouteRules: Sendable {
     func directWorkerProduces(_ table: RouteTable) -> [EventCoreProblem] {
         // 类型模式要么精确、要么「前缀.*」,与 webhook.* / schedule.* 有交集就是以这两个前缀开头
         let direct = table.routes.filter { route in
-            workerKinds.contains(route.to) && ["webhook.", "schedule."].contains { route.from.hasPrefix($0) }
+            workerKinds.contains(route.to) && ["webhook.", "schedule.", "plugin."].contains { route.from.hasPrefix($0) }
         }
         return Set(direct.map(\.to)).sorted().flatMap { kind -> [EventCoreProblem] in
             guard let node = table.nodes[kind] else { return [] } // 未声明的节点由通用校验报
             let type = "task.\(kind)"
-            let lead = "干活 Agent \(kind) 有 webhook / 定时直通给它"
+            let plugin = direct.contains { $0.to == kind && $0.from.hasPrefix("plugin.") }
+            let lead = "干活 Agent \(kind) 有\(plugin ? "插件" : " webhook / 定时")直通给它"
             var problems: [EventCoreProblem] = []
             if !node.consumes.contains(type) {
                 problems.append(.error("\(lead),但 consumes 没有逐字写「\(type)」:它包出来的任务没人接"))

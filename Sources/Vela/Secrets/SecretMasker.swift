@@ -18,6 +18,8 @@ actor SecretMasker {
     private static let newPerText = 50
     /// 一段文本里一次冒出这么多条新的,就当是日志里的,不像是用户要用的
     private static let bulkFrom = 6
+    /// 扫的时候别处认出了新的就重扫,至多这么多回,之后在 actor 里扫一遍收尾
+    private static let rescanLimit = 3
 
     private let vault: any SecretVault
     /// 写盘那一道也要查它,在锁里而不在 actor 里:写盘是同步的,等不了
@@ -32,8 +34,14 @@ actor SecretMasker {
     /// 还没存、不知道几号的密钥先拿它占位;金库发不到这么大的号
     private static let standIn = SecretRef.openingMark + String(repeating: "9", count: 18) + SecretRef.closingMark
 
-    init(vault: any SecretVault) {
+    var cachedCount: Int { cache.count }
+
+    /// 测试用:每扫一遍叫一次(在扫的那条线程上)
+    private let onScan: @Sendable (String) -> Void
+
+    init(vault: any SecretVault, onScan: @escaping @Sendable (String) -> Void = { _ in }) {
         self.vault = vault
+        self.onScan = onScan
     }
 
     /// 盯着 Vela 自己用的一条密钥:哪天它从命令输出里冒出来,没有键名、没有前缀也认得出。请求头的值按空格拆开盯,`Bearer` 不像密钥,自己会落选
@@ -43,10 +51,37 @@ actor SecretMasker {
         }
     }
 
+    /// 不再盯这一条(插件进程退了,它的令牌作废):露过面、有了引用的照旧记着,但名单满了可以忘它
+    nonisolated func unwatch(_ value: String) {
+        shared.withLock { known in
+            known = value.split(separator: " ").reduce(known) { $0.unwatching(String($1)) }
+        }
+    }
+
     // MARK: - 真值 → 引用
 
     /// 把认得出的密钥换成引用;存不进金库的换成占位符——宁可模型用不了,也不把真值发出去
-    func mask(_ text: String) async -> String {
+    /// `bulk`:这段文字是外面送来的,里面认出的新密钥一律当成批的——名单满了先忘它们,挤不掉用户自己的
+    func mask(_ text: String, bulk: Bool = false) async -> String {
+        await mask(text, bulk: bulk, allowance: Allowance(Self.newPerText), caching: true)
+    }
+
+    /// 还能新存几条密钥:一条事件的几百个字符串合用一份
+    final class Allowance: Sendable {
+        private let left: Mutex<Int>
+
+        init(_ count: Int) { left = Mutex(count) }
+
+        var count: Int { left.withLock { $0 } }
+        func take(_ used: Int) { left.withLock { $0 -= used } }
+    }
+
+    /// 事件的那一份额度
+    static func eventAllowance() -> Allowance { Allowance(newPerText) }
+
+    /// `caching`:换过的结果要不要留着(事件只来一次,几百个碎字符串只会把历史挤出去)
+    /// `byCount`:一次冒出很多条新的也算成批;来源明确是用户自己的传 false
+    func mask(_ text: String, bulk: Bool, allowance: Allowance, caching: Bool, byCount: Bool = true) async -> String {
         guard !text.isEmpty else { return text }
         if known.watchRevision != cacheRevision {
             cache = [:]
@@ -54,36 +89,52 @@ actor SecretMasker {
         }
         if let known = cache[text] { return known }
         var stored = true
-        var budget = Self.newPerText
         for _ in 0..<Self.passLimit {
-            let (result, unknown) = scan(text, taking: budget)
+            let (result, unknown) = await scanAside(text, allowance: allowance)
             if unknown.isEmpty {
-                remember(result, for: text)
+                if caching { remember(result, for: text) }
                 return result
             }
             for value in unknown {
-                guard await store(value, bulk: unknown.count >= Self.bulkFrom) else { stored = false; break }
+                let many = byCount && unknown.count >= Self.bulkFrom
+                guard await store(value, bulk: bulk || many) else { stored = false; break }
             }
             guard stored else { break }
-            budget -= unknown.count
+            allowance.take(unknown.count)
         }
         return known.replacingBare(in: SecretRedactor.replacingSecrets(in: text, minimumConfidence: .high) { [known] value in
             Self.readsVariable(value) ? nil : known[value]?.text ?? SecretRedactor.placeholder
         }, hidingWatched: true)
     }
 
+    /// 在 actor 外面扫:大段正文要扫很久,期间打字、语音、各个 agent 的请求不能都等它。
+    /// 扫的是一份名单快照;回来时别处认出或盯上了新的,这份结果可能漏抹,换新快照重扫
+    private func scanAside(_ text: String, allowance: Allowance) async -> (result: String, unknown: [String]) {
+        for _ in 0..<Self.rescanLimit {
+            let (snapshot, seen, budget, onScan) = (known, discoveries, allowance.count, onScan)
+            let found = await Task.detached(priority: Task.currentPriority) {
+                onScan(text)
+                return Self.scan(text, with: snapshot, taking: budget)
+            }.value
+            if discoveries == seen, known.watchRevision == snapshot.watchRevision { return found }
+        }
+        onScan(text)
+        return Self.scan(text, with: known, taking: allowance.count)
+    }
+
     /// 认一遍:先按规则认(键名、前缀都还在原处),再在剩下的地方找见过的。认识的换成引用,没见过的记下来
     /// (先拿一个引用的样子占位,规则接着往下走的路子与真换时一样)
-    private func scan(_ text: String, taking budget: Int) -> (result: String, unknown: [String]) {
+    private static func scan(_ text: String, with known: KnownSecrets,
+                             taking budget: Int) -> (result: String, unknown: [String]) {
         var unknown: [String] = []
-        let result = SecretRedactor.replacingSecrets(in: text, minimumConfidence: .high) { [known] value in
+        let result = SecretRedactor.replacingSecrets(in: text, minimumConfidence: .high) { value in
             if let ref = known[value] { return ref.text }
-            if Self.readsVariable(value) { return nil }
+            if readsVariable(value) { return nil }
             // 夹着占位的:里面那条存好之后,下一遍再认外面这层
-            if value.contains(Self.standIn) || unknown.contains(value) { return Self.standIn }
+            if value.contains(standIn) || unknown.contains(value) { return standIn }
             guard unknown.count < budget else { return SecretRedactor.placeholder }
             unknown.append(value)
-            return Self.standIn
+            return standIn
         }
         // 盯着的露面了:也去领一个引用
         let surfaced = known.surfacing(in: result).filter { !unknown.contains($0) }
@@ -98,7 +149,8 @@ actor SecretMasker {
 
     /// 整个值就是 `$VELA_SECRET_1`:这是取密钥的写法,不是密钥。值里还有别的字就不算
     private static func readsVariable(_ value: String) -> Bool {
-        value.wholeMatch(of: /["']?((Bearer|Basic) )?\$\{?VELA_SECRET_[0-9]{1,18}\}?["']?/) != nil
+        // 先查字面:成千上万个值逐个跑正则很慢
+        value.contains("VELA_SECRET_") && value.wholeMatch(of: /["']?((Bearer|Basic) )?\$\{?VELA_SECRET_[0-9]{1,18}\}?["']?/) != nil
     }
 
     private func store(_ value: String, bulk: Bool) async -> Bool {

@@ -48,9 +48,12 @@ public enum SecretRedactor {
     final class Insertions {
         private var marks: [String] = []
 
+        var count: Int { marks.count }
+
         /// 空串不记:它会让所有值都算「受保护」;占位符也不记(见上)
         func insert(_ mark: String) {
-            guard !mark.isEmpty, mark != placeholder else { return }
+            // 记过的不再记:同一个密钥重复几千次时,每处都要拿全部记号比一遍,追加下去就成了平方级
+            guard !mark.isEmpty, mark != placeholder, !marks.contains(mark) else { return }
             marks.append(mark)
         }
 

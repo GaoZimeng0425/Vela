@@ -20,8 +20,8 @@ struct MCPToolProjection: Equatable, Sendable {
     /// 必填的参数
     let required: Set<String>
 
-    /// 工具说明的上限:再长也看不完,会话记录与每一步请求都带着它
-    static let maxDescription = 1_024
+    /// 工具说明的上限(UTF-8 字节,约 1024 个汉字):再长也看不完,会话记录与每一步请求都带着它
+    static let maxDescription = 3_072
     /// JSON 文本参数后面附的 schema 提示的上限
     static let maxSchemaHint = 300
     /// 回喂的工具结果的上限(字符):再长的截掉并写明
@@ -50,7 +50,7 @@ struct MCPToolProjection: Equatable, Sendable {
         let description = (tool.description ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return MCPToolProjection(
             server: server, name: name, toolName: tool.name,
-            spec: ToolSpec(name: name, description: String(description.prefix(maxDescription)), parameters: parameters),
+            spec: ToolSpec(name: name, description: ByteLimit.prefix(description, bytes: maxDescription), parameters: parameters),
             schemas: properties, required: required)
     }
 

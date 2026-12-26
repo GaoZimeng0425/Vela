@@ -12,9 +12,9 @@ import SessionCore
 /// 最后一条投影的行之后,草稿总是最后一行。显示的列表每次从这两份拼出来。
 @MainActor
 public final class ChatFeed: ObservableObject {
-    /// 一轮输入从哪来(ADR-0024 4.7 第 2 条;ADR-0036 第 3.4 节):语音、打字、手机三种人说的,外加 Webhook、定时、任务结果三种事件
+    /// 一轮输入从哪来(ADR-0024 4.7 第 2 条;ADR-0036 第 3.4 节):语音、打字、手机三种人说的,外加 Webhook、定时、任务结果、插件四种事件
     public enum Source: String, Sendable, Equatable, Codable, CaseIterable {
-        case voice, text, phone, webhook, schedule, task
+        case voice, text, phone, webhook, schedule, task, plugin
     }
 
     public enum ToolStatus: Sendable, Equatable, Codable {

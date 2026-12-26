@@ -115,6 +115,8 @@ final class AppEnvironment: ObservableObject {
     let skills: SkillMount
     /// MCP 的钩子(ADR-0028 第 12 节):读 ~/.vela/hooks.json,把规则挂到主 Agent 与每个干活 Agent 的事件实例上
     let hooks: HookMounting
+    /// 插件(ADR-0045):启动时起开着的,/reload 时重扫,退出时收进程
+    let plugins: PluginMounting
     /// 权限档与「始终允许」清单(ADR-0025):对话窗口上选档、设置页里撤销都经它;干活 Agent 读的是它手里的 `state`
     let permissionOptions: PermissionOptions
     /// 运行中重新加载配置(/reload):见 reloadConfiguration
@@ -339,7 +341,7 @@ final class AppEnvironment: ObservableObject {
         let startupRoutes = BuiltinRoutes.startup(workers: workerKinds)
         let routeLoader = RouteTableLoader(defaultTable: startupRoutes.table,
                                            userTableURL: VelaHome.url("routes.json"),
-                                           rules: startupRoutes.rules)
+                                           rules: startupRoutes.rules, completing: PluginRoutes.completing)
         self.routeLoader = routeLoader
         // 入口配置(triggers.json)与路由表共用一条重载队列(TriggerSources):启动时先读路由表,被采用再读入口配置;
         // hub 要拿表构造,这一次在主线程上同步读(与原先 routeLoader.reload() 同口径:监视器未开、队列空,只等读盘),
@@ -481,10 +483,19 @@ final class AppEnvironment: ObservableObject {
         // 别处同意了同一类:挂着的那张卡收掉、重新裁决
         permissionState.conversations.onChange { Task { @MainActor in approvals.recheckCovered() } }
         let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools)
+        let plugins = PluginMounting.live(hub: eventHub, secrets: secrets) { [chatFeed] text in
+            Task { @MainActor in chatFeed.addNotice(text) }
+        }
+        self.plugins = plugins
+        // 主 Agent 的工具目录:挂了插件的,插件动作接在它本机那几个前面(换配置时照这个重算)
+        let mainCatalog: @MainActor (AgentProfile) -> any ToolExecuting = { profile in
+            plugins.tools(for: profile, local: mainLocal, caller: .main, handle: { mainTools.currentHandle })
+        }
         let main = MainAgentRunner(
             profile: mainProfile,
             // 与干活 Agent 同一个接法:配置里挂了 MCP server 的,工具目录后面接上它的 MCP 工具,每轮开头按需拉起
-            model: brainModel, tools: mcp.tools(for: mainProfile, local: mainLocal), status: statusArbiter.presenter(for: .mainAgent), sound: sound,
+            model: brainModel, tools: mcp.tools(for: mainProfile, local: mainCatalog(mainProfile)),
+            status: statusArbiter.presenter(for: .mainAgent), sound: sound,
             tts: AVSpeechSynthesizerAdapter(),
             sessions: sessions, // 会话核心;重启后从这里接回上一场对话(ADR-0033 第 11.6 节)
             modelName: models.decisionModelName, feed: chatFeed,
@@ -506,7 +517,7 @@ final class AppEnvironment: ObservableObject {
                                         windowChanged: { [weak chatFeed] in chatFeed?.setContextWindow($0) })
         let agents = AgentAssembly(.init(
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
-            approvals: approvals, sessions: sessions, mcp: mcp, upgrade: upgrade,
+            approvals: approvals, sessions: sessions, mcp: mcp, plugins: plugins, upgrade: upgrade,
             releasePointing: { snapshotter.releasePointing() },
             clearScreenshots: { [pointingScreenshots] in pointingScreenshots.clear() }, archiver: memoryArchiver,
             power: PowerAssertionKeeper(asserting: IOKitPowerAssertion())))
@@ -558,7 +569,7 @@ final class AppEnvironment: ObservableObject {
         // 运行中重新加载(/reload,ADR-0031):MCP 重连、skill 重扫、干活 Agent 换 profile 与路由、主 Agent 换配置(下一轮生效)
         // 建在手机遥控的接线之前:手机来的 /reload 也走它
         let configReloader = ConfigReloader.live(mcp: mcp, hooks: hooks, makeWorker: makeWorker, agents: agents,
-                                                 mainLocal: mainLocal, triggers: triggers, routes: routeLoader,
+                                                 mainLocal: mainCatalog, triggers: triggers, routes: routeLoader, plugins: plugins,
                                                  conversations: permissionState.conversations)
         self.configReloader = configReloader
         // 手机遥控(ADR-0036):令牌落在这里,第一次打开「手机」页的开关才生成;上次退出时开着,启动就把监听打开。
@@ -611,12 +622,14 @@ final class AppEnvironment: ObservableObject {
             phoneCommandSource.forgetSkills()
             return summary
         }
-        Task { @MainActor [agents, taskBoardStartup, hooks] in
+        Task { @MainActor [agents, taskBoardStartup, hooks, plugins] in
             await triggers.startWatching()
             // hooks.json 的自动重读(ADR-0028 第 14 节):文件被外部改了不用再手动 /reload
             hooks.startWatching()
             await agents.start(after: taskBoardStartup)
             triggers.start()
+            // 插件报来的事要等两类 Agent 接上了才收(设计 c.5)
+            await plugins.start()
         }
         // Esc / 点按热键 = 停:收音中的会话关麦作废,主 Agent 停当前这一轮、清空两格;在跑的任务不受影响(4.4 第 7 条)
         // 装填着指点工具的时候 Esc 先卸下装填、不打断这一句(ADR-0019「Esc → 卸下」);没装填才是停

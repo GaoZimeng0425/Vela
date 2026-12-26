@@ -30,8 +30,9 @@ public actor EventHub {
     private var links: [String: NodeLink] = [:]
     /// 外部事件落库之前先过的一道(装配根给:把密钥换成引用,ADR-0040);节点产出的不过——那些字来自模型,本来就是引用
     private let preparing: Preparing?
-    /// 排在最后的那条外部事件:后到的等它落了库再轮到,先后不会因为谁准备得快而颠倒
-    private var lastIntake: Task<IntakeOutcome, Never>?
+    /// 每一路排在最后的那条外部事件:同一路后到的等它落了库再轮到,先后不会因为谁准备得快而颠倒;
+    /// 各路互不相等,一路上的大段正文不拖住别人的话
+    private var lastIntake: [String: Task<IntakeOutcome, Never>] = [:]
 
     public init(store: EventStore, routes: RouteTable = .empty, onProblem: @escaping ProblemHandler = { _ in },
                 preparing: Preparing? = nil) {
@@ -69,16 +70,19 @@ public actor EventHub {
         await submit(event, from: source, after: parent).recorded
     }
 
-    /// 外部入口,结果分三种:写进了、重复、拒收(行为与 receive 相同,只是不把后两种混成 nil)
+    /// 外部入口,结果分三种:写进了、重复、拒收(行为与 receive 相同,只是不把后两种混成 nil)。
+    /// `lane`:排哪一路,不给就按来源;几个发送方共用一个来源时(插件)按发送方分
     @discardableResult
-    public func submit(_ event: SourceEvent, from source: String, after parent: SubscriberEvent? = nil) async -> IntakeOutcome {
+    public func submit(_ event: SourceEvent, from source: String, after parent: SubscriberEvent? = nil,
+                       lane: String? = nil) async -> IntakeOutcome {
         guard let preparing else { return take(event, from: source, after: parent) }
-        let previous = lastIntake
+        let key = lane ?? source
+        let previous = lastIntake[key]
         let intake = Task {
             _ = await previous?.value
             return take(await preparing(event), from: source, after: parent)
         }
-        lastIntake = intake
+        lastIntake[key] = intake
         return await intake.value
     }
 

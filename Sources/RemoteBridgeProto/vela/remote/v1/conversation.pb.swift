@@ -75,6 +75,7 @@ public nonisolated enum Vela_Remote_V1_Source: SwiftProtobuf.Enum, Swift.CaseIte
   case schedule // = 4
   case task // = 5
   case phone // = 6
+  case plugin // = 7
   case UNRECOGNIZED(Int)
 
   public init() {
@@ -90,6 +91,7 @@ public nonisolated enum Vela_Remote_V1_Source: SwiftProtobuf.Enum, Swift.CaseIte
     case 4: self = .schedule
     case 5: self = .task
     case 6: self = .phone
+    case 7: self = .plugin
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -103,6 +105,7 @@ public nonisolated enum Vela_Remote_V1_Source: SwiftProtobuf.Enum, Swift.CaseIte
     case .schedule: return 4
     case .task: return 5
     case .phone: return 6
+    case .plugin: return 7
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -116,6 +119,7 @@ public nonisolated enum Vela_Remote_V1_Source: SwiftProtobuf.Enum, Swift.CaseIte
     .schedule,
     .task,
     .phone,
+    .plugin,
   ]
 
 }
@@ -975,7 +979,7 @@ nonisolated extension Vela_Remote_V1_ToolStatus: SwiftProtobuf._ProtoNameProvidi
 }
 
 nonisolated extension Vela_Remote_V1_Source: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0SOURCE_UNSPECIFIED\0\u{1}SOURCE_VOICE\0\u{1}SOURCE_TEXT\0\u{1}SOURCE_WEBHOOK\0\u{1}SOURCE_SCHEDULE\0\u{1}SOURCE_TASK\0\u{1}SOURCE_PHONE\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0SOURCE_UNSPECIFIED\0\u{1}SOURCE_VOICE\0\u{1}SOURCE_TEXT\0\u{1}SOURCE_WEBHOOK\0\u{1}SOURCE_SCHEDULE\0\u{1}SOURCE_TASK\0\u{1}SOURCE_PHONE\0\u{1}SOURCE_PLUGIN\0")
 }
 
 nonisolated extension Vela_Remote_V1_InputMark: SwiftProtobuf._ProtoNameProviding {

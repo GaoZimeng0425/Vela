@@ -28,6 +28,7 @@ final class AgentAssembly {
     private let sessions: AgentSessions
     /// MCP 这一路的接线:问题路由到主 Agent、任务收尾取事实交给池子(ADR-0018)
     private let mcp: MCPMounting?
+    private let plugins: PluginMounting?
     /// 主 Agent 侧系统插话的节流(窗口、成功才记的规矩见 `SteerThrottle`)
     private var steerThrottle = SteerThrottle()
     private let feed: ChatFeed
@@ -59,6 +60,8 @@ final class AgentAssembly {
         let sessions: AgentSessions
         /// MCP 这一路的接线(ADR-0018):任务收尾取这段时间的问题带进结果;nil = 不接(测试)
         var mcp: MCPMounting?
+        /// 插件的接线(ADR-0045):干活 Agent 的动作工具、插件节点;nil = 不接(测试)
+        var plugins: PluginMounting?
         /// 首次启动把旧记录转成事件日志(ADR-0033 第 6 节):在主 Agent 接回上一场对话之前做完,交回要在对话窗口里
         /// 各占一行的报告(没有旧记录、或转过一次了就是空)。nil = 不转(测试)
         var upgrade: Task<[String], Never>?
@@ -83,6 +86,7 @@ final class AgentAssembly {
         approvals = parts.approvals
         sessions = parts.sessions
         mcp = parts.mcp
+        plugins = parts.plugins
         feed = parts.feed
         archiver = parts.archiver
         clearScreenshots = parts.clearScreenshots
@@ -223,6 +227,9 @@ final class AgentAssembly {
             feed.addNotice("\(subject)这件事已经接连派出 \(count) 件,还在继续。不想让它再派,在它的卡上停掉。")
         }
         self.pool = pool
+        pool.plugins = plugins
+        pool.reissueOutcome = { event, parent in _ = await hub.receive(event, from: PluginRoutes.nodeID, after: parent) }
+        if let plugins { main.stepNotes = { await plugins.notes(for: .main) } }
         let reissue = Self.appFailureReissue(hub: hub)
         pool.reissueFailure = reissue
         tools.reissueFailure = reissue
@@ -237,6 +244,8 @@ final class AgentAssembly {
         tools.attach(port)
         port.onUserInput = { [weak pool] in pool?.resetPeerStreaks() }
         await hub.connect(MainAgentNode(port: port))
+        // 收结果的两类节点都接上了,才补上次没结果的动作、接插件节点
+        await plugins?.connect(to: hub, boundary: outcome.logBoundary)
         bridge.start(board: board)
         let changes = board.cardChanges()
         settling = Task { @MainActor [weak self] in

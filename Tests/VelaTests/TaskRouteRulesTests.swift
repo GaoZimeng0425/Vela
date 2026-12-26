@@ -101,8 +101,8 @@ struct TaskRouteRulesTests {
     @Test("produces 用通配声明也认(与 hub 同一套判定)")
     func producesWildcardAccepted() {
         let wild = table { table in
-            table.nodes["main"]?.produces = ["task.*"]
-            for kind in BuiltinRoutes.workerKinds { table.nodes[kind]?.produces = ["task.*"] }
+            table.nodes["main"]?.produces = ["task.*", "action.*"]
+            for kind in BuiltinRoutes.workerKinds { table.nodes[kind]?.produces = ["task.*", "action.*"] }
         }
         #expect(errors(wild).isEmpty)
     }

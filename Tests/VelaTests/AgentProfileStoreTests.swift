@@ -24,13 +24,21 @@ struct AgentProfileStoreTests {
         let draft = try AgentProfileFile.parse(Data(#"""
         {"summary": "管 Git 仓库", "systemPrompt": "你是……", "tools": ["run_script", "mcp__github__*"],
          "skills": ["commit-style", "pr"], "mcp": ["github", "fs-1"],
-         "observesScreen": false, "usesScreen": false, "maxConcurrent": 3}
+         "plugins": ["folder-watch"], "observesScreen": false, "usesScreen": false, "maxConcurrent": 3}
         """#.utf8)).get()
         #expect(draft == AgentProfileFile.Draft(
             summary: "管 Git 仓库", systemPrompt: "你是……", tools: .only(["run_script", "mcp__github__*"]),
-            skills: ["commit-style", "pr"], mcp: ["github", "fs-1"], observesScreen: false, usesScreen: false, maxConcurrent: 3))
+            skills: ["commit-style", "pr"], mcp: ["github", "fs-1"], plugins: ["folder-watch"],
+            observesScreen: false, usesScreen: false, maxConcurrent: 3))
         #expect(try AgentProfileFile.parse(#"{"tools": "all"}"#.data(using: .utf8)!).get().tools == .all)
         #expect(try AgentProfileFile.parse(#"{"tools": []}"#.data(using: .utf8)!).get().tools == .only([]))
+    }
+
+    @Test("只写 plugins 就行;名字写法不对的拒掉")
+    func pluginsOnly() throws {
+        let draft = try AgentProfileFile.parse(Data(#"{"plugins": ["folder-watch"]}"#.utf8)).get()
+        #expect(!draft.isBlank && draft.plugins == ["folder-watch"])
+        #expect(!AgentProfileFile.parse(Data(#"{"plugins": ["Bad Name"]}"#.utf8)).isSuccess)
     }
 
     @Test("都可省:空对象是空草稿;认不得的字段、类型不对、写法不对的,一次报全")
@@ -43,7 +51,7 @@ struct AgentProfileStoreTests {
         guard case .failure(let failure) = bad else { Issue.record("没拒"); return }
         let problems = failure.problems
         #expect(problems == [
-            "有认不得的字段「colour」(只认 maxConcurrent、mcp、observesScreen、skills、summary、systemPrompt、tools、usesScreen)",
+            "有认不得的字段「colour」(只认 maxConcurrent、mcp、observesScreen、plugins、skills、summary、systemPrompt、tools、usesScreen)",
             "summary 要是非空字符串,不超过 200 字(一句话说明这种活管什么)",
             "systemPrompt 要是非空字符串(整份系统提示词)",
             AgentProfileFile.toolsMessage,
@@ -125,7 +133,7 @@ struct AgentProfileStoreTests {
         #expect(loaded.problems == [
             "board.json:「board」是系统留着的名字,换一个",
             "notes.txt:只认 .json 文件,一个文件一种 agent",
-            "rewrite.json:有认不得的字段「colour」(只认 maxConcurrent、mcp、observesScreen、skills、summary、systemPrompt、tools、usesScreen)",
+            "rewrite.json:有认不得的字段「colour」(只认 maxConcurrent、mcp、observesScreen、plugins、skills、summary、systemPrompt、tools、usesScreen)",
         ])
         #expect(AgentProfileStore.load(from: dir.appendingPathComponent("nope")).profiles == AgentProfile.builtinWorkers)
         #expect(AgentProfileStore.reservedIDs.isSuperset(of: ["board", "app", "voice", "keyboard", "webhook", "schedule",

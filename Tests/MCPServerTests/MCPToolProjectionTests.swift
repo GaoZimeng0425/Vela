@@ -54,11 +54,18 @@ struct MCPToolProjectionTests {
             .spec == ToolSpec(name: "mcp__s__ping", description: "", parameters: []))
     }
 
+    @Test("说明的上限按字节:叠满组合符的一个字进不来,正常的中文不变短")
+    func descriptionBytes() throws {
+        let stacked = "a" + String(repeating: "\u{301}", count: 400_000)
+        let projection = MCPToolProjection.make(server: "s", tool: try tool(description: "看 " + stacked, schema: #"{"type": "object"}"#))
+        #expect(projection.spec.description == "看 ")
+    }
+
     @Test("说明太长的截短;JSON 提示太长的截短并带省略号")
     func truncates() throws {
         let long = String(repeating: "字", count: 2_000)
         let projection = MCPToolProjection.make(server: "s", tool: try tool(description: long, schema: #"{"type": "object"}"#))
-        #expect(projection.spec.description.count == MCPToolProjection.maxDescription)
+        #expect(projection.spec.description.utf8.count == MCPToolProjection.maxDescription)
         let properties = (1...40).map { "\"k\($0)\": {\"type\": \"string\", \"description\": \"\($0)\"}" }.joined(separator: ",")
         let big = MCPToolProjection.make(server: "s", tool: try tool(schema: #"{"type": "object", "properties": {"p": {"type": "object", "properties": {\#(properties)}}}}"#))
         let hint = big.spec.parameters[0].description

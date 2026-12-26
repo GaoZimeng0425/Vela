@@ -80,7 +80,7 @@ enum BuiltinRoutes {
             Route(from: "task.failed", to: TaskRouteRules.mainNodeID),
             Route(from: "task.undelivered", to: TaskRouteRules.mainNodeID),
         ]
-        return RouteTable(nodes: nodes, routes: routes)
+        return PluginRoutes.adding(to: RouteTable(nodes: nodes, routes: routes))
     }
 
     /// 只有内建干活 Agent 的默认表

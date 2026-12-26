@@ -14,6 +14,8 @@ public struct RouteTableLoad: Sendable, Equatable {
     public let table: RouteTable
     public let origin: Origin
     public let problems: [EventCoreProblem]
+    /// 这次读到的用户表被应用补过几行(见 `RouteTableLoader.completing`)
+    public var completed = false
 }
 
 /// 路由表加载器(ADR-0023 第 8 条):内建默认表 + 可选用户表(存在就整份替换,不逐条合并)+ app 规则。
@@ -25,13 +27,17 @@ public final class RouteTableLoader: @unchecked Sendable {
     public let userTableURL: URL?
     /// app 交来的规则(锁内读写;入口配置变了由 replaceRules 换)
     private var rules: [RouteRule]
+    /// 应用给的补全:用户表解码后、校验前过一道,把它没写的那部分按默认接上。默认表不过
+    private let completing: @Sendable (RouteTable) -> RouteTable
     private let lock = NSLock()
     private var lastValid: RouteTable
     /// 监视器上次看到的用户表指纹(nil = 还没看过);指纹没变的目录事件不读文件
     private var lastSeen: FileFingerprint?
     private var watcher: DirectoryWatcher?
 
-    public init(defaultTable: RouteTable, userTableURL: URL?, rules: [RouteRule] = []) {
+    public init(defaultTable: RouteTable, userTableURL: URL?, rules: [RouteRule] = [],
+                completing: @escaping @Sendable (RouteTable) -> RouteTable = { $0 }) {
+        self.completing = completing
         self.builtin = defaultTable
         self.userTableURL = userTableURL
         self.rules = rules
@@ -139,21 +145,22 @@ public final class RouteTableLoader: @unchecked Sendable {
                                   problems: RouteValidator.validate(builtin, rules: rules))
         }
         let name = userTableName
-        let candidate: RouteTable
+        let written: RouteTable
         do {
-            candidate = try JSONDecoder().decode(RouteTable.self, from: content)
+            written = try JSONDecoder().decode(RouteTable.self, from: content)
         } catch {
             return RouteTableLoad(table: lastValid, origin: .previous, problems: [
                 .error("用户路由表 \(name) 读不出(\(Self.describe(error)))"),
             ])
         }
+        let candidate = completing(written)
         let problems = RouteValidator.validate(candidate, rules: rules)
         guard !problems.contains(where: { $0.severity == .error }) else {
             // 「没采用、沿用上一份」由 origin == .previous 表达,提示文字由组装根按它拼
             return RouteTableLoad(table: lastValid, origin: .previous, problems: problems)
         }
         lastValid = candidate
-        return RouteTableLoad(table: candidate, origin: .user, problems: problems)
+        return RouteTableLoad(table: candidate, origin: .user, problems: problems, completed: candidate != written)
     }
 
     private static func describe(_ error: Error) -> String {

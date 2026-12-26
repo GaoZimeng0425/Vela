@@ -308,11 +308,20 @@ public final class EventStore: Sendable {
     /// 通配写成区间条件(> "前缀." 且 < "前缀/",'/' 是 '.' 的下一个字符)以走 type 索引,
     /// 按字节比较,不受字素计数影响。
     public func events(ofType pattern: String) throws -> EventQueryResult {
-        if let prefix = TypePattern.wildcardPrefix(pattern) {
-            let upper = String(prefix.dropLast()) + "/"
-            return try query("WHERE type > ? AND type < ?", [prefix, upper])
-        }
-        return try query("WHERE type = ?", [pattern])
+        let (condition, arguments) = Self.typeCondition(pattern)
+        return try query("WHERE \(condition)", arguments)
+    }
+
+    private static func typeCondition(_ pattern: String) -> (String, StatementArguments) {
+        guard let prefix = TypePattern.wildcardPrefix(pattern) else { return ("type = ?", [pattern]) }
+        return ("type > ? AND type < ?", [prefix, String(prefix.dropLast()) + "/"])
+    }
+
+    /// 这类事件的编号(subject),不读正文:只要编号时,几百兆的正文不必进内存
+    public func subjects(ofType pattern: String) throws -> Set<String> {
+        let (condition, arguments) = Self.typeCondition(pattern)
+        let sql = "SELECT subject FROM event WHERE \(condition) AND subject IS NOT NULL"
+        return try db.read { try String.fetchSet($0, sql: sql, arguments: arguments) }
     }
 
     /// 按根事件序号:一次完整流转

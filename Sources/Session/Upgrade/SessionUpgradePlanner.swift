@@ -154,7 +154,7 @@ enum SessionUpgradePlanner {
         switch source {
         case .voice, .text, .phone:
             return .user
-        case .task, .webhook, .schedule:
+        case .task, .webhook, .schedule, .plugin:
             return .unknown(kind: "vela/event", fields: .object([
                 "kind": .string("vela/event"), "input": .string(id), "feed": .string(source.rawValue),
             ]))

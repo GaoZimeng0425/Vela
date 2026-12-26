@@ -80,6 +80,14 @@ struct EntryEventTextTests {
         #expect(EntryEventText.sanitized("a\u{7}b\u{202E}c\u{2066}d\u{200F}e\tf\r\ng\u{2028}h\u{85}i") == "abcde\tf\ng\nhi")
     }
 
+    @Test("超过上限的 JSON 先截再排版:不为要丢掉的部分排版")
+    func truncatesBeforeLayout() throws {
+        let numbers = JSON.object(["a": .array(Array(repeating: .number(1), count: 40_000))])
+        let material = try #require(EntryEventText.material(webhook(numbers)))
+        #expect(material.contains(#"{"a":[1,1,1,"#))
+        #expect(material.contains("字节超过上限"))
+    }
+
     @Test("超过 32 KiB 截断:不切断字符,围栏外注明省略的字节数")
     func truncation() throws {
         let text = String(repeating: "汉", count: 20_000) // 每字 3 字节,共 60000

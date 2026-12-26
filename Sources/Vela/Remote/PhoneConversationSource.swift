@@ -310,6 +310,7 @@ final class PhoneConversationSource: RemoteConversationSource {
         case .webhook: .webhook
         case .schedule: .schedule
         case .task: .task
+        case .plugin: .plugin
         }
     }
 

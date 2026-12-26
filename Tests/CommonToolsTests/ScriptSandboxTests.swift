@@ -1,6 +1,7 @@
 import AgentCore
 import Foundation
 import ProcessRunner
+import Synchronization
 import Testing
 import TestTempRoot
 import TestWaits
@@ -116,6 +117,32 @@ struct ScriptSandboxTests {
         }
         // 多出来的这一行内核认:命令照常跑
         #expect(try await run("echo ok", on: sandboxedRunner(home: home)).output.contains("ok"))
+    }
+
+    @Test("插件的常驻进程用的封写表也不许打开应用:借另一个应用就跑出沙箱了;内核认这份规则")
+    func writeSandboxDeniesLaunchingApps() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let profile = WriteSandbox.profile(home: home, denying: [home.appendingPathComponent("a")],
+                                           allowing: [home.appendingPathComponent("a/b")])
+        #expect(profile.contains("(deny lsopen)"))
+        // 不真发 AppleEvent 去试:会在用户机器上弹「自动化」授权框
+        #expect(profile.contains("(deny appleevent-send)"))
+        #expect(await WriteSandbox.isUsable(profile))
+    }
+
+    @Test("探沙箱:超时这种没结论的不记,下次再探;有结论的只探一次")
+    func usabilityCache() async {
+        let answers = Mutex<[Bool?]>([nil, true, false])
+        let probe: @Sendable (String) async -> Bool? = { _ in answers.withLock { $0.removeFirst() } }
+        let unsure = "usability-\(UUID().uuidString)"
+        #expect(await WriteSandbox.isUsable(unsure, probing: probe) == false)
+        #expect(await WriteSandbox.isUsable(unsure, probing: probe) == true)
+        #expect(await WriteSandbox.isUsable(unsure, probing: probe) == true)
+        let broken = "usability-\(UUID().uuidString)"
+        #expect(await WriteSandbox.isUsable(broken, probing: probe) == false)
+        #expect(await WriteSandbox.isUsable(broken, probing: probe) == false)
+        #expect(answers.withLock { $0.isEmpty })
     }
 
     @Test("Vela 的偏好文件写不进(权限档存在里面)")
