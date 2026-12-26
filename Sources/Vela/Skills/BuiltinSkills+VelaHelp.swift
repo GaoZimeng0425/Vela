@@ -19,7 +19,7 @@ extension BuiltinSkills {
     - 定时与 Webhook:到点或外部请求进来时叫醒主 Agent,在设置「Webhook 与定时」页管。
     - MCP(接外部工具)、skill(固定做法,消息里写 $名字 点名)、钩子(循环节点上跑命令):设置「Agent 配置」页。
     - 插件:常驻进程报事、提供动作。
-    - 权限三档(输入框下方切):只读规划(只看和开应用)、标准(要确认的动作弹审批卡)、自动放行(不问)。
+    - 权限三档(输入框下方切):只读规划(只看和开应用)、标准(要确认的动作弹审批卡)、自动放行(只有改 Vela 自己的配置才问)。
     - 审批卡:拒绝、始终允许(永久,设置「始终允许」页可撤)、本次一直同意(到这场对话结束)、放行;30 分钟不答按拒绝。
     - 对话窗口的命令:`/new` `/resume` `/stop` `/compact` `/settings` `/permission` `/model` `/effort low` `/effort high` `/effort max`
       `/mcp` `/skills` `/tasks` `/pin` `/reload`。
@@ -42,15 +42,16 @@ extension BuiltinSkills {
     ## 你自己怎么改配置
     - 定时:用 `schedule_create`、`schedule_list`、`schedule_view`、`schedule_edit`,不手改文件(它们另写 date、paused、by 三个字段)。
     - 其余:用 `run_script` 改 ~/.vela。写 mcp.json、hooks.json、plugins/ 要用户同意,自动放行档也问。只读规划档跑不了命令。
-    - 先读原文件,只动要改的那项,其余与 ${keychain} 原样保留。认不得的字段会让整份不采用。新建 mcp.json、triggers.json 后 chmod 600。
+    - 先读原文件,只动要改的那项,其余与 ${keychain} 原样保留。认不得的字段会让整份不采用。mcp.json、triggers.json 写完确认权限是 600(整份替换会丢)。
 
     ## 示例
-    名字:1–32 个小写字母、数字、- 或 _,以字母或数字开头。
+    名字:1–32 个小写字母、数字或 -,以字母或数字开头;webhook、定时、MCP server、agent 还能用 _,skill 和插件不行(skill 名带 _ 会被直接跳过,不报错)。
 
-    triggers.json。Webhook 地址 http://127.0.0.1:47800/webhook/名字,头 X-Vela-Signature: sha256=正文的 HMAC-SHA256,
-    密钥至少 16 字符(`openssl rand -hex 32`)。定时写 at("09:00",可加 weekdays,1 = 周一)或 every("30m"、"2h",5 分钟到 24 小时)。
+    triggers.json。Webhook 用 POST 发到 http://127.0.0.1:47800/webhook/名字(端口可用 port 改),两个头都要带:
+    X-Vela-Delivery: 每次不同的串(重复的当同一件),X-Vela-Signature: sha256=正文的 HMAC-SHA256(十六进制);GitHub 自带的两个同类头也认。
+    密钥至少 16 字符,每个 webhook 现生成一个(`openssl rand -hex 32`),别用示例里的字。定时写 at("09:00",可加 weekdays,1 = 周一)或 every("30m"、"2h",5 分钟到 24 小时)。
     ```json triggers.json
-    {"webhooks": [{"name": "ci", "title": "CI", "instruction": "看看这次构建要不要处理", "secret": "REPLACE_WITH_openssl_rand_hex_32"}],
+    {"webhooks": [{"name": "ci", "title": "CI", "instruction": "看看这次构建要不要处理", "secret": "<随机串>"}],
      "schedules": [{"name": "brief", "instruction": "整理今天的日程", "at": "09:00", "weekdays": [1, 2, 3, 4, 5]}]}
     ```
 
@@ -67,9 +68,12 @@ extension BuiltinSkills {
     ```json agents/main.json
     {"mcp": ["files"]}
     ```
-    新的干活 Agent 必写 summary 与 systemPrompt。还可写 tools(数组或 "all")、skills、mcp、plugins、observesScreen、usesScreen、maxConcurrent。
+    新的干活 Agent 必写 summary(200 字内)与 systemPrompt。还可写 tools(数组或 "all")、skills、mcp、plugins、
+    observesScreen(true、false 或 "onDemand")、usesScreen、maxConcurrent(1–8,main.json 不能写)。
+    不碰屏幕的写上 usesScreen: false、observesScreen: false,否则会占着屏幕让别的任务排队。已有 routes.json 的,要把新 agent 也补进去,不然派不到。
     ```json agents/git.json
-    {"summary": "管 Git 仓库:提交、看改动", "systemPrompt": "你负责 Git 仓库的活,做完用一两句说结果。", "tools": ["run_script"], "skills": ["commit-style"]}
+    {"summary": "管 Git 仓库:提交、看改动", "systemPrompt": "你负责 Git 仓库的活,做完用一两句说结果。", "tools": ["run_script"], "skills": ["commit-style"],
+     "usesScreen": false, "observesScreen": false}
     ```
 
     skills/名字.md,name 与文件名一致;同名的盖过自带的。
@@ -131,7 +135,8 @@ extension BuiltinSkills {
     - mcp.json 的 env、headers 也能写 ${变量名},取 Vela 进程的环境变量;从访达启动的应用拿不到终端里 export 的变量。
 
     ## 改了没生效
-    1. 写错或权限不对会沿用上一份,原因列在对应设置页上(routes.json 看弹出的提示)。
+    1. 写错或权限不对:triggers.json、mcp.json、hooks.json、routes.json 沿用上一份;agents/ 里坏的那份不采用(覆盖内建的退回内建,新定义的就没有了);坏的 skill 不加载。
+       原因列在对应设置页上;routes.json 看弹出的提示,插件看 `/reload` 的摘要。
     2. 权限不对:`chmod 600 ~/.vela/mcp.json`(或 triggers.json)。
     3. 查 JSON 写法与多余字段;按上表等下一件任务,或发 `/reload`。
     """#

@@ -7,6 +7,7 @@ import Session
 import Testing
 import TestTempRoot
 @testable import Plugins
+@testable import StatusSurface
 @testable import Vela
 
 /// 随应用自带的 vela-help(ADR-0030 第 4 节):各处取得到、同名用户优先;正文里的示例与名字对着代码查,过时了就红。
@@ -48,9 +49,9 @@ struct BuiltinSkillTests {
         #expect(broken.problem(for: "vela-help") != nil)
     }
 
-    @Test("正文不超过 6000 字,说明不超过开放标准的上限")
+    @Test("正文不超过 6500 字,说明不超过开放标准的上限")
     func size() {
-        #expect(body.count <= 6_000)
+        #expect(body.count <= 6_500)
         #expect(BuiltinSkills.velaHelp.description.count <= SkillLibrary.maxDescriptionLength)
     }
 
@@ -81,6 +82,12 @@ struct BuiltinSkillTests {
         Data(try #require(examples[name], "正文里没有 \(name) 的示例").utf8)
     }
 
+    /// triggers.json 的示例,占位的密钥换成够长的
+    private func triggersWithSecret() throws -> Data {
+        let text = String(decoding: try example("triggers.json"), as: UTF8.self)
+        return Data(text.replacingOccurrences(of: "<随机串>", with: String(repeating: "a", count: 32)).utf8)
+    }
+
     @Test("示例一个不多一个不少:加了新示例要在这里接上解析")
     func exampleList() {
         #expect(Set(examples.keys) == [
@@ -91,7 +98,9 @@ struct BuiltinSkillTests {
 
     @Test("triggers.json、mcp.json、hooks.json 的示例被各自的解析器接受")
     func configExamples() throws {
-        let triggers = try TriggerConfig.parse(example("triggers.json")).get()
+        // 占位的密钥故意短于下限:照抄整份会被拒,不会建出一个密钥人人知道的 webhook
+        #expect(throws: TriggerConfigErrors.self) { try TriggerConfig.parse(example("triggers.json")).get() }
+        let triggers = try TriggerConfig.parse(triggersWithSecret()).get()
         #expect(triggers.webhooks.count == 1 && triggers.schedules.count == 1)
         #expect(try MCPConfig.parse(example("mcp.json")).get().servers.count == 2)
         #expect(try HookConfig.parse(example("hooks.json")).get().rules.count == 1)
@@ -109,7 +118,7 @@ struct BuiltinSkillTests {
     func routesExample() throws {
         let written = try JSONDecoder().decode(RouteTable.self, from: example("routes.json"))
         let table = PluginRoutes.completing(written)
-        let triggers = try TriggerConfig.parse(example("triggers.json")).get()
+        let triggers = try TriggerConfig.parse(triggersWithSecret()).get()
         let problems = RouteValidator.validate(table, rules: BuiltinRoutes.routeRules(for: triggers).all)
         #expect(problems.filter { $0.severity == .error }.isEmpty, "\(problems)")
 
@@ -162,6 +171,22 @@ struct BuiltinSkillTests {
         let known = MainAgentToolName.all.union([RunScriptTool().name]).union(schedule)
         // 反引号里带下划线的小写词当工具名查
         #expect(try matches("`([a-z]+(?:_[a-z]+)+)`").subtracting(known) == [])
-        for mode in PermissionMode.allCases { #expect(body.contains(mode.title), "\(mode.title)") }
+        for mode in PermissionMode.allCases { #expect(body.contains("\(mode.title)("), "\(mode.title)") }
+    }
+
+    @Test("审批卡写到的按钮与卡上的一样,一个不多一个不少")
+    func approvalButtons() throws {
+        let line = try #require(body.components(separatedBy: "\n").first { $0.hasPrefix("- 审批卡:") })
+        let listed = line.dropFirst("- 审批卡:".count).prefix { $0 != ";" && $0 != "。" }
+        let names = listed.replacingOccurrences(of: "\\([^)]*\\)", with: "", options: .regularExpression)
+            .components(separatedBy: "、")
+        #expect(names == GateButton.Role.allCases.map(\.title))
+    }
+
+    @Test("Webhook 必带的两个头都写到了")
+    func webhookHeaders() throws {
+        for fields in [WebhookRequest.deliveryFields, WebhookRequest.signatureFields] {
+            #expect(body.lowercased().contains(try #require(fields.first)), "\(fields)")
+        }
     }
 }
