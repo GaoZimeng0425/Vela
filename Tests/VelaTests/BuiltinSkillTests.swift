@@ -117,7 +117,7 @@ struct BuiltinSkillTests {
     @Test("routes.json 的示例过得了校验,去处与默认表一样")
     func routesExample() throws {
         let written = try JSONDecoder().decode(RouteTable.self, from: example("routes.json"))
-        let table = PluginRoutes.completing(written)
+        let table = ScheduleRoutes.completing(PluginRoutes.completing(written))
         let triggers = try TriggerConfig.parse(triggersWithSecret()).get()
         let problems = RouteValidator.validate(table, rules: BuiltinRoutes.routeRules(for: triggers).all)
         #expect(problems.filter { $0.severity == .error }.isEmpty, "\(problems)")
@@ -166,9 +166,8 @@ struct BuiltinSkillTests {
 
     @Test("提到的工具名与权限档名都在")
     func toolAndModeNames() throws {
-        // 定时的四个工具由 feature/schedule-tools 定义,合进来之后换成代码里的常量
-        let schedule: Set<String> = ["schedule_create", "schedule_list", "schedule_view", "schedule_edit"]
-        let known = MainAgentToolName.all.union([RunScriptTool().name]).union(schedule)
+        // `all` 是只读规划档也给的那些,建与改定时的另加
+        let known = MainAgentToolName.all.union([MainAgentToolName.scheduleCreate, MainAgentToolName.scheduleEdit, RunScriptTool().name])
         // 反引号里带下划线的小写词当工具名查
         #expect(try matches("`([a-z]+(?:_[a-z]+)+)`").subtracting(known) == [])
         for mode in PermissionMode.allCases { #expect(body.contains("\(mode.title)("), "\(mode.title)") }

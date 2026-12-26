@@ -6,7 +6,7 @@ extension BuiltinSkills {
     name: vela-help
     description: Vela 自己的使用与配置说明。用户问到 Vela 本身(能做什么、怎么用、设置在哪、权限)、要接 MCP、加定时、Webhook、skill、钩子、插件或新 agent、或问配置为什么没生效时,先取它。
     ---
-    照它回答关于 Vela 的问题。这里没写的就说不知道,不要猜,不要编字段或页面。
+    照它回答关于 Vela 的问题。没写的就说不知道,不要编字段或页面。
 
     ## 能做什么、怎么开始
     - 说话:按住 Agent 热键说,或用免提切换。热键默认没有,在设置「热键」页录。Esc 停当前这一轮。
@@ -16,11 +16,12 @@ extension BuiltinSkills {
     - 操作电脑:看屏、点击、打字、开应用、跑命令,先在设置「权限」页授权。说话时能用图钉、圈选、截图指给它看。
     - 派活:重活交给干活 Agent 后台做,任务卡与任务面板看进度、停任务。
     - 记忆:说「记住……」就记下,「忘掉」就删;问以前的事会去翻记录。
-    - 定时与 Webhook:到点或外部请求进来时叫醒主 Agent,在设置「Webhook 与定时」页管。
+    - 定时与 Webhook:到点或外部请求进来时叫醒主 Agent,在设置「Webhook 与定时」页管。定时直接说就建。
     - MCP(接外部工具)、skill(固定做法,消息里写 $名字 点名)、钩子(循环节点上跑命令):设置「Agent 配置」页。
     - 插件:常驻进程报事、提供动作。
-    - 权限三档(输入框下方切):只读规划(只看和开应用)、标准(要确认的动作弹审批卡)、自动放行(只有改 Vela 自己的配置才问)。
-    - 审批卡:拒绝、始终允许(永久,设置「始终允许」页可撤)、本次一直同意(到这场对话结束)、放行;30 分钟不答按拒绝。
+    - 权限三档(输入框下方切):只读规划(只看和开应用)、标准(要确认的动作弹审批卡)、自动放行(只有高危动作才问)。
+    - 审批卡:拒绝、始终允许(同类以后都不问,设置「始终允许」页可撤)、允许(只这一次);30 分钟不答按拒绝。
+      高危每次都问,卡上没有「始终允许」:发送、删除、付款、改系统、往外传、改写远端、看不清的命令。
     - 对话窗口的命令:`/new` `/resume` `/stop` `/compact` `/settings` `/permission` `/model` `/effort low` `/effort high` `/effort max`
       `/mcp` `/skills` `/tasks` `/pin` `/reload`。
 
@@ -40,8 +41,8 @@ extension BuiltinSkills {
     模型与 key(设置「模型」页)、思考强度、权限档、热键不在这些文件里,只能在界面上改。
 
     ## 你自己怎么改配置
-    - 定时:用 `schedule_create`、`schedule_list`、`schedule_view`、`schedule_edit`,不手改文件(它们另写 date、paused、by 三个字段)。
-    - 其余:用 `run_script` 改 ~/.vela。写 mcp.json、hooks.json、plugins/ 要用户同意,自动放行档也问。只读规划档跑不了命令。
+    - 定时:用 `schedule_create`、`schedule_list`、`schedule_view`、`schedule_edit`(改、暂停、删),不手改文件。只读规划档只能列和看。
+    - 其余:用 `run_script` 改 ~/.vela。写 mcp.json、hooks.json、plugins/ 算高危,每次都问用户。只读规划档跑不了命令。
     - 先读原文件,只动要改的那项,其余与 ${keychain} 原样保留。认不得的字段会让整份不采用。mcp.json、triggers.json 写完确认权限是 600(整份替换会丢)。
 
     ## 示例
@@ -49,9 +50,10 @@ extension BuiltinSkills {
 
     triggers.json。Webhook 用 POST 发到 http://127.0.0.1:47800/webhook/名字(端口可用 port 改),两个头都要带:
     X-Vela-Delivery: 每次不同的串(重复的当同一件),X-Vela-Signature: sha256=正文的 HMAC-SHA256(十六进制);GitHub 自带的两个同类头也认。
-    密钥至少 16 字符,每个 webhook 现生成一个(`openssl rand -hex 32`),别用示例里的字。定时写 at("09:00",可加 weekdays,1 = 周一)或 every("30m"、"2h",5 分钟到 24 小时)。
+    密钥至少 16 字符,每个 webhook 现生成一个(`openssl rand -hex 32`)。
+    定时写 at("09:00",可加 weekdays,1 = 周一;或加 date "2027-01-08",只响那一次)或 every("30m"、"2h",5 分钟到 24 小时);paused: true 是暂停。
     ```json triggers.json
-    {"webhooks": [{"name": "ci", "title": "CI", "instruction": "看看这次构建要不要处理", "secret": "<随机串>"}],
+    {"webhooks": [{"name": "ci", "title": "CI", "instruction": "看看构建要不要处理", "secret": "<随机串>"}],
      "schedules": [{"name": "brief", "instruction": "整理今天的日程", "at": "09:00", "weekdays": [1, 2, 3, 4, 5]}]}
     ```
 
@@ -72,7 +74,7 @@ extension BuiltinSkills {
     observesScreen(true、false 或 "onDemand")、usesScreen、maxConcurrent(1–8,main.json 不能写)。
     不碰屏幕的写上 usesScreen: false、observesScreen: false,否则会占着屏幕让别的任务排队。已有 routes.json 的,要把新 agent 也补进去,不然派不到。
     ```json agents/git.json
-    {"summary": "管 Git 仓库:提交、看改动", "systemPrompt": "你负责 Git 仓库的活,做完用一两句说结果。", "tools": ["run_script"], "skills": ["commit-style"],
+    {"summary": "管 Git 仓库:提交、看改动", "systemPrompt": "你负责 Git 仓库的活。", "tools": ["run_script"], "skills": ["commit-style"],
      "usesScreen": false, "observesScreen": false}
     ```
 
@@ -91,7 +93,7 @@ extension BuiltinSkills {
     {"hooks": {"agent/turn-end": [{"command": "cat >> ~/vela-turns.log", "timeout": 5}]}}
     ```
 
-    routes.json 决定事件交给谁,它整份替换默认表,没必要别建。下面等同默认表;自己加的干活 Agent 照 desktop 补。
+    routes.json 决定事件交给谁,它整份替换默认表,没必要别建。下面等同默认表(没写的定时工具与插件几行会自动补);自己加的干活 Agent 照 desktop 补。
     让某个 Webhook 也直接给 desktop:desktop 的 consumes 加 "webhook.*",再加一条 webhook.名字 → desktop 的路由。
     ```json routes.json
     {"nodes":{
