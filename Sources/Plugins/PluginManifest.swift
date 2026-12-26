@@ -34,6 +34,27 @@ public struct PluginProcessSpec: Sendable, Equatable {
     }
 }
 
+extension PluginManifest {
+    /// 打开之前给人看的:环境变量、命令、参数照清单原样写(这里没有用户的真值,也就不抹);
+    /// 用到的参数有默认值的,每个另起一行写明。命令里的换行显示成 ⏎,清单伪造不出这样的一行
+    public func shownCommand(_ spec: PluginProcessSpec) -> String {
+        let variables = spec.environment.sorted { $0.key < $1.key }
+        let words = variables.map { "\($0.key)=\($0.value)" } + [spec.command] + spec.arguments
+        var keys: [String] = []
+        for text in variables.map(\.value) + [spec.command] + spec.arguments {
+            for case let .reference(name, _) in PluginTemplate.segments(text) where !PluginTemplate.isBuiltin(name) {
+                let key = PluginTemplate.configKey(name) ?? name
+                if !keys.contains(key) { keys.append(key) }
+            }
+        }
+        let defaults = keys.compactMap { key -> String? in
+            guard let text = parameters.first(where: { $0.key == key })?.defaultValue?.text, !text.isEmpty else { return nil }
+            return "\(PluginText.commandLine(key, [])) 没填时是:\(PluginText.commandLine(text, []))"
+        }
+        return ([PluginText.commandLine(words[0], Array(words.dropFirst()))] + defaults).joined(separator: "\n")
+    }
+}
+
 /// inputSchema 是 JSON 原文:这个模块不认识 MCP,变成工具是应用层的事
 public struct PluginAction: Sendable, Equatable {
     public let name: String

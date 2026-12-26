@@ -65,6 +65,12 @@ public struct PluginParameter: Sendable, Equatable {
     public let maximum: Double?
     public let options: [String]?
 
+    /// 值已经在钥匙串里的,清单现在怎么说都按敏感的对待
+    public func markedSensitive() -> PluginParameter {
+        PluginParameter(key: key, type: type, title: title, summary: summary, required: required, sensitive: true,
+                        multiple: multiple, defaultValue: defaultValue, minimum: minimum, maximum: maximum, options: options)
+    }
+
     /// 清单里用了、但没声明的 ${变量}:带默认值的选填,没有的必填;是什么不知道,一律当密钥存
     static func undeclared(_ name: String, defaultText: String? = nil) -> PluginParameter {
         PluginParameter(

@@ -40,8 +40,12 @@ enum PluginOverview {
     static func info(_ plugin: InstalledPlugin, _ live: Live) -> PluginInfo {
         let manifest = plugin.manifest
         let record = plugin.record
-        let sensitive = manifest.flatMap { manifest in record.map { PluginSaving.sensitiveKeys(manifest, $0) } } ?? []
-        let values = (record?.values ?? [:]).filter { !sensitive.contains($0.key) && $0.value.text != ConfigSecrets.mark }
+        let sensitive = (manifest.flatMap { manifest in record.map { PluginSaving.sensitiveKeys(manifest, $0) } } ?? [])
+            .union(live.keychain.values.keys)
+        // 只给清单里声明了、又不敏感的:state.json 里别的东西可能是手写的密钥;多给了设置页原样交回来也存不了
+        let declared = manifest?.parameters ?? []
+        let open = Set(declared.map(\.key)).subtracting(sensitive)
+        let values = (record?.values ?? [:]).filter { open.contains($0.key) && $0.value.text != ConfigSecrets.mark }
         let stored = sensitive.filter { key in
             let text = record?.values[key]?.text ?? ""
             return text == ConfigSecrets.mark ? live.keychain.values[key] != nil : !text.isEmpty
@@ -52,11 +56,11 @@ enum PluginOverview {
             summary: manifest?.summary ?? "", enabled: record?.enabled ?? false, state: state(plugin, live),
             problem: problem(plugin).map(live.redact),
             isUsable: !plugin.nothingUsable && manifest?.services.isEmpty != true, review: review(plugin), fingerprint: manifest?.fingerprint,
-            commands: manifest?.services.map { live.redact(command($0)) } ?? [],
+            commands: manifest.map { manifest in manifest.services.map(manifest.shownCommand) } ?? [],
             actions: manifest?.services.flatMap(\.actions).map {
                 PluginActionInfo(name: $0.name, summary: $0.summary, suggested: $0.suggested)
             } ?? [],
-            parameters: manifest?.parameters ?? [], values: values, stored: stored,
+            parameters: declared.map { sensitive.contains($0.key) ? $0.markedSensitive() : $0 }, values: values, stored: stored,
             reportInstruction: record?.reportInstruction, agents: live.agents, notes: notes.map(live.redact))
     }
 
@@ -86,15 +90,5 @@ enum PluginOverview {
             guard case .failed(let failure)? = live.state else { return live.state ?? .off }
             return .failed(PluginFailure(reason: live.redact(failure.reason), retryAt: failure.retryAt, attempt: failure.attempt))
         }
-    }
-
-    /// 认可的是命令连同环境变量,给人看的也要带上;看不见的控制字符换掉
-    private static func command(_ spec: PluginProcessSpec) -> String {
-        let variables = spec.environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value) " }.joined()
-        let shown = variables.unicodeScalars.map { scalar -> Character in
-            [.control, .format, .lineSeparator, .paragraphSeparator].contains(scalar.properties.generalCategory)
-                ? " " : Character(scalar)
-        }
-        return String(shown) + spec.commandLine
     }
 }
