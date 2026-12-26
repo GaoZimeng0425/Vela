@@ -23,7 +23,7 @@ struct SamplePlugins: PluginControlling {
                                      plugin("gmail", "Gmail", enabled: false, state: .off, review: .firstOpen),
                                      plugin("github", "GitHub", enabled: false, state: .off, review: .commandsChanged),
                                      plugin("calendar", "日历", enabled: false, state: .off),
-                                     plugin("notion", "Notion", enabled: false, state: .off, parameters: parameters, stored: []),
+                                     plugin("notion", "Notion", enabled: false, state: .needsConfig(missing: ["token"]), parameters: parameters, stored: []),
                                  ]),
             PluginRepositoryInfo(id: .folder("/Users/me/plugins"), title: "plugins", commit: nil, plugins: [
                 plugin("starting", "刚启动", state: .launched(at: Date().addingTimeInterval(3600), lostAt: nil)),

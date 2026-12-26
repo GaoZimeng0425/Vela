@@ -42,7 +42,6 @@ struct PluginDialog: View {
     private var problems: [String] {
         draft.problems(plugin.parameters, stored: plugin.stored, kind: PluginPaths.kind)
             + (model.changedSinceOpened(plugin) ? ["要跑的东西刚变了,关掉重新看一眼"] : [])
-            + (failure.map { [$0] } ?? [])
     }
 
     var body: some View {
@@ -51,7 +50,7 @@ struct PluginDialog: View {
                     cancel: { dismiss() }, save: { Task { await confirm() } },
                     sectioned: true, nextStep: plugin.problem,
                     confirmTitle: Self.confirmTitle(review: plugin.review, enables: enables),
-                    confirmsOnReturn: plugin.review == nil) {
+                    confirmsOnReturn: plugin.review == nil, failure: failure) {
             PluginDialogSections(plugin: plugin, agents: agents, draft: $draft, log: log,
                                  restart: { Task { await restart() } })
         }
@@ -103,7 +102,6 @@ struct PluginDialogSections: View {
         Section {
             Text([plugin.summary, plugin.version ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
                 .foregroundStyle(SurfaceColors.secondaryText)
-            if let problem = plugin.problem { Warning(problem) }
             ForEach(plugin.notes, id: \.self) { Warning($0) }
         }
     }

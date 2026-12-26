@@ -25,11 +25,9 @@ struct PluginStatusText: Equatable {
         case .commandsChanged: return PluginStatusText("要跑的命令变了,打开看一眼", .attention)
         case nil: break
         }
-        guard plugin.enabled else {
-            if plugin.state != .off { return PluginStatusText("正在停止…", .quiet) }
-            let missing = plugin.missingRequired.count
-            return missing > 0 ? needsParameters(missing) : PluginStatusText("已关闭", .quiet)
-        }
+        // 关着又缺参数的,后台给的就是 needsConfig:先认它
+        if case .needsConfig(let missing) = plugin.state { return needsParameters(missing.count) }
+        guard plugin.enabled else { return PluginStatusText("已关闭", .quiet) }
         switch plugin.state {
         case .off: return PluginStatusText("正在启动…", .quiet)
         case .needsConfig(let missing): return needsParameters(missing.count)
@@ -41,8 +39,27 @@ struct PluginStatusText: Equatable {
         }
     }
 
+    /// 这句话接下来怎么变。一个仓库能有几十行,不会变的不挂定时器
+    enum Pace: Equatable {
+        case still
+        case once(Date)
+        case everySecond
+    }
+
+    static func pace(of plugin: PluginInfo, now: Date) -> Pace {
+        guard plugin.enabled, plugin.problem == nil, plugin.review == nil else { return .still }
+        switch plugin.state {
+        case .failed(let failure): return failure.retryAt == nil ? .still : .everySecond
+        case .launched(let at, nil):
+            // 多给一点:正好落在边界上时浮点误差会让它还算「正在启动」
+            let settled = at.addingTimeInterval(startingWindow + 0.1)
+            return now < settled ? .once(settled) : .still
+        default: return .still
+        }
+    }
+
     private static func needsParameters(_ count: Int) -> PluginStatusText {
-        PluginStatusText("还差 \(count) 个必填参数", .attention)
+        PluginStatusText("还差 \(count) 个参数", .attention)
     }
 
     private static func launched(_ plugin: PluginInfo, at: Date, lostAt: Date?, now: Date) -> PluginStatusText {
@@ -82,6 +99,9 @@ extension PluginInfo {
     /// Vela 用不了、又没开着:收起来
     var isSetAside: Bool { !isUsable && !enabled }
 
-    /// 拨开开关时要先弹出它的弹窗:没认可过命令,或还差参数
-    var needsDialogToEnable: Bool { review != nil || !missingRequired.isEmpty }
+    /// 拨开开关时要先弹出它的弹窗:没认可过命令,或还差参数(存过钥匙串、现在没了的也算)
+    var needsDialogToEnable: Bool {
+        if case .needsConfig = state { return true }
+        return review != nil || !missingRequired.isEmpty
+    }
 }

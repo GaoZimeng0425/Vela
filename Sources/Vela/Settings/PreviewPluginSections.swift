@@ -31,6 +31,7 @@ struct PreviewPluginSections: View {
                                       failure: "拉不到:仓库不存在,或者是私有的。", added: nil, submit: {})
             }
             .formStyle(.grouped)
+            .scrollFade()
             .frame(height: 260)
         }
     }
@@ -48,6 +49,7 @@ struct PreviewPluginSections: View {
                                  log: ["已连上 Slack"], restart: {})
         }
         .formStyle(.grouped)
+        .scrollFade()
         .scrollDisabled(true)
         .frame(height: height)
     }

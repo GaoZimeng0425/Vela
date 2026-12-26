@@ -16,6 +16,8 @@ struct EditorFrame<Fields: View>: View {
     var confirmTitle = "保存"
     /// false = 回车不触发确认键:它要用户亲手点(打开插件)
     var confirmsOnReturn = true
+    /// 上一次没做成的原因:只说出来,确认键照样能再点
+    var failure: String?
     @ViewBuilder let fields: () -> Fields
 
     var body: some View {
@@ -26,6 +28,9 @@ struct EditorFrame<Fields: View>: View {
                     Section {
                         Text(nextStep).font(DesignTokens.Typography.caption).foregroundStyle(SurfaceColors.secondaryText)
                     }
+                }
+                if let failure {
+                    Section { Warning(failure) }
                 }
                 if !problems.isEmpty {
                     Section {
