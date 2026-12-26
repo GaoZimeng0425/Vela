@@ -24,6 +24,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -182,6 +183,8 @@ class DragSheetTest {
 
         flick(300f)
 
+        // 手只走了三百,剩下的是惯性滑到顶的
+        compose.onNodeWithText("第 0 行").assertIsDisplayed()
         near(rest, top(), 1f)
         assertEquals(0, closes)
     }
