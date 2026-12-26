@@ -20,6 +20,8 @@ fi
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX VELA_FULL_TESTS
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+# 这里调的 feat-test.sh 不进全机的重活队(整套由外面的人决定排不排)
+export VELA_SKIP_QUEUE=1
 cd "$VELA_TEST_INNER" || exit 1
 mkdir -p Sources/Base Sources/Lib Tests/BaseTests Tests/LibTests Tests/Helpers Tests/Tool
 

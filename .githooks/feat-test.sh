@@ -15,6 +15,7 @@
 # 启动方式与 swift test 自己用的一样(Xcode 自带的 swiftpm-testing-helper)。
 #
 # 时限:编译与全部跑各 VELA_SWIFT_TEST_LIMIT 秒(默认 2700),找测试 120 秒,每个模块 900 秒;到点停下并说明停在哪。
+# 开跑前排全机的重活队(queue.pl);排队时间不算在上面这些时限里。
 # 不被 install.sh 复制,从主检出的源目录直接执行。Android 的测试不归它管。
 set -u
 
@@ -38,6 +39,13 @@ done
 [ -n "$wt" ] || wt=$(git rev-parse --show-toplevel) || exit 1
 cd "$wt" || exit 1
 [ -n "$base" ] || base=$(git merge-base develop HEAD) || { echo "✋ 找不到与 develop 的分叉点。" >&2; exit 1; }
+
+# 编译与测试要排队(queue.pl):没占着位置就整个重进一次。
+if ! vela_queued && [ -f "$dir/queue.pl" ]; then
+  set -- --worktree "$wt" --base "$base"
+  [ "$mode" = run ] || set -- "$@" "--$mode"
+  exec perl "$dir/queue.pl" --limit 7200 --label "git feat-test" sh "$dir/feat-test.sh" "$@"
+fi
 
 limit=${VELA_SWIFT_TEST_LIMIT:-2700}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/vela-feat-test.XXXXXX") || exit 1
