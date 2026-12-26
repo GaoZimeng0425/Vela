@@ -10,6 +10,8 @@ final class MemoryKeychain: KeychainStoring, @unchecked Sendable {
     private var items: [String: Data] = [:]
     /// 给了就让读取按这个状态码失败
     var readFailure: OSStatus?
+    var writeFailure: OSStatus?
+    var deleteFailure: OSStatus?
 
     var accounts: [String] { lock.withLock { items.keys.sorted() } }
 
@@ -20,7 +22,11 @@ final class MemoryKeychain: KeychainStoring, @unchecked Sendable {
         }
     }
 
-    func upsert(_ item: KeychainItem) throws { lock.withLock { items[item.account] = item.data } }
+    func upsert(_ item: KeychainItem) throws {
+        if let writeFailure { throw KeychainError(status: writeFailure) }
+        lock.withLock { items[item.account] = item.data }
+    }
+
     func fetchAccounts() throws -> [String] { accounts }
 
     func data(forAccount account: String) throws -> Data? {
@@ -28,7 +34,10 @@ final class MemoryKeychain: KeychainStoring, @unchecked Sendable {
         return lock.withLock { items[account] }
     }
 
-    func delete(account: String) throws { lock.withLock { items[account] = nil } }
+    func delete(account: String) throws {
+        if let deleteFailure { throw KeychainError(status: deleteFailure) }
+        lock.withLock { items[account] = nil }
+    }
 }
 
 @Suite("模型 key:按来源存、退路只给默认智谱")

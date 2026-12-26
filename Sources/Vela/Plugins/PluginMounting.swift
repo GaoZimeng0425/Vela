@@ -19,6 +19,10 @@ actor PluginMounting {
         let unwatch: @Sendable (String) -> Void
         /// 敏感参数存在这里(钥匙串)
         let secrets: ConfigSecrets
+        /// 「给谁用」写在 agent 的配置文件里
+        let agents: AgentConfigStore
+        /// 移除的插件往哪扔
+        var trash: @Sendable (URL) throws -> Void = PluginStore.moveToTrash
         let log: @Sendable (String) -> Void
         /// 对话窗口里的一行
         let notice: @Sendable (String) -> Void
@@ -34,7 +38,7 @@ actor PluginMounting {
     }
 
     /// 别的线程要碰的:入口看到的动静找到插件,退出时收进程
-    private struct Board {
+    struct Board {
         var services: [String: PluginService] = [:]
         var instructions: [String: String] = [:]
         /// 开着、起得来的插件里能给 agent 用的动作
@@ -47,28 +51,33 @@ actor PluginMounting {
         var sensitive: [String: [String: String]] = [:]
     }
 
-    private final class Shared: Sendable {
+    final class Shared: Sendable {
         let board = Mutex(Board())
         let processes = PluginProcesses()
         let logs = PluginLogs()
+        let changes = PluginChanges()
     }
 
-    private let parts: Parts
-    private let store: PluginStore
+    let parts: Parts
+    let store: PluginStore
     private let leftovers: PluginLeftovers
     private nonisolated let ledger: PluginActionLedger
-    private nonisolated let shared: Shared
+    nonisolated let shared: Shared
     private var plans: [String: PluginPlan] = [:]
     private var listening: Task<(source: PluginEventSource, port: UInt16), Error>?
-    private var tail: Task<String?, Never>?
+    private var tail: Task<Void, Never>?
+    /// 上一次给设置页看的命令指纹:点「打开」认可的是这一份
+    var shown: [String: String] = [:]
+    /// agent 配置改过之后走一次重新加载(组装根给)
+    private var onAgentsChanged: @Sendable () async -> Void = {}
     /// 工具目录装不下、没给 agent 的动作(插件 → 动作名);同一批只提示一次
-    private var omitted: [String: [String]] = [:]
+    private(set) var omitted: [String: [String]] = [:]
     /// `start()` 清完残留之前不起进程:早起的会被当成上次残留收掉
     private var started = false
 
     init(_ parts: Parts) {
         self.parts = parts
-        store = PluginStore(root: parts.root)
+        store = PluginStore(root: parts.root, trash: parts.trash)
         leftovers = PluginLeftovers(file: parts.root.appendingPathComponent(".running.json"))
         let shared = Shared()
         self.shared = shared
@@ -92,14 +101,47 @@ actor PluginMounting {
     /// 重扫目录:新开的起、关了删了的停、定义变了或停下了的重起。返回给用户看的一段;一个插件也没有为 nil
     func reload() async -> String? {
         guard started else { return nil }
+        return await queued { await self.rescan(reviving: nil) }
+    }
+
+    /// 改插件的事一件接一件做
+    func queued<Value: Sendable>(_ work: @escaping @Sendable () async -> Value) async -> Value {
         let previous = tail
         let next = Task {
-            _ = await previous?.value
-            return await self.rescan()
+            await previous?.value
+            return await work()
         }
-        tail = next
+        tail = Task { _ = await next.value }
         return await next.value
     }
+
+    /// 设置页的动作做完当场生效。`reviving`:停下了的里面只重试这几个
+    func apply(reviving: Set<String> = []) async {
+        if started { _ = await rescan(reviving: reviving) }
+        shared.changes.send()
+    }
+
+    func restarting(_ name: String) async {
+        let before = plans[name]?.verdict
+        await apply()
+        // 定义变了的,上面那一遍已经重起过
+        guard plans[name]?.verdict == before, let service = shared.board.withLock({ $0.services[name] }) else { return }
+        await ledger.drain(name, limit: .seconds(3), restarting: true)
+        forgetSandboxing(of: name)
+        service.restart()
+        await service.settled()
+    }
+
+    func whenAgentsChange(_ reload: @escaping @Sendable () async -> Void) {
+        onAgentsChanged = reload
+    }
+
+    /// 重新加载会回到 `reload()` 排队,所以只能在队外面叫
+    func reloadAgents() async {
+        await onAgentsChanged()
+    }
+
+    nonisolated var agents: PluginAgents { PluginAgents(store: parts.agents) }
 
     /// 应用退出:先关入口,再收进程(设计 c.5)。堵住调用线程,最多约 2 秒
     nonisolated func stopForExit() {
@@ -160,7 +202,8 @@ actor PluginMounting {
         return shared.logs.lines(of: name).map { redact(naming($0)) }
     }
 
-    private func rescan() async -> String? {
+    /// `reviving`:停下了的里面重试哪几个;nil = 全部
+    private func rescan(reviving: Set<String>?) async -> String? {
         let installed = await store.installed()
         // 一个插件也没有就不取环境变量:头一次取要起一个登录 shell
         let system = installed.isEmpty ? [:] : await parts.environment()
@@ -197,7 +240,7 @@ actor PluginMounting {
                 running.append(launch(name))
                 continue
             }
-            if previous[name]?.verdict != plan.verdict || isStopped(service) {
+            if previous[name]?.verdict != plan.verdict || (isStopped(service) && reviving?.contains(name) != false) {
                 await ledger.drain(name, limit: .seconds(3), restarting: true)
                 forgetSandboxing(of: name)
                 service.restart()
@@ -224,7 +267,7 @@ actor PluginMounting {
     }
 
     /// 把这个插件的敏感参数值换成参数名;之后照常过 `redact` / `log` 里那层认密钥的
-    private nonisolated func naming(_ plugin: String) -> @Sendable (String) -> String {
+    nonisolated func naming(_ plugin: String) -> @Sendable (String) -> String {
         let shared = shared
         return { text in PluginRedaction.naming(text, shared.board.withLock { $0.sensitive[plugin] } ?? [:]) }
     }
@@ -246,6 +289,7 @@ actor PluginMounting {
                 return board.warned.insert(name).inserted
             }
             if first { notice("插件「\(name)」没套上沙箱,照常运行") }
+            shared.changes.send()
         }
     }
 
@@ -263,7 +307,7 @@ actor PluginMounting {
         notice(now.sorted { $0.key < $1.key }.map { Self.omission($0.key, $0.value) }.joined(separator: ";"))
     }
 
-    private static func omission(_ plugin: String, _ actions: [String]) -> String {
+    static func omission(_ plugin: String, _ actions: [String]) -> String {
         "\(plugin) 的 \(actions.joined(separator: "、")) 说明太长,没给 agent"
     }
 
@@ -273,12 +317,15 @@ actor PluginMounting {
 
     /// 关了、删了、现在起不了的:停稳了才丢
     private func stopUnwanted() async {
-        let unwanted = shared.board.withLock { board in
-            board.services.filter { name, _ in
-                if case .ready = plans[name]?.verdict { false } else { true }
-            }
-        }
-        for (name, service) in unwanted {
+        await halt(shared.board.withLock { Array($0.services.keys) }.filter { name in
+            if case .ready = plans[name]?.verdict { false } else { true }
+        })
+    }
+
+    /// 停稳这几个(换代码、移除之前)
+    func halt(_ names: [String]) async {
+        for name in names {
+            guard let service = shared.board.withLock({ $0.services[name] }) else { continue }
             await ledger.drain(name, limit: .seconds(3))
             service.stop()
             await service.settled()
@@ -290,7 +337,7 @@ actor PluginMounting {
     private func launch(_ name: String) -> PluginService {
         let folder = parts.root.appendingPathComponent(name, isDirectory: true)
         let launcher = PluginLauncher(plugin: name, folder: folder, host: host(for: name))
-        let (notice, naming) = (notice, naming(name))
+        let (notice, naming, changes) = (notice, naming(name), shared.changes)
         let service = PluginService(
             launch: { [weak self] in try await self?.current(name) ?? .services([]) },
             connection: launcher,
@@ -299,6 +346,7 @@ actor PluginMounting {
                 Task { await ledger.disconnected(PluginProcessID(plugin: name, service: process)) }
             },
             onChange: { state in
+                changes.send()
                 guard case .failed(let failure) = state, failure.retryAt == nil else { return }
                 notice("插件「\(name)」停下了:\(naming(failure.reason))。改好后 /reload 再试")
             })

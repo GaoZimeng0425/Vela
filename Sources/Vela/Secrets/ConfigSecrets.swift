@@ -73,7 +73,47 @@ struct ConfigSecrets: Sendable {
     /// 先把真值存进钥匙串、读回来对过,再写文件(`write`):明文只在钥匙串里确实有了之后才从文件里去掉。
     /// 哪一步没成都把钥匙串放回原样,文件还是旧的那份
     func storing<T>(_ values: [Slot: String], then write: () -> Result<T, ConfigFileSaveError>) -> Result<T, ConfigFileSaveError> {
-        var touched: [(slot: Slot, before: Data?)] = []
+        let touched: Touched
+        switch stash(values) {
+        case .success(let done): touched = done
+        case .failure(let error): return .failure(error)
+        }
+        let result = write()
+        if case .failure = result { restore(touched) }
+        return result
+    }
+
+    /// 同上,写文件那一步要等(插件的 state.json 归一个 actor 管)
+    func storing(_ values: [Slot: String], then write: @Sendable () async throws -> Void) async throws {
+        let touched = try stash(values).get()
+        do {
+            try await write()
+        } catch {
+            restore(touched)
+            throw error
+        }
+    }
+
+    /// 全删掉;有一格删不掉就把删了的放回去,抛错
+    func delete(_ slots: Set<Slot>) throws {
+        var touched: Touched = []
+        do {
+            for slot in slots.sorted(by: { $0.account < $1.account }) {
+                guard let before = try store.data(forAccount: slot.account) else { continue }
+                try store.delete(account: slot.account)
+                touched.append((slot, before))
+            }
+        } catch {
+            restore(touched)
+            throw ConfigFileSaveError.unwritable("钥匙串里的密钥没删掉:\(ModelKeyError.describe(error))")
+        }
+    }
+
+    private typealias Touched = [(slot: Slot, before: Data?)]
+
+    /// 逐格存、读回来对过;哪一格没成,前面的放回原样
+    private func stash(_ values: [Slot: String]) -> Result<Touched, ConfigFileSaveError> {
+        var touched: Touched = []
         do {
             for (slot, value) in values.sorted(by: { $0.key.account < $1.key.account }) {
                 touched.append((slot, try store.data(forAccount: slot.account)))
@@ -85,9 +125,7 @@ struct ConfigSecrets: Sendable {
             restore(touched)
             return .failure(.unwritable("密钥没存进钥匙串:\(ModelKeyError.describe(error))"))
         }
-        let result = write()
-        if case .failure = result { restore(touched) }
-        return result
+        return .success(touched)
     }
 
     /// 删掉不再用的;删不掉只是多留一条没人读的,不算错
@@ -103,7 +141,7 @@ struct ConfigSecrets: Sendable {
         try store.upsert(KeychainItem(account: slot.account, label: slot.label, data: data))
     }
 
-    private func restore(_ touched: [(slot: Slot, before: Data?)]) {
+    private func restore(_ touched: Touched) {
         for (slot, before) in touched {
             do {
                 if let before { try put(before, in: slot) } else { try store.delete(account: slot.account) }

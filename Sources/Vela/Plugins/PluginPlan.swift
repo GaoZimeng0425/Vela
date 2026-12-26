@@ -24,6 +24,10 @@ struct PluginPlan: Equatable {
             return PluginPlan(verdict: .blocked("清单读不出"))
         }
         guard record.enabled else { return PluginPlan(verdict: .off) }
+        // 认可过的命令变了就不启动;没认可过、手写开着的照跑
+        if let approved = record.approved, approved != manifest.fingerprint {
+            return PluginPlan(verdict: .blocked("要跑的命令变了,打开看一眼"))
+        }
         if let failure = keychain.failure { return PluginPlan(verdict: .blocked(failure)) }
         guard !manifest.services.isEmpty else {
             return PluginPlan(verdict: .blocked("只有 mcpServers 或 skill,这一版还不接"))
@@ -44,6 +48,15 @@ struct PluginPlan: Equatable {
         return PluginPlan(verdict: .ready(manifest.services.map(resolver.resolve)), notes: notes(manifest), secrets: secrets)
     }
 
+    /// 关着的也要知道缺什么(开关点不开)
+    static func missing(_ plugin: InstalledPlugin, keychain: PluginKeychain) -> [String] {
+        guard let record = plugin.record, let manifest = plugin.manifest else { return [] }
+        let values = keychain.filling(record.values)
+        let resolver = PluginResolver(parameters: manifest.parameters, values: values,
+                                      root: plugin.codeDirectory, data: plugin.dataDirectory, system: [:])
+        return missing(manifest, record: record, resolver: resolver, filled: values)
+    }
+
     /// 必填没填的,加上存过钥匙串、现在里面没有的(选填的也算:用户填过,不能悄悄按没填跑)
     private static func missing(_ manifest: PluginManifest, record: PluginRecord, resolver: PluginResolver,
                                 filled: [String: PluginValue]) -> [String] {
@@ -52,7 +65,7 @@ struct PluginPlan: Equatable {
         }
     }
 
-    private static func notes(_ manifest: PluginManifest) -> [String] {
+    static func notes(_ manifest: PluginManifest) -> [String] {
         let withheld = manifest.services.flatMap(\.actions).compactMap { action -> String? in
             switch action.suggested {
             case .ask: "\(action.name) 要每次都问,这一版还做不到,先不给 agent 用"
@@ -64,7 +77,7 @@ struct PluginPlan: Equatable {
         return withheld + later + manifest.notices
     }
 
-    private static func fileKind(_ path: String) -> PluginFileKind? {
+    static func fileKind(_ path: String) -> PluginFileKind? {
         var directory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &directory) else { return nil }
         return directory.boolValue ? .directory : .file

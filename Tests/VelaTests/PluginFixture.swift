@@ -25,6 +25,13 @@ struct PluginFixture {
     let asked = PluginCollected<Int>()
     let keychain = MemoryKeychain()
     let mounting: PluginMounting
+    var agents: AgentConfigStore { Self.agents(in: base) }
+
+    static func agents(in base: URL) -> AgentConfigStore {
+        AgentConfigStore(agentsDirectory: base.appendingPathComponent("agents"),
+                         skillsDirectory: base.appendingPathComponent("skills"),
+                         trash: { try FileManager.default.removeItem(at: $0) })
+    }
 
     /// `onAsk`:第几次问环境变量时插一手
     init(sandbox: (@Sendable (String) async -> Bool)? = nil,
@@ -49,7 +56,13 @@ struct PluginFixture {
                 return .duplicate
             },
             watch: watched.add, unwatch: unwatched.add,
-            secrets: ConfigSecrets(store: keychain, onValue: watched.add), log: logs.add, notice: notices.add)
+            secrets: ConfigSecrets(store: keychain, onValue: watched.add), agents: Self.agents(in: base), log: logs.add, notice: notices.add)
+        // 废纸篓换成临时目录里的
+        parts.trash = { url in
+            let trash = base.appendingPathComponent("trash")
+            try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: url, to: trash.appendingPathComponent(url.lastPathComponent))
+        }
         if let sandbox { parts.sandboxUsable = sandbox }
         parts.redact = redact
         if let clock { parts.clock = clock }

@@ -572,6 +572,8 @@ final class AppEnvironment: ObservableObject {
                                                  mainLocal: mainCatalog, triggers: triggers, routes: routeLoader, plugins: plugins,
                                                  conversations: permissionState.conversations)
         self.configReloader = configReloader
+        // 插件设置里改了「给谁用」:走同一套重新加载
+        Task { [plugins] in await plugins.whenAgentsChange { _ = await configReloader.reload() } }
         // 手机遥控(ADR-0036):令牌落在这里,第一次打开「手机」页的开关才生成;上次退出时开着,启动就把监听打开。
         // 对话与附件两个服务经 extraServices 注册:发话走打字入口(带 via,ADR-0036 第 3.4 节),停止走上面那条 Esc 路
         let phoneConversation = PhoneConversationSource.wired(
