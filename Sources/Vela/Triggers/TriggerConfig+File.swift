@@ -1,3 +1,4 @@
+import EventCore
 import Foundation
 
 extension TriggerConfig {
@@ -58,26 +59,53 @@ private struct FileWebhook: Encodable {
 }
 
 private struct FileSchedule: Encodable {
-    let name: String
-    let title: String?
-    let instruction: String
-    let at: String?
-    let weekdays: [Int]?
-    let every: String?
+    let trigger: ScheduleTrigger
 
     init(_ trigger: ScheduleTrigger) {
-        name = trigger.name
-        title = trigger.title
-        instruction = trigger.instruction
-        switch trigger.spec {
+        self.trigger = trigger
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, title, instruction, paused, by
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        try ScheduleTimeFields(trigger.spec).encode(to: encoder)
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(trigger.name, forKey: .name)
+        try container.encodeIfPresent(trigger.title, forKey: .title)
+        try container.encode(trigger.instruction, forKey: .instruction)
+        if trigger.paused { try container.encode(true, forKey: .paused) }
+        if trigger.byAgent { try container.encode("agent", forKey: .by) }
+    }
+}
+
+/// 时间表在文件与请求事件里的那几个字段
+struct ScheduleTimeFields: Encodable {
+    var at: String?
+    var weekdays: [Int]?
+    var every: String?
+    var date: String?
+
+    init(_ spec: ScheduleSpec) {
+        switch spec {
         case .daily(let hour, let minute, let weekdays):
             at = String(format: "%02d:%02d", hour, minute)
             self.weekdays = weekdays.isEmpty ? nil : weekdays.sorted()
-            every = nil
         case .every(let minutes):
-            at = nil
-            weekdays = nil
             every = minutes % 60 == 0 ? "\(minutes / 60)h" : "\(minutes)m"
+        case .once(let day, let hour, let minute):
+            at = String(format: "%02d:%02d", hour, minute)
+            date = day.text
         }
+    }
+
+    var json: [String: JSON] {
+        var fields: [String: JSON] = [:]
+        fields["at"] = at.map(JSON.string)
+        fields["weekdays"] = weekdays.map { .array($0.map { .number(Double($0)) }) }
+        fields["every"] = every.map(JSON.string)
+        fields["date"] = date.map(JSON.string)
+        return fields
     }
 }

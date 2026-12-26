@@ -91,6 +91,7 @@ struct ScheduleDraft: Equatable {
     enum Kind: String, CaseIterable, Identifiable {
         case daily = "每天"
         case interval = "每隔"
+        case once = "一次"
 
         var id: String { rawValue }
     }
@@ -114,8 +115,11 @@ struct ScheduleDraft: Equatable {
     /// 「每隔多少」输入框的原文
     var countText: String
     var unit: Unit
+    /// 「一次」的那一天
+    var day: ScheduleDay
 
-    init(existing: ScheduleTrigger? = nil) {
+    init(existing: ScheduleTrigger? = nil, today: ScheduleDay = ScheduleDay(Date(), calendar: .current)) {
+        day = today
         original = existing?.name
         name = existing?.name ?? ""
         title = existing?.title ?? ""
@@ -135,6 +139,14 @@ struct ScheduleDraft: Equatable {
             hour = 9
             minute = 0
             weekdays = []
+        case .once(let day, let hour, let minute)?:
+            kind = .once
+            self.day = day
+            self.hour = hour
+            self.minute = minute
+            weekdays = []
+            countText = "30"
+            unit = .minutes
         case nil:
             kind = .daily
             hour = 9
@@ -160,6 +172,8 @@ struct ScheduleDraft: Equatable {
             guard let count = Int(countText.trimmingCharacters(in: .whitespacesAndNewlines)),
                   (0...ScheduleSpec.maximumMinutes).contains(count) else { return nil }
             return .every(minutes: count * (unit == .hours ? 60 : 1))
+        case .once:
+            return .once(day, hour: hour, minute: minute)
         }
     }
 
@@ -168,7 +182,11 @@ struct ScheduleDraft: Equatable {
                                    instruction: instruction, spec: spec ?? .every(minutes: 0))
         var config = config
         if let original, let index = config.schedules.firstIndex(where: { $0.name == original }) {
-            config.schedules[index] = item
+            // 表单上没有的两项照文件里此刻的:暂停、谁建的
+            var replaced = item
+            replaced.paused = config.schedules[index].paused
+            replaced.byAgent = config.schedules[index].byAgent
+            config.schedules[index] = replaced
         } else {
             config.schedules.append(item)
         }
@@ -184,6 +202,8 @@ extension ScheduleSpec {
             "\(Self.days(weekdays)) \(String(format: "%02d:%02d", hour, minute))"
         case .every(let minutes):
             minutes % 60 == 0 ? "每 \(minutes / 60) 小时" : "每 \(minutes) 分钟"
+        case .once(let day, let hour, let minute):
+            "\(day.month) 月 \(day.day) 日 \(String(format: "%02d:%02d", hour, minute)) 一次"
         }
     }
 

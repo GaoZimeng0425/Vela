@@ -68,9 +68,13 @@ struct WebhookTrigger: Sendable, Equatable, CustomStringConvertible, CustomDebug
 /// 一个定时项
 struct ScheduleTrigger: Sendable, Equatable {
     let name: String
-    let title: String?
-    let instruction: String
-    let spec: ScheduleSpec
+    var title: String?
+    var instruction: String
+    var spec: ScheduleSpec
+    /// 暂停:不交给定时源(ADR-0046)
+    var paused = false
+    /// Vela 建的(文件里 `"by": "agent"`);否则是用户自己写的
+    var byAgent = false
 
     var eventType: String { "schedule.\(name)" }
 }
@@ -110,11 +114,15 @@ extension TriggerConfig {
             return WebhookTrigger(name: common.name, title: common.title, instruction: common.instruction, key: key)
         }
         config.schedules = reader.items(object["schedules"], key: "schedules",
-                                        allowed: ["name", "title", "instruction", "at", "weekdays", "every"]) { item, at, reader in
+                                        allowed: ["name", "title", "instruction", "at", "weekdays", "every", "date", "paused",
+                                                  "by"]) { item, at, reader in
             let common = reader.common(item, at: at)
             let spec = reader.spec(item, at: at)
-            guard let common, let spec else { return nil }
-            return ScheduleTrigger(name: common.name, title: common.title, instruction: common.instruction, spec: spec)
+            let paused = reader.paused(item["paused"], at: at)
+            let byAgent = reader.byAgent(item["by"], at: at)
+            guard let common, let spec, let paused, let byAgent else { return nil }
+            return ScheduleTrigger(name: common.name, title: common.title, instruction: common.instruction, spec: spec,
+                                   paused: paused, byAgent: byAgent)
         }
         return reader.problems.isEmpty ? .success(config) : .failure(TriggerConfigErrors(reader.problems))
     }
@@ -148,6 +156,15 @@ struct TriggerConfigErrors: Error, Equatable {
 
     init(_ problems: [String]) {
         self.problems = problems
+    }
+}
+
+extension ScheduleSpec {
+    /// 从时间表那几个字段读(定时工具与请求事件用),规则与读文件同一套
+    static func parse(_ fields: [String: JSON], at: String) -> Result<ScheduleSpec, TriggerConfigErrors> {
+        var reader = FieldReader()
+        if let spec = reader.spec(fields, at: at), reader.problems.isEmpty { return .success(spec) }
+        return .failure(TriggerConfigErrors(reader.problems))
     }
 }
 
@@ -251,8 +268,25 @@ private struct FieldReader {
         return nil
     }
 
-    /// 时间表:at(可带 weekdays)与 every 二选一
+    /// 可省(= 没暂停);写了就是 true / false
+    mutating func paused(_ value: JSON?, at: String) -> Bool? {
+        guard let value else { return false }
+        if case .bool(let flag) = value { return flag }
+        problems.append("\(at) 的 paused 要是 true 或 false")
+        return nil
+    }
+
+    /// 可省(= 用户自己写的);写了只认 "agent"
+    mutating func byAgent(_ value: JSON?, at: String) -> Bool? {
+        guard let value else { return false }
+        if value == .string("agent") { return true }
+        problems.append("\(at) 的 by 只认 \"agent\"")
+        return nil
+    }
+
+    /// 时间表:at(可带 weekdays 或 date)与 every 二选一
     mutating func spec(_ item: [String: JSON], at: String) -> ScheduleSpec? {
+        if let date = item["date"] { return once(item, date: date, at: at) }
         switch (item["at"], item["every"]) {
         case (.string(let text)?, nil):
             let time = ScheduleSpec.time(text)
@@ -276,6 +310,21 @@ private struct FieldReader {
             problems.append("\(at) 要有 at(如「09:00」)或 every(如「30m」)其中一个,且是字符串")
             return nil
         }
+    }
+
+    /// 一次性:date 只能和 at 一起用,不能和 weekdays、every 一起用
+    private mutating func once(_ item: [String: JSON], date: JSON, at: String) -> ScheduleSpec? {
+        guard case .string(let text)? = item["at"], item["every"] == nil, item["weekdays"] == nil else {
+            problems.append("\(at) 的 date 只能和 at 一起用(不能和 weekdays、every 一起)")
+            return nil
+        }
+        let time = ScheduleSpec.time(text)
+        if time == nil { problems.append("\(at) 的 at 要写成「HH:mm」(如 09:00)") }
+        var day: ScheduleDay?
+        if case .string(let written) = date { day = ScheduleDay(text: written) }
+        if day == nil { problems.append("\(at) 的 date 要写成「yyyy-MM-dd」且是存在的日期") }
+        guard let time, let day else { return nil }
+        return .once(day, hour: time.hour, minute: time.minute)
     }
 
     /// 可省(= 每天);写了就是 1–7 的整数组成的非空数组

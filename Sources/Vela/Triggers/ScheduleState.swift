@@ -11,6 +11,8 @@ final class ScheduleState {
         var spec: String
         var firstSeen: Date
         var lastFired: Date?
+        /// 最近一次真的发出去的点(lastFired 还包括错过太久作罢的)
+        var lastRang: Date?
     }
 
     private let url: URL?
@@ -72,9 +74,14 @@ final class ScheduleState {
         return true
     }
 
-    func markHandled(_ name: String, slot: Date) {
+    /// 各项上次响的点
+    var lastRang: [String: Date] { entries.compactMapValues(\.lastRang) }
+
+    /// `rang`:这个点发出去了(false = 错过太久作罢)
+    func markHandled(_ name: String, slot: Date, rang: Bool = true) {
         guard var entry = entries[name] else { return }
         entry.lastFired = max(entry.lastFired ?? slot, slot)
+        if rang { entry.lastRang = max(entry.lastRang ?? slot, slot) }
         entries[name] = entry
         save()
     }

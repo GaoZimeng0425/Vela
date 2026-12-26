@@ -67,8 +67,9 @@ final class ScheduleSource {
     /// 换配置(启动与 triggers.json 变了):对一遍状态,再看一遍
     @discardableResult
     func update(_ schedules: [ScheduleTrigger]) -> Task<Void, Never> {
-        items = schedules
-        state.sync(schedules, now: now())
+        // 暂停的不看,状态随之清掉:继续时从那一刻重新起算,不补暂停期间的点
+        items = schedules.filter { !$0.paused }
+        state.sync(items, now: now())
         return refresh()
     }
 
@@ -83,6 +84,9 @@ final class ScheduleSource {
         tail = task
         return task
     }
+
+    /// 各项上次响的时刻
+    var lastRang: [String: Date] { state.lastRang }
 
     /// 停:撤掉定时器,之后不再看
     func stop() {
@@ -105,7 +109,7 @@ final class ScheduleSource {
                   let handled = state.handledThrough(item.name), slot > handled else { continue }
             let delay = time.timeIntervalSince(slot)
             if delay > Self.grace {
-                state.markHandled(item.name, slot: slot)
+                state.markHandled(item.name, slot: slot, rang: false)
                 onMissed(Missed(trigger: item, slot: slot))
                 continue
             }
@@ -119,7 +123,7 @@ final class ScheduleSource {
             guard items.contains(item) else { continue }
             switch outcome {
             case .recorded, .duplicate:
-                state.markHandled(item.name, slot: slot)
+                state.markHandled(item.name, slot: slot, rang: true)
             case .refused:
                 let previous = retries[item.name].flatMap { $0.slot == slot ? $0 : nil }
                 if previous == nil {
