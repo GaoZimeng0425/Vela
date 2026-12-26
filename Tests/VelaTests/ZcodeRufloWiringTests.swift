@@ -81,17 +81,26 @@ struct ZcodeRufloWiringTests {
         #expect(zcode["env"] as? [String: String] == claude["env"] as? [String: String])
     }
 
-    @Test("钩子:ZCode 认的事件,挂的钩子与 Claude Code 那边逐条一样;认不得的不挂;时限按规则换算;出错不拦操作")
+    /// Ruflo 的钩子都走仓库里的 `.claude/helpers/`。别的钩子(重活排队)靠 Claude Code 才有的 `CLAUDE_ENV_FILE`,不搬给 ZCode
+    private static func isRuflo(_ row: (event: String, matcher: String, hook: [String: Any])) -> Bool {
+        (row.hook["command"] as? String ?? "").contains(".claude/helpers/")
+    }
+
+    @Test("钩子:ZCode 认的事件,挂的 Ruflo 钩子与 Claude Code 那边逐条一样;认不得的不挂;时限按规则换算;出错不拦操作")
     func hooksMirrorClaudeCode() throws {
         let claude = try Self.table("hooks", in: Self.load(".claude/settings.json"))
         let config = try Self.table("hooks", in: Self.load(".zcode/config.json"))
         #expect(config["enabled"] as? Bool == true)
         let events = try Self.table("events", in: config)
         #expect(Set(events.keys).isSubset(of: Self.zcodeEvents))
-        let claudeRows = try Self.hookRows(claude).filter { Self.zcodeEvents.contains($0.event) }
+        let shared = try Self.hookRows(claude).filter { Self.zcodeEvents.contains($0.event) }
+        let claudeRows = shared.filter { Self.isRuflo($0) }
         #expect(!claudeRows.isEmpty)
+        // 过滤没把 Ruflo 的漏掉:被滤掉的只能是排队那条
+        #expect(shared.filter { !Self.isRuflo($0) }.allSatisfy { ($0.hook["command"] as? String ?? "").contains("queue.pl") })
         let expected = try claudeRows.map { try Self.line(($0.event, $0.matcher, try Self.asZcodeHook($0.hook))) }
         let actual = try Self.hookRows(events).map { try Self.line($0) }
+        #expect(!actual.isEmpty)
         #expect(actual == expected)
     }
 

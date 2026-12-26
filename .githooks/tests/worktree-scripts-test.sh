@@ -3,7 +3,7 @@
 # (lint.sh / pre-commit,用例在 lint-cases.sh、kotlin-lint-cases.sh)的自动化测试。
 #
 # 怎么跑:  sh .githooks/tests/worktree-scripts-test.sh
-# 要多久:  约 45 秒;总时限 VELA_TEST_LIMIT 秒(默认 90),到点杀掉、清理并返回 124。
+# 要多久:  约 1 分钟;总时限 VELA_TEST_LIMIT 秒(默认 240),到点杀掉、清理并返回 124。
 # 依赖:    git、perl、cc、lsof(macOS,APFS)。
 # 隔离:    全部在 mktemp 的临时仓库里做(裸仓库当 origin + develop 主检出,假 swift、
 #          假 scripts/build-app.sh),HOME 与 git 全局配置也指到临时目录。
@@ -24,7 +24,7 @@ if [ -z "${VELA_TEST_INNER:-}" ]; then
     alarm $limit;
     waitpid($pid, 0);
     exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
-  ' -- "${VELA_TEST_LIMIT:-90}" sh "$self"
+  ' -- "${VELA_TEST_LIMIT:-240}" sh "$self"
   rc=$?
   # 只清命令行或可执行文件带本次临时目录的进程。
   pkill -KILL -f "$tmp" 2>/dev/null
@@ -37,10 +37,14 @@ SRC="${VELA_TEST_SRC:-$(cd "$(dirname "$0")/.." && pwd -P)}"
 
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX
 unset VELA_SKIP_TESTS VELA_ALLOW_DIRTY VELA_SKIP_PUSH VELA_SKIP_FRESHNESS VELA_HOOK_DEBUG
+# 在重活队里跑本测试时,别让外层的位置与时限漏进来
+unset VELA_QUEUE_TICKET VELA_SKIP_QUEUE VELA_QUEUE_PASS VELA_QUEUE_LIMIT VELA_QUEUE_RUN_LIMIT
 mkdir -p "$T/home" "$T/bin"
 export HOME="$T/home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$T/home/gitconfig"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid
 export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+# 会话里排队用的同名链接不带进来(queue-test.sh 单独测它)
+PATH=$(printf %s "$PATH" | tr ':' '\n' | grep -v '/\.githooks/queue-bin$' | paste -sd: -)
 export PATH="$T/bin:$PATH" VELA_LIMIT_GRACE=1
 export VELA_RESOLVE_LIMIT=10 VELA_SWIFT_TEST_LIMIT=10 VELA_FETCH_LIMIT=10
 export VELA_PUSH_LIMIT=10 VELA_BUILD_LIMIT=10 VELA_LSOF_LIMIT=20
@@ -60,6 +64,7 @@ case "$1 $2" in
     case "${FAKE_TEST:-ok}" in
       fail) exit 1 ;;
       hang) exec sleep 30 ;;
+      slow) echo in >>"$GATE_LOG"; sleep 0.5; echo out >>"$GATE_LOG"; exit 1 ;;
     esac ;;
 esac
 exit 0
@@ -334,22 +339,27 @@ check "develop 变了" [ "$(head_of "$MAIN")" = "$dev" ]
 kill "$holder"
 wait "$holder" 2>/dev/null
 
-begin "feat-done: 同时起 5 个,只有一个进得去"
+begin "feat-done: 同时起 5 个,依次进测试门禁、互不重叠"
 pids=""
+: >"$T/gate.log"
 for i in 1 2 3 4 5; do
-  (cd "$MAIN" && FAKE_TEST=hang VELA_SWIFT_TEST_LIMIT=4 git feat-done d1) >"$T/race.$i" 2>&1 &
+  (cd "$MAIN" && GATE_LOG="$T/gate.log" FAKE_TEST=slow git feat-done d1) >"$T/race.$i" 2>&1 &
   pids="$pids $!"
 done
 for p in $pids; do wait "$p" 2>/dev/null; done
-check "应有 4 个被挡下" [ "$(grep -l '另一个收尾正在跑' "$T"/race.[1-5] | wc -l | tr -d ' ')" = 4 ]
-check "应只有 1 个进了测试门禁" [ "$(grep -l '测试门禁' "$T"/race.[1-5] | wc -l | tr -d ' ')" = 1 ]
+check "应 5 个都进了测试门禁" [ "$(grep -l '测试门禁:在 worktree' "$T"/race.[1-5] | wc -l | tr -d ' ')" = 5 ]
+check "测试重叠了: $(tr '\n' ' ' <"$T/gate.log")" awk 'NR % 2 == 1 && $0 != "in" || NR % 2 == 0 && $0 != "out" { bad = 1 } END { exit bad || NR != 10 }' "$T/gate.log"
+refute "撞上了收尾锁" grep -q '另一个收尾正在跑' "$T"/race.[1-5]
+check "develop 变了" [ "$(head_of "$MAIN")" = "$dev" ]
 check "锁没释放" lock_free
 
 begin "feat-done: 上个进程死后留下的锁文件不挡路;成功后合并、清理、放锁、推送、部署"
 echo 999999 >"$lock"
+printf 'ps -axo command= >"%s"\n' "$T/ps.txt" >"$T/ps.sh"
 : >"$BUILD_LOG"
-run feat_done d1
+run env FAKE_BUILD_HOOK="$T/ps.sh" sh -c 'cd "$1" && git feat-done d1' x "$MAIN"
 check "rc=$rc" [ "$rc" = 0 ]
+check "进队时没带收尾宽限" grep -q "queue.pl --limit 10800 --grace 30 " "$T/ps.txt"
 check "没合并" git -C "$MAIN" cat-file -e develop:d1.txt
 refute "worktree 还在" [ -e "$MAIN/.worktree/d1" ]
 refute "分支还在" git -C "$MAIN" show-ref --verify refs/heads/feature/d1

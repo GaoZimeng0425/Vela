@@ -64,6 +64,11 @@
             "type": "command",
             "command": "sh -c 'D=\"${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}\"; if [ -f \"$D/.claude/helpers/auto-memory-hook.mjs\" ]; then export CLAUDE_PROJECT_DIR=\"$D\"; else D=\"${HOME}\"; fi; exec node \"$D/.claude/helpers/auto-memory-hook.mjs\" import'",
             "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "sh -c 'D=\"${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}\"; C=$(git -C \"$D\" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 0; [ -f \"$C/../.githooks/queue.pl\" ] || exit 0; exec perl \"$C/../.githooks/queue.pl\" --claude-env'",
+            "timeout": 10
           }
         ]
       }
@@ -140,7 +145,8 @@
     "ruflo-cost-tracker@ruflo": false,
     "ruflo-sparc@ruflo": false,
     "ruflo-ddd@ruflo": false,
-    "ruflo-protector@ruflo": true
+    "ruflo-protector@ruflo": true,
+    "swift-lsp@claude-plugins-official": false
   },
   "extraKnownMarketplaces": {
     "ruflo": {

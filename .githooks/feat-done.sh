@@ -2,7 +2,8 @@
 # git feat-done <name> — merge feature/<name> back into develop (--no-ff) and
 # tear down its worktree. Run it from anywhere in the repo (只许从主检出跑).
 #
-# 流程:加锁(同一时刻只许一个收尾)→ worktree 有未提交改动就中止 → 测试门禁
+# 流程:worktree 有未提交改动就中止 → 排全机的重活队(queue.pl,占住到结束)
+# → 加锁(同一时刻只许一个收尾)→ 测试门禁
 # (worktree 内按改动路径跑牵连到的 Swift 测试和/或 gradle 单元测试,不过或超时就中止;
 # 分支没有 worktree 也中止,不静默放行)→ 自动 stash/恢复主检出的未提交改动 →
 # checkout develop → merge(触发 post-merge 自动构建)→ stash pop → 清理依赖与产物
@@ -48,6 +49,42 @@ if [ ! -f "$main_wt/.githooks/limits.sh" ]; then
   exit 1
 fi
 . "$main_wt/.githooks/limits.sh"
+
+# Locate the worktree checked out on this branch (if any).
+wt=$(git worktree list --porcelain | awk -v b="refs/heads/$branch" '
+  /^worktree /{p=$2} /^branch /{ if ($2==b) print p }')
+
+# ── 未提交 / 未跟踪的改动不会进合并,测试之前就拦下 ──
+if [ -n "$wt" ]; then
+  if ! dirty=$(git -C "$wt" status --porcelain --untracked-files=normal); then
+    echo "✋ 读不出 worktree 状态 — 中止。" >&2
+    exit 1
+  fi
+  if [ -n "$dirty" ]; then
+    if [ "${VELA_ALLOW_DIRTY:-0}" = "1" ]; then
+      echo "⚠️  worktree 有未提交改动 — 门禁测的是「已提交+未提交」混合态,合并只带走已提交部分" >&2
+    else
+      echo "✋ worktree 有未提交或未跟踪的改动,合并会漏掉它们 — 中止。" >&2
+      printf '%s\n' "$dirty" >&2
+      echo "   提交或清掉后重试;明知要漏掉:VELA_ALLOW_DIRTY=1 git feat-done $name" >&2
+      exit 1
+    fi
+  fi
+fi
+
+# ── 全机排队:整个收尾(lint → 测试 → 合并 → 构建部署)只排一次,占住位置到结束 ──
+# 拿收尾锁之前排,免得占着锁干等。轮到后整个脚本重进,上面的检查再做一遍(等的时候情况可能变了)。
+# 例外:干跑且改动只有文档与开发配置时没有重活。
+needs_queue() {
+  if vela_queued || [ ! -f "$main_wt/.githooks/queue.pl" ]; then return 1; fi
+  [ "${VELA_HOOK_DEBUG:-0}" = 1 ] && [ -n "$wt" ] && [ -f "$main_wt/.githooks/change-plan.sh" ] || return 0
+  . "$main_wt/.githooks/change-plan.sh"
+  nq_base=$(git -C "$main_wt" merge-base develop "$branch") || return 0
+  [ "$(vela_test_plan "$wt" "$nq_base...HEAD")" != none ]
+}
+if needs_queue; then
+  exec perl "$main_wt/.githooks/queue.pl" --limit 10800 --grace 30 --label "git feat-done $name" sh "$0" "$name"
+fi
 
 # ── 互斥:两个收尾同时跑会抢主检出的 stash / checkout / merge ──
 # 锁是对共享 git 目录里一个文件的 flock,挂在本进程的 fd 9 上:原子、进程一死内核
@@ -128,28 +165,6 @@ on_exit() {
 trap on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
-
-# Locate the worktree checked out on this branch (if any).
-wt=$(git worktree list --porcelain | awk -v b="refs/heads/$branch" '
-  /^worktree /{p=$2} /^branch /{ if ($2==b) print p }')
-
-# ── 未提交 / 未跟踪的改动不会进合并,测试之前就拦下 ──
-if [ -n "$wt" ]; then
-  if ! dirty=$(git -C "$wt" status --porcelain --untracked-files=normal); then
-    echo "✋ 读不出 worktree 状态 — 中止。" >&2
-    exit 1
-  fi
-  if [ -n "$dirty" ]; then
-    if [ "${VELA_ALLOW_DIRTY:-0}" = "1" ]; then
-      echo "⚠️  worktree 有未提交改动 — 门禁测的是「已提交+未提交」混合态,合并只带走已提交部分" >&2
-    else
-      echo "✋ worktree 有未提交或未跟踪的改动,合并会漏掉它们 — 中止。" >&2
-      printf '%s\n' "$dirty" >&2
-      echo "   提交或清掉后重试;明知要漏掉:VELA_ALLOW_DIRTY=1 git feat-done $name" >&2
-      exit 1
-    fi
-  fi
-fi
 
 # ── lint 门禁:排在测试前面;Swift 几秒,动了 android/ 要编译一次(逃生口 VELA_SKIP_LINT,不随 VELA_SKIP_TESTS)──
 if [ -n "$wt" ]; then
