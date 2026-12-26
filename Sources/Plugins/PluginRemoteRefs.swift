@@ -56,9 +56,11 @@ struct PluginRemoteRefs: Equatable {
         if let first = parts.first, Self.isCommit(first) {
             let taken = (Array(branches.keys) + Array(tags.keys)).contains { $0.caseInsensitiveCompare(first) == .orderedSame }
             if taken { throw .repository("「\(first)」既是提交号又是分支名,分不清要哪个,没有装。") }
+            if path.isEmpty, parts.count > 1 { throw .repository("仓库里没有「\(ref)」这个分支、标签或提交。") }
             return Resolved(commit: first.lowercased(), ref: first.lowercased(), path: parts.dropFirst().joined(separator: "/"))
         }
-        for count in stride(from: parts.count, to: 0, by: -1) {
+        // 没给目录(简写 `@ref`、更新时记下的名字)就得整个对上:`release/v2` 没了不能拿标签 `release` 里的 v2 目录顶
+        for count in stride(from: parts.count, to: path.isEmpty ? parts.count - 1 : 0, by: -1) {
             let name = parts.prefix(count).joined(separator: "/")
             let found = Set([branches[name], tags[name]].compactMap(\.self))
             if found.count > 1 { throw .repository("「\(name)」既是分支又是标签,指的不是同一个提交,分不清要哪个,没有装。") }

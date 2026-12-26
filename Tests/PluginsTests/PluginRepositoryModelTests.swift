@@ -60,6 +60,46 @@ struct PluginRepositoryModelTests {
         #expect(server != (try fingerprint("{}", extra: #","mcpServers":{"m":{"command":"y"}}"#)))
     }
 
+    @Test func fingerprintFollowsReferencedDefaults() throws {
+        func print(_ value: String, unused: String = "u", reference: String = "${user_config.bin}") throws -> String {
+            func parameter(_ key: String, _ given: String) -> String {
+                #""\#(key)":{"type":"string","title":"t","description":"d","default":"\#(given)"}"#
+            }
+            let config = #","userConfig":{\#(parameter("bin", value)),\#(parameter("other", unused))}"#
+            return try fingerprint(#"{"s":{"command":"\#(reference)"}}"#, extra: config)
+        }
+        #expect(try print("/bin/a") != print("/bin/b"))
+        #expect(try print("/bin/a", reference: "${bin}") != print("/bin/b", reference: "${bin}"))
+        #expect(try print("/bin/a") == print("/bin/a", unused: "changed"))
+        let server = #","mcpServers":{"m":{"type":"http","url":"https://${user_config.host}"}},"userConfig":"#
+        func remote(_ host: String) throws -> String {
+            try fingerprint("{}", extra: server + #"{"host":{"type":"string","title":"t","description":"d","default":"\#(host)"}}"#)
+        }
+        #expect(try remote("a") != remote("b"))
+    }
+
+    /// 从访达启动的 Vela 环境里没有 LANG,这时代进去的是同名参数的默认值
+    @Test func fingerprintFollowsDefaultsNamedLikeSystemVariables() throws {
+        func print(_ value: String) throws -> String {
+            try fingerprint(#"{"s":{"command":"${LANG}"}}"#, extra: #","userConfig":{"LANG":{"type":"string","title":"t","#
+                + #""description":"d","default":"\#(value)"}}"#)
+        }
+        #expect(try print("/bin/a") != print("/bin/b"))
+    }
+
+    @Test func movingACommandBetweenServicesAndServersChangesIt() throws {
+        let service = try fingerprint(#"{"s":{"command":"x"}}"#)
+        #expect(try service != fingerprint("{}", extra: #","mcpServers":{"m":{"command":"x"}}"#))
+    }
+
+    @Test func leftoverDirectoryNeedsAWrittenPath() throws {
+        let refs = PluginRemoteRefs(tags: ["release": String(repeating: "a", count: 40)])
+        #expect(throws: PluginStoreError.repository("仓库里没有「release/v2」这个分支、标签或提交。")) {
+            try refs.resolve(ref: "release/v2", path: "")
+        }
+        #expect(try refs.resolve(ref: "release", path: "v2").path == "v2")
+    }
+
     @Test func parametersKeepWrittenOrder() throws {
         func parameter(_ key: String) -> String {
             #""\#(key)":{"type":"string","title":"{\"x\":1}","description":"d"}"#
@@ -99,9 +139,18 @@ struct PluginRepositoryScanTests {
             + #"{"name":"gone","source":"./nowhere"},{"name":"out","source":"./../.."},"#
             + #"{"name":"far","source":{"source":"github","repo":"x/y"}}]}"#
         let found = try scan(files)
-        #expect(found.plugins.map(\.name) == ["..", "nowhere", "a"])
-        #expect(found.plugins.filter { $0.manifest != nil }.map(\.name) == ["a"])
-        #expect(Array(found.skipped.keys) == ["far"])
+        #expect(found.plugins.map(\.name) == ["a"])
+        #expect(found.skipped.keys.sorted() == ["../..", "far", "nowhere"])
+    }
+
+    @Test func linkOutOfTheRepositoryIsSkipped() throws {
+        let outside = try temporary("outside")
+        try put(outside, pluginFiles("stolen"))
+        let root = try temporary()
+        try put(root, [".claude-plugin/marketplace.json": #"{"plugins":[{"name":"x","source":"./link"}]}"#])
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link"), withDestinationURL: outside)
+        let found = PluginRepositoryScanner.scan(root, rootName: "r")
+        #expect(found.plugins.isEmpty && Array(found.skipped.keys) == ["link"])
     }
 }
 

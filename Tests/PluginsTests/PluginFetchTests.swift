@@ -203,6 +203,33 @@ struct PluginFetchTests {
         #expect(await guarded.failure().hasPrefix("拉不到"))
     }
 
+    @Test func deletedBranchDoesNotFallBackToATag() async throws {
+        let setup = try await Setup()
+        try await setup.remote.commit(pluginFiles("a", at: "v2", command: "/bin/old"))
+        try await setup.remote.git("tag", "release")
+        try await setup.remote.git("checkout", "--quiet", "-b", "release/v2")
+        try await setup.remote.git("rm", "--quiet", "-r", "v2")
+        try await setup.remote.commit(pluginFiles("a"))
+        _ = try await setup.store.add(github("release/v2"))
+        try await setup.remote.git("checkout", "--quiet", "main")
+        try await setup.remote.git("branch", "--quiet", "-D", "release/v2")
+        await #expect(throws: PluginStoreError.repository("仓库里没有「release/v2」这个分支、标签或提交。")) {
+            try await setup.store.update(.github("o/r")) { _ in Issue.record("不该换代码") }
+        }
+        #expect(setup.text("a/code/.claude-plugin/plugin.json")?.contains("/bin/cat") == true)
+    }
+
+    @Test func entriesPointingNowhereOrOutsideAreSkipped() async throws {
+        let setup = try await Setup()
+        let listing = #"{"plugins":[{"name":"a","source":"./a"},{"name":"gone","source":"./nowhere"},"#
+            + #"{"name":"out","source":"./../../../stolen"}]}"#
+        try await setup.remote.commit(pluginFiles("a", at: "a").merging([".claude-plugin/marketplace.json": listing]) { first, _ in first })
+        let report = try await setup.store.add(github())
+        #expect(report.added == ["a"])
+        #expect(report.skipped.keys.sorted() == ["../../../stolen", "nowhere"])
+        #expect(try await setup.store.update(.github("o/r")) { _ in }.alreadyLatest)
+    }
+
     @Test func updateAtTheSameCommitOnlyRegistersWhatIsMissing() async throws {
         let setup = try await Setup()
         try await setup.remote.commit(pluginFiles("a", at: "a").merging(pluginFiles("b", at: "b")) { first, _ in first })
