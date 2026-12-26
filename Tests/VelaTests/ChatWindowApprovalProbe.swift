@@ -124,8 +124,8 @@ final class ChatWindowApprovalProbe {
     /// 审批卡在窗口里的位置(没出就是 nil)
     var cover: CGRect? { item("审批卡")?.frame }
 
-    /// 文字里带着这一段的那一件在窗口里的位置(没排出来就是 nil)
-    func frame(containing text: String) -> CGRect? { items.first { $0.text.contains(text) }?.frame }
+    /// 文字里带着这一段的那一件在窗口里的位置(没排出来就是 nil)。指示条那一列念的是「跳到:那句话」,不算
+    func frame(containing text: String) -> CGRect? { items.first { $0.text.contains(text) && !$0.text.hasPrefix("跳到:") }?.frame }
 
     /// 消息列表:窗口里最高的那个滚动视图
     var list: NSScrollView? { ChatWindowFixture.scrollViews(in: window).max { $0.frame.height < $1.frame.height }?.view }

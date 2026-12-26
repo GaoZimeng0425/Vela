@@ -1,3 +1,4 @@
+import AgentCore
 import Foundation
 import Plugins
 
@@ -65,6 +66,8 @@ struct PluginInfo: Sendable, Equatable, Identifiable {
     let agents: [String]
     /// 起得来、但有一部分做不到;没套上沙箱也写在这里
     let notes: [String]
+    /// 现在这份定义的指纹(`ConsentDefinitions`);放宽权限时原样带回来,对不上不认
+    var definition = ""
 }
 
 enum PluginReview: Sendable, Equatable {
@@ -78,6 +81,10 @@ struct PluginActionInfo: Sendable, Equatable {
     let name: String
     let summary: String
     let suggested: PluginPermission?
+    /// 现在按哪一种算:用户选的,没选过按作者建议
+    var permission: ActionPermission = .follow
+    /// 名字像发送、删除这类:跟随权限档时每次都问
+    var highRisk = false
 }
 
 /// 详情里点「保存」或「打开」交上来的
@@ -92,6 +99,18 @@ struct PluginEdit: Sendable, Equatable {
     var agents: [String]
     /// 用户看过并点了「打开」:他看到的那一份的 `fingerprint`。和现在的对得上才记下并打开;nil = 只保存
     var approves: String?
+    /// 这次改了权限的动作(动作名 → 选法);没动的不在里面
+    var permissions: [String: ActionPermission] = [:]
+    /// 改权限时看到的那一份的 `definition`
+    var definition: String?
+
+    /// 有放宽的:这种不能落到没看过的动作上
+    var loosens: Bool { permissions.values.contains(where: \.loosens) }
+}
+
+extension ActionPermission {
+    /// 直接允许、跟随是放宽;每次都问、不允许是收紧
+    var loosens: Bool { self == .allow || self == .follow }
 }
 
 /// 加、更新仓库之后给用户看的一句

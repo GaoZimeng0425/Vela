@@ -413,7 +413,7 @@ final class AppEnvironment: ObservableObject {
         let loadedRules = permissionStore.load()
         let permissionMode = PermissionModeStore(defaults: .standard)
         let permissionState = PermissionState(mode: permissionMode.load(), alwaysRules: Set(loadedRules.rules),
-                                              definitions: loadedRules.definitions)
+                                              definitions: loadedRules.definitions, choices: loadedRules.choices)
         permissionMode.follow(permissionState)
         let permissionOptions = PermissionOptions(state: permissionState, store: permissionStore)
         permissionOptions.onProblem = { [chatFeed, statusArbiter] text in

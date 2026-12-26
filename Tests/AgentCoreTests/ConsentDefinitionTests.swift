@@ -11,7 +11,7 @@ struct ConsentDefinitionTests {
     func forgetsChangedAndRemoved() {
         let state = PermissionState(alwaysRules: rules, definitions: ["mcp-tool:a/": "1", "mcp-tool:b/": "1"])
         let changed = state.reconcile(definitions: ["mcp-tool:a/": "2"]) { $0.hasPrefix("mcp-tool:") }
-        #expect(changed == ["mcp-tool:a/", "mcp-tool:b/"])
+        #expect(changed.changed == ["mcp-tool:a/", "mcp-tool:b/"])
         #expect(state.alwaysRules == ["script"])
         #expect(state.definitions == ["mcp-tool:a/": "2"])
     }

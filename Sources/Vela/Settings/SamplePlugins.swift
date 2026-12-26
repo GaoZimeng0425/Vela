@@ -67,7 +67,7 @@ struct SamplePlugins: PluginControlling {
 
     static func slack(review: PluginReview? = nil) -> PluginInfo {
         plugin("slack", "Slack", enabled: review == nil, state: review == nil ? .connected(services: 1) : .off,
-               review: review, actions: [reply, PluginActionInfo(name: "delete", summary: "删一条消息", suggested: .ask)],
+               review: review, actions: actions,
                parameters: parameters, stored: ["token"])
     }
 
@@ -89,7 +89,16 @@ struct SamplePlugins: PluginControlling {
     }
 
     private static var reply: PluginActionInfo {
-        PluginActionInfo(name: "reply", summary: "在 Slack 里回一条消息", suggested: nil)
+        PluginActionInfo(name: "reply", summary: "在 Slack 里回一条消息", suggested: nil, highRisk: true)
+    }
+
+    /// 权限那一列的几种样子:默认高危、选了直接允许的高危(说明长)、作者建议每次都问与不允许
+    private static var actions: [PluginActionInfo] {
+        [reply,
+         PluginActionInfo(name: "send_message", summary: "往指定频道发一条新消息,可以带附件与提及;频道不存在时什么也不发,并说明原因。发出去的消息撤不回,长一点的会自动分成几条",
+                          suggested: .allow, permission: .allow, highRisk: true),
+         PluginActionInfo(name: "read_history", summary: "读最近的消息", suggested: .ask, permission: .ask),
+         PluginActionInfo(name: "archive_channel", summary: "归档一个频道", suggested: .deny, permission: .deny)]
     }
 
     static func plugin(_ id: String, _ title: String, enabled: Bool = true, state: PluginState,

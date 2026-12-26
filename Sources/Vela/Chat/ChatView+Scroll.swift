@@ -52,6 +52,8 @@ extension ChatView {
     /// 走一段到最末。走不了(减少动态效果、窗口不在屏上)交回假
     private func glide(entering id: Int?, proxy: ScrollViewProxy) -> Bool {
         let scratch = scrollScratch
+        scratch.jumpTask?.cancel() // 正跳向某一句时发出一句、点「回到最新」:改走这一段
+        scratch.rail.destination = nil
         let started = scratch.glide.start(entering: id, shouldContinue: { scratch.follow.follows }) { ending in
             switch ending {
             case .arrived:
@@ -70,6 +72,14 @@ extension ChatView {
 
     /// 动画作废(换了一场对话、窗口重新出现)
     func stopGlide() {
+        scrollScratch.rail.hovered = nil // 这一列要换了:鼠标停着的那一条不带过去
+        haltGlide()
+    }
+
+    /// 只停下正在走的那一程
+    func haltGlide() {
+        scrollScratch.jumpTask?.cancel()
+        scrollScratch.rail.destination = nil
         scrollScratch.glide.cancel()
         scrollScratch.follow.glideEnded(now: .now)
     }
@@ -90,6 +100,7 @@ extension ChatView {
     func geometryChanged(from old: ScrollGeometry, to new: ScrollGeometry, proxy: ScrollViewProxy) {
         if listHeight != new.containerSize.height { listHeight = new.containerSize.height }
         scrollScratch.atEnd = ChatScrollFollow.atBottom(new)
+        scrollScratch.rail.setNeedsUpdate()
         switch scrollScratch.follow.geometryChanged(from: old, to: new, now: .now) {
         case .none, .userMoved:
             break
@@ -138,12 +149,19 @@ extension ChatView {
 @MainActor
 final class ScrollScratch {
     var follow = ChatScrollFollow() {
-        didSet { latest.update(follow.offersLatest) }
+        didSet {
+            latest.update(follow.offersLatest)
+            rail.setAtLatest(!follow.offersLatest)
+        }
     }
 
-    /// 「回到最新」出不出:跟着 `follow` 走
+    /// 「回到最新」出不出、指示条亮不亮最后一条:跟着 `follow` 走
     let latest = LatestOffer()
     let glide = ScrollGlide()
+    /// 指示条认当前那一条
+    let rail = MessageRailModel()
+    /// 正在跳向某一句的那一程(排出目标、走、停准)
+    var jumpTask: Task<Void, Never>?
     /// 列表此刻在不在底
     var atEnd = true
     /// 已经排了一个「等系统更新完再补一次」,没触发之前不重复排

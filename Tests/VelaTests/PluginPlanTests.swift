@@ -35,8 +35,8 @@ struct PluginPlanTests {
         }
         #expect(specs.first?.arguments == ["abc123XYZ789"])
         #expect(plan.secrets == ["abc123XYZ789"])
-        #expect(plan.notes.first?.contains("reply 要每次都问") == true && plan.notes.count == 1)
-        #expect(plan.line("p", state: .connected(services: 1)).hasPrefix("p 已接入(reply"))
+        // 要每次都问的动作照给,权限在设置里选,摘要里不写
+        #expect(plan.notes.isEmpty && plan.line("p", state: .connected(services: 1)) == "p 已接入")
     }
 
     @Test("钥匙串里取到的填进命令、交出去盯着;读不出来说读不出来;选填的存过却没有了也算缺")

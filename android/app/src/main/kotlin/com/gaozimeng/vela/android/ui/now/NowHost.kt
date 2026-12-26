@@ -3,6 +3,7 @@ package com.gaozimeng.vela.android.ui.now
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -18,6 +19,11 @@ import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
 import com.gaozimeng.vela.android.tasks.answeredTasks
 import com.gaozimeng.vela.android.ui.TaskNoticeBar
+import com.gaozimeng.vela.android.ui.components.DragSheet
+import com.gaozimeng.vela.android.ui.components.dragSheet
+import com.gaozimeng.vela.android.ui.components.rememberSheetState
+import com.gaozimeng.vela.android.ui.theme.VelaColors
+import com.gaozimeng.vela.android.ui.theme.VelaType
 
 /**
  * 「现在」条与面板接到对话页上:[content] 是对话页,拿到的 bar 摆在输入框上方,covered 说面板盖着它
@@ -47,7 +53,7 @@ internal fun NowHost(
     val stopping by tasks.stopping.collectAsStateWithLifecycle()
     val pendings = approvals.pending
     val holds = approvals.held
-    val sheet = rememberNowSheetState(open)
+    val sheet = rememberSheetState(open)
     val focus = LocalFocusManager.current
     LaunchedEffect(open) { if (open) focus.clearFocus() }
     // 与这一帧的卡一起算出来:晚一帧条会闪一下
@@ -66,7 +72,17 @@ internal fun NowHost(
                 open,
             )
         }
-        NowSheet(state = sheet, open = open, onOpen = onOpen, onClose = onClose, onTop = onTop) {
+        DragSheet(
+            state = sheet,
+            open = open,
+            onOpen = onOpen,
+            onClose = onClose,
+            onTop = onTop,
+            heightFraction = HEIGHT_FRACTION,
+            grabTag = "now-grab",
+            panelTag = "now-panel",
+            header = { Text(text = "现在", style = VelaType.title, color = VelaColors.primary) },
+        ) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 NowList(
                     state = state,
@@ -98,6 +114,9 @@ private fun ApprovalState.withoutCards(onBoard: Set<String>): ApprovalState =
         held = held.filter { it.card.taskId !in onBoard },
         endings = endings.filter { it.resolved.taskId !in onBoard },
     )
+
+/** 面板最高占屏幕这么多:上面露得出原来那一页 */
+private const val HEIGHT_FRACTION = 0.85f
 
 private class Answered {
     var ids: Set<String> = emptySet()

@@ -26,8 +26,8 @@ struct GlidePath {
         if !carried, let last, offset < last.offset - Self.tolerance, content == last.content, viewport == last.viewport {
             return .userTookOver(from: last.offset)
         }
-        // 离得太远:先直接到离最末一屏内,只走最后这一段
-        let base = max(offset, target - viewport)
+        // 离得太远:先直接到离终点一屏内,只走最后这一段
+        let base = min(max(offset, target - viewport), target + viewport)
         let share = progress < 1 ? (next - progress) / (1 - progress) : 1
         progress = next
         return .move(next >= 1 ? target : base + (target - base) * share)
@@ -58,11 +58,13 @@ struct WheelInput: Equatable {
     var deltaY: CGFloat
     /// 落点会滚到的是消息列表(输入框、审批卡的命令块、弹窗上的不是)
     var onList = true
+    /// 两个方向的拨动都算接手(走向某一句时;走向最末时往最末拨是同一个方向,不算)
+    var bothWays = false
 
     var verdict: Verdict {
         guard onList, abs(deltaY) > abs(deltaX) else { return .ignore }
         if !momentum.isEmpty { return .swallow }
-        if deltaY < 0 { return .ignore } // 往最末拨:和动画同一个方向,不用停
+        if deltaY < 0, !bothWays { return .ignore } // 往最末拨:和动画同一个方向,不用停
         if phase.isEmpty || phase.contains(.began) || phase.contains(.changed) { return .takeOver }
         return .ignore
     }
@@ -73,6 +75,8 @@ extension WheelInput {
     /// (只能横滑的代码块滚不动竖向,事件会传给列表)
     @MainActor static func reaches(_ list: NSScrollView, at point: NSPoint) -> Bool {
         var view = list.window?.contentView?.superview?.hitTest(point)
+        // 指示条的竖带:它把滚轮原样转给列表
+        if let rail = view as? RailWheelView { return rail.target() === list }
         while let current = view {
             if let scroll = current as? NSScrollView {
                 if scroll === list { return true }
