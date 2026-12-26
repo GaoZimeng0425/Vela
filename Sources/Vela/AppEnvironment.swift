@@ -628,6 +628,11 @@ final class AppEnvironment: ObservableObject {
             phoneCommandSource.forgetSkills()
             return summary
         }
+        // agents 目录改了自动重新加载(接好 MCP 不用再打 /reload);摘要照手机的重读一样进消息列表
+        configReloader.startWatching(from: agentStore) { [chatFeed, phoneCommandSource] summary in
+            phoneCommandSource.forgetSkills()
+            chatFeed.addNotice(summary)
+        }
         Task { @MainActor [agents, taskBoardStartup, hooks, plugins] in
             await triggers.startWatching()
             // hooks.json 的自动重读(ADR-0028 第 14 节):文件被外部改了不用再手动 /reload

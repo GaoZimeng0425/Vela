@@ -3,14 +3,14 @@ import ProcessRunner
 import Synchronization
 
 /// 给别的常驻子进程(插件的 `services`,ADR-0045)套的同一张封写表:跑脚本的沙箱封什么这里就封什么,
-/// 外加调用方指定的几处,再在里面放行几个目录(后写的规则盖过先写的)。也不许打开应用、不许发 AppleScript 事件:
+/// 外加整个 ~/.vela(替用户改配置是 agent 的事,插件不行)与调用方指定的几处,再在里面放行几个目录(后写的规则盖过先写的)。也不许打开应用、不许发 AppleScript 事件:
 /// 别的应用不在沙箱里,打开它或指挥已经开着的终端、访达,都能写进封住的地方。
 /// 麦克风、摄像头、录屏也拦:子进程沿用 Vela 拿到的授权,系统那一层不会再问。
 public enum WriteSandbox {
     public static let executable = "/usr/bin/sandbox-exec"
 
     public static func profile(home: URL, denying: [URL] = [], allowing: [URL] = []) -> String {
-        let rules = [("deny", denying), ("allow", allowing)].compactMap { verb, directories -> String? in
+        let rules = [("deny", [home.appendingPathComponent(".vela")] + denying), ("allow", allowing)].compactMap { verb, directories -> String? in
             guard !directories.isEmpty else { return nil }
             let paths = directories
                 .map { "(subpath \"\(ScriptSandbox.escaped(ScriptSandbox.canonicalPath(of: $0.path)))\")" }

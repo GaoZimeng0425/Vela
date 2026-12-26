@@ -24,6 +24,9 @@ final class ConfigReloader {
 
     private let parts: Parts
     private var tail: Task<String, Never>?
+    /// 现在用着的那份 agent 配置(启动时读的,或最近一次重新加载读的)
+    private var applied: AgentProfileStore.Loaded?
+    private var watcher: ConfigFileWatcher?
 
     init(_ parts: Parts) {
         self.parts = parts
@@ -40,6 +43,37 @@ final class ConfigReloader {
         return await next.value
     }
 
+    /// 盯住 agents 目录:配置被外部改了(用户手改、agent 替用户接 MCP)就自动重新加载,不用再打 /reload。
+    /// `applied`:启动时读到的那份;`onReload` 收摘要。mcp.json 不用盯,每件任务开工时现读
+    func startWatching(from applied: AgentProfileStore.Loaded, debounce: Duration = .milliseconds(500),
+                       onReload: @escaping @MainActor (String) -> Void) {
+        self.applied = applied
+        let directory = parts.agentsDirectory
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) // 没有目录就盯不上
+        let watcher = ConfigFileWatcher(directory: directory, debounce: debounce) { [weak self] in
+            Task { @MainActor in
+                guard let summary = await self?.reloadIfChanged() else { return }
+                onReload(summary)
+            }
+        }
+        self.watcher?.stop()
+        self.watcher = watcher
+        watcher.start()
+    }
+
+    func stopWatching() {
+        watcher?.stop()
+        watcher = nil
+    }
+
+    /// 读出来与用着的那份一样就不动(设置页保存自己会重新加载一次,目录跟着有动静)
+    private func reloadIfChanged() async -> String? {
+        _ = await tail?.value
+        let directory = parts.agentsDirectory
+        let loaded = await Task.detached { AgentProfileStore.load(from: directory) }.value
+        return loaded == applied ? nil : await reload()
+    }
+
     private func run() async -> String {
         let agentsDirectory = parts.agentsDirectory
         let skillsDirectory = parts.skillsDirectory
@@ -47,6 +81,7 @@ final class ConfigReloader {
         let (agents, skills) = await Task.detached {
             (AgentProfileStore.load(from: agentsDirectory), SkillLibrary.load(from: skillsDirectory))
         }.value
+        applied = agents
         agents.problems.forEach { DebugLog.write("Agent 配置:\($0)") }
         skills.problems.forEach { DebugLog.write("Skill 没加载成:\($0)") }
         let mcp = await parts.reloadMCP()
