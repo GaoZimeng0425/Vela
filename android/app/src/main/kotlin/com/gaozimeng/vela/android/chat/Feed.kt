@@ -37,7 +37,11 @@ sealed interface FeedItem {
     ) : FeedItem
 
     /** 正在流式写的草稿:总在列表末尾 */
-    data class Draft(val text: String) : FeedItem
+    data class Draft(
+        val text: String,
+        /** 这份列表里的行带时刻(新的 Mac):草稿底下先空着时间那一行,写完时间出来字不挪位 */
+        val timed: Boolean = false,
+    ) : FeedItem
 
     /** 有一轮正在进行 */
     data object Running : FeedItem
@@ -110,7 +114,7 @@ fun buildFeed(
 
     // 列表末尾:进行中、草稿、本地占位、本地提示
     if (state.running) items += FeedItem.Running
-    state.draft?.let { items += FeedItem.Draft(text = it.text) }
+    state.draft?.let { draft -> items += FeedItem.Draft(text = draft.text, timed = state.rows.any { it.timeMs > 0 }) }
     pending.forEach { items += FeedItem.Pending(it) }
     notice?.let { items += FeedItem.Notice(it) }
     return items

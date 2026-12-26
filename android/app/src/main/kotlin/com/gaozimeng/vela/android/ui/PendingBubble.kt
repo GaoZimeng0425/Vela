@@ -21,6 +21,7 @@ import com.gaozimeng.vela.android.ui.theme.VelaType
 fun pendingNote(send: PendingSend): String =
     when (send.state) {
         SendState.Queued -> if (send.firstSentAt == null || send.onlyOnce) "连上就发" else "没等到回音,会自动再发"
+        SendState.Uploading -> "正在传附件 ${(send.progress * 100).toInt()}%"
         SendState.Sending -> "发送中"
         SendState.Stale -> "排了太久没自动发,点一下发出"
         SendState.Repaired -> "重新配对过,没自动发,点一下发出"
@@ -32,7 +33,7 @@ fun pendingNote(send: PendingSend): String =
 /** 要用户点一下才会再发的 */
 private fun PendingSend.waitsForATap(): Boolean =
     when (state) {
-        SendState.Queued, SendState.Sending -> false
+        SendState.Queued, SendState.Uploading, SendState.Sending -> false
         SendState.Stale, SendState.Repaired, SendState.Unsure, SendState.Rejected -> true
     }
 
@@ -45,7 +46,12 @@ internal fun PendingBubble(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-        UserBubble(text = send.text, sourceLabel = null, markLabel = null)
+        UserBubble(
+            text = send.text,
+            sourceLabel = null,
+            markLabel = null,
+            attachments = { if (send.attachments.isNotEmpty()) PendingAttachments(send.attachments) },
+        )
         Row(
             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp),
             verticalAlignment = Alignment.CenterVertically,

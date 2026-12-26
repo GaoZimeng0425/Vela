@@ -14,8 +14,6 @@ import com.gaozimeng.vela.android.commands.ComposerTrigger
 import com.gaozimeng.vela.android.commands.ResumeList
 import com.gaozimeng.vela.android.commands.SkillList
 import com.gaozimeng.vela.android.commands.commandRows
-import com.gaozimeng.vela.android.proto.Effort
-import com.gaozimeng.vela.android.proto.EffortOption
 import com.gaozimeng.vela.android.proto.ResumableConversation
 import com.gaozimeng.vela.android.proto.SkillCandidate
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
@@ -30,13 +28,6 @@ import com.gaozimeng.vela.android.ui.theme.VelaTheme
 
 private const val PHONE_WIDTH_DP = 360
 private const val PHONE_HEIGHT_DP = 760
-
-private val efforts =
-    listOf(
-        EffortOption.newBuilder().setEffort(Effort.EFFORT_LOW).setLabel("低").build(),
-        EffortOption.newBuilder().setEffort(Effort.EFFORT_HIGH).setLabel("高").build(),
-        EffortOption.newBuilder().setEffort(Effort.EFFORT_MAX).setLabel("最大").build(),
-    )
 
 private fun skill(
     name: String,
@@ -75,7 +66,7 @@ internal fun CommandSheetPreview() {
     SheetAtBottom {
         CommandSheet(
             trigger = ComposerTrigger.Commands,
-            commands = commandRows(Effort.EFFORT_HIGH, efforts),
+            commands = commandRows(),
         )
     }
 }

@@ -84,19 +84,19 @@ final class InputEntries {
                       text: text, attachments: attachments))
     }
 
-    /// 对话窗口发来的文字(ADR-0024 4.4 / 4.10 第 2 条):作为一条 input.typed 交给主 Agent——在跑就插队,否则开一轮。
+    /// 对话窗口与手机(带 `via`)发来的文字(ADR-0024 4.4 / 4.10 第 2 条):作为一条 input.typed 交给主 Agent——在跑就插队,否则开一轮。
     /// 不交还焦点,对话窗口留在前面(2026-12-14 改正):干活 Agent 发往前台的动作执行前
     /// 自己把目标应用切过去(CommonTools 的 ForegroundGuard)。
     ///
     /// 附件发出前把路径换干净(`AttachmentStore.cleanedForSending`)。就在这里同步做:只有路径像密钥的那一件要建
     /// 一个目录和一条链接,放到后台反而要另外保住前后两句的次序
-    func sendTyped(_ text: String, attachments: [InputAttachment] = [], store: AttachmentStore = .standard,
+    func sendTyped(_ text: String, via: String? = nil, attachments: [InputAttachment] = [], store: AttachmentStore = .standard,
                    altered: (String) -> Bool = { _ in false }) {
         let ready = store.cleanedForSending(attachments, altered: altered)
         ready.notices.forEach { feed?.addNotice($0) }
         // 只带了附件、又一件都没能带上:没有话可发
         if ready.attachments.isEmpty, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
-        typed(text, attachments: ready.attachments)
+        typed(text, via: via, attachments: ready.attachments)
     }
 
     func open() {

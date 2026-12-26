@@ -406,11 +406,13 @@ struct ConversationFlowFixtureTests {
                 if let history = step.history {
                     var request = history.request
                     request.generation = names.generation(request.generation)
+                    var reply = history.reply
+                    reply.rows = reply.rows.map(Names.row)
                     tree["history"] = [
                         "request": try RemoteFixtureRecording.object(request),
-                        "reply": try RemoteFixtureRecording.object(history.reply),
+                        "reply": try RemoteFixtureRecording.object(reply),
                         "request_b64": try RemoteFixtureRecording.base64(request),
-                        "reply_b64": try RemoteFixtureRecording.base64(history.reply),
+                        "reply_b64": try RemoteFixtureRecording.base64(reply),
                     ]
                 }
                 if let end = step.streamEnded {
@@ -436,7 +438,7 @@ struct ConversationFlowFixtureTests {
         return tree
     }
 
-    /// 随机编号换成固定占位:本次启动的编号;会话编号按首次出现的次序记成 c1、c2 …
+    /// 每次跑都不一样的换成固定占位:本次启动的编号;会话编号按首次出现的次序记成 c1、c2 …;有时刻的行都写同一个时刻
     private struct Names {
         private var conversations: [String: String] = [:]
 
@@ -451,10 +453,26 @@ struct ConversationFlowFixtureTests {
             }
         }
 
+        static func row(_ row: Vela_Remote_V1_Row) -> Vela_Remote_V1_Row {
+            var row = row
+            if row.timeMs != 0 { row.timeMs = 1_000_000 }
+            return row
+        }
+
         mutating func event(_ event: Vela_Remote_V1_ConversationEvent) -> Vela_Remote_V1_ConversationEvent {
-            guard case .snapshot(var snapshot) = event.kind else { return event }
-            snapshot.generation = generation(snapshot.generation)
-            return .with { $0.snapshot = snapshot }
+            var event = event
+            switch event.kind {
+            case .snapshot(var snapshot):
+                snapshot.generation = generation(snapshot.generation)
+                snapshot.rows = snapshot.rows.map(Self.row)
+                event.snapshot = snapshot
+            case .added(var added):
+                added.row = Self.row(added.row)
+                event.added = added
+            case .updated(let row): event.updated = Self.row(row)
+            default: break
+            }
+            return event
         }
     }
 }

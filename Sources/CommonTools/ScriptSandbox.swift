@@ -5,7 +5,7 @@ import Synchronization
 
 /// 跑脚本子进程的 Seatbelt 沙箱(ADR-0025 第 6 节「二期·甲」,2026-12-22):只封敏感路径的写,
 /// 其余照旧——读不封、网不封、别处的写不封。拦的是被改了就能绕开 Vela 自己防线的路径:
-/// ~/.vela 里的「始终允许」清单 / hooks / mcp / agent 配置,凭据目录(~/.ssh ~/.gnupg ~/.aws),
+/// ~/.vela 里的「始终允许」清单与手机令牌,凭据目录(~/.ssh ~/.gnupg ~/.aws),
 /// 钥匙串与 LaunchAgents(同用户进程最常见的提权 / 持久化路),以及登录 shell 的启动文件
 /// (改一行,用户下次自己开的交互 shell 就在沙箱外把它跑起来,沙箱等于没有),还有家目录本身
 /// (整个家目录改名往返就能绕开全部封写)。
@@ -125,14 +125,16 @@ final class ScriptSandbox: @unchecked Sendable {
 
     /// 封写的路径表(只此一处;ADR-0025 二期·甲,2026-12-22 定)。
     /// 目录:Vela 的配置与凭据 + 同用户进程最常见的提权 / 持久化路;文件:登录 shell 的启动文件
-    static let protectedDirectories = [".vela", ".ssh", ".gnupg", ".aws", "Library/Keychains", "Library/LaunchAgents"]
+    static let protectedDirectories = [".ssh", ".gnupg", ".aws", "Library/Keychains", "Library/LaunchAgents"]
     static let protectedFiles = [".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout",
                                  ".bashrc", ".bash_profile", ".bash_login", ".profile",
                                  // 权限档存在这里
-                                 "Library/Preferences/com.gaozimeng.vela.plist"]
+                                 "Library/Preferences/com.gaozimeng.vela.plist",
+                                 // ~/.vela 里只封这两个:改了就等于替用户点放行。mcp、agent 配置这些 agent 要能替用户改(2026-12-26 用户定)
+                                 ".vela/always-allow.json", ".vela/remote-token"]
 
-    /// 只封自身(改名、删除),里面照常写:把上层目录改个名就绕开了偏好文件的封写
-    static let protectedContainers = ["Library", "Library/Preferences"]
+    /// 只封自身(改名、删除),里面照常写:把上层目录改个名就绕开了里面那几个文件的封写与封读
+    static let protectedContainers = ["Library", "Library/Preferences", ".vela"]
 
     /// 连读都封的:手机遥控的令牌,读到就能替用户点审批
     static let protectedSecrets = [".vela/remote-token"]

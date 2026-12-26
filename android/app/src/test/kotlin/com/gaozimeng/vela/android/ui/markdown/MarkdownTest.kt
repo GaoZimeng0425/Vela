@@ -9,7 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * 回复正文的最小 markdown:行内(粗体、斜体、行内代码、链接只取文字)与解析形状。
+ * 回复正文的 markdown:行内(粗体、斜体、行内代码)与解析形状;链接与删除线在 [MarkdownInlineTest]。
  * 块的排版(代码块的底、列表的缩进)由截图回归守着,这里钉文字与样式的读法。
  */
 class MarkdownTest {
@@ -24,7 +24,7 @@ class MarkdownTest {
 
     @Test
     fun boldItalicAndInlineCodeKeepTheirText() {
-        val text = inlineText(para("**粗** 与 *斜* 与 `码`,[链接](https://example.com) 只剩字。"))
+        val text = inlineText(para("**粗** 与 *斜* 与 `码`,[链接](file:///x) 只剩字。"))
 
         assertEquals("粗 与 斜 与 码,链接 只剩字。", text.toString())
 

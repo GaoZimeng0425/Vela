@@ -49,40 +49,43 @@ struct ChatView: View {
     @State private var permissionMenuKeys = PermissionMenuKeys()
 
     var body: some View {
-        messageList
-            .environment(\.attachmentGallery, gallery)
-            .overlayPreferenceValue(ComposerCardAnchorKey.self) { permissionMenuLayer($0) }
-            .modifier(ComposerMenuHookup(model: composerMenu, permissionMenuOpen: permissions.map { _ in $permissionMenu.isOpen }))
-            .modifier(ApprovalCoverHookup(approvals: taskActions.approvals, tasks: feed.tasks, voice: voice, overhang: $coverOverhang) {
-                composerMenu?.close()
-                permissionMenu.isOpen = false
-            })
-            .overlay {
-                if input.isDropTargeted { DropHint().transition(.opacity) }
-            }
-            .microInteractionAnimation(value: input.isDropTargeted)
-            // 窗口级的大卡:第 1 层玻璃面,窗口透明的阴影交给系统(castsShadow: false)
-            .modifier(GlassCard(radius: DesignTokens.Radius.window, castsShadow: false))
-            // GlassCard 只画底:滚过的消息内容自己裁进圆角
-            .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.window, style: .continuous))
-            .frame(minWidth: 360, minHeight: 360)
-            .ignoresSafeArea() // 内容铺进隐藏的标题栏区域,卡片顶边贴窗口顶边
-            // 计时归共享对象(TurnClockMonitor)管:它订阅列表自己 track,这里只读;窗口不开也照常量
-            .onChange(of: permissionMenu.isOpen) { _, open in
-                if open {
-                    permissionMenu.highlighted = PermissionMode.allCases.firstIndex(of: permissions?.mode ?? .standard) ?? 0
-                    permissionMenuKeys.install { action in
-                        if let mode = permissionMenu.apply(action) { permissions?.select(mode) }
-                    }
-                } else {
-                    permissionMenuKeys.remove()
+        ScrollViewReader { proxy in
+            // 「回到最新」最先盖上去:下面的下拉单、命令弹窗、拖放提示都在它上面
+            messageList(proxy).overlayPreferenceValue(ComposerCardAnchorKey.self) { latestLayer($0, proxy: proxy) }
+        }
+        .environment(\.attachmentGallery, gallery)
+        .overlayPreferenceValue(ComposerCardAnchorKey.self) { permissionMenuLayer($0) }
+        .modifier(ComposerMenuHookup(model: composerMenu, permissionMenuOpen: permissions.map { _ in $permissionMenu.isOpen }))
+        .modifier(ApprovalCoverHookup(approvals: taskActions.approvals, tasks: feed.tasks, voice: voice, overhang: $coverOverhang) {
+            composerMenu?.close()
+            permissionMenu.isOpen = false
+        })
+        .overlay {
+            if input.isDropTargeted { DropHint().transition(.opacity) }
+        }
+        .microInteractionAnimation(value: input.isDropTargeted)
+        // 窗口级的大卡:第 1 层玻璃面,窗口透明的阴影交给系统(castsShadow: false)
+        .modifier(GlassCard(radius: DesignTokens.Radius.window, castsShadow: false))
+        // GlassCard 只画底:滚过的消息内容自己裁进圆角
+        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.window, style: .continuous))
+        .frame(minWidth: 360, minHeight: 360)
+        .ignoresSafeArea() // 内容铺进隐藏的标题栏区域,卡片顶边贴窗口顶边
+        // 计时归共享对象(TurnClockMonitor)管:它订阅列表自己 track,这里只读;窗口不开也照常量
+        .onChange(of: permissionMenu.isOpen) { _, open in
+            if open {
+                permissionMenu.highlighted = PermissionMode.allCases.firstIndex(of: permissions?.mode ?? .standard) ?? 0
+                permissionMenuKeys.install { action in
+                    if let mode = permissionMenu.apply(action) { permissions?.select(mode) }
                 }
+            } else {
+                permissionMenuKeys.remove()
             }
-            .onDisappear { permissionMenuKeys.remove() }
-            // 窗口不再是 key(切去了别的应用或别的窗口):下拉单收起
-            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
-                permissionMenu.isOpen = false
-            }
+        }
+        .onDisappear { permissionMenuKeys.remove() }
+        // 窗口不再是 key(切去了别的应用或别的窗口):下拉单收起
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+            permissionMenu.isOpen = false
+        }
     }
 
     // MARK: - 顶部身份栏
@@ -133,74 +136,72 @@ struct ChatView: View {
 
     // MARK: - 消息列表
 
-    private var messageList: some View {
+    private func messageList(_ proxy: ScrollViewProxy) -> some View {
         let blocks = ChatTurns.blocks(messages: feed.messages, isRunning: feed.isRunning)
-        return ScrollViewReader { proxy in
-            ScrollView {
-                VStack(spacing: 0) {
-                    // 间距长在每一块自己的顶上,不交给 LazyVStack:一步跳过一大段没排过的行时,它会多算一份 spacing,
-                    // 列表凭空高出一截、底下的行跟着错位(2026-12-24 量过:16 轮的对话真高 2510,算成 2522)
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        if feed.messages.isEmpty {
-                            Text("在下面打字,或按住 Agent 热键说话。\n语音和文字在同一条对话里。")
-                                .font(DesignTokens.Typography.body)
-                                .multilineTextAlignment(.center)
-                                .foregroundStyle(SurfaceColors.secondaryText)
-                                .frame(maxWidth: .infinity)
-                                .padding(.top, 40 + Self.listSpacing)
-                        }
-                        // 按轮排(照 ZCode):一句输入开一轮,过程收在组头下,只留最终回复露在外面
-                        ForEach(blocks, id: \.id) { block in
-                            switch block {
-                            case .loose(let messages):
-                                ForEach(messages) { message in row(message).padding(.top, Self.listSpacing) }
-                            case .turn(let turn):
-                                if let room = room(underSentTurn: turn, in: blocks) {
-                                    // 发出的那句话的这一轮:底下留出可视范围剩下的高,它才贴得到顶上。列表始终对齐到最末,
-                                    // 所以回复没写满一屏时这一轮的顶正好在可视范围的顶上、列表不动;写满了这一轮高出可视范围,就跟着底走。
-                                    // 「进行中」那一行也收进来:它和这一轮一起算有没有写满
-                                    VStack(alignment: .leading, spacing: 0) {
-                                        turnBody(turn)
-                                        if feed.isRunning { runningIndicator.padding(.top, Self.listSpacing) }
-                                    }
-                                    .frame(minHeight: room, alignment: .top)
-                                    .padding(.top, Self.listSpacing)
-                                } else {
-                                    turnBody(turn).padding(.top, Self.listSpacing)
+        return ScrollView {
+            VStack(spacing: 0) {
+                // 间距长在每一块自己的顶上,不交给 LazyVStack:一步跳过一大段没排过的行时,它会多算一份 spacing,
+                // 列表凭空高出一截、底下的行跟着错位(2026-12-24 量过:16 轮的对话真高 2510,算成 2522)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if feed.messages.isEmpty {
+                        Text("在下面打字,或按住 Agent 热键说话。\n语音和文字在同一条对话里。")
+                            .font(DesignTokens.Typography.body)
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(SurfaceColors.secondaryText)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 40 + Self.listSpacing)
+                    }
+                    // 按轮排(照 ZCode):一句输入开一轮,过程收在组头下,只留最终回复露在外面
+                    ForEach(blocks, id: \.id) { block in
+                        switch block {
+                        case .loose(let messages):
+                            ForEach(messages) { message in row(message).padding(.top, Self.listSpacing) }
+                        case .turn(let turn):
+                            if let room = room(underSentTurn: turn, in: blocks) {
+                                // 发出的那句话的这一轮:底下留出可视范围剩下的高,它才贴得到顶上。列表始终对齐到最末,
+                                // 所以回复没写满一屏时这一轮的顶正好在可视范围的顶上、列表不动;写满了这一轮高出可视范围,就跟着底走。
+                                // 「进行中」那一行也收进来:它和这一轮一起算有没有写满
+                                VStack(alignment: .leading, spacing: 0) {
+                                    turnBody(turn)
+                                    if feed.isRunning { runningIndicator.padding(.top, Self.listSpacing) }
                                 }
+                                .frame(minHeight: room, alignment: .top)
+                                .padding(.top, Self.listSpacing)
+                            } else {
+                                turnBody(turn).padding(.top, Self.listSpacing)
                             }
                         }
-                        if feed.isRunning, !sentTurnIsLast(in: blocks) { runningIndicator.padding(.top, Self.listSpacing) }
                     }
-                    .padding(.top, -Self.listSpacing) // 第一块顶上不留
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, Self.listBottomInset + coverOverhang) // 滚到底时,最后一条消息与输入卡片(盖着时是审批卡)之间留一道空
-                    // 列表的最末:跟底时滚到它,底部那道空才留在可视范围里。它包在按需排版的列表外面、总在,不用等哪个块排出来
-                    Color.clear.frame(width: 0, height: 0).id(Self.listEndID)
+                    if feed.isRunning, !sentTurnIsLast(in: blocks) { runningIndicator.padding(.top, Self.listSpacing) }
                 }
+                .padding(.top, -Self.listSpacing) // 第一块顶上不留
+                .padding(.horizontal, 18)
+                .padding(.bottom, Self.listBottomInset + coverOverhang) // 滚到底时,最后一条消息与输入卡片(盖着时是审批卡)之间留一道空
+                // 列表的最末:跟底时滚到它,底部那道空才留在可视范围里。它包在按需排版的列表外面、总在,不用等哪个块排出来
+                Color.clear.frame(width: 0, height: 0).id(Self.listEndID)
             }
-            .scrollIndicators(.automatic)
-            // 顶栏没有自己的底:消息滚到它下面时自己一路变淡、糊开。顶栏放在过渡的外面,不跟着变淡
-            .modifier(BarFade())
-            .safeAreaInset(edge: .top, spacing: 0) { header }
-            // 输入卡片浮在列表上:消息照常滚到它下面,隔着卡片的玻璃糊着透上来(见 inputCard)
-            .safeAreaInset(edge: .bottom, spacing: 0) { inputCard }
-            .scrollEdgeEffectStyle(.soft, for: .bottom)
-            .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in geometryChanged(from: old, to: new, proxy: proxy) }
-            .onChange(of: feed.messages) { old, new in
-                if scrollScratch.follow.messagesChanged(from: old, to: new) {
-                    historyOverrides = [:] // 换了一场对话:行号从头排,上一场里点开着的那几轮在这儿是别的轮
-                    openGroups = []
-                    openTools = []
-                }
-                syncSentTurn()
-                scrollToTarget(proxy)
+        }
+        .scrollIndicators(.automatic)
+        // 顶栏没有自己的底:消息滚到它下面时自己一路变淡、糊开。顶栏放在过渡的外面,不跟着变淡
+        .modifier(BarFade())
+        .safeAreaInset(edge: .top, spacing: 0) { header }
+        // 输入卡片浮在列表上:消息照常滚到它下面,隔着卡片的玻璃糊着透上来(见 inputCard)
+        .safeAreaInset(edge: .bottom, spacing: 0) { inputCard }
+        .scrollEdgeEffectStyle(.soft, for: .bottom)
+        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { old, new in geometryChanged(from: old, to: new, proxy: proxy) }
+        .onChange(of: feed.messages) { old, new in
+            if scrollScratch.follow.messagesChanged(from: old, to: new) {
+                historyOverrides = [:] // 换了一场对话:行号从头排,上一场里点开着的那几轮在这儿是别的轮
+                openGroups = []
+                openTools = []
             }
-            .onChange(of: feed.isRunning) { scrollToTarget(proxy) }
-            .onAppear {
-                scrollScratch.follow.reappeared()
-                scrollToTarget(proxy)
-            }
+            syncSentTurn()
+            scrollToTarget(proxy)
+        }
+        .onChange(of: feed.isRunning) { scrollToTarget(proxy) }
+        .onAppear {
+            scrollScratch.follow.reappeared()
+            scrollToTarget(proxy)
         }
     }
 
@@ -377,6 +378,17 @@ struct ChatView: View {
         proxy.scrollTo(Self.listEndID, anchor: .bottom)
     }
 
+    /// 「回到最新」那一层:点它直接到最末、重新跟着走,同自动滚动一样不加动画
+    private func latestLayer(_ card: Anchor<CGRect>?, proxy: ScrollViewProxy) -> some View {
+        LatestButtonLayer(offer: scrollScratch.latest, card: card, coverOverhang: coverOverhang, listHeight: listHeight) {
+            scrollScratch.follow.latestRequested(now: .now)
+            scrollToTarget(proxy)
+            correctWhenSettled(proxy) // 一步跳过一大段没排过的行时高度估不准,到位之后再看一眼
+        } returnFocus: {
+            input.focusToken += 1
+        }
+    }
+
     /// 列表的几何变了一拍:谁动的、该不该补由 ChatScrollFollow.geometryChanged 定,这里只照做
     private func geometryChanged(from old: ScrollGeometry, to new: ScrollGeometry, proxy: ScrollViewProxy) {
         if listHeight != new.containerSize.height { listHeight = new.containerSize.height }
@@ -511,7 +523,12 @@ struct ComposerCard: View {
 /// 用户滚动时每拍都在改它,放视图状态里整个列表每拍都要重算;视图只认「贴顶的是哪一句」那一个状态(ChatView.syncSentTurn)
 @MainActor
 private final class ScrollScratch {
-    var follow = ChatScrollFollow()
+    var follow = ChatScrollFollow() {
+        didSet { latest.update(follow.offersLatest) }
+    }
+
+    /// 「回到最新」出不出:跟着 `follow` 走
+    let latest = LatestOffer()
     /// 列表此刻在不在底
     var atEnd = true
     /// 已经排了一个「等系统更新完再补一次」,没触发之前不重复排

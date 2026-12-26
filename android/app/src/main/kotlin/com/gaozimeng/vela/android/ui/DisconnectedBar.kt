@@ -5,8 +5,12 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,10 +19,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.gaozimeng.vela.android.ui.components.CapsuleButton
+import com.gaozimeng.vela.android.ui.components.PressTarget
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
+import com.gaozimeng.vela.android.ui.theme.Hairline
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
 import com.gaozimeng.vela.android.ui.theme.velaEffects
@@ -58,11 +64,26 @@ private fun DisconnectedBar(onConnect: () -> Unit) {
             .barSurface(RoundedCornerShape(ComposerCollapsedHeight / 2))
             .testTag("disconnected-bar")
             .heightIn(min = ComposerCollapsedHeight)
-            .padding(start = DesignTokens.Spacing.lg.dp, end = DesignTokens.Spacing.sm.dp),
+            // 右边那粒胶囊离边与上下一样:触控区让 xs,胶囊在里面再居中
+            .padding(start = DesignTokens.Spacing.lg.dp, end = ComposerVisibleEdge),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text = "已断开", style = VelaType.body, color = VelaColors.textSecondary, modifier = Modifier.weight(1f))
-        CapsuleButton(text = "连上", onClick = onConnect, background = VelaColors.fillEmphasis)
+        PressTarget(onClick = onConnect) {
+            val shape = RoundedCornerShape(DesignTokens.Radius.full.dp)
+            Box(
+                Modifier
+                    .testTag(COMPOSER_FACE)
+                    .height(ComposerButtonSize)
+                    .clip(shape)
+                    .background(VelaColors.fillEmphasis)
+                    .border(Hairline, VelaColors.glassEdge, shape)
+                    .padding(horizontal = DesignTokens.Spacing.lg.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text = "连上", style = VelaType.label, color = VelaColors.primary)
+            }
+        }
     }
 }
 

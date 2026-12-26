@@ -59,6 +59,12 @@ struct ChatWindowSnapshotTests {
         if voice.phase == .recording { voice.toggle() }
     }
 
+    /// 列表停在上面,输入卡片上方浮着「回到最新」:深浅两种外观
+    @Test("回到最新留影", arguments: ["white", "black"], [true, false])
+    func shootLatest(behind: String, dark: Bool) async throws {
+        try await stage(behind: behind, name: "latest", size: Self.normal, draft: Self.draft, dark: dark) { _, _ in }
+    }
+
     /// 最小的窗口里卡长到顶,卡头与问的话正好压在顶栏过渡的位置上;同一张卡在高窗口里离过渡远远的,拿它当完整的比
     @Test("审批卡长到窗口顶:压在顶栏过渡的位置上,卡里的字不糊、不淡", arguments: ["white", "black"])
     func cardAtTheTopStaysSharp(behind: String) async throws {
@@ -122,14 +128,14 @@ struct ChatWindowSnapshotTests {
     /// 搭好台子:一段对话,列表停在中段(顶栏与输入卡片底下都压着消息);`act` 摆出要拍的样子,画好了拍下来
     @discardableResult
     private func stage(behind: String, name: String, size: NSSize, draft: String, approvals: TaskCardApprover? = nil, voice: ChatVoiceInput? = nil,
-                       act: @MainActor (ChatWindowController, NSWindow) async throws -> Void) async throws -> NSBitmapImageRep {
+                       dark: Bool = true, act: @MainActor (ChatWindowController, NSWindow) async throws -> Void) async throws -> NSBitmapImageRep {
         let feed = try ChatWindowFixture.conversation(rounds: 16)
         feed.updateTask(.init(taskID: "t1", kind: "desktop", instruction: "把下载目录里上个月的截图按日期分进文件夹,重名的先别动", stage: .awaitingApproval))
         let actions = ChatTaskActions(approvals: approvals, stop: nil, stepDetail: { _, _ in nil })
         return try await ChatWindowFixture.withWindow(feed: feed, size: size, permissions: PermissionOptions(state: PermissionState()), voice: voice,
                                                       taskActions: actions) { controller, window in
             defer { controller.composerMenu.close() }
-            return try await WindowSnapshot.shoot(window, behind: behind, as: name) {
+            return try await WindowSnapshot.shoot(window, behind: behind, as: name, dark: dark) {
                 controller.input.draft = draft
                 let list = try #require(list(in: window))
                 // 等它先停到底,再过了窗口刚摆好的那一会儿(那时列表动了不算用户翻的,又会跟回底)

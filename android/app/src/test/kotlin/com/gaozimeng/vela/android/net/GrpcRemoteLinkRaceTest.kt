@@ -13,7 +13,6 @@ import io.grpc.stub.StreamObserver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
@@ -70,8 +69,7 @@ class GrpcRemoteLinkRaceTest {
 
     @After
     fun stopEverything() {
-        scope.cancel()
-        servers.values.forEach { it.shutdownNow() }
+        stopClientsThenServer(listOf(scope), *servers.values.toTypedArray())
     }
 
     /** 让这个主机名后面有一台 Mac;没叫到的主机名后面什么都没有,永远连不上 */
@@ -121,6 +119,8 @@ class GrpcRemoteLinkRaceTest {
             val session = link.session.value!!
             awaitUntil { channels.filter { it !== session.channel }.all { it.isShutdown } }
             assertFalse("用着的那条不能关", session.channel.isShutdown)
+            // 旁边收集的那个协程可能还没记上
+            awaitUntil { sessions.isNotEmpty() }
             assertEquals(listOf(session), sessions.toList())
             watcher.cancel()
         }

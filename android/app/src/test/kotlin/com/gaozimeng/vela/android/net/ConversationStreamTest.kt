@@ -16,7 +16,6 @@ import io.grpc.stub.StreamObserver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -28,7 +27,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.util.concurrent.TimeUnit
 
 /**
  * 对话流的走向,对着进程内的假 Mac 钉住:共用连接上的一条服务端流,断了按原因重开;
@@ -57,9 +55,7 @@ class ConversationStreamTest {
 
     @After
     fun stopEverything() {
-        scope.cancel()
-        server.shutdownNow()
-        server.awaitTermination(5, TimeUnit.SECONDS)
+        stopClientsThenServer(listOf(scope), server)
     }
 
     /** 连接换小时间参数;主机名 `live` 连到假 Mac */
@@ -384,6 +380,26 @@ class ConversationStreamTest {
 
             assertTrue(outcome is ConversationStream.SendOutcome.Rejected)
             assertEquals("拒了就不重发", 1, mac.sendRequests.size)
+        }
+
+    /** 附件编号用不了:点出是哪几个,不在流里重发 */
+    @Test
+    fun unusableAttachmentsAreNamed() =
+        runBlocking {
+            mac.scripts += { observer ->
+                observer.onNext(snapshotEvent("c1", userRow(1, "一场")))
+                mac.held += observer
+            }
+            startLink()
+            val stream = stream()
+            awaitSession()
+            mac.sendAnswer = FakeConversationMac.SendAnswer.AttachmentGone
+
+            val outcome = stream.send("", "req-1", attachmentIds = listOf("att-1", "att-2"))
+
+            assertEquals(ConversationStream.SendOutcome.AttachmentsGone(setOf("att-2")), outcome)
+            // 机器忙时第一回可能超时再发一回,带的编号还得是这两个
+            assertEquals(setOf(listOf("att-1", "att-2")), mac.sendRequests.map { it.attachmentIdsList.toList() }.toSet())
         }
 
     /** 一直收不下(超时重发一次也不成):报失败 */

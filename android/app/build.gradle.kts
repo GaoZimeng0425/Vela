@@ -152,6 +152,8 @@ dependencies {
     implementation(libs.zxing.core)
     // 回复正文是 markdown:commonmark 同步解析,渲染自己写最小集(结构借 herdr 的 ui/markdown,不整份搬)
     implementation(libs.commonmark)
+    implementation(libs.commonmark.tables)
+    implementation(libs.commonmark.strikethrough)
     implementation(libs.grpc.kotlin.stub)
     implementation(libs.grpc.okhttp)
     implementation(libs.grpc.protobuf)

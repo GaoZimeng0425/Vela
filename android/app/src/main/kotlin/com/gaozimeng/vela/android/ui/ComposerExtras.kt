@@ -74,7 +74,7 @@ internal fun SheetPanel(
 /**
  * 点这一块就退出编辑(键盘收起、输入框失焦,在听写就停下、听到的留着):对话页把它给消息列表,照参照的做法——点内容区收起 Composer,
  * 点顶栏不收。输入条与放行卡浮在列表前面,点它们轮不到这一条。
- * 只有「点」算:手指挪出过触控死区、或被滚动拿走了,是在翻列表,不动。不吞事件:内容区里可点的行照常响应。
+ * 只有「点」算:手指挪出过触控死区、或被滚动拿走了,是在翻列表;按久了是在选字,都不动。不吞事件:内容区里可点的行照常响应。
  */
 internal fun Modifier.endEditingOnTap(
     focusManager: FocusManager,
@@ -89,7 +89,11 @@ internal fun Modifier.endEditingOnTap(
                 val change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
                 val dragged = (change.position - down.position).getDistance() > viewConfiguration.touchSlop
                 if (dragged || (change.isConsumed && change.positionChangedIgnoreConsumed())) return@awaitEachGesture
-                if (!change.pressed) break
+                if (!change.pressed) {
+                    // 长按是在选字复制,松手不算点:清焦点会把刚选上的连菜单一起收掉
+                    if (change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) return@awaitEachGesture
+                    break
+                }
             }
             dictation.stop()
             focusManager.clearFocus()

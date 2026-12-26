@@ -14,6 +14,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,6 +28,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.gaozimeng.vela.android.approvals.ApprovalCenter
+import com.gaozimeng.vela.android.attach.GrpcAttachmentUploader
 import com.gaozimeng.vela.android.chat.ChatModel
 import com.gaozimeng.vela.android.commands.CommandModel
 import com.gaozimeng.vela.android.net.LinkState
@@ -34,6 +36,7 @@ import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.service.ApprovalWatchService
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
 import com.gaozimeng.vela.android.ui.ApprovalNoticeHaptics
+import com.gaozimeng.vela.android.ui.LocalThumbnails
 import com.gaozimeng.vela.android.ui.ScanPairScreen
 import com.gaozimeng.vela.android.ui.StartScreen
 import com.gaozimeng.vela.android.ui.StatusScreen
@@ -76,15 +79,18 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             VelaTheme {
-                VelaApp(
-                    model = model,
-                    chat = app.chat,
-                    tasks = app.taskBoard,
-                    commands = app.commands,
-                    approvals = app.approvals,
-                    onChatPage = { ensureNotificationPermission() },
-                    onPulseApprovals = app::pulseApprovals,
-                )
+                CompositionLocalProvider(LocalThumbnails provides app.thumbnails) {
+                    VelaApp(
+                        model = model,
+                        chat = app.chat,
+                        tasks = app.taskBoard,
+                        commands = app.commands,
+                        attachments = app.attachments,
+                        approvals = app.approvals,
+                        onChatPage = { ensureNotificationPermission() },
+                        onPulseApprovals = app::pulseApprovals,
+                    )
+                }
             }
         }
     }
@@ -131,6 +137,8 @@ fun VelaApp(
     approvals: ApprovalCenter,
     onChatPage: () -> Unit = {},
     onPulseApprovals: () -> Unit = {},
+    /** 附件通道;null = 没接上(测试) */
+    attachments: GrpcAttachmentUploader? = null,
 ) {
     val page by model.page.collectAsStateWithLifecycle()
     val pairing by model.pairing.collectAsStateWithLifecycle()
@@ -175,6 +183,7 @@ fun VelaApp(
                 chat = chat,
                 tasks = tasks,
                 commands = commands,
+                attachments = attachments,
                 approvals = approvals,
                 onBack = goBack,
             )
@@ -240,6 +249,7 @@ private fun VelaPage(
     chat: ChatModel,
     tasks: TaskBoardModel,
     commands: CommandModel,
+    attachments: GrpcAttachmentUploader?,
     approvals: ApprovalCenter,
     onBack: () -> Unit,
 ) {
@@ -266,6 +276,7 @@ private fun VelaPage(
                 chat = chat,
                 tasks = tasks,
                 commands = commands,
+                attachments = attachments,
                 approvals = approvals,
             )
 

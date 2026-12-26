@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -161,7 +162,7 @@ class ApprovalKeyboardTest {
         compose.onNodeWithTag("note-field").assertTextContains("捎话里的半句")
     }
 
-    /** 两张叠着,滚到第一张的命令整个出了视口、按钮还在:点了不算 */
+    /** 两张叠着,滚到第一张的命令整个出了视口、或只露半行,按钮还在:点了不算;露够了才算 */
     @Test
     fun aCardWhoseCommandHasScrolledAwayCannotBeAllowed() {
         val answers = mutableListOf<String>()
@@ -184,8 +185,9 @@ class ApprovalKeyboardTest {
             settle()
         }
         val top = compose.onNodeWithTag("window").fetchSemanticsNode().boundsInRoot.top
-        val command = compose.onNodeWithText("echo one").fetchSemanticsNode()
-        scrollBy(command.positionInRoot.y + command.size.height - top + 20f)
+        val command = compose.onAllNodesWithTag("approval-asked", useUnmergedTree = true)[0].fetchSemanticsNode()
+        val bottom = command.positionInRoot.y + command.size.height - top
+        scrollBy(bottom + 20f)
 
         allow().assertIsDisplayed()
         allow().performClick()
@@ -194,7 +196,13 @@ class ApprovalKeyboardTest {
         // 挡下了要说一声,不能点了没反应
         assertEquals("先看一眼上面的命令", ShadowToast.getTextOfLatestToast())
 
-        scrollBy(-60f)
+        // 露出半块(二十多 dp)还认不全那一行,照样不算
+        scrollBy(-20f - command.size.height / 2f)
+        allow().performClick()
+        settle()
+        assertEquals(emptyList<String>(), answers)
+
+        scrollBy(-command.size.height / 2f)
         allow().performClick()
         settle()
         assertEquals(listOf("one"), answers)

@@ -31,6 +31,7 @@ class LocalArchive(
         Conversation("conversation"),
         Tasks("tasks"),
         Outbox("outbox"),
+        Revision("revision"),
     }
 
     /** 读写都排队:同一份的两次写不会交错 */

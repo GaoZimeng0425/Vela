@@ -203,7 +203,7 @@ class ApprovalNotificationTest : ApprovalNotificationRig() {
         val info = app.packageManager.getPackageInfo(app.packageName, 0x1 or 0x2)
         assertFalse(info.activities!!.single { it.name == ApprovalUnlockActivity::class.java.name }.exported)
         assertFalse(info.receivers!!.single { it.name == ApprovalActionReceiver::class.java.name }.exported)
-        // 解锁页不进最近任务:免得从那里再翻出一次「放行」
+        // 解锁页不进最近任务:免得从那里再翻出一次「允许」
         val unlock = info.activities!!.single { it.name == ApprovalUnlockActivity::class.java.name }
         assertNotEquals(0, unlock.flags and ActivityInfo.FLAG_EXCLUDE_FROM_RECENTS)
     }

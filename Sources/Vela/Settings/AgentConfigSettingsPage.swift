@@ -73,7 +73,7 @@ struct AgentConfigForm: View {
             } header: {
                 Text("Agent")
             } footer: {
-                SectionFooter("一个 agent 一个文件,放在 ~/.vela/agents。与内建的同名就覆盖它:文件里只写在这里改过的项,其余沿用内建。")
+                SectionFooter("一个 agent 一个文件,放在 ~/.vela/agents。与内建的同名就覆盖它:文件里只写在这里改过的项,其余沿用内建。手改了自动重新加载。")
             }
             problems(model.agents.problems, titled: "agents 目录里有文件没采用",
                      note: "这些文件没采用:覆盖内建的用回内建的,新定义的不出现。改好文件后点下面的「重新加载」。") {
@@ -175,7 +175,7 @@ struct AgentConfigForm: View {
                     }
                 }
             } footer: {
-                SectionFooter("在界面上保存后立刻生效。文件也都可以手改:改了 agent 的配置或 skill 之后点「重新加载」,"
+                SectionFooter("在界面上保存后立刻生效。文件也都可以手改:改了 skill 之后点「重新加载」,"
                     + "与对话窗口里的 /reload 相同。")
             }
         }

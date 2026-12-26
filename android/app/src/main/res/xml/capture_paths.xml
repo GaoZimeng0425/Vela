@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 只把拍照用的那一个缓存子目录交出去(ui/AttachmentPickers.kt) -->
+<paths>
+    <cache-path
+        name="captures"
+        path="captures/" />
+</paths>

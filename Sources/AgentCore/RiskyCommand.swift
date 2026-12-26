@@ -2,12 +2,12 @@ import Foundation
 
 /// 命令踩中的类(ADR-0025 第 9 节)。一类都没踩的是普通命令
 public enum CommandRisk: String, CaseIterable, Sendable {
-    case delete, system, remote, exfil, opaque, send, pay, ui, fetch, push, run, kill
+    case delete, system, config, remote, exfil, opaque, send, pay, ui, fetch, push, run, kill
 
     /// 高危:每次都问,没有「始终允许」
     public var isHighRisk: Bool {
         switch self {
-        case .delete, .system, .remote, .exfil, .opaque, .send, .pay: true
+        case .delete, .system, .config, .remote, .exfil, .opaque, .send, .pay: true
         case .ui, .fetch, .push, .run, .kill: false
         }
     }
@@ -33,6 +33,7 @@ public enum RiskyCommand {
         }
         risks.formUnion(actionRisks(command, quoted))
         if !reading, deletesInCode(stripped, segments) { risks.insert(.delete) }
+        if editsOwnPrograms(stripped, segments) { risks.insert(.config) }
         // 密钥标记看原文:写在提交说明里的也会换成真密钥
         if command.contains("⟦secret:") { risks.insert(.exfil) }
         for inner in embeddedCommands(stripped, quoted) { risks.formUnion(Self.risks(in: inner)) }

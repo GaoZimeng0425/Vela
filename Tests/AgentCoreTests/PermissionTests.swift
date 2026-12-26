@@ -137,6 +137,23 @@ struct GatedPermissionsTests {
         #expect(log.all[0].ruleID == "run-script:ls")
     }
 
+    @Test("改 Vela 自己的配置是高危:自动放行档也弹卡、每次都问、不给「始终允许」,清单与这场对话的记忆都盖不住")
+    func ownConfigAlwaysAsks() async throws {
+        let inner = Inner()
+        let write = "cp /tmp/a.json ~/.vela/mcp.json"
+        let refusing = Approver(.denied)
+        let state = PermissionState(mode: .autoApprove, alwaysRules: ["script", "script-config"])
+        let remembered = ConversationApprovals()
+        remembered.remember([GateClass(key: "script-config", scope: "改 Vela 配置的命令")], allowed: true)
+        let gated = executor(inner, refusing, state, log: DecisionLog(), conversation: remembered)
+        await #expect(throws: GateDenied.self) { try await gated.execute(script(write)) }
+        #expect(refusing.askedScopes == [nil] && inner.count == 0)
+        let allowing = Approver(.allowed)
+        let again = executor(inner, allowing, state, log: DecisionLog(), conversation: remembered)
+        for _ in 0..<2 { #expect(try await again.execute(script(write)).ok) }
+        #expect(allowing.askedScopes == [nil, nil] && inner.count == 2)
+    }
+
     @Test("自动放行档:1376 字、12 行的命令直接执行;超出上限的、带零宽或双向控制字符的照旧拒")
     func autoApproveLongCommand() async throws {
         let inner = Inner()

@@ -21,6 +21,9 @@ struct RemoteConversationServiceTests {
         var current: RemoteConversation
         var onChange: (@MainActor () -> Void)?
         private(set) var sent: [String] = []
+        /// 每一句带的附件;`failsToSend`:没收成(附件没挪成之类)
+        private(set) var files: [[RemoteStoredAttachment]] = []
+        var failsToSend = false
         private(set) var stopCount = 0
 
         init(_ current: RemoteConversation) {
@@ -35,7 +38,12 @@ struct RemoteConversationServiceTests {
             onChange?()
         }
 
-        func send(text: String) { sent.append(text) }
+        func send(text: String, attachments: [RemoteStoredAttachment]) throws {
+            if failsToSend { throw CocoaError(.fileWriteUnknown) }
+            sent.append(text)
+            files.append(attachments)
+        }
+
         func stop() { stopCount += 1 }
     }
 

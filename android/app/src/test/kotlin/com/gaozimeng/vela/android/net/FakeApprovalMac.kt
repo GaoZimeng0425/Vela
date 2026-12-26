@@ -162,7 +162,7 @@ fun pendingEvent(
 /** 一张结束了 */
 fun resolvedEvent(
     id: String,
-    text: String = "已在 Mac 上放行",
+    text: String = "已在 Mac 上允许",
     outcome: ApprovalOutcome = ApprovalOutcome.APPROVAL_OUTCOME_ANSWERED,
     decision: ApprovalDecision = ApprovalDecision.APPROVAL_DECISION_ALLOW,
     serverTimeMs: Long = SERVER_NOW_MS,

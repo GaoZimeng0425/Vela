@@ -35,6 +35,8 @@ class ArchiveKeeper(
     private val outbox: Outbox,
     /** 不再是原来那台 Mac 了:别处留着的它的东西(命令候选、任务详情)也清掉 */
     private val onLeaveMac: () -> Unit = {},
+    /** 排着的话读出来了(或没配对):给出它们还要的附件,别处多出来的拷贝可以清了 */
+    private val onSettled: suspend (queued: Set<String>) -> Unit = {},
     /** 对话与任务最多这么久存一次:流式写着的时候每来一段都变,不能每段都写盘 */
     private val saveEveryMs: Long = SAVE_EVERY_MS,
 ) {
@@ -49,7 +51,12 @@ class ArchiveKeeper(
                 }
                 previous = current
                 outbox.forgetOthers(current)
-                if (current == null) archive.clear() else keep(current)
+                if (current == null) {
+                    archive.clear()
+                    onSettled(emptySet())
+                } else {
+                    keep(current)
+                }
             }
         }
     }
@@ -58,7 +65,10 @@ class ArchiveKeeper(
         val token = pairing.token
         val owner = pairing.archiveId
         coroutineScope {
-            launch { outbox.stage(pairing, archive.read(LocalArchive.Slot.Outbox, owner, ::decodeOutbox)) }
+            launch {
+                outbox.stage(pairing, archive.read(LocalArchive.Slot.Outbox, owner, ::decodeOutbox))
+                onSettled(outbox.pending.value.flatMap { item -> item.attachments.map { it.uploadId } }.toSet())
+            }
             launch {
                 val saved =
                     archive.read(LocalArchive.Slot.Conversation, owner) {

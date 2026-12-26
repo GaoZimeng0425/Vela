@@ -13,8 +13,8 @@ public protocol RemoteConversationSource: AnyObject {
     /// 整份里有什么变了(行、草稿、运行状态、权限档、思考强度、代)时叫一次。没流打开时服务不订阅,不叫
     var onChange: (@MainActor () -> Void)? { get set }
 
-    /// 发一句话(同对话窗口打字;来源由适配器定为「手机」)
-    func send(text: String)
+    /// 发一句话(同对话窗口打字;来源由适配器定为「手机」)。只带附件时 `text` 为空;抛了就是没收下,附件都还在原处
+    func send(text: String, attachments: [RemoteStoredAttachment]) throws
 
     /// 停止(同 Mac 上按 Esc;没在跑也无妨)
     func stop()
