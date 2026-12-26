@@ -5,8 +5,9 @@ import Foundation
 extension RiskyCommand {
     /// 只读的不算;认不出是读还是写的当写
     static func editsOwnPrograms(_ command: String, _ segments: [CommandSegment]) -> Bool {
+        if segments.contains(where: fillsConfigFolder) { return true }
         guard matches(#"(^|[\s/~"'=(])\.vela(?![\w.-])"#, command), matches(programFiles, command) else { return false }
-        if matches(#">\|?\s*["']?[^\s;|&"']*("# + programFiles + ")", command) { return true }
+        if matches(#">[|!]?\s*[^\s;|&]*("# + programFiles + ")", command) { return true }
         return segments.contains { segment in
             segment.words.contains { matches(programFiles, $0) } && !onlyReads(segment)
         }
@@ -16,7 +17,7 @@ extension RiskyCommand {
 
     private static let readers: Set<String> = [
         "cat", "ls", "head", "tail", "less", "grep", "egrep", "fgrep", "rg", "jq", "wc", "stat", "diff", "cmp", "file", "du",
-        "shasum", "md5", "test", "[", "echo", "printf", "find", "chmod", "open",
+        "shasum", "md5", "test", "[", "echo", "printf", "chmod", "open",
     ]
 
     private static func onlyReads(_ segment: CommandSegment) -> Bool {
@@ -24,11 +25,25 @@ extension RiskyCommand {
         if segment.program == "sed" {
             return !arguments.contains { CommandSegment.isShortFlag($0, containing: "i") || $0.hasPrefix("--in-place") }
         }
+        if segment.program == "find" { return !arguments.contains { $0.hasPrefix("-exec") || $0.hasPrefix("-ok") } }
         // `python3 -m json.tool 文件`:只给一个文件是打印,给两个是写进第二个
         if CommandSegment.isInterpreter(segment.program), arguments.prefix(2) == ["-m", "json.tool"] {
             return arguments.dropFirst(2).filter { !$0.hasPrefix("-") }.count == 1
         }
         return readers.contains(segment.program)
+    }
+
+    /// 整个倒进 ~/.vela:命令里没有文件名,看不出盖了哪几个
+    private static func fillsConfigFolder(_ segment: CommandSegment) -> Bool {
+        let arguments = segment.arguments
+        let after = { (option: String) in arguments.firstIndex(of: option).flatMap { arguments.dropFirst($0 + 1).first } }
+        let target: String? = switch segment.program {
+        case "cp", "mv", "rsync", "ditto": arguments.last
+        case "unzip": after("-d")
+        case "tar": after("-C")
+        default: nil
+        }
+        return target.map { matches(#"(^|/)\.vela/?$"#, $0) } ?? false
     }
 
     private static func matches(_ pattern: String, _ text: String) -> Bool {

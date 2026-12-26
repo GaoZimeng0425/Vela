@@ -3,6 +3,9 @@ import Foundation
 /// 跑命令,与往终端里打危险命令。同意按命令的后果分类记(`RiskyCommand`),始终允许按命令头记。
 /// 面板没法完整如实展示的(空 / 超长 / 含不可见字符)、给自己放行的,直接拒
 public struct ScriptRule: GateRule {
+    /// 「改 Vela 配置的命令」这一类的键:自动放行档也问
+    static let configKey = kind(.config).key
+
     public init() {}
 
     public func judge(_ call: ToolCall, in scene: GateScene) -> GateJudgement {
