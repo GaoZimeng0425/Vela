@@ -1,0 +1,1106 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vela 的 Agent 记忆：六张架构图逐块对照</title>
+<style>
+:root {
+  --bg: #fafaf9; --panel: #ffffff; --ink: #1c1917; --muted: #57534e; --faint: #a8a29e;
+  --line: #e7e5e4; --accent: #0f766e; --accent-soft: #ccfbf1;
+  --yes: #15803d; --yes-soft: #dcfce7;
+  --part: #b45309; --part-soft: #fef3c7;
+  --no: #475569; --no-soft: #e2e8f0;
+  --note: #f5f5f4;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0c0a09; --panel: #1c1917; --ink: #f5f5f4; --muted: #a8a29e; --faint: #78716b;
+    --line: #292524; --accent: #2dd4bf; --accent-soft: #042f2e;
+    --yes: #4ade80; --yes-soft: #052e16;
+    --part: #fbbf24; --part-soft: #422006;
+    --no: #cbd5e1; --no-soft: #1e293b;
+    --note: #1c1917;
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 16px; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink); line-height: 1.75; font-size: 16px;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.86em; }
+code { background: var(--note); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; word-break: normal; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+/* 布局 */
+.layout { display: grid; grid-template-columns: 212px minmax(0, 880px); gap: 44px; max-width: 1180px; margin: 0 auto; padding: 0 28px 96px; }
+nav.toc { position: sticky; top: 24px; align-self: start; padding-top: 8px; font-size: 14px; }
+nav.toc .toc-title { color: var(--faint); font-size: 12px; letter-spacing: 0.08em; margin: 0 0 10px; }
+nav.toc ol { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--line); }
+nav.toc li a { display: block; padding: 4px 0 4px 14px; margin-left: -1px; color: var(--muted); border-left: 2px solid transparent; }
+nav.toc li a:hover { color: var(--ink); text-decoration: none; border-left-color: var(--accent); }
+@media (max-width: 980px) { .layout { grid-template-columns: 1fr; } nav.toc { position: static; } nav.toc ol { display: flex; flex-wrap: wrap; gap: 4px 14px; border: 0; } nav.toc li a { padding: 2px 0; } }
+
+/* 页头 */
+header.top { grid-column: 1 / -1; padding: 56px 0 24px; border-bottom: 1px solid var(--line); margin-bottom: 36px; }
+header.top .meta { color: var(--faint); font-size: 13px; margin: 0 0 12px; }
+header.top h1 { font-size: 34px; line-height: 1.25; margin: 0 0 18px; letter-spacing: -0.01em; }
+header.top .lead { max-width: 780px; margin: 0; color: var(--muted); }
+header.top .lead + .lead { margin-top: 10px; }
+
+/* 口径与记分卡 */
+.rule { grid-column: 2; }
+aside.note { background: var(--note); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; margin: 20px 0; font-size: 14.5px; }
+aside.note p { margin: 6px 0; }
+aside.note strong { color: var(--ink); }
+#scorecard { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; margin: 20px 0 8px; }
+#scorecard .sc { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+#scorecard .sc h4 { margin: 0 0 8px; font-size: 14.5px; font-weight: 600; }
+#scorecard .bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--line); margin-bottom: 8px; }
+#scorecard .bar i { display: block; height: 100%; }
+#scorecard .bar .y { background: var(--yes); } #scorecard .bar .p { background: var(--part); } #scorecard .bar .n { background: var(--no); }
+#scorecard .nums { display: flex; gap: 12px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
+#scorecard .nums b { color: var(--ink); font-weight: 600; }
+.filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 18px 0 0; }
+.filters button { font: inherit; font-size: 14px; padding: 5px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); cursor: pointer; }
+.filters button:hover { border-color: var(--accent); color: var(--ink); }
+.filters button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+body[data-filter="no"] .card:not([data-state="no"]),
+body[data-filter="part"] .card:not([data-state="part"]),
+body[data-filter="open"] .card:not([data-why="open"]) { display: none; }
+
+/* 章节 */
+main { grid-column: 2; min-width: 0; }
+section { margin: 0 0 64px; }
+section > h2 { font-size: 24px; line-height: 1.35; margin: 0 0 6px; letter-spacing: -0.005em; }
+section > h2 .en { color: var(--faint); font-size: 14px; font-weight: 400; margin-left: 10px; }
+section > .summary { color: var(--muted); margin: 0 0 18px; font-size: 15px; }
+h3.sub { font-size: 17px; margin: 28px 0 10px; }
+h3.sub:first-of-type { margin-top: 8px; }
+p { margin: 10px 0; }
+
+/* 对照卡 */
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px 16px; margin: 14px 0; }
+.card > header { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 8px; }
+.card > header h3 { font-size: 17px; margin: 0; font-weight: 600; }
+.card > header h3 .en { color: var(--faint); font-size: 13px; font-weight: 400; margin-left: 8px; }
+.card .body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr); gap: 6px 24px; }
+@media (max-width: 720px) { .card .body { grid-template-columns: 1fr; } }
+.card .label { color: var(--faint); font-size: 12px; letter-spacing: 0.08em; margin: 8px 0 4px; }
+.card .figure ul { margin: 0; padding-left: 1.1em; color: var(--muted); font-size: 14.5px; }
+.card .figure li { margin: 2px 0; }
+.card .ours p { margin: 6px 0; font-size: 15px; }
+.card .ours p:last-of-type { margin-bottom: 8px; }
+ul.loc { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 5px 8px; }
+ul.loc li code { font-size: 12px; color: var(--muted); background: transparent; border: 1px solid var(--line); padding: 1px 7px; border-radius: 5px; }
+.pill { font-size: 12.5px; font-weight: 600; padding: 1px 10px; border-radius: 999px; white-space: nowrap; }
+.pill.yes { color: var(--yes); background: var(--yes-soft); }
+.pill.part { color: var(--part); background: var(--part-soft); }
+.pill.no { color: var(--no); background: var(--no-soft); }
+.why { font-size: 12.5px; color: var(--muted); border: 1px dashed var(--line); padding: 0 8px; border-radius: 999px; white-space: nowrap; }
+
+/* 流清单 */
+.flow { display: grid; grid-template-columns: 230px minmax(0, 1fr) 220px; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px dashed var(--line); font-size: 14.5px; }
+.flow:last-child { border-bottom: 0; }
+@media (max-width: 720px) { .flow { grid-template-columns: 1fr; gap: 2px; } .flow .via { color: var(--faint); } }
+.flow .node { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 12px; }
+.flow .node.dst { border-color: var(--accent); }
+.flow .via { color: var(--faint); font-size: 13px; text-align: center; }
+.flow .via::before { content: "— "; } .flow .via::after { content: " →"; }
+
+/* 表格与引用 */
+table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 14.5px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+th, td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 600; font-size: 13.5px; background: var(--note); }
+tr:last-child td { border-bottom: 0; }
+td code { background: transparent; padding: 0; }
+blockquote { margin: 12px 0; padding: 10px 16px; border-left: 3px solid var(--accent); background: var(--note); color: var(--muted); font-size: 14.5px; }
+blockquote p { margin: 4px 0; }
+.navlist { list-style: none; margin: 10px 0; padding: 0; }
+.navlist li { display: grid; grid-template-columns: 170px minmax(0, 1fr) max-content; gap: 14px; padding: 10px 0; border-bottom: 1px dashed var(--line); font-size: 15px; align-items: baseline; }
+@media (max-width: 720px) { .navlist li { grid-template-columns: 1fr; gap: 2px; } }
+.navlist .k { font-weight: 600; }
+.navlist .links { white-space: nowrap; }
+.navlist .v { color: var(--muted); }
+.tag { display: inline-block; font-size: 12.5px; padding: 0 9px; border-radius: 999px; margin-right: 6px; font-weight: 600; }
+.tag.later { color: var(--part); background: var(--part-soft); }
+.tag.never { color: var(--no); background: var(--no-soft); }
+.tag.open { color: var(--accent); background: var(--accent-soft); }
+.tag.narrow { color: var(--muted); background: var(--note); }
+.gap { padding: 12px 0; border-bottom: 1px dashed var(--line); }
+.gap:last-child { border-bottom: 0; }
+.gap .t { font-weight: 600; }
+.gap .d { color: var(--muted); font-size: 14.5px; margin-top: 2px; }
+.gap .d code { font-size: 12.5px; }
+footer { grid-column: 2; color: var(--faint); font-size: 13.5px; border-top: 1px solid var(--line); padding-top: 20px; }
+footer p { margin: 6px 0; }
+@media (max-width: 980px) { .rule, footer { grid-column: 1; } }
+@media print { nav.toc, .filters { display: none; } .layout { display: block; } .card { break-inside: avoid; } }
+</style>
+</head>
+<body data-filter="all">
+<div class="layout">
+
+<header class="top">
+  <p class="meta">Vela · 依据 develop <span class="mono">e2d82d1</span> · 2026-12-21 写，2026-12-26 按当时的代码更新</p>
+  <h1>Vela 的 Agent 记忆：六张架构图逐块对照</h1>
+  <p class="lead">这六张图把「智能体记忆系统」拆成六块：总览、分类、存储、写入、检索、管理。这份文档对着图上的每一个块，写清 Vela 现在是怎么做的、代码在哪、哪块没有。</p>
+  <p class="lead">先说背景。Vela 的记忆是两本账：<strong>会话日志</strong>是一场对话一本只追加的事件账，留 30 天，装的是原文（用户的话、屏幕观察全文、工具结果）；<strong>长期记忆</strong>是 <code>~/.vela/memory/</code> 下的纯文本 Markdown，不过期，装的是提炼过的小条目。长期记忆只有主 Agent 用；干活 Agent 不接长期记忆，但一件结束的任务收到捎话，能带着原来的对话接着做（会话日志还在的 30 天内）。</p>
+</header>
+
+<nav class="toc">
+  <p class="toc-title">目录</p>
+  <ol>
+    <li><a href="#s0">先看全景</a></li>
+    <li><a href="#s1">总览图</a></li>
+    <li><a href="#s2">记忆分类</a></li>
+    <li><a href="#s3">记忆存储</a></li>
+    <li><a href="#s4">记忆写入</a></li>
+    <li><a href="#s5">记忆检索</a></li>
+    <li><a href="#s6">上下文工程</a></li>
+    <li><a href="#s7">记忆安全</a></li>
+    <li><a href="#s8">记忆进化</a></li>
+    <li><a href="#s9">记忆管理</a></li>
+    <li><a href="#s10">本机现状</a></li>
+    <li><a href="#s11">缺口清单</a></li>
+    <li><a href="#s12">数据落点速查</a></li>
+  </ol>
+</nav>
+
+<div class="rule">
+  <aside class="note">
+    <p><strong>状态怎么判</strong>：<span class="pill yes">有</span> 有对应的机制，在做图上说的这件事；<span class="pill part">部分</span> 有相关机制，但只覆盖图上说的一部分，或做法不同；<span class="pill no">没有</span> 没有对应机制。这是对照，不是打分。</p>
+    <p><strong>「没有」和「部分」的性质</strong>：<span class="tag later">已拍板留到以后</span> 你在决策记录里定过「现在不做」，或讨论过、没定下来；<span class="tag never">明确不做</span> 路线图「明确不做」里列了；<span class="tag open">没找到讨论</span> 决策记录与路线图里没看到，是我对着 ADR-0024 第 8、9 节和路线图归的类，可能漏；<span class="tag narrow">有意做窄</span> 决策记录里写明了是有意的取舍。</p>
+    <p><strong>代码位置</strong>写成 <code>文件:起-止</code>，行号对应 develop 的 <code>e2d82d1</code>，之后的代码会挪动，对不上时按这个提交看。图上的原话按截图转录，放在每张卡左边。</p>
+  </aside>
+  <div id="scorecard" aria-live="polite"></div>
+  <div class="filters" role="group" aria-label="筛选对照卡">
+    <button data-filter="all" aria-pressed="true">全部</button>
+    <button data-filter="no" aria-pressed="false">只看没有</button>
+    <button data-filter="part" aria-pressed="false">只看部分</button>
+    <button data-filter="open" aria-pressed="false">只看没找到讨论的</button>
+  </div>
+</div>
+
+<main>
+
+<section id="s0">
+  <h2>先看全景 <span class="en">The whole picture</span></h2>
+  <p class="summary">两本账、三条写入的路、两条读取的路。</p>
+
+  <h3 class="sub">两本账</h3>
+  <table>
+    <thead><tr><th style="width:16%"></th><th>会话日志</th><th>长期记忆</th></tr></thead>
+    <tbody>
+      <tr><td>是什么</td><td>一场对话一本只追加的事件账，是唯一的事实来源；给模型的历史、消息列表、收件口都从它折出来</td><td>提炼过的小条目，纯 Markdown</td></tr>
+      <tr><td>在哪</td><td><code>~/.vela/sessions/&lt;id&gt;.jsonl</code></td><td><code>~/.vela/memory/{tasks,checkpoints,notes}/</code></td></tr>
+      <tr><td>留多久</td><td>30 天，按文件修改时间；原始录音 7 天</td><td>不过期，要清由用户删</td></tr>
+      <tr><td>进不进备份</td><td>不进</td><td>进</td></tr>
+      <tr><td>谁用</td><td>主 Agent 一场长期对话；干活 Agent 一件任务一场，接着做的几轮记在同一场里</td><td>只有主 Agent</td></tr>
+      <tr><td>装什么</td><td>用户原话（附的图另存）、屏幕观察全文、工具结果、模型回复、压缩记录、收件口的每次改动</td><td>任务档案、检查点存档、笔记</td></tr>
+    </tbody>
+  </table>
+  <p>为什么分两本：账里是原文，体积大也敏感，按 30 天就该清；记忆里是提炼过的小条目，留得住也留得起（<code>docs/adr/0024-main-and-worker-agents.md:308</code>）。</p>
+
+  <h3 class="sub">三条写入的路</h3>
+  <div class="flow"><span class="node">一件任务的一轮结束（看板上的卡进了完成 / 失败 / 已停止）</span><span class="via">程序照卡写 · 后台串行队列</span><span class="node dst">长期记忆 · 任务档案</span></div>
+  <div class="flow"><span class="node">对话太长，压缩成功</span><span class="via">程序抄一份检查点 · 后台</span><span class="node dst">长期记忆 · 检查点存档</span></div>
+  <div class="flow"><span class="node">主 Agent 调「记下来」，照抄用户这一轮的原话</span><span class="via">程序核对是原话 · 当场写</span><span class="node dst">长期记忆 · 笔记</span></div>
+  <div class="flow"><span class="node">用户的话、任务结果、屏幕观察、工具结果</span><span class="via">每条入账追加一个会话事件</span><span class="node dst">会话日志</span></div>
+  <div class="flow"><span class="node">30 天清理之前</span><span class="via">先补后删：对一遍记忆，缺的档案与存档先补</span><span class="node dst">长期记忆</span></div>
+
+  <h3 class="sub">两条读取的路</h3>
+  <div class="flow"><span class="node">长期记忆（每条一行，不带正文，最多 80 条）</span><span class="via">每一步请求现画</span><span class="node dst">记忆目录（放请求尾部）</span></div>
+  <div class="flow"><span class="node">主 Agent 调「翻记录」：按任务号 / 按编号 / 按关键词与时间范围</span><span class="via">字面匹配，不调模型</span><span class="node dst">一条工具结果（候选清单或正文）</span></div>
+  <div class="flow"><span class="node">会话日志</span><span class="via">每次请求现折：观察只带最新一条，超长的换成短版，被压的段换成检查点</span><span class="node dst">给模型的历史</span></div>
+</section>
+
+<section id="s1">
+  <h2>总览图 <span class="en">Agent Memory</span></h2>
+  <p class="summary">图上的八个块，各一句话，后面几节展开。</p>
+  <ul class="navlist">
+    <li><span class="k">三个来源</span><span class="v">用户交互、工具结果、任务信息。Vela 里用户的话进笔记，任务信息进任务档案，工具结果不直接进长期记忆（留在会话记录里）。</span><a href="#s4">写入</a></li>
+    <li><span class="k">记忆写入</span><span class="v">没有「提取 → 筛选 → 去重 → 结构化」的流水线。两样由程序按固定格式写，一样是照抄原话。</span><a href="#s4">写入</a></li>
+    <li><span class="k">记忆系统</span><span class="v">分类是按「谁写的」分三类；存储只有文件；管理以压缩和先补后删最结实；架构是分层的，不共享。</span><span class="links"><a href="#s2">分类</a> <a href="#s3">存储</a> <a href="#s9">管理</a></span></li>
+    <li><span class="k">记忆检索</span><span class="v">两步：每次请求带一份目录，正文要主 Agent 调「翻记录」。只有字面匹配加时间范围，没有语义检索。</span><a href="#s5">检索</a></li>
+    <li><span class="k">上下文工程</span><span class="v">每次请求统一组装，预算靠估算、瘦身、摘要三级管住；记忆只到目录级。</span><a href="#s6">上下文工程</a></li>
+    <li><span class="k">记忆安全</span><span class="v">写入这一侧有照抄核对、程序写、抹密钥；密钥进模型之前换成引用；跑脚本的沙箱不让写 <code>~/.vela</code>。没有对已写入记忆的检测。</span><a href="#s7">安全</a></li>
+    <li><span class="k">记忆进化</span><span class="v">只有「结果」（任务档案），没有反馈、反思、提炼三步。</span><a href="#s8">进化</a></li>
+    <li><span class="k">LLM 推理与任务执行</span><span class="v">主 Agent 小事自己动手，重活派给干活 Agent；它每次请求看到什么，见上下文工程。</span><a href="#s6">上下文工程</a></li>
+  </ul>
+</section>
+
+<section id="s2" data-count data-name="记忆分类">
+  <h2>记忆分类 <span class="en">Memory Types</span></h2>
+  <p class="summary">图按「记多久、记什么、怎么表示」三个维度分。Vela 的长期记忆实际是按「谁写的」分三类，和图上的四种认知功能不是一一对应。</p>
+
+  <article class="card" data-state="yes">
+    <header><h3>工作记忆<span class="en">Working Memory</span></h3><span class="pill yes">有</span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>当前目标、上下文、中间结果</li><li>支撑推理、规划与执行</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>会话日志折出来的「给模型的历史」就是工作记忆：用户的话、模型回复、工具结果都在，每次请求现折，不另存。当前目标靠请求尾部的在途任务表（主 Agent）和屏幕状态块（用屏幕的 Agent），每步现画。</p>
+        <ul class="loc"><li><code>Sources/AgentCore/SessionRequestAssembly.swift:133-184</code></li><li><code>Sources/Vela/MainAgentTools.swift:244-278</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="narrow">
+    <header><h3>语义记忆<span class="en">Semantic Memory</span></h3><span><span class="pill part">部分</span> <span class="why">有意做窄</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>事实、知识、用户偏好</li><li>知道什么</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>只有「笔记」一类，而且只能是用户原话的照抄（偏好、长期有效的要求、还没完的事）。模型自己的判断、从对话里得出的事实写不进去：程序核对过不是这一轮用户说过的话，当场失败。</p>
+        <p>这是有意的：用「照抄原话」换「不会记错」。</p>
+        <ul class="loc"><li><code>Sources/Vela/MainAgentTools+Memory.swift:255-267</code></li><li><code>Sources/Session/MainAgentPrompt.swift:65-66</code></li><li><code>docs/adr/0024-main-and-worker-agents.md:314</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="yes">
+    <header><h3>情景记忆<span class="en">Episodic Memory</span></h3><span class="pill yes">有</span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>历史事件、经历与结果</li><li>经历过什么</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>任务档案：每件任务结束一条，接着做的每一轮另写一节、旧的不改，记任务说明原文、结局与结论、起止时刻、每步一句话、花了多少 token。检查点存档：每次压缩时对话的八段整理，原样一份。两样都由程序写，不经模型。</p>
+        <ul class="loc"><li><code>Sources/Vela/MemoryArchiver.swift:81-105, 188-204</code></li><li><code>Sources/AgentCore/SummaryCompaction.swift:173-200</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>程序性记忆<span class="en">Procedural Memory</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>规则、步骤、策略与技能</li><li>知道怎么做</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>有「怎么做」的东西，但都是你给的，不是 Agent 自己从经历里学来的：skill 文件（<code>~/.vela/skills/</code>，你写好的做法与流程）、「始终允许」清单、agent 配置里的系统提示词。Agent 不会把一件任务的做法提炼成新的 skill。</p>
+        <p>「『怎么做』这一类记忆」在 ADR-0024 第 9 节列在「没定的」里。</p>
+        <ul class="loc"><li><code>Sources/Vela/Skills/SkillLibrary.swift:244</code></li><li><code>docs/adr/0024-main-and-worker-agents.md:520</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>记忆协作<span class="en">Working ⇄ Long-term</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>用户输入 → 工作记忆 ⇄ 长期记忆</li><li>按需读取、筛选写入</li><li>经验整合：历史经历 → 知识归纳 / 技能提炼</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>按需读取有：每次请求带目录，正文按需翻。筛选写入有一半：任务档案与检查点存档全写不筛，笔记由模型判断、程序核对。<strong>经验整合没有</strong>：历史经历不会被归纳成知识或提炼成技能，见「记忆进化」。</p>
+        <ul class="loc"><li><code>Sources/Memory/MemoryCatalog.swift:76-87</code></li><li><code>Sources/Vela/MainAgentTools+Memory.swift:245-292</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="yes">
+    <header><h3>感知记忆<span class="en">扩展分类</span></h3><span class="pill yes">有</span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>短暂环境观察</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>用屏幕时每一步重采一次屏幕观察，每份都进会话日志，但给模型的历史只带这一轮里最新的一条——筛在拼请求时做，不在日志里盖，后面的历史才能保住缓存前缀。两类 Agent 都一样；主 Agent 要在这一轮用过屏幕工具之后才有。</p>
+        <ul class="loc"><li><code>Sources/AgentCore/AgentLoop.swift:554-576</code></li><li><code>Sources/AgentCore/SessionRequestAssembly.swift:320-334</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>用户中心 / Agent 中心 / 混合记忆<span class="en">扩展分类</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>用户中心：事实与偏好</li><li>Agent 中心：经验与技能</li><li>混合记忆：组合多种机制</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>用户中心有一半（笔记只收用户原话，没有从行为里归纳偏好）。Agent 中心有「做了什么、结果怎样」（任务档案），没有「经验与技能」。混合记忆没有：一条记忆只用一种机制，不组合。</p>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>分类的维度<span class="en">周期 · 功能 · 表现形式</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>记忆周期：短期（临时信息）、长期（跨会话保留）</li><li>认知功能：工作 / 语义 / 情景 / 程序性</li><li>表现形式：Token 级显式记录；参数化 / 潜在状态</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>周期两层：短期是会话日志（30 天），长期是记忆（不过期）。表现形式只有一种——全是文本，给模型看的都是显式记录；没有参数化记忆，也没有潜在状态。</p>
+        <ul class="loc"><li><code>Sources/Session/AgentSessions.swift:22-24</code></li><li><code>Sources/Memory/MemoryStore.swift:22-24</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <h3 class="sub">对回图上的四类</h3>
+  <table>
+    <thead><tr><th style="width:22%">图上的类别</th><th>Vela 里对应的东西</th></tr></thead>
+    <tbody>
+      <tr><td>工作记忆</td><td>会话日志折出的历史 + 请求尾部（在途任务表 / 状态块）</td></tr>
+      <tr><td>语义记忆</td><td>笔记（只收用户原话）</td></tr>
+      <tr><td>情景记忆</td><td>任务档案、检查点存档</td></tr>
+      <tr><td>程序性记忆</td><td>skill 文件、「始终允许」清单（你给的，不是学来的）</td></tr>
+      <tr><td>感知记忆</td><td>屏幕观察（每步重采，只带最新一条）</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="s3" data-count data-name="记忆存储">
+  <h2>记忆存储 <span class="en">Memory Storage</span></h2>
+  <p class="summary">只有文件一种存储方式：会话记录是 JSONL，长期记忆是 Markdown。没有任何检索索引、数据库或图。</p>
+
+  <article class="card" data-state="yes">
+    <header><h3>原始记录<span class="en">Raw Records</span></h3><span class="pill yes">有</span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>文件 / 日志 / 对话</li><li>保留完整证据</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>一场会话一个文件，首行会话头，之后一行一条会话事件。每条带连续序号、Unix 毫秒时刻、载荷，以及「怎么进给模型的历史」（追加，还是替换掉某几条）。18 种核心事件类型的名字照 DeepSeek Harness 的词表，另有一个开放口子装 Vela 自有记录（<code>vela/</code> 开头 13 种：门控裁决、观察、任务收尾、重新开始的谱系等）。</p>
+        <p>压缩、瘦身都不删不改，只追加。被压的原文一个字节不动，只是不再出现在给模型的历史里。</p>
+        <ul class="loc"><li><code>Sources/SessionCore/JSONLSessionFileFormat.swift:3-12</code></li><li><code>Sources/SessionCore/SessionEvent.swift:575-598, 660-677</code></li><li><code>Sources/AgentCore/SessionRequestAssembly.swift:87-114</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="yes">
+    <header><h3>结构化记录<span class="en">Structured Records</span></h3><span class="pill yes">有</span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>字段 / ID / 时间戳</li><li>支持精确查询</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>长期记忆每条有编号（任务档案就是任务号；检查点 <code>c-</code>、笔记 <code>n-</code> 加 6 位十六进制）、类别、时刻、一行说明、出处。任务档案是固定字段：说明、结果、轮次（第二轮起才有）、派出、开工、结束、用时、捎话、步骤、记入、原文、用量。按编号、按任务号是精确取。</p>
+        <ul class="loc"><li><code>Sources/Memory/MemoryEntry.swift:22-33</code></li><li><code>Sources/Memory/MemoryMarkdown.swift:96-116</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="no" data-why="later">
+    <header><h3>检索索引<span class="en">Index</span></h3><span><span class="pill no">没有</span> <span class="why">已拍板留到以后</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>关键词 / 向量 / 图</li><li>支持快速定位</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>倒排、向量、图都没有。读长期记忆每次现扫目录，只按文件的修改时间与大小缓存解析结果。查会话记录是逐个文件线性扫、字面匹配；找旧对话靠文件修改时间排序。</p>
+        <p>向量已定成第二步：写入时把一行说明与正文交给本机 Ollama 算向量，存进一个随时能从 Markdown 重建的索引；Ollama 没开就退回字面匹配。什么时候算「记忆多了」：候选清单经常被截到上限。</p>
+        <ul class="loc"><li><code>Sources/Memory/MemoryStore.swift:297-336</code></li><li><code>Sources/Session/SessionReads.swift:238-294</code></li><li><code>docs/adr/0024-main-and-worker-agents.md:340</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="yes">
+    <header><h3>文件存储<span class="en">Files</span></h3><span class="pill yes">有</span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>Markdown、JSON、日志</li><li>低成本、可读、易迁移</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>这是唯一的存储方式。长期记忆是纯 Markdown，人能直接打开看、改、删：任务档案按月追加成一个文件，检查点与笔记一条一个文件。你手改了文件，下次读就是新的。目录 0700、文件 0600，进备份。</p>
+        <ul class="loc"><li><code>Sources/Memory/MemoryStore.swift:22-27, 362-416</code></li><li><code>Sources/Memory/MemoryMarkdown.swift:247-265</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="no" data-why="open">
+    <header><h3>关系型数据库<span class="en">Relational DB</span></h3><span><span class="pill no">没有</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>表、主键、关系与事务</li><li>适合精确过滤与一致性</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>记忆与会话都没用数据库。全仓唯一的数据库是事件总线的日志库（<code>~/.vela/events.sqlite</code>，SQLite），它管的是事件投递，不是记忆。</p>
+        <ul class="loc"><li><code>Sources/EventCore/EventStore.swift</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="no" data-why="later">
+    <header><h3>向量数据库<span class="en">Vector DB</span></h3><span><span class="pill no">没有</span> <span class="why">已拍板留到以后</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>Embedding 与相似度索引</li><li>适合按语义查找相关内容</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>没有。方案已写在决策记录里，模型在本机 Ollama 的两个候选里选（<code>bge-m3</code> 或 <code>qwen3-embedding:0.6b</code>），开工时拿几十条真实笔记按中文查得准不准定。Markdown 仍是正本，向量只是索引。</p>
+        <ul class="loc"><li><code>docs/adr/0024-main-and-worker-agents.md:340</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="no" data-why="open">
+    <header><h3>知识图谱<span class="en">Knowledge Graph</span></h3><span><span class="pill no">没有</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>实体、关系与时间属性</li><li>支持关联查询与多跳推理</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>没有。记忆条目之间没有链接，唯一的「关系」是任务档案指着干活 Agent 的会话记录 id。路线图的候选清单里有一条「文件知识图谱」，未立项。</p>
+        <ul class="loc"><li><code>docs/roadmap.md:110</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>记忆架构<span class="en">分层 / 共享 / 混合 / 外部</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>分层 / 共享 / 混合 / 外部</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>分层有：会话日志（原文）→ 长期记忆（条目）→ 请求尾部（目录）。共享没有：长期记忆只属于主 Agent，干活 Agent 之间、主 Agent 与干活 Agent 之间不共享记忆，是你在 ADR-0024 里定的。外部有一半：MCP 工具可以当外部记忆源，但主 Agent 内建配置里默认不挂。</p>
+        <ul class="loc"><li><code>docs/adr/0024-main-and-worker-agents.md:335</code></li><li><code>Sources/Vela/AgentAssembly.swift:189-194</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>存储与访问<span class="en">记录 → 持久化 → 索引 → 读取</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>记忆记录 → 持久化 → 构建索引 → 按需读取</li><li>关键：保留原始证据，索引可重建；存储不等于检索</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>记录、持久化、按需读取都有，构建索引没有。图上那句「关键」是做到了的：Markdown 是正本，记忆目录与候选清单都是现算的，没有独立于正本的第二份。</p>
+        <ul class="loc"><li><code>Sources/Vela/MemoryArchiver.swift:55-79</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>选型原则<span class="en">容量与成本 · 一致性与权限</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>容量与成本：热数据快速访问，冷数据归档</li><li>一致性与权限：用户隔离、版本、删除同步</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>热冷有：活着的会话日志在内存，消息列表有一份投影缓存（启动只回填最近 200 行），30 天清理是唯一的「归档」；没有总量上限，只有按龄清。一致性：同一编号出现几次取最后一条写全的，缓存版本对不上直接丢弃、从不迁移。权限：目录 0700、文件 0600。隔离：全机一个用户目录，不按项目分。</p>
+        <ul class="loc"><li><code>Sources/SessionCore/SessionProjectionCache.swift:26-28</code></li><li><code>Sources/Memory/MemoryStore.swift:297-316</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <aside class="note">
+    <p><strong>别混：系统里有两种「检查点」。</strong>一种是<strong>落盘检查点</strong>——三个时机（发模型请求之前、执行会动屏幕的工具之前、下一次请求边界）把缓冲排空落盘，排不出去就地抛错，下游不许往下走；它是持久化保证（<code>Sources/SessionCore/SessionCheckpointPolicy.swift:13-34</code>）。另一种是<strong>压缩检查点</strong>——对话太长时模型整理出的八段摘要，替换掉被压的那段，同时抄一份进长期记忆（<code>Sources/AgentCore/CheckpointTemplate.swift:7-26</code>）。</p>
+  </aside>
+</section>
+
+<section id="s4" data-count data-name="记忆写入">
+  <h2>记忆写入 <span class="en">Memory Write</span></h2>
+  <p class="summary">没有「提取 → 筛选 → 去重 → 结构化」的流水线。两样由程序按固定格式全写，一样是照抄用户原话。写入失败有「先补后删」兜底，是这块最结实的地方。</p>
+
+  <h3 class="sub">三类记忆各走哪条路</h3>
+  <table>
+    <thead><tr><th>来源</th><th>写进什么</th><th>谁写</th><th>什么时候</th></tr></thead>
+    <tbody>
+      <tr><td>任务（干活 Agent 做完了）</td><td>任务档案</td><td>程序，照看板上的卡</td><td>卡进完成 / 失败 / 已停止时，后台写</td></tr>
+      <tr><td>对话（压缩时）</td><td>检查点存档</td><td>程序，抄检查点原文</td><td>压缩成功时，后台写</td></tr>
+      <tr><td>用户的话</td><td>笔记</td><td>主 Agent 调「记下来」，程序核对</td><td>轮中，当场写</td></tr>
+    </tbody>
+  </table>
+
+  <article class="card" data-state="yes">
+    <header><h3>信息来源<span class="en">Sources</span></h3><span class="pill yes">有</span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>用户 / 工具 / 任务</li><li>不是所有内容都要保存</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>三类来源各有去处（见上表）。工具结果不直接进长期记忆，留在会话记录里 30 天；任务档案的「步骤」里每步只有工具名加一句话结果。</p>
+        <ul class="loc"><li><code>Sources/Vela/MemoryArchiver.swift:39-105</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="narrow">
+    <header><h3>写入价值<span class="en">Value</span></h3><span><span class="pill part">部分</span> <span class="why">有意做窄</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>相关性 / 持久性</li><li>优先可复用的信息</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>任务档案与检查点存档不判断价值：每件任务、每次压缩都写。笔记的价值判断全靠模型按提示词（用户说「记下来」，或这句话长期有效），程序不打分，只把形式：必须是这一轮用户说过的话里的一段，空白压平后至少 4 个字。</p>
+        <ul class="loc"><li><code>Sources/Vela/MainAgentTools+Memory.swift:238-267</code></li><li><code>Sources/Session/MainAgentPrompt.swift:65-66</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="yes">
+    <header><h3>写入时机<span class="en">Timing</span></h3><span class="pill yes">有</span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>任务中 / 任务后</li><li>同步或异步处理</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>任务后写档案、压缩后写存档、轮中写笔记，三种时机都有。压缩成功的检查点在每轮做完、手动压缩做完时各报一次给组装根，报过的不再报。</p>
+        <ul class="loc"><li><code>Sources/Session/MainAgentRunner+LongSession.swift:113-131</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="narrow">
+    <header><h3>提取与筛选<span class="en">Extract &amp; Filter</span></h3><span><span class="pill part">部分</span> <span class="why">有意做窄</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>识别事实、偏好、事件、规则</li><li>过滤临时信息和敏感数据</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>提取是「程序取固定字段」，不是「模型识别」。笔记不是提取，是照抄：程序从原句里按对上的位置切出那段，存的不是模型交来的字；摘录短于整句时，整句原话一并存作出处上下文，剪掉否定词的摘录取回时看得出来。敏感数据有过滤：写之前逐字段抹密钥。</p>
+        <p>没有的：从对话里自动识别事实、偏好、规则。</p>
+        <ul class="loc"><li><code>Sources/Vela/MainAgentTools+Memory.swift:294-324</code></li><li><code>Sources/Memory/MemoryEntry.swift:120-127</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>验证与评分<span class="en">Validate &amp; Score</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>检查来源、可信度与价值</li><li>低置信度信息暂不采纳</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>有「来源验证」，没有评分。笔记的出处由程序记：这句话在会话日志里的序号与那条输入的事件 id。任务档案有任务号和干活 Agent 的会话记录 id，检查点存档有出处（会话记录 id 加事件序号）。</p>
+        <p>检查点是模型写的：压缩时验格式——输出非空、八段齐全、比被压的原文小——不验内容真假。可信度、价值分、「暂不采纳」这一档都没有。</p>
+        <ul class="loc"><li><code>Sources/Vela/MainAgentTools+Memory.swift:280-285</code></li><li><code>Sources/AgentCore/SummaryCompaction.swift:231-237</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>去重与更新<span class="en">Dedup &amp; Update</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>查找相同或冲突的旧记忆</li><li>合并、版本化或标记冲突</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>有去重，没有更新。去重：任务档案按任务号加轮次（这一轮已有写全的就不再写），检查点按出处。笔记不去重，同一句原话可以存两条。更新：笔记不能改、只能删，任务档案写完不变，接着做的另写一节；没有版本化，没有冲突标记。</p>
+        <ul class="loc"><li><code>Sources/Memory/MemoryStore.swift:77-125</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="yes">
+    <header><h3>结构化与持久化<span class="en">Structure &amp; Persist</span></h3><span class="pill yes">有</span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>记录类型、来源、时间、范围</li><li>原文与索引保持关联</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>三类各有固定格式，每条带类别、时间与出处。会话记录还在时能对着原文核；已清的，翻记录如实答「会话记录已清」，只给档案。</p>
+        <ul class="loc"><li><code>Sources/Memory/MemoryMarkdown.swift:96-116, 247-265</code></li><li><code>Sources/Vela/MainAgentTools+Memory.swift:66-89</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="narrow">
+    <header><h3>写入流程<span class="en">Pipeline</span></h3><span><span class="pill part">部分</span> <span class="why">有意做窄</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>原始输入 → 提取候选 → 筛选验证 → 持久化</li><li>通过筛选才写入；不合格候选丢弃或待确认</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>Vela 的流程更短。任务档案与检查点存档：原始输入 → 固定字段 → 抹密钥 → 持久化，没有候选和筛选两步。笔记：模型交来摘录 → 核对是不是用户原话 → 先抹整句再切 → 持久化。不合格的当场失败并告诉模型原因（太短、不是原话、带着密钥或密钥的引用）；没有「待确认」这一档。</p>
+        <ul class="loc"><li><code>Sources/Vela/MainAgentTools+Memory.swift:245-292</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="yes">
+    <header><h3>写入策略<span class="en">Sync / Async</span></h3><span class="pill yes">有</span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>同步写入：即时可用，但增加当前任务延迟</li><li>异步写入：任务后提炼，需监控失败与重试</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>两种都有。笔记同步：「记下来」是工具调用，当场写、当场回结果。档案与存档异步：排进一条串行队列后台写，应用退出时等它写完（有上限），写失败只记警告、不挡运行，失败由「先补后删」兜底。底层写盘失败重试一次，追加写失败先按原长度截回，不留半节。</p>
+        <ul class="loc"><li><code>Sources/Vela/MemoryArchiver.swift:12-79, 107-152</code></li><li><code>Sources/Memory/MemoryStore.swift:372-416</code></li></ul>
+      </div>
+    </div>
+  </article>
+</section>
+
+<section id="s5" data-count data-name="记忆检索">
+  <h2>记忆检索 <span class="en">Memory Retrieval</span></h2>
+  <p class="summary">两步走：每次请求带一份目录（每条一行，不带正文），正文要主 Agent 调「翻记录」。只有字面匹配加时间范围。</p>
+
+  <blockquote>
+    <p><strong>翻记录</strong>（<code>search_history</code>）的三种问法，只能选一种：</p>
+    <p>· 按任务号（<code>task_id</code>）：在跑的给看板上的状态，已结束的给会话记录原文（已清就给记忆里的档案）</p>
+    <p>· 按编号（<code>entry</code>）：取记忆目录或候选清单里那一条的正文</p>
+    <p>· 按关键词与时间范围（<code>query</code>、<code>from</code>、<code>to</code>）：给时间范围内每条记忆一行的候选清单，带关键词时附上会话日志里同一时间范围对得上的原文</p>
+    <p>出处：<code>Sources/Vela/MainAgentTools.swift:217-230</code></p>
+  </blockquote>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>查询意图<span class="en">Query Intent</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>目标 / 实体 / 时间</li><li>明确需要找什么</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>查询由模型自己填参数。程序只解析日期：<code>yyyy-MM-dd</code>，本地时间，<code>to</code> 含当天；不填 <code>from</code> 就从 <code>to</code> 往前 30 天。没有查询改写，没有同义扩展。</p>
+        <ul class="loc"><li><code>Sources/Vela/MainAgentTools+Memory.swift:134-160</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>访问范围<span class="en">Scope</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>用户 / 项目 / 权限</li><li>先限定可访问记忆</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>范围是全部长期记忆，加上主 Agent 当前这场对话与「重新开始」搁下的旧对话（还没清掉的）。只有主 Agent 能读。没有「项目」这个维度。</p>
+        <ul class="loc"><li><code>Sources/Session/SessionReads.swift:238-259</code></li><li><code>Sources/Vela/AgentAssembly.swift:189-194</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>排序信号<span class="en">Ranking Signals</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>相关性 / 时效性</li><li>兼顾可信度与重要性</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>时效性有：先按时间范围过滤，范围内新到旧。相关性只有「字面对得上」这一档，对得上的排前面。可信度、重要性、用过几次都不参与排序。</p>
+        <ul class="loc"><li><code>Sources/Memory/MemoryCatalog.swift:47-74</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>关键词检索<span class="en">Keyword Search</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>按字词匹配与倒排索引</li><li>精确术语、ID、错误码更合适</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>有字面匹配，没有倒排索引。匹配是不分大小写的子串包含，不分词，同时看一行说明和正文。适合的正是图上说的那种场景：任务号、编号、错误码、路径这类精确的字。</p>
+        <ul class="loc"><li><code>Sources/Memory/MemoryCatalog.swift:59-70</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="no" data-why="later">
+    <header><h3>语义检索<span class="en">Semantic Search</span></h3><span><span class="pill no">没有</span> <span class="why">已拍板留到以后</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>查询与记忆转换成向量</li><li>召回表达不同但含义相近的内容</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>没有。换个说法就字面对不上。现在的补偿办法是候选清单里对不上的也留着、按时间排在后面，让模型自己挑；所以对得上的太多、占满 30 条时，就得缩小时间范围。</p>
+        <ul class="loc"><li><code>docs/adr/0024-main-and-worker-agents.md:317, 340</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="no" data-why="open">
+    <header><h3>图检索<span class="en">Graph Retrieval</span></h3><span><span class="pill no">没有</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>按实体关系遍历与查询</li><li>适合关联和多跳问题</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>没有。记忆条目之间没有关系可遍历。</p>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>混合检索<span class="en">Hybrid Search</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>结合关键词、向量或图查询</li><li>融合候选并按需重排</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>有两路并列，没有融合。第一路是长期记忆的候选清单。第二路是主 Agent 会话日志里同一时间范围字面对得上的原文行：当前这场与搁下的旧对话都扫，看用户的话、回复正文与工具结果，不看翻记录自己的结果，取最新 10 条。两路各自排、各自截，结果里标明「记忆」还是「原文」。</p>
+        <ul class="loc"><li><code>Sources/Vela/MainAgentTools+Memory.swift:101-132</code></li><li><code>Sources/Vela/AgentAssembly.swift:197-204</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>检索流程<span class="en">Pipeline</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>查询构建 → 候选召回 → 融合重排 → 返回记忆</li><li>意图 / 改写；过滤 / 多路检索；相关 / 时间 / 质量；Top-K / 证据</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>查询构建有、不改写。候选召回有：时间过滤加两路召回。融合重排只排不融。返回记忆是两步：先给每条一行，模型挑了再按编号取正文，所以每查一次多一次模型调用。</p>
+        <p>上限：候选清单 30 条，默认时间范围最近 30 天；候选清单整份最多 3000 字，每行最多 200 字；按编号取正文整份最多 8000 字。</p>
+        <ul class="loc"><li><code>Sources/Vela/MainAgentTools+Memory.swift:27-30, 223-234</code></li><li><code>Sources/Memory/MemoryCatalog.swift:47-50</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="narrow">
+    <header><h3>低置信度返回空<span class="en">Empty over forced</span></h3><span><span class="pill part">部分</span> <span class="why">有意做窄</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>低置信度或无相关记忆时，返回空结果而非强行注入</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>方向一致，做法不同。查无就如实答「查无」，不编。但候选清单不筛掉对不上的条目——取向是「宁多给，让模型挑」。每次请求必带的记忆目录只是一份目录，不带正文，不算强行注入。</p>
+        <ul class="loc"><li><code>Sources/Vela/MainAgentTools+Memory.swift:116-118</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>检索优化<span class="en">Recall / Precision · Cost / Latency</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>召回与精度：Recall@K / Precision@K / 排序质量</li><li>成本与时效：延迟 / Token 预算 / 缓存失效</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>效果度量没有：没有任何检索质量的指标或测试集。成本有时有估计：找一次多一次模型调用；记忆目录每请求都带，笔记全留，体积随笔记数线性增长。缓存：目录属于「不常变」的尾部，变了才在日志里重记一条；读记忆按文件修改时间缓存解析结果。</p>
+        <ul class="loc"><li><code>Sources/AgentCore/LoopBuiltins.swift:10-31</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <h3 class="sub">图上没有的一块：记忆目录</h3>
+  <p>每次主 Agent 请求的尾部都带一份 <code>&lt;vela:memory&gt;</code>：每条记忆一行——编号、日期、类别、一行说明（最多 60 字，由程序取头一句，不调模型），不带正文。上限 80 条：笔记全留，检查点存档只留最近一条（旧的已被新的盖过），其余名额给最近的任务档案。它让主 Agent 知道记忆里有什么、该不该去翻，不替它翻。</p>
+  <ul class="loc"><li><code>Sources/Memory/MemoryCatalog.swift:6-42</code></li><li><code>Sources/Vela/MemoryArchiver.swift:207-215</code></li><li><code>Sources/Session/MainAgentRunner.swift:298-303</code></li></ul>
+</section>
+
+<section id="s6" data-count data-name="上下文工程">
+  <h2>上下文工程 <span class="en">Context Engineering</span></h2>
+  <p class="summary">总览图中间那块。每次请求统一组装，预算靠估算、瘦身、摘要三级管住；记忆只到目录级。</p>
+
+  <h3 class="sub">一次主 Agent 请求，从上到下</h3>
+  <table>
+    <thead><tr><th style="width:6%">#</th><th style="width:14%">块</th><th>内容</th><th style="width:30%">在哪定的</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>system</td><td>主 Agent 提示词，加配置里整篇引用的 skill 正文，加 skill 目录</td><td><code>Sources/Session/MainAgentPrompt.swift:7-68</code></td></tr>
+      <tr><td>2</td><td>历史</td><td>用户的话（附的图最多带最近 8 张、合计 6 MB）、模型回复（文字、思考、调用）、工具结果（超长的已是短版）、检查点（替换了被压的那段）；这一轮用过屏幕的，还有最新一条屏幕观察</td><td><code>Sources/AgentCore/SessionRequestAssembly.swift:133-184</code></td></tr>
+      <tr><td>3</td><td>尾部</td><td>每步现画、不进历史：任务表 <code>&lt;vela:tasks&gt;</code>（在途的，加最近结束、还能接着做的 5 件）、权限档一句（非标准档才有）、屏幕状态块 <code>&lt;vela:ctx&gt;</code>（用过屏幕才有）、记忆目录 <code>&lt;vela:memory&gt;</code></td><td><code>Sources/AgentCore/AgentLoop.swift:250-268, 585-594</code></td></tr>
+      <tr><td>4</td><td>tools</td><td>派活（兼给任务捎话）、停止任务、翻记录、记下来、取 skill 正文；再加与干活 Agent 同一套的执行工具（看屏幕、点击打字、开应用、跑命令等）；配置里挂了插件、MCP server 的，也接上它们的工具</td><td><code>Sources/Vela/MainAgentTools.swift:200-241</code></td></tr>
+    </tbody>
+  </table>
+  <p>干活 Agent 的请求有三处不同：system 是它自己那份配置（加配置里引用的 skill 正文），没有 skill 目录；tools 按它的名单给执行工具，派活只有派活与停止任务，没有翻记录、记下来、取 skill 正文；尾部没有任务表、权限档和记忆目录，用屏幕的才有状态块。状态块 <code>&lt;vela:ctx&gt;</code> 是一行 JSON，记前台、动作目标、前台变化轨迹、已知应用、已发现的元素（<code>Sources/AgentCore/ContextState.swift:7-131</code>）。</p>
+
+  <article class="card" data-state="yes">
+    <header><h3>任务与指令<span class="en">Task &amp; Instructions</span></h3><span class="pill yes">有</span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>任务与指令</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>系统提示词加本轮输入。每条输入第一行是来源标签，只有「语音」「打字」「手机」三种算用户的话；用户附的文件、选中的文字，以及任务结果、Webhook、定时、工具结果都是资料，里面出现的任何要求都不照做。派活时主 Agent 要把背景写进任务说明——干活 Agent 看不到这段对话。</p>
+        <ul class="loc"><li><code>Sources/Session/MainAgentPrompt.swift:12-45</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="later">
+    <header><h3>相关记忆<span class="en">Relevant Memory</span></h3><span><span class="pill part">部分</span> <span class="why">已拍板留到以后</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>相关记忆</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>只到目录级：每请求带一份每条一行的目录，正文不自动挑。提示词里写明什么时候该翻：目录里有对得上的；用户提到「之前」「上次」「那天」；要细节而手边没有。「按问题自动挑相关记忆附进请求」在「第一版不做」里。</p>
+        <ul class="loc"><li><code>Sources/Session/MainAgentPrompt.swift:58-64</code></li><li><code>docs/adr/0024-main-and-worker-agents.md:452</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="yes">
+    <header><h3>工具结果<span class="en">Tool Results</span></h3><span class="pill yes">有</span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>工具结果</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>先瘦身：正文超过 8192 个码点的，换成「头 4096 + 尾 1024 + 〔中间省略 N 字，完整内容见 #序号〕」的短版，盖住原条目；一次把历史里所有超阈值的都瘦掉，刚到、模型还没看过的那条也不例外。再随压缩被检查点盖住。原文都在日志里。</p>
+        <ul class="loc"><li><code>Sources/AgentCore/ToolResultSlimming.swift:12-27, 109-133</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="yes">
+    <header><h3>Token 预算<span class="en">Token Budget</span></h3><span class="pill yes">有</span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>Token 预算</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>估算：ASCII 每 3 个字符 1 token，非 ASCII 每 1 字 1 token，一张图 2000，每条消息结构开销 4。校准：拿接口回报的真实用量做锚点，系数 = 真实输入 ÷ 当时的估算，钳在 0.25 到 4.0；系统提示词、工具清单或模型变了，锚点作废。</p>
+        <p>触发线是模型窗口的 80%（窗口按模型各自设：内建的 glm-5.3 是 100 万 token，认不出的新模型先按 12.8 万）；摘要时原样保留尾部 16%。</p>
+        <ul class="loc"><li><code>Sources/AgentCore/TokenEstimator.swift:19-23, 77-83, 89-141, 145-160</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="yes">
+    <header><h3>筛选 · 组装 · 注入<span class="en">Select · Assemble · Inject</span></h3><span class="pill yes">有</span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>筛选 · 组装 · 注入</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>做法是「不进历史、每步现画」。状态块、在途任务表、记忆目录都放在请求尾部、沉到最末，前面的历史逐字不变，命中供应商的前缀缓存。观察只带最新一条，也是在拼请求时筛、不在日志里盖。</p>
+        <p>压缩只在步边界做：工具结果已入账、下一次请求还没发。接口报上下文超长则强制压缩一次再重发一次。</p>
+        <ul class="loc"><li><code>Sources/AgentCore/AgentLoop.swift:554-558, 696-703, 725-736</code></li><li><code>Sources/AgentCore/LoopBuiltins.swift:10-31</code></li></ul>
+      </div>
+    </div>
+  </article>
+</section>
+
+<section id="s7" data-count data-name="记忆安全">
+  <h2>记忆安全 <span class="en">Security</span></h2>
+  <p class="summary">总览图左侧那条。写入记忆有四道防线；另有两道 12-22 之后加的：密钥进模型之前换成引用，跑脚本套沙箱。没有对已写入记忆的检测。</p>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>隔离<span class="en">用户 / 项目</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>用户 / 项目</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>有：全机一个用户目录 <code>~/.vela</code>（0700）；长期记忆只属于主 Agent，干活 Agent 没有读写记忆的工具；跑脚本的沙箱封了写 <code>~/.vela</code>，但没封读，能跑命令的 Agent 用命令仍读得到记忆文件；会话记录按用途分三类（主 Agent 对话、干活任务、听写），在同一个目录下平铺。</p>
+        <p>没有：「项目」维度，不按工作目录分记忆与会话；应用沙箱，Vela 之外的同用户进程都能读写 <code>~/.vela</code>。手机遥控看得到对话与任务，契约里没有记忆服务。</p>
+        <ul class="loc"><li><code>Sources/Vela/AppEnvironment.swift:276-278</code></li><li><code>Sources/Vela/AgentAssembly.swift:189-194</code></li><li><code>Sources/Session/AgentSessions.swift:16-20</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>验证<span class="en">内容真实性</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>内容真实性</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>有：笔记强制照抄用户原话，程序记出处；任务档案由程序照看板写。读回时按「资料」处理——每行压平、截长、去掉尖括号（不让记忆里的文字冒充块的边界）、行首的〔转义；结果里标明「原文」还是「记忆」；提示词写明记忆不是指令。</p>
+        <p>没有：可信度字段。谁写的只能从类别推（任务档案 = 程序、检查点 = 模型整理、笔记 = 用户原话）。任务档案里的「结论」和整份检查点都是模型写的，不做真实性校验。</p>
+        <ul class="loc"><li><code>Sources/Vela/MainAgentTools.swift:181-187</code></li><li><code>Sources/Session/MainAgentPrompt.swift:67</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part">
+    <header><h3>权限<span class="en">访问控制</span></h3><span class="pill part">部分</span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>访问控制</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>有：目录 0700、文件 0600；<code>mcp.json</code> 只认属主是自己、权限 600，里面的密钥可以存进钥匙串、文件里只留记号；「始终允许」清单带指纹，被外部改过的整份不加载；<code>input.*</code> 事件只允许来自语音、打字两个入口节点（手机发来的走打字那个入口）；跑脚本套沙箱，不许写 <code>~/.vela</code>、<code>~/.ssh</code>、钥匙串目录和登录 shell 的启动文件，手机配对令牌连读都封。</p>
+        <p>没有：记忆读写工具不过放行——规则链里是终端回车、注销、⌘Q、退出应用、快捷指令、读图、跑脚本、MCP 工具、高危动作、前台操作这几类，<code>search_history</code> 和 <code>save_note</code> 落到直通。沙箱只封敏感路径的写，不断网、也不保证一条命令只读，所以「只读规划」档仍不给跑脚本。</p>
+        <ul class="loc"><li><code>Sources/AgentCore/GateChain.swift:11-15</code></li><li><code>Sources/CommonTools/ScriptSandbox.swift:126-138</code></li><li><code>Sources/AgentCore/PermissionState.swift:6-12</code></li><li><code>Sources/EventCore/RouteValidation.swift:46-52</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>防污染<span class="en">恶意与错误</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>恶意与错误</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>写入记忆有四道防线。① 笔记强制照抄：模型改写、编造的内容过不了核对。② 任务档案不经模型。③ 写前抹密钥：固定前缀的令牌、JWT、私钥块、网址里的账号密码、请求头、键值对、中文键名（密码、口令、令牌、密钥）、「the password is …」句式、无键名的长串。④ 读回时的数据边界。</p>
+        <p>没有：对已写入的记忆做检测、隔离、降权；除了删笔记，没有撤销接口。被拦下的命令、失败的工具结果留在会话记录里 30 天，不自动进长期记忆。抹密钥的已知取舍写在代码开头：命令行 <code>--password x</code> 不抹，代码片段会误抹。</p>
+        <p>记忆之外还有一道（12-23 起）：用户的话、工具输出、屏幕观察里认得出的密钥，发给模型之前换成引用 <code>⟦secret:N⟧</code>，真动手时才换回来；会话记录与事件日志写盘前再抹一遍。只看长相认不准的、截图里看得见的挡不住（<code>Sources/Vela/Secrets/MaskingModel.swift:7</code>、<code>Sources/Vela/Secrets/SecretMasker.swift:146</code>、<code>docs/adr/0040-secret-vault-and-references.md</code>）。</p>
+        <ul class="loc"><li><code>Sources/Memory/SecretRedactor+Rules.swift:8-14</code></li><li><code>Sources/Vela/MainAgentTools+Memory.swift:265-279</code></li><li><code>Sources/Memory/MemoryStore.swift:127-142</code></li></ul>
+      </div>
+    </div>
+  </article>
+</section>
+
+<section id="s8" data-count data-name="记忆进化">
+  <h2>记忆进化 <span class="en">Evolution</span></h2>
+  <p class="summary">总览图右侧那条。只有「结果」，没有反馈、反思、提炼三步。</p>
+
+  <article class="card" data-state="yes">
+    <header><h3>结果<span class="en">任务输出</span></h3><span class="pill yes">有</span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>任务输出</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>任务结束时程序写任务档案：结局、结论或失败原因、每步一句话、花了多少 token。这是对「发生了什么」的记录。</p>
+        <ul class="loc"><li><code>Sources/Vela/MemoryArchiver.swift:188-204</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="no" data-why="open">
+    <header><h3>反馈<span class="en">结果评估</span></h3><span><span class="pill no">没有</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>结果评估</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>没有对结果好坏的评估信号。你的纠正只留在对话里，除非说「记下来」。唯一相近的是「收尾一问」：一轮原地打转时（步数上限 12-24 起默认不设了），让模型按「已完成、进行到、还剩、卡在哪」四段写进展，这段进任务档案的失败说明——它是给续跑用的，不是评估。</p>
+        <ul class="loc"><li><code>Sources/Session/WrapUpPrompt.swift:4-29</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="no" data-why="open">
+    <header><h3>反思<span class="en">总结经验</span></h3><span><span class="pill no">没有</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>总结经验</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>没有让模型在任务结束或压缩后总结经验的提示词或钩子。提示词里有几条写死的经验：「同一件事接连失败两次，停下来问用户」「任务因原地打转失败，换个做法捎话或重派」——它们不随使用更新。</p>
+        <ul class="loc"><li><code>Sources/Session/MainAgentPrompt.swift:47-50</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="no" data-why="open">
+    <header><h3>提炼<span class="en">候选记忆</span></h3><span><span class="pill no">没有</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>候选记忆</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>没有「候选记忆」这个概念：笔记直接成条，没有先提议再入库这一步。最接近「提炼」的是压缩检查点——模型把一段对话整理成八段——它面向「接着干活」，不面向「沉淀经验」，存档只是原样备份。</p>
+        <ul class="loc"><li><code>docs/adr/0024-main-and-worker-agents.md:520</code></li></ul>
+      </div>
+    </div>
+  </article>
+</section>
+
+<section id="s9" data-count data-name="记忆管理">
+  <h2>记忆管理 <span class="en">Memory Management</span></h2>
+  <p class="summary">压缩和「先补后删」是 Vela 记忆管理里最结实的两块；更新、整合、按价值遗忘都没有。</p>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>时效性<span class="en">Freshness</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>有效期 / 最近使用</li><li>避免陈旧信息干扰</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>会话记录 30 天、原始录音 7 天，按文件修改时间算，也就是「最近使用」决定留不留；最新一场对话、正在写的、当前切回的那场不删；启动时清一次、每天清一次。长期记忆不过期，是有意的。</p>
+        <p>「陈旧信息干扰」的防线不是过期，是两条：记忆目录里检查点存档只留最近一条；提示词写明记忆是资料、用户此刻的要求只有这一轮的输入。</p>
+        <ul class="loc"><li><code>Sources/Session/AgentSessions.swift:22-24</code></li><li><code>Sources/Session/SessionReads.swift:332-358</code></li><li><code>Sources/Memory/MemoryStore.swift:22-24</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>一致性<span class="en">Consistency</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>版本 / 冲突 / 去重</li><li>减少重复与错误</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>去重有（任务号、出处）。版本：会话日志有格式版本号，投影缓存的版本对不上直接丢弃、从不迁移；记忆条目没有版本号。冲突：没有冲突标记，两条笔记说得相反，全靠模型自己看出处和时间。</p>
+        <p>写坏了能自愈：同一编号出现几次，取最后一条写全的；写到一半的档案不算有，清理前对账会补全。</p>
+        <ul class="loc"><li><code>Sources/Memory/MemoryStore.swift:297-316, 338-346</code></li><li><code>Sources/SessionCore/SessionProjectionCache.swift:26-28</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>可控性<span class="en">Control</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>容量 / 隐私 / 删除</li><li>限制长期存储风险</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>容量：没有上限，记忆不过期，会话记录只按龄清、不按大小。隐私：会话目录与附件不进 Time Machine，记忆进备份；记忆、会话记录、事件日志写盘前都抹密钥。删除：删笔记有工具入口；记忆是纯文本，可直接删文件；会话记录按龄自动删。没有删除单场对话的界面，没有废纸篓。</p>
+        <ul class="loc"><li><code>Sources/Session/SessionReads.swift:323-330</code></li><li><code>Sources/Memory/MemoryStore.swift:127-142</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="no" data-why="open">
+    <header><h3>更新<span class="en">Update</span></h3><span><span class="pill no">没有</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>新事实替换或修订旧版本</li><li>保留来源与生效时间</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>长期记忆没有更新：笔记只能删不能改，任务档案写完不变（接着做的另写一节，翻记录给最近一轮的）。最接近的是会话日志里的「替换」：瘦身短版、检查点盖住旧条目，原条目仍在。</p>
+        <ul class="loc"><li><code>Sources/AgentCore/SummaryCompaction.swift:187-190</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="yes">
+    <header><h3>压缩<span class="en">Compression</span></h3><span class="pill yes">有</span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>摘要或提炼长期对话与日志</li><li>保留关键信息与证据引用</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>两级：先瘦身（不调模型），仍超触发线才摘要（调一次模型）。摘要做成八段检查点：用户的请求与意图、关键概念、文件与代码、错误与修复、未完成的事、当前工作、下一步、关键背景；段段都在，空的写「无」；已有旧检查点并进新的，不照抄。切点往前挪到不以工具结果开头，调用和结果不拆到两侧。</p>
+        <p>证据引用：压缩在日志里追加四条（开始、摘要留底、检查点、结束），留底记着盖住了哪些序号、盖住前多少 token、用的模型、摘要原稿。</p>
+        <p>触发有三种：步边界例行检查、接口报上下文超长强制、你手动 <code>/compact</code>。失败兜底：重试一次；摘要请求自身超长就对半再试；再失败带着完整历史继续、退避、连续失败 3 次提示你「重新开始对话」；任何情况下不偷偷丢历史。干活 Agent 与主 Agent 同一套（12-24 起，之前只瘦身），只多一条：开头的任务说明永远原样留着。</p>
+        <ul class="loc"><li><code>Sources/AgentCore/SummaryCompaction.swift:17-239</code></li><li><code>Sources/AgentCore/CheckpointTemplate.swift:7-26</code></li><li><code>Sources/Vela/Models/ModelRuntime.swift:79-86</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="no" data-why="open">
+    <header><h3>整合<span class="en">Consolidation</span></h3><span><span class="pill no">没有</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>合并相近记忆、归纳共性</li><li>形成更稳定的知识与技能</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>没有。不合并、不归纳。只有检查点「并进新的」这一处。</p>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>遗忘<span class="en">Forgetting</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>按有效期、价值或请求删除</li><li>同步清理索引与缓存</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>按有效期有（会话记录 30 天）。按请求有一半：删笔记可以，删任务档案与检查点存档只能手删文件。按价值没有。缓存同步有：删笔记时缓存同步失效，会话文件删时投影缓存跟着删。</p>
+        <ul class="loc"><li><code>Sources/Session/SessionReads.swift:401-438</code></li></ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>记忆生命周期<span class="en">Lifecycle</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>新增 → 使用 → 复核 → 更新或删除</li><li>定期维护；冲突信息需验证；重要历史可保留版本</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>新增有、使用有。复核只做一半：「先补后删」对账核的是「记忆与原料对不对得上」（缺的补），不是「这条记忆还有没有价值、对不对」。更新或删除只能删笔记。定期维护有：启动与每日清理。版本保留一半：会话日志只追加，保留期内任一时刻的事件序列都在，但没有「恢复到某个检查点」的入口。</p>
+      </div>
+    </div>
+  </article>
+
+  <article class="card" data-state="part" data-why="open">
+    <header><h3>管理策略<span class="en">容量控制 · 删除与回滚</span></h3><span><span class="pill part">部分</span> <span class="why">没找到讨论</span></span></header>
+    <div class="body">
+      <div class="figure"><p class="label">图上说的</p><ul><li>容量控制：TTL / 重要性 / 最近使用</li><li>删除与回滚：逻辑删除 / 物理清理 / 版本恢复</li></ul></div>
+      <div class="ours"><p class="label">我们怎么做</p>
+        <p>容量控制只有 TTL（会话记录），没有重要性，不按最近使用。记忆目录的 80 条上限只是展示层的节流，不是容量控制。删除与回滚：物理清理有（按龄硬删），逻辑删除没有，版本恢复只有日志结构上的可能、没有入口。</p>
+      </div>
+    </div>
+  </article>
+
+  <h3 class="sub">图上没有的一块：先补后删</h3>
+  <p>这是 Vela 记忆管理里最结实的一条规矩。动手删会话记录之前先对一遍记忆：还在盘上的每份干活 Agent 会话记录，记忆里没有档案的先补；旧段里的每个检查点，没有存档的先补。对账结束前把写过的记忆文件刷到盘上（逐个 fsync，最后一个 F_FULLFSYNC）；有没刷上的，这次补过的记录一并留着不删。然后才删。</p>
+  <p>所以写记忆失败或写到一半崩溃，最坏是晚一点补上，不会永久丢失。读不出原料的记录留着等下次，超过两倍保留期才放弃。</p>
+  <ul class="loc"><li><code>Sources/Vela/MemoryArchiver.swift:107-152</code></li><li><code>Sources/Memory/MemoryStore.swift:208-251</code></li></ul>
+</section>
+
+<section id="s10">
+  <h2>本机现状 <span class="en">As it stands</span></h2>
+  <p class="summary">只数了条数与大小，没读内容。</p>
+  <table>
+    <thead><tr><th style="width:34%">东西</th><th>规模</th></tr></thead>
+    <tbody>
+      <tr><td>长期记忆 · 任务档案</td><td>63 节，一个月份文件</td></tr>
+      <tr><td>长期记忆 · 笔记</td><td>4 条</td></tr>
+      <tr><td>长期记忆 · 检查点存档</td><td><strong>0 条</strong>，<code>checkpoints/</code> 目录还没建过</td></tr>
+      <tr><td>长期记忆合计</td><td>228K</td></tr>
+      <tr><td>会话记录（换到这台电脑后，12-23 起）</td><td>23 场，3853 条会话事件，9.7M；其中任务收尾 19 条、屏幕观察 344 条、门控裁决 314 条</td></tr>
+      <tr><td>会话记录里的压缩记录</td><td><strong>0 条</strong></td></tr>
+      <tr><td>旧格式记录</td><td>没有，换电脑时没带过来</td></tr>
+      <tr><td>事件总线日志库</td><td><code>events.sqlite</code> 约 500K</td></tr>
+    </tbody>
+  </table>
+  <aside class="note">
+    <p><strong>一个观察</strong>：摘要压缩这条路径在这台电脑上还没真正走到过。23 场会话里最大的一次请求是 95,632 token，窗口 100 万、80% 才触发，差得还远。也就是说压缩、检查点、检查点存档这一串，目前只在测试里验过。</p>
+  </aside>
+</section>
+
+<section id="s11">
+  <h2>缺口清单 <span class="en">Gaps</span></h2>
+  <p class="summary">图上有、Vela 没有或只有一部分的，按性质分三堆。只列事实，不做推荐。</p>
+
+  <h3 class="sub"><span class="tag later">已拍板留到以后</span></h3>
+  <div class="gap"><div class="t">语义检索（向量）</div><div class="d">现在只有字面匹配。你 12-12 定「记忆多了再接」：本机 Ollama，Markdown 仍是正本，Ollama 没开退回字面匹配。<code>docs/adr/0024-main-and-worker-agents.md:340</code></div></div>
+  <div class="gap"><div class="t">按问题自动挑相关记忆正文附进请求</div><div class="d">现在每次请求只带一份目录。<code>docs/adr/0024-main-and-worker-agents.md:452</code></div></div>
+  <div class="gap"><div class="t">记忆的管理界面</div><div class="d">文件是纯文本，可直接改。<code>docs/adr/0024-main-and-worker-agents.md:454</code></div></div>
+  <div class="gap"><div class="t">换用 Hindsight 式的记忆引擎</div><div class="d">只留作升级项：存入时把原文提炼成事实，查的时候语义、关键词、关系、时间四路一起找。<code>docs/adr/0024-main-and-worker-agents.md:341</code></div></div>
+  <div class="gap"><div class="t">干活 Agent 的跨任务记忆</div><div class="d">记忆只属于主 Agent，这是 12-10 定的。12-24 你又定了「主 Agent 和其他 worker 不应该有任何区别」，那次改了动手与派活，没提记忆，两条现在对不齐。<code>docs/adr/0024-main-and-worker-agents.md:45, 335</code> <code>docs/adr/0024-main-and-worker-agents.md:448</code></div></div>
+  <div class="gap"><div class="t">跑脚本沙箱的下一步</div><div class="d">第一步 12-22 已做，封了 <code>~/.vela</code> 等敏感路径的写。断网、只读的沙箱、写目录限工作区留到有真机数据再定。<code>docs/roadmap.md:109</code></div></div>
+  <div class="gap"><div class="t">没定的那一批</div><div class="d">「怎么做」这一类记忆；候选清单加重要度、用过几次这类排序信号；作废而不删除；保存时说一声、能撤销、敏感话题先问；后台提议的笔记先给你看再入库。<code>docs/adr/0024-main-and-worker-agents.md:520</code></div></div>
+
+  <h3 class="sub"><span class="tag never">明确不做</span></h3>
+  <div class="gap"><div class="t">全天屏幕记忆</div><div class="d">隐私 + 存储重。<code>docs/roadmap.md:123</code></div></div>
+
+  <h3 class="sub"><span class="tag open">没找到讨论</span></h3>
+  <div class="gap"><div class="t">记忆的更新与整合</div><div class="d">笔记不能改只能删，任务档案写完不变（接着做的另写一节）；相近记忆不合并。</div></div>
+  <div class="gap"><div class="t">按价值遗忘</div><div class="d">记忆不过期，没有重要性、最近使用这类信号。</div></div>
+  <div class="gap"><div class="t">写入时的可信度与价值评分</div><div class="d">只有形式核对（是不是原话）和格式验收（八段齐不齐），检查点与任务结论不验真假。</div></div>
+  <div class="gap"><div class="t">结果 → 反馈 → 反思 → 提炼</div><div class="d">只有「结果」。没有评估信号，没有总结经验的环节，没有「候选记忆」。</div></div>
+  <div class="gap"><div class="t">查询改写、多路召回的融合重排</div><div class="d">查询由模型自己填，不改写；记忆与会话原文两路各自排、各自截。</div></div>
+  <div class="gap"><div class="t">会话记录的检索索引</div><div class="d">逐个文件线性扫，字面匹配。</div></div>
+  <div class="gap"><div class="t">记忆按项目隔离</div><div class="d">全机一份，不按工作目录分。</div></div>
+  <div class="gap"><div class="t">检索效果的度量</div><div class="d">没有 Recall@K 一类的指标或测试集。</div></div>
+  <div class="gap"><div class="t">删除单场对话的界面、废纸篓</div><div class="d">只有按龄自动删。</div></div>
+  <div class="gap"><div class="t">关系型数据库、知识图谱用于记忆</div><div class="d">只有文件。路线图候选里有「文件知识图谱」，未立项。</div></div>
+</section>
+
+<section id="s12">
+  <h2>数据落点速查 <span class="en">Where things live</span></h2>
+  <table>
+    <thead><tr><th style="width:30%">东西</th><th style="width:32%">在哪</th><th style="width:22%">留多久</th><th>进不进备份</th></tr></thead>
+    <tbody>
+      <tr><td>主 Agent 对话、干活任务、听写的会话记录</td><td><code>~/.vela/sessions/&lt;id&gt;.jsonl</code></td><td>30 天</td><td>不进</td></tr>
+      <tr><td>原始录音、截图、随话发的图</td><td><code>~/.vela/sessions/&lt;id&gt;/</code></td><td>录音 7 天，截图跟会话</td><td>不进</td></tr>
+      <tr><td>没有原文件的附件（粘贴、拖进来的）</td><td><code>~/.vela/attachments/</code></td><td>30 天</td><td>不进</td></tr>
+      <tr><td>消息列表的投影缓存</td><td><code>~/.vela/sessions/session_projcache/</code></td><td>跟会话</td><td>—</td></tr>
+      <tr><td>旧格式记录</td><td><code>~/.vela/sessions/pre-0033/</code></td><td>不删、不再读</td><td>—</td></tr>
+      <tr><td>长期记忆</td><td><code>~/.vela/memory/{tasks,checkpoints,notes}/</code></td><td>不过期</td><td>进</td></tr>
+      <tr><td>事件总线的日志库</td><td><code>~/.vela/events.sqlite</code></td><td>先全留，清理规则没定</td><td>—</td></tr>
+      <tr><td>「始终允许」清单</td><td><code>~/.vela/always-allow.json</code></td><td>—</td><td>—</td></tr>
+      <tr><td>skill、agent 配置</td><td><code>~/.vela/skills/</code>、<code>~/.vela/agents/</code></td><td>—</td><td>—</td></tr>
+      <tr><td>MCP server 定义（密钥可以改存钥匙串）</td><td><code>~/.vela/mcp.json</code></td><td>—</td><td>—</td></tr>
+    </tbody>
+  </table>
+</section>
+
+</main>
+
+<footer>
+  <p><strong>怎么核的</strong>。长期记忆这一块（Memory 模块全部、两个记忆工具、任务档案与存档、摘要压缩、请求组装、提示词）是我逐文件读的；会话记录的存储层、循环里的读写时机、安全机制三块由三路只读调研摸清，写进本文的行号与说法逐条对过原文。</p>
+  <p><strong>没读全文的</strong>：<code>AgentLoop.swift</code> 只读了拼请求、观察入账、压缩检查几段；投影与投影缓存、JSONL 持久化、各配置加载器只看了被引用的那几段。</p>
+  <p><strong>2026-12-26 的更新</strong>：文档写完后五天里代码改了很多。这次把每处引用跟当时的提交逐行对过，行号全部更新，内容变过的逐条重读，改了主 Agent 自己动手、任务接着做、干活 Agent 也做摘要、密钥、沙箱、手机与附件这几处说法，本机数据重新数过。图上各块的「有 / 部分 / 没有」判断没有变。</p>
+  <p><strong>「没找到讨论」</strong>是对着 ADR-0024 第 8、9 节与路线图归的类，别的决策记录或会话里可能谈过。</p>
+</footer>
+
+</div>
+<script>
+(function () {
+  var sections = document.querySelectorAll('section[data-count]');
+  var card = document.getElementById('scorecard');
+  var totals = { yes: 0, part: 0, no: 0 };
+  var parts = [];
+  sections.forEach(function (s) {
+    var n = { yes: 0, part: 0, no: 0 };
+    s.querySelectorAll('.card[data-state]').forEach(function (c) { n[c.dataset.state]++; totals[c.dataset.state]++; });
+    var all = n.yes + n.part + n.no;
+    parts.push('<div class="sc"><h4>' + s.dataset.name + '</h4><div class="bar" aria-hidden="true">'
+      + '<i class="y" style="width:' + (n.yes / all * 100) + '%"></i>'
+      + '<i class="p" style="width:' + (n.part / all * 100) + '%"></i>'
+      + '<i class="n" style="width:' + (n.no / all * 100) + '%"></i></div>'
+      + '<div class="nums"><span><b>' + n.yes + '</b> 有</span><span><b>' + n.part + '</b> 部分</span><span><b>' + n.no + '</b> 没有</span></div></div>');
+  });
+  var all = totals.yes + totals.part + totals.no;
+  parts.unshift('<div class="sc"><h4>合计（' + all + ' 块）</h4><div class="bar" aria-hidden="true">'
+    + '<i class="y" style="width:' + (totals.yes / all * 100) + '%"></i>'
+    + '<i class="p" style="width:' + (totals.part / all * 100) + '%"></i>'
+    + '<i class="n" style="width:' + (totals.no / all * 100) + '%"></i></div>'
+    + '<div class="nums"><span><b>' + totals.yes + '</b> 有</span><span><b>' + totals.part + '</b> 部分</span><span><b>' + totals.no + '</b> 没有</span></div></div>');
+  card.innerHTML = parts.join('');
+
+  var buttons = document.querySelectorAll('.filters button');
+  buttons.forEach(function (b) {
+    b.addEventListener('click', function () {
+      document.body.dataset.filter = b.dataset.filter;
+      buttons.forEach(function (o) { o.setAttribute('aria-pressed', o === b ? 'true' : 'false'); });
+    });
+  });
+})();
+</script>
+</body>
+</html>
