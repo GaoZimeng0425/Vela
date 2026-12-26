@@ -87,7 +87,14 @@ private fun Modifier.sheetGestures(
 ): Modifier {
     val live by rememberUpdatedState(open || onOpen != null)
     val settle by rememberUpdatedState { velocity: Float ->
-        if (state.release(velocity, open)) onOpen?.invoke() else onClose()
+        // 按着的时候已经被别处收掉、又叫不回来的:只能接着收,判成「开」会停在一块去不掉的面板上
+        if (!open && onOpen == null) {
+            state.animateTo(0f)
+        } else if (state.release(velocity, open)) {
+            onOpen?.invoke()
+        } else {
+            onClose()
+        }
     }
     val connection = remember(state) { SheetScroll(state) }
     return watchFinger(

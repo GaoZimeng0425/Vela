@@ -109,10 +109,19 @@ internal class ZoomState(
         // 出去时接着手的方向;慢慢拖过线的,手没速度,照拖出来的方向
         val heading = if (flung) velocity else offset
         val to = if (gone && heading.y > 0f) offset + heading * (height / heading.y) else Offset.Zero
+        var dismissed = false
+        // 图一出屏就关,不等弹簧停稳:那一小段弹窗已经看不见,却还挡着底下的点击
+        val dismissOnce = {
+            if (!dismissed) onDismiss()
+            dismissed = true
+        }
         run =
             scope.launch {
-                animate(Offset.VectorConverter, offset, to, if (gone) velocity else Offset.Zero, velaSpatial()) { value, _ -> offset = value }
-                if (gone) onDismiss() else leaving = false
+                animate(Offset.VectorConverter, offset, to, if (gone) velocity else Offset.Zero, velaSpatial()) { value, _ ->
+                    offset = value
+                    if (gone && value.y >= height) dismissOnce()
+                }
+                if (gone) dismissOnce() else leaving = false
             }
     }
 }

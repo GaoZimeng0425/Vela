@@ -27,12 +27,16 @@ class PictureZoomTest {
 
     private lateinit var state: ZoomState
     private var closed = 0
+    private var closedAt = 0f
 
     private fun show() {
         compose.setContent {
             state = rememberZoomState()
             // 图和屏幕一个比例:放大后四边都拖得动
-            Zoomable(state, IntSize(360, 760), onDismiss = { closed += 1 }) {
+            Zoomable(state, IntSize(360, 760), onDismiss = {
+                closed += 1
+                closedAt = state.offset.y
+            }) {
                 Box(Modifier.fillMaxSize().testTag("picture"))
             }
         }
@@ -143,7 +147,91 @@ class PictureZoomTest {
         assertTrue(bounds().top > zoomed.top)
     }
 
+    /** 图一出屏就关:再等弹簧停稳的那一会儿,看不见的弹窗还挡着底下 */
+    @Test
+    fun itClosesAsSoonAsThePictureIsOffScreen() {
+        show()
+        pull(Offset(0f, 500f), lift = true)
+
+        assertEquals(1, closed)
+        assertTrue("关的时候图在 $closedAt", closedAt >= SCREEN && closedAt < SCREEN + 200f)
+    }
+
+    @Test
+    fun flickingBackUpPastTheLineDoesNotClose() {
+        show()
+        val rest = bounds()
+        compose.onRoot().performTouchInput {
+            down(Offset(360f, 500f))
+            repeat(10) { moveBy(Offset(0f, 70f)) }
+            advanceEventTime(300)
+            repeat(4) { moveBy(Offset(0f, -50f), delayMillis = 8) }
+            up()
+        }
+        compose.waitForIdle()
+
+        assertEquals(0, closed)
+        assertEquals(rest, bounds())
+    }
+
+    @Test
+    fun startingSidewaysIsNotAPull() {
+        show()
+        val rest = bounds()
+        compose.onRoot().performTouchInput {
+            down(Offset(200f, 500f))
+            moveBy(Offset(90f, 30f))
+            repeat(10) { moveBy(Offset(0f, 60f)) }
+            advanceEventTime(300)
+            moveBy(Offset.Zero)
+            up()
+        }
+        compose.waitForIdle()
+
+        assertEquals(0, closed)
+        assertEquals(rest, bounds())
+    }
+
+    @Test
+    fun afterSpringingBackASidewaysDragMovesNothing() {
+        show()
+        val rest = bounds()
+        pull(Offset(0f, 150f), lift = true)
+        pull(Offset(250f, 0f), lift = false)
+
+        assertEquals(rest, bounds())
+        assertEquals(1f, state.backdrop, 0f)
+    }
+
+    @Test
+    fun aSecondFingerDuringAPullTurnsItIntoAZoom() {
+        show()
+        compose.onRoot().performTouchInput {
+            // 两指落在上半屏:放大后图偏下,漏了收「拖走」底色就会露出来
+            down(0, Offset(160f, 100f))
+            repeat(10) { moveBy(0, Offset(0f, 50f)) }
+            down(1, Offset(260f, 600f))
+            repeat(10) {
+                updatePointerBy(0, Offset(-8f, 0f))
+                updatePointerBy(1, Offset(8f, 0f))
+                move()
+            }
+        }
+        compose.waitForIdle()
+        assertEquals(1f, state.backdrop, 0f)
+
+        compose.onRoot().performTouchInput {
+            up(1)
+            up(0)
+        }
+        compose.waitForIdle()
+
+        assertEquals(0, closed)
+        assertTrue(state.zoomed)
+    }
+
     private companion object {
+        const val SCREEN = 1520f
         const val SLOP = 33f
     }
 }

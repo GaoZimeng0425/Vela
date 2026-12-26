@@ -44,7 +44,9 @@ internal fun PictureViewer(
     loader: ThumbnailLoader,
     onClose: () -> Unit,
 ) {
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    // 弹窗默认不盖状态栏与导航栏,撤掉系统暗层后那两条会全亮露出对话:让自己画的底色铺到整块屏
+    val wholeScreen = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    Dialog(onDismissRequest = onClose, properties = wholeScreen) {
         val full = rememberThumbnail(loader, thumbnailId, FULL_EDGE)
         val small by produceState(loader.cached(thumbnailId, THUMBNAIL_EDGE), loader, thumbnailId) { value = loader.stored(thumbnailId, THUMBNAIL_EDGE) }
         val bitmap = (full as? Thumbnail.Image)?.bitmap ?: small

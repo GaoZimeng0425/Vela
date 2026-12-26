@@ -227,6 +227,7 @@ class DragSheetTest {
         down(1400f)
         compose.mainClock.advanceTimeByFrame()
         val held = top()
+        assertTrue("停在半路:$held", held > REST + 50f && held < 1400f)
         compose.mainClock.advanceTimeBy(500)
         near(held, top(), 1f)
 
@@ -234,8 +235,14 @@ class DragSheetTest {
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
 
-        val panelOpen = open
-        if (panelOpen) compose.onNodeWithTag("panel").assertExists() else compose.onNodeWithTag("panel").assertDoesNotExist()
+        // 停下时露出过了三分之二就开完,否则收回去
+        if (1f - (held - REST) / PANEL >= 0.65f) {
+            assertTrue(open)
+            near(REST, top(), 1f)
+        } else {
+            assertTrue(!open)
+            compose.onNodeWithTag("panel").assertDoesNotExist()
+        }
         assertEquals(emptyList<Int>(), clicked)
     }
 
@@ -254,7 +261,7 @@ class DragSheetTest {
         if (!open) {
             compose.onNodeWithTag("panel").assertDoesNotExist()
         } else {
-            near(260f, top(), 1f)
+            near(REST, top(), 1f)
             compose.onNodeWithText("第 4 行").performClick()
             assertEquals(listOf(4), clicked)
         }
@@ -353,6 +360,10 @@ class DragSheetTest {
         /** 列表中段的一点 */
         const val CONTENT = 700f
         const val STEPS = 20
+
+        /** 开着时把手行的顶边,与面板的高(760dp 屏的 85%) */
+        const val REST = 260f
+        const val PANEL = 1292f
 
         /** 起手那一下系统要认成拖,走掉的距离 */
         const val SLOP = 33f

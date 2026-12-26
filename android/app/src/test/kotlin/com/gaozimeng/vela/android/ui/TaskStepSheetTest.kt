@@ -98,6 +98,22 @@ class TaskStepSheetTest {
         assertEquals(0, closes)
     }
 
+    /** 手指还按着、面板拖下去一点时被别处收掉(叉、返回、被别的页盖住):松手不能把它判回全开 */
+    @Test
+    fun closedFromOutsideWhileDraggedItStillLeaves() {
+        show(long)
+        drag(60f)
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { detail = null }
+        compose.waitForIdle()
+        repeat(8) { compose.mainClock.advanceTimeByFrame() }
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("step-panel").assertDoesNotExist()
+    }
+
     private companion object {
         const val SLOP = 33f
     }
