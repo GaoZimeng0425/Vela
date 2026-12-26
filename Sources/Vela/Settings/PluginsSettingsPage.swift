@@ -162,12 +162,10 @@ struct PluginRow: View {
         HStack(alignment: .center, spacing: DesignTokens.Spacing.sm) {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
                 Text(plugin.title)
-                if changesWithTime {
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        status(PluginStatusText.of(plugin, now: context.date))
-                    }
-                } else {
-                    status(PluginStatusText.of(plugin, now: Date()))
+                switch PluginStatusText.pace(of: plugin, now: Date()) {
+                case .still: status(PluginStatusText.of(plugin, now: Date()))
+                case .once(let date): status(on: .explicit([Date(), date]))
+                case .everySecond: status(on: .periodic(from: .now, by: 1))
                 }
                 if let failure { Warning(failure) }
             }
@@ -179,16 +177,17 @@ struct PluginRow: View {
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.mini)
-                .disabled(isSwitching || plugin.problem != nil)
+                .disabled(Self.locksToggle(plugin, isOn: isOn, isSwitching: isSwitching))
         }
     }
 
-    /// 「正在启动」与重启倒数随时间变;别的行不挂定时器,一个仓库能有几十行
-    private var changesWithTime: Bool {
-        switch plugin.state {
-        case .launched, .failed: true
-        default: false
-        }
+    /// 出了问题的只挡「开」:开着的要关得掉
+    static func locksToggle(_ plugin: PluginInfo, isOn: Bool, isSwitching: Bool) -> Bool {
+        isSwitching || (!isOn && plugin.problem != nil)
+    }
+
+    private func status(on schedule: some TimelineSchedule) -> some View {
+        TimelineView(schedule) { context in status(PluginStatusText.of(plugin, now: context.date)) }
     }
 
     @ViewBuilder private func status(_ status: PluginStatusText) -> some View {
@@ -206,7 +205,9 @@ struct PluginNoteRow: View {
     let note: PluginNote
 
     var body: some View {
-        if note.names.isEmpty {
+        if note.isFailure {
+            Warning(note.text)
+        } else if note.names.isEmpty {
             Caption(note.text).textSelection(.enabled)
         } else {
             DisclosureGroup {

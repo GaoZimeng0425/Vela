@@ -57,6 +57,10 @@ final class PluginSettingsModel: ObservableObject {
     func save(_ edit: PluginEdit, plugin: String) async -> String? {
         saving = true
         defer { saving = false }
+        return await store(edit, plugin: plugin)
+    }
+
+    private func store(_ edit: PluginEdit, plugin: String) async -> String? {
         let result = await plugins.save(edit, plugin: plugin)
         await refresh()
         guard case .failure(let error) = result else {
@@ -68,7 +72,10 @@ final class PluginSettingsModel: ObservableObject {
 
     /// 拨开关时缺参数弹出来的那张:存好接着打开。nil = 都成了
     func saveAndEnable(_ edit: PluginEdit, plugin: String) async -> String? {
-        if let failure = await save(edit, plugin: plugin) { return failure }
+        // 盖住「存」和「打开」两步:中间松开的话确认键能再点一次
+        saving = true
+        defer { saving = false }
+        if let failure = await store(edit, plugin: plugin) { return failure }
         let result = await plugins.setEnabled(true, plugin: plugin)
         await refresh()
         guard case .failure(let error) = result else { return nil }
@@ -88,14 +95,16 @@ final class PluginSettingsModel: ObservableObject {
         await working(on: repository) {
             switch await plugins.update(repository) {
             case .success(let change): PluginChangeText.notes(change)
-            case .failure(let error): [PluginNote(text: error.message)]
+            case .failure(let error): [PluginNote(text: error.message, isFailure: true)]
             }
         }
     }
 
     func remove(_ repository: PluginRepositoryID) async {
         await working(on: repository) {
-            if case .failure(let error) = await plugins.remove(repository) { return [PluginNote(text: error.message)] }
+            if case .failure(let error) = await plugins.remove(repository) {
+                return [PluginNote(text: error.message, isFailure: true)]
+            }
             return []
         }
     }
@@ -115,6 +124,8 @@ final class PluginSettingsModel: ObservableObject {
 struct PluginNote: Hashable {
     let text: String
     var names: [String] = []
+    /// 没做成的原因:画成警告
+    var isFailure = false
 }
 
 /// 加、更新、移除仓库时说给人听的话
@@ -153,9 +164,11 @@ enum PluginChangeText {
         let count = repository.plugins.count
         let names = count > listedLimit ? "这 \(count) 个插件" : repository.plugins.map(\.title).joined(separator: "、")
         let secrets = repository.plugins.reduce(0) { $0 + $1.stored.count }
-        var lines = count == 0 ? [] : ["会停掉 \(names),删掉它们的参数" + (secrets > 0 ? "和存在钥匙串里的 \(secrets) 个密钥。" : "。")]
+        let them = count == 1 ? "它" : "它们"
+        let keys = secrets > 0 ? "和钥匙串里的 \(secrets) 个密钥" : ""
+        var lines = count == 0 ? [] : ["会停掉 \(names),把\(them)的插件目录移进废纸篓,删掉\(them)的参数\(keys)。"]
         let agents = Set(repository.plugins.flatMap(\.agents)).map(agentTitle).sorted()
-        if !agents.isEmpty { lines.append("这些 agent 会用不了:\(agents.joined(separator: "、"))。") }
+        if !agents.isEmpty { lines.append("这些 agent 会用不了\(them):\(agents.joined(separator: "、"))。") }
         if case .folder(let path) = repository.id { lines.append("不会动这个文件夹:\(path)") }
         return lines.joined(separator: "\n")
     }
