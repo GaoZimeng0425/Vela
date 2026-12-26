@@ -315,6 +315,11 @@ class MessageRailTest {
 
         assertEquals(8, marks())
         assertEquals(before.value, said(8).getUnclippedBoundsInRoot().top.value, 1f)
+
+        // 翻出来的那几轮也归得对:跳到第 2 句,亮的就是它
+        mark(2).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        mark(2).assertIsSelected()
     }
 
     @Test
