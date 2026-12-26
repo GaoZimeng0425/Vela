@@ -149,9 +149,8 @@ struct SettingsView: View {
         case .models: ModelSettingsPage(model: AppEnvironment.shared.modelSettings)
         case .agentConfig: AgentConfigSettingsPage()
         case .plugins:
-            if let model = AppEnvironment.shared.pluginSettings {
-                PluginsSettingsPage(model: model, agentConfig: AppEnvironment.shared.agentConfigSettings)
-            }
+            PluginsSettingsPage(model: AppEnvironment.shared.pluginSettings,
+                                agentConfig: AppEnvironment.shared.agentConfigSettings)
         case .triggers: TriggersSettingsPage()
         case .phone: PhoneSettingsPage()
         case .preview: PreviewSettingsPage()

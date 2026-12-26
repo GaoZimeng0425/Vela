@@ -123,8 +123,8 @@ final class AppEnvironment: ObservableObject {
     let configReloader: ConfigReloader
     /// 「Agent 配置」设置页的数据(ADR-0038):读四份配置、保存后重新加载
     let agentConfigSettings: AgentConfigSettingsModel
-    /// 「插件」页的数据;接上 `PluginControlling` 的实现后在组装时赋值
-    var pluginSettings: PluginSettingsModel?
+    /// 「插件」页的数据
+    let pluginSettings: PluginSettingsModel
     /// 设置「模型」页的数据(ADR-0041)
     let modelSettings: ModelSettingsModel
     /// 对话窗口(菜单栏项与全局热键开关)
@@ -490,6 +490,7 @@ final class AppEnvironment: ObservableObject {
             Task { @MainActor in chatFeed.addNotice(text) }
         }
         self.plugins = plugins
+        pluginSettings = PluginSettingsModel(plugins: plugins)
         // 主 Agent 的工具目录:挂了插件的,插件动作接在它本机那几个前面(换配置时照这个重算)
         let mainCatalog: @MainActor (AgentProfile) -> any ToolExecuting = { profile in
             plugins.tools(for: profile, local: mainLocal, caller: .main, handle: { mainTools.currentHandle })
