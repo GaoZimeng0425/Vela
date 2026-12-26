@@ -2,6 +2,11 @@ import Foundation
 
 /// 一条定时此刻的样子(定时工具与设置页同一套说法,ADR-0046)
 enum ScheduleStatus {
+    /// 只是给用户看的记号,不是安全边界
+    static func author(_ item: ScheduleTrigger) -> String {
+        item.byAgent ? "Vela 建的或改过" : "用户写的"
+    }
+
     /// 一次性的已经完了:处理过(发出或错过作罢),或时刻过了
     static func isFinished(_ item: ScheduleTrigger, history: ScheduleHistory?, now: Date, calendar: Calendar) -> Bool {
         item.spec.isOnce && (history?.lastFired != nil || item.spec.nextSlot(after: now, calendar: calendar) == nil)

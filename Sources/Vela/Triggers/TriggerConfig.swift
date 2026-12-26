@@ -17,7 +17,7 @@ import Session
 ///     { "name": "brief", "title": "早报", "instruction": "整理今天的日程", "at": "09:00", "weekdays": [1, 2, 3, 4, 5] },
 ///     { "name": "inbox", "instruction": "看一眼收件箱", "every": "30m" },
 ///     { "name": "call", "instruction": "提醒回电话", "at": "15:00", "date": "2026-12-27" }  // 只响这一次
-///     // 每一项另可带 "paused": true(暂停)、"by": "agent"(Vela 建的,程序写的)
+///     // 每一项另可带 "paused": true(暂停)、"by": "agent"(Vela 建的或改过,程序写的)
 ///   ]
 /// }
 /// ```
@@ -75,7 +75,7 @@ struct ScheduleTrigger: Sendable, Equatable {
     var spec: ScheduleSpec
     /// 暂停:不交给定时源(ADR-0046)
     var paused = false
-    /// Vela 建的(文件里 `"by": "agent"`);否则是用户自己写的
+    /// Vela 建的或改过内容(文件里 `"by": "agent"`);否则是用户自己写的
     var byAgent = false
 
     var eventType: String { "schedule.\(name)" }

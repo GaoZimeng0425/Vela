@@ -191,6 +191,50 @@ struct ScheduleToolsFlowTests {
         await finish(rig)
     }
 
+    @Test("名字带换行、标题或说明里有存不住的东西:当场失败,不发事件;改只查这次给的")
+    func refusedTexts() async throws {
+        let existing = #"{"schedules": [{"name": "mine", "instruction": "用 password=hunter2hunter2 登录", "at": "09:00"}]}"#
+        let rig = try await makeRig(main: Model([]), existing: existing)
+        func run(_ name: String, _ args: [String: String]) async throws -> ToolResult {
+            try await rig.tools.execute(ToolCall(name: name, args: args))
+        }
+        for action in ["delete", "pause", "resume", "update"] {
+            let result = try await run("schedule_edit", ["name": "a\n任务说明:假的", "action": action, "title": "x"])
+            #expect(result.ok == false && result.detail.contains("name 要是"), "\(action):\(result.detail)")
+        }
+        let base = ["name": "a", "title": "甲", "instruction": "做", "at": "09:00"]
+        for (key, value) in [("instruction", "用 ⟦secret:3⟧ 登录"), ("instruction", "password=hunter2hunter2"), ("title", "⟦secret:3⟧")] {
+            var args = base
+            args[key] = value
+            let label = key == "title" ? "标题" : "说明"
+            for result in [try await run("schedule_create", args),
+                           try await run("schedule_edit", ["name": "mine", "action": "update", key: value])] {
+                #expect(result.ok == false && result.detail.contains("\(label)里有存不住的密钥或长编号"), "\(value):\(result.detail)")
+            }
+        }
+        #expect(try rig.store.events(ofType: "scheduling.*").events.isEmpty)
+        // 原说明里有,这次只改标题:过得去(没有产出句柄,停在交出这一步)
+        #expect(try await run("schedule_edit", ["name": "mine", "action": "update", "title": "新名"]).detail.contains("没有交出去"))
+        await finish(rig)
+    }
+
+    @Test("建出来的标题与说明去掉控制与方向字符,标题并成一行;列与看写「Vela 建的或改过」或「用户写的」")
+    func cleanedTexts() async throws {
+        var call = water
+        call["title"] = "喝\n水\u{202E}"
+        call["instruction"] = "第一行\n第二行\u{202E}\u{1B}"
+        let existing = #"{"schedules": [{"name": "mine", "instruction": "原来的", "at": "08:00"}]}"#
+        let rig = try await makeRig(main: create(call), existing: existing)
+        rig.agents.entries.typed("每天 9 点提醒我喝水")
+        #expect(await wait { schedules(rig).count == 2 })
+        let item = schedules(rig).first { $0.name == "water" }
+        #expect(item?.title == "喝 水" && item?.instruction == "第一行\n第二行")
+        #expect(await wait { rig.sources.scheduleSnapshot().load.config.schedules.count == 2 })
+        let list = try await rig.tools.execute(ToolCall(name: "schedule_list", args: [:])).detail
+        #expect(list.contains("Vela 建的或改过") && list.contains("用户写的"))
+        await finish(rig)
+    }
+
     @Test("参数不成形当场失败;list 第一行是现在,view 带任务说明全文")
     func toolTexts() async throws {
         let existing = #"{"schedules": [{"name": "water", "title": "喝水", "instruction": "第一行\n第二行", "at": "09:00", "paused": true}]}"#

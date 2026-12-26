@@ -235,14 +235,14 @@ private struct ScheduleRow: View {
     }
 
     private func row(now: Date) -> some View {
-        // 第二行:Vela 建的、下次 / 已暂停 / 已结束、上次
-        let status = ((schedule.byAgent ? ["Vela 建的"] : [])
+        // 状态行:谁写的、下次 / 已暂停 / 已结束、上次
+        let status = ([ScheduleStatus.author(schedule)]
             + ScheduleStatus.parts(schedule, history: history, now: now, calendar: .current)).joined(separator: " · ")
         // 一次性的完了,暂停与继续都没有意义
         let finished = ScheduleStatus.isFinished(schedule, history: history, now: now, calendar: .current)
         return SettingsRow(title: schedule.title ?? schedule.name,
                            detail: "\(schedule.name) · \(schedule.spec.summary)", status: status,
-                           note: schedule.instruction, edit: edit, remove: remove) {
+                           note: schedule.instruction, noteLineLimit: schedule.byAgent ? nil : 3, edit: edit, remove: remove) {
             if !finished {
                 Button(schedule.paused ? "继续" : "暂停", action: togglePause)
                     .controlSize(.small)

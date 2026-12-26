@@ -6,7 +6,8 @@ import Foundation
 enum ScheduleRequest: Sendable, Equatable {
     case create(ScheduleTrigger)
     /// 没给的字段不改;给了时间表就换掉,只给时刻的沿用原来的周几或日期(`ScheduleSpec.applied`)
-    case update(name: String, title: String?, instruction: String?, spec: ScheduleSpec?)
+    /// `byAgent`:agent 发的,改到了内容就给这一条记上
+    case update(name: String, title: String?, instruction: String?, spec: ScheduleSpec?, byAgent: Bool = false)
     case setPaused(name: String, paused: Bool)
     case delete(name: String)
 
@@ -18,7 +19,7 @@ enum ScheduleRequest: Sendable, Equatable {
     var name: String {
         switch self {
         case .create(let item): item.name
-        case .update(let name, _, _, _), .setPaused(let name, _), .delete(let name): name
+        case .update(let name, _, _, _, _), .setPaused(let name, _), .delete(let name): name
         }
     }
 
@@ -48,7 +49,8 @@ enum ScheduleRequest: Sendable, Equatable {
             fields["title"] = item.title.map(JSON.string)
             fields["instruction"] = .string(item.instruction)
             if item.byAgent { fields["by"] = .string("agent") }
-        case .update(_, let title, let instruction, let spec):
+        case .update(_, let title, let instruction, let spec, let byAgent):
+            if byAgent { fields["by"] = .string("agent") }
             fields["action"] = .string(action)
             if let spec { fields.merge(ScheduleTimeFields(spec).json) { $1 } }
             fields["title"] = title.map(JSON.string)
@@ -63,7 +65,10 @@ enum ScheduleRequest: Sendable, Equatable {
 
     static func decode(type: String, body: JSON) -> Result<ScheduleRequest, ScheduleRefusal> {
         let malformed = Result<ScheduleRequest, ScheduleRefusal>.failure(ScheduleRefusal("请求写法不对"))
-        guard case .object(let fields) = body, case .string(let name)? = fields["name"] else { return malformed }
+        // 名字会进「没做成」那条输入:不合格的(带换行能冒充标签行)当场不认
+        guard case .object(let fields) = body, case .string(let name)? = fields["name"], TriggerConfig.isValidName(name) else {
+            return malformed
+        }
         let text = { (key: String) -> String? in
             if case .string(let value)? = fields[key] { value } else { nil }
         }
@@ -92,7 +97,8 @@ enum ScheduleRequest: Sendable, Equatable {
                     case .failure(let errors): return .failure(ScheduleRefusal(errors.problems.joined(separator: ";")))
                     }
                 }
-                return .success(.update(name: name, title: text("title"), instruction: text("instruction"), spec: spec))
+                return .success(.update(name: name, title: text("title"), instruction: text("instruction"), spec: spec,
+                                        byAgent: text("by") == "agent"))
             default:
                 return malformed
             }
@@ -120,7 +126,8 @@ enum ScheduleRequest: Sendable, Equatable {
             if case .string(let value)? = fields[key] { value } else { "?" }
         }
         let verb = ["create": "没建成", "delete": "没删成", "pause": "没暂停成", "resume": "没继续成"][text("action")] ?? "没改成"
-        return ("「\(EntryEventText.oneLine(summary))」\(verb)", "定时 \(text("name")) 这次请求\(verb):\(text("reason"))")
+        let line = { (raw: String) in EntryEventText.oneLine(EntryEventText.sanitized(raw)) }
+        return ("「\(line(summary))」\(verb)", "定时 \(line(text("name"))) 这次请求\(verb):\(line(text("reason")))")
     }
 }
 
@@ -174,12 +181,13 @@ enum ScheduleChange {
             item.paused = paused
             unchanged = paused ? "它已经是暂停的" : "它本来就没有暂停"
             if old.paused, !paused, finished(old) { return refuse("\(passed),继续了也不会响;要用就改时间") }
-        case .update(_, let title, let instruction, let spec):
+        case .update(_, let title, let instruction, let spec, let byAgent):
             item.title = title ?? item.title
             item.instruction = instruction ?? item.instruction
             item.spec = spec?.applied(over: old.spec) ?? item.spec
             unchanged = "和现在一样,没有改动"
             if item.spec != old.spec, over(item.spec) { return refuse(passed) }
+            if byAgent, item != old { item.byAgent = true }
         }
         if item == old { return redelivered ? .success(nil) : refuse(unchanged) }
         updated.schedules[index] = item

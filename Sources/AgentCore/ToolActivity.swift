@@ -46,6 +46,10 @@ public enum ToolActivity {
         "search_history": ("翻记录", ["query", "entry", "task_id", "from"]),
         "save_note": ("记下", ["text", "delete"]),
         "load_skill": ("读技能", ["name"]),
+        "schedule_create": ("建定时", ["title", "name"]),
+        "schedule_list": ("查定时", []),
+        "schedule_view": ("看定时", ["name"]),
+        "schedule_edit": ("改定时", ["title", "name"]),
     ]
 
     /// 动作按走到哪了变形时用的动词,只列与动作名不同的
