@@ -9,8 +9,13 @@ final class PluginSettingsModel: ObservableObject {
     @Published private(set) var switching: [String: Bool] = [:]
     /// 某个插件的开关没成的原因,写在它那一行
     @Published private(set) var rowErrors: [String: String] = [:]
-    /// 正在更新或移除的仓库
-    @Published private(set) var busy: Set<PluginRepositoryID> = []
+    /// 正在更新或移除的仓库。分开记:更新时开关照常能用,移除时不行
+    @Published private(set) var busy: [PluginRepositoryID: RepositoryWork] = [:]
+
+    enum RepositoryWork: Equatable {
+        case updating, removing
+    }
+
     /// 更新、移除之后给用户看的话,写在那个仓库底下
     @Published private(set) var notes: [PluginRepositoryID: [PluginNote]] = [:]
     @Published private(set) var saving = false
@@ -30,6 +35,11 @@ final class PluginSettingsModel: ObservableObject {
 
     func refresh() async {
         repositories = await plugins.overview()
+        // 没了的插件,原因跟着丢:同名的再加回来不该还挂着
+        let present = Set(repositories.flatMap(\.plugins).map(\.id))
+        if rowErrors.keys.contains(where: { !present.contains($0) }) {
+            rowErrors = rowErrors.filter { present.contains($0.key) }
+        }
     }
 
     func plugin(_ id: String) -> PluginInfo? {
@@ -48,9 +58,10 @@ final class PluginSettingsModel: ObservableObject {
         switching[plugin] = enabled
         rowErrors[plugin] = nil
         let result = await plugins.setEnabled(enabled, plugin: plugin)
+        // 先记原因再重读:插件已经没了的话,重读时一起丢掉
+        if case .failure(let error) = result { rowErrors[plugin] = error.message }
         await refresh()
         switching[plugin] = nil
-        if case .failure(let error) = result { rowErrors[plugin] = error.message }
     }
 
     /// nil = 成了;否则是给弹窗看的原因
@@ -92,7 +103,7 @@ final class PluginSettingsModel: ObservableObject {
     }
 
     func update(_ repository: PluginRepositoryID) async {
-        await working(on: repository) {
+        await working(on: repository, .updating) {
             switch await plugins.update(repository) {
             case .success(let change): PluginChangeText.notes(change)
             case .failure(let error): [PluginNote(text: error.message, isFailure: true)]
@@ -101,7 +112,7 @@ final class PluginSettingsModel: ObservableObject {
     }
 
     func remove(_ repository: PluginRepositoryID) async {
-        await working(on: repository) {
+        await working(on: repository, .removing) {
             if case .failure(let error) = await plugins.remove(repository) {
                 return [PluginNote(text: error.message, isFailure: true)]
             }
@@ -109,13 +120,14 @@ final class PluginSettingsModel: ObservableObject {
         }
     }
 
-    private func working(on repository: PluginRepositoryID, _ work: () async -> [PluginNote]) async {
-        guard !busy.contains(repository) else { return }
-        busy.insert(repository)
+    private func working(on repository: PluginRepositoryID, _ kind: RepositoryWork,
+                         _ work: () async -> [PluginNote]) async {
+        guard busy[repository] == nil else { return }
+        busy[repository] = kind
         notes[repository] = nil
         let lines = await work()
         await refresh()
-        busy.remove(repository)
+        busy[repository] = nil
         notes[repository] = lines.isEmpty ? nil : lines
     }
 }

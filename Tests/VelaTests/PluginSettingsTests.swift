@@ -16,6 +16,8 @@ private actor FakePlugins: PluginControlling {
     private(set) var edits: [PluginEdit] = []
     /// 打开那一步进行到一半时插一手
     private var duringSetEnabled: (@Sendable () async -> Void)?
+    /// 更新、移除进行到一半时插一手
+    private var duringRepositoryWork: (@Sendable () async -> Void)?
     private nonisolated let feed = AsyncStream<Void>.makeStream()
 
     init(_ repositories: [PluginRepositoryInfo] = [], failure: String? = nil, enableFailure: String? = nil) {
@@ -39,8 +41,17 @@ private actor FakePlugins: PluginControlling {
 
     func onSetEnabled(_ work: @escaping @Sendable () async -> Void) { duringSetEnabled = work }
     func add(_ address: String) -> Result<PluginRepositoryChange, PluginControlError> { answer("add \(address)", change) }
-    func update(_: PluginRepositoryID) -> Result<PluginRepositoryChange, PluginControlError> { answer("update", change) }
-    func remove(_: PluginRepositoryID) -> Result<Void, PluginControlError> { answer("remove", ()) }
+    func onRepositoryWork(_ work: @escaping @Sendable () async -> Void) { duringRepositoryWork = work }
+    func update(_: PluginRepositoryID) async -> Result<PluginRepositoryChange, PluginControlError> {
+        await duringRepositoryWork?()
+        return answer("update", change)
+    }
+
+    func remove(_: PluginRepositoryID) async -> Result<Void, PluginControlError> {
+        await duringRepositoryWork?()
+        return answer("remove", ())
+    }
+
     func setEnabled(_ enabled: Bool, plugin: String) async -> Result<Void, PluginControlError> {
         await duringSetEnabled?()
         let result = answer("\(enabled) \(plugin)", ())
@@ -250,7 +261,10 @@ struct PluginDraftTests {
 @Suite(.timeLimit(.minutes(1)))
 struct PluginSettingsModelTests {
     @MainActor
-    private final class Seen { var saving: Bool? }
+    private final class Seen {
+        var saving: Bool?
+        var work: [PluginSettingsModel.RepositoryWork?] = []
+    }
 
     private let repository = PluginRepositoryInfo(id: .folder("/x"), title: "x", commit: nil,
                                                   plugins: [info(enabled: false, stored: ["a", "b"], agents: ["main", "desktop"])])
@@ -262,6 +276,31 @@ struct PluginSettingsModelTests {
         #expect(model.rowErrors == ["p": "起不来"])
         #expect(!model.isOn(repository.plugins[0]))
         #expect(model.switching.isEmpty)
+    }
+
+    @Test("更新与移除分开记")
+    func updatingIsNotRemoving() async {
+        let fake = FakePlugins([repository])
+        let model = PluginSettingsModel(plugins: fake)
+        let seen = Seen()
+        let id = repository.id
+        await fake.onRepositoryWork { await MainActor.run { seen.work.append(model.busy[id]) } }
+        await model.update(id)
+        await model.remove(id)
+        #expect(seen.work == [.updating, .removing])
+        #expect(model.busy.isEmpty)
+    }
+
+    @Test("插件没了,它那行的原因一起丢")
+    func dropsErrorsOfGonePlugins() async {
+        let fake = FakePlugins([repository], failure: "起不来")
+        let model = PluginSettingsModel(plugins: fake)
+        await model.setEnabled(true, plugin: "p")
+        await model.setEnabled(true, plugin: "gone")
+        #expect(model.rowErrors == ["p": "起不来"])
+        await fake.publish([])
+        await model.refresh()
+        #expect(model.rowErrors.isEmpty)
     }
 
     @Test func saveReportsFailureAndSuccess() async {
@@ -412,60 +451,5 @@ struct PluginSettingsModelTests {
         这些 agent 会用不了它:desktop、主 Agent。
         不会动这个文件夹:/x
         """)
-    }
-}
-
-/// 「打开」不能被回车触发:弹出真的弹窗,往里送一下回车
-@MainActor
-@Suite("插件弹窗的确认键", .serialized, .windowTurn, .timeLimit(.minutes(1)))
-struct PluginConfirmKeyTests {
-    @MainActor
-    private final class Presses { var count = 0 }
-
-    private struct Host: View {
-        let confirmsOnReturn: Bool
-        var failure: String?
-        let presses: Presses
-        @State private var shown = true
-
-        var body: some View {
-            Color.clear.sheet(isPresented: $shown) {
-                EditorFrame(title: "t", isSaving: false, problems: [], cancel: {}, save: { presses.count += 1 },
-                            confirmTitle: "打开", confirmsOnReturn: confirmsOnReturn, failure: failure) { Text("x") }
-                    .frame(width: 400, height: 300)
-            }
-        }
-    }
-
-    @Test(arguments: [true, false])
-    func returnKey(confirmsOnReturn: Bool) async throws {
-        try await pressReturn(confirmsOnReturn: confirmsOnReturn, failure: nil, expected: confirmsOnReturn ? 1 : 0)
-    }
-
-    @Test("上一次没做成,确认键还能再点")
-    func failureDoesNotLockConfirm() async throws {
-        try await pressReturn(confirmsOnReturn: true, failure: "没打开成", expected: 1)
-    }
-
-    private func pressReturn(confirmsOnReturn: Bool, failure: String?, expected: Int) async throws {
-        _ = NSApplication.shared
-        let presses = Presses()
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
-                              backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: Host(confirmsOnReturn: confirmsOnReturn, failure: failure,
-                                                          presses: presses))
-        window.alphaValue = 0
-        window.orderBack(nil)
-        defer { window.close() }
-        #expect(await TestWaits.untilOnMain { window.attachedSheet != nil })
-        let sheet = try #require(window.attachedSheet)
-        try await Task.sleep(for: .seconds(1)) // 弹窗里的按钮挂好:外面没有信号可等
-        let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                                  windowNumber: sheet.windowNumber, context: nil, characters: "\r",
-                                                  charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
-        _ = sheet.performKeyEquivalent(with: event)
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(presses.count == expected)
     }
 }

@@ -17,6 +17,7 @@ struct AddRepositoryDialog: View {
                                       added: form.added, submit: form.submit)
             }
             .formStyle(.grouped)
+            .scrollFade() // 弹窗是另一扇窗,SettingsWindow 那一处套不到
             HStack(spacing: DesignTokens.Spacing.sm) {
                 Spacer()
                 if form.added == nil {

@@ -87,7 +87,9 @@ struct PluginRepositorySection: View {
     let open: (PluginInfo, Bool) -> Void
     let remove: () -> Void
 
-    private var isBusy: Bool { model.busy.contains(repository.id) }
+    private var isBusy: Bool { model.busy[repository.id] != nil }
+    /// 开关命令排在移除后面,回来只会报「没有装」;移除没成时排着的「打开」还会把它又开起来
+    private var isRemoving: Bool { model.busy[repository.id] == .removing }
     private var isFolder: Bool {
         if case .folder = repository.id { true } else { false }
     }
@@ -95,14 +97,14 @@ struct PluginRepositorySection: View {
     /// 合集仓库里常有一大批只带命令、子代理的:收起来
     private var setAside: [PluginInfo] { repository.plugins.filter(\.isSetAside) }
 
-    private var setAsideTitle: String {
-        setAside.count == repository.plugins.count
-            ? "\(setAside.count) 个插件 Vela 都用不了" : "另有 \(setAside.count) 个 Vela 用不了"
+    static func setAsideTitle(_ aside: Int, of total: Int) -> String {
+        guard aside == total else { return "另有 \(aside) 个 Vela 用不了" }
+        return total == 1 ? "这个插件 Vela 用不了" : "\(aside) 个插件 Vela 都用不了"
     }
 
     private func row(_ plugin: PluginInfo) -> some View {
         PluginRow(plugin: plugin, isOn: model.isOn(plugin), isSwitching: model.switching[plugin.id] != nil,
-                  failure: model.rowErrors[plugin.id], open: { open(plugin, false) }) { enabled in
+                  failure: model.rowErrors[plugin.id], isRemoving: isRemoving, open: { open(plugin, false) }) { enabled in
             // 没认可过命令、或还差参数:不直接开,先给他看弹窗
             if enabled, plugin.needsDialogToEnable {
                 open(plugin, true)
@@ -121,7 +123,7 @@ struct PluginRepositorySection: View {
         Section {
             ForEach(repository.plugins.filter { !$0.isSetAside }) { row($0) }
             if !setAside.isEmpty {
-                DisclosureGroup(setAsideTitle) {
+                DisclosureGroup(Self.setAsideTitle(setAside.count, of: repository.plugins.count)) {
                     ForEach(setAside) { row($0) }
                 }
                 .foregroundStyle(SurfaceColors.secondaryText)
@@ -155,6 +157,8 @@ struct PluginRow: View {
     let isOn: Bool
     let isSwitching: Bool
     let failure: String?
+    /// 所在仓库正在移除:开关与「设置…」都停用
+    var isRemoving = false
     let open: () -> Void
     let toggle: (Bool) -> Void
 
@@ -173,17 +177,18 @@ struct PluginRow: View {
             Button("设置…", action: open)
                 .controlSize(.small)
                 .accessibilityLabel("设置「\(plugin.title)」")
+                .disabled(isRemoving)
             Toggle("打开「\(plugin.title)」", isOn: Binding(get: { isOn }, set: toggle))
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.mini)
-                .disabled(Self.locksToggle(plugin, isOn: isOn, isSwitching: isSwitching))
+                .disabled(Self.locksToggle(plugin, isOn: isOn, isSwitching: isSwitching, isRemoving: isRemoving))
         }
     }
 
     /// 出了问题的只挡「开」:开着的要关得掉
-    static func locksToggle(_ plugin: PluginInfo, isOn: Bool, isSwitching: Bool) -> Bool {
-        isSwitching || (!isOn && plugin.problem != nil)
+    static func locksToggle(_ plugin: PluginInfo, isOn: Bool, isSwitching: Bool, isRemoving: Bool = false) -> Bool {
+        isRemoving || isSwitching || (!isOn && plugin.problem != nil)
     }
 
     private func status(on schedule: some TimelineSchedule) -> some View {

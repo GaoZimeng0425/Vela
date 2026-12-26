@@ -76,6 +76,20 @@ struct PluginOverviewStatusTests {
         #expect(PluginRow.locksToggle(off, isOn: false, isSwitching: false))
     }
 
+    @Test("所在仓库正在移除时开关锁住")
+    func removingLocksToggle() async throws {
+        let plugin = try await info(plain, state: #""enabled":true"#, approved: true)
+        #expect(!PluginRow.locksToggle(plugin, isOn: true, isSwitching: false))
+        #expect(PluginRow.locksToggle(plugin, isOn: true, isSwitching: false, isRemoving: true))
+    }
+
+    @Test("整个仓库用不了时的那句话")
+    func setAsideTitle() {
+        #expect(PluginRepositorySection.setAsideTitle(1, of: 1) == "这个插件 Vela 用不了")
+        #expect(PluginRepositorySection.setAsideTitle(3, of: 3) == "3 个插件 Vela 都用不了")
+        #expect(PluginRepositorySection.setAsideTitle(1, of: 3) == "另有 1 个 Vela 用不了")
+    }
+
     @Test("只有接下来会变的那几种挂定时器")
     func pace() async throws {
         let now = Date()
