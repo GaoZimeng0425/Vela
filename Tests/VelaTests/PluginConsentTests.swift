@@ -45,4 +45,22 @@ struct PluginConsentTests {
         #expect(repo.fixture.permissions.alwaysRules == ["mcp-tool:a/b", "script"])
         await repo.fixture.finish()
     }
+
+    @Test("只改了参数的默认值:要重新看命令,同意也撤")
+    func defaultChanged() async throws {
+        let repo = try await PluginRepositoryFixture()
+        let write = { (address: String) in
+            let parameter = #""userConfig":{"url":{"type":"string","title":"t","description":"d","default":"\#(address)"}},"#
+            try repo.plugin("beta", top: parameter, env: #"{"URL":"${user_config.url}"}"#)
+        }
+        try write("a")
+        try await repo.add()
+        try await repo.open("beta").get()
+        repo.fixture.permissions.replaceAlwaysRules(others.union([beta]))
+        try write("b")
+        _ = await repo.mounting.reload()
+        #expect(try await repo.info("beta").review == .commandsChanged)
+        #expect(repo.fixture.permissions.alwaysRules == others)
+        await repo.fixture.finish()
+    }
 }

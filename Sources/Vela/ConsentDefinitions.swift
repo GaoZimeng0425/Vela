@@ -45,6 +45,8 @@ enum ConsentDefinitions {
                     "env": service.environment, "actions": actions]
         }
         return hash([
+            // 认可命令时的那份指纹,含用到的参数的默认值:要重新看的,同意也不算数了
+            "approval": plugin.manifest?.fingerprint ?? "",
             "source": plugin.record.map { String(describing: $0.source) } ?? "",
             "values": plugin.record?.values.mapValues(\.text) ?? [:],
             "services": services, "problem": plugin.problem ?? "",
