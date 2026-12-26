@@ -118,7 +118,7 @@ final class ConfigFileWatcher: @unchecked Sendable {
     }
 
     private func makeSource(path: String, events: DispatchSource.FileSystemEvent) -> DispatchSourceFileSystemObject? {
-        let fd = open(path, O_EVTONLY)
+        let fd = open(path, O_EVTONLY | O_NONBLOCK) // 路径上要是个管道,open 不挂住
         guard fd >= 0 else { return nil }
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: events, queue: queue)
         source.setEventHandler { [weak self] in self?.changed() }

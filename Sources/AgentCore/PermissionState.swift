@@ -8,7 +8,7 @@ public enum PermissionMode: String, Sendable, Equatable, CaseIterable, Codable {
     case readOnly
     /// 标准:规则表要确认的弹审批,其余直通,再叠上「始终允许」清单
     case standard
-    /// 自动放行:规则表要确认的也不问(规则表直接拒的照旧拒)
+    /// 自动放行:规则表要确认的也不问,只有改 Vela 自己的配置还问(规则表直接拒的照旧拒)
     case autoApprove
 
     public var title: String {
