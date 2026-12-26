@@ -58,6 +58,7 @@ public struct ScriptRule: GateRule {
         switch risk {
         case .delete: "删除或覆盖文件"
         case .system: "提权或改系统"
+        case .config: "改 Vela 自己的配置(里面写的程序会由 Vela 跑起来)"
         case .remote: "改写远端"
         case .exfil: "往外传东西或碰凭据"
         case .opaque: "运行看不清内容的代码"
@@ -69,6 +70,7 @@ public struct ScriptRule: GateRule {
         let scope = switch risk {
         case .delete: "删除或覆盖文件的命令"
         case .system: "提权或改系统的命令"
+        case .config: "改 Vela 配置的命令"
         case .remote: "改写远端的命令"
         case .exfil: "往外传或碰凭据的命令"
         case .opaque: "看不清做什么的命令"

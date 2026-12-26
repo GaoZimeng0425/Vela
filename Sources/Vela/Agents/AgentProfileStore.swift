@@ -176,7 +176,7 @@ struct AgentProfileFileErrors: Error, Equatable {
 /// 只写 `{"mcp": ["pulse"]}` 就能给它挂上(调用要放行);它按需看屏幕、第一次动屏幕时才占
 /// (`observesScreen` 默认 "onDemand"、`usesScreen` 默认 false);它一次只跑一轮,所以 `maxConcurrent` 在这个文件里写了算错。
 ///
-/// 启动时读一次;运行中改了,用对话窗口的 /reload 重新读(ConfigReloader,ADR-0031),不用重启 app。
+/// 启动时读一次;运行中改了自动重新加载(`ConfigReloader.startWatching`,也可以打 /reload),不用重启 app。
 enum AgentProfileStore {
     struct Loaded: Equatable {
         /// 内建的加用户的干活 Agent,按 id 排序(主 Agent 不在其中,在 `main`)

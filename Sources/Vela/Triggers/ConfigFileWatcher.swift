@@ -40,7 +40,8 @@ struct ConfigFileFingerprint: Equatable, Sendable {
 /// 思路同 EventCore 的 DirectoryWatcher(那个只看一个文件、不公开;8e 定为在这里另写,不公开它)
 final class ConfigFileWatcher: @unchecked Sendable {
     private let directory: URL
-    private let files: [URL]
+    /// 每次目录有动静后现取:盯整个目录的那种,文件会多会少
+    private let files: @Sendable () -> [URL]
     private let onChange: @Sendable () -> Void
     /// 合并窗口;时钟可注入(测试用更长的窗口,等待交由 TestWaits 带上限地等)
     private let debounce: DispatchTimeInterval
@@ -53,9 +54,22 @@ final class ConfigFileWatcher: @unchecked Sendable {
     private var pending = false
 
     /// files 须在同一目录下
-    init(files: [URL], debounce: Duration = .milliseconds(50), onChange: @escaping @Sendable () -> Void) {
+    convenience init(files: [URL], debounce: Duration = .milliseconds(50), onChange: @escaping @Sendable () -> Void) {
+        self.init(directory: files.first?.deletingLastPathComponent() ?? URL(fileURLWithPath: "/"),
+                  files: { files }, debounce: debounce, onChange: onChange)
+    }
+
+    /// 盯一个目录和里面全部的 .json(一个文件一份配置的那种)
+    convenience init(directory: URL, debounce: Duration, onChange: @escaping @Sendable () -> Void) {
+        self.init(directory: directory, files: {
+            let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            return (files ?? []).filter { $0.pathExtension.lowercased() == "json" }
+        }, debounce: debounce, onChange: onChange)
+    }
+
+    private init(directory: URL, files: @escaping @Sendable () -> [URL], debounce: Duration, onChange: @escaping @Sendable () -> Void) {
+        self.directory = directory
         self.files = files
-        self.directory = files.first?.deletingLastPathComponent() ?? URL(fileURLWithPath: "/")
         self.onChange = onChange
         self.debounce = Self.interval(debounce)
     }
@@ -94,7 +108,7 @@ final class ConfigFileWatcher: @unchecked Sendable {
     }
 
     private func attachFileSources() {
-        let fresh = files.compactMap { makeSource(path: $0.path, events: [.write, .extend, .attrib, .rename, .delete]) }
+        let fresh = files().compactMap { makeSource(path: $0.path, events: [.write, .extend, .attrib, .rename, .delete]) }
         let old = lock.withLock { () -> [DispatchSourceFileSystemObject] in
             guard !stopped else { return fresh } // 已停:新挂的也不要
             defer { fileSources = fresh }
