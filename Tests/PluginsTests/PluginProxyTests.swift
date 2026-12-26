@@ -10,6 +10,10 @@ struct PluginProxyTests {
         return git.environment(URL(fileURLWithPath: "/scratch")).filter { $0.lowercased().contains("proxy") }
     }
 
+    @Test func speaksHTTP1() {
+        #expect(PluginGit.settings("https").contains("http.version=HTTP/1.1"))
+    }
+
     @Test func systemProxyWins() {
         #expect(environment(system: ("127.0.0.1", 7890)) == ["https_proxy=http://127.0.0.1:7890", "no_proxy=local"])
         #expect(environment(system: ("::1", 80)).first == "https_proxy=http://[::1]:80")

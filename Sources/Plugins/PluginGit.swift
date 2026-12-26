@@ -108,10 +108,11 @@ struct PluginGit: Sendable {
         return proxies.merging(fixed) { _, ours in ours }.map { "\($0.key)=\($0.value)" }.sorted()
     }
 
-    private static func settings(_ protocolName: String) -> [String] {
+    static func settings(_ protocolName: String) -> [String] {
+        // 只用 HTTP/1.1:有的本机代理转 HTTP/2 时,请求头发完就一直没有回应
         [
             "core.hooksPath=/dev/null", "core.symlinks=false", "core.autocrlf=false", "core.fsmonitor=false",
-            "core.attributesFile=/dev/null", "credential.helper=", "http.followRedirects=false",
+            "core.attributesFile=/dev/null", "credential.helper=", "http.followRedirects=false", "http.version=HTTP/1.1",
             "protocol.allow=never", "protocol.\(protocolName).allow=always", "submodule.recurse=false",
             "transfer.fsckObjects=true",
         ].flatMap { ["-c", $0] }
