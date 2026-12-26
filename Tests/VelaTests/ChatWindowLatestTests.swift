@@ -95,7 +95,7 @@ struct ChatWindowLatestTests {
         }
     }
 
-    @Test("审批卡长到窗口顶、上面放不下这一粒时不出:免得压在顶栏上")
+    @Test("审批卡长到窗口顶、上面放不下这一粒时不出:免得压在顶栏上;答完就出来")
     func hiddenWithoutRoomAboveCover() async throws {
         try await ChatWindowApprovalProbe.run(feed: ChatWindowFixture.conversation(rounds: 12),
                                               size: NSSize(width: 360, height: 392)) { probe in
@@ -107,6 +107,10 @@ struct ChatWindowLatestTests {
             try await Task.sleep(for: .milliseconds(500))
             probe.refresh()
             #expect(probe.item(title) == nil, "\(String(describing: probe.item(title))) \(String(describing: probe.cover))")
+            #expect(remaining(list) > ChatScrollFollow.latestGap, "确实翻走了,不是因为还停在底才没有")
+
+            try await probe.clickWhenReady("拒绝")
+            await probe.settles { probe.cover == nil && probe.item(title) != nil }
         }
     }
 }

@@ -53,7 +53,11 @@ private struct LatestButton: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            let held = isFocused // 收走之后这个值可能已经被清掉,先记下
+            action()
+            if held { returnFocus() }
+        } label: {
             HStack(spacing: DesignTokens.Spacing.xs) {
                 Image(systemName: "arrow.down").font(DesignTokens.Typography.iconSm)
                     .accessibilityHidden(true)
@@ -67,6 +71,6 @@ private struct LatestButton: View {
         .buttonStyle(CapsuleButtonStyle())
         .focused($isFocused)
         .modifier(RaisedGlassCapsule())
-        .onDisappear { if isFocused { returnFocus() } }
+        .onDisappear { if isFocused { returnFocus() } } // 不是点它收走的:自己翻回了底、审批卡把地方占了
     }
 }
