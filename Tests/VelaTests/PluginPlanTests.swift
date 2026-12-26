@@ -64,6 +64,6 @@ struct PluginPlanTests {
         #expect(permissions.line("p", state: nil).contains("permissions"))
         let mcpOnly = try await plan(manifest: #"{"name":"p","mcpServers":{"a":{"command":"x"}}}"#,
                                      state: #""enabled":true,"values":{}"#)
-        #expect(mcpOnly.line("p", state: nil).contains("这一版还不接"))
+        #expect(mcpOnly.verdict == .blocked(PluginPlan.nothingToRun))
     }
 }

@@ -3,6 +3,9 @@ import Plugins
 
 /// 一个装着的插件这次该怎么办(纯函数)。第一批只起本机文件夹插件的 `services`
 struct PluginPlan: Equatable {
+    /// 没有常驻服务的插件打开了也不会有动静
+    static let nothingToRun = "它带的是工具或技能,这一版还接不了"
+
     enum Verdict: Equatable {
         case off
         /// 起不了,原因给用户看
@@ -29,9 +32,7 @@ struct PluginPlan: Equatable {
             return PluginPlan(verdict: .blocked("要跑的命令变了,打开看一眼"))
         }
         if let failure = keychain.failure { return PluginPlan(verdict: .blocked(failure)) }
-        guard !manifest.services.isEmpty else {
-            return PluginPlan(verdict: .blocked("只有 mcpServers 或 skill,这一版还不接"))
-        }
+        guard !manifest.services.isEmpty else { return PluginPlan(verdict: .blocked(nothingToRun)) }
         let values = keychain.filling(record.values)
         let resolver = PluginResolver(parameters: manifest.parameters, values: values,
                                       root: plugin.codeDirectory, data: plugin.dataDirectory, system: system)
@@ -73,7 +74,9 @@ struct PluginPlan: Equatable {
             case .follow, .allow, nil: nil
             }
         }
-        let later = manifest.servers.isEmpty && manifest.skills.isEmpty ? [] : ["mcpServers 和 skill 这一版还不接"]
+        // 一个常驻服务都没有的不写这条:那种整个开不了,原因已经在 `problem` 里
+        let hasMore = !manifest.services.isEmpty && !(manifest.servers.isEmpty && manifest.skills.isEmpty)
+        let later = hasMore ? ["它还带了工具或技能,这一版先不接"] : []
         return withheld + later + manifest.notices
     }
 

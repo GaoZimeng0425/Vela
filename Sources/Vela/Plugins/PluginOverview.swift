@@ -50,7 +50,7 @@ enum PluginOverview {
         return PluginInfo(
             id: plugin.name, title: record?.title ?? manifest?.title ?? plugin.name, version: manifest?.version,
             summary: manifest?.summary ?? "", enabled: record?.enabled ?? false, state: state(plugin, live),
-            problem: plugin.problem.map(live.redact), review: review(plugin),
+            problem: problem(plugin).map(live.redact), review: review(plugin), fingerprint: manifest?.fingerprint,
             commands: manifest?.services.map { live.redact(command($0)) } ?? [],
             actions: manifest?.services.flatMap(\.actions).map {
                 PluginActionInfo(name: $0.name, summary: $0.summary, suggested: $0.suggested)
@@ -59,8 +59,13 @@ enum PluginOverview {
             reportInstruction: record?.reportInstruction, agents: live.agents, notes: notes.map(live.redact))
     }
 
+    /// 开不了的原因:清单读不出这类,或里面没有这一版接得了的东西
+    static func problem(_ plugin: InstalledPlugin) -> String? {
+        plugin.problem ?? (plugin.manifest?.services.isEmpty == true ? PluginPlan.nothingToRun : nil)
+    }
+
     static func review(_ plugin: InstalledPlugin) -> PluginReview? {
-        guard plugin.problem == nil, let record = plugin.record, let manifest = plugin.manifest else { return nil }
+        guard problem(plugin) == nil, let record = plugin.record, let manifest = plugin.manifest else { return nil }
         guard let approved = record.approved else { return record.enabled ? nil : .firstOpen }
         return approved == manifest.fingerprint ? nil : .commandsChanged
     }
@@ -68,7 +73,8 @@ enum PluginOverview {
     private static func state(_ plugin: InstalledPlugin, _ live: Live) -> PluginState {
         let failed = { (reason: String) in PluginState.failed(PluginFailure(reason: live.redact(reason), retryAt: nil, attempt: 0)) }
         guard plugin.record?.enabled == true else {
-            let missing = PluginPlan.missing(plugin, keychain: live.keychain)
+            // 开不了的不催着填参数
+            let missing = problem(plugin) == nil ? PluginPlan.missing(plugin, keychain: live.keychain) : []
             return missing.isEmpty ? .off : .needsConfig(missing: missing)
         }
         switch PluginPlan.make(plugin, system: [:], keychain: live.keychain).verdict {

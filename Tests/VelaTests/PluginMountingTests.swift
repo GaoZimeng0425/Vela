@@ -22,7 +22,7 @@ private final class FastClock: PluginClock {
 }
 
 /// 只有 `advance` 能让时间往前走
-private final class StepClock: PluginClock {
+final class StepClock: PluginClock {
     private let state = Mutex((ahead: TimeInterval(0), sleepers: [UUID: (Date, CheckedContinuation<Void, Never>)]()))
 
     func now() -> Date { Date(timeIntervalSince1970: 1_900_000_000 + state.withLock { $0.ahead }) }

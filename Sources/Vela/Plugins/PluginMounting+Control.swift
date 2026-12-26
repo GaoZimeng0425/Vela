@@ -11,7 +11,6 @@ extension PluginMounting: PluginControlling {
         let installed = await store.installed()
         let profiles = agents.profiles()
         return PluginOverview.repositories(installed) { plugin in
-            if let manifest = plugin.manifest { shown[plugin.name] = manifest.fingerprint }
             return PluginOverview.info(plugin, live(plugin, agents: PluginAgents.using(plugin.name, in: profiles)))
         }
     }
@@ -94,7 +93,7 @@ extension PluginMounting: PluginControlling {
     private func switching(_ name: String, to enabled: Bool) async -> Result<Void, PluginControlError> {
         guard let plugin = await installed(name) else { return .failure(Self.notInstalled(name)) }
         if enabled {
-            if let problem = plugin.problem { return .failure(PluginControlError(message: problem)) }
+            if let problem = PluginOverview.problem(plugin) { return .failure(PluginControlError(message: problem)) }
             if PluginOverview.review(plugin) != nil {
                 return .failure(PluginControlError(message: "先打开看一眼要跑的命令,再打开"))
             }
@@ -119,10 +118,13 @@ extension PluginMounting: PluginControlling {
         guard let record = plugin.record, let manifest = plugin.manifest, plugin.problem == nil else {
             return (.failure(PluginControlError(message: plugin.problem ?? "清单读不出")), false)
         }
-        // 认可的是用户看到的那一份:看过之后清单又变了,不能替他认下没见过的命令
-        if edit.approvesAndEnables, shown[name] != manifest.fingerprint {
-            shared.changes.send()
-            return (.failure(PluginControlError(message: "要跑的命令刚变了,再看一眼")), false)
+        if let seen = edit.approves {
+            if let problem = PluginOverview.problem(plugin) { return (.failure(PluginControlError(message: problem)), false) }
+            // 认可的是用户看到的那一份:看过之后清单又变了,不能替他认下没见过的命令
+            if seen != manifest.fingerprint {
+                shared.changes.send()
+                return (.failure(PluginControlError(message: "要跑的命令刚变了,再看一眼")), false)
+            }
         }
         let saving: PluginSaving
         switch PluginSaving.make(edit, plugin: name, manifest: manifest, record: record) {
@@ -133,8 +135,7 @@ extension PluginMounting: PluginControlling {
             return (.failure(PluginControlError(message: "没有叫「\(unknown)」的 agent")), false)
         }
         do {
-            let approval = edit.approvesAndEnables ? manifest.fingerprint : nil
-            try await write(saving, instruction: edit.reportInstruction, approval: approval, over: record, name: name)
+            try await write(saving, instruction: edit.reportInstruction, approval: edit.approves, over: record, name: name)
         } catch {
             return (.failure(failure(error)), false)
         }

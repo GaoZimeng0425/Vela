@@ -43,26 +43,51 @@ struct PluginControlTests {
         await repo.fixture.finish()
     }
 
-    @Test("认可之后命令变了:不启动、说明原因;看过之后又变了的,点打开不算数")
+    @Test("认可之后命令变了:真的关上、提示一次;弹窗拿着旧的那一份,点打开不算数")
     func commandsChanged() async throws {
         let repo = try await PluginRepositoryFixture()
         try await repo.add()
         try await repo.open("beta").get()
         try repo.plugin("beta", env: #"{"A":"1"}"#)
-        let summary = try #require(await repo.mounting.reload())
-        #expect(summary.contains("beta 没启动:要跑的命令变了"), "\(summary)")
+        _ = await repo.mounting.reload()
+        _ = await repo.mounting.reload()
         #expect(repo.pids("beta").isEmpty)
-        let info = try await repo.info("beta")
-        #expect(info.review == .commandsChanged && info.enabled)
-        #expect(info.commands.first?.hasPrefix("A=1 ") == true)
+        let seen = try await repo.info("beta")
+        #expect(seen.review == .commandsChanged && !seen.enabled)
+        #expect(seen.commands.first?.hasPrefix("A=1 ") == true)
+        #expect(repo.fixture.notices.all.filter { $0.contains("插件「beta」要跑的命令变了,先关上了") }.count == 1,
+                "\(repo.fixture.notices.all)")
         #expect(await repo.mounting.setEnabled(true, plugin: "beta").problem.contains("先打开看一眼"))
+        // 弹窗开着:清单又变了,列表也刷新过了
         try repo.plugin("beta", env: #"{"A":"2"}"#)
-        let late = await repo.mounting.save(PluginEdit(values: [:], agents: ["main"], approvesAndEnables: true),
+        #expect(try await repo.info("beta").fingerprint != seen.fingerprint)
+        let late = await repo.mounting.save(PluginEdit(values: [:], agents: ["main"], approves: seen.fingerprint),
                                             plugin: "beta")
         #expect(late.problem.contains("刚变了"))
         #expect(repo.pids("beta").isEmpty)
         try await repo.open("beta").get()
         #expect(repo.pids("beta").count == 1)
+        #expect(try await repo.info("beta").enabled)
+        await repo.fixture.finish()
+    }
+
+    @Test("只带工具或技能的开不了,说原因;有常驻服务又带这些的写一条说明")
+    func nothingToRun() async throws {
+        let repo = try await PluginRepositoryFixture()
+        let folder = repo.repository.appendingPathComponent("tools/.claude-plugin")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let servers = #""mcpServers":{"a":{"command":"x"}}"#
+        try Data(#"{"name":"tools",\#(servers)}"#.utf8).write(to: folder.appendingPathComponent("plugin.json"))
+        try repo.plugin("beta", top: servers + ",")
+        try await repo.add()
+        let info = try await repo.info("tools")
+        #expect(info.problem == PluginPlan.nothingToRun && info.review == nil && info.state == .off)
+        #expect(await repo.mounting.setEnabled(true, plugin: "tools").problem == PluginPlan.nothingToRun)
+        let approval = PluginEdit(values: [:], agents: ["main"], approves: info.fingerprint)
+        #expect(await repo.mounting.save(approval, plugin: "tools").problem == PluginPlan.nothingToRun)
+        #expect(try !repo.state("tools").contains("approved"))
+        let beta = try await repo.info("beta")
+        #expect(beta.problem == nil && beta.notes == ["它还带了工具或技能,这一版先不接"], "\(beta.notes)")
         await repo.fixture.finish()
     }
 

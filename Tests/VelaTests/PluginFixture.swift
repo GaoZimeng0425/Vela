@@ -1,8 +1,8 @@
 import EventCore
 import Foundation
-import Plugins
 import Synchronization
 import TestTempRoot
+@testable import Plugins
 @testable import Vela
 
 final class PluginCollected<Value: Sendable>: Sendable {
@@ -37,7 +37,7 @@ struct PluginFixture {
     init(sandbox: (@Sendable (String) async -> Bool)? = nil,
          redact: @escaping @Sendable (String) -> String = { $0 },
          clock: (any PluginClock)? = nil, started: Bool = true,
-         onAsk: @escaping @Sendable (Int, URL) -> Void = { _, _ in }) async throws {
+         onAsk: @escaping @Sendable (Int, URL) -> Void = { _, _ in }, fetcher: PluginFetcher? = nil) async throws {
         base = TestTempRoot.url.appendingPathComponent("plugin-mounting-\(UUID().uuidString)")
         root = base.appendingPathComponent("plugins")
         code = base.appendingPathComponent("code/folder-watch")
@@ -63,6 +63,7 @@ struct PluginFixture {
             try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
             try FileManager.default.moveItem(at: url, to: trash.appendingPathComponent(url.lastPathComponent))
         }
+        if let fetcher { parts.store = PluginStore(root: root, fetcher: fetcher, trash: parts.trash) }
         if let sandbox { parts.sandboxUsable = sandbox }
         parts.redact = redact
         if let clock { parts.clock = clock }

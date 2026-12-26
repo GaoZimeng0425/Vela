@@ -49,7 +49,7 @@ struct PluginRepositoryFixture {
         -> Result<Void, PluginControlError> {
         let info = try await info(name)
         return await mounting.save(PluginEdit(values: info.values, secrets: secrets, agents: agents,
-                                              approvesAndEnables: true), plugin: name)
+                                              approves: info.fingerprint), plugin: name)
     }
 
     func stored(_ name: String = "alpha") -> String? {

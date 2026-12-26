@@ -23,6 +23,8 @@ actor PluginMounting {
         let agents: AgentConfigStore
         /// 移除的插件往哪扔
         var trash: @Sendable (URL) throws -> Void = PluginStore.moveToTrash
+        /// 测试换成拉本机假仓库的那一份;nil = 按 `root` 与 `trash` 建
+        var store: PluginStore?
         let log: @Sendable (String) -> Void
         /// 对话窗口里的一行
         let notice: @Sendable (String) -> Void
@@ -66,8 +68,6 @@ actor PluginMounting {
     private var plans: [String: PluginPlan] = [:]
     private var listening: Task<(source: PluginEventSource, port: UInt16), Error>?
     private var tail: Task<Void, Never>?
-    /// 上一次给设置页看的命令指纹:点「打开」认可的是这一份
-    var shown: [String: String] = [:]
     /// agent 配置改过之后走一次重新加载(组装根给)
     private var onAgentsChanged: @Sendable () async -> Void = {}
     /// 工具目录装不下、没给 agent 的动作(插件 → 动作名);同一批只提示一次
@@ -77,7 +77,7 @@ actor PluginMounting {
 
     init(_ parts: Parts) {
         self.parts = parts
-        store = PluginStore(root: parts.root, trash: parts.trash)
+        store = parts.store ?? PluginStore(root: parts.root, trash: parts.trash)
         leftovers = PluginLeftovers(file: parts.root.appendingPathComponent(".running.json"))
         let shared = Shared()
         self.shared = shared
@@ -204,7 +204,7 @@ actor PluginMounting {
 
     /// `reviving`:停下了的里面重试哪几个;nil = 全部
     private func rescan(reviving: Set<String>?) async -> String? {
-        let installed = await store.installed()
+        let installed = await turningOffChanged(store.installed())
         // 一个插件也没有就不取环境变量:头一次取要起一个登录 shell
         let system = installed.isEmpty ? [:] : await parts.environment()
         let previous = plans
@@ -258,6 +258,24 @@ actor PluginMounting {
             return naming(plugin.name)(line + sandboxing)
         }
         return parts.redact("插件:" + lines.joined(separator: ";"))
+    }
+
+    /// 认可过的命令变了的:真的关上,提示一次(启动、/reload、更新后都走这里)。关不掉的还有 PluginPlan 挡着
+    private func turningOffChanged(_ installed: [InstalledPlugin]) async -> [InstalledPlugin] {
+        var turnedOff = false
+        for plugin in installed where plugin.record?.enabled == true {
+            guard let approved = plugin.record?.approved, let manifest = plugin.manifest, approved != manifest.fingerprint
+            else { continue }
+            do {
+                try await store.setEnabled(false, for: plugin.name)
+            } catch {
+                parts.log("插件:\(plugin.name) 要跑的命令变了,但没关上:\(error.localizedDescription)")
+                continue
+            }
+            turnedOff = true
+            notice("插件「\(plugin.name)」要跑的命令变了,先关上了,到设置里看一眼再打开")
+        }
+        return turnedOff ? await store.installed() : installed
     }
 
     /// 给用户看的一行提示:原因里可能带着清单代进来的参数,先抹过密钥
