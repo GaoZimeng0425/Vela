@@ -78,6 +78,15 @@ struct PluginRepositoryModelTests {
         #expect(try remote("a") != remote("b"))
     }
 
+    /// 从访达启动的 Vela 环境里没有 LANG,这时代进去的是同名参数的默认值
+    @Test func fingerprintFollowsDefaultsNamedLikeSystemVariables() throws {
+        func print(_ value: String) throws -> String {
+            try fingerprint(#"{"s":{"command":"${LANG}"}}"#, extra: #","userConfig":{"LANG":{"type":"string","title":"t","#
+                + #""description":"d","default":"\#(value)"}}"#)
+        }
+        #expect(try print("/bin/a") != print("/bin/b"))
+    }
+
     @Test func movingACommandBetweenServicesAndServersChangesIt() throws {
         let service = try fingerprint(#"{"s":{"command":"x"}}"#)
         #expect(try service != fingerprint("{}", extra: #","mcpServers":{"m":{"command":"x"}}"#))

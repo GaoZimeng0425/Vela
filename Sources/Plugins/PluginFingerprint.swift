@@ -25,8 +25,7 @@ extension PluginManifest {
                               defaults: [String: String]) -> String {
         var used: [String: String] = [:]
         for case let .reference(name, _) in (words + variables.values).flatMap(PluginTemplate.segments) {
-            // 与 PluginResolver 代入时一样认:系统变量先于参数,参数带不带 user_config. 都行
-            guard !PluginTemplate.isBuiltin(name) else { continue }
+            // 参数带不带 user_config. 都认。与系统变量同名的也算:环境里没有那个变量时代进去的是参数默认值
             let key = PluginTemplate.configKey(name) ?? name
             used[key] = defaults[key]
         }

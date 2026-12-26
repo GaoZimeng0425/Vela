@@ -222,11 +222,11 @@ struct PluginFetchTests {
     @Test func entriesPointingNowhereOrOutsideAreSkipped() async throws {
         let setup = try await Setup()
         let listing = #"{"plugins":[{"name":"a","source":"./a"},{"name":"gone","source":"./nowhere"},"#
-            + #"{"name":"out","source":"./../../../.."}]}"#
+            + #"{"name":"out","source":"./../../../stolen"}]}"#
         try await setup.remote.commit(pluginFiles("a", at: "a").merging([".claude-plugin/marketplace.json": listing]) { first, _ in first })
         let report = try await setup.store.add(github())
         #expect(report.added == ["a"])
-        #expect(report.skipped.keys.sorted() == ["../../../..", "nowhere"])
+        #expect(report.skipped.keys.sorted() == ["../../../stolen", "nowhere"])
         #expect(try await setup.store.update(.github("o/r")) { _ in }.alreadyLatest)
     }
 
