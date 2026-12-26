@@ -101,7 +101,7 @@ struct TaskRouteRulesTests {
     @Test("produces 用通配声明也认(与 hub 同一套判定)")
     func producesWildcardAccepted() {
         let wild = table { table in
-            table.nodes["main"]?.produces = ["task.*", "action.*"]
+            table.nodes["main"]?.produces = ["task.*", "action.*", "scheduling.*"]
             for kind in BuiltinRoutes.workerKinds { table.nodes[kind]?.produces = ["task.*", "action.*"] }
         }
         #expect(errors(wild).isEmpty)
@@ -323,7 +323,7 @@ struct TaskRouteRulesTests {
         let perEntry = table(removing: [Route(from: "input.*", to: "main")]) { table in
             table.routes += [Route(from: "input.utterance", to: "main", source: "voice"),
                              Route(from: "input.typed", to: "main", source: "keyboard")]
-            table.nodes["main"]?.produces = ["task.*"]
+            table.nodes["main"]?.produces = ["task.*", "scheduling.*"]
         }
         #expect(errors(perEntry).isEmpty, "\(errors(perEntry))")
         // 3. 看板不用 task.* 一条,按类分开写

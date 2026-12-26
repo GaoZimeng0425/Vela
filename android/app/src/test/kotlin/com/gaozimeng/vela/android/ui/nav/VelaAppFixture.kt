@@ -139,8 +139,6 @@ internal fun request(
     question: String = "要跑一条命令,可以吗?",
     command: String = "",
     scope: String? = null,
-    conversation: String? = null,
-    once: Boolean = true,
 ): ApprovalRequest {
     val builder =
         ApprovalRequest
@@ -152,7 +150,5 @@ internal fun request(
             .setCommand(command)
             .setDeadlineMs(System.currentTimeMillis() + 30 * 60_000L)
     scope?.let { builder.setAlwaysScope(it) }
-    conversation?.let { builder.setConversationScope(it) }
-    builder.setOnceNotOffered(!once)
     return builder.build()
 }

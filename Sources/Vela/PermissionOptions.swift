@@ -29,6 +29,8 @@ struct AlwaysAllowStore: @unchecked Sendable {
     struct Loaded: Equatable, Sendable {
         /// 按字母排好的规则键
         var rules: [String] = []
+        /// 同意是对哪一份定义给的(规则键前缀 → 指纹),见 `PermissionState.reconcile`
+        var definitions: [String: String] = [:]
         /// 没加载(或没整份加载)的原因,要说给用户听;nil = 正常(包括还没有这个文件)
         var problem: String?
     }
@@ -37,6 +39,7 @@ struct AlwaysAllowStore: @unchecked Sendable {
     struct File: Codable, Equatable {
         var version = 1
         var rules: [String]
+        var definitions: [String: String]?
     }
 
     let url: URL
@@ -81,7 +84,7 @@ struct AlwaysAllowStore: @unchecked Sendable {
             return Loaded(problem: refused(keptAs,
                                            because: "和 Vela 最后一次写下的不一致(在 Vela 之外改过,或不是这台机器上 Vela 写的)"))
         }
-        return Loaded(rules: Set(file.rules).sorted())
+        return Loaded(rules: Set(file.rules).sorted(), definitions: file.definitions ?? [:])
     }
 
     /// 留底最多留这么多份:再多的删掉最旧的
@@ -109,10 +112,10 @@ struct AlwaysAllowStore: @unchecked Sendable {
     }
 
     /// 整份写入(原子替换)并记下指纹
-    func save(_ rules: [String]) throws {
+    func save(_ rules: [String], definitions: [String: String] = [:]) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(File(rules: Set(rules).sorted()))
+        let data = try encoder.encode(File(rules: Set(rules).sorted(), definitions: definitions.isEmpty ? nil : definitions))
         try RegularFile.write(data, to: url)
         defaults.set(Self.fingerprint(of: data), forKey: Self.fingerprintKey)
     }
@@ -243,12 +246,13 @@ final class PermissionOptions: ObservableObject {
     private func persist() {
         guard let store else { return }
         let snapshot = Array(state.alwaysRules)
+        let definitions = state.definitions
         let previous = writes
         // 落盘带 fsync,挪出主线程;仍排成一条队,后一次写排在后一次之后,最后落盘的是最后的状态
         writes = Task.detached(priority: .utility) { [weak self] in
             await previous?.value
             do {
-                try store.save(snapshot)
+                try store.save(snapshot, definitions: definitions)
             } catch {
                 await self?.reportSaveFailure(error)
             }

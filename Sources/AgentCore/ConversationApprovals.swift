@@ -50,10 +50,6 @@ public final class ConversationApprovals: Sendable {
         remove { _ in true }
     }
 
-    func forgetAll(prefix: String) {
-        remove { $0.key.hasPrefix(prefix) }
-    }
-
     private func remove(where matches: (Entry) -> Bool) {
         let removed = state.withLock { entries in
             let before = entries.count
@@ -111,12 +107,6 @@ public final class ConversationBook: Sendable {
             state.tasks[taskID] = fresh
             return fresh
         }
-    }
-
-    /// 所有还开着的对话里,去掉这个前缀的各类(MCP 重新加载时用)
-    public func forgetAll(prefix: String) {
-        let open = state.withLock { [$0.current] + Array($0.tasks.values) }
-        open.forEach { $0.forgetAll(prefix: prefix) }
     }
 
     /// 任一份记忆变了、换了对话都调(在锁外)

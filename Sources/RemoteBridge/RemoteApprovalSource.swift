@@ -1,14 +1,12 @@
 import Foundation
 import RemoteBridgeProto
 
-/// RemoteBridge 自己的放行决定:拒绝 / 放行 / 始终允许 / 本次一直同意。放行中心那份决定在 AgentCore,
+/// RemoteBridge 自己的放行决定:拒绝 / 允许 / 始终允许。放行中心那份决定在 AgentCore,
 /// RemoteBridge 不依赖任何 Vela 模块(ADR-0036 第 3.1 节),由组装根的适配器负责换
 public enum RemoteApprovalDecision: Sendable, Equatable {
     case deny
     case allow
     case always
-    /// 本次一直同意:这场对话里同类的都不再问
-    case conversation
 }
 
 /// 按请求编号答一次的结果(语义照契约 `Answer` 的几种收场)
@@ -19,8 +17,6 @@ public enum RemoteAnswerOutcome: Sendable, Equatable {
     case notPending
     /// 答的是「始终允许」而这张卡没有可记的范围;请求仍挂着
     case alwaysNotOffered
-    /// 答的是「本次一直同意」而这张卡没有给范围;请求仍挂着
-    case conversationNotOffered
 }
 
 /// 放行流的一条增量:新挂出一张(pending)或一张结束(resolved),带日志序号(升序、连续)

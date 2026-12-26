@@ -32,6 +32,8 @@ final class TriggerSources: @unchecked Sendable {
     private let port: @Sendable (TriggerConfig) -> UInt16
     /// 写成 `${keychain}` 的密钥去哪取、存(ADR-0040);nil = 没接钥匙串(测试)
     private let secrets: ConfigSecrets?
+    private let calendar: Calendar
+    private let now: @Sendable () -> Date
     private let queue = DispatchQueue(label: "vela.triggers.apply")
     private var watcher: ConfigFileWatcher?
     /// 每次重载后带这次读入口配置的结果调,在本类的队列上(启动那一次是组装根在主线程上直接发的)。
@@ -60,13 +62,16 @@ final class TriggerSources: @unchecked Sendable {
     /// stateURL:定时的小状态文件;port:按配置取监听端口(测试给 0 让系统挑);onApplied / onListening:测试观测点
     @MainActor
     init(reloader: TriggerRouteReloader, hub: EventHub, notices: Notices, stateURL: URL?,
-         secrets: ConfigSecrets? = nil, timer: ScheduleTimer = WallClockTimer(), port: @escaping @Sendable (TriggerConfig) -> UInt16 = { $0.port },
+         secrets: ConfigSecrets? = nil, timer: ScheduleTimer = WallClockTimer(), calendar: Calendar = .autoupdatingCurrent,
+         now: @escaping @Sendable () -> Date = { Date() }, port: @escaping @Sendable (TriggerConfig) -> UInt16 = { $0.port },
          onApplied: (@Sendable (TriggerConfig) -> Void)? = nil, onListening: (@Sendable (UInt16) -> Void)? = nil) {
         self.reloader = reloader
         self.hub = hub
         self.notices = notices
         self.port = port
         self.secrets = secrets
+        self.calendar = calendar
+        self.now = now
         self.onApplied = onApplied
         self.onListening = onListening
         let queue = queue
@@ -77,7 +82,7 @@ final class TriggerSources: @unchecked Sendable {
             }
         }, deliver: { event in await hub.submit(event, from: TriggerConfig.webhookEntry) })
         let schedule = ScheduleSource(
-            state: ScheduleState(url: stateURL), timer: timer,
+            state: ScheduleState(url: stateURL), calendar: calendar, now: { now() }, timer: timer,
             deliver: { event in await hub.submit(event, from: TriggerConfig.scheduleEntry) },
             onMissed: { missed in notices.message(Self.missedText(missed)) })
         self.schedule = schedule
@@ -192,11 +197,53 @@ final class TriggerSources: @unchecked Sendable {
         loadLock.withLock { lastLoad }
     }
 
-    /// 设置页保存入口配置(ADR-0035):校验、写文件、立刻重读都在重载队列上;读进来了就换给两个入口源
+    /// 设置页保存入口配置(ADR-0035):现读、改、写文件、立刻重读都在重载队列上;读进来了就换给两个入口源
     /// (排在在途的装表之后),等换完再返回。没写成(路由表接不住、写不进)原样带回,文件没动。
+    /// `change` 改的是保存这一刻文件里的内容:agent 建改定时走同一条队列,谁也盖不掉谁。
+    /// 文件没采用时改的是上一份有效的,写回去会覆盖它(页面上写着)。
     /// `storing`:这几个 Webhook 的明文密钥先存进钥匙串,文件里只写记号;别的不动,那要用户自己点
+    func save(storing names: Set<String> = [], _ change: @escaping @Sendable (TriggerConfig) -> TriggerConfig)
+        async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {
+        await saving { [self] in
+            let outcome = reloader.reloadForRewrite()
+            take(outcome)
+            return write(change(outcome.triggers?.config ?? reloader.triggers.current), storing: names)
+        }
+    }
+
+    /// 整份换掉文件里的内容
     func save(_ config: TriggerConfig, storing names: Set<String> = []) async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {
-        await saving { [self] in write(config, storing: names) }
+        await save(storing: names) { _ in config }
+    }
+
+    /// 定时请求(ADR-0046):现读文件、改、写回并换给定时源。nil = 做成了(或本来就是这样),否则是原因。
+    /// 文件没被采用时不写:手里是上一份,写回去会盖掉用户手改的
+    func perform(_ request: ScheduleRequest, redelivered: Bool) async -> String? {
+        let history = await scheduleSnapshot().history
+        let result = await saving { [self] in
+            let outcome = reloader.reloadForRewrite()
+            take(outcome)
+            guard let load = outcome.triggers, load.origin != .previous else {
+                return .failure(.refused(["\(reloader.triggers.fileName) 有错、没有采用,没有写:"] + (outcome.triggers?.problems ?? [])))
+            }
+            switch ScheduleChange.apply(request, to: load.config, now: now(), calendar: calendar, redelivered: redelivered,
+                                        history: history) {
+            case .failure(let refusal): return .failure(.refused([refusal.reason]))
+            case .success(nil): return .success(outcome)
+            case .success(let config?): return write(config, storing: [])
+            }
+        }
+        switch result {
+        case .failure(let error): return error.texts.joined(separator: " ")
+        case .success(let load): return load.origin == .previous ? load.problems.joined(separator: " ") : nil
+        }
+    }
+
+    /// 定时工具看到的当前情况
+    @MainActor
+    func scheduleSnapshot() -> ScheduleSnapshot {
+        let load = latestLoad() ?? TriggerConfigLoad(config: reloader.triggers.current, origin: .none, problems: [])
+        return ScheduleSnapshot(load: load, history: schedule.history)
     }
 
     /// 用户点了「存进钥匙串」:现读文件,把明文的都搬进去。不拿最近一次的结果(`latestLoad`)当文件此刻的内容:

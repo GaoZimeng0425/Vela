@@ -132,41 +132,25 @@ private struct HeightLimit: Layout {
     }
 }
 
-/// 记多大范围,点之前看得到(ADR-0025),一种一行,次序同按钮;两种都没有就什么都不画。整句显示、不截断:范围看不全就不该点。
-/// 字号几处同吃 caption 一档,不随卡的大小变;点之前必须看清,所以用主色,主次靠字号分
+/// 「始终允许」管多大范围,点之前看得到(ADR-0025);高危的卡没有这一行。整句显示、不截断:范围看不全就不该点。
+/// 字号几处同吃 caption 一档,不随卡的大小变;点之前必须看清,所以用主色
 public struct GateScopeText: View {
-    public let conversation: String?
     public let always: String?
 
-    public init(conversation: String?, always: String?) {
-        self.conversation = conversation
+    public init(always: String?) {
         self.always = always
     }
 
     public var body: some View {
-        if conversation != nil || always != nil {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-                if let always {
-                    line(Self.alwaysLine(always))
-                }
-                if let conversation {
-                    line(Self.conversationLine(conversation))
-                }
-            }
+        if let always {
+            Text(Self.alwaysLine(always))
+                .font(DesignTokens.Typography.caption)
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    /// 两句范围说明的整句写法;手机上的卡也用(随卡整句下发,手机原样显示)
-    public nonisolated static func alwaysLine(_ scope: String) -> String { "「始终允许」会记住:\(scope)" }
-    public nonisolated static func conversationLine(_ scope: String) -> String {
-        "「本次一直同意」会记到这场对话结束:\(scope)"
-    }
-
-    private func line(_ text: String) -> some View {
-        Text(text)
-            .font(DesignTokens.Typography.caption)
-            .foregroundStyle(.primary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-    }
+    /// 范围说明的整句写法;手机上的卡也用(随卡整句下发,手机原样显示)
+    public nonisolated static func alwaysLine(_ scope: String) -> String { "「始终允许」以后不再问:\(scope)" }
 }

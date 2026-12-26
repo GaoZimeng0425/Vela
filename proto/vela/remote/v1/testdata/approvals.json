@@ -17,7 +17,7 @@
           "snapshot" : {
             "pending" : [
               {
-                "alwaysScope" : "「始终允许」会记住:命令头「git status」",
+                "alwaysScope" : "「始终允许」以后不再问:普通命令",
                 "command" : "git status -s --long",
                 "createdAtMs" : "1000000000",
                 "deadlineMs" : "1000002000",
@@ -38,7 +38,7 @@
 
       ],
       "events_b64" : [
-        "CpEBCo4BCgJyMRIDdC0xGhLmlbTnkIbkuIvovb3nm67lvZUiB2Rlc2t0b3AqDeaJp+ihjOWRveS7pD8yFGdpdCBzdGF0dXMgLXMgLS1sb25nOjXjgIzlp4vnu4jlhYHorrjjgI3kvJrorrDkvY865ZG95Luk5aS044CMZ2l0IHN0YXR1c+OAjUCAlOvcA0jQo+vcAyCAlOvcAw=="
+        "CooBCocBCgJyMRIDdC0xGhLmlbTnkIbkuIvovb3nm67lvZUiB2Rlc2t0b3AqDeaJp+ihjOWRveS7pD8yFGdpdCBzdGF0dXMgLXMgLS1sb25nOi7jgIzlp4vnu4jlhYHorrjjgI3ku6XlkI7kuI3lho3pl6465pmu6YCa5ZG95LukQICU69wDSNCj69wDIICU69wD"
       ],
       "note" : "开流:首条是此刻在等的全部,已有一张挂着的卡",
       "open" : {
@@ -50,7 +50,7 @@
         "endings" : [
           {
             "request_id" : "r1",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           }
         ],
         "has_pending" : false,
@@ -65,7 +65,7 @@
             "outcome" : "APPROVAL_OUTCOME_ANSWERED_ON_MAC",
             "requestId" : "r1",
             "taskId" : "t-1",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           "serverTimeMs" : "1000000000"
         }
@@ -77,16 +77,16 @@
 
       ],
       "events_b64" : [
-        "GiMKAnIxEgN0LTEYAiACKhTlt7LlnKggTWFjIOS4iuaUvuihjCCAlOvcAw=="
+        "GiMKAnIxEgN0LTEYAiACKhTlt7LlnKggTWFjIOS4iuWFgeiuuCCAlOvcAw=="
       ],
-      "note" : "在 Mac 上放行:结局写明是 Mac 答的"
+      "note" : "在 Mac 上允许:结局写明是 Mac 答的"
     },
     {
       "after" : {
         "endings" : [
           {
             "request_id" : "r1",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           }
         ],
         "has_pending" : true,
@@ -123,11 +123,11 @@
         "endings" : [
           {
             "request_id" : "r1",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           {
             "request_id" : "r2",
-            "text" : "已在手机上放行"
+            "text" : "已在手机上允许"
           }
         ],
         "has_pending" : false,
@@ -142,7 +142,7 @@
             "outcome" : "APPROVAL_OUTCOME_ANSWERED",
             "requestId" : "r2",
             "taskId" : "main",
-            "text" : "已在手机上放行"
+            "text" : "已在手机上允许"
           },
           "serverTimeMs" : "1000000000"
         }
@@ -154,20 +154,20 @@
 
       ],
       "events_b64" : [
-        "GiUKAnIyEgRtYWluGAEgAioV5bey5Zyo5omL5py65LiK5pS+6KGMIICU69wD"
+        "GiUKAnIyEgRtYWluGAEgAioV5bey5Zyo5omL5py65LiK5YWB6K64IICU69wD"
       ],
-      "note" : "手机经 Answer 放行(一元调用不进样例):结局写明是手机答的"
+      "note" : "手机经 Answer 允许(一元调用不进样例):结局写明是手机答的"
     },
     {
       "after" : {
         "endings" : [
           {
             "request_id" : "r1",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           {
             "request_id" : "r2",
-            "text" : "已在手机上放行"
+            "text" : "已在手机上允许"
           }
         ],
         "has_pending" : true,
@@ -206,11 +206,11 @@
         "endings" : [
           {
             "request_id" : "r1",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           {
             "request_id" : "r2",
-            "text" : "已在手机上放行"
+            "text" : "已在手机上允许"
           },
           {
             "request_id" : "r3",
@@ -249,11 +249,11 @@
         "endings" : [
           {
             "request_id" : "r1",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           {
             "request_id" : "r2",
-            "text" : "已在手机上放行"
+            "text" : "已在手机上允许"
           },
           {
             "request_id" : "r3",
@@ -296,11 +296,11 @@
         "endings" : [
           {
             "request_id" : "r1",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           {
             "request_id" : "r2",
-            "text" : "已在手机上放行"
+            "text" : "已在手机上允许"
           },
           {
             "request_id" : "r3",
@@ -343,11 +343,11 @@
         "endings" : [
           {
             "request_id" : "r1",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           {
             "request_id" : "r2",
-            "text" : "已在手机上放行"
+            "text" : "已在手机上允许"
           },
           {
             "request_id" : "r3",
@@ -366,7 +366,7 @@
       "events" : [
         {
           "pending" : {
-            "alwaysScope" : "「始终允许」会记住:命令头「ls」",
+            "alwaysScope" : "「始终允许」以后不再问:普通命令",
             "command" : "ls -la",
             "createdAtMs" : "1000240000",
             "deadlineMs" : "1000242000",
@@ -386,7 +386,7 @@
 
       ],
       "events_b64" : [
-        "EngKAnI1EgN0LTEaEuaVtOeQhuS4i+i9veebruW9lSIHZGVza3RvcCoN5omn6KGM5ZG95LukPzIGbHMgLWxhOi3jgIzlp4vnu4jlhYHorrjjgI3kvJrorrDkvY865ZG95Luk5aS044CMbHPjgI1AgOf53ANI0Pb53AMggPHG3gM="
+        "EnkKAnI1EgN0LTEaEuaVtOeQhuS4i+i9veebruW9lSIHZGVza3RvcCoN5omn6KGM5ZG95LukPzIGbHMgLWxhOi7jgIzlp4vnu4jlhYHorrjjgI3ku6XlkI7kuI3lho3pl6465pmu6YCa5ZG95LukQIDn+dwDSND2+dwDIIDxxt4D"
       ],
       "note" : "新挂一张:第二条流打开之前,第一条流上先有它"
     },
@@ -395,11 +395,11 @@
         "endings" : [
           {
             "request_id" : "r1",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           {
             "request_id" : "r2",
-            "text" : "已在手机上放行"
+            "text" : "已在手机上允许"
           },
           {
             "request_id" : "r3",
@@ -424,7 +424,7 @@
           "snapshot" : {
             "pending" : [
               {
-                "alwaysScope" : "「始终允许」会记住:命令头「ls」",
+                "alwaysScope" : "「始终允许」以后不再问:普通命令",
                 "command" : "ls -la",
                 "createdAtMs" : "1000240000",
                 "deadlineMs" : "1000242000",
@@ -439,7 +439,7 @@
         }
       ],
       "events_2_b64" : [
-        "CnoKeAoCcjUSA3QtMRoS5pW055CG5LiL6L2955uu5b2VIgdkZXNrdG9wKg3miafooYzlkb3ku6Q\/MgZscyAtbGE6LeOAjOWni+e7iOWFgeiuuOOAjeS8muiusOS9jzrlkb3ku6TlpLTjgIxsc+OAjUCA5\/ncA0jQ9vncAyCA8cbeAw=="
+        "CnsKeQoCcjUSA3QtMRoS5pW055CG5LiL6L2955uu5b2VIgdkZXNrdG9wKg3miafooYzlkb3ku6Q\/MgZscyAtbGE6LuOAjOWni+e7iOWFgeiuuOOAjeS7peWQjuS4jeWGjemXrjrmma7pgJrlkb3ku6RAgOf53ANI0Pb53AMggPHG3gM="
       ],
       "events_b64" : [
 
@@ -454,11 +454,11 @@
         "endings" : [
           {
             "request_id" : "r1",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           {
             "request_id" : "r2",
-            "text" : "已在手机上放行"
+            "text" : "已在手机上允许"
           },
           {
             "request_id" : "r3",
@@ -470,7 +470,7 @@
           },
           {
             "request_id" : "r5",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           }
         ],
         "has_pending" : false,
@@ -485,7 +485,7 @@
             "outcome" : "APPROVAL_OUTCOME_ANSWERED_ON_MAC",
             "requestId" : "r5",
             "taskId" : "t-1",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           "serverTimeMs" : "1003600000"
         }
@@ -497,29 +497,29 @@
             "outcome" : "APPROVAL_OUTCOME_ANSWERED_ON_MAC",
             "requestId" : "r5",
             "taskId" : "t-1",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           "serverTimeMs" : "1003600000"
         }
       ],
       "events_2_b64" : [
-        "GiMKAnI1EgN0LTEYAiACKhTlt7LlnKggTWFjIOS4iuaUvuihjCCA8cbeAw=="
+        "GiMKAnI1EgN0LTEYAiACKhTlt7LlnKggTWFjIOS4iuWFgeiuuCCA8cbeAw=="
       ],
       "events_b64" : [
-        "GiMKAnI1EgN0LTEYAiACKhTlt7LlnKggTWFjIOS4iuaUvuihjCCA8cbeAw=="
+        "GiMKAnI1EgN0LTEYAiACKhTlt7LlnKggTWFjIOS4iuWFgeiuuCCA8cbeAw=="
       ],
-      "note" : "在 Mac 上放行:两条流各收各的,同一笔结局"
+      "note" : "在 Mac 上允许:两条流各收各的,同一笔结局"
     },
     {
       "after" : {
         "endings" : [
           {
             "request_id" : "r1",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           {
             "request_id" : "r2",
-            "text" : "已在手机上放行"
+            "text" : "已在手机上允许"
           },
           {
             "request_id" : "r3",
@@ -531,7 +531,7 @@
           },
           {
             "request_id" : "r5",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           }
         ],
         "has_pending" : true,
@@ -542,8 +542,8 @@
       "events" : [
         {
           "pending" : {
+            "alwaysScope" : "「始终允许」以后不再问:普通命令",
             "command" : "make build",
-            "conversationScope" : "「本次一直同意」会记到这场对话结束:普通命令",
             "createdAtMs" : "1000300000",
             "deadlineMs" : "1000302000",
             "question" : "执行命令?",
@@ -558,8 +558,8 @@
       "events_2" : [
         {
           "pending" : {
+            "alwaysScope" : "「始终允许」以后不再问:普通命令",
             "command" : "make build",
-            "conversationScope" : "「本次一直同意」会记到这场对话结束:普通命令",
             "createdAtMs" : "1000300000",
             "deadlineMs" : "1000302000",
             "question" : "执行命令?",
@@ -572,23 +572,23 @@
         }
       ],
       "events_2_b64" : [
-        "Eo8BCgJyNhIDdC0xGhLmlbTnkIbkuIvovb3nm67lvZUiB2Rlc2t0b3AqDeaJp+ihjOWRveS7pD8yCm1ha2UgYnVpbGRA4Lv93ANIsMv93ANSQOOAjOacrOasoeS4gOebtOWQjOaEj+OAjeS8muiusOWIsOi\/meWcuuWvueivnee7k+adnzrmma7pgJrlkb3ku6QggPHG3gM="
+        "En0KAnI2EgN0LTEaEuaVtOeQhuS4i+i9veebruW9lSIHZGVza3RvcCoN5omn6KGM5ZG95LukPzIKbWFrZSBidWlsZDou44CM5aeL57uI5YWB6K6444CN5Lul5ZCO5LiN5YaN6ZeuOuaZrumAmuWRveS7pEDgu\/3cA0iwy\/3cAyCA8cbeAw=="
       ],
       "events_b64" : [
-        "Eo8BCgJyNhIDdC0xGhLmlbTnkIbkuIvovb3nm67lvZUiB2Rlc2t0b3AqDeaJp+ihjOWRveS7pD8yCm1ha2UgYnVpbGRA4Lv93ANIsMv93ANSQOOAjOacrOasoeS4gOebtOWQjOaEj+OAjeS8muiusOWIsOi\/meWcuuWvueivnee7k+adnzrmma7pgJrlkb3ku6QggPHG3gM="
+        "En0KAnI2EgN0LTEaEuaVtOeQhuS4i+i9veebruW9lSIHZGVza3RvcCoN5omn6KGM5ZG95LukPzIKbWFrZSBidWlsZDou44CM5aeL57uI5YWB6K6444CN5Lul5ZCO5LiN5YaN6ZeuOuaZrumAmuWRveS7pEDgu\/3cA0iwy\/3cAyCA8cbeAw=="
       ],
-      "note" : "新挂一张:带「本次一直同意」的范围"
+      "note" : "新挂一张:能始终允许的普通命令"
     },
     {
       "after" : {
         "endings" : [
           {
             "request_id" : "r1",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           {
             "request_id" : "r2",
-            "text" : "已在手机上放行"
+            "text" : "已在手机上允许"
           },
           {
             "request_id" : "r3",
@@ -600,11 +600,11 @@
           },
           {
             "request_id" : "r5",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           {
             "request_id" : "r6",
-            "text" : "已在手机上同意,这场对话里不再问"
+            "text" : "已在手机上始终允许"
           }
         ],
         "has_pending" : false,
@@ -615,11 +615,11 @@
       "events" : [
         {
           "resolved" : {
-            "decision" : "APPROVAL_DECISION_ALLOW_CONVERSATION",
+            "decision" : "APPROVAL_DECISION_ALWAYS",
             "outcome" : "APPROVAL_OUTCOME_ANSWERED",
             "requestId" : "r6",
             "taskId" : "t-1",
-            "text" : "已在手机上同意,这场对话里不再问"
+            "text" : "已在手机上始终允许"
           },
           "serverTimeMs" : "1003600000"
         }
@@ -627,33 +627,33 @@
       "events_2" : [
         {
           "resolved" : {
-            "decision" : "APPROVAL_DECISION_ALLOW_CONVERSATION",
+            "decision" : "APPROVAL_DECISION_ALWAYS",
             "outcome" : "APPROVAL_OUTCOME_ANSWERED",
             "requestId" : "r6",
             "taskId" : "t-1",
-            "text" : "已在手机上同意,这场对话里不再问"
+            "text" : "已在手机上始终允许"
           },
           "serverTimeMs" : "1003600000"
         }
       ],
       "events_2_b64" : [
-        "Gj0KAnI2EgN0LTEYASAEKi7lt7LlnKjmiYvmnLrkuIrlkIzmhI8s6L+Z5Zy65a+56K+d6YeM5LiN5YaN6ZeuIIDxxt4D"
+        "GioKAnI2EgN0LTEYASADKhvlt7LlnKjmiYvmnLrkuIrlp4vnu4jlhYHorrgggPHG3gM="
       ],
       "events_b64" : [
-        "Gj0KAnI2EgN0LTEYASAEKi7lt7LlnKjmiYvmnLrkuIrlkIzmhI8s6L+Z5Zy65a+56K+d6YeM5LiN5YaN6ZeuIIDxxt4D"
+        "GioKAnI2EgN0LTEYASADKhvlt7LlnKjmiYvmnLrkuIrlp4vnu4jlhYHorrgggPHG3gM="
       ],
-      "note" : "手机答「本次一直同意」"
+      "note" : "手机答「始终允许」"
     },
     {
       "after" : {
         "endings" : [
           {
             "request_id" : "r1",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           {
             "request_id" : "r2",
-            "text" : "已在手机上放行"
+            "text" : "已在手机上允许"
           },
           {
             "request_id" : "r3",
@@ -665,11 +665,11 @@
           },
           {
             "request_id" : "r5",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           {
             "request_id" : "r6",
-            "text" : "已在手机上同意,这场对话里不再问"
+            "text" : "已在手机上始终允许"
           }
         ],
         "has_pending" : true,
@@ -680,10 +680,10 @@
       "events" : [
         {
           "pending" : {
-            "conversationScope" : "「本次一直同意」会记到这场对话结束:任何应用的前台操作",
+            "alwaysScope" : "「始终允许」以后不再问:任何应用的前台操作",
             "createdAtMs" : "1000360000",
             "deadlineMs" : "1000362000",
-            "onceNotOffered" : true,
+            "onceAlsoRemembers" : true,
             "question" : "要用前台操作「访达」吗?会占用你的键盘鼠标,同意后这场对话里不再问",
             "requestId" : "r7",
             "taskId" : "t-1",
@@ -696,10 +696,10 @@
       "events_2" : [
         {
           "pending" : {
-            "conversationScope" : "「本次一直同意」会记到这场对话结束:任何应用的前台操作",
+            "alwaysScope" : "「始终允许」以后不再问:任何应用的前台操作",
             "createdAtMs" : "1000360000",
             "deadlineMs" : "1000362000",
-            "onceNotOffered" : true,
+            "onceAlsoRemembers" : true,
             "question" : "要用前台操作「访达」吗?会占用你的键盘鼠标,同意后这场对话里不再问",
             "requestId" : "r7",
             "taskId" : "t-1",
@@ -710,23 +710,23 @@
         }
       ],
       "events_2_b64" : [
-        "EuYBCgJyNxIDdC0xGhLmlbTnkIbkuIvovb3nm67lvZUiB2Rlc2t0b3AqX+imgeeUqOWJjeWPsOaTjeS9nOOAjOiuv+i+vuOAjeWQlz\/kvJrljaDnlKjkvaDnmoTplK7nm5jpvKDmoIcs5ZCM5oSP5ZCO6L+Z5Zy65a+56K+d6YeM5LiN5YaN6ZeuQMCQgd0DSJCggd0DUk\/jgIzmnKzmrKHkuIDnm7TlkIzmhI\/jgI3kvJrorrDliLDov5nlnLrlr7nor53nu5PmnZ865Lu75L2V5bqU55So55qE5YmN5Y+w5pON5L2cWAEggPHG3gM="
+        "EtQBCgJyNxIDdC0xGhLmlbTnkIbkuIvovb3nm67lvZUiB2Rlc2t0b3AqX+imgeeUqOWJjeWPsOaTjeS9nOOAjOiuv+i+vuOAjeWQlz\/kvJrljaDnlKjkvaDnmoTplK7nm5jpvKDmoIcs5ZCM5oSP5ZCO6L+Z5Zy65a+56K+d6YeM5LiN5YaN6ZeuOj3jgIzlp4vnu4jlhYHorrjjgI3ku6XlkI7kuI3lho3pl6465Lu75L2V5bqU55So55qE5YmN5Y+w5pON5L2cQMCQgd0DSJCggd0DYAEggPHG3gM="
       ],
       "events_b64" : [
-        "EuYBCgJyNxIDdC0xGhLmlbTnkIbkuIvovb3nm67lvZUiB2Rlc2t0b3AqX+imgeeUqOWJjeWPsOaTjeS9nOOAjOiuv+i+vuOAjeWQlz\/kvJrljaDnlKjkvaDnmoTplK7nm5jpvKDmoIcs5ZCM5oSP5ZCO6L+Z5Zy65a+56K+d6YeM5LiN5YaN6ZeuQMCQgd0DSJCggd0DUk\/jgIzmnKzmrKHkuIDnm7TlkIzmhI\/jgI3kvJrorrDliLDov5nlnLrlr7nor53nu5PmnZ865Lu75L2V5bqU55So55qE5YmN5Y+w5pON5L2cWAEggPHG3gM="
+        "EtQBCgJyNxIDdC0xGhLmlbTnkIbkuIvovb3nm67lvZUiB2Rlc2t0b3AqX+imgeeUqOWJjeWPsOaTjeS9nOOAjOiuv+i+vuOAjeWQlz\/kvJrljaDnlKjkvaDnmoTplK7nm5jpvKDmoIcs5ZCM5oSP5ZCO6L+Z5Zy65a+56K+d6YeM5LiN5YaN6ZeuOj3jgIzlp4vnu4jlhYHorrjjgI3ku6XlkI7kuI3lho3pl6465Lu75L2V5bqU55So55qE5YmN5Y+w5pON5L2cQMCQgd0DSJCggd0DYAEggPHG3gM="
       ],
-      "note" : "新挂一张:只问一次的卡(不出「放行」)"
+      "note" : "新挂一张:只问能不能用前台"
     },
     {
       "after" : {
         "endings" : [
           {
             "request_id" : "r1",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           {
             "request_id" : "r2",
-            "text" : "已在手机上放行"
+            "text" : "已在手机上允许"
           },
           {
             "request_id" : "r3",
@@ -738,15 +738,15 @@
           },
           {
             "request_id" : "r5",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           {
             "request_id" : "r6",
-            "text" : "已在手机上同意,这场对话里不再问"
+            "text" : "已在手机上始终允许"
           },
           {
             "request_id" : "r7",
-            "text" : "已同意这场对话里用前台"
+            "text" : "已在手机上允许"
           }
         ],
         "has_pending" : false,
@@ -757,11 +757,11 @@
       "events" : [
         {
           "resolved" : {
-            "decision" : "APPROVAL_DECISION_ALLOW_CONVERSATION",
+            "decision" : "APPROVAL_DECISION_ALLOW",
             "outcome" : "APPROVAL_OUTCOME_ANSWERED",
             "requestId" : "r7",
             "taskId" : "t-1",
-            "text" : "已同意这场对话里用前台"
+            "text" : "已在手机上允许"
           },
           "serverTimeMs" : "1003600000"
         }
@@ -769,33 +769,33 @@
       "events_2" : [
         {
           "resolved" : {
-            "decision" : "APPROVAL_DECISION_ALLOW_CONVERSATION",
+            "decision" : "APPROVAL_DECISION_ALLOW",
             "outcome" : "APPROVAL_OUTCOME_ANSWERED",
             "requestId" : "r7",
             "taskId" : "t-1",
-            "text" : "已同意这场对话里用前台"
+            "text" : "已在手机上允许"
           },
           "serverTimeMs" : "1003600000"
         }
       ],
       "events_2_b64" : [
-        "GjAKAnI3EgN0LTEYASAEKiHlt7LlkIzmhI\/ov5nlnLrlr7nor53ph4znlKjliY3lj7AggPHG3gM="
+        "GiQKAnI3EgN0LTEYASACKhXlt7LlnKjmiYvmnLrkuIrlhYHorrgggPHG3gM="
       ],
       "events_b64" : [
-        "GjAKAnI3EgN0LTEYASAEKiHlt7LlkIzmhI\/ov5nlnLrlr7nor53ph4znlKjliY3lj7AggPHG3gM="
+        "GiQKAnI3EgN0LTEYASACKhXlt7LlnKjmiYvmnLrkuIrlhYHorrgggPHG3gM="
       ],
-      "note" : "旧手机对它答「放行」:照收,按本次同意报"
+      "note" : "手机答「允许」:前台记到这场对话"
     },
     {
       "after" : {
         "endings" : [
           {
             "request_id" : "r1",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           {
             "request_id" : "r2",
-            "text" : "已在手机上放行"
+            "text" : "已在手机上允许"
           },
           {
             "request_id" : "r3",
@@ -807,15 +807,15 @@
           },
           {
             "request_id" : "r5",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           {
             "request_id" : "r6",
-            "text" : "已在手机上同意,这场对话里不再问"
+            "text" : "已在手机上始终允许"
           },
           {
             "request_id" : "r7",
-            "text" : "已同意这场对话里用前台"
+            "text" : "已在手机上允许"
           }
         ],
         "has_pending" : true,
@@ -826,7 +826,7 @@
       "events" : [
         {
           "pending" : {
-            "conversationScope" : "「本次一直同意」会记到这场对话结束:任何应用的前台操作、在终端里按回车。点「放行」:前台整场都同意,其余只这一次",
+            "alwaysScope" : "「始终允许」以后不再问:任何应用的前台操作、在终端里按回车",
             "createdAtMs" : "1000420000",
             "deadlineMs" : "1000422000",
             "onceAlsoRemembers" : true,
@@ -842,7 +842,7 @@
       "events_2" : [
         {
           "pending" : {
-            "conversationScope" : "「本次一直同意」会记到这场对话结束:任何应用的前台操作、在终端里按回车。点「放行」:前台整场都同意,其余只这一次",
+            "alwaysScope" : "「始终允许」以后不再问:任何应用的前台操作、在终端里按回车",
             "createdAtMs" : "1000420000",
             "deadlineMs" : "1000422000",
             "onceAlsoRemembers" : true,
@@ -856,23 +856,23 @@
         }
       ],
       "events_2_b64" : [
-        "Eq8CCgJyOBIDdC0xGhLmlbTnkIbkuIvovb3nm67lvZUiB2Rlc2t0b3AqVOimgeeUqOWJjeWPsOaTjeS9nOOAjOe7iOerr+OAjeWQlz\/lkIzmhI\/lkI7ov5nlnLrlr7nor53ph4zkuI3lho3pl6476KaB5oyJ5Zue6L2m5ZCXP0Cg5YTdA0jw9ITdA1KiAeOAjOacrOasoeS4gOebtOWQjOaEj+OAjeS8muiusOWIsOi\/meWcuuWvueivnee7k+adnzrku7vkvZXlupTnlKjnmoTliY3lj7Dmk43kvZzjgIHlnKjnu4jnq6\/ph4zmjInlm57ovabjgILngrnjgIzmlL7ooYzjgI065YmN5Y+w5pW05Zy66YO95ZCM5oSPLOWFtuS9meWPqui\/meS4gOasoWABIIDxxt4D"
+        "EuEBCgJyOBIDdC0xGhLmlbTnkIbkuIvovb3nm67lvZUiB2Rlc2t0b3AqVOimgeeUqOWJjeWPsOaTjeS9nOOAjOe7iOerr+OAjeWQlz\/lkIzmhI\/lkI7ov5nlnLrlr7nor53ph4zkuI3lho3pl6476KaB5oyJ5Zue6L2m5ZCXPzpV44CM5aeL57uI5YWB6K6444CN5Lul5ZCO5LiN5YaN6ZeuOuS7u+S9leW6lOeUqOeahOWJjeWPsOaTjeS9nOOAgeWcqOe7iOerr+mHjOaMieWbnui9pkCg5YTdA0jw9ITdA2ABIIDxxt4D"
       ],
       "events_b64" : [
-        "Eq8CCgJyOBIDdC0xGhLmlbTnkIbkuIvovb3nm67lvZUiB2Rlc2t0b3AqVOimgeeUqOWJjeWPsOaTjeS9nOOAjOe7iOerr+OAjeWQlz\/lkIzmhI\/lkI7ov5nlnLrlr7nor53ph4zkuI3lho3pl6476KaB5oyJ5Zue6L2m5ZCXP0Cg5YTdA0jw9ITdA1KiAeOAjOacrOasoeS4gOebtOWQjOaEj+OAjeS8muiusOWIsOi\/meWcuuWvueivnee7k+adnzrku7vkvZXlupTnlKjnmoTliY3lj7Dmk43kvZzjgIHlnKjnu4jnq6\/ph4zmjInlm57ovabjgILngrnjgIzmlL7ooYzjgI065YmN5Y+w5pW05Zy66YO95ZCM5oSPLOWFtuS9meWPqui\/meS4gOasoWABIIDxxt4D"
+        "EuEBCgJyOBIDdC0xGhLmlbTnkIbkuIvovb3nm67lvZUiB2Rlc2t0b3AqVOimgeeUqOWJjeWPsOaTjeS9nOOAjOe7iOerr+OAjeWQlz\/lkIzmhI\/lkI7ov5nlnLrlr7nor53ph4zkuI3lho3pl6476KaB5oyJ5Zue6L2m5ZCXPzpV44CM5aeL57uI5YWB6K6444CN5Lul5ZCO5LiN5YaN6ZeuOuS7u+S9leW6lOeUqOeahOWJjeWPsOaTjeS9nOOAgeWcqOe7iOerr+mHjOaMieWbnui9pkCg5YTdA0jw9ITdA2ABIIDxxt4D"
       ],
-      "note" : "新挂一张:含前台的合卡(点「放行」还会记住一部分)"
+      "note" : "新挂一张:含前台的合卡(点「允许」还会记住前台)"
     },
     {
       "after" : {
         "endings" : [
           {
             "request_id" : "r1",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           {
             "request_id" : "r2",
-            "text" : "已在手机上放行"
+            "text" : "已在手机上允许"
           },
           {
             "request_id" : "r3",
@@ -884,15 +884,15 @@
           },
           {
             "request_id" : "r5",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           {
             "request_id" : "r6",
-            "text" : "已在手机上同意,这场对话里不再问"
+            "text" : "已在手机上始终允许"
           },
           {
             "request_id" : "r7",
-            "text" : "已同意这场对话里用前台"
+            "text" : "已在手机上允许"
           },
           {
             "request_id" : "r8",
@@ -941,11 +941,11 @@
         "endings" : [
           {
             "request_id" : "r1",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           {
             "request_id" : "r2",
-            "text" : "已在手机上放行"
+            "text" : "已在手机上允许"
           },
           {
             "request_id" : "r3",
@@ -957,15 +957,15 @@
           },
           {
             "request_id" : "r5",
-            "text" : "已在 Mac 上放行"
+            "text" : "已在 Mac 上允许"
           },
           {
             "request_id" : "r6",
-            "text" : "已在手机上同意,这场对话里不再问"
+            "text" : "已在手机上始终允许"
           },
           {
             "request_id" : "r7",
-            "text" : "已同意这场对话里用前台"
+            "text" : "已在手机上允许"
           },
           {
             "request_id" : "r8",

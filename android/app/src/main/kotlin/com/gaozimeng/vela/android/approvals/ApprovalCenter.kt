@@ -17,11 +17,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** 回答之后给用户看的一句提示(空与错:说出了什么) */
 enum class ApprovalNotice {
-    /** `always_not_offered`:这次说不清范围,「始终允许」给不了;请求还挂着,可以再答 */
+    /** `always_not_offered`:高危,每次都问,没有「始终允许」;请求还挂着,可以再答 */
     AlwaysNotOffered,
-
-    /** `conversation_not_offered`:这张卡给不了「本次一直同意」;请求还挂着,可以再答 */
-    ConversationNotOffered,
 
     /** 超时重发也没答上:卡还在,可以再答 */
     AnswerFailed,
@@ -313,11 +310,6 @@ class ApprovalCenter(
                 ApprovalStream.AnswerOutcome.NotOffered -> {
                     holds.remove(requestId)
                     _notice.value = ApprovalNotice.AlwaysNotOffered
-                }
-
-                ApprovalStream.AnswerOutcome.ConversationNotOffered -> {
-                    holds.remove(requestId)
-                    _notice.value = ApprovalNotice.ConversationNotOffered
                 }
 
                 ApprovalStream.AnswerOutcome.Failed -> {

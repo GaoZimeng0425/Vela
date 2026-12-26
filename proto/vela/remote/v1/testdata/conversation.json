@@ -55,7 +55,7 @@
                 "mode" : "PERMISSION_MODE_STANDARD"
               },
               {
-                "detail" : "要确认的动作也不问,只有改 Vela 自己的配置还问",
+                "detail" : "只有高危动作才问,其余直接做",
                 "label" : "自动放行",
                 "mode" : "PERMISSION_MODE_AUTO_APPROVE"
               }
@@ -164,7 +164,7 @@
         }
       ],
       "events_b64" : [
-        "CuUFCgwKAmMxEgZib290LTESQQgCEiQKGOafpeS4gOS4i+acgOi\/keeahOaPkOS6pBAGGgbmiYvmnLpSEwgCEAIqDRABGgnlt7LlpITnkIZYwIQ9En4IAyJbCgJjMRIOc2VhcmNoX2hpc3RvcnkaD+acgOi\/keeahOaPkOS6pCACKifmnIDov5HkuInnrJTpg73mmK\/miYvmnLrpgaXmjqfnmoTmlLnliqgyCee\/u+iusOW9lVIdCAMQAhgDIhUIAxIP5bey5p+l6ZiFIDIg6aG5GAESZggEIkMKAmMyEg5zZWFyY2hfaGlzdG9yeRoS5rKh5o6o6YCB55qE5o+Q5LqkIAIqDOmDveaOqOmAgeS6hjIJ57+76K6w5b2VUh0IAxACGAMiFQgDEg\/lt7Lmn6XpmIUgMiDpobkYARJHCAUaOQo35pyA6L+R5LiJ56yU6YO95piv5omL5py66YGl5o6n55qE5pS55YqoLOmDveW3suaOqOmAgeOAglIECAIQAljAhD0SLwgGEhIKBuiwouiwohAGGgbmiYvmnLpSEwgCEAYqDRABGgnlt7LlpITnkIZYwIQ9EhwIBxoOCgzkuI3lrqLmsJTjgIJSBAgCEAZYwIQ9GAEwATgBQl4IAxIM5Y+q6K+76KeE5YiSGkzlj6rnnIvlsY\/luZXjgIHor7vlm77jgIHmn6Xmjqfku7bjgIHmn6XlupTnlKjjgIHmiZPlvIDlupTnlKgs5Yir55qE6YO95LiN5YGaQjoIARIG5qCH5YeGGi7opoHnoa7orqTnmoTliqjkvZzlvLnlrqHmibnljaEs5YW25L2Z55u05o6l5YGaQlIIAhIM6Ieq5Yqo5pS+6KGMGkDopoHnoa7orqTnmoTliqjkvZzkuZ\/kuI3pl64s5Y+q5pyJ5pS5IFZlbGEg6Ieq5bex55qE6YWN572u6L+Y6ZeuSgcIARID5L2OSgcIAhID6auYSgoIAxIG5pyA5aSn"
+        "Cs0FCgwKAmMxEgZib290LTESQQgCEiQKGOafpeS4gOS4i+acgOi\/keeahOaPkOS6pBAGGgbmiYvmnLpSEwgCEAIqDRABGgnlt7LlpITnkIZYwIQ9En4IAyJbCgJjMRIOc2VhcmNoX2hpc3RvcnkaD+acgOi\/keeahOaPkOS6pCACKifmnIDov5HkuInnrJTpg73mmK\/miYvmnLrpgaXmjqfnmoTmlLnliqgyCee\/u+iusOW9lVIdCAMQAhgDIhUIAxIP5bey5p+l6ZiFIDIg6aG5GAESZggEIkMKAmMyEg5zZWFyY2hfaGlzdG9yeRoS5rKh5o6o6YCB55qE5o+Q5LqkIAIqDOmDveaOqOmAgeS6hjIJ57+76K6w5b2VUh0IAxACGAMiFQgDEg\/lt7Lmn6XpmIUgMiDpobkYARJHCAUaOQo35pyA6L+R5LiJ56yU6YO95piv5omL5py66YGl5o6n55qE5pS55YqoLOmDveW3suaOqOmAgeOAglIECAIQAljAhD0SLwgGEhIKBuiwouiwohAGGgbmiYvmnLpSEwgCEAYqDRABGgnlt7LlpITnkIZYwIQ9EhwIBxoOCgzkuI3lrqLmsJTjgIJSBAgCEAZYwIQ9GAEwATgBQl4IAxIM5Y+q6K+76KeE5YiSGkzlj6rnnIvlsY\/luZXjgIHor7vlm77jgIHmn6Xmjqfku7bjgIHmn6XlupTnlKjjgIHmiZPlvIDlupTnlKgs5Yir55qE6YO95LiN5YGaQjoIARIG5qCH5YeGGi7opoHnoa7orqTnmoTliqjkvZzlvLnlrqHmibnljaEs5YW25L2Z55u05o6l5YGaQjoIAhIM6Ieq5Yqo5pS+6KGMGijlj6rmnInpq5jljbHliqjkvZzmiY3pl64s5YW25L2Z55u05o6l5YGaSgcIARID5L2OSgcIAhID6auYSgoIAxIG5pyA5aSn"
       ],
       "note" : "开流:首条是整份,只带末尾一页,前面还有",
       "open" : {
@@ -1088,7 +1088,7 @@
                 "mode" : "PERMISSION_MODE_STANDARD"
               },
               {
-                "detail" : "要确认的动作也不问,只有改 Vela 自己的配置还问",
+                "detail" : "只有高危动作才问,其余直接做",
                 "label" : "自动放行",
                 "mode" : "PERMISSION_MODE_AUTO_APPROVE"
               }
@@ -1108,7 +1108,7 @@
         }
       ],
       "events_b64" : [
-        "CtUCCgwKAmMyEgZib290LTESMwj8\/\/\/\/\/\/\/\/\/\/8BKiIKIOW3suWIh+WbniDku4rlpKkgMTE6NDIg55qE5a+56K+dUgIIATACOAFCXggDEgzlj6ror7vop4TliJIaTOWPqueci+Wxj+W5leOAgeivu+WbvuOAgeafpeaOp+S7tuOAgeafpeW6lOeUqOOAgeaJk+W8gOW6lOeUqCzliKvnmoTpg73kuI3lgZpCOggBEgbmoIflh4YaLuimgeehruiupOeahOWKqOS9nOW8ueWuoeaJueWNoSzlhbbkvZnnm7TmjqXlgZpCUggCEgzoh6rliqjmlL7ooYwaQOimgeehruiupOeahOWKqOS9nOS5n+S4jemXrizlj6rmnInmlLkgVmVsYSDoh6rlt7HnmoTphY3nva7ov5jpl65KBwgBEgPkvY5KBwgCEgPpq5hKCggDEgbmnIDlpKc="
+        "Cr0CCgwKAmMyEgZib290LTESMwj8\/\/\/\/\/\/\/\/\/\/8BKiIKIOW3suWIh+WbniDku4rlpKkgMTE6NDIg55qE5a+56K+dUgIIATACOAFCXggDEgzlj6ror7vop4TliJIaTOWPqueci+Wxj+W5leOAgeivu+WbvuOAgeafpeaOp+S7tuOAgeafpeW6lOeUqOOAgeaJk+W8gOW6lOeUqCzliKvnmoTpg73kuI3lgZpCOggBEgbmoIflh4YaLuimgeehruiupOeahOWKqOS9nOW8ueWuoeaJueWNoSzlhbbkvZnnm7TmjqXlgZpCOggCEgzoh6rliqjmlL7ooYwaKOWPquaciemrmOWNseWKqOS9nOaJjemXrizlhbbkvZnnm7TmjqXlgZpKBwgBEgPkvY5KBwgCEgPpq5hKCggDEgbmnIDlpKc="
       ],
       "note" : "重开:新的一场,整份换掉",
       "open" : {

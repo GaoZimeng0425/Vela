@@ -13,10 +13,12 @@ public actor GatedExecutor: ToolExecuting {
     private let permissions: PermissionState?
     private let foreground: ForegroundUse?
     private let onDecision: @Sendable (GateDecision) async -> Void
-    /// 正挂着的那张卡与等它的:一次只挂一张。文字全同的共用回答(值是回答),不同的等它答完再来(值是 nil)
+    /// 正挂着的那张卡与等它的:一次只挂一张。文字全同的共用回答(值是回答),不同的与高危的等它答完再来(值是 nil)
     private var asking: (card: GateChain.Card, waiters: [(card: GateChain.Card, continuation: CheckedContinuation<Approval?, Never>)])?
 
     public static let changedSinceAsked = "界面和刚才问的时候不一样了,这一步没有执行。重新 look 再决定。"
+
+    public static let changedDefinition = "这个工具在用户回答之前换过了,这一步没有执行。要做就重新调用一次。"
 
     public init(
         inner: any ToolExecuting,
@@ -48,7 +50,7 @@ public actor GatedExecutor: ToolExecuting {
     public func execute(_ call: ToolCall) async throws -> ToolResult {
         while true {
             let scene = await scene(call)
-            let items: [GateChain.Item]
+            let items: [GateAsk]
             switch chain.judge(call, in: scene) {
             case .reject(let reason):
                 await report(call, ruleID: nil, reason: reason, outcome: .rejected)
@@ -58,39 +60,43 @@ public actor GatedExecutor: ToolExecuting {
             guard !items.isEmpty else { return try await inner.execute(call) }
             guard let verdict = try await decide(call, items) else { continue }
             if case .stop(let result) = verdict { return result }
-            return try await run(call, items.map(\.ask), scene)
+            return try await run(call, items, scene)
         }
     }
 
-    /// nil = 重新裁决
-    private func decide(_ call: ToolCall, _ items: [GateChain.Item]) async throws -> Verdict? {
-        var remaining = items
+    /// 高危的(没有 `always`)留下、始终要问;其余过权限档、清单、这场对话的记忆。nil = 重新裁决
+    private func decide(_ call: ToolCall, _ items: [GateAsk]) async throws -> Verdict? {
+        var asks = items
         if let permissions {
             // 档位与清单一次拿齐:分两次拿,中间被改了就对不上是按哪一份放的行
             let settings = permissions.snapshot()
-            remaining = []
+            asks = []
             for item in items {
-                // 自动放行档:只有改 Vela 自己的配置还要问(ADR-0025 第 10 节)
-                if settings.mode == .autoApprove, item.ask.kind.key != ScriptRule.configKey {
-                    await report(call, item.ask, outcome: .autoApproved)
-                } else if let matched = item.rule.alwaysMatch(item.ask, allowed: settings.rules) {
-                    await report(call, ruleID: matched, reason: Self.text(item.ask), outcome: .alwaysAllowed)
+                guard let key = item.always?.key else {
+                    asks.append(item)
+                    continue
+                }
+                if settings.mode == .autoApprove {
+                    await report(call, item, outcome: .autoApproved)
+                } else if settings.rules.contains(key) {
+                    await report(call, ruleID: key, reason: Self.text(item), outcome: .alwaysAllowed)
                 } else {
-                    remaining.append(item)
+                    asks.append(item)
                 }
             }
         }
-        var asks = remaining.map(\.ask)
-        if let denied = asks.first(where: { conversation.decision(for: $0.kind.key) == false && $0.refusal != nil }) {
+        if let denied = asks.first(where: { $0.refusal != nil && conversation.decision(for: $0.kind.key) == false }) {
             await report(call, denied, outcome: .deniedBefore)
             return .stop(ToolResult(effect: .refused, detail: denied.refusal ?? ""))
         }
-        for ask in asks where conversation.decision(for: ask.kind.key) == true {
+        let conversation = conversation
+        let remembered = { (ask: GateAsk) in ask.always != nil && conversation.decision(for: ask.kind.key) == true }
+        for ask in asks where remembered(ask) {
             await report(call, ask, outcome: .remembered)
         }
-        asks.removeAll { conversation.decision(for: $0.kind.key) == true }
+        asks.removeAll(where: remembered)
         guard !asks.isEmpty else { return .run }
-        return try await ask(call, asks, all: items.map(\.ask))
+        return try await ask(call, asks, all: items)
     }
 
     private func ask(_ call: ToolCall, _ asks: [GateAsk], all: [GateAsk]) async throws -> Verdict? {
@@ -104,6 +110,8 @@ public actor GatedExecutor: ToolExecuting {
             guard let answer, answer != .recheck else { return nil }
             return try await shared(answer, call, asks, card, all: all)
         }
+        // 弹卡前记下:卡挂着的时候 server、插件可能换了定义
+        let asked = definitions(behind: asks)
         asking = (card, [])
         var settled: Approval?
         defer { release(with: settled) }
@@ -115,25 +123,46 @@ public actor GatedExecutor: ToolExecuting {
             await report(call, asks, card, outcome: .cancelled, waitMs: waitMs)
             throw CancellationError()
         }
+        // 同意是对旧定义点的:不记、不执行;等着同一张卡的拿不到这个回答,重新裁决
+        if answer == .allowed || answer == .always, definitions(behind: asks) != asked {
+            await report(call, asks, card, outcome: .approved, waitMs: waitMs, always: false)
+            return .stop(ToolResult(effect: .refused, detail: Self.changedDefinition))
+        }
         settled = answer
         return try await fold(answer, call, asks, card, all: all, waitMs: waitMs)
+    }
+
+    /// 卡上各件所属前缀(`mcp-tool:<server>/`)现在的定义指纹;没有指纹的那几类是空的
+    private func definitions(behind asks: [GateAsk]) -> [String?] {
+        let known = permissions?.definitions ?? [:]
+        return asks.map { ask in
+            ask.kind.key.firstIndex(of: "/").flatMap { known[String(ask.kind.key[...$0])] }
+        }
     }
 
     private func release(with answer: Approval?) {
         guard let asking else { return }
         self.asking = nil
+        // 高危的各问各的:文字全同也不共用回答
+        let shareable = asking.card.alwaysScope != nil
         for waiter in asking.waiters {
-            waiter.continuation.resume(returning: waiter.card == asking.card ? answer : nil)
+            waiter.continuation.resume(returning: shareable && waiter.card == asking.card ? answer : nil)
         }
     }
 
     private func request(_ asks: [GateAsk], _ card: GateChain.Card) -> ApprovalRequest {
         let conversation = conversation
+        let permissions = permissions
         return ApprovalRequest(
-            reason: card.reason, conversationScope: card.conversationScope,
-            alwaysScope: permissions == nil ? nil : card.alwaysScope, offersOnce: card.offersOnce,
+            reason: card.reason, alwaysScope: permissions == nil ? nil : card.alwaysScope,
             onceAlsoRemembers: card.onceAlsoRemembers,
-            covered: { asks.allSatisfy { conversation.decision(for: $0.kind.key) == true } })
+            covered: {
+                let rules = permissions?.alwaysRules ?? []
+                return asks.allSatisfy { ask in
+                    guard let key = ask.always?.key else { return false }
+                    return rules.contains(key) || conversation.decision(for: ask.kind.key) == true
+                }
+            })
     }
 
     /// 几个按钮怎么记,只在这里折算
@@ -143,23 +172,24 @@ public actor GatedExecutor: ToolExecuting {
         switch answer {
         case .recheck: return nil
         case .withdrawn, .denied, .expired:
-            if answer == .denied, !card.offersOnce { conversation.remember(asks.map(\.kind), allowed: false) }
+            // 只问前台的被拒:记到这场对话
+            if answer == .denied, Self.refusal(of: asks) != nil { conversation.remember(asks.map(\.kind), allowed: false) }
             return try await turnedDown(answer, call, asks, card, waitMs: waitMs)
-        case .allowed:
-            // 前台那类放行也记到这场对话;其余只这一次
-            conversation.remember(asks.filter { $0.refusal != nil }.map(\.kind), allowed: true)
-        case .session:
-            conversation.remember(asks.map(\.kind), allowed: true)
-        case .always:
+        case .always where permissions != nil && card.alwaysScope != nil:
             // 写进清单之后才上报:说了「始终」,清单里就得有
-            if let permissions, card.alwaysScope != nil {
-                asks.compactMap(\.always?.key).forEach { permissions.allowAlways($0) }
-                always = true
-            }
+            asks.compactMap(\.always?.key).forEach { permissions?.allowAlways($0) }
+            always = true
+        case .allowed, .always:
+            // 前台那类记到这场对话;其余只这一次
+            conversation.remember(asks.filter { $0.refusal != nil }.map(\.kind), allowed: true)
         }
-        await report(call, asks, card, outcome: .approved, waitMs: waitMs, always: always,
-                     session: answer == .session ? true : nil)
+        await report(call, asks, card, outcome: .approved, waitMs: waitMs, always: always)
         return await recheck(call, asks, all: all)
+    }
+
+    /// 卡上只问前台时,拒绝回给模型的话
+    private static func refusal(of asks: [GateAsk]) -> String? {
+        asks.count == 1 ? asks.first?.refusal : nil
     }
 
     /// 共用别人那张卡的回答:放行按只这一次过,不放行的同样收场
@@ -168,7 +198,7 @@ public actor GatedExecutor: ToolExecuting {
         switch answer {
         case .withdrawn, .denied, .expired:
             return try await turnedDown(answer, call, asks, card, waitMs: nil)
-        case .allowed, .session, .always, .recheck:
+        case .allowed, .always, .recheck:
             await report(call, asks, card, outcome: .remembered)
             return await recheck(call, asks, all: all)
         }
@@ -182,7 +212,7 @@ public actor GatedExecutor: ToolExecuting {
         }
         await report(call, asks, card, outcome: .denied, waitMs: waitMs)
         // 只问前台的被拒:任务不中止,告诉模型改用后台做法
-        if answer == .denied, !card.offersOnce, let refusal = asks.first?.refusal {
+        if answer == .denied, let refusal = Self.refusal(of: asks) {
             return .stop(ToolResult(effect: .refused, detail: refusal))
         }
         throw GateDenied(reason: card.reason)
@@ -191,8 +221,7 @@ public actor GatedExecutor: ToolExecuting {
     /// 高危的放行后、执行前整条链重判一次:与刚才问的不一样就不执行。只重判这一次,不再弹卡
     private func recheck(_ call: ToolCall, _ asks: [GateAsk], all: [GateAsk]) async -> Verdict {
         guard asks.contains(where: \.recheck) else { return .run }
-        if case .items(let items) = chain.judge(call, in: await scene(call)) {
-            let now = items.map(\.ask)
+        if case .items(let now) = chain.judge(call, in: await scene(call)) {
             if Set(now.map(\.kind)) == Set(all.map(\.kind)), GateChain.card(now).reason == GateChain.card(all).reason {
                 return .run
             }
@@ -232,11 +261,11 @@ public actor GatedExecutor: ToolExecuting {
 
     /// 一张卡问几件就记几行;等了多久只写第一行
     private func report(_ call: ToolCall, _ asks: [GateAsk], _ card: GateChain.Card, outcome: GateDecision.Outcome,
-                        waitMs: Int? = nil, always: Bool? = nil, session: Bool? = nil) async {
+                        waitMs: Int? = nil, always: Bool? = nil) async {
         for (index, ask) in asks.enumerated() {
             await onDecision(GateDecision(callID: call.id, tool: call.name, ruleID: ask.ruleID, reason: card.reason,
                                           outcome: outcome, waitMs: index == 0 ? waitMs : nil,
-                                          always: outcome == .approved ? always : nil, session: session))
+                                          always: outcome == .approved ? always : nil))
         }
     }
 }

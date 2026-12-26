@@ -1,3 +1,4 @@
+import AgentCore
 import EventCore
 import Foundation
 import MCPServer
@@ -14,7 +15,8 @@ extension PluginMounting {
     }
 
     /// 组装根用的接线
-    static func live(hub: EventHub, secrets: SecretMasker, chat: @escaping @Sendable (String) -> Void) -> PluginMounting {
+    static func live(hub: EventHub, secrets: SecretMasker, permissions: PermissionState,
+                     chat: @escaping @Sendable (String) -> Void) -> PluginMounting {
         PluginMounting(Parts(
             root: VelaHome.url("plugins"), home: FileManager.default.homeDirectoryForCurrentUser,
             environment: { await processEnvironment() },
@@ -25,7 +27,8 @@ extension PluginMounting {
             notice: chat,
             reveal: { await reveal($0, with: secrets) },
             screen: { await screen($0, with: secrets) },
-            redact: { secrets.redactForDisk($0) }))
+            redact: { secrets.redactForDisk($0) },
+            permissions: permissions))
     }
 
     /// 交给服务之前把参数里的密钥引用换成真值;缺一个就不交

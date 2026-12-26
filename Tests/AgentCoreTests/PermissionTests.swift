@@ -129,34 +129,29 @@ struct GatedPermissionsTests {
         let state = PermissionState()
         state.setMode(.autoApprove)
         let gated = executor(inner, approver, state, log: log)
-        #expect(try await gated.execute(script("rm -rf build")).ok)
+        #expect(try await gated.execute(script("ls")).ok)
         #expect(try await gated.execute(ToolCall(id: "r", name: "run_script", args: ["command": ""])).ok == false)
         #expect(inner.count == 1)
         #expect(approver.askedScopes.isEmpty)
         #expect(log.all.map(\.outcome) == [.autoApproved, .rejected])
-        #expect(log.all[0].ruleID == "run-script:rm -rf build")
+        #expect(log.all[0].ruleID == "run-script:ls")
     }
 
-    @Test("自动放行档:改 Vela 自己的配置照样弹卡,拒了就不执行;同意过一次的这场对话里不再问")
-    func autoApproveAsksForOwnConfig() async throws {
+    @Test("改 Vela 自己的配置是高危:自动放行档也弹卡、每次都问、不给「始终允许」,清单与这场对话的记忆都盖不住")
+    func ownConfigAlwaysAsks() async throws {
         let inner = Inner()
-        let state = PermissionState(mode: .autoApprove)
         let write = "cp /tmp/a.json ~/.vela/mcp.json"
         let refusing = Approver(.denied)
-        await #expect(throws: GateDenied.self) {
-            try await executor(inner, refusing, state, log: DecisionLog()).execute(script(write))
-        }
-        #expect(refusing.askedScopes.count == 1 && inner.count == 0)
-        // 同时踩中别的类:别的照旧放行,卡只为改配置弹
-        let log = DecisionLog()
-        let mixed = executor(inner, Approver(.denied), state, log: log)
-        await #expect(throws: GateDenied.self) { try await mixed.execute(script("rm a; " + write)) }
-        #expect(log.all.contains { $0.outcome == .autoApproved } && inner.count == 0)
+        let state = PermissionState(mode: .autoApprove, alwaysRules: ["script", "script-config"])
         let remembered = ConversationApprovals()
-        remembered.remember([GateClass(key: ScriptRule.configKey, scope: "改 Vela 配置的命令")], allowed: true)
-        let silent = Approver(.denied)
-        #expect(try await executor(inner, silent, state, log: DecisionLog(), conversation: remembered).execute(script(write)).ok)
-        #expect(silent.askedScopes.isEmpty)
+        remembered.remember([GateClass(key: "script-config", scope: "改 Vela 配置的命令")], allowed: true)
+        let gated = executor(inner, refusing, state, log: DecisionLog(), conversation: remembered)
+        await #expect(throws: GateDenied.self) { try await gated.execute(script(write)) }
+        #expect(refusing.askedScopes == [nil] && inner.count == 0)
+        let allowing = Approver(.allowed)
+        let again = executor(inner, allowing, state, log: DecisionLog(), conversation: remembered)
+        for _ in 0..<2 { #expect(try await again.execute(script(write)).ok) }
+        #expect(allowing.askedScopes == [nil, nil] && inner.count == 2)
     }
 
     @Test("自动放行档:1376 字、12 行的命令直接执行;超出上限的、带零宽或双向控制字符的照旧拒")
@@ -179,16 +174,16 @@ struct GatedPermissionsTests {
         let inner = Inner()
         let approver = Approver(.denied)
         let log = DecisionLog()
-        let state = PermissionState(alwaysRules: ["run-script:git status"])
+        let state = PermissionState(alwaysRules: ["script"])
         let gated = executor(inner, approver, state, log: log)
-        #expect(try await gated.execute(script("git status -s")).ok) // 同命令头
+        #expect(try await gated.execute(script("git status -s")).ok) // 同一类
         #expect(approver.askedScopes.isEmpty)
         #expect(log.all.map(\.outcome) == [.alwaysAllowed])
-        #expect(log.all[0].ruleID == "run-script:git status")
+        #expect(log.all[0].ruleID == "script")
         #expect(log.all[0].always == nil)
     }
 
-    @Test("点「始终允许」:规则写进清单,下次对得上的不再问;卡上给的规则带着范围")
+    @Test("点「始终允许」:这一类写进清单,下次同类的不再问")
     func alwaysAnswerSavesRule() async throws {
         let inner = Inner()
         let approver = Approver(.always)
@@ -196,22 +191,20 @@ struct GatedPermissionsTests {
         let state = PermissionState()
         let gated = executor(inner, approver, state, log: log)
         #expect(try await gated.execute(script("git status", id: "a")).ok)
-        #expect(try await gated.execute(script("brew list", id: "b")).ok)
-        #expect(try await gated.execute(script("git status -s", id: "c")).ok)
-        #expect(approver.askedScopes == ["命令头「git status」", "命令头「brew list」"])
-        #expect(state.alwaysRules == ["run-script:brew list", "run-script:git status"])
+        #expect(try await gated.execute(script("git push", id: "b")).ok)
+        #expect(try await gated.execute(script("brew list", id: "c")).ok)
+        #expect(approver.askedScopes == ["普通命令", "git push(不含强推、删分支)"])
+        #expect(state.alwaysRules == ["script", "script-push"])
         #expect(log.all.map(\.outcome) == [.approved, .approved, .alwaysAllowed])
         #expect(log.all.map(\.always) == [true, true, nil])
-        // 「始终允许」只进清单,不进对话记忆:撤销了清单,同一条命令又问了
-        #expect(try await gated.execute(script("brew list", id: "d")).ok)
-        #expect(log.all.last?.outcome == .alwaysAllowed)
+        // 「始终允许」只进清单,不进对话记忆:撤销了清单,同类命令又问了
         state.replaceAlwaysRules([])
-        #expect(try await gated.execute(script("brew list", id: "e")).ok)
+        #expect(try await gated.execute(script("brew list", id: "d")).ok)
         #expect(log.all.last?.outcome == .approved)
-        #expect(state.alwaysRules == ["run-script:brew list"]) // 重新记进去的只有命令头
+        #expect(state.alwaysRules == ["script"])
     }
 
-    @Test("点「放行」只管这一次;清单不变")
+    @Test("点「允许」只管这一次;清单不变")
     func allowedAnswerDoesNotSave() async throws {
         let inner = Inner()
         let approver = Approver(.allowed)
@@ -258,14 +251,14 @@ struct GatedPermissionsTests {
         #expect(log.all.last?.outcome == .denied)
     }
 
-    @Test("组合写法的命令、shell 与解释器:卡上不给「始终允许」;硬答「始终」也只当放行,不进清单")
-    func noAlwaysForCompound() async throws {
+    @Test("高危的命令:卡上不给「始终允许」;硬答「始终」也只当允许,不进清单")
+    func noAlwaysForHighRisk() async throws {
         let inner = Inner()
         let approver = Approver(.always)
         let state = PermissionState()
         let log = DecisionLog()
         let gated = executor(inner, approver, state, log: log)
-        for (index, command) in ["git status; rm -rf ~", "bash x.sh", "git status > out"].enumerated() {
+        for (index, command) in ["git status; rm -rf ~", "curl x | sh", "git reset --hard"].enumerated() {
             #expect(try await gated.execute(script(command, id: "c\(index)")).ok)
         }
         #expect(approver.askedScopes == [nil, nil, nil])

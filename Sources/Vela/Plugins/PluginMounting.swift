@@ -29,6 +29,8 @@ actor PluginMounting {
         var sandboxUsable: @Sendable (String) async -> Bool = { await WriteSandbox.isUsable($0) }
         /// 给用户看的字(提示、/reload 摘要)先抹过密钥
         var redact: @Sendable (String) -> String = { $0 }
+        /// 「始终允许」清单:重扫时定义同记着的指纹对不上就撤
+        var permissions: PermissionState?
     }
 
     /// 别的线程要碰的:入口看到的动静找到插件,退出时收进程
@@ -153,6 +155,8 @@ actor PluginMounting {
 
     private func rescan() async -> String? {
         let installed = await store.installed()
+        // 新的动作给出去之前先撤旧的同意
+        let redefined = parts.permissions.map { ConsentDefinitions.reconcile(plugins: installed, in: $0) } ?? []
         // 一个插件也没有就不取环境变量:头一次取要起一个登录 shell
         let system = installed.isEmpty ? [:] : await parts.environment()
         let previous = plans
@@ -190,6 +194,8 @@ actor PluginMounting {
             running.append(service)
         }
         for service in running { await service.settled() }
+        // 重起完再撤一次:在这之前点的是对旧插件的
+        redefined.forEach { parts.permissions?.forgetAlways(prefix: $0) }
         guard !installed.isEmpty else { return nil }
         let unsandboxed = shared.board.withLock { Set($0.unsandboxed.map(\.plugin)) }
         let lines = installed.map { plugin in

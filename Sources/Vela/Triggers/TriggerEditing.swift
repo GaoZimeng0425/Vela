@@ -91,6 +91,7 @@ struct ScheduleDraft: Equatable {
     enum Kind: String, CaseIterable, Identifiable {
         case daily = "每天"
         case interval = "每隔"
+        case once = "一次"
 
         var id: String { rawValue }
     }
@@ -114,8 +115,14 @@ struct ScheduleDraft: Equatable {
     /// 「每隔多少」输入框的原文
     var countText: String
     var unit: Unit
+    /// 「一次」的那一天
+    var day: ScheduleDay
+    /// 打开表单时的时间表;新加的是 nil
+    private let originalSpec: ScheduleSpec?
 
-    init(existing: ScheduleTrigger? = nil) {
+    init(existing: ScheduleTrigger? = nil, now: Date = Date(), calendar: Calendar = .current) {
+        originalSpec = existing?.spec
+        day = ScheduleDay(now, calendar: calendar)
         original = existing?.name
         name = existing?.name ?? ""
         title = existing?.title ?? ""
@@ -135,6 +142,14 @@ struct ScheduleDraft: Equatable {
             hour = 9
             minute = 0
             weekdays = []
+        case .once(let day, let hour, let minute)?:
+            kind = .once
+            self.day = day
+            self.hour = hour
+            self.minute = minute
+            weekdays = []
+            countText = "30"
+            unit = .minutes
         case nil:
             kind = .daily
             hour = 9
@@ -143,6 +158,17 @@ struct ScheduleDraft: Equatable {
             countText = "30"
             unit = .minutes
         }
+        // 原来不是一次性的:日期默认取这个时刻下一次到的那天,换到「一次」时不落在过去
+        if existing?.spec.isOnce != true,
+           let next = ScheduleSpec.daily(hour: hour, minute: minute, weekdays: []).nextSlot(after: now, calendar: calendar) {
+            day = ScheduleDay(next, calendar: calendar)
+        }
+    }
+
+    /// 时间表改了却没有下一次(一次性的时刻已经过了):不能存。没动时间的已结束项照样能改别的
+    func timeProblems(now: Date, calendar: Calendar) -> [String] {
+        guard let spec, spec != originalSpec, spec.isOnce, spec.nextSlot(after: now, calendar: calendar) == nil else { return [] }
+        return ["这个时刻已经过了,不会响:改成将来的时刻"]
     }
 
     var trimmedTitle: String? {
@@ -160,6 +186,8 @@ struct ScheduleDraft: Equatable {
             guard let count = Int(countText.trimmingCharacters(in: .whitespacesAndNewlines)),
                   (0...ScheduleSpec.maximumMinutes).contains(count) else { return nil }
             return .every(minutes: count * (unit == .hours ? 60 : 1))
+        case .once:
+            return .once(day, hour: hour, minute: minute)
         }
     }
 
@@ -168,7 +196,11 @@ struct ScheduleDraft: Equatable {
                                    instruction: instruction, spec: spec ?? .every(minutes: 0))
         var config = config
         if let original, let index = config.schedules.firstIndex(where: { $0.name == original }) {
-            config.schedules[index] = item
+            // 表单上没有的两项照文件里此刻的:暂停、谁建的
+            var replaced = item
+            replaced.paused = config.schedules[index].paused
+            replaced.byAgent = config.schedules[index].byAgent
+            config.schedules[index] = replaced
         } else {
             config.schedules.append(item)
         }
@@ -184,6 +216,8 @@ extension ScheduleSpec {
             "\(Self.days(weekdays)) \(String(format: "%02d:%02d", hour, minute))"
         case .every(let minutes):
             minutes % 60 == 0 ? "每 \(minutes / 60) 小时" : "每 \(minutes) 分钟"
+        case .once(let day, let hour, let minute):
+            "\(day.month) 月 \(day.day) 日 \(String(format: "%02d:%02d", hour, minute)) 一次"
         }
     }
 

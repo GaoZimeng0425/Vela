@@ -46,6 +46,10 @@ public enum ToolActivity {
         "search_history": ("翻记录", ["query", "entry", "task_id", "from"]),
         "save_note": ("记下", ["text", "delete"]),
         "load_skill": ("读技能", ["name"]),
+        "schedule_create": ("建定时", ["title", "name"]),
+        "schedule_list": ("查定时", []),
+        "schedule_view": ("看定时", ["name"]),
+        "schedule_edit": ("改定时", ["title", "name"]),
     ]
 
     /// 动作按走到哪了变形时用的动词,只列与动作名不同的
@@ -203,7 +207,7 @@ enum SearchCommand {
 
     /// find 带上 `-delete`、`-exec`、`-fprint` 这些就不是只读的了
     private static func onlyReads(_ stage: Stage) -> Bool {
-        readers.contains(program(stage)) && !stage.words.contains { ScriptHead.dangerousOptions.contains($0) || $0.hasPrefix("-fprint") || $0 == "-fls" }
+        readers.contains(program(stage)) && !stage.words.contains { CommandTables.dangerousOptions.contains($0) || $0.hasPrefix("-fprint") || $0 == "-fls" }
     }
 
     /// 按管道切成几段、每段切成词;带别的 shell 写法的(`;` `&` 换行、括号、重定向、命令替换)返回 nil。
