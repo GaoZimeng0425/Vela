@@ -102,6 +102,50 @@ struct PluginUpdateTests {
         await fixture.finish()
     }
 
+    @Test("拉取不占队:期间关得掉、移得掉,第二次更新说正在更新;落地时发现仓库没了就说")
+    func removedWhileFetching() async throws {
+        let remote = try await Remote()
+        try await remote.commit(note: "1")
+        // 替身 git:flag 在就先等着(最多 10 秒)
+        let (git, flag) = (remote.url.appendingPathComponent("slow-git"), remote.url.appendingPathComponent("flag"))
+        let script = """
+        #!/bin/sh
+        i=0; while [ -f "\(flag.path)" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done
+        exec /usr/bin/git "$@"
+        """
+        try Data(script.utf8).write(to: git)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: git.path)
+        var fetcher = remote.fetcher
+        fetcher.git.executable = git.path
+        let fixture = try await PluginFixture(fetcher: fetcher)
+        _ = try await fixture.mounting.add("o/r").get()
+        let fingerprint = await fixture.mounting.overview().first?.plugins.first?.fingerprint
+        try await fixture.mounting.save(PluginEdit(values: [:], agents: [], approves: fingerprint), plugin: "a").get()
+        try await remote.commit(note: "2")
+        try Data().write(to: flag)
+        let finished = PluginCollected<String>()
+        let (mounting, id) = (fixture.mounting, id)
+        let update = Task {
+            let result = await mounting.update(id)
+            finished.add("done")
+            return result
+        }
+        // 等它真的开始拉:临时目录出现了
+        #expect(await TestWaits.until {
+            (try? FileManager.default.contentsOfDirectory(atPath: fixture.root.path))?
+                .contains { $0.hasPrefix(".staging-") } == true
+        })
+        #expect(await mounting.update(id).map { _ in () }.problem.contains("正在添加或更新"))
+        try await mounting.setEnabled(false, plugin: "a").get()
+        #expect(fixture.running().isEmpty)
+        try await mounting.remove(id).get()
+        #expect(finished.all.isEmpty)
+        try FileManager.default.removeItem(at: flag)
+        #expect(await update.value.map { _ in () }.problem == "更新时它被移除了。")
+        #expect(await mounting.overview().isEmpty)
+        await fixture.finish()
+    }
+
     @Test("停稳之后,排着的自动重启不再起它")
     func noAutomaticRestartAfterHalt() async throws {
         let clock = StepClock()

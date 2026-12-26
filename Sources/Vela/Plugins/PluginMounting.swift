@@ -21,6 +21,8 @@ actor PluginMounting {
         let secrets: ConfigSecrets
         /// 「给谁用」写在 agent 的配置文件里
         let agents: AgentConfigStore
+        /// 各场对话里的「本次一直同意」:插件停掉、重起后把它那几类清掉
+        let consents: ConversationBook
         /// 移除的插件往哪扔
         var trash: @Sendable (URL) throws -> Void = PluginStore.moveToTrash
         /// 测试换成拉本机假仓库的那一份;nil = 按 `root` 与 `trash` 建
@@ -101,7 +103,11 @@ actor PluginMounting {
     /// 重扫目录:新开的起、关了删了的停、定义变了或停下了的重起。返回给用户看的一段;一个插件也没有为 nil
     func reload() async -> String? {
         guard started else { return nil }
-        return await queued { await self.rescan(reviving: nil) }
+        return await queued {
+            let summary = await self.rescan(reviving: nil)
+            self.shared.changes.send()
+            return summary
+        }
     }
 
     /// 改插件的事一件接一件做
@@ -130,6 +136,12 @@ actor PluginMounting {
         forgetSandboxing(of: name)
         service.restart()
         await service.settled()
+        forgetConsent(for: name)
+    }
+
+    /// 之前点的同意是对停掉、换掉之前那一份的。插件名里没有斜杠,带上它就不会清到名字相近的别家
+    private func forgetConsent(for name: String) {
+        parts.consents.forgetAll(prefix: "mcp-tool:plugin_\(name)/")
     }
 
     func whenAgentsChange(_ reload: @escaping @Sendable () async -> Void) {
@@ -233,21 +245,27 @@ actor PluginMounting {
         tellOmitted(catalog.omitted)
         await stopUnwanted()
         var running: [PluginService] = []
+        /// 这一遍新起的、重起的
+        var renewed: [String] = []
         for (name, plan) in plans {
             guard case .ready = plan.verdict else { continue }
             plan.secrets.forEach(parts.watch)
             guard let service = shared.board.withLock({ $0.services[name] }) else {
                 running.append(launch(name))
+                renewed.append(name)
                 continue
             }
             if previous[name]?.verdict != plan.verdict || (isStopped(service) && reviving?.contains(name) != false) {
                 await ledger.drain(name, limit: .seconds(3), restarting: true)
                 forgetSandboxing(of: name)
                 service.restart()
+                renewed.append(name)
             }
             running.append(service)
         }
         for service in running { await service.settled() }
+        // 重起好了才清:重起当口点的同意也是对旧的
+        renewed.forEach(forgetConsent)
         guard !installed.isEmpty else { return nil }
         let unsandboxed = shared.board.withLock { Set($0.unsandboxed.map(\.plugin)) }
         let lines = installed.map { plugin in
@@ -349,6 +367,7 @@ actor PluginMounting {
             await service.settled()
             shared.board.withLock { $0.services[name] = nil }
             forgetSandboxing(of: name)
+            forgetConsent(for: name)
         }
     }
 

@@ -104,6 +104,24 @@ struct PluginControlSaveTests {
         await repo.fixture.finish()
     }
 
+    @Test("给谁用写到一半失败:写成的那几份照样重新加载")
+    func halfAssigned() async throws {
+        let repo = try await added()
+        var draft = AgentProfileFile.Draft()
+        draft.summary = "管信"
+        draft.systemPrompt = "你管信"
+        try repo.fixture.agents.saveAgent(id: "mail", draft: draft)
+        let reloads = PluginCollected<Int>()
+        await repo.mounting.whenAgentsChange { reloads.add(1) }
+        let locked = repo.fixture.agents.agentFileURL(id: "mail").path
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: locked)
+        let result = try await repo.open("beta", agents: ["main", "mail"])
+        try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: locked)
+        #expect(result.problem.contains("mail.json 没写成"), "\(result.problem)")
+        #expect(repo.fixture.agents.readAgents().main.plugins == ["beta"] && reloads.all.count == 1)
+        await repo.fixture.finish()
+    }
+
     @Test("登记读不出的移除不了:说到访达里删哪个目录")
     func unreadableRecord() async throws {
         let repo = try await added()

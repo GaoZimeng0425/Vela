@@ -20,11 +20,12 @@ struct PluginRepositoryFixture {
     private static let parameters = #""userConfig":{"token":{"type":"string","title":"t","description":"d","sensitive":true},"#
         + #""room":{"type":"string","title":"r","description":"d"}},"#
 
-    func plugin(_ name: String, top: String = "", env: String = "{}", script: String = "cat > /dev/null") throws {
+    func plugin(_ name: String, top: String = "", env: String = "{}", script: String = "cat > /dev/null",
+                actions: String = "[]") throws {
         let code = repository.appendingPathComponent(name)
         try FileManager.default.createDirectory(at: code.appendingPathComponent(".claude-plugin"),
                                                 withIntermediateDirectories: true)
-        let service = #"{"command":"/bin/sh","args":["${CLAUDE_PLUGIN_ROOT}/run.sh"],"env":\#(env)}"#
+        let service = #"{"command":"/bin/sh","args":["${CLAUDE_PLUGIN_ROOT}/run.sh"],"env":\#(env),"actions":\#(actions)}"#
         let manifest = #"{"name":"\#(name)",\#(top)"services":{"watch":\#(service)}}"#
         try Data(manifest.utf8).write(to: code.appendingPathComponent(".claude-plugin/plugin.json"))
         try Data(script.utf8).write(to: code.appendingPathComponent("run.sh"))

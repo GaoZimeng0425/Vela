@@ -17,8 +17,9 @@ struct PluginAgents: Sendable {
         profiles.filter { $0.plugins.contains(plugin) }.map(\.id)
     }
 
-    /// 让且只让 `wanted` 这几个能用。先把要写的都备齐(有读不出的文件就一个也不写),再逐个写。返回改没改
-    func assign(_ plugin: String, to wanted: Set<String>) throws(PluginControlError) -> Bool {
+    /// 让且只让 `wanted` 这几个能用。先把要写的都备齐(有读不出的文件就一个也不写),再逐个写。
+    /// 写成过一份就把 `changed` 置上:半路失败时,写成的那几份也要重新加载
+    func assign(_ plugin: String, to wanted: Set<String>, changed: inout Bool) throws(PluginControlError) {
         let profiles = profiles()
         if let unknown = wanted.subtracting(profiles.map(\.id)).min() {
             throw PluginControlError(message: "没有叫「\(unknown)」的 agent")
@@ -30,11 +31,11 @@ struct PluginAgents: Sendable {
         for (id, draft) in drafts {
             do {
                 try store.saveAgent(id: id, draft: draft)
+                changed = true
             } catch {
                 throw PluginControlError(message: "\(id).json 没写成:\(error.texts.joined(separator: ";"))")
             }
         }
-        return !drafts.isEmpty
     }
 
     private func draft(of profile: AgentProfile, plugin: String,

@@ -483,7 +483,8 @@ final class AppEnvironment: ObservableObject {
         // 别处同意了同一类:挂着的那张卡收掉、重新裁决
         permissionState.conversations.onChange { Task { @MainActor in approvals.recheckCovered() } }
         let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools)
-        let plugins = PluginMounting.live(hub: eventHub, secrets: secrets, keychain: configSecrets) { [chatFeed] text in
+        let plugins = PluginMounting.live(hub: eventHub, secrets: secrets, keychain: configSecrets,
+                                          consents: permissionState.conversations) { [chatFeed] text in
             Task { @MainActor in chatFeed.addNotice(text) }
         }
         self.plugins = plugins

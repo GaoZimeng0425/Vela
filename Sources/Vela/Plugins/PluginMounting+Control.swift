@@ -41,15 +41,21 @@ extension PluginMounting: PluginControlling {
         }
     }
 
+    /// 拉取要等网络(最长两分钟),不占队:期间关插件、/reload 照做;只有落地排进去
     func update(_ repository: PluginRepositoryID) async -> Result<PluginRepositoryChange, PluginControlError> {
-        await queued { await self.updating(Self.repository(repository)) }
+        do {
+            let fetched = try await store.fetchUpdate(Self.repository(repository))
+            return await queued { await self.landing(fetched) }
+        } catch {
+            return .failure(failure(error))
+        }
     }
 
-    private func updating(_ repository: PluginRepository) async -> Result<PluginRepositoryChange, PluginControlError> {
+    private func landing(_ fetched: PluginRepositoryUpdate) async -> Result<PluginRepositoryChange, PluginControlError> {
         let result: Result<PluginRepositoryChange, PluginControlError>
         do {
             // 换代码之前先停稳
-            result = try await .success(Self.change(store.update(repository) { await self.halt($0) }))
+            result = try await .success(Self.change(store.applyUpdate(fetched) { await self.halt($0) }))
         } catch {
             result = .failure(failure(error))
         }
@@ -73,9 +79,7 @@ extension PluginMounting: PluginControlling {
         do {
             for plugin in members { try await store.setEnabled(false, for: plugin.name) }
             await apply()
-            for plugin in members {
-                if try agents.assign(plugin.name, to: []) { reassigned = true }
-            }
+            for plugin in members { try agents.assign(plugin.name, to: [], changed: &reassigned) }
             let slots = members.reduce(into: Set<ConfigSecrets.Slot>()) { $0.formUnion(PluginSaving.slots(of: $1)) }
             try parts.secrets.delete(slots)
             _ = try await store.remove(repository)
@@ -144,7 +148,7 @@ extension PluginMounting: PluginControlling {
         var result: Result<Void, PluginControlError> = .success(())
         var reassigned = false
         do {
-            reassigned = try agents.assign(name, to: Set(edit.agents))
+            try agents.assign(name, to: Set(edit.agents), changed: &reassigned)
         } catch {
             result = .failure(PluginControlError(message: "参数存好了,「给谁用」没改成:\(error.message)"))
         }
