@@ -48,6 +48,8 @@ struct PluginInfo: Sendable, Equatable, Identifiable {
     let problem: String?
     /// 开之前要先给用户看一眼的原因;nil = 不用看,直接开关
     let review: PluginReview?
+    /// 现在这份清单要跑的东西的指纹;认可时原样带回来。清单读不出是 nil
+    let fingerprint: String?
     /// 一直运行的命令,参数写全
     let commands: [String]
     let actions: [PluginActionInfo]
@@ -86,8 +88,8 @@ struct PluginEdit: Sendable, Equatable {
     var cleared: Set<String> = []
     var reportInstruction: String?
     var agents: [String]
-    /// 用户看过 `commands` 并点了「打开」:记下这一份,同时打开
-    var approvesAndEnables = false
+    /// 用户看过并点了「打开」:他看到的那一份的 `fingerprint`。和现在的对得上才记下并打开;nil = 只保存
+    var approves: String?
 }
 
 /// 加、更新仓库之后给用户看的一句
