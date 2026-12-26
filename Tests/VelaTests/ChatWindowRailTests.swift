@@ -202,6 +202,7 @@ struct ChatWindowRailTests {
                 await probe.settles { abs(remaining(list)) < 2 && model.currentID == model.marks.items[30].id }
                 try await Task.sleep(for: .milliseconds(600))
                 #expect(model.currentID == model.marks.items[30].id && probe.item("回到最新") == nil)
+                #expect(abs(remaining(list)) < 2, "取消掉的那一程不该再把列表带走:\(remaining(list))")
             }
         }
     }

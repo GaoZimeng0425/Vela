@@ -490,7 +490,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 - **语音按钮**:一粒胶囊,空闲时是填充底(手机的输入条里还没有字时,它是当前最主要的动作,实心白底、图标用页面底色;有了字让给发送,退回白阶底),录音中是 {components.voice-button-recording},里面十二根白色的声纹条随音量跳动(压在录音色上,深浅两种外观都是白的);转写中是 {components.voice-button-transcribing},点不了。
 - **发送按钮({components.button-send})**:有字可发时底提到最实的一档;没字时是 {components.button-send-disabled}:底退回 {colors.fill-hover}、字变灰(Mac 上比说明文字更淡),点不了。
 - **图标按钮({components.icon-button})**:置顶、停止。关窗口不用它:窗口左上角是系统的关闭键,不自己画(苹果规范 `windows.md › Best practices`)。28pt 的点击区,图形 12–13,说明文字的灰;悬停时出一层圆底,悬停提示写清按了会怎样。挤在文字行里的(如任务卡收起行上的停止、模型限额的小箭头)点击区 20×20,正好是一行的高,不把那一行撑高;苹果规范给 macOS 的下限就是 20×20(`accessibility.md › Mobility`)。
-- **消息指示条**:长内容旁边的一列短横线,一条一个落点,点了跳过去。当前那条更长、用主色,其余短、用更淡一级的字色;线粗 2,两端圆。短、当前、指着三档长度取 {spacing.sm}、{spacing.md}、{spacing.lg}。指着时浮出那一处的开头,浮层是第 2 层的玻璃。出现在哪个界面、怎么压缩与露一段,写在那个界面的说明里。
+- **消息指示条**:长内容旁边的一列短横线,一条一个落点,点了跳过去。当前那条更长、用主色,其余短、用更淡一级的字色;线粗 2,两端圆。短、当前、指着三档长度取 {spacing.sm}、{spacing.md}、{spacing.lg}。指着时浮出那一处的开头,浮层是第 2 层的玻璃。出现在哪个界面、怎么压缩与露一段,写在那个界面的说明里。每条的点击高度是 12 到 6,低于图标按钮那条引的 20×20 下限:这是「一条一条、整列不超过六成」换来的例外,靠整列先浮出那句话、认准了再点补上。
 - **状态点**:一粒 7pt 的圆点,正在处理时是 {components.status-dot-running},空闲时是 {components.status-dot-idle}。
 - **图标**:只用 SF Symbols;应用自己的标记是帆形 logo。图标字号从 {typography.icon-xs}、{typography.icon-sm}、{typography.icon-md}、{typography.icon-lg} 里选。
 

@@ -12,12 +12,15 @@ struct MessageRailLayer: View {
     /// 列表可视范围的高
     let listHeight: CGFloat
     let jump: (Int) -> Void
+    /// 竖带上的滚轮转给它的消息列表
+    let glide: ScrollGlide
 
     var body: some View {
         GeometryReader { proxy in
             if let card {
                 let visible = max(0, listHeight - coverOverhang)
-                MessageRailColumn(model: model, marks: marks.items, maxHeight: visible * MessageRail.heightShare, jump: jump)
+                MessageRailColumn(model: model, marks: marks.items, maxHeight: visible * MessageRail.heightShare, jump: jump,
+                                  glide: glide)
                     .frame(width: MessageRail.width, height: visible)
                     .offset(y: proxy[card].minY - listHeight)
             }
@@ -31,6 +34,7 @@ private struct MessageRailColumn: View {
     let marks: [MessageRail.Mark]
     let maxHeight: CGFloat
     let jump: (Int) -> Void
+    let glide: ScrollGlide
     /// 键盘挪到了第几条
     @FocusState private var focused: Int?
 
@@ -53,6 +57,7 @@ private struct MessageRailColumn: View {
             case .ended: model.hovered = nil
             }
         }
+        .overlay(RailWheel(glide: glide))
         .overlay(alignment: .topLeading) {
             if let shown {
                 preview(marks[shown].summary)

@@ -72,6 +72,12 @@ extension ChatView {
 
     /// 动画作废(换了一场对话、窗口重新出现)
     func stopGlide() {
+        scrollScratch.rail.hovered = nil // 这一列要换了:鼠标停着的那一条不带过去
+        haltGlide()
+    }
+
+    /// 只停下正在走的那一程
+    func haltGlide() {
         scrollScratch.jumpTask?.cancel()
         scrollScratch.rail.destination = nil
         scrollScratch.glide.cancel()

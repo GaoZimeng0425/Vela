@@ -7,12 +7,13 @@ extension ChatView {
     /// 指示条那一层
     func railLayer(_ card: Anchor<CGRect>?, proxy: ScrollViewProxy) -> some View {
         MessageRailLayer(model: scrollScratch.rail, marks: MessageRail.Marks(feed.messages), card: card,
-                         coverOverhang: coverOverhang, listHeight: listHeight) { jump(to: $0, proxy: proxy) }
+                         coverOverhang: coverOverhang, listHeight: listHeight, jump: { jump(to: $0, proxy: proxy) },
+                         glide: scrollScratch.glide)
     }
 
     /// 让那句话停在可视范围顶上。停止跟底;停下时正好在最末(最后一轮)就照旧跟着走
     private func jump(to id: Int, proxy: ScrollViewProxy) {
-        stopGlide()
+        haltGlide() // 鼠标还停在点的那一条上,浮层留着
         let scratch = scrollScratch
         scratch.follow.jumpRequested()
         scratch.follow.glideBegan() // 路上的几拍是它自己走的,不认人
@@ -37,7 +38,7 @@ extension ChatView {
 
     /// 目标没排出来、或离得超过一屏:先直接跳过去让它排出来,开着动效时再退回一屏,只走最后这一段
     private func bringNear(_ id: Int, proxy: ScrollViewProxy) async {
-        guard let list = scrollScratch.glide.list else { return }
+        guard !Task.isCancelled, let list = scrollScratch.glide.list else { return }
         let rail = scrollScratch.rail
         let from = list.contentView.bounds.minY
         let page = list.contentView.bounds.height - list.contentInsets.top - list.contentInsets.bottom
@@ -63,7 +64,7 @@ extension ChatView {
             for _ in 0..<4 {
                 guard let list = scratch.glide.list, !Task.isCancelled else { break }
                 list.layoutSubtreeIfNeeded()
-                // 偏移不是我们上一眼摆的那个、内容高也没变:有人动过了,不抢
+                // 偏移不是我们上一眼摆的那个:有人动过了,不抢。不看内容高:按需排版下用户自己翻也会让它变,分不出是谁
                 if let placed, abs(list.contentView.bounds.minY - placed) > 1 { break }
                 if let target = destination(list) { ScrollGlide.place(list, at: target) }
                 placed = list.contentView.bounds.minY

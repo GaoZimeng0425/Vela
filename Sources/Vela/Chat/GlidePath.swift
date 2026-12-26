@@ -75,6 +75,8 @@ extension WheelInput {
     /// (只能横滑的代码块滚不动竖向,事件会传给列表)
     @MainActor static func reaches(_ list: NSScrollView, at point: NSPoint) -> Bool {
         var view = list.window?.contentView?.superview?.hitTest(point)
+        // 指示条的竖带:它把滚轮原样转给列表
+        if let rail = view as? RailWheelView { return rail.target() === list }
         while let current = view {
             if let scroll = current as? NSScrollView {
                 if scroll === list { return true }
