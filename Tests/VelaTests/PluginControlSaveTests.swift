@@ -104,6 +104,18 @@ struct PluginControlSaveTests {
         await repo.fixture.finish()
     }
 
+    @Test("登记读不出的移除不了:说到访达里删哪个目录")
+    func unreadableRecord() async throws {
+        let repo = try await added()
+        try Data("坏".utf8).write(to: repo.fixture.root.appendingPathComponent("beta/state.json"))
+        let lonely = try #require(await repo.mounting.overview().first { $0.plugins.map(\.id) == ["beta"] })
+        let result = await repo.mounting.remove(lonely.id)
+        let folder = repo.fixture.root.appendingPathComponent("beta").path
+        #expect(result.problem.hasPrefix("它的登记读不出,到访达里删掉 ") && result.problem.hasSuffix(folder), "\(result.problem)")
+        #expect(FileManager.default.fileExists(atPath: folder))
+        await repo.fixture.finish()
+    }
+
     @Test("移除:钥匙串删不掉就留着并说明;删得掉的停进程、摘掉 agent、删密钥、挪走,仓库文件夹不动")
     func remove() async throws {
         let repo = try await added()

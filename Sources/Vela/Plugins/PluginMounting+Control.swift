@@ -65,8 +65,9 @@ extension PluginMounting: PluginControlling {
     }
 
     private func removing(_ repository: PluginRepository) async -> (Result<Void, PluginControlError>, reassigned: Bool) {
-        let members = await store.installed().filter { $0.record?.source.repository.isSame(as: repository) == true }
-        guard !members.isEmpty else { return (.failure(PluginControlError(message: "没有添加过这个仓库。")), false) }
+        let installed = await store.installed()
+        let members = installed.filter { $0.record?.source.repository.isSame(as: repository) == true }
+        guard !members.isEmpty else { return (.failure(Self.notRemovable(repository, among: installed)), false) }
         var reassigned = false
         var result: Result<Void, PluginControlError> = .success(())
         do {
@@ -191,6 +192,16 @@ extension PluginMounting: PluginControlling {
 
     private static func notInstalled(_ name: String) -> PluginControlError {
         PluginControlError(message: PluginStoreError.notInstalled(name).message)
+    }
+
+    /// 登记读不出的那种(列表里按它自己的目录单独成组)不知道是从哪来的,移除不了,让人自己删
+    private static func notRemovable(_ repository: PluginRepository, among installed: [InstalledPlugin]) -> PluginControlError {
+        if case .folder(let path) = repository, installed.contains(where: {
+            $0.record == nil && $0.dataDirectory.deletingLastPathComponent().path == path
+        }) {
+            return PluginControlError(message: "它的登记读不出,到访达里删掉 \(path)")
+        }
+        return PluginControlError(message: "没有添加过这个仓库。")
     }
 
     private static func repository(_ id: PluginRepositoryID) -> PluginRepository {

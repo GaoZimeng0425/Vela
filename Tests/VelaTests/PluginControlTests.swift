@@ -71,6 +71,21 @@ struct PluginControlTests {
         await repo.fixture.finish()
     }
 
+    @Test("命令变了关上之后,作者改回原样也不自己跑起来")
+    func changedBack() async throws {
+        let repo = try await PluginRepositoryFixture()
+        try await repo.add()
+        try await repo.open("beta").get()
+        try repo.plugin("beta", env: #"{"A":"1"}"#)
+        _ = await repo.mounting.reload()
+        try repo.plugin("beta")
+        _ = await repo.mounting.reload()
+        let info = try await repo.info("beta")
+        #expect(!info.enabled && info.review == nil && info.state == .off)
+        #expect(repo.pids("beta").isEmpty)
+        await repo.fixture.finish()
+    }
+
     @Test("只带工具或技能的开不了,说原因;有常驻服务又带这些的写一条说明")
     func nothingToRun() async throws {
         let repo = try await PluginRepositoryFixture()
