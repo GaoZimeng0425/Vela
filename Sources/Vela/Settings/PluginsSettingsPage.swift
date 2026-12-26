@@ -93,7 +93,7 @@ struct PluginRepositorySection: View {
     }
 
     /// 合集仓库里常有一大批只带命令、子代理的:收起来
-    private var unusable: [PluginInfo] { repository.plugins.filter(\.isUnusable) }
+    private var setAside: [PluginInfo] { repository.plugins.filter(\.isSetAside) }
 
     private func row(_ plugin: PluginInfo) -> some View {
         PluginRow(plugin: plugin, isOn: model.isOn(plugin), isSwitching: model.switching[plugin.id] != nil,
@@ -115,10 +115,10 @@ struct PluginRepositorySection: View {
 
     var body: some View {
         Section {
-            ForEach(repository.plugins.filter { !$0.isUnusable }) { row($0) }
-            if !unusable.isEmpty {
-                DisclosureGroup("另有 \(unusable.count) 个 Vela 用不了") {
-                    ForEach(unusable) { row($0) }
+            ForEach(repository.plugins.filter { !$0.isSetAside }) { row($0) }
+            if !setAside.isEmpty {
+                DisclosureGroup("另有 \(setAside.count) 个 Vela 用不了") {
+                    ForEach(setAside) { row($0) }
                 }
                 .foregroundStyle(SurfaceColors.secondaryText)
             }

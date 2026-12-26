@@ -37,15 +37,22 @@ struct SamplePlugins: PluginControlling {
         ]
     }
 
+    static func setAside(_ id: String, _ title: String, reason: String) -> PluginInfo {
+        plugin(id, title, enabled: false, state: .off, problem: reason, isUsable: false)
+    }
+
     /// 像官方合集那样的大仓库:几十个能用的,一批 Vela 用不了的
     static var large: PluginRepositoryInfo {
         let usable = (1...29).map { index in
             plugin("tool-\(index)", "工具 \(index)", enabled: index <= 3,
                    state: index <= 3 ? .connected(services: 1) : .off, review: index <= 3 ? nil : .firstOpen)
         }
-        let unusable = (1...26).map { index in
-            plugin("commands-\(index)", "只带命令 \(index)", enabled: false, state: .off,
-                   problem: PluginManifestError.nothingUsable(["commands"]).message)
+        // 两种用不了的:清单里没有能用的,和只带工具、技能的
+        let unusable = (1...13).map { index in
+            setAside("commands-\(index)", "只带命令 \(index)",
+                     reason: PluginManifestError.nothingUsable(["commands"]).message)
+        } + (1...13).map { index in
+            setAside("tools-\(index)", "只带工具 \(index)", reason: "带的是工具和技能,这一版还接不了。")
         }
         return PluginRepositoryInfo(id: .github("example/official"), title: "example/official",
                                     commit: "0f1e2d3c4b5a", plugins: usable + unusable)
@@ -86,12 +93,12 @@ struct SamplePlugins: PluginControlling {
     }
 
     static func plugin(_ id: String, _ title: String, enabled: Bool = true, state: PluginState,
-                       problem: String? = nil, review: PluginReview? = nil,
+                       problem: String? = nil, isUsable: Bool = true, review: PluginReview? = nil,
                        actions: [PluginActionInfo] = [], parameters: [PluginParameter] = [],
                        values: [String: PluginValue] = [:], stored: Set<String> = [],
                        agents: [String]? = nil, fingerprint: String? = nil) -> PluginInfo {
         PluginInfo(id: id, title: title, version: "0.1.0", summary: "样例插件", enabled: enabled, state: state,
-                   problem: problem, review: review, fingerprint: fingerprint ?? "sample-\(id)",
+                   problem: problem, isUsable: isUsable, review: review, fingerprint: fingerprint ?? "sample-\(id)",
                    commands: ["/usr/bin/python3 -u /Users/me/.vela/plugins/\(id)/code/serve.py"], actions: actions,
                    parameters: parameters, values: values, stored: stored, reportInstruction: nil,
                    agents: agents ?? (review == .firstOpen ? [] : ["main"]), notes: [])

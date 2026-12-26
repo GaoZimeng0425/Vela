@@ -29,6 +29,12 @@ struct PluginSettingsSnapshotTests {
         await large.refresh()
         try await picture(PluginsSettingsForm(model: large, agents: agents), "large-window", 620, 700, dark: dark)
         try await picture(PluginsSettingsForm(model: large, agents: agents), "large-full", 620, 2400, dark: dark)
+        // 整个仓库都用不了:只剩收起来的那一行
+        let none = PluginSettingsModel(plugins: SamplePlugins(repositories: [PluginRepositoryInfo(
+            id: .github("example/tools"), title: "example/tools", commit: "0f1e2d3c4b5a",
+            plugins: SamplePlugins.large.plugins.filter(\.isSetAside))]))
+        await none.refresh()
+        try await picture(PluginsSettingsForm(model: none, agents: agents), "all-unusable", 620, 360, dark: dark)
         let added = Form {
             AddRepositorySections(address: .constant(""), isPulling: false, failure: nil,
                                   added: SamplePlugins.largeChange, submit: {})

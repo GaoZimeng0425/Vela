@@ -105,14 +105,20 @@ struct PluginStatusTextTests {
         #expect(text.wholeMatch(of: /断开了\(\d\d:\d\d\),进程还在/) != nil, "\(text)")
     }
 
-    @Test("用不了又没开着的才收起来")
-    func unusable() {
-        let reason = PluginManifestError.nothingUsable(["commands"]).message
-        #expect(info(enabled: false, problem: reason).isUnusable)
-        #expect(info(enabled: false, problem: PluginManifestError.nothingUsable([]).message).isUnusable)
-        #expect(!info(enabled: true, problem: reason).isUnusable)
-        #expect(!info(enabled: false, problem: "plugin.json 读不出").isUnusable)
-        #expect(SamplePlugins.large.plugins.filter(\.isUnusable).count == 26)
+    @Test("用不了又没开着的才收起来;靠字段认,不靠原因那句话")
+    func setAside() {
+        #expect(SamplePlugins.setAside("p", "P", reason: "随便什么原因").isSetAside)
+        #expect(!info(enabled: false, problem: "plugin.json 读不出").isSetAside)
+        let on = SamplePlugins.plugin("p", "P", state: .off, problem: "接不了", isUsable: false)
+        #expect(!on.isSetAside)
+        #expect(SamplePlugins.large.plugins.filter(\.isSetAside).count == 26)
+    }
+
+    @Test("加了超过五个只写个数")
+    func addedManyWritesTheCount() {
+        let five = PluginRepositoryChange(id: .folder("/x"), added: ["a", "b", "c", "d", "e"])
+        #expect(PluginChangeText.notes(five).map(\.text) == ["加了:a、b、c、d、e"])
+        #expect(PluginChangeText.notes(SamplePlugins.largeChange).first?.text == "加了 55 个插件")
     }
 
     @Test("没认可过或缺必填的,拨开关要先弹窗")

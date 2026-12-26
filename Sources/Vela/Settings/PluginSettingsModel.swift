@@ -121,13 +121,16 @@ struct PluginNote: Hashable {
 enum PluginChangeText {
     /// 同一个原因、同一类不超过这么多个时直接写名字
     private static let namedLimit = 3
-    /// 「移除…」里超过这么多个只写个数
+    /// 加了的、要移除的超过这么多个只写个数
     private static let listedLimit = 5
 
     static func notes(_ change: PluginRepositoryChange) -> [PluginNote] {
         var lines: [String] = []
         if change.alreadyLatest { lines.append("已经是最新的。") }
-        if !change.added.isEmpty { lines.append("加了:\(change.added.joined(separator: "、"))") }
+        if !change.added.isEmpty {
+            let count = change.added.count
+            lines.append(count > listedLimit ? "加了 \(count) 个插件" : "加了:\(change.added.joined(separator: "、"))")
+        }
         if !change.missing.isEmpty { lines.append("仓库里没有它们了:\(change.missing.joined(separator: "、"))") }
         if !change.paused.isEmpty { lines.append("要跑的命令变了,先关上等你看一眼:\(change.paused.joined(separator: "、"))") }
         let notes = lines.map { PluginNote(text: $0) } + skipped(change.skipped)
