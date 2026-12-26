@@ -24,6 +24,7 @@ import com.gaozimeng.vela.android.proto.ApprovalRequest
 import com.gaozimeng.vela.android.ui.ApprovalRoom
 import com.gaozimeng.vela.android.ui.ApprovalStack
 import com.gaozimeng.vela.android.ui.components.BottomPanel
+import com.gaozimeng.vela.android.ui.components.pullResist
 import com.gaozimeng.vela.android.ui.theme.PROGRESS_THRESHOLD
 import com.gaozimeng.vela.android.ui.theme.velaSpatial
 
@@ -105,7 +106,8 @@ internal fun ApprovalDock(
         val tallest = if (typing) maxHeight else maxHeight * DOCK_MAX_FRACTION
         BottomPanel(
             // 面板自己的地方接住点击,不漏给底下的页
-            modifier = Modifier.pointerInput(Unit) { detectTapGestures {} }.testTag("approval-dock"),
+            // 它要答,拖不走:往下拉只跟一点就弹回
+            modifier = Modifier.pullResist().pointerInput(Unit) { detectTapGestures {} }.testTag("approval-dock"),
             risen = { risen },
         ) {
             ApprovalRoom(
