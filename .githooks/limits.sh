@@ -12,6 +12,10 @@
 #   SwiftPM 起的子进程另立进程组,只发给组会漏,所以连后代一起发;
 #   Gradle 守护进程除外(别的 worktree 可能在用)。
 #
+# vela_queued
+#   这会儿用不着去排队(.githooks/queue.pl)时返回 0:外层已经占着位置,或指定了不排。
+#   只认票文件还在 — 环境变量可能漏给常驻进程。
+#
 # vela_worktree_path <仓库内任一目录> <路径>
 #   路径是本仓库 git worktree list 里的、且不是主检出时输出它的真实路径,否则返回 1。
 
@@ -99,6 +103,10 @@ vela_limit() {
     }
     exit(($status & 127) ? 128 + ($status & 127) : $status >> 8);
   ' -- "$@"
+}
+
+vela_queued() {
+  [ "${VELA_SKIP_QUEUE:-0}" = 1 ] || { [ -n "${VELA_QUEUE_TICKET:-}" ] && [ -e "$VELA_QUEUE_TICKET" ]; }
 }
 
 vela_worktree_path() {
