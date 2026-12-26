@@ -8,7 +8,7 @@ public enum PermissionMode: String, Sendable, Equatable, CaseIterable, Codable {
     case readOnly
     /// 标准:规则表要确认的弹审批,其余直通,再叠上「始终允许」清单
     case standard
-    /// 自动放行:规则表要确认的也不问(规则表直接拒的照旧拒)
+    /// 自动放行:规则表要确认的也不问,只有改 Vela 自己的配置还问(规则表直接拒的照旧拒)
     case autoApprove
 
     public var title: String {
@@ -23,7 +23,7 @@ public enum PermissionMode: String, Sendable, Equatable, CaseIterable, Codable {
     public var detail: String {
         switch self {
         case .standard: "要确认的动作弹审批卡,其余直接做"
-        case .autoApprove: "要确认的动作也不问,直接做"
+        case .autoApprove: "要确认的动作也不问,只有改 Vela 自己的配置还问"
         case .readOnly: "只看屏幕、读图、查控件、查应用、打开应用,别的都不做"
         }
     }

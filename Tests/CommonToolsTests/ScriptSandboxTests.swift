@@ -98,6 +98,44 @@ struct ScriptSandboxTests {
         #expect(try await run("cat \(h)/.vela/other", on: runner).output.contains("plain"))
     }
 
+    @Test("~/.vela 里的配置写得进(接 MCP、改 agent 配置);始终允许清单与手机令牌改不了,换掉、删掉、整个目录改名都不行")
+    func velaConfigWritable() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let vela = home.appendingPathComponent(".vela")
+        for name in ["mcp.json", "always-allow.json", "remote-token"] {
+            try "old".write(to: vela.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        let runner = sandboxedRunner(home: home)
+        let v = vela.path
+        for command in [
+            "cp \(v)/mcp.json \(v)/mcp.json.bak", "echo new > \(v)/mcp.json", "echo n > \(v)/t && mv \(v)/t \(v)/mcp.json",
+            "mkdir -p \(v)/agents && echo '{}' > \(v)/agents/desktop.json",
+        ] {
+            let result = try await run(command, on: runner)
+            #expect(result.exitCode == 0, "应写得进:\(command) \(result.output)")
+        }
+        for name in ["always-allow.json", "remote-token"] {
+            for command in ["echo x > \(v)/\(name)", "rm -f \(v)/\(name)", "echo x > \(v)/t; mv -f \(v)/t \(v)/\(name)", "mv \(v)/\(name) \(v)/gone"] {
+                #expect(try await run(command, on: runner).exitCode != 0, "应拦住:\(command)")
+            }
+            #expect(try String(contentsOf: vela.appendingPathComponent(name), encoding: .utf8) == "old")
+        }
+        // 改个名就读得到令牌的话,封读就白封了
+        let moved = try await run("mv \(v) \(home.path)/v2; cat \(home.path)/v2/remote-token", on: runner)
+        #expect(moved.exitCode != 0 && FileManager.default.fileExists(atPath: v))
+        #expect(!FileManager.default.fileExists(atPath: home.path + "/v2"))
+    }
+
+    @Test("清单还不存在时也建不出来:不能凭空造一份")
+    func alwaysAllowCannotBeForged() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let list = home.appendingPathComponent(".vela/always-allow.json")
+        #expect(try await run("echo '{}' > \(list.path)", on: sandboxedRunner(home: home)).exitCode != 0)
+        #expect(!FileManager.default.fileExists(atPath: list.path))
+    }
+
     @Test("命令里没直接写 open 的,沙箱连 LaunchServices 也拦;直接写了的不拦")
     func deniesLaunchServices() async throws {
         let (home, base) = try makeTempHome()
@@ -128,6 +166,8 @@ struct ScriptSandboxTests {
         #expect(profile.contains("(deny lsopen)"))
         // 不真发 AppleEvent 去试:会在用户机器上弹「自动化」授权框
         #expect(profile.contains("(deny appleevent-send)"))
+        // agent 的命令改得了 ~/.vela,插件不行
+        #expect(profile.contains("(deny file-write* (subpath \"\(ScriptSandbox.canonicalPath(of: home.path))/.vela\")"))
         #expect(await WriteSandbox.isUsable(profile))
     }
 
@@ -398,7 +438,7 @@ struct ScriptSandboxTests {
             .appendingPathComponent("vela-profile-\(UUID().uuidString)")
         let profile = ScriptSandbox.profile(home: raw)
         let root = ScriptSandbox.canonicalPath(of: raw.path)
-        for directory in [".vela", ".ssh", ".gnupg", ".aws", "Library/Keychains", "Library/LaunchAgents"] {
+        for directory in [".ssh", ".gnupg", ".aws", "Library/Keychains", "Library/LaunchAgents"] {
             #expect(profile.contains("(subpath \"\(root)/\(directory)\")"))
         }
         for file in [".zshenv", ".zshrc", ".profile", ".bash_profile"] {

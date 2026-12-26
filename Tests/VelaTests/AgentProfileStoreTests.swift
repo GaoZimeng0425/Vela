@@ -34,6 +34,13 @@ struct AgentProfileStoreTests {
         #expect(try AgentProfileFile.parse(#"{"tools": []}"#.data(using: .utf8)!).get().tools == .only([]))
     }
 
+    @Test("目录里有个管道文件:报出来、不读它,不会一直等着卡住启动")
+    func pipeDoesNotHang() throws {
+        let dir = try tempDirectory()
+        #expect(mkfifo(dir.appendingPathComponent("stuck.json").path, 0o600) == 0)
+        #expect(AgentProfileStore.load(from: dir).problems.count == 1)
+    }
+
     @Test("只写 plugins 就行;名字写法不对的拒掉")
     func pluginsOnly() throws {
         let draft = try AgentProfileFile.parse(Data(#"{"plugins": ["folder-watch"]}"#.utf8)).get()
