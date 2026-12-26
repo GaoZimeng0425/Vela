@@ -199,6 +199,14 @@ struct SkillLibraryTests {
         #expect(missing.skills.isEmpty && missing.problems.isEmpty)
     }
 
+    @Test("目录里有个管道文件:报出来、不读它,不会一直等着")
+    func pipeDoesNotHang() throws {
+        let dir = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(mkfifo(dir.appendingPathComponent("stuck.md").path, 0o600) == 0)
+        #expect(SkillLibrary.load(from: dir).problems == ["stuck.md:读不出文件"])
+    }
+
     @Test("超过大小上限的文件不读")
     func oversizeFile() throws {
         let dir = try tempDirectory()

@@ -227,7 +227,7 @@ footer p { margin: 6px 0; }
     <li><span class="k">记忆系统</span><span class="v">分类是按「谁写的」分三类；存储只有文件；管理以压缩和先补后删最结实；架构是分层的，不共享。</span><span class="links"><a href="#s2">分类</a> <a href="#s3">存储</a> <a href="#s9">管理</a></span></li>
     <li><span class="k">记忆检索</span><span class="v">两步：每次请求带一份目录，正文要主 Agent 调「翻记录」。只有字面匹配加时间范围，没有语义检索。</span><a href="#s5">检索</a></li>
     <li><span class="k">上下文工程</span><span class="v">每次请求统一组装，预算靠估算、瘦身、摘要三级管住；记忆只到目录级。</span><a href="#s6">上下文工程</a></li>
-    <li><span class="k">记忆安全</span><span class="v">写入这一侧有照抄核对、程序写、抹密钥；密钥进模型之前换成引用；跑脚本的沙箱不让写 <code>~/.vela</code>。没有对已写入记忆的检测。</span><a href="#s7">安全</a></li>
+    <li><span class="k">记忆安全</span><span class="v">写入这一侧有照抄核对、程序写、抹密钥；密钥进模型之前换成引用；没有对已写入记忆的检测，能跑命令的 Agent 改得了记忆文件。</span><a href="#s7">安全</a></li>
     <li><span class="k">记忆进化</span><span class="v">只有「结果」（任务档案），没有反馈、反思、提炼三步。</span><a href="#s8">进化</a></li>
     <li><span class="k">LLM 推理与任务执行</span><span class="v">主 Agent 小事自己动手，重活派给干活 Agent；它每次请求看到什么，见上下文工程。</span><a href="#s6">上下文工程</a></li>
   </ul>
@@ -786,7 +786,7 @@ footer p { margin: 6px 0; }
     <div class="body">
       <div class="figure"><p class="label">图上说的</p><ul><li>用户 / 项目</li></ul></div>
       <div class="ours"><p class="label">我们怎么做</p>
-        <p>有：全机一个用户目录 <code>~/.vela</code>（0700）；长期记忆只属于主 Agent，干活 Agent 没有读写记忆的工具；跑脚本的沙箱封了写 <code>~/.vela</code>，但没封读，能跑命令的 Agent 用命令仍读得到记忆文件；会话记录按用途分三类（主 Agent 对话、干活任务、听写），在同一个目录下平铺。</p>
+        <p>有：全机一个用户目录 <code>~/.vela</code>（0700）；长期记忆只属于主 Agent，干活 Agent 没有读写记忆的工具；但能跑命令的 Agent 用命令读得到、也改得了记忆文件（12-26 起沙箱不再封整个 <code>~/.vela</code>）；会话记录按用途分三类（主 Agent 对话、干活任务、听写），在同一个目录下平铺。</p>
         <p>没有：「项目」维度，不按工作目录分记忆与会话；应用沙箱，Vela 之外的同用户进程都能读写 <code>~/.vela</code>。手机遥控看得到对话与任务，契约里没有记忆服务。</p>
         <ul class="loc"><li><code>Sources/Vela/AppEnvironment.swift:276-278</code></li><li><code>Sources/Vela/AgentAssembly.swift:189-194</code></li><li><code>Sources/Session/AgentSessions.swift:16-20</code></li></ul>
       </div>
@@ -810,7 +810,7 @@ footer p { margin: 6px 0; }
     <div class="body">
       <div class="figure"><p class="label">图上说的</p><ul><li>访问控制</li></ul></div>
       <div class="ours"><p class="label">我们怎么做</p>
-        <p>有：目录 0700、文件 0600；<code>mcp.json</code> 只认属主是自己、权限 600，里面的密钥可以存进钥匙串、文件里只留记号；「始终允许」清单带指纹，被外部改过的整份不加载；<code>input.*</code> 事件只允许来自语音、打字两个入口节点（手机发来的走打字那个入口）；跑脚本套沙箱，不许写 <code>~/.vela</code>、<code>~/.ssh</code>、钥匙串目录和登录 shell 的启动文件，手机配对令牌连读都封。</p>
+        <p>有：目录 0700、文件 0600；<code>mcp.json</code> 只认属主是自己、权限 600，里面的密钥可以存进钥匙串、文件里只留记号；「始终允许」清单带指纹，被外部改过的整份不加载；<code>input.*</code> 事件只允许来自语音、打字两个入口节点（手机发来的走打字那个入口）；跑脚本套沙箱，不许写「始终允许」清单、<code>~/.ssh</code>、钥匙串目录和登录 shell 的启动文件，手机配对令牌连读都封。</p>
         <p>没有：记忆读写工具不过放行——规则链里是终端回车、注销、⌘Q、退出应用、快捷指令、读图、跑脚本、MCP 工具、高危动作、前台操作这几类，<code>search_history</code> 和 <code>save_note</code> 落到直通。沙箱只封敏感路径的写，不断网、也不保证一条命令只读，所以「只读规划」档仍不给跑脚本。</p>
         <ul class="loc"><li><code>Sources/AgentCore/GateChain.swift:11-15</code></li><li><code>Sources/CommonTools/ScriptSandbox.swift:126-138</code></li><li><code>Sources/AgentCore/PermissionState.swift:6-12</code></li><li><code>Sources/EventCore/RouteValidation.swift:46-52</code></li></ul>
       </div>
@@ -1021,7 +1021,7 @@ footer p { margin: 6px 0; }
   <div class="gap"><div class="t">记忆的管理界面</div><div class="d">文件是纯文本，可直接改。<code>docs/adr/0024-main-and-worker-agents.md:454</code></div></div>
   <div class="gap"><div class="t">换用 Hindsight 式的记忆引擎</div><div class="d">只留作升级项：存入时把原文提炼成事实，查的时候语义、关键词、关系、时间四路一起找。<code>docs/adr/0024-main-and-worker-agents.md:341</code></div></div>
   <div class="gap"><div class="t">干活 Agent 的跨任务记忆</div><div class="d">记忆只属于主 Agent，这是 12-10 定的。12-24 你又定了「主 Agent 和其他 worker 不应该有任何区别」，那次改了动手与派活，没提记忆，两条现在对不齐。<code>docs/adr/0024-main-and-worker-agents.md:45, 335</code> <code>docs/adr/0024-main-and-worker-agents.md:448</code></div></div>
-  <div class="gap"><div class="t">跑脚本沙箱的下一步</div><div class="d">第一步 12-22 已做，封了 <code>~/.vela</code> 等敏感路径的写。断网、只读的沙箱、写目录限工作区留到有真机数据再定。<code>docs/roadmap.md:109</code></div></div>
+  <div class="gap"><div class="t">跑脚本沙箱的下一步</div><div class="d">第一步 12-22 已做，封了 <code>~/.ssh</code> 等敏感路径的写（12-26 起 <code>~/.vela</code> 里只封「始终允许」清单与手机令牌）。断网、只读的沙箱、写目录限工作区留到有真机数据再定。<code>docs/roadmap.md:109</code></div></div>
   <div class="gap"><div class="t">没定的那一批</div><div class="d">「怎么做」这一类记忆；候选清单加重要度、用过几次这类排序信号；作废而不删除；保存时说一声、能撤销、敏感话题先问；后台提议的笔记先给你看再入库。<code>docs/adr/0024-main-and-worker-agents.md:520</code></div></div>
 
   <h3 class="sub"><span class="tag never">明确不做</span></h3>

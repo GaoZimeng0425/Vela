@@ -238,8 +238,13 @@ enum SkillLibrary {
     }
 
     private static func read(_ file: URL) -> Result<String, SkillFileProblem> {
-        guard let data = try? Data(contentsOf: file) else { return .failure(SkillFileProblem(reason: "读不出文件")) }
-        guard data.count <= maxFileBytes else { return .failure(SkillFileProblem(reason: "文件超过 \(maxFileBytes / 1024) KiB")) }
+        // 不是普通文件的不读:管道会一直等,把启动和重新加载卡住
+        let data: Data
+        switch RegularFile.read(file, maxBytes: maxFileBytes) {
+        case .success(let read)?: data = read
+        case .failure(.tooLarge)?: return .failure(SkillFileProblem(reason: "文件超过 \(maxFileBytes / 1024) KiB"))
+        default: return .failure(SkillFileProblem(reason: "读不出文件"))
+        }
         guard let text = String(data: data, encoding: .utf8) else { return .failure(SkillFileProblem(reason: "不是 UTF-8 文本")) }
         return .success(text)
     }

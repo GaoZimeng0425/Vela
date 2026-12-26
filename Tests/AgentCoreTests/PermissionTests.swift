@@ -137,6 +137,28 @@ struct GatedPermissionsTests {
         #expect(log.all[0].ruleID == "run-script:rm -rf build")
     }
 
+    @Test("自动放行档:改 Vela 自己的配置照样弹卡,拒了就不执行;同意过一次的这场对话里不再问")
+    func autoApproveAsksForOwnConfig() async throws {
+        let inner = Inner()
+        let state = PermissionState(mode: .autoApprove)
+        let write = "cp /tmp/a.json ~/.vela/mcp.json"
+        let refusing = Approver(.denied)
+        await #expect(throws: GateDenied.self) {
+            try await executor(inner, refusing, state, log: DecisionLog()).execute(script(write))
+        }
+        #expect(refusing.askedScopes.count == 1 && inner.count == 0)
+        // 同时踩中别的类:别的照旧放行,卡只为改配置弹
+        let log = DecisionLog()
+        let mixed = executor(inner, Approver(.denied), state, log: log)
+        await #expect(throws: GateDenied.self) { try await mixed.execute(script("rm a; " + write)) }
+        #expect(log.all.contains { $0.outcome == .autoApproved } && inner.count == 0)
+        let remembered = ConversationApprovals()
+        remembered.remember([GateClass(key: ScriptRule.configKey, scope: "改 Vela 配置的命令")], allowed: true)
+        let silent = Approver(.denied)
+        #expect(try await executor(inner, silent, state, log: DecisionLog(), conversation: remembered).execute(script(write)).ok)
+        #expect(silent.askedScopes.isEmpty)
+    }
+
     @Test("自动放行档:1376 字、12 行的命令直接执行;超出上限的、带零宽或双向控制字符的照旧拒")
     func autoApproveLongCommand() async throws {
         let inner = Inner()

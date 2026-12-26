@@ -345,6 +345,45 @@ struct ConfigReloaderTests {
         #expect(routes.current == BuiltinRoutes.defaultTable(workers: kinds))
     }
 
+    @Test("agents 目录改了自动重新加载:新建、原地改都认,摘要交出来;内容与用着的一样就不动")
+    func reloadsWhenAgentsChange() async throws {
+        let agents = try tempDirectory()
+        let approvals = TaskCardApprover()
+        var servers: [[String]] = []
+        var summaries: [String] = []
+        let reloader = ConfigReloader(.init(
+            agentsDirectory: agents, skillsDirectory: try tempDirectory(),
+            reloadMCP: { .init(configured: 1, disconnected: 0, problems: []) },
+            reloadHooks: { .init(rules: 0, problems: []) },
+            makeWorker: { profile in
+                WorkerAgentRunner(profile: profile, occupancy: ScreenOccupancy(), model: WorkerAgentPoolTests.Model([]), tools: WorkerAgentPoolTests.Tools(),
+                                  sensors: nil, approvals: approvals, permissions: PermissionState(),
+                                  frontmostBundleID: { nil }, landing: { $0 })
+            },
+            replaceWorkers: { runners in
+                servers.append(runners.first { $0.profile.id == "desktop" }?.profile.mcpServers ?? [])
+                return (.init(kinds: runners.map(\.profile.id), added: [], removed: [], kept: []), nil)
+            },
+            replaceMain: { _ in false }))
+        reloader.startWatching(from: AgentProfileStore.load(from: agents), debounce: .milliseconds(100)) { summaries.append($0) }
+        defer { reloader.stopWatching() }
+        let file = agents.appendingPathComponent("desktop.json")
+        try Data(#"{"mcp": ["pulse"]}"#.utf8).write(to: file)
+        #expect(await TestWaits.untilOnMain(within: .seconds(20)) { !summaries.isEmpty })
+        // 原地改写:不换 inode,目录没有动静
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: 0)
+        try handle.write(contentsOf: Data(#"{"mcp": ["pulse", "curator"]}"#.utf8))
+        try handle.close()
+        #expect(await TestWaits.untilOnMain(within: .seconds(20)) { servers.last == ["pulse", "curator"] && summaries.count == servers.count })
+        let count = servers.count
+        // 设置页保存自己重新加载过一次:目录再有动静,内容一样就不再来一遍
+        try Data(#"{"mcp": ["pulse", "curator"]}"#.utf8).write(to: file, options: .atomic)
+        try await Task.sleep(for: .milliseconds(800))
+        #expect(servers.count == count)
+        #expect(summaries.allSatisfy { $0.hasPrefix("已重新加载:") })
+    }
+
     @Test("两次重新加载排成一串:后一次等前一次换完干活 Agent 才开始")
     func reloadsInSeries() async throws {
         let agents = try tempDirectory()

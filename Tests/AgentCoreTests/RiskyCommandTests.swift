@@ -27,6 +27,32 @@ struct RiskyCommandTests {
         #expect(risks(command).contains(.system))
     }
 
+    @Test("改 Vela 自己的配置里写着跑哪个程序的那几样", arguments: [
+        "echo '{}' > ~/.vela/mcp.json", "cat > ~/.vela/mcp.json <<'EOF'\n{}\nEOF", "cp /tmp/a.json ~/.vela/mcp.json",
+        "mv a $HOME/.vela/hooks.json", "jq '.x=1' a.json | tee ~/.vela/mcp.json", "sed -i '' 's/a/b/' ~/.vela/mcp.json",
+        "cd ~/.vela && mv t mcp.json", "cat a >> '/Users/x/.vela/mcp.json'", "F=~/.vela/mcp.json; cat a > $F",
+        "python3 - <<'PY'\nimport pathlib\np = pathlib.Path.home()/\".vela/mcp.json\"\np.write_text('{}')\nPY",
+        "python3 -m json.tool a.json ~/.vela/mcp.json", "cp -R x ~/.vela/plugins/x", "sh -c 'echo {} > ~/.vela/mcp.json'",
+        "cd ~/.vela && cp -r /tmp/x plugins/x", "cd ~/.vela && sed -i '' 's/a/b/' ./plugins/foo/run.py",
+        "sed -Ei '' 's/a/b/' ~/.vela/mcp.json", "cp a ~/.VELA/MCP.json",
+        #"echo '{}' > "$HOME"/.vela/mcp.json"#, "echo '{}' >! ~/.vela/mcp.json", "cp -R backup/. ~/.vela/", "rsync -a x/ ~/.vela",
+        "cp -R backup/. ~/.vela/ 2>&1", "rsync -av x/ ~/.vela/ 2>/dev/null | tail -5",
+        "unzip a.zip -d ~/.vela", "tar -xf a.tgz -C ~/.vela", "find ~/.vela -name mcp.json -exec sed -i '' 's/a/b/' {} +",
+    ])
+    func ownConfig(_ command: String) {
+        #expect(risks(command).contains(.config))
+    }
+
+    @Test("只读 Vela 的配置、改别的文件不算", arguments: [
+        "cat ~/.vela/mcp.json", "ls -la ~/.vela", "jq .servers ~/.vela/mcp.json", "python3 -m json.tool ~/.vela/mcp.json",
+        "cat ~/.vela/mcp.json > /tmp/copy.json", "cat ~/.vela/mcp.json 2>/dev/null", "sed -n 1,5p ~/.vela/mcp.json",
+        "cd ~/.vela && cat mcp.json | head -5", "cp a.json ~/work/mcp.json", "echo '{}' > ~/.vela/agents/desktop.json",
+        "rg mcp.json ~/Learn/mine/Vela", "cd ~/.vela && ls plugins", "cp -R ~/.vela /tmp/backup", "cp -R ~/.vela/ /tmp/backup 2>&1", "find ~/.vela -name mcp.json", #"git commit -m "~/.vela/mcp.json 写得进了""#,
+    ])
+    func ownConfigReads(_ command: String) {
+        #expect(!risks(command).contains(.config))
+    }
+
     @Test("改写远端", arguments: [
         "git push -f", "git push --force-with-lease origin main", "git push origin :old", "git push origin +main",
         "git push --delete origin x", "git -C repo push --mirror", "gh repo delete a/b", "gh release delete v1",
