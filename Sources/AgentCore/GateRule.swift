@@ -39,9 +39,11 @@ public struct GateAsk: Sendable, Equatable {
     public let refusal: String?
     /// 放行后执行前再裁决一次;只有高危三类为 true
     public let recheck: Bool
+    /// 这一件用户能单独选权限(`kind.key` 就是选法的键);只有插件动作
+    public let userChooses: Bool
 
     public init(ruleID: String, kind: GateClass, always: AlwaysRule? = nil, question: String, detail: String? = nil,
-                refusal: String? = nil, recheck: Bool = false) {
+                refusal: String? = nil, recheck: Bool = false, userChooses: Bool = false) {
         self.ruleID = ruleID
         self.kind = kind
         self.always = always
@@ -49,6 +51,13 @@ public struct GateAsk: Sendable, Equatable {
         self.detail = detail
         self.refusal = refusal
         self.recheck = recheck
+        self.userChooses = userChooses
+    }
+
+    /// 用户选了每次都问:去掉「始终」,不记、不共用别的卡的回答
+    var askingEveryTime: GateAsk {
+        GateAsk(ruleID: ruleID, kind: kind, question: question, detail: detail, refusal: refusal,
+                recheck: recheck, userChooses: userChooses)
     }
 }
 

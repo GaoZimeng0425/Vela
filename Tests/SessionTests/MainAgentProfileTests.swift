@@ -224,13 +224,15 @@ struct MainAgentProfileTests {
         #expect(notices(feed) == ["已取消:放行被拒"])
     }
 
-    @Test("只读规划档:挂着的 MCP 工具调不了、也不弹放行;自己的工具照常")
-    func readOnlyBlocksMCP() async {
+    @Test("只读规划档:挂着的 MCP 工具与插件动作调不了、也不弹放行,动作选了直接允许也一样;自己的工具照常",
+          arguments: ["mcp__pulse__why", "mcp__plugin_box__send"])
+    func readOnlyBlocksMCP(tool: String) async {
         let permissions = PermissionState()
         permissions.setMode(.readOnly)
-        let model = ControlledModel([ControlledModel.call("mcp__pulse__why", id: "c1"), ControlledModel.call("save_note", ["text": "记住"], id: "c2"),
+        permissions.choose(.allow, for: "mcp-tool:plugin_box/send")
+        let model = ControlledModel([ControlledModel.call(tool, id: "c1"), ControlledModel.call("save_note", ["text": "记住"], id: "c2"),
                                      ControlledModel.say("好")])
-        let tools = RecordingTools(["mcp__pulse__why", "save_note"])
+        let tools = RecordingTools([tool, "save_note"])
         let approvals = TaskCardApprover()
         let main = make(model, tools: tools, approvals: approvals, permissions: permissions)
         main.receive(typed(1))
@@ -238,7 +240,7 @@ struct MainAgentProfileTests {
         #expect(tools.executed == ["save_note"])
         #expect(approvals.pending.isEmpty)
         #expect(toolResults(in: request(model, 1)).first?.contains("只读规划档") == true)
-        #expect(toolResults(in: request(model, 1)).first?.contains("mcp__pulse__why") == true)
+        #expect(toolResults(in: request(model, 1)).first?.contains(tool) == true)
     }
 
     @Test("权限档跟着 Agent 走:自动放行档下,用户的话开的轮与任务结果开的轮都不问就过")

@@ -63,7 +63,7 @@ struct PluginShownTests {
         #expect(quiet.notes.isEmpty, "\(quiet.notes)")
     }
 
-    @Test("先不给 agent 的动作不进说明:动作行自己写着")
+    @Test("作者对动作的建议不进说明:动作行自己写着")
     func actionNotes() async throws {
         let actions = #""actions":[{"name":"reply","description":"回","permission":"ask","inputSchema":{"type":"object"}}]"#
         let shown = try await info(#""services":{"w":{"command":"/bin/cat",\#(actions)}}"#)
