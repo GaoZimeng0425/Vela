@@ -4,12 +4,15 @@ import Foundation
 /// - 每天 / 每周几的 HH:mm:按给定日历(含时区)算;夏令时跳过的时刻取其后第一个存在的时刻;
 ///   夏令时偏移不是整小时的时区(如澳洲 Lord Howe 岛,只拨半小时)也一样,跳过与重复以 Foundation 的日历计算为准;
 ///   回拨日 HH:mm 出现两次时一天只算第一次——往后找落在两次之间、往回找落在第二次上,都归到(或跳过)这一天的第一次。
+/// - 一次性的:就那一个点,过了就没有下一个(跳过与重复的时刻同上)。
 /// - 每隔 N 分钟:从 1970-01-01 00:00 UTC 起每 N 分钟一个点(按绝对时间,不随夏令时与时区变)。
 ///   所以在半小时、45 分钟偏移的时区(如 UTC+5:30),every 60m 落在当地的 :30,不在整点。
 extension ScheduleSpec {
     /// 严格晚于 date 的下一个点
     func nextSlot(after date: Date, calendar: Calendar) -> Date? {
         switch self {
+        case .once(let day, let hour, let minute):
+            return Self.instant(day, hour, minute, calendar).flatMap { $0 > date ? $0 : nil }
         case .every(let minutes):
             let step = TimeInterval(minutes * 60)
             return Date(timeIntervalSince1970: (date.timeIntervalSince1970 / step).rounded(.down) * step + step)
@@ -30,6 +33,8 @@ extension ScheduleSpec {
     /// 不晚于 date 的最近一个点
     func latestSlot(atOrBefore date: Date, calendar: Calendar) -> Date? {
         switch self {
+        case .once(let day, let hour, let minute):
+            return Self.instant(day, hour, minute, calendar).flatMap { $0 <= date ? $0 : nil }
         case .every(let minutes):
             let step = TimeInterval(minutes * 60)
             return Date(timeIntervalSince1970: (date.timeIntervalSince1970 / step).rounded(.down) * step)
@@ -54,10 +59,21 @@ extension ScheduleSpec {
     var fingerprint: String {
         switch self {
         case .every(let minutes): "every \(minutes)m"
+        case .once(let day, let hour, let minute): String(format: "once %@ %02d:%02d", day.text, hour, minute)
         case .daily(let hour, let minute, let weekdays):
             String(format: "at %02d:%02d", hour, minute)
                 + (weekdays.isEmpty ? "" : " on " + weekdays.sorted().map(String.init).joined(separator: ","))
         }
+    }
+
+    /// 那一天 HH:mm 的时刻(第一次)
+    private static func instant(_ day: ScheduleDay, _ hour: Int, _ minute: Int, _ calendar: Calendar) -> Date? {
+        let gregorian = ScheduleDay.gregorian(calendar.timeZone)
+        guard let noon = gregorian.date(from: DateComponents(year: day.year, month: day.month, day: day.day, hour: 12)) else {
+            return nil
+        }
+        return gregorian.nextDate(after: gregorian.startOfDay(for: noon).addingTimeInterval(-0.001), matching: components(hour, minute),
+                                  matchingPolicy: .nextTime, repeatedTimePolicy: .first)
     }
 
     /// candidate 所在那一天里 HH:mm 的第一次(回拨日有两次;其余日子就是它自己)
