@@ -19,7 +19,7 @@ extension PluginMounting: PluginControlling {
         let name = plugin.name
         let (naming, redact) = (naming(name), parts.redact)
         let unsandboxed = shared.board.withLock { $0.unsandboxed.contains { $0.plugin == name } }
-        let notes = (unsandboxed ? ["没套上沙箱,照常运行"] : [])
+        let notes = (unsandboxed ? ["没套上沙箱,照常运行:它能改 Vela 的配置,也能录音录屏"] : [])
             + (omitted[name].map { [Self.omission(name, $0)] } ?? [])
         return PluginOverview.Live(state: state(of: name), keychain: PluginKeychain.read(plugin, from: parts.secrets),
                                    agents: agents, notes: notes, redact: { redact(naming($0)) })
