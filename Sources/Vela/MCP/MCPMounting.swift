@@ -69,7 +69,7 @@ final class MCPMounting: @unchecked Sendable {
     /// 比对只这一处,开工现读与 /reload 共用。文件有错时手里是上一份(启动时是空的),不拿它撤
     private func reconcile(_ load: MCPConfigLoad) {
         guard load.origin != .previous, let permissions = lock.withLock({ permissions }) else { return }
-        _ = ConsentDefinitions.reconcile(servers: load.config.servers, in: permissions)
+        ConsentDefinitions.reconcile(servers: load.config.servers, in: permissions)
     }
 
     /// 这段时间里这些 server 报过的问题(给 agent 的事实;任务收尾时取,带进结果)

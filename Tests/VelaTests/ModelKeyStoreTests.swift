@@ -12,6 +12,8 @@ final class MemoryKeychain: KeychainStoring, @unchecked Sendable {
     var readFailure: OSStatus?
     var writeFailure: OSStatus?
     var deleteFailure: OSStatus?
+    /// 存进去那一下插一手
+    var onUpsert: (@Sendable () -> Void)?
 
     var accounts: [String] { lock.withLock { items.keys.sorted() } }
 
@@ -25,6 +27,7 @@ final class MemoryKeychain: KeychainStoring, @unchecked Sendable {
     func upsert(_ item: KeychainItem) throws {
         if let writeFailure { throw KeychainError(status: writeFailure) }
         lock.withLock { items[item.account] = item.data }
+        onUpsert?()
     }
 
     func fetchAccounts() throws -> [String] { accounts }

@@ -1,3 +1,4 @@
+import AgentCore
 import Foundation
 import Plugins
 
@@ -21,8 +22,10 @@ extension PluginMounting: PluginControlling {
         let unsandboxed = shared.board.withLock { $0.unsandboxed.contains { $0.plugin == name } }
         let notes = (unsandboxed ? ["没套上沙箱,照常运行:它能改 Vela 的配置,也能录音录屏"] : [])
             + (omitted[name].map { [Self.omission(name, $0)] } ?? [])
-        return PluginOverview.Live(state: state(of: name), keychain: PluginKeychain.read(plugin, from: parts.secrets),
-                                   agents: agents, notes: notes, redact: { redact(naming($0)) })
+        var live = PluginOverview.Live(state: state(of: name), keychain: PluginKeychain.read(plugin, from: parts.secrets),
+                                       agents: agents, notes: notes, redact: { redact(naming($0)) })
+        if let permissions = parts.permissions { live.permissions = permissions.persisted }
+        return live
     }
 
     /// 只下载、登记,不动在跑的,所以拉取不占队
@@ -83,6 +86,8 @@ extension PluginMounting: PluginControlling {
             let slots = members.reduce(into: Set<ConfigSecrets.Slot>()) { $0.formUnion(PluginSaving.slots(of: $1)) }
             try parts.secrets.delete(slots)
             _ = try await store.remove(repository)
+            // 用户点了移除,名下选的才全删(收紧的也删)
+            members.forEach { parts.permissions?.forget(prefix: ConsentDefinitions.prefix(plugin: $0.name)) }
             members.forEach { shared.logs.forget($0.name) }
         } catch {
             result = .failure(PluginControlError(message: failure(error).message + "。插件还留着,已关闭。"))
@@ -131,6 +136,7 @@ extension PluginMounting: PluginControlling {
                 return (.failure(PluginControlError(message: "要跑的命令刚变了,再看一眼")), false)
             }
         }
+        if let problem = problem(in: edit, of: plugin) { return (.failure(problem), false) }
         let saving: PluginSaving
         let keychain = PluginKeychain.read(plugin, from: parts.secrets)
         switch PluginSaving.make(edit, plugin: name, manifest: manifest, record: record, keychain: keychain) {
@@ -146,6 +152,8 @@ extension PluginMounting: PluginControlling {
             return (.failure(failure(error)), false)
         }
         parts.secrets.forget(saving.forgets)
+        // 收紧的马上记;放宽的等新定义换上了,对得上用户看到的那一份才记
+        tighten(edit, plugin: name)
         var result: Result<Void, PluginControlError> = .success(())
         var reassigned = false
         do {
@@ -154,7 +162,38 @@ extension PluginMounting: PluginControlling {
             result = .failure(PluginControlError(message: "参数存好了,「给谁用」没改成:\(error.message)"))
         }
         await apply(reviving: [name])
+        if !loosen(edit, plugin: name) {
+            result = .failure(PluginControlError(message: "参数存好了,放宽的没记:要跑的东西刚变了,关掉重新看一眼"))
+        }
         return (result, reassigned)
+    }
+
+    private func problem(in edit: PluginEdit, of plugin: InstalledPlugin) -> PluginControlError? {
+        let actions = Set((plugin.manifest?.services ?? []).flatMap(\.actions).map(\.name))
+        if let unknown = Set(edit.permissions.keys).subtracting(actions).min() {
+            return PluginControlError(message: "没有叫「\(unknown)」的动作")
+        }
+        if edit.loosens, edit.definition != ConsentDefinitions.fingerprint(of: plugin) {
+            shared.changes.send()
+            return PluginControlError(message: "要跑的东西刚变了,关掉重新看一眼")
+        }
+        return nil
+    }
+
+    private func tighten(_ edit: PluginEdit, plugin: String) {
+        for (action, permission) in edit.permissions where !permission.loosens {
+            parts.permissions?.choose(permission, for: PluginPermissions.key(plugin: plugin, action: action))
+        }
+    }
+
+    /// false = 有放宽的没记:弹窗里看到的那一份定义已经不是现在的,或者还没起来、没重扫过
+    private func loosen(_ edit: PluginEdit, plugin: String) -> Bool {
+        guard edit.loosens, let state = parts.permissions else { return true }
+        guard started else { return false }
+        let seen = (prefix: ConsentDefinitions.prefix(plugin: plugin), fingerprint: edit.definition)
+        return edit.permissions.filter(\.value.loosens).allSatisfy { action, permission in
+            state.choose(permission, for: PluginPermissions.key(plugin: plugin, action: action), definedAs: seen)
+        }
     }
 
     /// 钥匙串先写、读回来对过,再写 state.json;哪一步没成都放回原样

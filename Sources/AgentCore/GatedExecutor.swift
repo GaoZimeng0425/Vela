@@ -20,6 +20,8 @@ public actor GatedExecutor: ToolExecuting {
 
     public static let changedDefinition = "这个工具在用户回答之前换过了,这一步没有执行。要做就重新调用一次。"
 
+    public static let deniedBySettings = "用户在设置里不允许这个动作,没有执行。"
+
     public init(
         inner: any ToolExecuting,
         chain: GateChain,
@@ -64,7 +66,8 @@ public actor GatedExecutor: ToolExecuting {
         }
     }
 
-    /// 高危的(没有 `always`)留下、始终要问;其余过权限档、清单、这场对话的记忆。nil = 重新裁决
+    /// 先看用户给这个动作单独选的;再往下:高危的(没有 `always`)留下、始终要问,其余过权限档、清单、这场对话的记忆。
+    /// nil = 重新裁决
     private func decide(_ call: ToolCall, _ items: [GateAsk]) async throws -> Verdict? {
         var asks = items
         if let permissions {
@@ -72,6 +75,18 @@ public actor GatedExecutor: ToolExecuting {
             let settings = permissions.snapshot()
             asks = []
             for item in items {
+                switch item.userChooses ? settings.permission(item.kind.key) : .follow {
+                case .follow: break
+                case .ask:
+                    asks.append(item.askingEveryTime)
+                    continue
+                case .allow:
+                    await report(call, ruleID: item.kind.key, reason: Self.text(item), outcome: .alwaysAllowed)
+                    continue
+                case .deny:
+                    await report(call, ruleID: nil, reason: Self.deniedBySettings, outcome: .rejected)
+                    return .stop(.failure(Self.deniedBySettings))
+                }
                 guard let key = item.always?.key else {
                     asks.append(item)
                     continue
@@ -107,7 +122,7 @@ public actor GatedExecutor: ToolExecuting {
                 await report(call, asks, card, outcome: .cancelled)
                 throw CancellationError()
             }
-            guard let answer, answer != .recheck else { return nil }
+            guard let answer, answer != .recheck, !overruled(asks) else { return nil }
             return try await shared(answer, call, asks, card, all: all)
         }
         // 弹卡前记下:卡挂着的时候 server、插件可能换了定义
@@ -123,6 +138,8 @@ public actor GatedExecutor: ToolExecuting {
             await report(call, asks, card, outcome: .cancelled, waitMs: waitMs)
             throw CancellationError()
         }
+        // 卡挂着时在设置里改成了不允许:重新裁决(结果是拒),旧卡上点的不算
+        if denied(asks) { return nil }
         // 同意是对旧定义点的:不记、不执行;等着同一张卡的拿不到这个回答,重新裁决
         if answer == .allowed || answer == .always, definitions(behind: asks) != asked {
             await report(call, asks, card, outcome: .approved, waitMs: waitMs, always: false)
@@ -130,6 +147,21 @@ public actor GatedExecutor: ToolExecuting {
         }
         settled = answer
         return try await fold(answer, call, asks, card, all: all, waitMs: waitMs)
+    }
+
+    private func denied(_ asks: [GateAsk]) -> Bool {
+        guard let settings = permissions?.snapshot() else { return false }
+        return asks.contains { $0.userChooses && settings.permission($0.kind.key) == .deny }
+    }
+
+    /// 排队等别人那张卡的工夫,设置里改过了:不能照那张卡的回答过
+    private func overruled(_ asks: [GateAsk]) -> Bool {
+        guard let settings = permissions?.snapshot() else { return false }
+        return asks.contains { ask in
+            guard ask.userChooses else { return false }
+            let choice = settings.permission(ask.kind.key)
+            return choice == .deny || (choice == .ask && ask.always != nil)
+        }
     }
 
     /// 卡上各件所属前缀(`mcp-tool:<server>/`)现在的定义指纹;没有指纹的那几类是空的
@@ -157,10 +189,13 @@ public actor GatedExecutor: ToolExecuting {
             reason: card.reason, alwaysScope: permissions == nil ? nil : card.alwaysScope,
             onceAlsoRemembers: card.onceAlsoRemembers,
             covered: {
-                let rules = permissions?.alwaysRules ?? []
+                let settings = permissions?.snapshot()
                 return asks.allSatisfy { ask in
+                    // 设置里改成直接允许或不允许的,卡都不用挂了:收掉重新裁决
+                    if ask.userChooses, let choice = settings?.permission(ask.kind.key),
+                       choice == .allow || choice == .deny { return true }
                     guard let key = ask.always?.key else { return false }
-                    return rules.contains(key) || conversation.decision(for: ask.kind.key) == true
+                    return settings?.rules.contains(key) == true || conversation.decision(for: ask.kind.key) == true
                 }
             })
     }
@@ -177,8 +212,11 @@ public actor GatedExecutor: ToolExecuting {
             return try await turnedDown(answer, call, asks, card, waitMs: waitMs)
         case .always where permissions != nil && card.alwaysScope != nil:
             // 写进清单之后才上报:说了「始终」,清单里就得有
-            asks.compactMap(\.always?.key).forEach { permissions?.allowAlways($0) }
-            always = true
+            let keys = asks.compactMap(\.always?.key)
+            keys.forEach { permissions?.allowAlways($0) }
+            // 卡弹出之后改成了每次都问的,写不进:只算这一次
+            let rules = permissions?.alwaysRules ?? []
+            always = keys.allSatisfy(rules.contains)
         case .allowed, .always:
             // 前台那类记到这场对话;其余只这一次
             conversation.remember(asks.filter { $0.refusal != nil }.map(\.kind), allowed: true)

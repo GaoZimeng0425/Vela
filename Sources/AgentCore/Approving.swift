@@ -14,7 +14,7 @@ public enum Approval: Sendable, Equatable {
     case withdrawn
     /// 超时或运行被停,不算拒绝
     case expired
-    /// 卡上各类都已在别处同意:重新裁决
+    /// 卡上各类都已在别处同意,或设置里改成了直接允许、不允许:重新裁决
     case recheck
 }
 
@@ -25,7 +25,7 @@ public struct ApprovalRequest: Sendable {
     public let alwaysScope: String?
     /// 点「允许」还会把前台记到这场对话(卡上含前台)
     public let onceAlsoRemembers: Bool
-    /// 清单与这场对话是否已盖住卡上每一件
+    /// 卡是否不用再挂:清单、这场对话或设置里单独选的(直接允许、不允许)已经定下卡上每一件
     public let covered: @Sendable () -> Bool
 
     public init(reason: String, alwaysScope: String? = nil, onceAlsoRemembers: Bool = false,

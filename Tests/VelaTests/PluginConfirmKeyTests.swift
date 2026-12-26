@@ -40,6 +40,8 @@ struct PluginConfirmKeyTests {
     func commandComesFirst() {
         #expect(PluginDialogSections.order(reviewing: true).first == .command)
         #expect(!PluginDialogSections.order(reviewing: false).contains(.command))
+        // 平时点进来,动作权限不能排到看不见的地方
+        #expect(PluginDialogSections.order(reviewing: false) == [.about, .parameter, .action, .agent, .instruction, .log])
         #expect(PluginDialogSections.commandTitle(1) == "会一直运行")
         #expect(PluginDialogSections.commandTitle(2) == "会一直运行(共 2 条命令)")
     }

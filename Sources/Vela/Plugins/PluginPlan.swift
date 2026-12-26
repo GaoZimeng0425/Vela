@@ -46,7 +46,7 @@ struct PluginPlan: Equatable {
         }
         let secrets = manifest.parameters.filter { $0.sensitive || keychain.values[$0.key] != nil }
             .flatMap { PluginRedaction.pieces(of: values[$0.key]?.text ?? "") }
-        return PluginPlan(verdict: .ready(manifest.services.map(resolver.resolve)), notes: notes(manifest), secrets: secrets)
+        return PluginPlan(verdict: .ready(manifest.services.map(resolver.resolve)), notes: partial(manifest), secrets: secrets)
     }
 
     /// 关着的也要知道缺什么(开关点不开)
@@ -66,19 +66,7 @@ struct PluginPlan: Equatable {
         }
     }
 
-    /// `/reload` 摘要用的说明:先不给 agent 的动作,加上下面那几条
-    static func notes(_ manifest: PluginManifest) -> [String] {
-        let withheld = manifest.services.flatMap(\.actions).compactMap { action -> String? in
-            switch action.suggested {
-            case .ask: "\(action.name) 要每次都问,这一版还做不到,先不给 agent 用"
-            case .deny: "\(action.name) 作者建议不允许,先不给 agent 用"
-            case .follow, .allow, nil: nil
-            }
-        }
-        return withheld + partial(manifest)
-    }
-
-    /// 这一版做不到的部分。动作的不在里面:设置页的动作行自己写着
+    /// 这一版做不到的部分,`/reload` 摘要与设置页都用
     static func partial(_ manifest: PluginManifest) -> [String] {
         // 一个常驻服务都没有的不写这条:那种整个开不了,原因已经在 `problem` 里
         let hasMore = !manifest.services.isEmpty && !(manifest.servers.isEmpty && manifest.skills.isEmpty)
