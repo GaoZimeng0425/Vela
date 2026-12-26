@@ -173,24 +173,24 @@ struct MainAgentProfileTests {
         #expect(tools.preparations == 2)
     }
 
-    @Test("调 MCP 工具与干活 Agent 同一个口径:先放行才执行,放行挂在主 Agent 名下;本次一直同意后这个工具换参数不再问;裁决记进这场对话")
+    @Test("调 MCP 工具与干活 Agent 同一个口径:先放行才执行,放行挂在主 Agent 名下;始终允许后这个工具换参数不再问;裁决记进这场对话")
     func mcpCallWaitsForApproval() async {
         let model = ControlledModel([ControlledModel.call("mcp__pulse__why", ["app": "Safari"], id: "c1"),
                                      ControlledModel.call("mcp__pulse__why", ["app": "Mail"], id: "c2"), ControlledModel.say("好了")])
         let tools = RecordingTools(["mcp__pulse__why"])
         let approvals = TaskCardApprover()
-        let main = make(model, tools: tools, approvals: approvals)
+        let main = make(model, tools: tools, approvals: approvals, permissions: PermissionState())
         main.receive(typed(1))
         #expect(await waitMainApproval(approvals))
         #expect(tools.executed.isEmpty)
         #expect(approvals.pending.first?.reason.contains("pulse / why") == true)
         #expect(approvals.pending.first?.reason.contains("Safari") == true) // 参数原文上卡
-        #expect(approvals.pending.first?.alwaysScope == nil) // MCP 工具不给「始终允许」
-        if let card = approvals.pending.first { _ = approvals.answer(requestID: card.requestID, decision: .session, from: .mac) }
+        #expect(approvals.pending.first?.alwaysScope == "「pulse」的工具「why」")
+        if let card = approvals.pending.first { _ = approvals.answer(requestID: card.requestID, decision: .always, from: .mac) }
         await settle(main)
         #expect(tools.executed == ["mcp__pulse__why", "mcp__pulse__why"])
         #expect(approvals.pending.isEmpty)
-        #expect(recordedGateDecisions(main.session) == ["approved", "remembered"])
+        #expect(recordedGateDecisions(main.session) == ["approved", "alwaysAllowed"])
     }
 
     @Test("拒绝:这一轮按放行被拒收尾——不执行、这一轮读进账的话不标「未处理」、提示「已取消:放行被拒」")

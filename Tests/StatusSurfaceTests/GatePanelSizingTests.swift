@@ -105,7 +105,7 @@ struct GatePanelSizingTests {
         let factory = RecordingRealFactory()
         let screen = NSRect(x: 0, y: 0, width: 1000, height: 640) // 小屏:再大的命令也要整张卡放得下
         let controller = StatusPanelController(scheduler: ManualScheduler(), factory: factory, targetFrame: { screen })
-        controller.gateChoices = choices(always: GateAlwaysOption(scope: "命令头「echo」") {})
+        controller.gateChoices = choices(always: GateAlwaysOption(scope: "普通命令") {})
         func height(lines: Int) throws -> CGFloat {
             let command = (1...lines).map { "echo 第 \($0) 行" }.joined(separator: "\n")
             controller.show(.awaitingApproval(.one(reason: "执行命令?\n\(command)")))
@@ -129,7 +129,7 @@ struct GatePanelSizingTests {
         let factory = RecordingRealFactory()
         let controller = StatusPanelController(
             scheduler: ManualScheduler(), factory: factory, targetFrame: { PanelRequest.primaryScreen()?.visibleFrame })
-        controller.gateChoices = choices(always: GateAlwaysOption(scope: "命令头「git commit」") {})
+        controller.gateChoices = choices(always: GateAlwaysOption(scope: "装软件包、跑下载来的代码") {})
         let reason = "执行命令?\ngit commit -m \"把登录修好\""
 
         controller.show(.thinking(detail: ""))
@@ -140,7 +140,7 @@ struct GatePanelSizingTests {
         defer { panel.orderOut(nil) }
 
         // 多出来的范围说明这一行与第三个按钮都出得来,窗口跟得上内容:不被裁掉
-        #expect(controller.model.choices?.always?.scope == "命令头「git commit」")
+        #expect(controller.model.choices?.always?.scope == "装软件包、跑下载来的代码")
         let content = try #require(panel.contentView?.subviews.first).fittingSize
         #expect(panel.frame.size == content)
         // 收起「始终允许」(换成说不清范围的规则):范围说明这一行跟着走,卡片矮回去
@@ -152,7 +152,7 @@ struct GatePanelSizingTests {
         #expect(panel.frame.size == plain)
         #expect(content.height > plain.height + 8)
 
-        controller.gateChoices = choices(always: GateAlwaysOption(scope: "命令头「git commit」") {})
+        controller.gateChoices = choices(always: GateAlwaysOption(scope: "装软件包、跑下载来的代码") {})
         controller.show(.awaitingApproval(.one(reason: reason)))
         settle(factory)
         controller.model.choices?.always?.choose()

@@ -1,7 +1,17 @@
 import Foundation
 
-/// 命令踩中的危险类(ADR-0025 第 9 节第 5 条)
-public enum CommandRisk: String, CaseIterable, Sendable { case delete, system, remote, exfil, opaque, ui }
+/// 命令踩中的类(ADR-0025 第 9 节)。一类都没踩的是普通命令
+public enum CommandRisk: String, CaseIterable, Sendable {
+    case delete, system, remote, exfil, opaque, send, pay, ui, fetch, push
+
+    /// 高危:每次都问,没有「始终允许」
+    public var isHighRisk: Bool {
+        switch self {
+        case .delete, .system, .remote, .exfil, .opaque, .send, .pay: true
+        case .ui, .fetch, .push: false
+        }
+    }
+}
 
 /// 命令归类(纯函数)。挡的是误操作和直白的注入,挡不住存心绕的(ADR-0025 第 9.3 节)
 public enum RiskyCommand {
@@ -13,6 +23,7 @@ public enum RiskyCommand {
         let segments = withFoundCommands(loose + quoted)
         var risks = segments.reduce(into: Set<CommandRisk>()) { $0.formUnion(Self.risks(of: $1)) }
         risks.formUnion(launchRisks(quoted))
+        risks.formUnion(interfaceRisks(stripped, segments))
         if ScriptCommand.drivesUI(stripped) || drivesOtherApps(stripped, segments) { risks.insert(.ui) }
         if quoted.contains(where: isUnseenProgram) || runsDownload(loose) || borrowsLaunch(command) {
             risks.insert(.opaque)
@@ -75,6 +86,7 @@ public enum RiskyCommand {
         if program == "git", let risk = gitRisk(arguments) { risks.insert(risk) }
         if program == "git-filter-repo" || changesRemote(program, arguments) { risks.insert(.remote) }
         if sendsOut(segment) || segment.words.contains(where: namesCredentials) { risks.insert(.exfil) }
+        if fetches(segment) { risks.insert(.fetch) }
         if isOpaque(segment) { risks.insert(.opaque) }
         return risks
     }
@@ -147,31 +159,19 @@ public enum RiskyCommand {
     ]
     private static let gitValueOptions: Set<String> = ["-C", "-c", "--git-dir", "--work-tree", "--namespace"]
 
-    private static func gitRisk(_ arguments: [String]) -> CommandRisk? {
+    static func gitRisk(_ arguments: [String]) -> CommandRisk? {
         var rest = arguments[...]
         while let word = rest.first, word.hasPrefix("-") {
             rest = rest.dropFirst(gitValueOptions.contains(word) ? 2 : 1)
         }
         guard let subcommand = rest.first?.lowercased(), !gitHarmless.contains(subcommand) else { return nil }
-        let tail = Array(rest.dropFirst())
         switch subcommand {
         case "filter-branch", "filter-repo": return .remote // 改写历史,接着就是强推
-        case "checkout": return discardsCheckout(tail) ? .delete : nil
-        case "switch": return forces(tail) || tail.contains("--discard-changes") ? .delete : nil
         default:
-            guard ScriptHead.discardsWork("git", subcommand, tail) else { return nil }
+            guard CommandTables.discardsWork("git", subcommand, Array(rest.dropFirst())) else {
+                return subcommand == "push" ? .push : nil
+            }
             return subcommand == "push" ? .remote : .delete
         }
-    }
-
-    /// 切分支不算;`checkout .`、`-- 文件`、`-f` 才丢东西
-    private static func discardsCheckout(_ words: [String]) -> Bool {
-        if forces(words) || words.contains(where: { [".", "./", ":/", "--ours", "--theirs"].contains($0) }) { return true }
-        guard let separator = words.firstIndex(of: "--") else { return false }
-        return separator < words.count - 1
-    }
-
-    private static func forces(_ words: [String]) -> Bool {
-        words.contains { $0 == "--force" || CommandSegment.isShortFlag($0, containing: "f") }
     }
 }

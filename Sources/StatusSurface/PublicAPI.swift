@@ -21,7 +21,7 @@ public enum ApprovalWait: Sendable, Equatable {
     case several(count: Int)
 }
 
-/// 放行卡上带范围的一项(「始终允许」「本次一直同意」,ADR-0025):`scope` 是它管什么(写在按钮旁,点之前看得到),`choose` 是点了之后调。
+/// 放行卡上带范围的一项(「始终允许」,ADR-0025):`scope` 是它管什么(写在按钮旁,点之前看得到),`choose` 是点了之后调。
 /// 两样捆在一起给:卡上写了范围就一定有对应的行为,不会出现「写了范围却没有按钮」或者反过来
 public struct GateAlwaysOption: Sendable {
     public let scope: String
@@ -33,20 +33,16 @@ public struct GateAlwaysOption: Sendable {
     }
 }
 
-/// 放行卡上能点的几项。「始终允许」与「放行」不给,卡上就不出它的按钮
+/// 放行卡上能点的几项。「始终允许」不给(高危),卡上就不出它的按钮
 public struct GateChoices: Sendable {
     public let deny: @MainActor () -> Void
     public let always: GateAlwaysOption?
-    /// 本次一直同意:记到这场对话结束
-    public let conversation: GateAlwaysOption
-    /// nil = 不出「放行」(只问用不用前台的卡)
-    public let approve: (@MainActor () -> Void)?
+    public let approve: @MainActor () -> Void
 
-    public init(deny: @escaping @MainActor () -> Void, always: GateAlwaysOption?, conversation: GateAlwaysOption,
-                approve: (@MainActor () -> Void)?) {
+    public init(deny: @escaping @MainActor () -> Void, always: GateAlwaysOption?,
+                approve: @escaping @MainActor () -> Void) {
         self.deny = deny
         self.always = always
-        self.conversation = conversation
         self.approve = approve
     }
 }

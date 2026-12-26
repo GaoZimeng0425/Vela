@@ -45,15 +45,15 @@ struct ChatWindowSnapshotTests {
                                 voice: voice) { ask, _ in
             switch scene {
             case .approvalShort:
-                await ask("t1", "执行命令?\ngit status -s", "命令头「git status」")
+                await ask("t1", "执行命令?\ngit status -s", "普通命令")
             case .approvalLong, .approvalSmall:
-                await ask("t1", "执行命令?\n" + Self.longCommand, "命令头「mv」")
+                await ask("t1", "执行命令?\n" + Self.longCommand, "普通命令")
             case .approvalTwo:
-                await ask(AgentProfile.mainID, "调用 MCP 工具「pulse / create_note」?同一件任务里这个工具只问一次\n参数:{\"title\":\"周报\"}", nil)
-                await ask("t1", "执行命令?\ngit status -s", "命令头「git status」")
+                await ask(AgentProfile.mainID, "调用 MCP 工具「pulse / create_note」?同一件任务里高危,每次都问\n参数:{\"title\":\"周报\"}", nil)
+                await ask("t1", "执行命令?\ngit status -s", "普通命令")
             case .approvalRecording:
                 voice.toggle()
-                await ask("t1", "执行命令?\ngit status -s", "命令头「git status」")
+                await ask("t1", "执行命令?\ngit status -s", "普通命令")
             }
         }
         if voice.phase == .recording { voice.toggle() }
@@ -80,7 +80,7 @@ struct ChatWindowSnapshotTests {
     private func cardText(behind: String, name: String, size: NSSize) async throws -> CardText {
         var blockTop: CGFloat = 0
         let picture = try await approvalStage(behind: behind, name: name, size: size) { ask, window in
-            await ask("t1", "调用 MCP 工具「company-knowledge-base / create_or_update_page」?同一件任务里这个工具只问一次\n参数:" + Self.longCommand,
+            await ask("t1", "调用 MCP 工具「company-knowledge-base / create_or_update_page」?同一件任务里高危,每次都问\n参数:" + Self.longCommand,
                       "MCP 工具「company-knowledge-base / create_or_update_page」")
             #expect(await TestWaits.untilOnMain {
                 let list = self.list(in: window)
@@ -112,7 +112,7 @@ struct ChatWindowSnapshotTests {
         return try await stage(behind: behind, name: name, size: size, draft: Self.draft, approvals: approvals, voice: voice) { _, window in
             try await act({ taskID, reason, scope in
                 let count = approvals.pending.count
-                let rule = scope.map { AlwaysRule(key: "run-script:k", scope: $0) }
+                let rule = scope.map { AlwaysRule(key: "script", scope: $0) }
                 asking.append(Task { await approvals.approver(for: taskID).approve(reason: reason, alwaysRule: rule) })
                 _ = await TestWaits.untilOnMain { approvals.pending.count > count }
             }, window)

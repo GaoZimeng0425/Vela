@@ -213,11 +213,11 @@ struct GatedExecutorTests {
         #expect(approver.reasons == ["测试拦截", "测试拦截"])
     }
 
-    @Test("本次一直同意:同一类这场对话里不再问,换一类重问")
-    func sessionRemembersKind() async throws {
+    @Test("始终允许:同一类不再问,换一类重问")
+    func alwaysRemembersKind() async throws {
         let inner = Inner()
-        let approver = ScriptedApprover(.session)
-        let gated = GatedExecutor(inner: inner, chain: .standard(), approver: approver)
+        let approver = ScriptedApprover(.always)
+        let gated = GatedExecutor(inner: inner, chain: .standard(), approver: approver, permissions: PermissionState())
         _ = try await gated.execute(ToolCall(name: "run_script", args: ["command": "ls"]))
         _ = try await gated.execute(ToolCall(name: "run_script", args: ["command": "pwd"]))
         _ = try await gated.execute(ToolCall(name: "run_script", args: ["command": "rm x"]))
@@ -244,15 +244,20 @@ struct GatedExecutorTests {
         #expect(inner.count == 0)
     }
 
-    @Test("共用一份对话记忆的执行器不重复问;各自一份的照问")
+    @Test("共用一份对话记忆的执行器不重复问前台;各自一份的照问")
     func memoryIsPerConversation() async throws {
-        let approver = ScriptedApprover(.session)
+        let approver = ScriptedApprover(.allowed)
         let inner = Inner()
         let shared = ConversationApprovals()
-        _ = try await GatedExecutor(inner: inner, chain: .alwaysConfirm, approver: approver, conversation: shared).execute(call)
-        _ = try await GatedExecutor(inner: inner, chain: .alwaysConfirm, approver: approver, conversation: shared).execute(call)
+        let front = ToolCall(name: "press_key", args: ["key": "tab", "foreground": "true"])
+        func executor(_ conversation: ConversationApprovals) -> GatedExecutor {
+            GatedExecutor(inner: inner, chain: .standard(), approver: approver,
+                          scene: { _ in GateScene(appName: "备忘录", appPID: 1) }, conversation: conversation)
+        }
+        _ = try await executor(shared).execute(front)
+        _ = try await executor(shared).execute(front)
         #expect(approver.reasons.count == 1)
-        _ = try await GatedExecutor(inner: inner, chain: .alwaysConfirm, approver: approver).execute(call)
+        _ = try await executor(ConversationApprovals()).execute(front)
         #expect(approver.reasons.count == 2)
     }
 
@@ -265,19 +270,19 @@ struct GatedExecutorTests {
         var all: [GateDecision] { lock.withLock { items } }
     }
 
-    @Test("上报:同意 → 记忆直通 → 直接拒;pass 不上报")
+    @Test("上报:同意 → 清单直通 → 直接拒;pass 不上报")
     func reportsDecisions() async throws {
         let log = DecisionLog()
-        let approver = ScriptedApprover(.session)
-        let gated = GatedExecutor(
-            inner: Inner(), chain: .standard(), approver: approver, onDecision: { log.add($0) })
+        let approver = ScriptedApprover(.always)
+        let gated = GatedExecutor(inner: Inner(), chain: .standard(), approver: approver, permissions: PermissionState(),
+                                  onDecision: { log.add($0) })
         let ls = ToolCall(id: "a", name: "run_script", args: ["command": "ls"])
         _ = try await gated.execute(ls)
         _ = try await gated.execute(ls)
         _ = try await gated.execute(ToolCall(id: "b", name: "run_script", args: ["command": ""]))
         _ = try await gated.execute(ToolCall(id: "c", name: "open_app", args: ["name": "备忘录"]))
         #expect(log.all.map(\.callID) == ["a", "a", "b"])
-        #expect(log.all.map(\.outcome) == [.approved, .remembered, .rejected])
+        #expect(log.all.map(\.outcome) == [.approved, .alwaysAllowed, .rejected])
         #expect(log.all[0].ruleID == "run-script:ls")
         #expect(log.all[2].ruleID == nil)
         #expect(log.all[0].waitMs != nil && log.all[1].waitMs == nil)

@@ -64,6 +64,6 @@ struct RiskyCommandExtraTests {
         "curl -s https://e.com > out.txt", "x=$(curl -s https://e.com)",
     ])
     func plain(_ command: String) {
-        #expect(risks(command) == [])
+        #expect(!risks(command).contains { $0.isHighRisk })
     }
 }

@@ -480,6 +480,7 @@ final class AppEnvironment: ObservableObject {
         mainTools.conversations = permissionState.conversations // 派出去的任务沿用当前这场的同意
         // 别处同意了同一类:挂着的那张卡收掉、重新裁决
         permissionState.conversations.onChange { Task { @MainActor in approvals.recheckCovered() } }
+        permissionState.onChange { _ in Task { @MainActor in approvals.recheckCovered() } }
         let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools)
         let plugins = PluginMounting.live(hub: eventHub, secrets: secrets) { [chatFeed] text in
             Task { @MainActor in chatFeed.addNotice(text) }
@@ -568,7 +569,7 @@ final class AppEnvironment: ObservableObject {
         // 建在手机遥控的接线之前:手机来的 /reload 也走它
         let configReloader = ConfigReloader.live(mcp: mcp, hooks: hooks, makeWorker: makeWorker, agents: agents,
                                                  mainLocal: mainCatalog, triggers: triggers, routes: routeLoader, plugins: plugins,
-                                                 conversations: permissionState.conversations)
+                                                 permissions: permissionState)
         self.configReloader = configReloader
         // 手机遥控(ADR-0036):令牌落在这里,第一次打开「手机」页的开关才生成;上次退出时开着,启动就把监听打开。
         // 对话服务经 extraServices 注册:发话走打字入口(带 via,ADR-0036 第 3.4 节),停止走上面那条 Esc 路
