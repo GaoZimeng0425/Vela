@@ -135,6 +135,7 @@ actor PluginMounting {
         await apply()
         // 定义变了的,上面那一遍已经重起过
         guard plans[name]?.verdict == before, let service = shared.board.withLock({ $0.services[name] }) else { return }
+        forgetConsent(for: name)
         await ledger.drain(name, limit: .seconds(3), restarting: true)
         forgetSandboxing(of: name)
         service.restart()
@@ -248,6 +249,8 @@ actor PluginMounting {
         let catalog = PluginActionTools.fit(Dictionary(uniqueKeysWithValues: actions.map {
             ($0.key, Self.usable($0.value, plugin: $0.key))
         }))
+        // 换动作表之前就清:新定义一换上 agent 就看得到,旧进程还要排空几秒。重起好了下面再清一次
+        Set(previous.keys).union(plans.keys).filter { previous[$0]?.verdict != plans[$0]?.verdict }.forEach(forgetConsent)
         shared.board.withLock { $0.actions = catalog.kept }
         tellOmitted(catalog.omitted)
         await stopUnwanted()
@@ -369,6 +372,7 @@ actor PluginMounting {
     func halt(_ names: [String]) async {
         for name in names {
             guard let service = shared.board.withLock({ $0.services[name] }) else { continue }
+            forgetConsent(for: name)
             await ledger.drain(name, limit: .seconds(3))
             service.stop()
             await service.settled()
