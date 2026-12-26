@@ -92,7 +92,7 @@ struct GateControlTargetTests {
         #expect(elements.queries == ["point:101"])
         let card = try #require(result.asked.first)
         #expect(card.reason.contains("微信") && card.reason.contains("发送") && !card.reason.contains("备忘录"))
-        #expect(card.conversationScope == "在「微信」里发消息")
+        #expect(card.alwaysScope == nil) // 发消息是高危
         #expect(result.ran.isEmpty)
     }
 

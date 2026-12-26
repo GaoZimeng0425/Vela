@@ -63,7 +63,7 @@
             android:exported="false"
             android:foregroundServiceType="remoteMessaging" />
 
-        <!-- 通知上「拒绝」「放行」两粒按钮。都不导出:只有应用自己发出的 PendingIntent 进得来 -->
+        <!-- 通知上「拒绝」「允许」两粒按钮。都不导出:只有应用自己发出的 PendingIntent 进得来 -->
         <receiver
             android:name=".service.ApprovalActionReceiver"
             android:exported="false" />

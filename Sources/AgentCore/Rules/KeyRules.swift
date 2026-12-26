@@ -52,6 +52,10 @@ public struct TerminalEnterRule: GateRule {
         bundleID.map(terminalBundleIDs.contains) ?? false
     }
 
+    static func isEditor(_ bundleID: String?) -> Bool {
+        editorBundleIDs.contains(bundleID ?? "")
+    }
+
     /// 打进去的字整个就是命令的地方
     static func isShell(_ bundleID: String?) -> Bool {
         isTerminal(bundleID) && !editorBundleIDs.contains(bundleID ?? "")
@@ -62,9 +66,8 @@ public struct TerminalEnterRule: GateRule {
         let control = call.name == "type_text"
             && TypedText.hasControlCharacters(call.string("text") ?? "", allowingTab: true)
         guard Self.isTerminal(scene.bundleID), enter || control else { return .pass }
-        let scope = "在终端里按回车"
-        return .ask([GateAsk(ruleID: Self.id, kind: GateClass(key: Self.id, scope: scope),
-                             always: AlwaysRule(key: Self.id, scope: scope),
+        let kind = GateClass(key: Self.id, scope: "在终端里按回车")
+        return .ask([GateAsk(ruleID: Self.id, kind: kind, always: kind.always,
                              question: "终端里按回车会执行命令,确认要执行吗?")])
     }
 }
@@ -90,7 +93,7 @@ public struct QuitKeyRule: GateRule {
 
     public func judge(_ call: ToolCall, in scene: GateScene) -> GateJudgement {
         guard let chord = GateKeys.chord(of: call), GateKeys.isCommandQ(chord), !LogoutRule.isLogout(chord) else { return .pass }
-        return .ask([GateAsk(ruleID: "cmd-q", kind: .quit, always: AlwaysRule(key: "cmd-q", scope: "⌘Q 退出应用"),
+        return .ask([GateAsk(ruleID: "cmd-q", kind: .quit, always: GateClass.quit.always,
                              question: "⌘Q 会退出当前应用,确认吗?")])
     }
 }

@@ -58,10 +58,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * 带着附件、放行区被挤矮时:把放行卡从头一格 4dp 滚到底,每格点一次「放行」。凡是点得成的那一格,
- * 命令至少露出一整行连上下内边距(整块不到这么高的露整块);并且总有一格点得成、那时「放行」至少露半个。
+ * 带着附件、放行区被挤矮时:把放行卡从头一格 4dp 滚到底,每格点一次「允许」。凡是点得成的那一格,
+ * 命令至少露出一整行连上下内边距(整块不到这么高的露整块);并且总有一格点得成、那时「允许」至少露半个。
  *
- * 936x432 一行命令时,点得成的格子里最靠边的那一两格「放行」只露一条边,这里只要求存在露过半的格子。
+ * 936x432 一行命令时,点得成的格子里最靠边的那一两格「允许」只露一条边,这里只要求存在露过半的格子。
  */
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @RunWith(ParameterizedRobolectricTestRunner::class)
@@ -69,7 +69,7 @@ import org.robolectric.annotation.GraphicsMode
 class ChatAllowSightTest(
     private val screen: String,
     private val fontScale: Float,
-    private val fourButtons: Boolean,
+    private val threeButtons: Boolean,
 ) {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
@@ -81,8 +81,7 @@ class ChatAllowSightTest(
     fun tearDown() = scope.cancel()
 
     private fun page() {
-        val base = approvalRequest("r1", command = COMMAND, alwaysScope = "以后都放行 rm".takeIf { fourButtons })
-        val request = if (fourButtons) base.toBuilder().setConversationScope("本次对话里放行 rm").build() else base
+        val request = approvalRequest("r1", command = COMMAND, alwaysScope = "以后不再问:普通命令".takeIf { threeButtons })
         val chat = chatWith(scope, ConversationState(rows = listOf(replyRow(1, "上一句回复"))))
         compose.setContent {
             VelaTheme {
@@ -107,7 +106,7 @@ class ChatAllowSightTest(
         compose.waitForIdle()
     }
 
-    private fun room() = compose.onNode(hasScrollAction() and hasAnyDescendant(hasText("放行")))
+    private fun room() = compose.onNode(hasScrollAction() and hasAnyDescendant(hasText("允许")))
 
     private fun SemanticsNode.shown(): Float = boundsInRoot.height
 
@@ -124,7 +123,7 @@ class ChatAllowSightTest(
         var at = 0
         while (true) {
             check(at++ < MAX_STEPS) { "滚了 $MAX_STEPS 格还没到底" }
-            val allow = compose.onNodeWithText("放行").fetchSemanticsNode()
+            val allow = compose.onNodeWithText("允许").fetchSemanticsNode()
             val command = compose.onNodeWithTag("approval-asked", useUnmergedTree = true).fetchSemanticsNode()
             val target = allow.boundsInRoot
             if (target.height > 0f) {
@@ -144,7 +143,7 @@ class ChatAllowSightTest(
             settle()
         }
         assertTrue("一格都点不成", counted > 0)
-        assertTrue("点得成的格子里「放行」都露不到半个", halfAllow)
+        assertTrue("点得成的格子里「允许」都露不到半个", halfAllow)
     }
 
     companion object {
@@ -154,7 +153,7 @@ class ChatAllowSightTest(
         private const val MAX_STEPS = 300
 
         @JvmStatic
-        @ParameterizedRobolectricTestRunner.Parameters(name = "{0} 字{1} 四按钮={2}")
+        @ParameterizedRobolectricTestRunner.Parameters(name = "{0} 字{1} 三按钮={2}")
         fun cases(): List<Array<Any>> =
             listOf("w640dp-h360dp-land", "w936dp-h432dp-land", "w320dp-h568dp-port", "w360dp-h640dp-port").flatMap { screen ->
                 listOf(1.0f, 1.3f).flatMap { font -> listOf(false, true).map { arrayOf<Any>(screen, font, it) } }
@@ -189,13 +188,9 @@ class ChatStackedAllowTest {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val allowed = mutableListOf<String>()
-    private val four =
-        approvalRequest("r1", command = "rm -rf ~/Library/Caches/Vela", alwaysScope = "以后都放行 rm")
-            .toBuilder()
-            .setConversationScope("本次对话里放行 rm")
-            .build()
+    private val three = approvalRequest("r1", command = "ls ~/Library/Caches/Vela", alwaysScope = "以后不再问:普通命令")
     private val two = approvalRequest("r2", command = "ls")
-    private var approvals by mutableStateOf(ApprovalState(pending = listOf(four, two)))
+    private var approvals by mutableStateOf(ApprovalState(pending = listOf(three, two)))
 
     @After
     fun tearDown() = scope.cancel()
@@ -227,14 +222,14 @@ class ChatStackedAllowTest {
         compose.waitForIdle()
     }
 
-    /** 从头一格 4dp 滚到底,每格点一次最上面那张的「放行」;点成过就算 */
+    /** 从头一格 4dp 滚到底,每格点一次最上面那张的「允许」;点成过就算 */
     private fun topCardCanBeAllowed(): Boolean {
-        val room = compose.onNode(hasScrollAction() and hasAnyDescendant(hasText("放行")))
+        val room = compose.onNode(hasScrollAction() and hasAnyDescendant(hasText("允许")))
         room.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -100_000f) }
         settle()
         val step = 4f * compose.activity.resources.displayMetrics.density
         repeat(400) {
-            val target = compose.onAllNodesWithText("放行")[0].fetchSemanticsNode().boundsInRoot
+            val target = compose.onAllNodesWithText("允许")[0].fetchSemanticsNode().boundsInRoot
             if (target.height > 0f) {
                 compose.onRoot().performTouchInput { click(target.center) }
                 settle()
@@ -257,7 +252,7 @@ class ChatStackedAllowTest {
     @Test
     fun theTopCardStillCanBeAllowedAfterTheOtherOneLeaves() {
         page()
-        approvals = ApprovalState(pending = listOf(four))
+        approvals = ApprovalState(pending = listOf(three))
         compose.mainClock.advanceTimeBy(5_000)
         settle()
         assertTrue("下面那张走了之后上面那张点不成", topCardCanBeAllowed())

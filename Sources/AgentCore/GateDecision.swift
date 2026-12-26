@@ -3,7 +3,7 @@ import Foundation
 /// 一次非直通的门控裁决(上报给会话记录,ADR-0020;pass 不报)。一张卡问几件就记几行。
 public struct GateDecision: Sendable, Equatable, Codable {
     public enum Outcome: String, Sendable, Equatable, Codable {
-        /// 用户点了放行、本次一直同意(见 `session`)或始终允许(见 `always`)
+        /// 用户点了允许或始终允许(见 `always`)
         case approved
         /// 用户拒绝 / 超时
         case denied
@@ -33,11 +33,11 @@ public struct GateDecision: Sendable, Equatable, Codable {
     public let waitMs: Int?
     /// 用户点的是「始终允许」(只有 approved 时有;ADR-0025)
     public let always: Bool?
-    /// 用户点的是「本次一直同意」
+    /// 只有旧记录里有(撤掉的第四个按钮);现在不写
     public let session: Bool?
 
     public init(callID: String, tool: String, ruleID: String?, reason: String, outcome: Outcome, waitMs: Int? = nil,
-                always: Bool? = nil, session: Bool? = nil) {
+                always: Bool? = nil) {
         self.callID = callID
         self.tool = tool
         self.ruleID = ruleID
@@ -45,7 +45,7 @@ public struct GateDecision: Sendable, Equatable, Codable {
         self.outcome = outcome
         self.waitMs = waitMs
         self.always = always
-        self.session = session
+        session = nil
     }
 }
 

@@ -93,7 +93,7 @@ final class CaptionModel {
 
 private extension GateChoices {
     /// 决定卡片长什么样的那几项
-    var shape: [String?] { [always?.scope, conversation.scope, approve.map { _ in "" }] }
+    var shape: [String?] { [always?.scope] }
 }
 
 // MARK: - 浮窗视图
@@ -237,15 +237,14 @@ private struct GateCard: View {
             Rectangle()
                 .fill(SurfaceColors.edge)
                 .frame(height: 1)
-            // 点之前说清记多大范围:浮窗上显示的是整条命令,记住的可能只是命令头
+            // 点之前说清记多大范围:浮窗上显示的是整条命令,记住的是整个一类
             let choices = model.choices
-            GateScopeText(conversation: choices?.conversation.scope, always: choices?.always?.scope)
+            GateScopeText(always: choices?.always?.scope)
             GateButtons(
                 size: .regular, shortcuts: shortcuts,
                 deny: choices?.deny ?? {},
                 alwaysAllow: choices?.always.map { option in { option.choose() } },
-                conversation: choices.map { choices in { choices.conversation.choose() } },
-                approve: choices == nil ? {} : choices?.approve)
+                approve: { choices?.approve() })
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

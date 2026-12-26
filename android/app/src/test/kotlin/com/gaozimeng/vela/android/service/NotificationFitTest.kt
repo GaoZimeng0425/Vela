@@ -20,12 +20,12 @@ import org.robolectric.annotation.GraphicsMode
 
 private const val TAIL = "; rm -rf ~"
 
-/** 给了「放行」的通知,用系统自己的模板画出来,整段(含末尾)都看得见 */
+/** 给了「允许」的通知,用系统自己的模板画出来,整段(含末尾)都看得见 */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [30], qualifiers = "w432dp-h936dp-400dpi")
 class NotificationFitTest : ApprovalNotificationRig() {
-    private fun Notification.allows() = actions.any { it.title.toString() == "放行" }
+    private fun Notification.allows() = actions.any { it.title.toString() == "允许" }
 
     private fun text(
         views: RemoteViews,

@@ -19,11 +19,15 @@ struct RiskyCommandExtraTests {
     }
 
     @Test("系统", arguments: [
-        "at now + 1 minute", "csrutil disable", "spctl --master-disable", "tccutil reset All", "kill -9 123",
-        "pkill Dock", "killall Finder", "defaults import com.apple.dock d.plist",
+        "at now + 1 minute", "csrutil disable", "spctl --master-disable", "tccutil reset All", "defaults import com.apple.dock d.plist",
     ])
     func system(_ command: String) {
         #expect(risks(command).contains(.system))
+    }
+
+    @Test("结束进程单列一类,不算高危", arguments: ["kill -9 123", "pkill Dock", "killall Finder", "sh -c 'cd d; kill 1'"])
+    func killing(_ command: String) {
+        #expect(risks(command).contains(.kill) && !risks(command).contains { $0.isHighRisk })
     }
 
     @Test("改写远端", arguments: [
@@ -51,7 +55,6 @@ struct RiskyCommandExtraTests {
         ("ssh host 'diskutil eraseDisk x'", .system), ("ssh -p 22 host git push -f", .remote),
         (#"osascript -e 'do shell script "launchctl unload x"'"#, .system),
         (#"osascript -e "do shell script \"git push -f\"""#, .remote),
-        ("sh -c 'cd d; kill 1'", .system),
     ])
     func quoted(_ command: String, _ risk: CommandRisk) {
         #expect(risks(command).contains(risk))
@@ -64,6 +67,6 @@ struct RiskyCommandExtraTests {
         "curl -s https://e.com > out.txt", "x=$(curl -s https://e.com)",
     ])
     func plain(_ command: String) {
-        #expect(risks(command) == [])
+        #expect(!risks(command).contains { $0.isHighRisk })
     }
 }

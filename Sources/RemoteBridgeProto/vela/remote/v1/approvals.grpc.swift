@@ -105,8 +105,7 @@ extension Vela_Remote_V1_ApprovalService {
         /// >
         /// > 回答一次放行。先到者生效(Mac 上的任务卡、状态浮窗与各台手机):已结束或编号不认识 → ABORTED(approval_resolved),
         /// > 无副作用,结局以流上的 resolved 为准;答「始终允许」而这次没有可记的范围 → FAILED_PRECONDITION(always_not_offered),
-        /// > 请求仍挂着;答「本次一直同意」而这张卡没有 conversation_scope → FAILED_PRECONDITION(conversation_not_offered),
-        /// > 请求仍挂着。对 once_not_offered 的卡答「放行」照收(旧手机),Mac 当作「本次一直同意」。
+        /// > 请求仍挂着。
         /// > request_id 为空、decision 为 UNSPECIFIED → INVALID_ARGUMENT(bad_request)。
         ///
         /// - Parameters:
@@ -156,8 +155,7 @@ extension Vela_Remote_V1_ApprovalService {
         /// >
         /// > 回答一次放行。先到者生效(Mac 上的任务卡、状态浮窗与各台手机):已结束或编号不认识 → ABORTED(approval_resolved),
         /// > 无副作用,结局以流上的 resolved 为准;答「始终允许」而这次没有可记的范围 → FAILED_PRECONDITION(always_not_offered),
-        /// > 请求仍挂着;答「本次一直同意」而这张卡没有 conversation_scope → FAILED_PRECONDITION(conversation_not_offered),
-        /// > 请求仍挂着。对 once_not_offered 的卡答「放行」照收(旧手机),Mac 当作「本次一直同意」。
+        /// > 请求仍挂着。
         /// > request_id 为空、decision 为 UNSPECIFIED → INVALID_ARGUMENT(bad_request)。
         ///
         /// - Parameters:
@@ -206,8 +204,7 @@ extension Vela_Remote_V1_ApprovalService {
         /// >
         /// > 回答一次放行。先到者生效(Mac 上的任务卡、状态浮窗与各台手机):已结束或编号不认识 → ABORTED(approval_resolved),
         /// > 无副作用,结局以流上的 resolved 为准;答「始终允许」而这次没有可记的范围 → FAILED_PRECONDITION(always_not_offered),
-        /// > 请求仍挂着;答「本次一直同意」而这张卡没有 conversation_scope → FAILED_PRECONDITION(conversation_not_offered),
-        /// > 请求仍挂着。对 once_not_offered 的卡答「放行」照收(旧手机),Mac 当作「本次一直同意」。
+        /// > 请求仍挂着。
         /// > request_id 为空、decision 为 UNSPECIFIED → INVALID_ARGUMENT(bad_request)。
         ///
         /// - Parameters:
@@ -353,8 +350,7 @@ extension Vela_Remote_V1_ApprovalService {
         /// >
         /// > 回答一次放行。先到者生效(Mac 上的任务卡、状态浮窗与各台手机):已结束或编号不认识 → ABORTED(approval_resolved),
         /// > 无副作用,结局以流上的 resolved 为准;答「始终允许」而这次没有可记的范围 → FAILED_PRECONDITION(always_not_offered),
-        /// > 请求仍挂着;答「本次一直同意」而这张卡没有 conversation_scope → FAILED_PRECONDITION(conversation_not_offered),
-        /// > 请求仍挂着。对 once_not_offered 的卡答「放行」照收(旧手机),Mac 当作「本次一直同意」。
+        /// > 请求仍挂着。
         /// > request_id 为空、decision 为 UNSPECIFIED → INVALID_ARGUMENT(bad_request)。
         ///
         /// - Parameters:
@@ -431,8 +427,7 @@ extension Vela_Remote_V1_ApprovalService {
         /// >
         /// > 回答一次放行。先到者生效(Mac 上的任务卡、状态浮窗与各台手机):已结束或编号不认识 → ABORTED(approval_resolved),
         /// > 无副作用,结局以流上的 resolved 为准;答「始终允许」而这次没有可记的范围 → FAILED_PRECONDITION(always_not_offered),
-        /// > 请求仍挂着;答「本次一直同意」而这张卡没有 conversation_scope → FAILED_PRECONDITION(conversation_not_offered),
-        /// > 请求仍挂着。对 once_not_offered 的卡答「放行」照收(旧手机),Mac 当作「本次一直同意」。
+        /// > 请求仍挂着。
         /// > request_id 为空、decision 为 UNSPECIFIED → INVALID_ARGUMENT(bad_request)。
         ///
         /// - Parameters:
@@ -503,8 +498,7 @@ extension Vela_Remote_V1_ApprovalService.ClientProtocol {
     /// >
     /// > 回答一次放行。先到者生效(Mac 上的任务卡、状态浮窗与各台手机):已结束或编号不认识 → ABORTED(approval_resolved),
     /// > 无副作用,结局以流上的 resolved 为准;答「始终允许」而这次没有可记的范围 → FAILED_PRECONDITION(always_not_offered),
-    /// > 请求仍挂着;答「本次一直同意」而这张卡没有 conversation_scope → FAILED_PRECONDITION(conversation_not_offered),
-    /// > 请求仍挂着。对 once_not_offered 的卡答「放行」照收(旧手机),Mac 当作「本次一直同意」。
+    /// > 请求仍挂着。
     /// > request_id 为空、decision 为 UNSPECIFIED → INVALID_ARGUMENT(bad_request)。
     ///
     /// - Parameters:
@@ -573,8 +567,7 @@ extension Vela_Remote_V1_ApprovalService.ClientProtocol {
     /// >
     /// > 回答一次放行。先到者生效(Mac 上的任务卡、状态浮窗与各台手机):已结束或编号不认识 → ABORTED(approval_resolved),
     /// > 无副作用,结局以流上的 resolved 为准;答「始终允许」而这次没有可记的范围 → FAILED_PRECONDITION(always_not_offered),
-    /// > 请求仍挂着;答「本次一直同意」而这张卡没有 conversation_scope → FAILED_PRECONDITION(conversation_not_offered),
-    /// > 请求仍挂着。对 once_not_offered 的卡答「放行」照收(旧手机),Mac 当作「本次一直同意」。
+    /// > 请求仍挂着。
     /// > request_id 为空、decision 为 UNSPECIFIED → INVALID_ARGUMENT(bad_request)。
     ///
     /// - Parameters:

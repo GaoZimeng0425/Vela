@@ -78,7 +78,7 @@ struct ChatWindowApprovalTests {
             await probe.settles { probe.cover != nil }
             switch ending {
             case .deny: try await probe.clickWhenReady("拒绝")
-            case .allow: try await probe.clickWhenReady("放行")
+            case .allow: try await probe.clickWhenReady("允许")
             case .always: try await probe.clickWhenReady("始终允许")
             case .phone, .panel: // 状态浮窗上答的也是这一个口,记成 Mac
                 let waiting = try #require(probe.approvals.pending.first)
@@ -107,7 +107,7 @@ struct ChatWindowApprovalTests {
             let second = await probe.ask("t2")
             await probe.settles { probe.item("整理下载目录") != nil && probe.item("还有 1 件在等") != nil }
             #expect(probe.item("导出这个月的账单") == nil)
-            try await probe.clickWhenReady("放行")
+            try await probe.clickWhenReady("允许")
             #expect(await probe.answer(first) == .allowed)
             await probe.settles { probe.item("导出这个月的账单") != nil && probe.item("还有 1 件在等") == nil }
             #expect(probe.item("整理下载目录") == nil)
@@ -122,11 +122,11 @@ struct ChatWindowApprovalTests {
     func longCommandKeepsButtonsVisible(size: NSSize) async throws {
         try await ChatWindowApprovalProbe.run(size: size) { probe in
             await probe.ask("t1", Self.longCommand)
-            await probe.settles { probe.cover != nil && probe.item("放行") != nil }
+            await probe.settles { probe.cover != nil && probe.item("允许") != nil }
             let cover = try #require(probe.cover)
             let height = try #require(probe.window.contentView).bounds.height
             #expect(cover.minY >= margin - 0.5 && abs(cover.maxY - (height - margin)) < 0.5, "\(cover)")
-            for text in ["拒绝", "始终允许", "放行", "「始终允许」会记住:命令头「git status」"] {
+            for text in ["拒绝", "始终允许", "允许", "「始终允许」以后不再问:普通命令"] {
                 let frame = try #require(probe.item(text), "\(text)").frame
                 #expect(frame.height > 8 && cover.contains(frame), "\(text) \(frame) \(cover)")
             }
@@ -134,7 +134,7 @@ struct ChatWindowApprovalTests {
     }
 
     @Test("卡里只有命令那一块在滚:最小的窗口里,命令滚到底看得到最后一行,三个按钮一直在卡里",
-          arguments: [longCommand, "调用 MCP 工具「company-knowledge-base / create_or_update_page」?同一件任务里这个工具只问一次\n参数:" + longCommand])
+          arguments: [longCommand, "调用 MCP 工具「company-knowledge-base / create_or_update_page」?同一件任务里高危,每次都问\n参数:" + longCommand])
     func commandIsTheOnlyScroller(reason: String) async throws {
         try await ChatWindowApprovalProbe.run(size: NSSize(width: 360, height: 360)) { probe in
             await probe.ask("t1", reason)
@@ -148,7 +148,7 @@ struct ChatWindowApprovalTests {
             #expect(abs(probe.edges(of: text).top - block.frame.minY) < 1) // 从第一行看起
             probe.scroll(block.view, to: .maxY)
             #expect(probe.edges(of: text).bottom <= block.frame.maxY + 1, "\(probe.edges(of: text)) \(block.frame)")
-            for text in ["拒绝", "始终允许", "放行"] {
+            for text in ["拒绝", "始终允许", "允许"] {
                 let frame = try #require(probe.item(text), "\(text)").frame
                 #expect(cover.contains(frame) && frame.minY >= block.frame.maxY, "\(text) \(frame) \(block.frame)")
             }
@@ -201,7 +201,7 @@ struct ChatWindowApprovalTests {
             let offset = list.contentView.bounds.minY
             #expect(offset < 0) // 真的翻到了:顶上的内衬露出来
             await probe.ask("t1", Self.longCommand)
-            await probe.settles { probe.cover != nil && probe.item("放行")?.isEnabled == true }
+            await probe.settles { probe.cover != nil && probe.item("允许")?.isEnabled == true }
             #expect(list.contentView.bounds.minY == offset)
             probe.scroll(list, to: .maxY)
             await probe.settles { probe.frame(containing: lastAnswer) != nil }
@@ -218,7 +218,7 @@ struct ChatWindowApprovalTests {
             let second = Task { await probe.approvals.approver(for: "t1").approve(reason: "把第二张图发给视觉模型识别?", alwaysRule: nil) }
             await probe.settles { probe.item("还有 1 件在等") != nil }
             #expect(probe.item("把第一张图发给视觉模型识别?") != nil && probe.item("把第二张图发给视觉模型识别?") == nil)
-            try await probe.clickWhenReady("放行")
+            try await probe.clickWhenReady("允许")
             #expect(await probe.answer(first) == .allowed)
             await probe.settles { probe.item("把第二张图发给视觉模型识别?") != nil && probe.item("还有 1 件在等") == nil }
             try await probe.clickWhenReady("拒绝")
@@ -237,7 +237,7 @@ struct ChatWindowApprovalTests {
             await probe.ask(asker)
             await probe.settles { probe.cover != nil }
             let cover = try #require(probe.cover)
-            for text in ["拒绝", "始终允许", "放行"] {
+            for text in ["拒绝", "始终允许", "允许"] {
                 let buttons = probe.items.filter { $0.text == text }
                 #expect(buttons.count == 1 && buttons.allSatisfy { cover.contains($0.frame) }, "\(text) \(buttons)")
             }
