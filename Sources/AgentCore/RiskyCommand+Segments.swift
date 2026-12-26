@@ -2,7 +2,7 @@ import Foundation
 
 /// 按段认的几类:跑脚本(.run)、结束进程(.kill)、只读程序,以及「已归类的那几段之外还有没有别的」
 extension RiskyCommand {
-    private static func withoutDescriptorRedirects(_ command: String) -> String {
+    static func withoutDescriptorRedirects(_ command: String) -> String {
         command.replacingOccurrences(of: #"[0-9]*>&[0-9-]+"#, with: "", options: .regularExpression)
     }
 
@@ -96,11 +96,14 @@ extension RiskyCommand {
 
     /// 只由每段的程序名与它的子命令认;SQL、凭据文件名这类全文找词的不算。`at` 是句子里常见的词,不认
     static func programRisks(in text: String) -> Set<CommandRisk> {
-        segments(of: text).reduce(into: []) { risks, segment in
+        let segments = segments(of: text)
+        var risks = segments.reduce(into: Set<CommandRisk>()) { risks, segment in
             guard segment.program != "at" else { return }
             let named = Array(segment.words.dropLast(segment.arguments.count))
             risks.formUnion(programRisks(of: segment, words: named))
         }
+        if editsOwnPrograms(text, segments) { risks.insert(.config) }
+        return risks
     }
 
     // MARK: 只读程序
@@ -124,9 +127,29 @@ extension RiskyCommand {
         }
     }
 
+    /// 只挪目录、只整理上一段输出的:和只读程序连着写,整条仍算只读
+    private static let filters: Set<String> = ["cd", "wc", "sort", "uniq", "cut"]
+
+    private static func passesThrough(_ segment: CommandSegment) -> Bool {
+        filters.contains(segment.program) && !segment.substitution
+            && !segment.arguments.contains { $0.hasPrefix("--compress-program") }
+    }
+
+    /// 有 `>` 或 `|`(描述符重定向已去掉),同时有一段在跑脚本、跑 shell 或进容器:`echo 'rm …' > a.sh && sh a.sh`
+    static func feedsRunner(_ command: String, _ segments: [CommandSegment]) -> Bool {
+        guard command.contains(">") || command.contains("|") else { return false }
+        return segments.contains { segment in
+            if runsScript(segment) || runsInlineShell(segment) { return true }
+            if onlyReads(segment) { return false }
+            let entersContainer = ["docker", "podman", "kubectl"].contains(segment.program)
+                && segment.arguments.contains { ["exec", "run", "attach"].contains($0) }
+            return entersContainer || segment.words.contains { CommandSegment.shells.contains(CommandSegment.name($0)) }
+        }
+    }
+
     /// 整条都是只读的:引号里的字不按分隔符再切
     static func isReadingOnly(_ command: String, _ quoted: [CommandSegment]?) -> Bool {
         guard let quoted, !quoted.isEmpty, !command.contains("$("), !command.contains("`") else { return false }
-        return quoted.allSatisfy(onlyReads)
+        return quoted.allSatisfy { onlyReads($0) || passesThrough($0) }
     }
 }

@@ -115,7 +115,14 @@ public final class PermissionState: @unchecked Sendable {
 
     /// 撤掉键以这个开头的各条(MCP server 换了,同名的可能已是另一个东西)
     public func forgetAlways(prefix: String) {
-        replaceAlwaysRules(alwaysRules.filter { !$0.hasPrefix(prefix) })
+        // 读、筛、写在同一把锁里:分两次拿,中间记下的同意会被旧的那份盖掉
+        let (changed, kept) = lock.withLock {
+            let kept = rules.filter { !$0.hasPrefix(prefix) }
+            let changed = kept != rules
+            rules = kept
+            return (changed, kept)
+        }
+        if changed { notify(.rules(kept)) }
     }
 
     /// 加一条;已经在清单里返回 false、不通知

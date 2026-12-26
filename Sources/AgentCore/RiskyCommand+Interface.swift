@@ -7,7 +7,7 @@ extension RiskyCommand {
         (.delete, #"\bdelete\b|empty\s*(the\s+)?trash|\bmove\b[^\n]*\bto\s+(the\s+)?trash"#),
         (.system, #"shut\s*down|\brestart\b|log\s*out|with\s+administrator\s+privileges"#),
         // 在别的应用里按回车 = 把框里的东西发出去
-        (.send, #"keystroke\s+(return|enter|linefeed)\b|key\s*code\s+(36|76)\b"#),
+        (.send, #"\bkeystroke\b[^\n]*\b(return|enter|linefeed)\b|key\s*code\s*[({]?\s*(36|76)\b"#),
         // 只给坐标的点击:点到什么看不出来
         (.opaque, #"\bclick\s+at\s*\{"#),
     ]

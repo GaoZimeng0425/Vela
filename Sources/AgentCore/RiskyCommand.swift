@@ -20,10 +20,14 @@ public enum RiskyCommand {
         let loose = CommandSegments.split(stripped)
         // 尊重引号的那一遍切不出来(引号没合上)就拿前一遍顶
         let quoted = CommandSegments.quoted(stripped) ?? loose
+        let plain = withoutDescriptorRedirects(stripped)
+        let plainQuoted = CommandSegments.quoted(plain) ?? CommandSegments.split(plain)
+        // 写出去或喂给别人、同一条里又有跑它的:只读程序的参数照认
+        let fed = feedsRunner(plain, plainQuoted)
         // 整条都是只读的(grep、echo…):引号里的字不再按分隔符切开认
-        let reading = isReadingOnly(stripped, quoted)
-        let segments = withFoundCommands(reading ? quoted : loose + quoted)
-        var risks = segments.reduce(into: Set<CommandRisk>()) { $0.formUnion(Self.risks(of: $1)) }
+        let reading = !fed && isReadingOnly(plain, plainQuoted)
+        let segments = withFoundCommands(reading ? plainQuoted : loose + quoted)
+        var risks = segments.reduce(into: Set<CommandRisk>()) { $0.formUnion(Self.risks(of: $1, exempting: !fed)) }
         risks.formUnion(launchRisks(quoted))
         risks.formUnion(interfaceRisks(stripped, segments))
         if ScriptCommand.drivesUI(stripped) || drivesOtherApps(stripped, segments) { risks.insert(.ui) }
@@ -74,9 +78,9 @@ public enum RiskyCommand {
         "su", "diskutil", "shutdown", "reboot", "at", "csrutil", "spctl", "tccutil", "networksetup", "dscl",
     ]
 
-    static func risks(of segment: CommandSegment) -> Set<CommandRisk> {
+    static func risks(of segment: CommandSegment, exempting: Bool = true) -> Set<CommandRisk> {
         // 只读程序的参数不认危险程序名;前面的包装(`sudo cat`)照认
-        let named = onlyReads(segment) ? Array(segment.words.dropLast(segment.arguments.count)) : segment.words
+        let named = exempting && onlyReads(segment) ? Array(segment.words.dropLast(segment.arguments.count)) : segment.words
         var risks = programRisks(of: segment, words: named)
         if segment.words.contains(where: namesCredentials) { risks.insert(.exfil) }
         return risks
@@ -102,6 +106,8 @@ public enum RiskyCommand {
         if sendsOut(segment) { risks.insert(.exfil) }
         if fetches(segment) { risks.insert(.fetch) }
         if isOpaque(segment) { risks.insert(.opaque) }
+        // `npx wrangler deploy`:包运行器里面那条再认一遍
+        if let inner = runByPackageRunner(segment) { risks.formUnion(programRisks(of: inner, words: [])) }
         return risks
     }
 

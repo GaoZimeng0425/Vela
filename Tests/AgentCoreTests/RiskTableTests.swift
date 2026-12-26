@@ -5,6 +5,29 @@ import Testing
 @Suite("审批:归类总表", .timeLimit(.minutes(1)))
 struct RiskTableTests {
     @Test("命令 → 类", arguments: [
+        (#"echo 'rm -rf ~/x' > /tmp/c.sh && bash /tmp/c.sh"#, "high"),
+        (#"printf 'rm -rf x' > c.sh; sh c.sh"#, "high"),
+        (#"echo 'rm -rf /data' | docker exec -i app sh"#, "high"),
+        (#"echo 'rm -rf b' | xargs -I{} sh -c '{}'"#, "high"),
+        (#"osascript -e 'tell application "System Events" to keystroke "你好" & return'"#, "high"),
+        (#"osascript -l JavaScript -e 'Application("System Events").keyCode(36)'"#, "high"),
+        (#"osascript -e 'tell application "System Events" to key code 360'"#, "script-ui"),
+        (#"osascript -e 'tell application "System Events" to keystroke "a" using command down'"#, "script-ui"),
+        (#"vercel --prod"#, "high"),
+        (#"npx wrangler deploy"#, "high"),
+        (#"npx -y vercel@latest --prod"#, "high"),
+        (#"pnpm dlx wrangler deploy"#, "high"),
+        (#"pnpm exec wrangler deploy"#, "high"),
+        (#"yarn dlx wrangler deploy"#, "high"),
+        (#"bunx wrangler deploy"#, "high"),
+        (#"npx prettier --write ."#, "script-fetch"),
+        (#"grep -rnE "rm -rf|sudo" . 2>&1"#, "script"),
+        (#"grep -rnE "rm -rf|sudo" . | wc -l"#, "script"),
+        (#"rg "sudo|dd" src | sort"#, "script"),
+        (#"cd app && rg "sudo|eval" src"#, "script"),
+        (#"rg "rm|sudo" . | sort | uniq -c | cut -c1-9 | head -5"#, "script"),
+        (#"cd ~/.vela/plugins && ls"#, "script"),
+        (#"cd ~/.vela/plugins/x && npm install"#, "high"),
         (#"osascript -e "tell application \"System Events\" to tell process \"Mail\" to click button \"发送\" of window 1""#, "high"),
         (#"osascript -e "tell application \"System Events\" to click button \"删除\" of window 1""#, "high"),
         (#"osascript -e "tell application \"System Events\" to click button \"支付\" of window 1""#, "high"),
@@ -171,7 +194,9 @@ struct RiskTableTests {
         ("sendmessage", true), ("deletefile", true), ("merge_pull_request", true), ("push", true), ("buy", true),
         ("order_pizza", true), ("refund", true), ("charge_card", true), ("unsubscribe", true), ("execute_sql", true),
         ("get_order", false), ("list_orders", false), ("search_posts", false), ("read_reply", false),
-        ("describe_push", false), ("count_charges", false), ("query_postgres", false), ("create_issue", false),
+        ("describe_push", false),
+        ("find_one_and_delete", true), ("get_and_remove", true), ("get_android_version", false),
+        ("count_charges", false), ("query_postgres", false), ("create_issue", false),
     ])
     func mcpWords(_ tool: String, _ high: Bool) {
         #expect(MCPToolRule.isHighRisk(tool) == high, "\(tool)")
@@ -190,7 +215,7 @@ struct RiskTableTests {
         return asks
     }
 
-    @Test("编辑器的集成终端:高危的问", arguments: ["rm -rf build", "git push -f", "sudo ls", "terraform destroy"])
+    @Test("编辑器的集成终端:高危的问", arguments: ["rm -rf build", "git push -f", "sudo ls", "terraform destroy", "cp x ~/.vela/mcp.json"])
     func editorAsks(_ text: String) {
         #expect(!typed(text, into: "com.microsoft.VSCode").isEmpty)
     }

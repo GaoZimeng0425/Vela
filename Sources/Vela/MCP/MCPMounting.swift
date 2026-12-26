@@ -121,6 +121,7 @@ final class MCPMounting: @unchecked Sendable {
         problems.forEach { DebugLog.write("MCP 配置:\($0)") }
         // 摘要里已经说了:同一批问题下一件任务开工时不再弹一次
         lock.withLock { reportedConfigProblems = problems }
+        reconcile(load) // 断开要等在途的调用:撤同意不等它
         let reconnection = await client.reconnectAll()
         if load.config.servers.contains(where: Self.needsShellPath) { client.prewarm() }
         reconcile(load)

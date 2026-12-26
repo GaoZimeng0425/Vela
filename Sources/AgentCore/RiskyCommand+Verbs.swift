@@ -64,6 +64,7 @@ extension RiskyCommand {
         if program == "helm", ["plugin", "repo"].contains(words.first ?? "") { return false }
         if remoteVerbs[program]?.contains(where: { has($0, in: words) }) == true { return true }
         switch program {
+        case "vercel": return arguments.contains("--prod") // 不写 deploy 也是部署
         case "gh":
             if has(["repo", "create"], in: words) { return arguments.contains("--push") }
             return has(["repo", "sync"], in: words) && arguments.contains("--force")
@@ -74,6 +75,27 @@ extension RiskyCommand {
         default:
             return false
         }
+    }
+
+    /// 包运行器(`npx`、`pnpm dlx / exec`、`yarn dlx`、`bunx`)里面跑的那一条;版本后缀 `@3` 去掉
+    static func runByPackageRunner(_ segment: CommandSegment) -> CommandSegment? {
+        let arguments = segment.arguments
+        var rest: ArraySlice<String>
+        switch segment.program {
+        case "npx", "bunx", "pnpx": rest = arguments[...]
+        case "npm", "pnpm", "yarn", "bun":
+            guard let verb = arguments.prefix(4).firstIndex(where: { ["dlx", "exec", "x"].contains($0) }) else { return nil }
+            rest = arguments[(verb + 1)...]
+        default: return nil
+        }
+        while let word = rest.first, word.hasPrefix("-") {
+            rest = rest.dropFirst(["-p", "--package", "-c", "--call"].contains(word) ? 2 : 1)
+        }
+        guard let first = rest.first else { return nil }
+        let version = first.dropFirst().firstIndex(of: "@")
+        let name = version.map { String(first[..<$0]) } ?? first
+        return CommandSegment(words: [name] + rest.dropFirst(), piped: false, hereString: false, processInput: false,
+                              substitution: segment.substitution, substitutedProgram: false)
     }
 
     /// `git push <地址>`:推到命令里直接写的地方,按外传认

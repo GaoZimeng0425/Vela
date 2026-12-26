@@ -18,6 +18,8 @@ public actor GatedExecutor: ToolExecuting {
 
     public static let changedSinceAsked = "界面和刚才问的时候不一样了,这一步没有执行。重新 look 再决定。"
 
+    public static let changedDefinition = "这个工具在用户回答之前换过了,这一步没有执行。要做就重新调用一次。"
+
     public init(
         inner: any ToolExecuting,
         chain: GateChain,
@@ -108,6 +110,8 @@ public actor GatedExecutor: ToolExecuting {
             guard let answer, answer != .recheck else { return nil }
             return try await shared(answer, call, asks, card, all: all)
         }
+        // 弹卡前记下:卡挂着的时候 server、插件可能换了定义
+        let asked = definitions(behind: asks)
         asking = (card, [])
         var settled: Approval?
         defer { release(with: settled) }
@@ -119,8 +123,21 @@ public actor GatedExecutor: ToolExecuting {
             await report(call, asks, card, outcome: .cancelled, waitMs: waitMs)
             throw CancellationError()
         }
+        // 同意是对旧定义点的:不记、不执行;等着同一张卡的拿不到这个回答,重新裁决
+        if answer == .allowed || answer == .always, definitions(behind: asks) != asked {
+            await report(call, asks, card, outcome: .approved, waitMs: waitMs, always: false)
+            return .stop(ToolResult(effect: .refused, detail: Self.changedDefinition))
+        }
         settled = answer
         return try await fold(answer, call, asks, card, all: all, waitMs: waitMs)
+    }
+
+    /// 卡上各件所属前缀(`mcp-tool:<server>/`)现在的定义指纹;没有指纹的那几类是空的
+    private func definitions(behind asks: [GateAsk]) -> [String?] {
+        let known = permissions?.definitions ?? [:]
+        return asks.map { ask in
+            ask.kind.key.firstIndex(of: "/").flatMap { known[String(ask.kind.key[...$0])] }
+        }
     }
 
     private func release(with answer: Approval?) {

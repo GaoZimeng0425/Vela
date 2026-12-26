@@ -42,7 +42,7 @@ public struct MCPToolRule: GateRule {
     /// 以上面的词开头、意思无关的
     private static let lookalikes: Set<String> = ["postgres", "postgresql", "postal", "payload", "dropdown"]
 
-    /// 第一个词是这些的只是在查
+    /// 第一个词是这些的只是在查;带 `and` 的是查完还要做别的(`find_one_and_delete`),不算
     private static let readingVerbs: Set<String> = [
         "get", "list", "read", "search", "find", "fetch", "describe", "count",
     ]
@@ -52,7 +52,7 @@ public struct MCPToolRule: GateRule {
         let spaced = tool.replacingOccurrences(of: #"([a-z0-9])([A-Z])"#, with: "$1 $2", options: .regularExpression)
             .replacingOccurrences(of: #"([A-Z]+)([A-Z][a-z])"#, with: "$1 $2", options: .regularExpression)
         let words = spaced.lowercased().split { !$0.isLetter }.map(String.init)
-        if let first = words.first, readingVerbs.contains(first) { return false }
+        if let first = words.first, readingVerbs.contains(first), !words.contains("and") { return false }
         return words.contains { word in !lookalikes.contains(word) && highRiskWords.contains(where: word.hasPrefix) }
     }
 }
