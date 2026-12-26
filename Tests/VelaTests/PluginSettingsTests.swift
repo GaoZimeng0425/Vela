@@ -14,6 +14,9 @@ private actor FakePlugins: PluginControlling {
     var change = PluginRepositoryChange(id: .github("a/b"), added: ["slack"])
     private(set) var calls: [String] = []
     private(set) var edits: [PluginEdit] = []
+    /// 打开那一步进行到一半时插一手
+    private var duringSetEnabled: (@Sendable () async -> Void)?
+    private nonisolated let feed = AsyncStream<Void>.makeStream()
 
     init(_ repositories: [PluginRepositoryInfo] = [], failure: String? = nil, enableFailure: String? = nil) {
         self.repositories = repositories
@@ -28,11 +31,18 @@ private actor FakePlugins: PluginControlling {
     }
 
     func overview() -> [PluginRepositoryInfo] { repositories }
-    nonisolated func changes() -> AsyncStream<Void> { AsyncStream { $0.finish() } }
+    nonisolated func changes() -> AsyncStream<Void> { feed.stream }
+    func publish(_ repositories: [PluginRepositoryInfo]) {
+        self.repositories = repositories
+        feed.continuation.yield()
+    }
+
+    func onSetEnabled(_ work: @escaping @Sendable () async -> Void) { duringSetEnabled = work }
     func add(_ address: String) -> Result<PluginRepositoryChange, PluginControlError> { answer("add \(address)", change) }
     func update(_: PluginRepositoryID) -> Result<PluginRepositoryChange, PluginControlError> { answer("update", change) }
     func remove(_: PluginRepositoryID) -> Result<Void, PluginControlError> { answer("remove", ()) }
-    func setEnabled(_ enabled: Bool, plugin: String) -> Result<Void, PluginControlError> {
+    func setEnabled(_ enabled: Bool, plugin: String) async -> Result<Void, PluginControlError> {
+        await duringSetEnabled?()
         let result = answer("\(enabled) \(plugin)", ())
         if let enableFailure { return .failure(enableFailure) }
         return result
@@ -79,7 +89,7 @@ struct PluginStatusTextTests {
     static let table: [(PluginInfo, String)] = [
         (info(enabled: false), "已关闭"),
         (info(enabled: false, state: .connected(services: 1)), "正在停止…"),
-        (info(enabled: false, parameters: [parameter("t", required: true)]), "还差 1 个必填参数"),
+        (info(enabled: false, state: .needsConfig(missing: ["t"])), "还差 1 个必填参数"),
         (info(state: .needsConfig(missing: ["a", "b"])), "还差 2 个必填参数"),
         (info(), "正在启动…"),
         (info(state: .launched(at: now.addingTimeInterval(-3), lostAt: nil)), "正在启动…"),
@@ -181,6 +191,38 @@ struct PluginDraftTests {
         #expect(edit.cleared.isEmpty)
     }
 
+    @Test("目录和文件写 ~/ 的,交上去之前展开")
+    func expandsTilde() {
+        let plugin = info(parameters: [parameter("dir", .directory), parameter("file", .file), parameter("text")])
+        var draft = PluginDraft(plugin, defaultAgent: "main")
+        draft.texts = ["dir": "~/a", "file": "~/b", "text": "~/c"]
+        let home = NSHomeDirectory()
+        #expect(draft.edit(for: plugin, approving: false).values
+            == ["dir": .string(home + "/a"), "file": .string(home + "/b"), "text": .string("~/c")])
+    }
+
+    @Test("多值的目录一行一个,各自展开")
+    func expandsEveryLine() {
+        let plugin = info(parameters: [parameter("dirs", .directory, multiple: true)])
+        var draft = PluginDraft(plugin, defaultAgent: "main")
+        draft.texts = ["dirs": "~/a\n/b"]
+        #expect(draft.edit(for: plugin, approving: false).values == ["dirs": .list([NSHomeDirectory() + "/a", "/b"])])
+    }
+
+    @Test("点了「更改」灰字说留空就不改,还能退回")
+    func changingASecretCanBeUndone() {
+        let token = parameter("t", required: true, sensitive: true)
+        let plugin = info(parameters: [token], stored: ["t"])
+        var draft = PluginDraft(plugin, defaultAgent: "main")
+        draft.replacing = ["t"]
+        draft.secrets = ["t": "typed"]
+        let field = PluginParameterField(parameter: token, isStored: true, draft: .constant(draft))
+        #expect(field.secretPrompt == "留空就不改")
+        draft.keepStored("t")
+        #expect(draft.replacing.isEmpty && draft.secrets.isEmpty)
+        #expect(draft.edit(for: plugin, approving: false).secrets.isEmpty)
+    }
+
     @Test func editCarriesTypedValuesAndNoSecretInValues() {
         let plugin = info(review: .firstOpen, parameters: parameters)
         var draft = PluginDraft(plugin, defaultAgent: "main")
@@ -207,6 +249,9 @@ struct PluginDraftTests {
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct PluginSettingsModelTests {
+    @MainActor
+    private final class Seen { var saving: Bool? }
+
     private let repository = PluginRepositoryInfo(id: .folder("/x"), title: "x", commit: nil,
                                                   plugins: [info(enabled: false, stored: ["a", "b"], agents: ["main", "desktop"])])
 
@@ -262,8 +307,32 @@ struct PluginSettingsModelTests {
         #expect(model.notes[repository.id] == nil)
         let failing = PluginSettingsModel(plugins: FakePlugins(failure: "删不掉"))
         await failing.remove(repository.id)
-        #expect(failing.notes[repository.id] == [PluginNote(text: "删不掉")])
+        #expect(failing.notes[repository.id] == [PluginNote(text: "删不掉", isFailure: true)])
+        await failing.update(repository.id)
+        #expect(failing.notes[repository.id] == [PluginNote(text: "删不掉", isFailure: true)])
         #expect(failing.busy.isEmpty)
+    }
+
+    @Test("存和打开两步都算在保存里")
+    func savingCoversBothSteps() async {
+        let fake = FakePlugins()
+        let model = PluginSettingsModel(plugins: fake)
+        let seen = Seen()
+        await fake.onSetEnabled { await MainActor.run { seen.saving = model.saving } }
+        _ = await model.saveAndEnable(PluginDraft(info(), defaultAgent: "main").edit(for: info(), approving: false), plugin: "p")
+        #expect(seen.saving == true)
+        #expect(!model.saving)
+    }
+
+    @Test("后台说变了就重读")
+    func refreshesOnChange() async {
+        let fake = FakePlugins([repository])
+        let model = PluginSettingsModel(plugins: fake)
+        let watching = Task { await model.watch() }
+        defer { watching.cancel() }
+        #expect(await TestWaits.untilOnMain { !model.repositories.isEmpty })
+        await fake.publish([])
+        #expect(await TestWaits.untilOnMain { model.repositories.isEmpty })
     }
 
     @Test func restartAndLog() async {
@@ -316,7 +385,7 @@ struct PluginSettingsModelTests {
     @Test("几十个插件的仓库,移除时只写个数")
     func removingManyWritesTheCount() {
         let text = PluginChangeText.removal(SamplePlugins.large, agentTitle: PluginAgentChoice.title(of:))
-        #expect(text.hasPrefix("会停掉 这 55 个插件,"))
+        #expect(text.hasPrefix("会停掉 这 55 个插件,把它们的插件目录移进废纸篓,删掉它们的参数。"))
     }
 
     @Test("弹窗开着时清单变了,认得出")
@@ -339,8 +408,8 @@ struct PluginSettingsModelTests {
         #expect(PluginChangeText.notes(change).map(\.text) == ["要跑的命令变了,先关上等你看一眼:a", "跳过了 b:重名"])
         #expect(PluginChangeText.notes(PluginRepositoryChange(id: .folder("/x"))).map(\.text) == ["没有变化。"])
         #expect(PluginChangeText.removal(repository, agentTitle: PluginAgentChoice.title(of:)) == """
-        会停掉 P,删掉它们的参数和存在钥匙串里的 2 个密钥。
-        这些 agent 会用不了:desktop、主 Agent。
+        会停掉 P,把它的插件目录移进废纸篓,删掉它的参数和钥匙串里的 2 个密钥。
+        这些 agent 会用不了它:desktop、主 Agent。
         不会动这个文件夹:/x
         """)
     }
@@ -355,13 +424,14 @@ struct PluginConfirmKeyTests {
 
     private struct Host: View {
         let confirmsOnReturn: Bool
+        var failure: String?
         let presses: Presses
         @State private var shown = true
 
         var body: some View {
             Color.clear.sheet(isPresented: $shown) {
                 EditorFrame(title: "t", isSaving: false, problems: [], cancel: {}, save: { presses.count += 1 },
-                            confirmTitle: "打开", confirmsOnReturn: confirmsOnReturn) { Text("x") }
+                            confirmTitle: "打开", confirmsOnReturn: confirmsOnReturn, failure: failure) { Text("x") }
                     .frame(width: 400, height: 300)
             }
         }
@@ -369,12 +439,22 @@ struct PluginConfirmKeyTests {
 
     @Test(arguments: [true, false])
     func returnKey(confirmsOnReturn: Bool) async throws {
+        try await pressReturn(confirmsOnReturn: confirmsOnReturn, failure: nil, expected: confirmsOnReturn ? 1 : 0)
+    }
+
+    @Test("上一次没做成,确认键还能再点")
+    func failureDoesNotLockConfirm() async throws {
+        try await pressReturn(confirmsOnReturn: true, failure: "没打开成", expected: 1)
+    }
+
+    private func pressReturn(confirmsOnReturn: Bool, failure: String?, expected: Int) async throws {
         _ = NSApplication.shared
         let presses = Presses()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: Host(confirmsOnReturn: confirmsOnReturn, presses: presses))
+        window.contentView = NSHostingView(rootView: Host(confirmsOnReturn: confirmsOnReturn, failure: failure,
+                                                          presses: presses))
         window.alphaValue = 0
         window.orderBack(nil)
         defer { window.close() }
@@ -386,6 +466,6 @@ struct PluginConfirmKeyTests {
                                                   charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
         _ = sheet.performKeyEquivalent(with: event)
         try await Task.sleep(for: .milliseconds(300))
-        #expect(presses.count == (confirmsOnReturn ? 1 : 0))
+        #expect(presses.count == expected)
     }
 }

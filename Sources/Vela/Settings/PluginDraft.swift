@@ -58,14 +58,27 @@ struct PluginDraft: Equatable {
         guard let text else { return nil }
         if parameter.multiple {
             let items = text.split(separator: separator)
-                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                .map { Self.expanded($0.trimmingCharacters(in: .whitespaces), parameter) }.filter { !$0.isEmpty }
             return items.isEmpty ? nil : .list(items)
         }
         // 密钥原样交,一个空格也可能是它的一部分;别的去掉两边的空白
-        let kept = parameter.sensitive ? text : text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var kept = parameter.sensitive ? text : text.trimmingCharacters(in: .whitespacesAndNewlines)
+        kept = Self.expanded(kept, parameter)
         guard !kept.isEmpty else { return nil }
         if parameter.type == .number, let number = Double(kept), number.isFinite { return .number(number) }
         return .string(kept)
+    }
+
+    /// 后台不认 ~:界面上照展开的查过放行了,交上去的也得是展开的
+    private static func expanded(_ text: String, _ parameter: PluginParameter) -> String {
+        guard parameter.type == .directory || parameter.type == .file else { return text }
+        return (text as NSString).expandingTildeInPath
+    }
+
+    /// 点了「更改」又不想改了:退回「已存在钥匙串」
+    mutating func keepStored(_ key: String) {
+        replacing.remove(key)
+        secrets[key] = nil
     }
 
     /// 一项一句:「标题:问题」

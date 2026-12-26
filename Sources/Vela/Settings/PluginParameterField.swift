@@ -17,6 +17,9 @@ struct PluginParameterField: View {
         return parameter.required ? "必填" : "可不填"
     }
 
+    /// 存着的点了「更改」:空着交上去就是不改
+    var secretPrompt: String { isStored && draft.replacing.contains(key) ? "留空就不改" : prompt }
+
     /// 作者的说明,接上范围、默认值、多值写法
     var hint: String {
         var parts = [parameter.summary]
@@ -70,8 +73,14 @@ struct PluginParameterField: View {
                     .accessibilityLabel("清空「\(parameter.title)」")
             }
         } else {
-            SecureField(label, text: Binding(get: { draft.secrets[key] ?? "" }, set: { draft.secrets[key] = $0 }),
-                        prompt: Text(prompt))
+            HStack(spacing: DesignTokens.Spacing.sm) {
+                SecureField(label, text: Binding(get: { draft.secrets[key] ?? "" }, set: { draft.secrets[key] = $0 }),
+                            prompt: Text(secretPrompt))
+                if isStored {
+                    Button("不改了") { draft.keepStored(key) }
+                        .accessibilityLabel("不改「\(parameter.title)」了")
+                }
+            }
         }
     }
 
