@@ -128,7 +128,7 @@ struct PluginPermissionTests {
         let fixture = try await boxed()
         let bad = try await edit(fixture, permissions: ["nope": .deny])
         #expect(await save(fixture, bad)?.contains("nope") == true)
-        #expect(fixture.permissions.choices.isEmpty)
+        #expect(fixture.permissions.persisted.choices.isEmpty)
         await fixture.finish()
     }
 
@@ -139,8 +139,97 @@ struct PluginPermissionTests {
         #expect(await save(fixture, choose) == nil)
         let repository = try #require(await fixture.mounting.overview().first?.id)
         if case .failure(let error) = await fixture.mounting.remove(repository) { Issue.record("\(error.message)") }
-        #expect(fixture.permissions.alwaysRules.isEmpty && fixture.permissions.choices.isEmpty)
+        #expect(fixture.permissions.alwaysRules.isEmpty && fixture.permissions.persisted.choices.isEmpty)
         await fixture.finish()
+    }
+
+    @Test("不敢读的那次启动:作者建议、换指纹都不写盘,原文件一个字节不动")
+    @MainActor
+    func unreadableStaysUntouched() async throws {
+        let suite = "vela.test.action.\(UUID().uuidString)"
+        let folder = TestTempRoot.url.appendingPathComponent("action-unreadable-\(UUID().uuidString)")
+        let url = folder.appendingPathComponent("always-allow.json")
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let store = AlwaysAllowStore(url: url, defaults: defaults)
+        try store.save(["cmd-q"], choices: ["p/a": .deny])
+        chmod(url.path, 0o644)
+        let before = try Data(contentsOf: url)
+        let loaded = store.load()
+        #expect(loaded.problem != nil && loaded.rules.isEmpty && loaded.choices.isEmpty)
+        let state = PermissionState(choices: loaded.choices)
+        let options = PermissionOptions(state: state, store: store)
+        state.suggest(["mcp-tool:plugin_box/go": .ask])
+        state.reconcile(definitions: ["mcp-tool:plugin_box/": "1"]) { _ in true }
+        state.carry("mcp-tool:plugin_box/", from: "1", to: "2")
+        // 变化经主线程转过来才排写盘
+        try await Task.sleep(for: .milliseconds(200))
+        await options.flushWrites()
+        #expect(try Data(contentsOf: url) == before)
+        #expect(state.definitions == ["mcp-tool:plugin_box/": "2"])
+    }
+
+    /// 主线程上最多等 5 秒
+    @MainActor
+    private func reaches(_ condition: () -> Bool) async -> Bool {
+        for _ in 0..<250 {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return condition()
+    }
+
+    @Test("页开着时别处改了权限:跟着刷新", arguments: [true, false])
+    @MainActor
+    func refreshesOnOutsideChange(allowed: Bool) async throws {
+        let fixture = try await boxed()
+        if !allowed { fixture.permissions.allowAlways(key("go")) }
+        let started = await reaches { !fixture.running().isEmpty }
+        #expect(started)
+        let model = PluginSettingsModel(plugins: fixture.mounting)
+        let watching = Task { await model.watch() }
+        defer { watching.cancel() }
+        let shown: @MainActor @Sendable () -> ActionPermission? = { model.plugin("box")?.actions.first { $0.name == "go" }?.permission }
+        let loaded = await reaches { shown() != nil }
+        #expect(loaded)
+        // 起进程那几次变化先过去,不然没订阅权限也会跟着刷新
+        try await Task.sleep(for: .seconds(1))
+        if allowed { fixture.permissions.allowAlways(key("go")) } else { fixture.permissions.replaceAlwaysRules([]) }
+        let followed = await reaches { shown() == (allowed ? .allow : .follow) }
+        #expect(followed)
+        await fixture.finish()
+    }
+
+    @Test("作废提示:新版里没有了的动作不叫人重新选")
+    func voidedGoneAction() async throws {
+        let fixture = try await boxed()
+        let choose = try await edit(fixture, permissions: ["go": .allow, "free": .allow])
+        #expect(await save(fixture, choose) == nil)
+        let file = fixture.code.appendingPathComponent(".claude-plugin/plugin.json")
+        let text = try String(contentsOf: file, encoding: .utf8)
+        try Data(text.replacingOccurrences(of: #""name":"go""#, with: #""name":"gone""#).utf8).write(to: file)
+        _ = await fixture.mounting.reload()
+        let said = fixture.notices.all.filter { $0.contains("不算数") }
+        #expect(said == ["插件「box」变了,free 的「直接允许」不算数了,要的话重新选;"
+                + "go 的「直接允许」不算数了(新版里没有这个动作了)"], "\(said)")
+        await fixture.finish()
+    }
+
+    @Test("存进去了但后面没成:之后按存完的那一份比,不当成别处改的")
+    func baselineAfterOwnSave() {
+        let opened = SamplePlugins.slack()
+        var saved = SamplePlugins.plugin("slack", "Slack", state: .off, actions: [
+            PluginActionInfo(name: "reply", summary: "", suggested: nil, permission: .allow),
+        ])
+        saved.definition = "new"
+        var draft = PluginDraft(opened, defaultAgent: "main")
+        draft.permissions = ["reply": .follow]
+        #expect(draft.edit(for: opened, approving: false).permissions.isEmpty)
+        let again = draft.edit(for: opened, approving: false, since: saved)
+        #expect(again.permissions == ["reply": .follow] && again.definition == "new")
     }
 
     @Test("存盘再读回来;指纹对不上只留每次都问与不允许,并当场写回去")

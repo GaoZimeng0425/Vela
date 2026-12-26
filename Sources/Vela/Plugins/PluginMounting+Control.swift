@@ -159,7 +159,7 @@ extension PluginMounting: PluginControlling {
         do {
             try agents.assign(name, to: Set(edit.agents), changed: &reassigned)
         } catch {
-            result = .failure(PluginControlError(message: "参数存好了,「给谁用」没改成:\(error.message)"))
+            result = .failure(PluginControlError(message: "参数存好了,「给谁用」没改成:\(error.message)", saved: true))
         }
         await apply(reviving: [name])
         return (result, reassigned)

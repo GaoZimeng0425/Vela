@@ -49,8 +49,10 @@ public final class PermissionState: @unchecked Sendable {
         case mode(PermissionMode)
         /// 整份清单(加一条、撤销、整份替换都是它)
         case rules(Set<String>)
-        /// 清单没变、动作单独选的变了
+        /// 清单没变、用户给动作单独选的变了
         case choices
+        /// 作者建议换了一批。不是用户的动作,也不落盘:清单没敢读的那次启动,不能因此盖掉原文件
+        case suggestions
     }
 
     /// 要落盘的那几样,一次拿齐
@@ -125,8 +127,8 @@ public final class PermissionState: @unchecked Sendable {
                 return choice != .follow
             }
             let next = stored.filter { !covering($0.key) }.merging(now) { _, new in new }
-            // 什么都没记着时指纹不单独落盘(下次记一条时一起写):清单没敢读的那次启动,不能盖掉原文件
-            let dirty = kept != rules || choices != chosen || (next != stored && !(kept.isEmpty && choices.isEmpty))
+            let dirty = kept != rules || choices != chosen
+                || (next != stored && Self.needsDefinitions(kept, choices))
             rules = kept
             chosen = choices
             stored = next
@@ -142,9 +144,15 @@ public final class PermissionState: @unchecked Sendable {
         let (changed, snapshot) = lock.withLock {
             guard stored[prefix] == before, before != after else { return (false, rules) }
             stored[prefix] = after
-            return (true, rules)
+            return (Self.needsDefinitions(rules, chosen), rules)
         }
         if changed { notify(.rules(snapshot)) }
+    }
+
+    /// 指纹只有放宽的选法靠它留着(收紧的定义变了也留):一条放宽的都没有时不为指纹单独写盘,
+    /// 清单没敢读的那次启动才不会盖掉原文件
+    private static func needsDefinitions(_ rules: Set<String>, _ choices: [String: ActionPermission]) -> Bool {
+        !rules.isEmpty || choices.values.contains(.follow)
     }
 
     // MARK: - 动作单独选的
@@ -157,16 +165,13 @@ public final class PermissionState: @unchecked Sendable {
             suggested = next
             return true
         }
-        if changed { notify(.choices) }
+        if changed { notify(.suggestions) }
     }
 
     /// 这个键现在按哪一种算:清单里的就是直接允许,再看用户选的、作者建议的
     public func permission(of key: String) -> ActionPermission {
         snapshot().permission(key)
     }
-
-    /// 存着的单独选法(不含直接允许,那在清单里)
-    public var choices: [String: ActionPermission] { lock.withLock { chosen } }
 
     /// 改一个键的选法,唯一的入口:锁内一次改完,一个键同一时刻只有一种
     public func choose(_ permission: ActionPermission, for key: String) {

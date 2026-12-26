@@ -19,6 +19,8 @@ final class PluginSettingsModel: ObservableObject {
     /// 更新、移除之后给用户看的话,写在那个仓库底下
     @Published private(set) var notes: [PluginRepositoryID: [PluginNote]] = [:]
     @Published private(set) var saving = false
+    /// 最近一次保存写进去了的话,存完是什么样(后面的步骤没成,弹窗还开着,按这一份接着比)
+    private(set) var lastSaved: PluginInfo?
 
     let plugins: any PluginControlling
 
@@ -47,9 +49,9 @@ final class PluginSettingsModel: ObservableObject {
     }
 
     /// 弹窗开着的工夫,要认可的那一份变了没有(命令、参数默认值都算在指纹里);
-    /// `loosening`:改了放宽权限的,动作那些也不能变
+    /// `loosening`:改了放宽权限的,动作那些也不能变。自己正在存的时候不算:定义变是自己改的
     func changedSinceOpened(_ shown: PluginInfo, loosening: Bool = false) -> Bool {
-        guard let now = plugin(shown.id) else { return false }
+        guard !saving, let now = plugin(shown.id) else { return false }
         return (shown.review != nil && now.fingerprint != shown.fingerprint)
             || (loosening && now.definition != shown.definition)
     }
@@ -74,9 +76,13 @@ final class PluginSettingsModel: ObservableObject {
         return await store(edit, plugin: plugin)
     }
 
-    private func store(_ edit: PluginEdit, plugin: String) async -> String? {
-        let result = await plugins.save(edit, plugin: plugin)
+    private func store(_ edit: PluginEdit, plugin id: String) async -> String? {
+        lastSaved = nil
+        let result = await plugins.save(edit, plugin: id)
         await refresh()
+        if case .failure(let error) = result, !error.saved { return error.message }
+        lastSaved = plugin(id)
+        let plugin = id
         guard case .failure(let error) = result else {
             rowErrors[plugin] = nil
             return nil

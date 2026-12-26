@@ -157,8 +157,10 @@ public actor GatedExecutor: ToolExecuting {
     /// 排队等别人那张卡的工夫,设置里改过了:不能照那张卡的回答过
     private func overruled(_ asks: [GateAsk]) -> Bool {
         guard let settings = permissions?.snapshot() else { return false }
-        return denied(asks) || asks.contains {
-            $0.userChooses && $0.always != nil && settings.permission($0.kind.key) == .ask
+        return asks.contains { ask in
+            guard ask.userChooses else { return false }
+            let choice = settings.permission(ask.kind.key)
+            return choice == .deny || (choice == .ask && ask.always != nil)
         }
     }
 

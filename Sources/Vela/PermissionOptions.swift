@@ -86,7 +86,8 @@ struct AlwaysAllowStore: @unchecked Sendable {
             defaults.removeObject(forKey: Self.fingerprintKey)
             // 放宽的不采用;收紧的照收,整份丢反而更松。当场写回去,退出得早也不丢
             let tightened = (file.choices ?? [:]).filter { $0.value == .ask || $0.value == .deny }
-            if !tightened.isEmpty { try? save([], choices: tightened) }
+            // 原文件挪不动(keptAs 为 nil)的不写:写就把它盖掉了
+            if keptAs != nil, !tightened.isEmpty { try? save([], choices: tightened) }
             let note = tightened.isEmpty ? "" : "。插件动作里「每次都问」「不允许」照收"
             return Loaded(choices: tightened, problem: refused(keptAs,
                                                                because: "和 Vela 最后一次写下的不一致(在 Vela 之外改过,或不是这台机器上 Vela 写的)") + note)
@@ -250,6 +251,8 @@ final class PermissionOptions: ObservableObject {
             persist()
         case .choices:
             persist()
+        case .suggestions:
+            break // 不落盘
         }
     }
 

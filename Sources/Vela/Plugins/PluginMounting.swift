@@ -86,6 +86,7 @@ actor PluginMounting {
         leftovers = PluginLeftovers(file: parts.root.appendingPathComponent(".running.json"))
         let shared = Shared()
         self.shared = shared
+        Self.followPermissions(parts.permissions, changes: shared.changes)
         ledger = PluginActionLedger(.init(
             clock: parts.clock,
             availability: { process in

@@ -24,6 +24,8 @@ struct PluginDialog: View {
     var enables = false
     @State private var draft: PluginDraft
     @State private var failure: String?
+    /// 保存写进去了、后面一步没成时,存完的那一份;权限从它往下比
+    @State private var saved: PluginInfo?
     @State private var log: [String] = []
     @Environment(\.dismiss) private var dismiss
 
@@ -42,8 +44,9 @@ struct PluginDialog: View {
 
     private var problems: [String] {
         draft.problems(plugin.parameters, stored: plugin.stored, kind: PluginPaths.kind)
-            + (model.changedSinceOpened(plugin, loosening: draft.edit(for: plugin, approving: false).loosens)
-                ? ["要跑的东西刚变了,关掉重新看一眼"] : [])
+            + (model.changedSinceOpened(saved ?? plugin,
+                                        loosening: draft.edit(for: plugin, approving: false, since: saved).loosens)
+                    ? ["要跑的东西刚变了,关掉重新看一眼"] : [])
     }
 
     var body: some View {
@@ -62,12 +65,13 @@ struct PluginDialog: View {
     }
 
     private func confirm() async {
-        let edit = draft.edit(for: plugin, approving: plugin.review != nil)
+        let edit = draft.edit(for: plugin, approving: plugin.review != nil, since: saved)
         // 带认可的那次保存本来就连着打开
         failure = enables && plugin.review == nil
             ? await model.saveAndEnable(edit, plugin: plugin.id)
             : await model.save(edit, plugin: plugin.id)
         if failure == nil { dismiss() }
+        saved = model.lastSaved ?? saved
     }
 
     private func restart() async {
@@ -89,7 +93,7 @@ struct PluginDialogSections: View {
     /// 要认可的时候命令排第一:说明是作者写的,放在前面能写一段假的「会一直运行」,再用空行把真的顶出视野
     static func order(reviewing: Bool) -> [Part] {
         reviewing ? [.command, .about, .action, .parameter, .agent]
-            : [.about, .parameter, .agent, .instruction, .action, .log]
+            : [.about, .parameter, .action, .agent, .instruction, .log]
     }
 
     var body: some View {

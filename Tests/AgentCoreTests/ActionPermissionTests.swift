@@ -184,12 +184,12 @@ struct ActionPermissionTests {
         state.suggest(["k": .ask, "d": .deny])
         #expect(state.permission(of: "k") == .ask && state.permission(of: "d") == .deny)
         #expect(state.permission(of: "none") == .follow)
-        #expect(state.choices.isEmpty && state.snapshot().permission("d") == .deny)
+        #expect(state.persisted.choices.isEmpty && state.snapshot().permission("d") == .deny)
         state.choose(.follow, for: "d")
         state.choose(.follow, for: "none")
-        #expect(state.permission(of: "d") == .follow && state.choices == ["d": .follow])
+        #expect(state.permission(of: "d") == .follow && state.persisted.choices == ["d": .follow])
         state.choose(.deny, for: "k")
-        #expect(state.choices == ["d": .follow, "k": .deny])
+        #expect(state.persisted.choices == ["d": .follow, "k": .deny])
     }
 
     @Test("作者建议着每次都问时,旧卡的「始终允许」写不进清单")
@@ -204,14 +204,14 @@ struct ActionPermissionTests {
         let state = PermissionState()
         state.suggest(["k": .deny])
         state.choose(.allow, for: "k")
-        #expect(state.alwaysRules == ["k"] && state.choices.isEmpty && state.permission(of: "k") == .allow)
+        #expect(state.alwaysRules == ["k"] && state.persisted.choices.isEmpty && state.permission(of: "k") == .allow)
         state.replaceAlwaysRules([])
         #expect(state.permission(of: "k") == .deny)
         state.choose(.allow, for: "k")
         state.choose(.ask, for: "k")
-        #expect(state.alwaysRules.isEmpty && state.choices == ["k": .ask])
+        #expect(state.alwaysRules.isEmpty && state.persisted.choices == ["k": .ask])
         state.replaceAlwaysRules(["k"])
-        #expect(state.choices.isEmpty && state.permission(of: "k") == .allow)
+        #expect(state.persisted.choices.isEmpty && state.permission(of: "k") == .allow)
     }
 
     private static func choosing(_ state: PermissionState) {
@@ -229,7 +229,7 @@ struct ActionPermissionTests {
         let done = state.reconcile(definitions: ["p/": "2"]) { _ in true }
         #expect(done.changed == ["p/"])
         #expect(done.voided == ["p/a": .allow, "p/b": .follow, "p/c": .allow, "p/f": .follow])
-        #expect(state.alwaysRules.isEmpty && state.choices == ["p/d": .ask, "p/e": .deny])
+        #expect(state.alwaysRules.isEmpty && state.persisted.choices == ["p/d": .ask, "p/e": .deny])
     }
 
     @Test("没了的:名下全删,不算「作废」")
@@ -237,17 +237,30 @@ struct ActionPermissionTests {
         let state = PermissionState(definitions: ["p/": "1"])
         Self.choosing(state)
         let done = state.reconcile(definitions: [:]) { _ in true }
-        #expect(done.voided.isEmpty && state.alwaysRules.isEmpty && state.choices.isEmpty)
+        #expect(done.voided.isEmpty && state.alwaysRules.isEmpty && state.persisted.choices.isEmpty)
     }
 
-    @Test("只有收紧的选法时也记指纹、要落盘")
-    func tighteningAloneIsPersisted() {
+    @Test("只有收紧的选法时指纹不单独落盘:它们不靠指纹留着")
+    func tighteningAloneIsNotRewritten() {
         let state = PermissionState()
         state.choose(.deny, for: "p/a")
         nonisolated(unsafe) var notified = 0
         state.onChange { _ in notified += 1 }
         state.reconcile(definitions: ["p/": "1"]) { _ in true }
-        #expect(notified == 1 && state.definitions == ["p/": "1"] && state.choices == ["p/a": .deny])
+        state.carry("p/", from: "1", to: "2")
+        #expect(notified == 0 && state.definitions == ["p/": "2"] && state.persisted.choices == ["p/a": .deny])
+    }
+
+    @Test("盖过作者建议的跟随靠指纹留着:要落盘")
+    func followIsPersisted() {
+        let state = PermissionState()
+        state.suggest(["p/a": .ask])
+        state.reconcile(definitions: ["p/": "1"]) { _ in true }
+        state.choose(.follow, for: "p/a")
+        nonisolated(unsafe) var notified = 0
+        state.onChange { _ in notified += 1 }
+        state.reconcile(definitions: ["p/": "1", "q/": "1"]) { _ in true }
+        #expect(notified == 1 && state.persisted.choices == ["p/a": .follow])
     }
 
     @Test("定义只在与记着的相同时换成新的")

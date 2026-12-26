@@ -36,17 +36,28 @@ enum PluginPermissions {
         plugins.sorted { $0.name < $1.name }.compactMap { plugin in
             let prefix = key(plugin: plugin.name, action: "x").dropLast()
             let names = (plugin.manifest?.services ?? []).flatMap(\.actions).map(\.name)
-            var named: [ActionPermission: [String]] = [:]
+            var kept: [ActionPermission: [String]] = [:]
+            var gone: [ActionPermission: [String]] = [:]
             for (key, choice) in voided where key.hasPrefix(prefix) {
-                let action = names.first { self.key(plugin: plugin.name, action: $0) == key }
-                named[choice, default: []].append(action ?? String(key.dropFirst(prefix.count)))
+                if let action = names.first(where: { self.key(plugin: plugin.name, action: $0) == key }) {
+                    kept[choice, default: []].append(action)
+                } else {
+                    gone[choice, default: []].append(String(key.dropFirst(prefix.count)))
+                }
             }
-            let parts = ActionPermission.allCases.compactMap { choice in
-                named[choice].map { "\($0.sorted().joined(separator: "、")) 的「\(choice.title)」" }
-            }
-            guard !parts.isEmpty else { return nil }
-            return "插件「\(plugin.name)」变了,\(parts.joined(separator: "、"))不算数了,要的话重新选"
+            let clauses = [listed(kept).map { "\($0)不算数了,要的话重新选" },
+                           listed(gone).map { "\($0)不算数了(新版里没有这个动作了)" }].compactMap(\.self)
+            guard !clauses.isEmpty else { return nil }
+            return "插件「\(plugin.name)」变了,\(clauses.joined(separator: ";"))"
         }
+    }
+
+    /// 「a、b 的「直接允许」、c 的「跟随权限档」」;一个也没有是 nil
+    private static func listed(_ named: [ActionPermission: [String]]) -> String? {
+        let parts = ActionPermission.allCases.compactMap { choice in
+            named[choice].map { "\($0.sorted().joined(separator: "、")) 的「\(choice.title)」" }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: "、")
     }
 }
 

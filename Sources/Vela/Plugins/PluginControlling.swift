@@ -123,4 +123,6 @@ struct PluginRepositoryChange: Sendable, Equatable {
 
 struct PluginControlError: Error, Equatable {
     let message: String
+    /// 要保存的已经写进去了,没成的是后面一步
+    var saved = false
 }
