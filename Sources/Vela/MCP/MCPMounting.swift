@@ -20,6 +20,8 @@ final class MCPMounting: @unchecked Sendable {
     private let lock = NSLock()
     /// 上次报过的 mcp.json 问题(同一批不重复报)
     private var reportedConfigProblems: [String] = []
+    /// 上次启动或重新加载时的各 server 定义:清单里对它们工具的同意按这一份作数
+    private var consented: [MCPServerConfig] = []
 
     /// `notice`:一条给人看的说明。MCP server 出事时调(server 没启动好、退出、调用超时、配置里没有它),同类节流由调用方做;
     /// stderr 的最后几行只记日志。`namedVariables`:mcp.json 里写了 `${变量}` 才给的(模型 key 走这里,不进 server 继承的环境)
@@ -55,6 +57,7 @@ final class MCPMounting: @unchecked Sendable {
         // 启动时读一次:配置文件的错不等第一件任务就报出来。配置里有按名字写的本地命令(npx、uvx 这类),
         // 顺手提前问一次登录 shell 要 PATH:第一次拉它时不用现等
         let configured = loadConfig()
+        consented = configured.servers
         if configured.servers.contains(where: Self.needsShellPath) { client.prewarm() }
     }
 
@@ -96,6 +99,8 @@ final class MCPMounting: @unchecked Sendable {
         let disconnected: Int
         /// mcp.json 没采用时的问题(沿用上一份有效的定义)
         let problems: [String]
+        /// 定义变了或没了的 server
+        var changedServers: Set<String> = []
     }
 
     /// 运行中重新加载(ADR-0031):现读 mcp.json,断开全部已开的 server,之后用到按新配置重新拉起。
@@ -108,7 +113,17 @@ final class MCPMounting: @unchecked Sendable {
         lock.withLock { reportedConfigProblems = problems }
         let reconnection = await client.reconnectAll()
         if load.config.servers.contains(where: Self.needsShellPath) { client.prewarm() }
-        return ReloadReport(configured: load.config.servers.count, disconnected: reconnection.disconnected, problems: problems)
+        return ReloadReport(configured: load.config.servers.count, disconnected: reconnection.disconnected, problems: problems,
+                            changedServers: redefined(load.config.servers))
+    }
+
+    /// 同上次比,定义变了或没了的;顺手换成这一份
+    private func redefined(_ servers: [MCPServerConfig]) -> Set<String> {
+        lock.withLock {
+            let changed = consented.filter { !servers.contains($0) }.map(\.name)
+            consented = servers
+            return Set(changed)
+        }
     }
 
     /// 应用退出时(主线程上):断开全部 server(本地进程收掉),最多等 `timeout`。

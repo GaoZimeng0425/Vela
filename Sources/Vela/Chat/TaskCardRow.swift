@@ -216,7 +216,7 @@ struct StageBadge: View {
     }
 }
 
-/// 等放行:问的话与命令块、范围说明、一排按钮(只在这件任务正在等时出现;说得清范围的规则才有「始终允许」,ADR-0025)。
+/// 等放行:问的话与命令块、范围说明、一排按钮(只在这件任务正在等时出现;高危的没有「始终允许」,ADR-0025)。
 /// 与状态浮窗上的放行卡是同一套零件(StatusSurface 的 GateCardParts),小一号:命令完整显示,不截断。
 /// 只出在任务面板里:卡上在标题与它下面那一行之下、缩进到文字那儿,小窗里在最新一步之下、不缩进;对话窗口里的在审批卡上(ApprovalCover)
 struct ApprovalBar: View {
@@ -228,7 +228,7 @@ struct ApprovalBar: View {
         if let pending = approvals.pending.first(where: { $0.taskID == taskID }) {
             VStack(alignment: .leading, spacing: GateCardSize.compact.rowSpacing) {
                 GateReasonText(GateReason(pending.reason), size: .compact)
-                GateScopeText(conversation: pending.conversationScope, always: pending.alwaysScope)
+                GateScopeText(always: pending.alwaysScope)
                 ApprovalButtons(pending: pending, approvals: approvals)
             }
             .padding(.leading, indent)

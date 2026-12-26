@@ -25,16 +25,16 @@ struct ApprovalSurfaceTests {
     @Test("同意过普通命令:osascript 与不带 -g 的 open 仍问")
     func plainConsentDoesNotCoverScriptsOrOpen() async throws {
         let tools = Tools()
-        let approver = Approver(.session, .allowed, .allowed)
-        let chain = gated(tools, approver)
+        let approver = Approver(.always, .allowed, .allowed)
+        let chain = gated(tools, approver, permissions: PermissionState())
         _ = try await chain.execute(script("ls"))
         _ = try await chain.execute(script("ls -la"))
         #expect(approver.asked.count == 1) // 同一类不再问
         _ = try await chain.execute(script(onlyData))
         _ = try await chain.execute(script("open notes.txt")) // `open -a` 另算看不清,这里只看前台
         #expect(approver.asked.count == 3)
-        #expect(approver.asked[1].conversationScope.contains("能操作别的应用的脚本"))
-        #expect(approver.asked[2].reason.contains("前台") && !approver.asked[2].offersOnce)
+        #expect(approver.asked[1].alwaysScope == "能操作别的应用的脚本")
+        #expect(approver.asked[2].reason.contains("前台") && approver.asked[2].onceAlsoRemembers)
         _ = try await chain.execute(script("open -g notes.txt"))
         #expect(approver.asked.count == 3 && tools.ran.count == 5)
     }
@@ -92,11 +92,11 @@ struct ApprovalSurfaceTests {
         #expect(approver.asked.isEmpty && tools.ran == ["press_key"])
     }
 
-    @Test("旧的 cmd-q 清单放不过 ⇧⌘Q:照样问注销", arguments: ["cmd+shift+q", "cmd+shift+alt+q"])
+    @Test("清单里有「退出应用」也放不过 ⇧⌘Q:照样问注销", arguments: ["cmd+shift+q", "cmd+shift+alt+q"])
     func oldQuitKeyDoesNotCoverLogout(key: String) async throws {
         let tools = Tools()
         let approver = Approver(.denied)
-        let chain = gated(tools, approver, permissions: PermissionState(alwaysRules: ["cmd-q"]))
+        let chain = gated(tools, approver, permissions: PermissionState(alwaysRules: ["quit"]))
         #expect(try await chain.execute(ToolCall(name: "press_key", args: ["key": "cmd+q"])).ok)
         #expect(approver.asked.isEmpty)
         await #expect(throws: GateDenied.self) {

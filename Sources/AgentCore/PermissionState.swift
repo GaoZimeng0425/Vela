@@ -8,7 +8,7 @@ public enum PermissionMode: String, Sendable, Equatable, CaseIterable, Codable {
     case readOnly
     /// 标准:规则表要确认的弹审批,其余直通,再叠上「始终允许」清单
     case standard
-    /// 自动放行:规则表要确认的也不问(规则表直接拒的照旧拒)
+    /// 自动放行:只有高危的问,其余不问(规则表直接拒的照旧拒)
     case autoApprove
 
     public var title: String {
@@ -23,7 +23,7 @@ public enum PermissionMode: String, Sendable, Equatable, CaseIterable, Codable {
     public var detail: String {
         switch self {
         case .standard: "要确认的动作弹审批卡,其余直接做"
-        case .autoApprove: "要确认的动作也不问,直接做"
+        case .autoApprove: "只有高危动作才问,其余直接做"
         case .readOnly: "只看屏幕、读图、查控件、查应用、打开应用,别的都不做"
         }
     }
@@ -85,6 +85,11 @@ public final class PermissionState: @unchecked Sendable {
             return true
         }
         if changed { notify(.rules(newRules)) }
+    }
+
+    /// 撤掉键以这个开头的各条(MCP server 换了,同名的可能已是另一个东西)
+    public func forgetAlways(prefix: String) {
+        replaceAlwaysRules(alwaysRules.filter { !$0.hasPrefix(prefix) })
     }
 
     /// 加一条;已经在清单里返回 false、不通知

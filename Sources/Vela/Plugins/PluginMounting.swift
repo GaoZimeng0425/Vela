@@ -58,6 +58,8 @@ actor PluginMounting {
     private var plans: [String: PluginPlan] = [:]
     private var listening: Task<(source: PluginEventSource, port: UInt16), Error>?
     private var tail: Task<String?, Never>?
+    /// 重扫时发现定义变了或没了的插件,还没被取走的
+    private var redefined: Set<String> = []
     /// 工具目录装不下、没给 agent 的动作(插件 → 动作名);同一批只提示一次
     private var omitted: [String: [String]] = [:]
     /// `start()` 清完残留之前不起进程:早起的会被当成上次残留收掉
@@ -96,6 +98,11 @@ actor PluginMounting {
         }
         tail = next
         return await next.value
+    }
+
+    func takeRedefined() -> Set<String> {
+        defer { redefined = [] }
+        return redefined
     }
 
     /// 应用退出:先关入口,再收进程(设计 c.5)。堵住调用线程,最多约 2 秒
@@ -157,6 +164,7 @@ actor PluginMounting {
         let system = installed.isEmpty ? [:] : await parts.environment()
         let previous = plans
         plans = Dictionary(uniqueKeysWithValues: installed.map { ($0.name, PluginPlan.make($0, system: system)) })
+        redefined.formUnion(previous.keys.filter { previous[$0]?.verdict != plans[$0]?.verdict })
         shared.board.withLock { board in
             for plugin in installed {
                 board.sensitive[plugin.name, default: [:]].merge(PluginRedaction.values(of: plugin)) { _, new in new }

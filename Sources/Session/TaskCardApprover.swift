@@ -14,8 +14,8 @@ import StatusSurface
 /// 两类 Agent 的放行都走这里(原来主 Agent 浮窗上的 30 秒放行早已退役)。
 /// 主 Agent 自己动手要放行的(跑命令、MCP 工具等,ADR-0037 第 5 条):挂在主 Agent 名下(id 同它那份配置),
 /// 同样出在审批卡上,恰好一件在等时浮窗照旧出按钮;等过时限按拒绝收尾,这一轮停。
-/// 「始终允许」(ADR-0025):规则说得清范围的,卡上与浮窗上多一个按钮;它也算放行,只是回答里带一句「始终」,
-/// 清单由执行器去写(它拿着权限设置)。这条规则说不清范围的(组合写法的命令等)不出这个按钮。
+/// 「始终允许」(ADR-0025):高危以外的,卡上与浮窗上多一个按钮;它也算放行,只是回答里带一句「始终」,
+/// 清单由执行器去写(它拿着权限设置)。高危的不出这个按钮。
 /// 按请求编号寻址(ADR-0036 第 3.5 节):每挂一张卡发一个编号(UUID,小写),回答、推给手机都按编号,
 /// Mac 的审批卡与任务卡、状态浮窗与各台手机先到者生效;每张挂出的卡结束(答了、超时、运行被停、撤下)带结局推一次。
 @MainActor
@@ -28,13 +28,9 @@ public final class TaskCardApprover: ObservableObject {
         public let taskID: String
         /// 放行说明(规则表给的,如「执行命令?…」;第一行是问的话,第二行起是命令块)
         public let reason: String
-        /// 这条规则「始终允许」之后管什么;nil = 这条规则不能始终允许,卡上不出这个按钮
+        /// 「始终允许」之后管什么;nil = 高危,卡上不出这个按钮
         public let alwaysScope: String?
-        /// 「本次一直同意」管什么
-        public let conversationScope: String
-        /// false = 不出「放行」(只问前台)
-        public let offersOnce: Bool
-        /// true = 点「放行」还会把一部分记到这场对话
+        /// true = 点「允许」还会把前台记到这场对话
         public let onceAlsoRemembers: Bool
         /// 挂出来的时刻
         public let createdAt: Date
@@ -208,8 +204,7 @@ public final class TaskCardApprover: ObservableObject {
         shown[taskID] = request
         let now = Date.now
         let card = Pending(requestID: request.id, taskID: taskID, reason: request.ask.reason,
-                           alwaysScope: request.ask.alwaysScope, conversationScope: request.ask.conversationScope,
-                           offersOnce: request.ask.offersOnce,
+                           alwaysScope: request.ask.alwaysScope,
                            onceAlsoRemembers: request.ask.onceAlsoRemembers,
                            createdAt: now, deadline: now.addingTimeInterval(timeout / .seconds(1)))
         pending.append(card)
@@ -268,12 +263,11 @@ public final class TaskCardApprover: ObservableObject {
             let answering: (Approval) -> @MainActor () -> Void = { [weak self] decision in
                 { _ = self?.answer(requestID: only.requestID, decision: decision, from: .mac) }
             }
-            // 范围说明跟着按钮一起交给浮窗:浮窗上显示的是整条命令,记住的可能只是命令头
+            // 范围说明跟着按钮一起交给浮窗:浮窗上显示的是整条命令,记住的是整个一类
             status.gateChoices = GateChoices(
                 deny: answering(.denied),
                 always: only.alwaysScope.map { GateAlwaysOption(scope: $0, choose: answering(.always)) },
-                conversation: GateAlwaysOption(scope: only.conversationScope, choose: answering(.session)),
-                approve: only.offersOnce ? answering(.allowed) : nil)
+                approve: answering(.allowed))
             status.show(.awaitingApproval(.one(reason: only.reason)))
             panelShowsApprovals = true
         default:
@@ -295,7 +289,7 @@ private struct TaskApproval: Approving {
     func approve(_ request: ApprovalRequest) async -> Approval {
         await onPending()
         let decision = await center.ask(taskID, request, yields: yields)
-        await onSettled(decision == .allowed || decision == .session || decision == .always)
+        await onSettled(decision == .allowed || decision == .always)
         return decision
     }
 }

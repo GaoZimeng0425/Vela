@@ -43,7 +43,7 @@ struct ChatStyleTests {
         let dark = try resolved(.darkAqua), light = try resolved(.aqua)
         #expect([dark.redComponent, dark.greenComponent, dark.blueComponent] == [0, 0, 0])
         #expect([light.redComponent, light.greenComponent, light.blueComponent] == [1, 1, 1])
-        // 下限是上屏量的:再轻,深色白桌面上「放行」的 ✓、浅色黑桌面上几个状态图标就不到 3 比 1(ADR-0027 第 14 节)
+        // 下限是上屏量的:再轻,深色白桌面上「允许」的 ✓、浅色黑桌面上几个状态图标就不到 3 比 1(ADR-0027 第 14 节)
         #expect(0.55...0.65 ~= dark.alphaComponent && 0.45...0.55 ~= light.alphaComponent, "\(dark) \(light)")
         // 浮起的一层:浅色不压;深色只压一点,重了就成了单独的一块深灰
         let raised = try resolved(.darkAqua, SurfaceColors.Glass.raisedVeil)

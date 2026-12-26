@@ -210,7 +210,7 @@ struct StatusPanelControllerTests {
         controller.gateChoices = choices(deny: { decisions.append(false) }, approve: { decisions.append(true) })
 
         controller.show(.awaitingApproval(.one(reason: "执行命令?\nls")))
-        controller.model.choices?.approve?()
+        controller.model.choices?.approve()
 
         #expect(decisions == [true])
         #expect(factory.panels[0].ignoredMouseEvents.last == true)
@@ -235,10 +235,10 @@ struct StatusPanelControllerTests {
         let factory = FakePanelFactory()
         let controller = makeController(factory: factory)
         var alwaysCount = 0
-        controller.gateChoices = choices(always: GateAlwaysOption(scope: "命令头「git status」") { alwaysCount += 1 })
+        controller.gateChoices = choices(always: GateAlwaysOption(scope: "普通命令") { alwaysCount += 1 })
         controller.show(.awaitingApproval(.one(reason: "执行命令?\ngit status -s")))
-        // 范围说明跟着按钮到了浮窗上:显示的是整条命令,记住的只是命令头
-        #expect(controller.model.choices?.always?.scope == "命令头「git status」")
+        // 范围说明跟着按钮到了浮窗上:显示的是整条命令,记住的是一整类
+        #expect(controller.model.choices?.always?.scope == "普通命令")
         controller.model.choices?.always?.choose()
         #expect(alwaysCount == 1)
         // 点过按钮就失效:连点第二下不再作数
@@ -250,21 +250,6 @@ struct StatusPanelControllerTests {
         controller.gateChoices = choices()
         controller.show(.awaitingApproval(.one(reason: "执行命令?\ngit status; rm -rf ~")))
         #expect(controller.model.choices?.always == nil)
-    }
-
-    @Test("本次一直同意:点了就调并让按钮失效;只问前台的卡不出「放行」")
-    func conversationChoiceAnswersOnce() {
-        let factory = FakePanelFactory()
-        let controller = makeController(factory: factory)
-        var count = 0
-        controller.gateChoices = choices(conversation: GateAlwaysOption(scope: "用前台,不分应用") { count += 1 }, approve: nil)
-        controller.show(.awaitingApproval(.one(reason: "要用前台操作「访达」吗?")))
-        #expect(controller.model.choices?.conversation.scope == "用前台,不分应用")
-        #expect(controller.model.choices?.approve == nil)
-        controller.model.choices?.conversation.choose()
-        controller.model.choices?.conversation.choose()
-        #expect(count == 1)
-        #expect(!controller.model.gateOpen)
     }
 
     @Test("交回空闲(超时、别处答了):按钮马上失效、鼠标穿透;卡的样子留到淡没,不闪成另一种")
@@ -279,7 +264,7 @@ struct StatusPanelControllerTests {
         controller.show(.idle)
 
         #expect(!controller.model.gateOpen)
-        controller.model.choices?.approve?()
+        controller.model.choices?.approve()
         controller.model.choices?.deny()
         controller.model.choices?.always?.choose()
         #expect(answers == 0)
@@ -295,10 +280,10 @@ struct StatusPanelControllerTests {
             let factory = FakePanelFactory()
             let controller = makeController(scheduler: scheduler, factory: factory)
             // 放行中心收到回答就交回空闲
-            controller.gateChoices = choices(always: GateAlwaysOption(scope: "命令头「ls」") { [weak controller] in controller?.show(.idle) },
+            controller.gateChoices = choices(always: GateAlwaysOption(scope: "普通命令") { [weak controller] in controller?.show(.idle) },
                                              approve: { [weak controller] in controller?.show(.idle) })
             controller.show(.awaitingApproval(.one(reason: "执行命令?\nls")))
-            if always { controller.model.choices?.always?.choose() } else { controller.model.choices?.approve?() }
+            if always { controller.model.choices?.always?.choose() } else { controller.model.choices?.approve() }
             scheduler.advance(by: 0)
             #expect(factory.panels[0].fadeOutCount == 1)
             #expect(controller.model.text == "执行命令?\nls")
@@ -335,7 +320,7 @@ struct StatusPanelControllerTests {
         // 卡片位置不知道(假面板没上窗口):按可点处理
         poller.tick()
         #expect(factory.panels[0].ignoredMouseEvents.last == false)
-        controller.model.choices?.approve?()
+        controller.model.choices?.approve()
         #expect(!poller.isRunning)
         #expect(factory.panels[0].ignoredMouseEvents.last == true)
 

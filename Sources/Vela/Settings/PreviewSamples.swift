@@ -10,7 +10,7 @@ import Transcriber
 @MainActor
 final class PreviewSamples: ObservableObject {
     nonisolated static let approvalReason = "执行命令?\ngit commit -m \"整理好上周的会议纪要\""
-    nonisolated static let approvalScope = "命令头「git commit」"
+    nonisolated static let approvalScope = "普通命令"
 
     /// 这一页此刻看得见:看不见时样例的循环动画停下
     @Published var isOnScreen = false
@@ -42,7 +42,7 @@ final class PreviewSamples: ObservableObject {
     /// 在放行中心挂两件(同一件任务的,一前一后),一直挂到这一页没了
     func askForApproval() async {
         let approver = approvals.approver(for: Self.awaitingTask.taskID)
-        let request = ApprovalRequest(reason: Self.approvalReason, conversationScope: "普通命令", alwaysScope: Self.approvalScope)
+        let request = ApprovalRequest(reason: Self.approvalReason, alwaysScope: Self.approvalScope)
         async let first = approver.approve(request)
         async let second = approver.approve(request)
         _ = await (first, second)

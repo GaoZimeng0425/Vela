@@ -36,11 +36,11 @@ struct AlwaysAllowStoreTests {
         let store = AlwaysAllowStore(url: box.url, defaults: box.defaults)
         #expect(store.load() == .init(rules: [], problem: nil))
 
-        try store.save(["cmd-q", "run-script:git status", "cmd-q"])
+        try store.save(["cmd-q", "script", "cmd-q"])
         var info = stat()
         #expect(stat(box.url.path, &info) == 0)
         #expect(Int(info.st_mode) & 0o777 == 0o600)
-        #expect(store.load() == .init(rules: ["cmd-q", "run-script:git status"], problem: nil))
+        #expect(store.load() == .init(rules: ["cmd-q", "script"], problem: nil))
     }
 
     @Test("文件被外部改过(和指纹对不上):整份不加载、改名留着、给提示;再启动没有原文件了")
@@ -48,10 +48,10 @@ struct AlwaysAllowStoreTests {
         let box = sandbox()
         defer { clean(box) }
         let store = AlwaysAllowStore(url: box.url, defaults: box.defaults)
-        try store.save(["run-script:git status"])
+        try store.save(["script"])
 
         // 外部进程往清单里多加了一条
-        let forged = #"{"rules":["run-script:git status","run-script:rm -rf ~"],"version":1}"#
+        let forged = #"{"rules":["script","script-fetch"],"version":1}"#
         try forged.write(to: box.url, atomically: true, encoding: .utf8)
         chmod(box.url.path, 0o600)
 
@@ -176,18 +176,18 @@ struct PermissionOptionsTests {
         #expect(state.mode == .autoApprove)
 
         // 审批卡在后台 actor 里往 state 加一条:界面跟着刷新并落盘
-        state.allowAlways("run-script:git status")
+        state.allowAlways("script")
         state.allowAlways("run-shortcut:倒计时")
         try await signal.until { options.rules.count == 2 }
         await options.flushWrites()
-        #expect(options.rules.map(\.label.kind) == ["脚本", "快捷指令"])
-        #expect(store.load().rules == ["run-script:git status", "run-shortcut:倒计时"])
+        #expect(options.rules.map(\.label.kind) == ["快捷指令", "命令"])
+        #expect(store.load().rules == ["run-shortcut:倒计时", "script"])
 
         options.revoke("run-shortcut:倒计时")
-        try await signal.until { options.rules.map(\.key) == ["run-script:git status"] }
+        try await signal.until { options.rules.map(\.key) == ["script"] }
         await options.flushWrites()
-        #expect(store.load().rules == ["run-script:git status"])
-        #expect(state.alwaysRules == ["run-script:git status"])
+        #expect(store.load().rules == ["script"])
+        #expect(state.alwaysRules == ["script"])
 
         options.revokeAll()
         try await signal.until { options.rules.isEmpty }
@@ -227,14 +227,14 @@ struct PermissionOptionsTests {
     func revokedAsksAgain() async throws {
         let state = PermissionState()
         let options = PermissionOptions(state: state)
-        let approver = SessionAnswer()
+        let approver = AlwaysAnswer()
         let gate = GatedExecutor(inner: Ran(), chain: .standard(), approver: approver,
-                                 conversation: state.conversations.current)
+                                 conversation: state.conversations.current, permissions: state)
         let call = ToolCall(name: "quit_app", args: ["name": "备忘录"])
         _ = try await gate.execute(call)
         _ = try await gate.execute(call)
         #expect(approver.count == 1)
-        options.forgetInConversation("quit")
+        options.revoke("quit")
         _ = try await gate.execute(call)
         #expect(approver.count == 2)
     }
@@ -244,13 +244,13 @@ struct PermissionOptionsTests {
         func execute(_: ToolCall) async -> ToolResult { .success("ok") }
     }
 
-    private final class SessionAnswer: Approving, @unchecked Sendable {
+    private final class AlwaysAnswer: Approving, @unchecked Sendable {
         private let lock = NSLock()
         private var asked = 0
         var count: Int { lock.withLock { asked } }
         func approve(_: ApprovalRequest) async -> Approval {
             lock.withLock { asked += 1 }
-            return .session
+            return .always
         }
     }
 
@@ -310,7 +310,7 @@ struct PermissionOptionsTests {
             switch self {
             case .autoApprove: PermissionState(mode: .autoApprove)
             case .standard: PermissionState()
-            case .listed: PermissionState(alwaysRules: ["run-script:git status"])
+            case .listed: PermissionState(alwaysRules: ["script"])
             case .readOnly: PermissionState(mode: .readOnly)
             }
         }

@@ -45,7 +45,7 @@ struct TaskCardApproverTests {
     }
 
     /// 说得清范围的一条规则
-    private static let always = AlwaysRule(key: "run-script:git status", scope: "命令头「git status」")
+    private static let always = AlwaysRule(key: "script", scope: "普通命令")
 
     /// 按任务号找到挂着的请求、按编号答(测试辅助;这件任务没挂着就什么都不做)
     @discardableResult
@@ -102,7 +102,7 @@ struct TaskCardApproverTests {
         decide(center, taskID: "a", approved: true)
         #expect(await TestWaits.value(a) == .allowed)
         #expect(panel.shown.last == .awaitingApproval(.one(reason: "rb")))
-        panel.gateChoices?.approve?()
+        panel.gateChoices?.approve()
         #expect(await TestWaits.value(b) == .allowed)
         #expect(panel.shown.suffix(2) == [.awaitingApproval(.one(reason: "rb")), .idle])
     }
@@ -148,38 +148,9 @@ struct TaskCardApproverTests {
         #expect(panel.shown.last == .awaitingApproval(.several(count: 2)))
         decide(center, taskID: "b", approved: false)
         #expect(await TestWaits.value(b) == .denied)
-        panel.gateChoices?.approve?() // 只剩 a:浮窗按钮放的是 a
+        panel.gateChoices?.approve() // 只剩 a:浮窗按钮放的是 a
         #expect(await TestWaits.value(a) == .allowed)
         #expect(panel.gateChoices == nil)
-    }
-
-    // MARK: - 本次一直同意(ADR-0025 第 9 节)
-
-    @Test("浮窗上带着范围与「本次一直同意」,点了回答就是它")
-    func conversationFromPanel() async {
-        let panel = Panel()
-        let center = TaskCardApprover(status: panel)
-        let a = Task { await center.approver(for: "a").approve(ApprovalRequest(reason: "r", conversationScope: "普通命令")) }
-        await TestWaits.first(of: center.$pending) { $0.count == 1 }
-        #expect(panel.gateChoices?.conversation.scope == "普通命令")
-        #expect(panel.gateChoices?.approve != nil)
-        panel.gateChoices?.conversation.choose()
-        #expect(await TestWaits.value(a) == .session)
-        #expect(panel.gateChoices == nil)
-    }
-
-    @Test("只问前台的卡:浮窗不给「放行」")
-    func foregroundOnlyHasNoApprove() async {
-        let panel = Panel()
-        let center = TaskCardApprover(status: panel)
-        let a = Task {
-            await center.approver(for: "a").approve(ApprovalRequest(reason: "r", conversationScope: "用前台,不分应用", offersOnce: false))
-        }
-        await TestWaits.first(of: center.$pending) { $0.count == 1 }
-        #expect(panel.gateChoices != nil)
-        #expect(panel.gateChoices?.approve == nil)
-        panel.gateChoices?.conversation.choose()
-        #expect(await TestWaits.value(a) == .session)
     }
 
     // MARK: - 始终允许(ADR-0025)
@@ -190,9 +161,9 @@ struct TaskCardApproverTests {
         let center = TaskCardApprover(status: panel)
         let a = Task { await center.approver(for: "a").approve(reason: "执行命令?\ngit status -s", alwaysRule: Self.always) }
         await TestWaits.first(of: center.$pending) { $0.count == 1 }
-        #expect(center.pending.first?.alwaysScope == "命令头「git status」")
+        #expect(center.pending.first?.alwaysScope == "普通命令")
         // 浮窗上显示的是整条命令;交给它的范围说明说的是记住的那一条
-        #expect(panel.gateChoices?.always?.scope == "命令头「git status」")
+        #expect(panel.gateChoices?.always?.scope == "普通命令")
         panel.gateChoices?.always?.choose()
         #expect(await TestWaits.value(a) == .always)
         #expect(center.pending.isEmpty)
@@ -208,7 +179,7 @@ struct TaskCardApproverTests {
         arbiter.presenter(for: .mainAgent).show(.thinking(detail: "想"))
         let a = Task { await center.approver(for: "a").approve(reason: "ra", alwaysRule: nil) }
         _ = await TestWaits.first(of: center.$pending) { $0.count == 1 }
-        panel.gateChoices?.approve?()
+        panel.gateChoices?.approve()
         #expect(await TestWaits.value(a) == .allowed)
         #expect(panel.shown == [.thinking(detail: "想"), .awaitingApproval(.one(reason: "ra")), .thinking(detail: "想")])
     }
@@ -262,7 +233,7 @@ struct TaskCardApproverTests {
         decide(center, taskID: "other", approved: true)
         #expect(await TestWaits.value(other) == .allowed)
         #expect(panel.gateChoices?.always == nil)
-        panel.gateChoices?.approve?()
+        panel.gateChoices?.approve()
         #expect(await TestWaits.value(plain) == .allowed)
     }
 

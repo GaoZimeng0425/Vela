@@ -112,20 +112,11 @@ extension RiskyCommand {
         if plain.range(of: idPattern, options: [.regularExpression, .caseInsensitive]) != nil { return true }
         // 整词 Vela / Vela.app:前后接着路径、连字符的是文件名;`/Applications/Vela.app` 就是应用本身
         let name = #"(?<![\w/.-])vela(\.app)?(?![\w/.-])|/Applications/Vela\.app"#
-        let buttons = "放行|本次一直同意|始终允许"
-        return [#""[^"]*""#, #"'[^']*'"#].flatMap { matches($0, in: plain) }.contains { quoted in
+        // Vela 放行卡上的按钮;单一个「允许」按整段认,别的应用里「允许访问」这类不算
+        let buttons = #"放行|始终允许|^["']允许["']$"#
+        return [#""[^"]*""#, #"'[^']*'"#].flatMap { quotedStrings($0, in: plain) }.contains { quoted in
             quoted.range(of: name, options: [.regularExpression, .caseInsensitive]) != nil
                 || quoted.range(of: buttons, options: .regularExpression) != nil
         }
-    }
-
-    private static func matches(_ pattern: String, in text: String) -> [Substring] {
-        var found: [Substring] = []
-        var rest = Substring(text)
-        while let range = rest.range(of: pattern, options: .regularExpression) {
-            found.append(rest[range])
-            rest = rest[range.upperBound...]
-        }
-        return found
     }
 }

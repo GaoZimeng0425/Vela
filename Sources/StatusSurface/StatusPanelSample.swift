@@ -9,17 +9,15 @@ public struct StatusPanelSample: View {
 
     /// - Parameters:
     ///   - heard: 顶上那行「你说:…」;nil 就不出
-    ///   - conversationScope: 「本次一直同意」管多大范围
     ///   - alwaysScope: 「始终允许」管多大范围;nil 就不出这个按钮
     ///   - isOnScreen: 看不看得见;看不见时图标的循环动画停下
     ///   - maxWidth: 连同卡外投影一共最宽多少
-    public init(_ phase: SessionPhase, heard: String? = nil, alwaysScope: String? = nil, conversationScope: String = "普通命令",
+    public init(_ phase: SessionPhase, heard: String? = nil, alwaysScope: String? = nil,
                 isOnScreen: Bool, maxWidth: CGFloat = 460) {
         let model = CaptionModel()
         model.show(phase)
         model.heard = heard
-        model.choices = GateChoices(deny: {}, always: alwaysScope.map { GateAlwaysOption(scope: $0) {} },
-                                    conversation: GateAlwaysOption(scope: conversationScope) {}, approve: {})
+        model.choices = GateChoices(deny: {}, always: alwaysScope.map { GateAlwaysOption(scope: $0) {} }, approve: {})
         model.fit(maxWidth: maxWidth)
         _model = State(initialValue: model)
         self.isOnScreen = isOnScreen

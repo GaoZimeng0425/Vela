@@ -44,13 +44,13 @@ struct ApprovalParallelTests {
     }
 
     /// 两张图同时读:第一张的卡挂住之后第二张才进来,进来了才放第一张的答案
-    private func parallel(_ calls: [ToolCall], answer: Approval) async throws
+    private func parallel(_ calls: [ToolCall], answer: Approval, permissions: PermissionState? = nil) async throws
         -> (tools: Tools, approver: Holding, first: Task<ToolResult, Error>, second: Task<ToolResult, Error>) {
         let tools = Tools()
         let approver = Holding()
         let scenes = Begun()
         let gate = GatedExecutor(inner: tools, chain: .standard(), approver: approver,
-                                 scene: { _ in scenes.note(); return GateScene() })
+                                 scene: { _ in scenes.note(); return GateScene() }, permissions: permissions)
         let first = Task { try await gate.execute(calls[0]) }
         #expect(await TestWaits.until { approver.pending == 1 })
         let second = Task { try await gate.execute(calls[1]) }
@@ -60,7 +60,7 @@ struct ApprovalParallelTests {
         return (tools, approver, first, second)
     }
 
-    @Test("点放行只过卡上那张:另一张重新裁决后自己弹卡,拒了就不读")
+    @Test("点允许只过卡上那张:另一张重新裁决后自己弹卡,拒了就不读")
     func allowedCoversOnlyTheShownCard() async throws {
         let calls = try images(["a.png", "b.png"])
         let run = try await parallel(calls, answer: .allowed)
@@ -72,12 +72,22 @@ struct ApprovalParallelTests {
         #expect(run.tools.ran == ["noop", "read_image"])
     }
 
-    @Test("点本次一直同意:另一张不再弹卡,直接读")
-    func sessionCoversTheOther() async throws {
-        let run = try await parallel(try images(["a.png", "b.png"]), answer: .session)
+    @Test("点始终允许:另一张不再弹卡,直接读")
+    func alwaysCoversTheOther() async throws {
+        let run = try await parallel(try images(["a.png", "b.png"]), answer: .always, permissions: PermissionState())
         #expect(try await TestWaits.result(run.first).ok)
         #expect(try await TestWaits.result(run.second).ok)
         #expect(run.approver.asked.count == 1 && run.tools.ran.filter { $0 == "read_image" }.count == 2)
+    }
+
+    @Test("高危的两张卡文字全同也各问各的")
+    func identicalHighRiskCardsAskSeparately() async throws {
+        let call = ToolCall(name: "run_script", args: ["command": "rm a"])
+        let run = try await parallel([call, call], answer: .allowed)
+        #expect(await TestWaits.until { run.approver.asked.count == 2 && run.approver.pending == 1 })
+        run.approver.answer(.denied)
+        #expect(try await TestWaits.result(run.first).ok)
+        await #expect(throws: GateDenied.self) { try await run.second.value }
     }
 
     @Test("卡上文字全同的共用回答:只弹一张", arguments: [Approval.allowed, .denied])
@@ -104,9 +114,8 @@ struct ApprovalParallelTests {
                       conversation: conversation, permissions: permissions)
     }
 
-    @Test("合并卡四个按钮各记什么;发消息给不起,卡上没有「始终允许」",
-          arguments: [(Approval.allowed, ["foreground"], true), (.session, ["foreground", "send:com.tencent.xinWeChat"], true),
-                      (.always, [], true), (.denied, [], false)])
+    @Test("合并卡(发消息是高危)各按钮记什么:没有「始终允许」,硬答「始终」只当允许",
+          arguments: [(Approval.allowed, ["foreground"], true), (.always, ["foreground"], true), (.denied, [], false)])
     func mergedCardButtons(answer: Approval, remembered: [String], runs: Bool) async throws {
         let tools = Tools()
         let approver = Approver(answer)
@@ -114,10 +123,9 @@ struct ApprovalParallelTests {
         let permissions = PermissionState()
         _ = try? await gated(tools, approver, conversation, permissions, scene: wechat).execute(enterFront)
         let card = try #require(approver.asked.first)
-        #expect(approver.asked.count == 1 && card.offersOnce && card.alwaysScope == nil)
+        #expect(approver.asked.count == 1 && card.onceAlsoRemembers && card.alwaysScope == nil)
         #expect(card.reason.contains("微信") && card.reason.contains("前台") && card.reason.contains("发消息"))
-        #expect(card.conversationScope.contains("前台整场都同意"))
-        #expect(conversation.entries.map(\.key).sorted() == remembered)
+        #expect(conversation.entries.map(\.key) == remembered)
         let allAllowed = conversation.entries.allSatisfy { $0.allowed }
         #expect(allAllowed)
         #expect(permissions.alwaysRules.isEmpty)
@@ -134,23 +142,13 @@ struct ApprovalParallelTests {
         #expect(approver.asked.count == 2 && tools.ran == ["press_key"])
     }
 
-    @Test("含前台的合并卡不给「始终允许」:两类各自给得起也不给,清单不动")
-    func mergedForegroundOffersNoAlways() async throws {
-        let approver = Approver(.always)
-        let permissions = PermissionState()
-        let terminal = GateScene(bundleID: "com.apple.Terminal", appName: "终端", appPID: 1)
-        _ = try await gated(Tools(), approver, ConversationApprovals(), permissions, scene: terminal).execute(enterFront)
-        #expect(approver.asked.first?.alwaysScope == nil)
-        #expect(permissions.alwaysRules.isEmpty)
-    }
-
     @Test("等卡期间换了对话:旧任务的同意记在旧的那份、下次不再问,新对话里没有;新对话的同意它也用不到")
     func conversationSwitchedWhileWaiting() async throws {
         let tools = Tools()
         let book = ConversationBook()
         let old = book.current
         old.remember([GateClass(key: "k", scope: "s")], allowed: true)
-        let approver = Approver(.session, onAsk: { book.startConversation() })
+        let approver = Approver(.allowed, onAsk: { book.startConversation() })
         let chain = gated(tools, approver, old, PermissionState(), scene: wechat)
         #expect(try await chain.execute(tabFront).ok)
         #expect(old.entries.map(\.key) == ["foreground"]) // 换对话时清空过,之后记的是这一次的
