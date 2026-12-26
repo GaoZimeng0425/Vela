@@ -5,6 +5,7 @@ import Synchronization
 /// 给别的常驻子进程(插件的 `services`,ADR-0045)套的同一张封写表:跑脚本的沙箱封什么这里就封什么,
 /// 外加调用方指定的几处,再在里面放行几个目录(后写的规则盖过先写的)。也不许打开应用、不许发 AppleScript 事件:
 /// 别的应用不在沙箱里,打开它或指挥已经开着的终端、访达,都能写进封住的地方。
+/// 麦克风、摄像头、录屏也拦:子进程沿用 Vela 拿到的授权,系统那一层不会再问。
 public enum WriteSandbox {
     public static let executable = "/usr/bin/sandbox-exec"
 
@@ -15,8 +16,17 @@ public enum WriteSandbox {
                 .map { "(subpath \"\(ScriptSandbox.escaped(ScriptSandbox.canonicalPath(of: $0.path)))\")" }
             return "(\(verb) file-write* \(paths.joined(separator: " ")))"
         }
-        return ([ScriptSandbox.profile(home: home), "(deny lsopen)", "(deny appleevent-send)"] + rules).joined(separator: "\n")
+        return ([ScriptSandbox.profile(home: home), "(deny lsopen)", "(deny appleevent-send)"] + capture + rules)
+            .joined(separator: "\n")
     }
+
+    /// 录屏的两条缺一不可(macOS 27 实测):只拦 windowserver,ScreenCaptureKit 照样截得到;只拦 replayd,
+    /// CGWindowListCreateImage 照样截得到。联网、发通知、python3、curl、swiftc 在这几条下照常
+    private static let capture = [
+        "(deny device-microphone)",
+        "(deny device-camera)",
+        #"(deny mach-lookup (global-name "com.apple.windowserver.active") (global-name "com.apple.replayd"))"#,
+    ]
 
     private static let probed = Mutex<[String: Bool]>([:])
 
