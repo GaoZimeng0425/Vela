@@ -717,7 +717,7 @@ footer p { margin: 6px 0; }
       <tr><td>4</td><td>tools</td><td>派活（兼给任务捎话）、停止任务、翻记录、记下来、取 skill 正文；再加与干活 Agent 同一套的执行工具（看屏幕、点击打字、开应用、跑命令等）；配置里挂了插件、MCP server 的，也接上它们的工具</td><td><code>Sources/Vela/MainAgentTools.swift:200-241</code></td></tr>
     </tbody>
   </table>
-  <p>干活 Agent 的请求只差在尾部：没有任务表和记忆目录，只有状态块。状态块 <code>&lt;vela:ctx&gt;</code> 是一行 JSON，记前台、动作目标、前台变化轨迹、已知应用、已发现的元素（<code>Sources/AgentCore/ContextState.swift:7-131</code>）。</p>
+  <p>干活 Agent 的请求有三处不同：system 是它自己那份配置（加配置里引用的 skill 正文），没有 skill 目录；tools 按它的名单给执行工具，派活只有派活与停止任务，没有翻记录、记下来、取 skill 正文；尾部没有任务表、权限档和记忆目录，用屏幕的才有状态块。状态块 <code>&lt;vela:ctx&gt;</code> 是一行 JSON，记前台、动作目标、前台变化轨迹、已知应用、已发现的元素（<code>Sources/AgentCore/ContextState.swift:7-131</code>）。</p>
 
   <article class="card" data-state="yes">
     <header><h3>任务与指令<span class="en">Task &amp; Instructions</span></h3><span class="pill yes">有</span></header>
