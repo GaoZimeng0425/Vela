@@ -20,8 +20,8 @@ struct PluginSaving: Equatable {
         return Set((declared + marked).map { .plugin(plugin.name, parameter: $0) })
     }
 
-    static func make(_ edit: PluginEdit, plugin name: String, manifest: PluginManifest,
-                     record: PluginRecord) -> Result<PluginSaving, PluginControlError> {
+    static func make(_ edit: PluginEdit, plugin name: String, manifest: PluginManifest, record: PluginRecord,
+                     keychain: PluginKeychain) -> Result<PluginSaving, PluginControlError> {
         let sensitive = sensitiveKeys(manifest, record)
         if let problem = problem(in: edit, manifest: manifest, sensitive: sensitive) {
             return .failure(PluginControlError(message: problem))
@@ -33,12 +33,16 @@ struct PluginSaving: Equatable {
             saving.values[key] = value
         }
         for key in sensitive {
-            saving.keep(key, of: name, typed: edit.secrets[key], cleared: edit.cleared.contains(key), old: record.values[key])
+            // 记号还在、钥匙串里确实没有了:当没填过,不然缺着参数又没有「清空」可点。读不出来的不算没有
+            let lost = keychain.failure == nil && keychain.values[key] == nil
+            saving.keep(key, of: name, typed: edit.secrets[key], cleared: edit.cleared.contains(key),
+                        old: record.values[key], lost: lost)
         }
         return .success(saving)
     }
 
-    private mutating func keep(_ key: String, of name: String, typed: String?, cleared: Bool, old: PluginValue?) {
+    private mutating func keep(_ key: String, of name: String, typed: String?, cleared: Bool,
+                               old: PluginValue?, lost: Bool) {
         let slot = ConfigSecrets.Slot.plugin(name, parameter: key)
         if cleared {
             forgets.insert(slot)
@@ -47,7 +51,7 @@ struct PluginSaving: Equatable {
         // 手写在 state.json 里的明文,这次搬进钥匙串
         let plain = old.map(\.text).flatMap { $0 == ConfigSecrets.mark || $0.isEmpty ? nil : $0 }
         if let value = typed ?? plain { stores[slot] = value }
-        if stores[slot] != nil || old?.text == ConfigSecrets.mark { values[key] = .string(ConfigSecrets.mark) }
+        if stores[slot] != nil || (old?.text == ConfigSecrets.mark && !lost) { values[key] = .string(ConfigSecrets.mark) }
     }
 
     private static func problem(in edit: PluginEdit, manifest: PluginManifest, sensitive: Set<String>) -> String? {

@@ -43,6 +43,26 @@ struct PluginControlSaveTests {
         await repo.fixture.finish()
     }
 
+    @Test("记号还在、钥匙串里没了:保存时当没填过,必填的照旧报缺;读不出来的不动", arguments: [false, true])
+    func lostSecret(required: Bool) async throws {
+        let repo = try await added()
+        let flag = required ? #","required":true"# : ""
+        let config = #""userConfig":{"token":{"type":"string","title":"t","description":"d","sensitive":true\#(flag)}},"#
+        try repo.plugin("beta", top: config)
+        let store = PluginStore(root: repo.fixture.root)
+        try await store.setValues(["token": .string("${keychain}")], for: "beta")
+        repo.fixture.keychain.readFailure = errSecInteractionNotAllowed
+        try await repo.mounting.save(PluginEdit(values: [:], agents: []), plugin: "beta").get()
+        #expect(try repo.state("beta").contains("${keychain}"))
+        repo.fixture.keychain.readFailure = nil
+        _ = try await repo.open("beta")
+        #expect(try !repo.state("beta").contains("${keychain}"))
+        let state = try await repo.info("beta").state
+        #expect((state == .needsConfig(missing: ["token"])) == required, "\(state)")
+        #expect(repo.pids("beta").isEmpty == required)
+        await repo.fixture.finish()
+    }
+
     @Test("填得不对、没有的参数、没有的 agent:什么也不写", arguments: [
         PluginEdit(values: ["nope": .string("1")], agents: []),
         PluginEdit(values: ["token": .string("x")], agents: []),

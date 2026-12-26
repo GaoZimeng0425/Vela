@@ -132,7 +132,8 @@ extension PluginMounting: PluginControlling {
             }
         }
         let saving: PluginSaving
-        switch PluginSaving.make(edit, plugin: name, manifest: manifest, record: record) {
+        let keychain = PluginKeychain.read(plugin, from: parts.secrets)
+        switch PluginSaving.make(edit, plugin: name, manifest: manifest, record: record, keychain: keychain) {
         case .success(let made): saving = made
         case .failure(let error): return (.failure(error), false)
         }
