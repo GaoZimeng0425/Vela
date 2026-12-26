@@ -80,7 +80,6 @@ public final class RemoteApprovalService: Vela_Remote_V1_ApprovalService.SimpleS
         case .deny: decision = .deny
         case .allow: decision = .allow
         case .always: decision = .always
-        case .allowConversation: decision = .conversation
         case .unspecified, .UNRECOGNIZED:
             throw remoteRejection(.badRequest, detail: "决定为空(UNSPECIFIED)或认不得")
         }
@@ -91,8 +90,6 @@ public final class RemoteApprovalService: Vela_Remote_V1_ApprovalService.SimpleS
             throw remoteRejection(.approvalResolved, detail: "这次放行已结束(别处先答了、超时、运行被停)或编号不认识,无副作用")
         case .alwaysNotOffered:
             throw remoteRejection(.alwaysNotOffered, detail: "这次放行说不清范围,没有「始终允许」;请求仍挂着")
-        case .conversationNotOffered:
-            throw remoteRejection(.conversationNotOffered, detail: "这次放行没有「本次一直同意」;请求仍挂着")
         }
     }
 

@@ -38,9 +38,6 @@ class FakeApprovalMac : ApprovalServiceGrpc.ApprovalServiceImplBase() {
         /** `always_not_offered`:这次没有可记的范围 */
         AlwaysNotOffered,
 
-        /** `conversation_not_offered`:这张卡给不了「本次一直同意」 */
-        ConversationNotOffered,
-
         /** `bad_request`:参数不合法 */
         BadRequest,
 
@@ -104,11 +101,6 @@ class FakeApprovalMac : ApprovalServiceGrpc.ApprovalServiceImplBase() {
             AnswerMode.AlwaysNotOffered ->
                 responseObserver.onError(
                     Status.FAILED_PRECONDITION.withDescription("always_not_offered: 说不清范围").asRuntimeException(),
-                )
-
-            AnswerMode.ConversationNotOffered ->
-                responseObserver.onError(
-                    Status.FAILED_PRECONDITION.withDescription("conversation_not_offered: 没有这一项").asRuntimeException(),
                 )
 
             AnswerMode.BadRequest ->

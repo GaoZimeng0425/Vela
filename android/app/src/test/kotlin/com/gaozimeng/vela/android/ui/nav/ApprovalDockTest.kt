@@ -66,7 +66,7 @@ class ApprovalDockTest {
 
         compose.onNodeWithTag(DOCK).assertIsDisplayed()
         compose.mainClock.advanceTimeBy(SETTLED)
-        compose.onNodeWithText("放行").performClick()
+        compose.onNodeWithText("允许").performClick()
         compose.waitForIdle()
         assertEquals(listOf("r1" to ApprovalDecision.APPROVAL_DECISION_ALLOW), app.answerer.answers)
 
@@ -102,7 +102,7 @@ class ApprovalDockTest {
         app.ask(request("r1", task = "t1"))
         compose.waitForIdle()
         compose.onNodeWithTag(DOCK).assertDoesNotExist()
-        compose.onAllNodesWithText("放行").assertCountEquals(1)
+        compose.onAllNodesWithText("允许").assertCountEquals(1)
 
         // 不属于看板上任何任务的那种,面板的「等你」里摆着,底部也不出
         app.ask(request("r1", task = "t1"), request("r2", task = "", question = "另一件事,可以吗?"))
@@ -124,7 +124,7 @@ class ApprovalDockTest {
         app.ask(request("r1", task = "t1"))
         compose.waitForIdle()
         compose.onNodeWithTag(DOCK).assertDoesNotExist()
-        compose.onNodeWithText("放行").assertExists()
+        compose.onNodeWithText("允许").assertExists()
     }
 
     @Test
@@ -152,7 +152,7 @@ class ApprovalDockTest {
         app.ask(request("r1"))
         compose.waitForIdle()
 
-        val button = compose.onNodeWithText("放行")
+        val button = compose.onNodeWithText("允许")
         var top = Float.NaN
         var movedAt = 0L
         var moves = 0
@@ -160,7 +160,7 @@ class ApprovalDockTest {
         val deadline = compose.mainClock.currentTime + 3_000
         while (app.answerer.answers.isEmpty() && compose.mainClock.currentTime < deadline) {
             compose.mainClock.advanceTimeByFrame()
-            if (compose.onAllNodesWithText("放行").fetchSemanticsNodes().isEmpty()) continue
+            if (compose.onAllNodesWithText("允许").fetchSemanticsNodes().isEmpty()) continue
             val now = button.fetchSemanticsNode().positionInRoot.y.roundToInt().toFloat()
             if (now != top) {
                 top = now
@@ -190,7 +190,7 @@ class ApprovalDockTest {
         compose.waitForIdle()
         compose.onNodeWithTag(DOCK).assertDoesNotExist()
 
-        app.end("r1", task = "t1", text = "已放行")
+        app.end("r1", task = "t1", text = "已允许")
         compose.waitForIdle()
         compose.onNodeWithTag(DOCK).assertDoesNotExist()
     }
@@ -202,7 +202,7 @@ class ApprovalDockTest {
         app.ask(request("r1"))
         compose.waitForIdle()
         compose.onNodeWithTag(DOCK).assertDoesNotExist()
-        compose.onNodeWithText("放行").assertIsDisplayed()
+        compose.onNodeWithText("允许").assertIsDisplayed()
     }
 
     private companion object {

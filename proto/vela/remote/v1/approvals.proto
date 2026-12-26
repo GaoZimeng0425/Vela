@@ -15,8 +15,7 @@ service ApprovalService {
 
   // 回答一次放行。先到者生效(Mac 上的任务卡、状态浮窗与各台手机):已结束或编号不认识 → ABORTED(approval_resolved),
   // 无副作用,结局以流上的 resolved 为准;答「始终允许」而这次没有可记的范围 → FAILED_PRECONDITION(always_not_offered),
-  // 请求仍挂着;答「本次一直同意」而这张卡没有 conversation_scope → FAILED_PRECONDITION(conversation_not_offered),
-  // 请求仍挂着。对 once_not_offered 的卡答「放行」照收(旧手机),Mac 当作「本次一直同意」。
+  // 请求仍挂着。
   // request_id 为空、decision 为 UNSPECIFIED → INVALID_ARGUMENT(bad_request)。
   rpc Answer(AnswerApprovalRequest) returns (AnswerApprovalReply);
 }
@@ -36,8 +35,8 @@ message ApprovalSnapshot {
   repeated ApprovalRequest pending = 1;  // 按挂出的先后
 }
 
-// 一次在等的放行。卡上四个按钮照 Mac,次序固定:拒绝 / 始终允许 / 本次一直同意 / 放行
-// (没有 always_scope 时不出「始终允许」,没有 conversation_scope 时不出「本次一直同意」,once_not_offered 时不出「放行」)。
+// 一次在等的放行。卡上最多三个按钮照 Mac,次序固定:拒绝 / 始终允许 / 允许
+// (没有 always_scope = 高危,只有「拒绝」「允许」)。
 message ApprovalRequest {
   // 请求编号:UUID,Mac 每挂出一张卡生成一个,本次启动内与跨启动都不复用;客户端只原样交回,不解析
   string request_id = 1;
@@ -46,13 +45,14 @@ message ApprovalRequest {
   string task_kind = 4;         // 那件任务的类型;空 = 读不出
   string question = 5;          // 问的话(放行说明的第一行)
   string command = 6;           // 命令块(放行说明第二行起,等宽显示);空 = 这次没有命令
-  optional string always_scope = 7;  // 「始终允许」管多大范围(整句显示);缺省 = 说不清范围,不出「始终允许」
+  optional string always_scope = 7;  // 「始终允许」管多大范围(整句显示);缺省 = 高危,每次都问,不出「始终允许」
   int64 created_at_ms = 8;  // 挂出来的时刻
   int64 deadline_ms = 9;    // 到这一刻没人答就按拒绝收尾(挂出后 30 分钟)
-  optional string conversation_scope = 10;  // 「本次一直同意」管多大范围(整句显示);缺省 = 旧版 Mac,不出这个按钮
-  bool once_not_offered = 11;  // true = 只问一次的卡(能不能用前台整场只问一次),不出「放行」
-  // true = 点「放行」还会把一部分记到这场对话(合在一张卡上的几件里有前台):看不到范围说明的地方
-  // (手机通知)不给「放行」;App 里的卡照旧出
+  // 用过、已删(2026-12-26,「本次一直同意」撤掉):号与名都不复用
+  reserved 10, 11;
+  reserved "conversation_scope", "once_not_offered";
+  // true = 卡上含「用不用前台」(单独或合卡):点「允许」会把前台记到这场对话,看不到问话全文与范围的地方
+  // (手机通知)只给「拒绝」;App 里的卡照旧出「允许」
   bool once_also_remembers = 12;
 }
 
@@ -76,9 +76,11 @@ enum ApprovalOutcome {
 enum ApprovalDecision {
   APPROVAL_DECISION_UNSPECIFIED = 0;
   APPROVAL_DECISION_DENY = 1;    // 拒绝:任务失败
-  APPROVAL_DECISION_ALLOW = 2;   // 放行:只这一次
-  APPROVAL_DECISION_ALWAYS = 3;  // 始终允许:记进清单,以后对得上的都不再问
-  APPROVAL_DECISION_ALLOW_CONVERSATION = 4;  // 本次一直同意:这场对话里同类的都不再问
+  APPROVAL_DECISION_ALLOW = 2;   // 允许:只这一次(卡上含前台时,前台记到这场对话)
+  APPROVAL_DECISION_ALWAYS = 3;  // 始终允许:记进清单,以后同类的都不再问
+  // 用过、已删(本次一直同意):号与名都不复用
+  reserved 4;
+  reserved "APPROVAL_DECISION_ALLOW_CONVERSATION";
 }
 
 message AnswerApprovalRequest {

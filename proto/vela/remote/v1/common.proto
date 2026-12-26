@@ -34,7 +34,7 @@
 //   step_unavailable       → FAILED_PRECONDITION 这一步取不到全文(没有调用号、会话记录读不出)
 //   approval_resolved      → ABORTED             这次放行已结束(别处先答了、超时、运行被停)或请求编号不认识;无副作用
 //   always_not_offered     → FAILED_PRECONDITION 这次放行说不清范围,没有「始终允许」;请求仍挂着
-//   conversation_not_offered → FAILED_PRECONDITION 这张卡没有 conversation_scope,给不了「本次一直同意」;请求仍挂着
+//   (conversation_not_offered 用过、已删:2026-12-26 撤掉「本次一直同意」,前缀不复用)
 //   internal               → INTERNAL            兜底:其余没料到的错,原因在后
 // 服务还没接上数据源(实施中途的版本)时那个服务整个不注册,调用得 UNIMPLEMENTED。
 //

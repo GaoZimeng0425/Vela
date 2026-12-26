@@ -55,7 +55,7 @@
                 "mode" : "PERMISSION_MODE_STANDARD"
               },
               {
-                "detail" : "要确认的动作也不问,直接做",
+                "detail" : "只有高危动作才问,其余直接做",
                 "label" : "自动放行",
                 "mode" : "PERMISSION_MODE_AUTO_APPROVE"
               }
@@ -160,7 +160,7 @@
         }
       ],
       "events_b64" : [
-        "CroFCgwKAmMxEgZib290LTESPQgCEiQKGOafpeS4gOS4i+acgOi\/keeahOaPkOS6pBAGGgbmiYvmnLpSEwgCEAIqDRABGgnlt7LlpITnkIYSfggDIlsKAmMxEg5zZWFyY2hfaGlzdG9yeRoP5pyA6L+R55qE5o+Q5LqkIAIqJ+acgOi\/keS4ieeslOmDveaYr+aJi+acuumBpeaOp+eahOaUueWKqDIJ57+76K6w5b2VUh0IAxACGAMiFQgDEg\/lt7Lmn6XpmIUgMiDpobkYARJmCAQiQwoCYzISDnNlYXJjaF9oaXN0b3J5GhLmsqHmjqjpgIHnmoTmj5DkuqQgAioM6YO95o6o6YCB5LqGMgnnv7vorrDlvZVSHQgDEAIYAyIVCAMSD+W3suafpemYhSAyIOmhuRgBEkMIBRo5CjfmnIDov5HkuInnrJTpg73mmK\/miYvmnLrpgaXmjqfnmoTmlLnliqgs6YO95bey5o6o6YCB44CCUgQIAhACEisIBhISCgbosKLosKIQBhoG5omL5py6UhMIAhAGKg0QARoJ5bey5aSE55CGEhgIBxoOCgzkuI3lrqLmsJTjgIJSBAgCEAYYATABOAFCXggDEgzlj6ror7vop4TliJIaTOWPqueci+Wxj+W5leOAgeivu+WbvuOAgeafpeaOp+S7tuOAgeafpeW6lOeUqOOAgeaJk+W8gOW6lOeUqCzliKvnmoTpg73kuI3lgZpCOggBEgbmoIflh4YaLuimgeehruiupOeahOWKqOS9nOW8ueWuoeaJueWNoSzlhbbkvZnnm7TmjqXlgZpCNwgCEgzoh6rliqjmlL7ooYwaJeimgeehruiupOeahOWKqOS9nOS5n+S4jemXriznm7TmjqXlgZpKBwgBEgPkvY5KBwgCEgPpq5hKCggDEgbmnIDlpKc="
+        "Cr0FCgwKAmMxEgZib290LTESPQgCEiQKGOafpeS4gOS4i+acgOi\/keeahOaPkOS6pBAGGgbmiYvmnLpSEwgCEAIqDRABGgnlt7LlpITnkIYSfggDIlsKAmMxEg5zZWFyY2hfaGlzdG9yeRoP5pyA6L+R55qE5o+Q5LqkIAIqJ+acgOi\/keS4ieeslOmDveaYr+aJi+acuumBpeaOp+eahOaUueWKqDIJ57+76K6w5b2VUh0IAxACGAMiFQgDEg\/lt7Lmn6XpmIUgMiDpobkYARJmCAQiQwoCYzISDnNlYXJjaF9oaXN0b3J5GhLmsqHmjqjpgIHnmoTmj5DkuqQgAioM6YO95o6o6YCB5LqGMgnnv7vorrDlvZVSHQgDEAIYAyIVCAMSD+W3suafpemYhSAyIOmhuRgBEkMIBRo5CjfmnIDov5HkuInnrJTpg73mmK\/miYvmnLrpgaXmjqfnmoTmlLnliqgs6YO95bey5o6o6YCB44CCUgQIAhACEisIBhISCgbosKLosKIQBhoG5omL5py6UhMIAhAGKg0QARoJ5bey5aSE55CGEhgIBxoOCgzkuI3lrqLmsJTjgIJSBAgCEAYYATABOAFCXggDEgzlj6ror7vop4TliJIaTOWPqueci+Wxj+W5leOAgeivu+WbvuOAgeafpeaOp+S7tuOAgeafpeW6lOeUqOOAgeaJk+W8gOW6lOeUqCzliKvnmoTpg73kuI3lgZpCOggBEgbmoIflh4YaLuimgeehruiupOeahOWKqOS9nOW8ueWuoeaJueWNoSzlhbbkvZnnm7TmjqXlgZpCOggCEgzoh6rliqjmlL7ooYwaKOWPquaciemrmOWNseWKqOS9nOaJjemXrizlhbbkvZnnm7TmjqXlgZpKBwgBEgPkvY5KBwgCEgPpq5hKCggDEgbmnIDlpKc="
       ],
       "note" : "开流:首条是整份,只带末尾一页,前面还有",
       "open" : {
@@ -1074,7 +1074,7 @@
                 "mode" : "PERMISSION_MODE_STANDARD"
               },
               {
-                "detail" : "要确认的动作也不问,直接做",
+                "detail" : "只有高危动作才问,其余直接做",
                 "label" : "自动放行",
                 "mode" : "PERMISSION_MODE_AUTO_APPROVE"
               }
@@ -1094,7 +1094,7 @@
         }
       ],
       "events_b64" : [
-        "CroCCgwKAmMyEgZib290LTESMwj8\/\/\/\/\/\/\/\/\/\/8BKiIKIOW3suWIh+WbniDku4rlpKkgMTE6NDIg55qE5a+56K+dUgIIATACOAFCXggDEgzlj6ror7vop4TliJIaTOWPqueci+Wxj+W5leOAgeivu+WbvuOAgeafpeaOp+S7tuOAgeafpeW6lOeUqOOAgeaJk+W8gOW6lOeUqCzliKvnmoTpg73kuI3lgZpCOggBEgbmoIflh4YaLuimgeehruiupOeahOWKqOS9nOW8ueWuoeaJueWNoSzlhbbkvZnnm7TmjqXlgZpCNwgCEgzoh6rliqjmlL7ooYwaJeimgeehruiupOeahOWKqOS9nOS5n+S4jemXriznm7TmjqXlgZpKBwgBEgPkvY5KBwgCEgPpq5hKCggDEgbmnIDlpKc="
+        "Cr0CCgwKAmMyEgZib290LTESMwj8\/\/\/\/\/\/\/\/\/\/8BKiIKIOW3suWIh+WbniDku4rlpKkgMTE6NDIg55qE5a+56K+dUgIIATACOAFCXggDEgzlj6ror7vop4TliJIaTOWPqueci+Wxj+W5leOAgeivu+WbvuOAgeafpeaOp+S7tuOAgeafpeW6lOeUqOOAgeaJk+W8gOW6lOeUqCzliKvnmoTpg73kuI3lgZpCOggBEgbmoIflh4YaLuimgeehruiupOeahOWKqOS9nOW8ueWuoeaJueWNoSzlhbbkvZnnm7TmjqXlgZpCOggCEgzoh6rliqjmlL7ooYwaKOWPquaciemrmOWNseWKqOS9nOaJjemXrizlhbbkvZnnm7TmjqXlgZpKBwgBEgPkvY5KBwgCEgPpq5hKCggDEgbmnIDlpKc="
       ],
       "note" : "重开:新的一场,整份换掉",
       "open" : {

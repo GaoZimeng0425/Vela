@@ -68,7 +68,7 @@ class ApprovalOnCardsTest {
         shoot("ChatWithNowBarAndApproval")
         compose.onNodeWithText("等你 1").assertIsDisplayed()
 
-        tap("放行")
+        tap("允许")
         compose.onNodeWithText("等你 1").assertDoesNotExist()
         compose.onNodeWithText("1 件").assertIsDisplayed()
 
@@ -83,20 +83,20 @@ class ApprovalOnCardsTest {
         app.model.openBoard()
         settle()
 
-        tap("放行")
+        tap("允许")
         compose.onNodeWithTag("approval-dock").assertDoesNotExist()
-        compose.onNodeWithText("已放行").assertIsDisplayed()
+        compose.onNodeWithText("已允许").assertIsDisplayed()
         // 留在「等你」那一节原处,只是不再计数
         compose.onNodeWithText("等你").assertIsDisplayed()
         // 撤回的那几秒里徽标不再写「等放行」,和「已放行」不打架
         compose.onNodeWithText("等放行").assertDoesNotExist()
-        compose.onNodeWithText("刚放行").assertIsDisplayed()
+        compose.onNodeWithText("刚允许").assertIsDisplayed()
         shoot("NowPanelAllowedUndoable")
 
         tap("撤回")
         compose.onNodeWithText("等放行").assertIsDisplayed()
-        compose.onNodeWithText("刚放行").assertDoesNotExist()
-        compose.onNodeWithText("放行").assertIsDisplayed()
+        compose.onNodeWithText("刚允许").assertDoesNotExist()
+        compose.onNodeWithText("允许").assertIsDisplayed()
         compose.onNodeWithTag("approval-dock").assertDoesNotExist()
     }
 
@@ -106,7 +106,7 @@ class ApprovalOnCardsTest {
         app.model.openTask("a")
         settle()
 
-        tap("放行")
+        tap("允许")
         compose.onNodeWithTag("approval-dock").assertDoesNotExist()
         compose.onNodeWithText("撤回").assertIsDisplayed()
         compose.onNodeWithText("等放行").assertDoesNotExist()
@@ -116,7 +116,7 @@ class ApprovalOnCardsTest {
         settle()
         assertEquals(listOf("r1" to ApprovalDecision.APPROVAL_DECISION_ALLOW), app.answerer.answers)
         compose.onNodeWithText("撤回").assertDoesNotExist()
-        compose.onNodeWithText("放行").assertDoesNotExist()
+        compose.onNodeWithText("允许").assertDoesNotExist()
     }
 
     /** 主 Agent 自己在问、不挂在任何任务上的那张:条上一样算数,面板「等你」里看得到,底部不再出一遍 */
@@ -154,7 +154,7 @@ class ApprovalOnCardsTest {
     }
 
     @Test
-    fun theBadgeDoesNotComeBackAfterAnAllowIsSent() = theBadgeDoesNotComeBack("放行")
+    fun theBadgeDoesNotComeBackAfterAnAllowIsSent() = theBadgeDoesNotComeBack("允许")
 
     @Test
     fun theBadgeDoesNotComeBackAfterADeny() = theBadgeDoesNotComeBack("拒绝")
@@ -182,7 +182,7 @@ class ApprovalOnCardsTest {
         app.model.openBoard()
         settle()
         compose.onNodeWithText("等你").assertIsDisplayed()
-        tap("放行")
+        tap("允许")
         compose.onNodeWithText("撤回").assertIsDisplayed()
         compose.onNodeWithTag("approval-dock").assertDoesNotExist()
     }

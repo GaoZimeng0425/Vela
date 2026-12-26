@@ -90,14 +90,11 @@ public nonisolated enum Vela_Remote_V1_ApprovalDecision: SwiftProtobuf.Enum, Swi
   /// 拒绝:任务失败
   case deny // = 1
 
-  /// 放行:只这一次
+  /// 允许:只这一次(卡上含前台时,前台记到这场对话)
   case allow // = 2
 
-  /// 始终允许:记进清单,以后对得上的都不再问
+  /// 始终允许:记进清单,以后同类的都不再问
   case always // = 3
-
-  /// 本次一直同意:这场对话里同类的都不再问
-  case allowConversation // = 4
   case UNRECOGNIZED(Int)
 
   public init() {
@@ -110,7 +107,6 @@ public nonisolated enum Vela_Remote_V1_ApprovalDecision: SwiftProtobuf.Enum, Swi
     case 1: self = .deny
     case 2: self = .allow
     case 3: self = .always
-    case 4: self = .allowConversation
     default: self = .UNRECOGNIZED(rawValue)
     }
   }
@@ -121,7 +117,6 @@ public nonisolated enum Vela_Remote_V1_ApprovalDecision: SwiftProtobuf.Enum, Swi
     case .deny: return 1
     case .allow: return 2
     case .always: return 3
-    case .allowConversation: return 4
     case .UNRECOGNIZED(let i): return i
     }
   }
@@ -132,7 +127,6 @@ public nonisolated enum Vela_Remote_V1_ApprovalDecision: SwiftProtobuf.Enum, Swi
     .deny,
     .allow,
     .always,
-    .allowConversation,
   ]
 
 }
@@ -212,8 +206,8 @@ public nonisolated struct Vela_Remote_V1_ApprovalSnapshot: Sendable {
   public init() {}
 }
 
-/// 一次在等的放行。卡上四个按钮照 Mac,次序固定:拒绝 / 始终允许 / 本次一直同意 / 放行
-/// (没有 always_scope 时不出「始终允许」,没有 conversation_scope 时不出「本次一直同意」,once_not_offered 时不出「放行」)。
+/// 一次在等的放行。卡上最多三个按钮照 Mac,次序固定:拒绝 / 始终允许 / 允许
+/// (没有 always_scope = 高危,只有「拒绝」「允许」)。
 public nonisolated struct Vela_Remote_V1_ApprovalRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -237,7 +231,7 @@ public nonisolated struct Vela_Remote_V1_ApprovalRequest: Sendable {
   /// 命令块(放行说明第二行起,等宽显示);空 = 这次没有命令
   public var command: String = String()
 
-  /// 「始终允许」管多大范围(整句显示);缺省 = 说不清范围,不出「始终允许」
+  /// 「始终允许」管多大范围(整句显示);缺省 = 高危,每次都问,不出「始终允许」
   public var alwaysScope: String {
     get {_alwaysScope ?? String()}
     set {_alwaysScope = newValue}
@@ -253,21 +247,8 @@ public nonisolated struct Vela_Remote_V1_ApprovalRequest: Sendable {
   /// 到这一刻没人答就按拒绝收尾(挂出后 30 分钟)
   public var deadlineMs: Int64 = 0
 
-  /// 「本次一直同意」管多大范围(整句显示);缺省 = 旧版 Mac,不出这个按钮
-  public var conversationScope: String {
-    get {_conversationScope ?? String()}
-    set {_conversationScope = newValue}
-  }
-  /// Returns true if `conversationScope` has been explicitly set.
-  public var hasConversationScope: Bool {self._conversationScope != nil}
-  /// Clears the value of `conversationScope`. Subsequent reads from it will return its default value.
-  public mutating func clearConversationScope() {self._conversationScope = nil}
-
-  /// true = 只问一次的卡(能不能用前台整场只问一次),不出「放行」
-  public var onceNotOffered: Bool = false
-
-  /// true = 点「放行」还会把一部分记到这场对话(合在一张卡上的几件里有前台):看不到范围说明的地方
-  /// (手机通知)不给「放行」;App 里的卡照旧出
+  /// true = 卡上含「用不用前台」(单独或合卡):点「允许」会把前台记到这场对话,看不到问话全文与范围的地方
+  /// (手机通知)只给「拒绝」;App 里的卡照旧出「允许」
   public var onceAlsoRemembers: Bool = false
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -275,7 +256,6 @@ public nonisolated struct Vela_Remote_V1_ApprovalRequest: Sendable {
   public init() {}
 
   fileprivate var _alwaysScope: String? = nil
-  fileprivate var _conversationScope: String? = nil
 }
 
 public nonisolated struct Vela_Remote_V1_ApprovalResolved: Sendable {
@@ -333,7 +313,7 @@ nonisolated extension Vela_Remote_V1_ApprovalOutcome: SwiftProtobuf._ProtoNamePr
 }
 
 nonisolated extension Vela_Remote_V1_ApprovalDecision: SwiftProtobuf._ProtoNameProviding {
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0APPROVAL_DECISION_UNSPECIFIED\0\u{1}APPROVAL_DECISION_DENY\0\u{1}APPROVAL_DECISION_ALLOW\0\u{1}APPROVAL_DECISION_ALWAYS\0\u{1}APPROVAL_DECISION_ALLOW_CONVERSATION\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0APPROVAL_DECISION_UNSPECIFIED\0\u{1}APPROVAL_DECISION_DENY\0\u{1}APPROVAL_DECISION_ALLOW\0\u{1}APPROVAL_DECISION_ALWAYS\0")
 }
 
 nonisolated extension Vela_Remote_V1_WatchApprovalsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
@@ -476,7 +456,7 @@ nonisolated extension Vela_Remote_V1_ApprovalSnapshot: SwiftProtobuf.Message, Sw
 
 nonisolated extension Vela_Remote_V1_ApprovalRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ApprovalRequest"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{3}task_id\0\u{3}task_instruction\0\u{3}task_kind\0\u{1}question\0\u{1}command\0\u{3}always_scope\0\u{3}created_at_ms\0\u{3}deadline_ms\0\u{3}conversation_scope\0\u{3}once_not_offered\0\u{3}once_also_remembers\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}request_id\0\u{3}task_id\0\u{3}task_instruction\0\u{3}task_kind\0\u{1}question\0\u{1}command\0\u{3}always_scope\0\u{3}created_at_ms\0\u{3}deadline_ms\0\u{4}\u{3}once_also_remembers\0\u{b}conversation_scope\0\u{b}once_not_offered\0\u{c}\u{a}\u{1}\u{c}\u{b}\u{1}")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -493,8 +473,6 @@ nonisolated extension Vela_Remote_V1_ApprovalRequest: SwiftProtobuf.Message, Swi
       case 7: try { try decoder.decodeSingularStringField(value: &self._alwaysScope) }()
       case 8: try { try decoder.decodeSingularInt64Field(value: &self.createdAtMs) }()
       case 9: try { try decoder.decodeSingularInt64Field(value: &self.deadlineMs) }()
-      case 10: try { try decoder.decodeSingularStringField(value: &self._conversationScope) }()
-      case 11: try { try decoder.decodeSingularBoolField(value: &self.onceNotOffered) }()
       case 12: try { try decoder.decodeSingularBoolField(value: &self.onceAlsoRemembers) }()
       default: break
       }
@@ -533,12 +511,6 @@ nonisolated extension Vela_Remote_V1_ApprovalRequest: SwiftProtobuf.Message, Swi
     if self.deadlineMs != 0 {
       try visitor.visitSingularInt64Field(value: self.deadlineMs, fieldNumber: 9)
     }
-    try { if let v = self._conversationScope {
-      try visitor.visitSingularStringField(value: v, fieldNumber: 10)
-    } }()
-    if self.onceNotOffered != false {
-      try visitor.visitSingularBoolField(value: self.onceNotOffered, fieldNumber: 11)
-    }
     if self.onceAlsoRemembers != false {
       try visitor.visitSingularBoolField(value: self.onceAlsoRemembers, fieldNumber: 12)
     }
@@ -555,8 +527,6 @@ nonisolated extension Vela_Remote_V1_ApprovalRequest: SwiftProtobuf.Message, Swi
     if lhs._alwaysScope != rhs._alwaysScope {return false}
     if lhs.createdAtMs != rhs.createdAtMs {return false}
     if lhs.deadlineMs != rhs.deadlineMs {return false}
-    if lhs._conversationScope != rhs._conversationScope {return false}
-    if lhs.onceNotOffered != rhs.onceNotOffered {return false}
     if lhs.onceAlsoRemembers != rhs.onceAlsoRemembers {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true

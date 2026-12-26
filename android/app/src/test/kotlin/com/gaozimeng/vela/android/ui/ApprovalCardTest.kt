@@ -58,26 +58,25 @@ class ApprovalCardTest {
     fun aLongCommandLeavesTheButtonsOnScreen() {
         state = ApprovalState(pending = listOf(request("r1", command = (1..80).joinToString("\n") { "echo 第 $it 行" })))
         show()
-        compose.onNodeWithText("放行").assertIsDisplayed()
+        compose.onNodeWithText("允许").assertIsDisplayed()
         compose.onNodeWithText("拒绝").assertIsDisplayed()
     }
 
     @Test
-    fun theFourChoicesReadInTheOrderOfTheMac() {
-        state = ApprovalState(pending = listOf(request("r1", scope = ALWAYS_SCOPE, conversation = CONVERSATION_SCOPE)))
+    fun theThreeChoicesShareOneRowInTheOrderOfTheMac() {
+        state = ApprovalState(pending = listOf(request("r1", scope = ALWAYS_SCOPE)))
         show()
         val spots = LABELS.map { compose.onNodeWithText(it).getUnclippedBoundsInRoot() }
         spots.zipWithNext().forEach { (before, after) ->
-            val sameRow = before.top == after.top && before.left < after.left
-            assertTrue("次序乱了:$spots", sameRow || before.bottom <= after.top)
+            assertTrue("三粒应在一行、从左到右:$spots", before.top == after.top && before.left < after.left)
         }
+        spots.forEach { assertEquals("三粒应等宽:$spots", spots.first().width.value, it.width.value, 1f) }
         compose.onNodeWithText(ALWAYS_SCOPE).assertIsDisplayed()
-        compose.onNodeWithText(CONVERSATION_SCOPE).assertIsDisplayed()
     }
 
     @Test
     fun eachChoiceSendsItsOwnDecision() {
-        state = ApprovalState(pending = listOf(request("r1", scope = ALWAYS_SCOPE, conversation = CONVERSATION_SCOPE)))
+        state = ApprovalState(pending = listOf(request("r1", scope = ALWAYS_SCOPE)))
         show()
         compose.mainClock.advanceTimeBy(SETTLED)
         LABELS.forEach { compose.onNodeWithText(it).performClick() }
@@ -85,33 +84,20 @@ class ApprovalCardTest {
             listOf(
                 ApprovalDecision.APPROVAL_DECISION_DENY,
                 ApprovalDecision.APPROVAL_DECISION_ALWAYS,
-                ApprovalDecision.APPROVAL_DECISION_ALLOW_CONVERSATION,
                 ApprovalDecision.APPROVAL_DECISION_ALLOW,
             ),
             answers.map { it.second },
         )
     }
 
+    /** 高危(没有 always_scope):只有「拒绝」「允许」两粒 */
     @Test
-    fun aCardAskedOnlyOnceHasNoPlainAllow() {
-        state =
-            ApprovalState(
-                pending = listOf(request("r1", scope = ALWAYS_SCOPE, conversation = CONVERSATION_SCOPE, once = false)),
-            )
-        show()
-        compose.onNodeWithText("放行").assertDoesNotExist()
-        compose.onNodeWithText("本次一直同意").assertIsDisplayed()
-        compose.onNodeWithText("始终允许").assertIsDisplayed()
-        compose.onNodeWithText("拒绝").assertIsDisplayed()
-    }
-
-    @Test
-    fun anOlderMacGivesOnlyDenyAndAllow() {
+    fun aHighRiskCardHasOnlyDenyAndAllow() {
         state = ApprovalState(pending = listOf(request("r1")))
         show()
         compose.onNodeWithText("始终允许").assertDoesNotExist()
-        compose.onNodeWithText("本次一直同意").assertDoesNotExist()
-        compose.onNodeWithText("放行").assertIsDisplayed()
+        compose.onNodeWithText("允许").assertIsDisplayed()
+        compose.onNodeWithText("拒绝").assertIsDisplayed()
     }
 
     @Test
@@ -128,7 +114,7 @@ class ApprovalCardTest {
 
     /** 半行放不下最长的那个标签就一粒一行:每个标签仍是一行字,触控高度不缩 */
     private fun assertEveryLabelOnOneLine() {
-        state = ApprovalState(pending = listOf(request("r1", scope = ALWAYS_SCOPE, conversation = CONVERSATION_SCOPE)))
+        state = ApprovalState(pending = listOf(request("r1", scope = ALWAYS_SCOPE)))
         show()
         LABELS.forEach { label ->
             val layouts = mutableListOf<TextLayoutResult>()
@@ -143,9 +129,9 @@ class ApprovalCardTest {
     /** 范围说明在命令上方,按钮挨着命令:滚到看得见按钮时命令还在眼前 */
     @Test
     fun theScopesSitAboveTheCommandAndTheButtonsFollowIt() {
-        state = ApprovalState(pending = listOf(request("r1", command = "echo 1", conversation = CONVERSATION_SCOPE)))
+        state = ApprovalState(pending = listOf(request("r1", command = "echo 1", scope = ALWAYS_SCOPE)))
         show()
-        val scope = compose.onNodeWithText(CONVERSATION_SCOPE).getUnclippedBoundsInRoot()
+        val scope = compose.onNodeWithText(ALWAYS_SCOPE).getUnclippedBoundsInRoot()
         val command = compose.onNodeWithText("echo 1").getUnclippedBoundsInRoot()
         val deny = compose.onNodeWithText("拒绝").getUnclippedBoundsInRoot()
         assertTrue("范围说明应在命令上方", scope.bottom <= command.top)
@@ -155,10 +141,10 @@ class ApprovalCardTest {
     /** 没有命令的卡:先读到问的话,再读范围说明,然后是按钮 */
     @Test
     fun withoutACommandTheQuestionComesBeforeTheScopes() {
-        state = ApprovalState(pending = listOf(request("r1", command = "", conversation = CONVERSATION_SCOPE)))
+        state = ApprovalState(pending = listOf(request("r1", command = "", scope = ALWAYS_SCOPE)))
         show()
         val question = compose.onNodeWithText(state.pending.single().question).getUnclippedBoundsInRoot()
-        val scope = compose.onNodeWithText(CONVERSATION_SCOPE).getUnclippedBoundsInRoot()
+        val scope = compose.onNodeWithText(ALWAYS_SCOPE).getUnclippedBoundsInRoot()
         val deny = compose.onNodeWithText("拒绝").getUnclippedBoundsInRoot()
         assertTrue("问话应在范围说明上方", question.bottom <= scope.top)
         assertTrue("范围说明应在按钮上方", scope.bottom <= deny.top)
@@ -169,7 +155,7 @@ class ApprovalCardTest {
         state = ApprovalState(pending = listOf(request("r1")))
         show()
         val deny = compose.onNodeWithText("拒绝").getUnclippedBoundsInRoot()
-        val allow = compose.onNodeWithText("放行").getUnclippedBoundsInRoot()
+        val allow = compose.onNodeWithText("允许").getUnclippedBoundsInRoot()
         assertEquals(deny.width.value, allow.width.value, 1f)
         assertTrue("按钮只有 ${deny.width} 宽", deny.width > 120.dp)
     }
@@ -179,7 +165,7 @@ class ApprovalCardTest {
         state = ApprovalState(pending = listOf(request("r1")))
         answering = setOf("r1")
         show()
-        compose.onNodeWithText("放行").assertIsNotEnabled()
+        compose.onNodeWithText("允许").assertIsNotEnabled()
         compose.onNodeWithText("拒绝").assertIsNotEnabled()
     }
 
@@ -196,8 +182,7 @@ class ApprovalCardTest {
 
     private companion object {
         const val ALWAYS_SCOPE = "以后在下载目录里跑同样的命令,都不再问"
-        const val CONVERSATION_SCOPE = "这场对话里跑普通命令不再问"
-        val LABELS = listOf("拒绝", "始终允许", "本次一直同意", "放行")
+        val LABELS = listOf("拒绝", "始终允许", "允许")
 
         /** 等按钮停稳:刚出现、刚挪位的那一小会儿点了不算 */
         const val SETTLED = 1_000L
