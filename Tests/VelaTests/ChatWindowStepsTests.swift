@@ -104,11 +104,15 @@ struct ChatWindowStepsTests {
             await probe.ask("t1", "执行命令?\n" + (1...10).map { "echo 第 \($0) 行" }.joined(separator: "\n"))
             await probe.settles { probe.cover != nil }
             let list = try #require(probe.list), cover = try #require(probe.cover)
-            // 展开有动画:走完了再滚得到底
+            // 展开有动画:内容的高不再变了才滚得到底。没走完就滚会停在半路,要点的那一步落到「回到最新」或审批卡底下
+            var heights: [CGFloat] = []
             await probe.settles {
                 probe.scroll(list, to: .maxY)
-                return probe.item("正在执行,第 14 步,已收起").map { $0.frame.maxY <= cover.minY } ?? false
+                heights.append(list.documentView?.frame.height ?? 0)
+                return probe.item("正在执行,第 14 步,已收起") != nil && heights.count > 6 && Set(heights.suffix(6)).count == 1
             }
+            let short = (list.documentView?.frame.height ?? 0) + list.contentInsets.bottom - list.contentView.bounds.maxY
+            #expect(abs(short) < 2, "离底还有 \(short)")
             let last = try #require(probe.item("正在执行,第 14 步,已收起")).frame
             #expect(last.maxY <= cover.minY, "\(last) \(cover)")
             try await probe.clickWhenReady("已执行,第 13 步,已收起")

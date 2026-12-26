@@ -11,6 +11,8 @@ import SwiftUI
 ///   窗口大小变了)。用户往上翻了就不追——免得每来一个字都被拽回去;翻回底部再追,发出下一句时也重新追。
 ///   只有用户自己的动作让他重新跟:翻回底部、发出一句、收起自己点开的过程。内容自己变短把列表带到最末
 ///   (后台那一轮跑完、过程自动收起)不算——他正在看的那几行没动,下一段回复一来就会把他顶走
+/// - **停在上面时给一条回去的路**(`offersLatest`,「回到最新」那一粒):不在跟底、离底又超过 `latestGap`。
+///   点它等于自己翻回了底部
 struct ChatScrollFollow {
     /// 一拍几何变化之后该做什么
     enum Action: Equatable {
@@ -36,6 +38,9 @@ struct ChatScrollFollow {
     /// 这一会儿里用户的第一拍挪动记不上账:它算进了系统的收尾,最多让这一回晚一拍才开始
     static let settlingAfter: Duration = .milliseconds(200)
 
+    /// 不在跟底时离底超过这么多,才给「回到最新」(与手机端同一个数)
+    static let latestGap: CGFloat = 56
+
     /// 最新发出的一句(人说的)的号:列表把它贴在顶上的那一句。nil = 没有这样的一句(窗口刚打开、切回旧对话时看到的
     /// 历史,重新开始之后),列表只是跟底。它只管排版——它那一轮是列表的最后一块时,底下留出可视范围剩下的高
     /// (ChatView.room(underSentTurn:in:));滚到哪儿只看 `follows`
@@ -46,6 +51,14 @@ struct ChatScrollFollow {
     private var openedHistory: Set<String> = []
     /// 有没有哪一处是在列表停在最末的时候点开的:有的话,全收起来之后接着追。之后用户自己往上翻走了就不追了
     private var followsWhenHistoryOpened = false
+
+    /// 上一拍几何里离最末还有多远
+    private var distance: CGFloat = 0
+    /// 刚点过「回到最新」,到这个时刻之前挪动不算用户的:触控板、滚轮的惯性还没停的几拍
+    private var jumpingUntil: ContinuousClock.Instant?
+
+    /// 该不该给「回到最新」。跟着底的时候不给:内容瞬间长高、还没滚到的那一拍不能闪出来
+    var offersLatest: Bool { !follows && distance > Self.latestGap }
 
     /// 收起的动画走到什么时候(没有在收为 nil)
     private var foldingUntil: ContinuousClock.Instant?
@@ -108,6 +121,13 @@ struct ChatScrollFollow {
         dropGesture()
     }
 
+    /// 用户点了「回到最新」:等于自己翻回了底部。手上那一回滚动作废;点开着的过程不动
+    mutating func latestRequested(now: ContinuousClock.Instant) {
+        follows = true
+        dropGesture()
+        jumpingUntil = now + Self.idleAfter
+    }
+
     /// 用户点开一轮的过程、一个工具组、一张任务卡(`key` 是调用方给这一处的记号):是在看历史。列表停住不追,
     /// 展开出来的内容才出现在组头的下面。只要有一处是在列表停在最末的时候点开的,全收起来之后接着追(historyClosed)
     mutating func historyOpened(_ key: String) {
@@ -167,6 +187,13 @@ struct ChatScrollFollow {
         if requested { scrollRequested = false }
         let viewportChanged = old.containerSize != new.containerSize || old.contentInsets != new.contentInsets
         if viewportChanged { viewportChangedAt = now }
+        if new.containerSize.height > 0 { distance = Self.distanceToEnd(new) } // 还没量过的那一拍不记
+
+        // 刚点过「回到最新」:惯性的余拍把列表带离最末,不记成用户翻走,补回去
+        if let jumpingUntil, now < jumpingUntil {
+            guard follows, !Self.atBottom(new) else { return .none }
+            return .realign(againLater: true)
+        }
 
         let moved = new.contentOffset.y != old.contentOffset.y
         let idle = isIdle(now)
@@ -213,6 +240,7 @@ struct ChatScrollFollow {
 
     /// 手上这一回作废:换了一段内容(发出一句、换了对话、点开历史),它是冲着上一段内容翻的
     private mutating func dropGesture() {
+        jumpingUntil = nil
         gesture = nil
         movedAt = nil
     }
