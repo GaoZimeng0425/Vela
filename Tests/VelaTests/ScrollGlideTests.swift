@@ -40,6 +40,12 @@ struct ScrollGlideTests {
         #expect(walk(&path, from: 0, to: 1600, progress: 0) == 1200)
     }
 
+    @Test("往上走也一样:离得太远,第一拍就到离终点一屏内")
+    func jumpsCloseFirstGoingUp() {
+        var path = GlidePath()
+        #expect(walk(&path, from: 5000, to: 100, content: 6000, progress: 0) == 500)
+    }
+
     @Test("偏移被往上挪了:是用户;内容高或可视范围同时变了的那一拍是系统在改估值,不算")
     func detectsTheUser() {
         var path = GlidePath()

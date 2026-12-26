@@ -171,6 +171,13 @@ struct ChatScrollFollow {
         dropGesture()
     }
 
+    /// 用户点了指示条上的一条:跳过去是在看历史,停止跟底;点开的过程收起来也不把他拽回最末
+    mutating func jumpRequested() {
+        follows = false
+        followsWhenHistoryOpened = false
+        dropGesture()
+    }
+
     // MARK: - 动画走着
 
     mutating func glideBegan() {

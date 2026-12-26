@@ -50,8 +50,10 @@ struct ChatView: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            // 「回到最新」最先盖上去:下面的下拉单、命令弹窗、拖放提示都在它上面
-            messageList(proxy).overlayPreferenceValue(ComposerCardAnchorKey.self) { latestLayer($0, proxy: proxy) }
+            // 指示条与「回到最新」最先盖上去:下面的下拉单、命令弹窗、拖放提示、审批卡都在它们上面
+            messageList(proxy)
+                .overlayPreferenceValue(ComposerCardAnchorKey.self) { railLayer($0, proxy: proxy) }
+                .overlayPreferenceValue(ComposerCardAnchorKey.self) { latestLayer($0, proxy: proxy) }
         }
         .environment(\.attachmentGallery, gallery)
         .overlayPreferenceValue(ComposerCardAnchorKey.self) { permissionMenuLayer($0) }
@@ -157,6 +159,7 @@ struct ChatView: View {
                         case .loose(let messages):
                             ForEach(messages) { message in row(message).padding(.top, Self.listSpacing) }
                         case .turn(let turn):
+                            let anchor = MessageRailAnchor(model: scrollScratch.rail, turn: turn.firstID)
                             if let room = room(underSentTurn: turn, in: blocks) {
                                 // 发出的那句话的这一轮:底下留出可视范围剩下的高,它才贴得到顶上。列表始终对齐到最末,
                                 // 所以回复没写满一屏时这一轮的顶正好在可视范围的顶上、列表不动;写满了这一轮高出可视范围,就跟着底走。
@@ -166,9 +169,10 @@ struct ChatView: View {
                                     if feed.isRunning { runningIndicator.padding(.top, Self.listSpacing) }
                                 }
                                 .frame(minHeight: room, alignment: .top)
+                                .background(anchor) // 指示条按它认这一轮排在哪儿
                                 .padding(.top, Self.listSpacing)
                             } else {
-                                turnBody(turn).padding(.top, Self.listSpacing)
+                                turnBody(turn).background(anchor).padding(.top, Self.listSpacing)
                             }
                         }
                     }
