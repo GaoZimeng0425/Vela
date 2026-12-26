@@ -11,6 +11,7 @@ import com.gaozimeng.vela.android.net.FakeTaskMac
 import com.gaozimeng.vela.android.net.GrpcRemoteLink
 import com.gaozimeng.vela.android.net.TaskStream
 import com.gaozimeng.vela.android.net.snapshotEvent
+import com.gaozimeng.vela.android.net.stopClientsThenServer
 import com.gaozimeng.vela.android.net.taskCard
 import com.gaozimeng.vela.android.net.userRow
 import com.gaozimeng.vela.android.proto.ConversationEvent
@@ -98,8 +99,7 @@ class ArchiveKeeperTest {
 
     @After
     fun stopEverything() {
-        scopes.forEach { it.cancel() }
-        server.shutdownNow()
+        stopClientsThenServer(scopes, server)
     }
 
     private fun macSays(vararg texts: String) {

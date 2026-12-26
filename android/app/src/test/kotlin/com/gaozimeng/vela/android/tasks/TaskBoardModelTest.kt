@@ -6,6 +6,7 @@ import com.gaozimeng.vela.android.net.FakeTaskMac
 import com.gaozimeng.vela.android.net.GrpcRemoteLink
 import com.gaozimeng.vela.android.net.TaskStream
 import com.gaozimeng.vela.android.net.snapshotEvent
+import com.gaozimeng.vela.android.net.stopClientsThenServer
 import com.gaozimeng.vela.android.net.taskCard
 import com.gaozimeng.vela.android.net.updatedEvent
 import com.gaozimeng.vela.android.net.usage
@@ -21,7 +22,6 @@ import io.grpc.inprocess.InProcessServerBuilder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -31,7 +31,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import java.util.concurrent.TimeUnit
 
 /**
  * 看板页的动作:停止没停成的提示、取整份卡、流上的更新并进详情、步全文的弹层、翻更早的已结束卡;
@@ -92,9 +91,7 @@ class TaskBoardModelTest {
 
     @After
     fun stopEverything() {
-        scope.cancel()
-        server.shutdownNow()
-        server.awaitTermination(5, TimeUnit.SECONDS)
+        stopClientsThenServer(listOf(scope), server)
     }
 
     /** 停止一直不成:给一句提示 */
