@@ -22,6 +22,7 @@ struct PreviewSettingsPage: View {
                 PreviewStatusSections(isOnScreen: samples.isOnScreen)
                 PreviewChatSections(samples: samples)
                 PreviewFloatingSections(samples: samples)
+                PreviewPluginSections()
                 PreviewMenuBarSection()
             }
             .padding(24)

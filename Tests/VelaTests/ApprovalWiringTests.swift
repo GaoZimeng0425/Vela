@@ -74,8 +74,10 @@ struct ApprovalWiringTests {
         #expect(count("landingControls: desktop.landingControls") == 1) // 干活 Agent 的
         #expect(count("onForeground: desktop.onForeground") == 1)
         #expect(count("mainTools.conversations = permissionState.conversations") == 1)
-        #expect(count("conversations: permissionState.conversations)") == 1) // /reload 换 MCP 时清
-        #expect(count("permissionState.conversations.onChange") == 1 && count("approvals.recheckCovered()") == 1)
+        #expect(count("mcp.guardConsent(permissionState)") == 1) // MCP 定义变了撤同意
+        #expect(count("permissions: permissionState) { [chatFeed] text in") == 1) // 插件同理
+        #expect(count("permissionState.conversations.onChange") == 1 && count("permissionState.onChange") == 1
+            && count("approvals.recheckCovered()") == 2)
         #expect(count("ConversationBook(") == 0)
     }
 }

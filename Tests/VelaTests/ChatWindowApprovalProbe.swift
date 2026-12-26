@@ -61,9 +61,9 @@ final class ChatWindowApprovalProbe {
 
     /// 一件任务来问放行,等它挂出来
     @discardableResult
-    func ask(_ taskID: String, _ reason: String = "执行命令?\ngit status -s", scope: String? = "命令头「git status」") async -> Task<Approval, Never> {
+    func ask(_ taskID: String, _ reason: String = "执行命令?\ngit status -s", scope: String? = "普通命令") async -> Task<Approval, Never> {
         let count = approvals.pending.count
-        let rule = scope.map { AlwaysRule(key: "run-script:k", scope: $0) }
+        let rule = scope.map { AlwaysRule(key: "script", scope: $0) }
         let task = Task { await approvals.approver(for: taskID).approve(reason: reason, alwaysRule: rule) }
         asking.append(task)
         _ = await TestWaits.untilOnMain(within: Self.patience) { approvals.pending.count > count }

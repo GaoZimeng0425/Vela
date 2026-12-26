@@ -60,7 +60,7 @@ struct MCPConfigTests {
         """#)
         let expected = [
             "最外层有认不得的字段「extra」(只认 servers)",
-            "servers[0] 的 name 要是 1–32 个小写字母、数字、- 或 _,以字母或数字开头,不含连续下划线",
+            "servers[0] 的 name 要是 1–32 个小写字母、数字、- 或 _,以字母或数字开头,不含连续下划线、不以 _ 结尾",
             "servers[1](ok) 的 args 只能和 command 一起用",
             "servers[2](ok) 名字「ok」重复了",
             "servers[3](both) " + Self.eitherMessage,
@@ -113,7 +113,7 @@ struct MCPConfigTests {
     @Test("server 名的写法:不含连续下划线(工具名靠两个下划线分段)")
     func nameRule() {
         for good in ["a", "github", "fs-1", "a_b", "9k"] { #expect(MCPServerConfig.isValidName(good), "\(good)") }
-        for bad in ["", "GitHub", "_a", "-a", "a__b", "a b", "名字", String(repeating: "a", count: 33)] {
+        for bad in ["", "GitHub", "_a", "-a", "a__b", "a_", "a b", "名字", String(repeating: "a", count: 33)] {
             #expect(!MCPServerConfig.isValidName(bad), "\(bad)")
         }
     }

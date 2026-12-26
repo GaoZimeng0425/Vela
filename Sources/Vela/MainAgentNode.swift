@@ -98,8 +98,8 @@ final class MainAgentPort {
         // 上次进程留下的(ADR-0024 4.4 第 9 条):只有任务结果是既成的事实,没进过收件口也照常收下转述。
         // 用户的话、Webhook、定时没进过收件口的不自动跑:上次待取的(还没交到主 Agent 手上进程就退出了)在消息列表上补一行
         // 「未处理」,投递记出错;已经进了收件口的由运行器接着处理,下面只回执
-        // 插件动作的结果和任务结果一样是既成的事实
-        let settled = input.source == .task || event.type.hasPrefix("outcome.")
+        // 插件动作的结果、定时请求没做成和任务结果一样是既成的事实
+        let settled = input.source == .task || event.type.hasPrefix("outcome.") || event.type == ScheduleRequest.failedType
         if event.seq <= startupBoundary, !settled, !runner.hasReceived(input.id) {
             guard pendingAtStartup.contains(event.seq) else { return }
             runner.showUnprocessed(input, recordedAt: event.recordedAt)
@@ -164,6 +164,10 @@ final class MainAgentPort {
                   let (title, text) = PluginOutcome.text(type: type, body: event.body) else { return nil }
             let speaks = event.rootSeq == event.seq ? false : await typeOfEvent(event.rootSeq) == "input.utterance"
             return .event(id: id, source: .plugin, title: title, body: text, speaks: speaks)
+        case ScheduleRequest.failedType:
+            let (title, text) = ScheduleRequest.failureText(summary: event.summary, body: event.body)
+            let speaks = event.rootSeq == event.seq ? false : await typeOfEvent(event.rootSeq) == "input.utterance"
+            return .event(id: id, source: .schedule, title: title, body: text, speaks: speaks)
         case let type where EntryEventText.source(of: type) != nil:
             // 任务说明在围栏外,Webhook 正文按资料夹进围栏(EntryEventText)
             return .event(id: id, source: EntryEventText.source(of: type) ?? .webhook, title: EntryEventText.title(event),

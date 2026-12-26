@@ -181,7 +181,7 @@ struct RemoteApprovalServiceTests {
             $0.taskID = "t-1"
             $0.outcome = outcome
             $0.decision = decision
-            $0.text = "已在手机上放行"
+            $0.text = "已在手机上允许"
         }
     }
 
@@ -389,12 +389,10 @@ struct RemoteApprovalServiceTests {
         #expect(precondition.message.hasPrefix("always_not_offered: "))
         #expect(source.answered.count == 3) // 空编号与 UNSPECIFIED 在进数据源之前就被拒了
 
-        // 「本次一直同意」转给数据源;这张卡给不了:FAILED_PRECONDITION conversation_not_offered
-        source.answerResult = .conversationNotOffered
-        let refused = try #require(await answer("r-1", .allowConversation), "应被拒")
-        #expect(refused.code == .failedPrecondition)
-        #expect(refused.message.hasPrefix("conversation_not_offered: "))
-        #expect(source.answered.last?.1 == .conversation)
+        // 删掉的决定号 4(本次一直同意):按认不得拒掉,不进数据源
+        let removed = try #require(await answer("r-1", .UNRECOGNIZED(4)), "应被拒")
+        #expect(removed.code == .invalidArgument)
+        #expect(source.answered.count == 3)
     }
 
     @Test("答了之后流上出 resolved:决定与文案随增量走")
@@ -423,6 +421,6 @@ struct RemoteApprovalServiceTests {
             Issue.record("第二笔应是 resolved"); return
         }
         #expect(resolved.requestID == "r-1" && resolved.outcome == .answered && resolved.decision == .allow)
-        #expect(resolved.text == "已在手机上放行")
+        #expect(resolved.text == "已在手机上允许")
     }
 }

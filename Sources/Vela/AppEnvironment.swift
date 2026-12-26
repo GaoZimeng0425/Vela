@@ -123,6 +123,8 @@ final class AppEnvironment: ObservableObject {
     let configReloader: ConfigReloader
     /// 「Agent 配置」设置页的数据(ADR-0038):读四份配置、保存后重新加载
     let agentConfigSettings: AgentConfigSettingsModel
+    /// 「插件」页的数据
+    let pluginSettings: PluginSettingsModel
     /// 设置「模型」页的数据(ADR-0041)
     let modelSettings: ModelSettingsModel
     /// 对话窗口(菜单栏项与全局热键开关)
@@ -341,7 +343,7 @@ final class AppEnvironment: ObservableObject {
         let startupRoutes = BuiltinRoutes.startup(workers: workerKinds)
         let routeLoader = RouteTableLoader(defaultTable: startupRoutes.table,
                                            userTableURL: VelaHome.url("routes.json"),
-                                           rules: startupRoutes.rules, completing: PluginRoutes.completing)
+                                           rules: startupRoutes.rules, completing: { ScheduleRoutes.completing(PluginRoutes.completing($0)) })
         self.routeLoader = routeLoader
         // 入口配置(triggers.json)与路由表共用一条重载队列(TriggerSources):启动时先读路由表,被采用再读入口配置;
         // hub 要拿表构造,这一次在主线程上同步读(与原先 routeLoader.reload() 同口径:监视器未开、队列空,只等读盘),
@@ -410,7 +412,8 @@ final class AppEnvironment: ObservableObject {
         let permissionStore = AlwaysAllowStore(url: VelaHome.url("always-allow.json"))
         let loadedRules = permissionStore.load()
         let permissionMode = PermissionModeStore(defaults: .standard)
-        let permissionState = PermissionState(mode: permissionMode.load(), alwaysRules: Set(loadedRules.rules))
+        let permissionState = PermissionState(mode: permissionMode.load(), alwaysRules: Set(loadedRules.rules),
+                                              definitions: loadedRules.definitions)
         permissionMode.follow(permissionState)
         let permissionOptions = PermissionOptions(state: permissionState, store: permissionStore)
         permissionOptions.onProblem = { [chatFeed, statusArbiter] text in
@@ -418,6 +421,7 @@ final class AppEnvironment: ObservableObject {
             Task { @MainActor [statusArbiter] in statusArbiter.notice(text) } // 有人在说话就不盖,事后补显示
         }
         self.permissionOptions = permissionOptions
+        mcp.guardConsent(permissionState) // 放在落盘接好之后:这里撤掉的要写回去
         if let problem = loadedRules.problem {
             chatFeed.addNotice(problem)
             notice.announce(.error(problem, area: .storage))
@@ -482,11 +486,27 @@ final class AppEnvironment: ObservableObject {
         mainTools.conversations = permissionState.conversations // 派出去的任务沿用当前这场的同意
         // 别处同意了同一类:挂着的那张卡收掉、重新裁决
         permissionState.conversations.onChange { Task { @MainActor in approvals.recheckCovered() } }
-        let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools)
-        let plugins = PluginMounting.live(hub: eventHub, secrets: secrets) { [chatFeed] text in
+        permissionState.onChange { _ in Task { @MainActor in approvals.recheckCovered() } }
+        // 两个入口(Webhook、定时)按入口配置开起来、随它热重载;入口源等两类 Agent 接好之后才开(TriggerSources)
+        let routeTableName = routeLoader.userTableName
+        let triggers = TriggerSources(
+            reloader: triggerReloader, hub: eventHub,
+            notices: .init(routeLoad: { load in
+                notice.reportLoad(load, tableName: routeTableName)
+                DebugLog.write("路由表已重新加载(\(load.origin)):\(load.table.nodes.count) 个节点,\(load.table.routes.count) 条路由")
+            }, problem: { notice.announce($0) }, message: { [chatFeed] text in chatFeed.addNotice(text) }),
+            stateURL: VelaHome.url("schedule-state.json"), secrets: configSecrets)
+        self.triggers = triggers
+        self.triggerSettings = TriggerSettingsModel.live(triggers: triggers) // 接在启动那一次 report 之前
+        // 定时工具只给主 Agent(ADR-0046):建与改经 EventHub 交给定时节点
+        let scheduleTools = ScheduleTools(handle: { mainTools.currentHandle }, snapshot: { triggers.scheduleSnapshot() })
+        let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools, schedule: scheduleTools)
+        let plugins = PluginMounting.live(hub: eventHub, secrets: secrets, keychain: configSecrets,
+                                          permissions: permissionState) { [chatFeed] text in
             Task { @MainActor in chatFeed.addNotice(text) }
         }
         self.plugins = plugins
+        pluginSettings = PluginSettingsModel(plugins: plugins)
         // 主 Agent 的工具目录:挂了插件的,插件动作接在它本机那几个前面(换配置时照这个重算)
         let mainCatalog: @MainActor (AgentProfile) -> any ToolExecuting = { profile in
             plugins.tools(for: profile, local: mainLocal, caller: .main, handle: { mainTools.currentHandle })
@@ -550,17 +570,6 @@ final class AppEnvironment: ObservableObject {
         self.capture = capture
         let coordinator = SessionCoordinator(dictation: dictationMode, agent: capture)
         self.coordinator = coordinator
-        // 两个入口(Webhook、定时)按入口配置开起来、随它热重载;入口源等两类 Agent 接好之后才开(TriggerSources)
-        let routeTableName = routeLoader.userTableName
-        let triggers = TriggerSources(
-            reloader: triggerReloader, hub: eventHub,
-            notices: .init(routeLoad: { load in
-                notice.reportLoad(load, tableName: routeTableName)
-                DebugLog.write("路由表已重新加载(\(load.origin)):\(load.table.nodes.count) 个节点,\(load.table.routes.count) 条路由")
-            }, problem: { notice.announce($0) }, message: { [chatFeed] text in chatFeed.addNotice(text) }),
-            stateURL: VelaHome.url("schedule-state.json"), secrets: configSecrets)
-        self.triggers = triggers
-        self.triggerSettings = TriggerSettingsModel.live(triggers: triggers) // 接在启动那一次 report 之前
         // 停止(Esc / /stop / 手机上的 Stop 同一路):先建,手机的停止闭包接它
         let commands = AgentCommands(
             coordinator: coordinator, main: main, status: statusArbiter.presenter(for: .mainAgent),
@@ -569,9 +578,10 @@ final class AppEnvironment: ObservableObject {
         // 运行中重新加载(/reload,ADR-0031):MCP 重连、skill 重扫、干活 Agent 换 profile 与路由、主 Agent 换配置(下一轮生效)
         // 建在手机遥控的接线之前:手机来的 /reload 也走它
         let configReloader = ConfigReloader.live(mcp: mcp, hooks: hooks, makeWorker: makeWorker, agents: agents,
-                                                 mainLocal: mainCatalog, triggers: triggers, routes: routeLoader, plugins: plugins,
-                                                 conversations: permissionState.conversations)
+                                                 mainLocal: mainCatalog, triggers: triggers, routes: routeLoader, plugins: plugins)
         self.configReloader = configReloader
+        // 插件设置里改了「给谁用」:走同一套重新加载
+        Task { [plugins] in await plugins.whenAgentsChange { _ = await configReloader.reload() } }
         // 手机遥控(ADR-0036):令牌落在这里,第一次打开「手机」页的开关才生成;上次退出时开着,启动就把监听打开。
         // 对话与附件两个服务经 extraServices 注册:发话走打字入口(带 via,ADR-0036 第 3.4 节),停止走上面那条 Esc 路
         let phoneConversation = PhoneConversationSource.wired(
@@ -627,12 +637,15 @@ final class AppEnvironment: ObservableObject {
             phoneCommandSource.forgetSkills()
             chatFeed.addNotice(summary)
         }
-        Task { @MainActor [agents, taskBoardStartup, hooks, plugins] in
+        Task { @MainActor [agents, taskBoardStartup, hooks, plugins, eventHub] in
             await triggers.startWatching()
             // hooks.json 的自动重读(ADR-0028 第 14 节):文件被外部改了不用再手动 /reload
             hooks.startWatching()
             await agents.start(after: taskBoardStartup)
             triggers.start()
+            // 定时节点在定时源开起来之后接(ADR-0046):上次进程收下没处理的请求,接上后接着处理
+            let boundary = await eventHub.store?.startupBoundary ?? 0
+            await eventHub.connect(ScheduleRequestNode(startupBoundary: boundary) { await triggers.perform($0, redelivered: $1) })
             // 插件报来的事要等两类 Agent 接上了才收(设计 c.5)
             await plugins.start()
         }

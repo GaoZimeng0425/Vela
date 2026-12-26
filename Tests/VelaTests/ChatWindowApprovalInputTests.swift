@@ -27,12 +27,12 @@ struct ChatWindowApprovalInputTests {
         try await ChatWindowApprovalProbe.run(onSend: { text, _ in sent.texts.append(text) }) { probe in
             let input = try await focus(probe, draft: "周报先别发", caret: 2)
             let task = await probe.ask("t1")
-            await probe.settles { probe.item("放行")?.isEnabled == true }
+            await probe.settles { probe.item("允许")?.isEnabled == true }
             for key in [ChatWindowApprovalProbe.Key.enter, .keypadEnter, .space, .tab, .enter] { probe.press(key) }
             #expect(sent.texts.isEmpty)
             #expect(probe.approvals.pending.count == 1)
             #expect(probe.controller.input.draft == "周报先别发" && input.string == "周报先别发")
-            try await probe.clickWhenReady("放行")
+            try await probe.clickWhenReady("允许")
             #expect(await probe.answer(task) == .allowed)
             await probe.settles { probe.window.firstResponder === input }
             #expect(input.selectedRange() == NSRange(location: 2, length: 0))
@@ -94,15 +94,15 @@ struct ChatWindowApprovalInputTests {
         try await ChatWindowApprovalProbe.run { probe in
             let first = await probe.ask("t1")
             let second = await probe.ask("t2")
-            await probe.settles { probe.item("放行")?.isEnabled == true }
-            let button = try #require(probe.item("放行"))
+            await probe.settles { probe.item("允许")?.isEnabled == true }
+            let button = try #require(probe.item("允许"))
             probe.click(button)
             probe.refresh()
-            #expect(probe.item("t2") != nil && probe.item("放行")?.frame == button.frame) // 第二张上来了,按钮在同一个地方
+            #expect(probe.item("t2") != nil && probe.item("允许")?.frame == button.frame) // 第二张上来了,按钮在同一个地方
             for _ in 0..<3 { probe.click(button) }
             #expect(probe.approvals.pending.map(\.taskID) == ["t2"])
             #expect(await probe.answer(first) == .allowed)
-            try await probe.clickWhenReady("放行")
+            try await probe.clickWhenReady("允许")
             #expect(await probe.answer(second) == .allowed)
         }
     }
@@ -117,14 +117,14 @@ struct ChatWindowApprovalInputTests {
             var clicked = false
             probe.approvals.onPending = { _ in
                 probe.refresh()
-                guard let approve = probe.item("放行"), approve.frame.intersects(send.frame) else { return } // 「放行」正压在「发送」上
+                guard let approve = probe.item("允许"), approve.frame.intersects(send.frame) else { return } // 「允许」正压在「发送」上
                 probe.click(approve) // 本来要点「发送」的那一下
                 clicked = true
             }
             let task = await probe.ask("t1")
             #expect(clicked && probe.approvals.pending.count == 1)
-            await probe.settles { probe.item("放行")?.isEnabled == true }
-            probe.click(try #require(probe.item("放行")))
+            await probe.settles { probe.item("允许")?.isEnabled == true }
+            probe.click(try #require(probe.item("允许")))
             probe.refresh()
             probe.click(try #require(probe.item("发送"))) // 连点的第二下
             #expect(sent.texts.isEmpty)

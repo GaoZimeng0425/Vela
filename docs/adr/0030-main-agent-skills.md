@@ -21,6 +21,15 @@
 2. 三种用法共用 `MainAgentSkills`(`Sources/Vela/Skills/`):每次现读目录,口径同 SkillMount(改了文件下一轮生效,不设监视器);读盘都放后台。点名的识别是纯函数 `SkillMentions.names(in:)`。
 3. `load_skill` 只在组装根接了 skill 库时出现在工具清单里(测试与旧调用方不接,工具清单仍是四个;应用里总是接)。系统提示词正文的工具说明改为「还有 load_skill(取 skill 正文;有哪些见末尾的 skill 目录,没有目录就是没有 skill)」,并重录了会话记录对照样本(JournalGolden)。
 
+## 4. 修订(2026-12-26):随应用自带的 skill
+
+1. **自带一篇 `vela-help`**,讲 Vela 自己怎么用、怎么配。起因:用户问 Vela 能做什么、定时存在哪,它只能猜或去翻源码(2026-12-24 为弄明白 `triggers.json` 的写法真的翻了)。做法参照 DeepSeek Harness 自带的 dsh-doc:说明常驻目录,正文用到才取。
+2. **内容是程序里的字符串常量**(`BuiltinSkills`),与 `~/.vela/skills` 里的走同一套解析,不写进用户目录——跟着应用升级,不会和代码对不上,也不用管用户改过没有。
+3. **在 `SkillLibrary.load` 这一层合进去**:目录、`load_skill`、`$名字`、输入框与手机的候选、agent 配置按名引用都取得到。管文件的地方(设置页清单、重新加载的摘要)用只读文件的 `loadFiles`。
+4. **用户放了同名且读得出的,用他的**(与 agent 配置同名覆盖内建的一个规矩);坏了的用自带的,问题照报。
+5. **目录从此不会为空**:第 1 节第 1 条「一个能用的 skill 都没有时不接这段」作废;工具清单里没有 `load_skill` 时仍不接目录。
+6. **防过时**:`BuiltinSkillTests` 把正文里的示例交给真解析器,设置页页名、`/` 命令、工具名对着代码查。
+
 ## Consequences
 
 - ADR-0016 实施记录第 3 条的「只注入干活 Agent,主 Agent 不注入」作废;干活 Agent 那一侧不变。

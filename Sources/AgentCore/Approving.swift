@@ -6,11 +6,9 @@ import Foundation
 public enum Approval: Sendable, Equatable {
     /// 用户点了拒绝
     case denied
-    /// 放行:只这一次
+    /// 允许:只这一次(卡上含前台时,前台记到这场对话)
     case allowed
-    /// 本次一直同意
-    case session
-    /// 始终允许:写进清单,以后对得上的调用都不再问
+    /// 始终允许:写进清单,以后同类都不再问
     case always
     /// 用户说了新的话,撤下:这个调用没有执行,这一轮不停
     case withdrawn
@@ -23,23 +21,17 @@ public enum Approval: Sendable, Equatable {
 public struct ApprovalRequest: Sendable {
     /// 第一行问话,第二行起命令块
     public let reason: String
-    /// 「本次一直同意」管什么
-    public let conversationScope: String
-    /// 「始终允许」管什么;nil = 卡上不出这个按钮
+    /// 「始终允许」管什么;nil = 高危,卡上不出这个按钮
     public let alwaysScope: String?
-    /// false 时不出「放行」(只问前台)
-    public let offersOnce: Bool
-    /// 点「放行」还会把一部分记到这场对话(合卡且含前台)
+    /// 点「允许」还会把前台记到这场对话(卡上含前台)
     public let onceAlsoRemembers: Bool
-    /// 卡上每一类此刻是否都已同意
+    /// 清单与这场对话是否已盖住卡上每一件
     public let covered: @Sendable () -> Bool
 
-    public init(reason: String, conversationScope: String = "", alwaysScope: String? = nil, offersOnce: Bool = true,
-                onceAlsoRemembers: Bool = false, covered: @escaping @Sendable () -> Bool = { false }) {
+    public init(reason: String, alwaysScope: String? = nil, onceAlsoRemembers: Bool = false,
+                covered: @escaping @Sendable () -> Bool = { false }) {
         self.reason = reason
-        self.conversationScope = conversationScope
         self.alwaysScope = alwaysScope
-        self.offersOnce = offersOnce
         self.onceAlsoRemembers = onceAlsoRemembers
         self.covered = covered
     }

@@ -13,6 +13,11 @@ struct EditorFrame<Fields: View>: View {
     var sectioned = false
     /// 还没走完的下一步(不是错误):灰字写在底部,「保存」置灰
     var nextStep: String?
+    var confirmTitle = "保存"
+    /// false = 回车不触发确认键:它要用户亲手点(打开插件)
+    var confirmsOnReturn = true
+    /// 上一次没做成的原因:只说出来,确认键照样能再点
+    var failure: String?
     @ViewBuilder let fields: () -> Fields
 
     var body: some View {
@@ -24,13 +29,16 @@ struct EditorFrame<Fields: View>: View {
                         Text(nextStep).font(DesignTokens.Typography.caption).foregroundStyle(SurfaceColors.secondaryText)
                     }
                 }
+                if let failure {
+                    Section { Warning(failure) }
+                }
                 if !problems.isEmpty {
                     Section {
                         ForEach(problems, id: \.self) { problem in
                             Warning(problem)
                         }
                     } header: {
-                        Text("还不能保存")
+                        Text("还不能\(confirmTitle)")
                     }
                 }
             }
@@ -40,7 +48,10 @@ struct EditorFrame<Fields: View>: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消", action: cancel) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存", action: save).disabled(!problems.isEmpty || nextStep != nil || isSaving)
+                    // 这个位置系统默认配回车;不要的明说不配
+                    Button(confirmTitle, action: save)
+                        .keyboardShortcut(confirmsOnReturn ? KeyboardShortcut.defaultAction : nil)
+                        .disabled(!problems.isEmpty || nextStep != nil || isSaving)
                 }
             }
         }
@@ -85,6 +96,8 @@ struct LongField: View {
     /// 等宽字体(代码、一行一条的清单)
     var monospaced = false
     let hint: String
+    /// 空格子里的灰字;不给就用名字
+    var prompt: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
@@ -92,7 +105,7 @@ struct LongField: View {
                 .font(DesignTokens.Typography.caption)
                 .foregroundStyle(SurfaceColors.secondaryText)
             // 名字只当格子里的占位:表单会给带名字的格子排一个左边的名字,这里把它藏掉
-            TextField(name, text: $text, axis: .vertical)
+            TextField(name, text: $text, prompt: prompt.map { Text($0) }, axis: .vertical)
                 .labelsHidden()
                 .lineLimit(lines)
                 .multilineTextAlignment(.leading)
@@ -124,7 +137,11 @@ struct ShortField: View {
 struct SettingsRow<Extra: View>: View {
     let title: String
     let detail: String
+    /// 细节与说明之间的一行人话(定时的状态),用说明那种字体
+    let status: String?
     let note: String?
+    /// 说明最多几行;nil = 全写出来
+    let noteLineLimit: Int?
     var edit: (() -> Void)?
     var remove: (() -> Void)?
     @ViewBuilder let extra: () -> Extra
@@ -133,11 +150,13 @@ struct SettingsRow<Extra: View>: View {
         self.init(title: title, detail: detail, note: note, edit: edit, remove: remove) { EmptyView() }
     }
 
-    init(title: String, detail: String, note: String?, edit: (() -> Void)?, remove: (() -> Void)?,
-         @ViewBuilder extra: @escaping () -> Extra) {
+    init(title: String, detail: String, status: String? = nil, note: String?, noteLineLimit: Int? = 3, edit: (() -> Void)?,
+         remove: (() -> Void)?, @ViewBuilder extra: @escaping () -> Extra) {
         self.title = title
         self.detail = detail
+        self.status = status
         self.note = note
+        self.noteLineLimit = noteLineLimit
         self.edit = edit
         self.remove = remove
         self.extra = extra
@@ -151,11 +170,16 @@ struct SettingsRow<Extra: View>: View {
                     .font(DesignTokens.Typography.monoCaption)
                     .foregroundStyle(SurfaceColors.secondaryText)
                     .textSelection(.enabled)
+                if let status {
+                    Text(status)
+                        .font(DesignTokens.Typography.caption)
+                        .foregroundStyle(SurfaceColors.secondaryText)
+                }
                 if let note, !note.isEmpty {
                     Text(note)
                         .font(DesignTokens.Typography.caption)
                         .foregroundStyle(SurfaceColors.secondaryText)
-                        .lineLimit(3)
+                        .lineLimit(noteLineLimit)
                 }
             }
             Spacer(minLength: DesignTokens.Spacing.sm)

@@ -8,8 +8,12 @@ extension RiskyCommand {
         if segments.contains(where: fillsConfigFolder) { return true }
         guard matches(#"(^|[\s/~"'=(])\.vela(?![\w.-])"#, command), matches(programFiles, command) else { return false }
         if matches(#">[|!]?\s*[^\s;|&]*("# + programFiles + ")", command) { return true }
+        // `cd ~/.vela/plugins && ls`:别的段都只读、也没有往文件里写,挪进去才不算写
+        let writesOut = matches(#">(?!\s*/dev/null)"#, withoutDescriptorRedirects(command))
+        let onlyLooks = !writesOut && segments.allSatisfy { $0.program == "cd" || onlyReadsConfig($0) }
         return segments.contains { segment in
-            segment.words.contains { matches(programFiles, $0) } && !onlyReads(segment)
+            segment.words.contains { matches(programFiles, $0) } && !onlyReadsConfig(segment)
+                && !(segment.program == "cd" && onlyLooks)
         }
     }
 
@@ -20,7 +24,7 @@ extension RiskyCommand {
         "shasum", "md5", "test", "[", "echo", "printf", "chmod", "open",
     ]
 
-    private static func onlyReads(_ segment: CommandSegment) -> Bool {
+    private static func onlyReadsConfig(_ segment: CommandSegment) -> Bool {
         let arguments = segment.arguments
         if segment.program == "sed" {
             return !arguments.contains { CommandSegment.isShortFlag($0, containing: "i") || $0.hasPrefix("--in-place") }

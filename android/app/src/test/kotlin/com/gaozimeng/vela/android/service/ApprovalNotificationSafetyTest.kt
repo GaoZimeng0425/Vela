@@ -22,7 +22,7 @@ private val LONG_ONE_LINE = "git log --oneline " + "--author=someone ".repeat(4)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [30], qualifiers = "w432dp-h936dp-400dpi")
 class ApprovalNotificationSafetyTest : ApprovalNotificationRig() {
-    private fun allowIntent() = saved(posted().single().action("放行"))
+    private fun allowIntent() = saved(posted().single().action("允许"))
 
     private fun labels() = posted().single().actions.map { it.title.toString() }
 
@@ -35,19 +35,7 @@ class ApprovalNotificationSafetyTest : ApprovalNotificationRig() {
 
     private fun openedCard() = shadowOf(app).nextStartedActivity?.getStringExtra(ApprovalWatchService.EXTRA_APPROVAL_ID)
 
-    /** 只问一次的卡没有「只这一次」:通知上只给「拒绝」,同意要点开 App 看着范围选 */
-    @Test
-    fun aCardAskedOnlyOnceCannotBeAllowedFromTheNotification() {
-        val once = card("a", "git status").toBuilder().setOnceNotOffered(true).build()
-        ask(once)
-
-        notifier.show(once)
-
-        assertEquals(listOf("拒绝"), labels())
-        assertTrue(posted().single().text(Notification.EXTRA_BIG_TEXT).startsWith("要同意请点开"))
-    }
-
-    /** 合卡含前台:「放行」会让前台整场都同意,收起的通知看不出来,同样只给「拒绝」 */
+    /** 卡上含前台(单独或合卡):「允许」会让前台整场都同意,收起的通知看不出来,只给「拒绝」 */
     @Test
     fun aCardWhoseAllowRemembersMoreCannotBeAllowedFromTheNotification() {
         val combined = card("a", "git status").toBuilder().setOnceAlsoRemembers(true).build()
@@ -128,7 +116,7 @@ class ApprovalNotificationSafetyTest : ApprovalNotificationRig() {
         assertEquals("好😀", "好😀".withVisibleMarks())
     }
 
-    /** 先点「放行」还在等解锁,又点了「拒绝」:那次放行不许再发,拒绝没送到也一样 */
+    /** 先点「允许」还在等解锁,又点了「拒绝」:那次「允许」不许再发,拒绝没送到也一样 */
     @Config(sdk = [35])
     @Test
     fun fromAndroid12ALaterDenyCancelsTheAllowThatIsWaitingForTheUnlock() {
@@ -212,7 +200,7 @@ class ApprovalNotificationSafetyTest : ApprovalNotificationRig() {
         idle()
 
         assertTrue(title(), "没有解锁" in title())
-        assertEquals(listOf("拒绝", "放行"), labels())
+        assertEquals(listOf("拒绝", "允许"), labels())
     }
 
     /** 解锁成功的回调里再查一次:屏幕收起了、设备还锁着,不发 */

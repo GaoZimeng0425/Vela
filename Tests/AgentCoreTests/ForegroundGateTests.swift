@@ -36,11 +36,6 @@ struct ForegroundGateTests {
         #expect(gate.verdict(for: ToolCall(name: "press_key", args: ["key": "enter"]), frontmostBundleID: nil) == .pass)
     }
 
-    @Test("旧的按应用记的键还能给人看,标着已不生效")
-    func oldKeys() {
-        #expect(AlwaysRuleLabel.describe("foreground:备忘录").target.contains("旧的,已不生效"))
-    }
-
     @Test("认不出应用(取不到名字、或只剩格式字符):直接拒,没有空名规则")
     func unnamedApp() {
         for name in [nil, "", "  ", "\u{200E}"] as [String?] {

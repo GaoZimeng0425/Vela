@@ -8,7 +8,7 @@ public enum PermissionMode: String, Sendable, Equatable, CaseIterable, Codable {
     case readOnly
     /// 标准:规则表要确认的弹审批,其余直通,再叠上「始终允许」清单
     case standard
-    /// 自动放行:规则表要确认的也不问,只有改 Vela 自己的配置还问(规则表直接拒的照旧拒)
+    /// 自动放行:只有高危的问,其余不问(规则表直接拒的照旧拒)
     case autoApprove
 
     public var title: String {
@@ -23,7 +23,7 @@ public enum PermissionMode: String, Sendable, Equatable, CaseIterable, Codable {
     public var detail: String {
         switch self {
         case .standard: "要确认的动作弹审批卡,其余直接做"
-        case .autoApprove: "要确认的动作也不问,只有改 Vela 自己的配置还问"
+        case .autoApprove: "只有高危动作才问,其余直接做"
         case .readOnly: "只看屏幕、读图、查控件、查应用、打开应用,别的都不做"
         }
     }
@@ -45,11 +45,37 @@ public final class PermissionState: @unchecked Sendable {
     private let lock = NSLock()
     private var current: PermissionMode
     private var rules: Set<String>
+    /// 清单里的同意是对哪一份定义给的:规则键前缀(`mcp-tool:<server>/`)→ 定义的指纹
+    private var stored: [String: String]
     private var listeners: [UUID: @Sendable (Change) -> Void] = [:]
 
-    public init(mode: PermissionMode = .standard, alwaysRules: Set<String> = []) {
+    public init(mode: PermissionMode = .standard, alwaysRules: Set<String> = [], definitions: [String: String] = [:]) {
         current = mode
         rules = alwaysRules
+        stored = definitions
+    }
+
+    public var definitions: [String: String] { lock.withLock { stored } }
+
+    /// 现在的定义同记着的比:变了、没了、从没记过指纹的,清单里它名下的键撤掉,指纹换成现在这一份。
+    /// `covering`:这次比的是哪一类前缀,别的不动。回撤掉的前缀
+    @discardableResult
+    public func reconcile(definitions now: [String: String], covering: (String) -> Bool) -> Set<String> {
+        let (changed, dirty, snapshot) = lock.withLock {
+            let ruled = rules.filter(covering).compactMap { key in key.firstIndex(of: "/").map { String(key[...$0]) } }
+            let known = Set(ruled).union(stored.keys.filter(covering))
+            let changed = known.filter { stored[$0] == nil || stored[$0] != now[$0] }
+            let kept = rules.filter { key in !changed.contains { key.hasPrefix($0) } }
+            let next = stored.filter { !covering($0.key) }.merging(now) { _, new in new }
+            // 清单空着时指纹不单独落盘(下次记一条时一起写):清单没敢读的那次启动,不能盖掉原文件
+            let dirty = kept != rules || (next != stored && !kept.isEmpty)
+            rules = kept
+            stored = next
+            return (changed, dirty, kept)
+        }
+        // 指纹变了也要落盘,走清单变化这一路
+        if dirty { notify(.rules(snapshot)) }
+        return changed
     }
 
     public var mode: PermissionMode { lock.withLock { current } }
@@ -85,6 +111,18 @@ public final class PermissionState: @unchecked Sendable {
             return true
         }
         if changed { notify(.rules(newRules)) }
+    }
+
+    /// 撤掉键以这个开头的各条(MCP server 换了,同名的可能已是另一个东西)
+    public func forgetAlways(prefix: String) {
+        // 读、筛、写在同一把锁里:分两次拿,中间记下的同意会被旧的那份盖掉
+        let (changed, kept) = lock.withLock {
+            let kept = rules.filter { !$0.hasPrefix(prefix) }
+            let changed = kept != rules
+            rules = kept
+            return (changed, kept)
+        }
+        if changed { notify(.rules(kept)) }
     }
 
     /// 加一条;已经在清单里返回 false、不通知

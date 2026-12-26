@@ -73,7 +73,7 @@ class WatchProgressTest {
         val asked = ApprovalRequest.newBuilder().setRequestId("r").setTaskId("a").build()
 
         assertEquals("清缓存 · 等你点头", WatcherLine().of(state, listOf(asked))!!.text)
-        assertEquals("清缓存 · 已放行", WatcherLine().of(state, listOf(asked), setOf("r"))!!.text)
+        assertEquals("清缓存 · 已允许", WatcherLine().of(state, listOf(asked), setOf("r"))!!.text)
     }
 
     @Test

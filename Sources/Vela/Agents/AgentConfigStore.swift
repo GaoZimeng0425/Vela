@@ -19,7 +19,7 @@ struct AgentConfigStore: Sendable {
 
     func readAgents() -> AgentProfileStore.Loaded { AgentProfileStore.load(from: agentsDirectory) }
 
-    func readSkills() -> SkillLibrary.Loaded { SkillLibrary.load(from: skillsDirectory) }
+    func readSkills() -> SkillLibrary.Loaded { SkillLibrary.loadFiles(from: skillsDirectory) }
 
     /// `~/.vela/agents` 里有哪些配置文件(文件名去掉 .json;读不出的也在内,所以能从清单里删掉)
     func agentFileIDs() -> Set<String> {

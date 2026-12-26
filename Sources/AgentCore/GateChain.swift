@@ -14,25 +14,19 @@ public struct GateChain: Sendable {
                           ScriptRule(), MCPToolRule(), DangerRule(), ForegroundRule(shown: shown)])
     }
 
-    /// 要问的一件,带着是哪条规则提的(对「始终允许」清单要问回那条规则)
-    struct Item: Sendable {
-        let ask: GateAsk
-        let rule: any GateRule
-    }
-
     enum Verdict: Sendable {
         case reject(String)
-        case items([Item])
+        case items([GateAsk])
     }
 
     /// 按序判;有一条拒了,后面的不再判
     func judge(_ call: ToolCall, in scene: GateScene) -> Verdict {
-        var items: [Item] = []
+        var items: [GateAsk] = []
         for rule in rules {
             switch rule.judge(call, in: scene) {
             case .pass: continue
             case .reject(let reason): return .reject(reason)
-            case .ask(let asks): items += asks.map { Item(ask: $0, rule: rule) }
+            case .ask(let asks): items += asks
             }
         }
         return .items(items)
@@ -42,12 +36,9 @@ public struct GateChain: Sendable {
     struct Card: Sendable, Equatable {
         /// 第一行问话,第二行起命令块
         let reason: String
-        let conversationScope: String
-        /// 每一件都给得起才有
+        /// 「始终允许」管什么;卡上有任何一件高危就没有
         let alwaysScope: String?
-        /// 只问前台时 false:不出「放行」
-        let offersOnce: Bool
-        /// 有「放行」,而点它还会把前台那一类记到这场对话
+        /// 点「允许」还会把前台记到这场对话(卡上含前台)
         let onceAlsoRemembers: Bool
     }
 
@@ -58,17 +49,10 @@ public struct GateChain: Sendable {
             joined.isEmpty || joined.hasSuffix("?") || joined.hasSuffix("?") ? joined + next : "\(joined);\(next)"
         }
         let detail = asks.lazy.compactMap(\.detail).first
-        var scope = unique(asks.map(\.kind.scope)).joined(separator: "、")
-        let foreground = asks.contains { $0.refusal != nil }
-        if foreground, asks.count > 1 { scope += "。点「放行」:前台整场都同意,其余只这一次" }
         let always = asks.compactMap(\.always)
-        // 含前台的合卡不给「始终允许」:一键会把命令和全局前台一起永久写进清单
-        let offersAlways = always.count == asks.count && !(foreground && asks.count > 1)
         return Card(reason: detail.map { "\(question)\n\($0)" } ?? question,
-                    conversationScope: scope,
-                    alwaysScope: offersAlways ? unique(always.map(\.scope)).joined(separator: "、") : nil,
-                    offersOnce: !(foreground && asks.count == 1),
-                    onceAlsoRemembers: foreground && asks.count > 1)
+                    alwaysScope: always.count == asks.count ? unique(always.map(\.scope)).joined(separator: "、") : nil,
+                    onceAlsoRemembers: asks.contains { $0.refusal != nil })
     }
 
     private static func unique(_ values: [String]) -> [String] {

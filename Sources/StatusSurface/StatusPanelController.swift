@@ -191,12 +191,10 @@ public final class StatusPanelController: StatusPresenting {
     /// 放行卡上的按钮接上放行中心:给了哪几项就出哪几个;范围说明与回调一起给浮窗,卡上写了范围就一定有按钮
     private func openGate() {
         model.choices = gateChoices.map { given in
-            let approve: @MainActor () -> Void = { [weak self] in self?.answerGate { given.approve?() } }
             return GateChoices(
                 deny: { [weak self] in self?.answerGate { given.deny() } },
                 always: given.always.map { answering($0) },
-                conversation: answering(given.conversation),
-                approve: given.approve == nil ? nil : approve)
+                approve: { [weak self] in self?.answerGate { given.approve() } })
         }
         model.gateOpen = true
     }

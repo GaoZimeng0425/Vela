@@ -114,7 +114,7 @@ struct TaskPanelWindowTests {
             #expect(shows("进行中") && shows("停止任务 a"))
             let asking = Task { await approvals.approver(for: "a").approve(reason: "执行命令?\ngit status -s", alwaysRule: nil) }
             defer { asking.cancel() }
-            await settles(window, "放行按钮露着") { shows("放行") && shows("拒绝") }
+            await settles(window, "允许按钮露着") { shows("允许") && shows("拒绝") }
             #expect(shows("进行中") && shows("停止任务 a"))
         }
     }

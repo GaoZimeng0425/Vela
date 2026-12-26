@@ -23,7 +23,10 @@ struct SkillFileProblem: Error, Equatable {
 /// agentskills.io/specification:别处下载的 skill 不用改就能放进来)。名字以 front-matter 的 name 为准,
 /// 且必须与文件名 / 目录名一致——一个 skill 只有一个身份,agent 配置里按它引用。
 /// 每个文件各查各的:坏的那个只报它自己,其余照用;名字不像 skill 的文件(README.md)、没有 SKILL.md 的目录不当 skill,也不报——
-/// agent 引用了却没加载的,拼提示词时写明(SkillMount 另提示用户)
+/// agent 引用了却没加载的,拼提示词时写明(SkillMount 另提示用户)。
+///
+/// 随应用自带的(`BuiltinSkills`)在 `load` 这一层合进来,各处取到的都有它;用户放了同名且读得出的,用他的
+/// (与 agent 配置同名覆盖内建的一个规矩,坏了的照样用自带的并报出来)
 enum SkillLibrary {
     /// 扫描结果
     struct Loaded: Equatable, Sendable {
@@ -48,7 +51,16 @@ enum SkillLibrary {
     static let maxDescriptionLength = 1_024
     static let openStandardFile = "SKILL.md"
 
+    /// 能用的全部:目录里的文件加自带的
     static func load(from directory: URL, fileManager: FileManager = .default) -> Loaded {
+        var loaded = loadFiles(from: directory, fileManager: fileManager)
+        let added = BuiltinSkills.all.filter { loaded.skill(named: $0.name) == nil }
+        loaded.skills = (loaded.skills + added).sorted { $0.name < $1.name }
+        return loaded
+    }
+
+    /// 只有目录里的文件:给管文件的地方用(设置页的清单、重新加载的摘要)
+    static func loadFiles(from directory: URL, fileManager: FileManager = .default) -> Loaded {
         var loaded = Loaded()
         guard let entries = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey],
                                                                  options: [.skipsHiddenFiles]) else {
@@ -246,7 +258,7 @@ enum SkillLibrary {
         let found = names.compactMap(loaded.skill(named:))
         let missing = names.filter { loaded.skill(named: $0) == nil }
         guard !found.isEmpty || !missing.isEmpty else { return "" }
-        var lines = ["", "以下是这次任务要照做的 skill:用户写好的做法、流程与约定,按它做;与任务说明冲突时,以任务说明为准。", ""]
+        var lines = ["", "以下是这次任务要照做的 skill:写好的做法、流程与约定,按它做;与任务说明冲突时,以任务说明为准。", ""]
         for skill in found {
             lines += ["## skill:\(skill.name)", skill.description, "", skill.body, ""]
         }

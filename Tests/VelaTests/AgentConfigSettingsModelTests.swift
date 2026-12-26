@@ -307,6 +307,6 @@ struct AgentConfigSettingsModelTests {
         #expect(SettingsPage.agentConfig.title == "Agent 配置")
         #expect(!SettingsPage.agentConfig.symbol.isEmpty)
         #expect(pages.firstIndex(of: .agentConfig) == pages.firstIndex(of: .models).map { $0 + 1 })
-        #expect(pages.firstIndex(of: .triggers) == pages.firstIndex(of: .agentConfig).map { $0 + 1 })
+        #expect(pages.firstIndex(of: .triggers) == pages.firstIndex(of: .agentConfig).map { $0 + 2 }) // 中间是「插件」页
     }
 }

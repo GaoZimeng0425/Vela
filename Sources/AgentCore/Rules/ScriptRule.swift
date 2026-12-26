@@ -1,17 +1,15 @@
 import Foundation
 
-/// 跑命令,与往终端里打危险命令。同意按命令的后果分类记(`RiskyCommand`),始终允许按命令头记。
+/// 跑命令,与往终端里打危险命令。按命令的后果分类(`RiskyCommand`):高危的每次都问,其余按类「始终允许」。
 /// 面板没法完整如实展示的(空 / 超长 / 含不可见字符)、给自己放行的,直接拒
 public struct ScriptRule: GateRule {
-    /// 「改 Vela 配置的命令」这一类的键:自动放行档也问
-    static let configKey = kind(.config).key
-
     public init() {}
 
     public func judge(_ call: ToolCall, in scene: GateScene) -> GateJudgement {
         switch call.name {
         case "run_script": script(call)
         case "type_text" where TerminalEnterRule.isShell(scene.bundleID): terminalText(call)
+        case "type_text" where TerminalEnterRule.isEditor(scene.bundleID): editorText(call)
         default: .pass
         }
     }
@@ -26,25 +24,52 @@ public struct ScriptRule: GateRule {
         let background = call.bool("background") == true ? "(放后台,这次任务结束才终止)" : ""
         let interface = ScriptCommand.usesForeground(command) ? "(会操作界面,必要时先把目标应用切到前台)" : ""
         let question = "执行命令?\(Self.warning(risks))\(background)\(interface)"
-        // 危险类只认记了整条原文的:给「gh repo view」点过不等于放过「gh repo delete」
-        let always = risks.isEmpty ? ScriptHead.rule(command) : ScriptHead.wholeRule(command)
-        let kinds = risks.isEmpty ? [GateClass(key: "script", scope: "普通命令")] : risks.map(Self.kind)
+        var kinds = risks.map(Self.kind)
+        // 踩中高危的这一条整条都不给「始终允许」
+        let highRisk = risks.contains(where: \.isHighRisk)
+        // 已归类的那几段之外还有别的,连「普通命令」一起问
+        if risks.isEmpty || (!highRisk && RiskyCommand.hasOtherCommands(command)) {
+            kinds.insert(GateClass(key: "script", scope: "普通命令"), at: 0)
+        }
         return .ask(kinds.map {
-            GateAsk(ruleID: AlwaysRule.scriptPrefix + command, kind: $0, always: always, question: question, detail: command)
+            GateAsk(ruleID: Self.idPrefix + command, kind: $0, always: highRisk ? nil : $0.always,
+                    question: question, detail: command)
         })
     }
 
-    /// 终端里打字:字里带危险命令的,打字那一步就问;没有命中不问
+    /// 规则 id 的前缀,后面是命令原文
+    static let idPrefix = "run-script:"
+
+    private func typedText(_ call: ToolCall) -> String {
+        (call.string("text") ?? "").replacingOccurrences(of: "\r", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 终端里打字:字里带要问的命令的,打字那一步就问;普通命令不问
     private func terminalText(_ call: ToolCall) -> GateJudgement {
-        let text = (call.string("text") ?? "").replacingOccurrences(of: "\r", with: "\n")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = typedText(call)
         if let problem = RiskyCommand.rejection(of: text, typedIntoTerminal: true) { return .reject(problem) }
         let risks = Self.ordered(RiskyCommand.risks(in: text))
+        return ask(typing: text, risks: risks)
+    }
+
+    /// 编辑器(可能是它的集成终端):分不清打的是代码还是命令,只在某一段的程序名踩中高危时问
+    private func editorText(_ call: ToolCall) -> GateJudgement {
+        let text = typedText(call)
+        if let problem = RiskyCommand.selfHarm(RiskyCommand.segments(of: text)) { return .reject(problem) }
+        let risks = Self.ordered(RiskyCommand.programRisks(in: text).filter(\.isHighRisk))
+        return ask(typing: text, risks: risks)
+    }
+
+    private func ask(typing text: String, risks: [CommandRisk]) -> GateJudgement {
         guard !risks.isEmpty else { return .pass }
         // 打字是一次打完的,太长不拒:卡上只显示开头
         if ScriptCommand.hasHiddenCharacters(text) { return .reject("要打的字里有不可见或双向控制字符,面板显示会与实际不一致,已拒绝") }
         let question = "往终端里打这条命令?\(Self.warning(risks))"
-        return .ask(risks.map { GateAsk(ruleID: "terminal-text", kind: Self.kind($0), question: question, detail: ScriptCommand.cardExcerpt(text)) })
+        let highRisk = risks.contains(where: \.isHighRisk)
+        return .ask(risks.map(Self.kind).map {
+            GateAsk(ruleID: "terminal-text", kind: $0, always: highRisk ? nil : $0.always, question: question,
+                    detail: ScriptCommand.cardExcerpt(text))
+        })
     }
 
     private static func ordered(_ risks: Set<CommandRisk>) -> [CommandRisk] {
@@ -59,25 +84,37 @@ public struct ScriptRule: GateRule {
     /// 问话里接在「它会」后面的;能操作界面的由括号里那句说
     private static func harm(_ risk: CommandRisk) -> String? {
         switch risk {
-        case .delete: "删除或覆盖文件"
+        case .delete: "删除文件或丢弃改动"
         case .system: "提权或改系统"
         case .config: "改 Vela 自己的配置(里面写的程序会由 Vela 跑起来)"
         case .remote: "改写远端"
         case .exfil: "往外传东西或碰凭据"
         case .opaque: "运行看不清内容的代码"
+        case .send: "发消息"
+        case .pay: "付款"
+        case .fetch: "装软件包、跑容器或下载来的代码、改工具设置"
+        case .push: "推送到远端"
+        case .run: "运行脚本文件或代码"
+        case .kill: "结束进程"
         case .ui: nil
         }
     }
 
     private static func kind(_ risk: CommandRisk) -> GateClass {
         let scope = switch risk {
-        case .delete: "删除或覆盖文件的命令"
+        case .delete: "删除文件或丢弃改动的命令"
         case .system: "提权或改系统的命令"
         case .config: "改 Vela 配置的命令"
         case .remote: "改写远端的命令"
         case .exfil: "往外传或碰凭据的命令"
         case .opaque: "看不清做什么的命令"
+        case .send: "发消息的脚本"
+        case .pay: "付款的脚本"
+        case .fetch: "装软件包、跑容器和下载来的代码、改工具设置"
+        case .push: "git push(不含强推、删分支)"
         case .ui: "能操作别的应用的脚本"
+        case .run: "运行脚本文件或代码"
+        case .kill: "结束进程"
         }
         return GateClass(key: "script-\(risk.rawValue)", scope: scope)
     }

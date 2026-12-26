@@ -192,7 +192,7 @@ final class MainAgentTools: ToolExecuting {
     }
 
     nonisolated static let loadSkillSpec = ToolSpec(name: loadSkillToolName, description: """
-                                                    取一个 skill 的正文(用户写好的做法、流程与约定):系统提示词末尾的 skill 目录里列着有哪些。\
+                                                    取一个 skill 的正文(写好的做法、流程与说明):系统提示词末尾的 skill 目录里列着有哪些。\
                                                     要求对得上某个 skill 时先取再照做;用户用 $名字 点名的已附在输入里,不必再取。
                                                     """, parameters: [ToolParam(type: "string", name: "name", description: "skill 名(目录里的名字)")],
                                                     needsFreshObservation: false)
@@ -296,7 +296,7 @@ struct PermissionAwareContext: RuntimeContextProviding {
         case .standard:
             nil
         case .autoApprove:
-            "权限档是「自动放行」:要确认的动作不问用户,直接做;只有改 Vela 自己的配置(mcp.json 等)还会弹审批卡。"
+            "权限档是「自动放行」:高危动作(发送、删除、付款、改系统、改 Vela 自己的配置、往外传……)仍会问用户,其余直接做。"
         case .readOnly:
             "权限档是「只读规划」:现在只能看、不能动手——点击、打字、按键、跑脚本、跑快捷指令、退出应用都做不了,"
                 + "你和干活 Agent 手里都只有看屏幕、查控件、查应用、打开应用。要动手的事不要做、也不要派执行类的活;直接告诉用户现在是只读规划,"

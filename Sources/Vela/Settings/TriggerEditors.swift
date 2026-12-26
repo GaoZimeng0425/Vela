@@ -47,7 +47,8 @@ struct ListenerEditor: View {
     }
 
     private func save() async {
-        switch await model.save(candidate) {
+        let draft = draft
+        switch await model.save({ draft.applying(to: $0) }) {
         case .success: dismiss()
         case .failure(let error): failure = error.texts
         }
@@ -116,7 +117,8 @@ struct WebhookEditor: View {
     }
 
     private func save() async {
-        switch await model.save(candidate, storing: [trimmedName]) {
+        let draft = draft
+        switch await model.save(storing: [trimmedName], { draft.applying(to: $0) }) {
         case .success: dismiss()
         case .failure(let error): failure = error.texts
         }
@@ -127,8 +129,10 @@ struct WebhookEditor: View {
 struct ScheduleEditor: View {
     @ObservedObject var model: TriggerSettingsModel
     @State private var draft: ScheduleDraft
-    /// 「每天」的时刻选择器要一个 Date;时分从它取
+    /// 时刻选择器要一个 Date;时分从它取
     @State private var time: Date
+    /// 「一次」的日期选择器同样
+    @State private var date: Date
     @State private var failure: [String] = []
     @Environment(\.dismiss) private var dismiss
     /// 改已有的那一条时名字不能改
@@ -139,6 +143,9 @@ struct ScheduleEditor: View {
         let draft = ScheduleDraft(existing: existing)
         _draft = State(initialValue: draft)
         _time = State(initialValue: Self.carrier(hour: draft.hour, minute: draft.minute))
+        let day = draft.day
+        _date = State(initialValue: ScheduleDay.gregorian(.current)
+            .date(from: DateComponents(year: day.year, month: day.month, day: day.day, hour: 12)) ?? Date())
         isExisting = existing != nil
     }
 
@@ -154,7 +161,10 @@ struct ScheduleEditor: View {
     }
 
     private var candidate: TriggerConfig { draft.applying(to: model.config) }
-    private var problems: [String] { TriggerConfig.fileProblems(candidate) + failure }
+    private var problems: [String] {
+        let late = draft.timeProblems(now: Date(), calendar: .current)
+        return TriggerConfig.fileProblems(candidate) + late + failure.filter { !late.contains($0) }
+    }
 
     private static func weekday(_ day: Int) -> String {
         ["一", "二", "三", "四", "五", "六", "日"][day - 1]
@@ -185,12 +195,12 @@ struct ScheduleEditor: View {
                 }
             }
             .pickerStyle(.segmented)
-            if draft.kind == .daily {
-                DatePicker("时刻", selection: $time, displayedComponents: .hourAndMinute)
-                    .onChange(of: time) { _, new in
-                        draft.hour = Calendar.current.component(.hour, from: new)
-                        draft.minute = Calendar.current.component(.minute, from: new)
-                    }
+            if draft.kind == .once {
+                DatePicker("日期", selection: $date, displayedComponents: .date)
+                    .onChange(of: date) { _, new in draft.day = ScheduleDay(new, calendar: .current) }
+                timePicker
+            } else if draft.kind == .daily {
+                timePicker
                 HStack(spacing: DesignTokens.Spacing.xs) {
                     Text("周几")
                     ForEach(1...7, id: \.self) { day in
@@ -224,8 +234,20 @@ struct ScheduleEditor: View {
         .onChange(of: draft) { _, _ in failure = [] }
     }
 
+    private var timePicker: some View {
+        DatePicker("时刻", selection: $time, displayedComponents: .hourAndMinute)
+            .onChange(of: time) { _, new in
+                draft.hour = Calendar.current.component(.hour, from: new)
+                draft.minute = Calendar.current.component(.minute, from: new)
+            }
+    }
+
     private func save() async {
-        switch await model.save(candidate) {
+        let draft = draft
+        // 表单开着的工夫时刻可能过去了,按下保存这一刻再查
+        let late = draft.timeProblems(now: Date(), calendar: .current)
+        guard late.isEmpty else { return failure = late }
+        switch await model.save({ draft.applying(to: $0) }) {
         case .success: dismiss()
         case .failure(let error): failure = error.texts
         }

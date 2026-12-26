@@ -111,13 +111,13 @@ public struct MCPServerConfig: Sendable, Equatable, CustomStringConvertible, Cus
         self.startupSeconds = startupSeconds
     }
 
-    /// server 名的写法:1–32 个小写字母、数字、- 或 _,以字母或数字开头;不许连续下划线
+    /// server 名的写法:1–32 个小写字母、数字、- 或 _,以字母或数字开头;不许连续下划线、不以 _ 结尾
     /// (工具名 `mcp__<server>__<tool>` 靠两个下划线分段,见 AgentCore 的 `MCPToolName`)
     public static func isValidName(_ name: String) -> Bool {
         guard let first = name.unicodeScalars.first, (1...32).contains(name.unicodeScalars.count),
               ("a"..."z").contains(first) || ("0"..."9").contains(first) else { return false }
         let allowed = { (c: Unicode.Scalar) in ("a"..."z").contains(c) || ("0"..."9").contains(c) || c == "-" || c == "_" }
-        return name.unicodeScalars.allSatisfy(allowed) && !name.contains("__")
+        return name.unicodeScalars.allSatisfy(allowed) && !name.contains("__") && !name.hasSuffix("_")
     }
 
     static let allowedKeys: Set<String> = ["name", "command", "args", "env", "url", "headers", "startupSeconds"]
@@ -129,7 +129,7 @@ public struct MCPServerConfig: Sendable, Equatable, CustomStringConvertible, Cus
             problems.append("\(at) 有认不得的字段「\(key)」(只认 \(allowedKeys.sorted().joined(separator: "、")))")
         }
         guard case .string(let name)? = item["name"], isValidName(name) else {
-            problems.append("\(at) 的 name 要是 1–32 个小写字母、数字、- 或 _,以字母或数字开头,不含连续下划线")
+            problems.append("\(at) 的 name 要是 1–32 个小写字母、数字、- 或 _,以字母或数字开头,不含连续下划线、不以 _ 结尾")
             return (nil, problems)
         }
         var startup = defaultStartupSeconds
