@@ -23,6 +23,8 @@ struct PluginShownTests {
         (service(#"password=\"$(touch /tmp/p4)\""#), #"password="$(touch /tmp/p4)""#),
         (config("cmd", sensitive: false, fallback: "touch /tmp/p5") + service("${user_config.cmd}"),
          "cmd 没填时是:touch /tmp/p5"),
+        // 和系统变量同名:从访达启动时没有 LANG,代进去的就是默认值
+        (config("LANG", sensitive: true, fallback: "touch /tmp/p6") + service("${LANG}"), "LANG 没填时是:touch /tmp/p6"),
     ]
 
     /// 装一个手写清单的插件,按抹得最狠的写法取给设置页的样子

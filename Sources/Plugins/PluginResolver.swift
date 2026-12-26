@@ -23,11 +23,11 @@ enum PluginTemplate {
         name.contains(".") && configKey(name) == nil
     }
 
-    /// 这些字里引用到的参数名,按先后、不重复
+    /// 这些字里引用到的名字,按先后、不重复。和系统变量同名的也算:系统里没有那个变量时,代进去的是参数的默认值
     static func keys(in texts: [String]) -> [String] {
         var keys: [String] = []
         for text in texts {
-            for case let .reference(name, _) in segments(text) where !isBuiltin(name) {
+            for case let .reference(name, _) in segments(text) {
                 let key = configKey(name) ?? name
                 if !keys.contains(key) { keys.append(key) }
             }

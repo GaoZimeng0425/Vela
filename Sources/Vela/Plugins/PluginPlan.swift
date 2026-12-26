@@ -45,7 +45,7 @@ struct PluginPlan: Equatable {
             }
         }
         let secrets = manifest.parameters.filter { $0.sensitive || keychain.values[$0.key] != nil }
-            .compactMap { values[$0.key]?.text }
+            .flatMap { PluginRedaction.pieces(of: values[$0.key]?.text ?? "") }
         return PluginPlan(verdict: .ready(manifest.services.map(resolver.resolve)), notes: notes(manifest), secrets: secrets)
     }
 

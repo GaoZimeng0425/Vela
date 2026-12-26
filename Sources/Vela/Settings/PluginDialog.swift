@@ -82,27 +82,36 @@ struct PluginDialogSections: View {
     let log: [String]
     let restart: () -> Void
 
+    enum Part { case about, command, action, parameter, agent, instruction, log }
+
+    /// 要认可的时候命令排第一:说明是作者写的,放在前面能写一段假的「会一直运行」,再用空行把真的顶出视野
+    static func order(reviewing: Bool) -> [Part] {
+        reviewing ? [.command, .about, .action, .parameter, .agent]
+            : [.about, .parameter, .agent, .instruction, .action, .log]
+    }
+
     var body: some View {
-        aboutSection
-        if plugin.review != nil {
-            commandSection
-            actionSection
-            parameterSection
-            agentSection
-        } else {
-            parameterSection
-            agentSection
-            instructionSection
-            actionSection
-            logSection
+        ForEach(Self.order(reviewing: plugin.review != nil), id: \.self) { section($0) }
+    }
+
+    @ViewBuilder private func section(_ part: Part) -> some View {
+        switch part {
+        case .about: aboutSection
+        case .command: commandSection
+        case .action: actionSection
+        case .parameter: parameterSection
+        case .agent: agentSection
+        case .instruction: instructionSection
+        case .log: logSection
         }
     }
 
     private var aboutSection: some View {
         Section {
+            // 提醒在说明前面,同一个理由
+            ForEach(plugin.notes, id: \.self) { Warning($0) }
             Text([plugin.summary, plugin.version ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
                 .foregroundStyle(SurfaceColors.secondaryText)
-            ForEach(plugin.notes, id: \.self) { Warning($0) }
         }
     }
 

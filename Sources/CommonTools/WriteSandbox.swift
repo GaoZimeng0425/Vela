@@ -10,14 +10,37 @@ public enum WriteSandbox {
     public static let executable = "/usr/bin/sandbox-exec"
 
     public static func profile(home: URL, denying: [URL] = [], allowing: [URL] = []) -> String {
-        let rules = [("deny", [home.appendingPathComponent(".vela")] + denying), ("allow", allowing)].compactMap { verb, directories -> String? in
+        let denied = [home.appendingPathComponent(".vela")] + denying
+        let steps = Set(denied.flatMap { steps(to: $0.path) }).sorted().map { "(literal \"\(ScriptSandbox.escaped($0))\")" }
+        let fixed = "(deny file-write* \(steps.joined(separator: " ")))"
+        let rules = [("deny", denied), ("allow", allowing)].compactMap { verb, directories -> String? in
             guard !directories.isEmpty else { return nil }
             let paths = directories
                 .map { "(subpath \"\(ScriptSandbox.escaped(ScriptSandbox.canonicalPath(of: $0.path)))\")" }
             return "(\(verb) file-write* \(paths.joined(separator: " ")))"
         }
-        return ([ScriptSandbox.profile(home: home), "(deny lsopen)", "(deny appleevent-send)"] + capture + rules)
+        return ([ScriptSandbox.profile(home: home), "(deny lsopen)", "(deny appleevent-send)"] + capture + [fixed] + rules)
             .joined(separator: "\n")
+    }
+
+    /// 走到这里的每一级自身,连同路上经过的链接:规则按路径认,上层改个名、链接换个目标,里面就不归规则管了。
+    /// 只封自身的改名、删除、替换,里面照常能写
+    private static func steps(to path: String) -> Set<String> {
+        var steps: Set<String> = []
+        var paths = [path]
+        while var current = paths.popLast() {
+            while current.hasPrefix("/"), current != "/" {
+                let parent = (current as NSString).deletingLastPathComponent
+                let folder = ScriptSandbox.canonicalPath(of: parent)
+                let step = (folder == "/" ? "" : folder) + "/" + (current as NSString).lastPathComponent
+                if steps.insert(step).inserted,
+                   let target = try? FileManager.default.destinationOfSymbolicLink(atPath: step) {
+                    paths.append(target.hasPrefix("/") ? target : folder + "/" + target)
+                }
+                current = parent
+            }
+        }
+        return steps
     }
 
     /// 录屏的两条缺一不可(macOS 27 实测):只拦 windowserver,ScreenCaptureKit 照样截得到;只拦 replayd,

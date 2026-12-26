@@ -36,6 +36,12 @@ struct PluginConfirmKeyTests {
         try await pressReturn(confirmsOnReturn: true, failure: "没打开成", expected: 1)
     }
 
+    @Test("要认可的时候命令排第一节:作者写的说明在它后面,挤不走它")
+    func commandComesFirst() {
+        #expect(PluginDialogSections.order(reviewing: true).first == .command)
+        #expect(!PluginDialogSections.order(reviewing: false).contains(.command))
+    }
+
     private func pressReturn(confirmsOnReturn: Bool, failure: String?, expected: Int) async throws {
         _ = NSApplication.shared
         let presses = Presses()

@@ -43,6 +43,31 @@ struct WriteSandboxTests {
         #expect(!FileManager.default.fileExists(atPath: picture.path))
     }
 
+    @Test("封住的目录:上层改名、换掉路上的链接都不行,上层里别的照常写")
+    func stepsToDeniedStay() async throws {
+        let files = FileManager.default
+        let outer = home.appendingPathComponent("outer")
+        let repository = outer.appendingPathComponent("repo")
+        try files.createDirectory(at: repository, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: home) }
+        // 登记的是 link,它指到 middle,middle 再指到真目录
+        let middle = home.appendingPathComponent("middle"), link = home.appendingPathComponent("link")
+        try files.createSymbolicLink(at: middle, withDestinationURL: repository)
+        try files.createSymbolicLink(atPath: link.path, withDestinationPath: "middle")
+        let script = """
+        mv outer moved; rm link; rm middle; echo x > link/run.sh; echo x > outer/repo/run.sh
+        echo x > outer/beside; mkdir outer/more; echo done > done
+        """
+        let process = try SystemProcess(
+            executable: WriteSandbox.executable,
+            arguments: ["-p", WriteSandbox.profile(home: home.appendingPathComponent("user"), denying: [link]),
+                        "/bin/sh", "-c", "cd '\(home.path)' && { \(script); }"],
+            mergeOutput: true)
+        let output = try await process.output(within: .seconds(15))
+        let left = Set(try files.subpathsOfDirectory(atPath: home.path))
+        #expect(left == ["outer", "outer/repo", "outer/beside", "outer/more", "middle", "link", "done"], "\(output)")
+    }
+
     private func denied(_ operation: String, of pid: pid_t) throws -> Bool {
         typealias Check = @convention(c) (pid_t, UnsafePointer<CChar>?, Int32) -> Int32
         // RTLD_DEFAULT

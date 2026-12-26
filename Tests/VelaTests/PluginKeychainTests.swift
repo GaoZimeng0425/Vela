@@ -48,6 +48,20 @@ struct PluginKeychainTests {
         await fixture.finish()
     }
 
+    @Test("填了几个值的,单独打印其中一个也换掉,也交给遮密钥那一层")
+    func severalValues() async throws {
+        let fixture = try await PluginFixture()
+        try put("alpha-secret-1,beta-secret-2", in: fixture)
+        let several = parameters.replacingOccurrences(of: #""sensitive":true"#, with: #""sensitive":true,"multiple":true"#)
+        try fixture.install(script: #"echo "$KEY" | tr ',' '\n'; cat > /dev/null"#, extra: environment, top: several, values: stored)
+        _ = await fixture.mounting.reload()
+        #expect(await TestWaits.until(within: .seconds(20)) { fixture.logs.all.count { $0.hasSuffix("(token)") } == 2 })
+        let lines = await fixture.mounting.log(of: "folder-watch")
+        #expect(!lines.contains { $0.contains("secret") }, "\(lines)")
+        #expect(Set(fixture.watched.all).isSuperset(of: ["alpha-secret-1", "beta-secret-2"]))
+        await fixture.finish()
+    }
+
     @Test("钥匙串里没有:缺参数,不起进程")
     func absent() async throws {
         let fixture = try await PluginFixture()

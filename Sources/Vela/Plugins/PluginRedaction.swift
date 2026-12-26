@@ -14,12 +14,17 @@ enum PluginRedaction {
         }
         var found: [String: String] = [:]
         for (key, value) in written + keychain.values.map({ ($0.key, $0.value) }) where value != ConfigSecrets.mark {
-            // 打印出来是一行一行的,多行的值每一行也单独换
-            for piece in [value] + value.split(whereSeparator: \.isNewline).map(String.init) where piece.count >= shortest {
+            for piece in pieces(of: value) {
                 found[piece] = key
             }
         }
         return found
+    }
+
+    /// 整个值,加上插件可能单独打印的每一段:多行的一行一段,填了几个的(逗号隔开存)一个一段
+    static func pieces(of value: String) -> [String] {
+        let parts = value.split { $0.isNewline || $0 == "," }.map { $0.trimmingCharacters(in: .whitespaces) }
+        return ([value] + parts.filter { $0 != value }).filter { $0.count >= shortest }
     }
 
     /// 按原样换;长的先换,一个值是另一个的一段时不会只换掉一半
