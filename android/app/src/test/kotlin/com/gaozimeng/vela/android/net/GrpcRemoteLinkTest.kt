@@ -20,7 +20,6 @@ import io.grpc.stub.StreamObserver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -34,7 +33,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -135,9 +133,7 @@ class GrpcRemoteLinkTest {
 
     @After
     fun stopEverything() {
-        scope.cancel()
-        server.shutdownNow()
-        server.awaitTermination(5, TimeUnit.SECONDS)
+        stopClientsThenServer(listOf(scope), server)
     }
 
     /** 主机名是 `live` 的地址连到假 Mac;别的主机名后面没有服务,永远连不上 */
@@ -312,7 +308,8 @@ class GrpcRemoteLinkTest {
                 assertTrue(state.reason.isNotBlank())
             }
         } finally {
-            bareServer.shutdownNow()
+            // 被拒之后连接还会隔一会儿再试,同样先停它
+            stopClientsThenServer(listOf(scope), bareServer)
         }
     }
 

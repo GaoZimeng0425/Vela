@@ -2,8 +2,8 @@ package com.gaozimeng.vela.android.net
 
 import io.grpc.Server
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.TimeUnit
@@ -16,14 +16,13 @@ import java.util.concurrent.TimeUnit
  */
 internal fun stopClientsThenServer(
     scopes: Collection<CoroutineScope>,
-    server: Server,
+    vararg servers: Server,
 ) {
-    runBlocking {
-        withTimeoutOrNull(STOP_TIMEOUT_MS) { scopes.forEach { it.coroutineContext.job.cancelAndJoin() } }
-            ?: scopes.forEach { it.coroutineContext.job.cancel() }
-    }
-    server.shutdownNow()
-    server.awaitTermination(STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+    val jobs = scopes.map { it.coroutineContext.job }
+    jobs.forEach { it.cancel() }
+    runBlocking { withTimeoutOrNull(STOP_TIMEOUT_MS) { jobs.joinAll() } }
+    servers.forEach { it.shutdownNow() }
+    servers.forEach { it.awaitTermination(STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
 }
 
 private const val STOP_TIMEOUT_MS = 5_000L
