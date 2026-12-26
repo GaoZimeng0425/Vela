@@ -80,11 +80,20 @@ final class TriggerSettingsModel: ObservableObject {
         if let latest = triggers.latestLoad() { load = latest }
     }
 
-    /// 保存:写进了文件并换给了入口源才回 `.saved`,读回来的结果原样带出(写了却没采用的也在这里,页面照列问题);
-    /// 没写成回 `.failure`,文件没动
-    func save(_ config: TriggerConfig, storing names: Set<String> = []) async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {
-        await saving { [triggers] in await triggers.save(config, storing: names) }
+    /// 保存:写进了文件并换给了入口源才回 `.success`,读回来的结果原样带出(写了却没采用的也在这里,页面照列问题);
+    /// 没写成回 `.failure`,文件没动。`change` 改的是保存这一刻文件里的内容(见 `TriggerSources.save`)
+    func save(storing names: Set<String> = [], _ change: @escaping @Sendable (TriggerConfig) -> TriggerConfig)
+        async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {
+        await saving { [triggers] in await triggers.save(storing: names, change) }
     }
+
+    /// 整份换掉文件里的内容
+    func save(_ config: TriggerConfig, storing names: Set<String> = []) async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {
+        await save(storing: names) { _ in config }
+    }
+
+    /// 各定时项上次响的时刻
+    var lastRang: [String: Date] { triggers.scheduleSnapshot().lastRang }
 
     private func saving(_ work: () async -> Result<TriggerConfigLoad, TriggerConfigSaveError>)
         async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {

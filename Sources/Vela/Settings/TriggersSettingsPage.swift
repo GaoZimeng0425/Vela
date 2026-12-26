@@ -51,6 +51,8 @@ private struct TriggerSettingsForm: View {
 
     @State private var editor: Editor?
     @State private var removal: Removal?
+    /// 「下次」「已结束」按它算:每分钟走一下
+    @State private var now = Date()
 
     var body: some View {
         Form {
@@ -97,7 +99,8 @@ private struct TriggerSettingsForm: View {
 
             Section {
                 ForEach(model.config.schedules, id: \.name) { schedule in
-                    ScheduleRow(schedule: schedule,
+                    ScheduleRow(schedule: schedule, lastRang: model.lastRang[schedule.name], now: now,
+                                togglePause: { togglePause(of: schedule) },
                                 edit: { editor = .schedule(schedule) },
                                 remove: { removal = Removal(list: .schedules, name: schedule.name, title: schedule.title ?? schedule.name) })
                 }
@@ -143,7 +146,11 @@ private struct TriggerSettingsForm: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { model.refresh() }
+        .onAppear {
+            now = Date()
+            model.refresh()
+        }
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { now = $0 }
         .sheet(item: $editor) { editor in
             switch editor {
             case .listener: ListenerEditor(model: model)
@@ -157,14 +164,14 @@ private struct TriggerSettingsForm: View {
             Button("删除", role: .destructive) {
                 guard let removal else { return }
                 self.removal = nil
-                // 按此刻的配置算,不按按下「删除」那一刻的
-                var config = model.config
-                switch removal.list {
-                case .webhooks: config.webhooks.removeAll { $0.name == removal.name }
-                case .schedules: config.schedules.removeAll { $0.name == removal.name }
-                }
-                Task {
-                    if case .failure(let error) = await model.save(config) { model.report(failure: error) }
+                save { current in
+                    // 按保存那一刻文件里的算,不按按下「删除」那一刻的
+                    var config = current
+                    switch removal.list {
+                    case .webhooks: config.webhooks.removeAll { $0.name == removal.name }
+                    case .schedules: config.schedules.removeAll { $0.name == removal.name }
+                    }
+                    return config
                 }
             }
         }
@@ -172,6 +179,22 @@ private struct TriggerSettingsForm: View {
 }
 
 extension TriggerSettingsForm {
+    /// 不经弹窗的改动:没做成把原因留在页面上
+    private func save(_ change: @escaping @Sendable (TriggerConfig) -> TriggerConfig) {
+        Task {
+            if case .failure(let error) = await model.save(change) { model.report(failure: error) }
+        }
+    }
+
+    private func togglePause(of schedule: ScheduleTrigger) {
+        let (name, paused) = (schedule.name, !schedule.paused)
+        save { current in
+            var config = current
+            if let index = config.schedules.firstIndex(where: { $0.name == name }) { config.schedules[index].paused = paused }
+            return config
+        }
+    }
+
     private func copySecret(of webhook: WebhookTrigger) {
         switch model.secret(of: webhook) {
         case .success(let secret): Clipboard.copy(secret)
@@ -203,12 +226,31 @@ private struct WebhookRow: View {
 
 private struct ScheduleRow: View {
     let schedule: ScheduleTrigger
+    let lastRang: Date?
+    let now: Date
+    let togglePause: () -> Void
     let edit: () -> Void
     let remove: () -> Void
 
+    /// 第二行:Vela 建的、下次 / 已暂停 / 已结束、上次
+    private var status: String {
+        ((schedule.byAgent ? ["Vela 建的"] : [])
+            + ScheduleStatus.parts(schedule, lastRang: lastRang, now: now, calendar: .current)).joined(separator: " · ")
+    }
+
+    /// 一次性的过了时刻,暂停与继续都没有意义
+    private var canToggle: Bool {
+        schedule.spec.nextSlot(after: now, calendar: .current) != nil
+    }
+
     var body: some View {
         SettingsRow(title: schedule.title ?? schedule.name,
-                    detail: "\(schedule.name) · \(schedule.spec.summary)",
-                    note: schedule.instruction, edit: edit, remove: remove)
+                    detail: "\(schedule.name) · \(schedule.spec.summary)\n\(status)",
+                    note: schedule.instruction, edit: edit, remove: remove) {
+            if canToggle {
+                Button(schedule.paused ? "继续" : "暂停", action: togglePause)
+                    .controlSize(.small)
+            }
+        }
     }
 }
