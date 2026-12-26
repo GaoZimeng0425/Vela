@@ -31,7 +31,9 @@ public struct AlwaysRuleLabel: Sendable, Equatable {
     private static let named = [(RunShortcutRule.prefix, "快捷指令"), (MCPToolRule.prefix, "工具")]
     private static let plain: [String: AlwaysRuleLabel] = [
         "script": AlwaysRuleLabel(kind: "命令", target: "普通命令"),
-        "script-fetch": AlwaysRuleLabel(kind: "命令", target: "装软件包、跑下载来的代码"),
+        "script-fetch": AlwaysRuleLabel(kind: "命令", target: "装软件包、跑容器和下载来的代码、改工具设置"),
+        "script-run": AlwaysRuleLabel(kind: "命令", target: "运行脚本文件或代码"),
+        "script-kill": AlwaysRuleLabel(kind: "命令", target: "结束进程"),
         "script-push": AlwaysRuleLabel(kind: "命令", target: "git push(不含强推、删分支)"),
         "script-ui": AlwaysRuleLabel(kind: "命令", target: "能操作别的应用的脚本"),
         TerminalEnterRule.id: AlwaysRuleLabel(kind: "按键", target: "在终端里按回车"),

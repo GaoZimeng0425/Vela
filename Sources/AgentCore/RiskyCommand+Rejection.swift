@@ -9,15 +9,37 @@ extension RiskyCommand {
         }
         let stripped = CommitMessages.strip(command)
         let quoted = CommandSegments.quoted(stripped) ?? []
-        if (CommandSegments.split(stripped) + quoted).contains(where: writesOwnPreferences) {
-            return "这条命令要改 Vela 自己的偏好设置(权限档就存在那里),已拒绝"
-        }
+        let segments = CommandSegments.split(stripped) + quoted
+        if let problem = selfHarm(segments) { return problem }
         if ScriptCommand.drivesUI(command), namesOwnApp(command), !onlyShowsNotices(command) {
             return "脚本要操作 Vela 自己,已拒绝"
         }
         return embeddedCommands(stripped, quoted).lazy.compactMap { inner in
             rejection(of: inner, typedIntoTerminal: typedIntoTerminal)
         }.first
+    }
+
+    /// 按程序名认得出的两种:改自己的偏好、结束自己。编辑器里打字也拒这两种
+    static func selfHarm(_ segments: [CommandSegment]) -> String? {
+        if segments.contains(where: writesOwnPreferences) {
+            return "这条命令要改 Vela 自己的偏好设置(权限档就存在那里),已拒绝"
+        }
+        return killsOwnApp(segments) ? "这条命令要结束 Vela 自己,已拒绝" : nil
+    }
+
+    /// `killall Vela`、`pkill -f Vela`、`kill $(pgrep Vela)`
+    private static func killsOwnApp(_ segments: [CommandSegment]) -> Bool {
+        let kills = segments.contains(where: killsProcess)
+        return segments.contains { segment in
+            let finds = kills && ["pgrep", "pidof"].contains(segment.program)
+            guard finds || ["pkill", "killall"].contains(segment.program) else { return false }
+            return segment.arguments.contains(where: namesOwnProcess)
+        }
+    }
+
+    private static func namesOwnProcess(_ word: String) -> Bool {
+        let name = #"^(vela(\.app)?|com\.gaozimeng\.vela)$|/Applications/Vela\.app"#
+        return word.range(of: name, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// run_script 读令牌另有沙箱封着,这里只拒写明了位置的;搜源码、提交说明里提到不算
@@ -113,8 +135,8 @@ extension RiskyCommand {
         // 整词 Vela / Vela.app:前后接着路径、连字符的是文件名;`/Applications/Vela.app` 就是应用本身
         let name = #"(?<![\w/.-])vela(\.app)?(?![\w/.-])|/Applications/Vela\.app"#
         // Vela 放行卡上的按钮;单一个「允许」按整段认,别的应用里「允许访问」这类不算
-        let buttons = #"放行|始终允许|^["']允许["']$"#
-        return [#""[^"]*""#, #"'[^']*'"#].flatMap { quotedStrings($0, in: plain) }.contains { quoted in
+        let buttons = #"放行|始终允许|^允许$"#
+        return quotedNames(in: command).contains { quoted in
             quoted.range(of: name, options: [.regularExpression, .caseInsensitive]) != nil
                 || quoted.range(of: buttons, options: .regularExpression) != nil
         }

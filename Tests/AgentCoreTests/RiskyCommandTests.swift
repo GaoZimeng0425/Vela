@@ -21,7 +21,7 @@ struct RiskyCommandTests {
     @Test("提权、改系统", arguments: [
         "sudo ls", "doas ls", "su root", "mkfs.ext4 /dev/x", "diskutil list", "launchctl load x.plist", "crontab -e",
         "defaults write com.apple.dock autohide -bool true", "defaults -currentHost delete com.x k", "shutdown -h now",
-        "reboot", "/usr/bin/killall Dock", "nohup launchctl start x",
+        "reboot", "nohup launchctl start x",
     ])
     func system(_ command: String) {
         #expect(risks(command).contains(.system))

@@ -6,6 +6,8 @@ extension RiskyCommand {
     static func fetches(_ segment: CommandSegment) -> Bool {
         let program = segment.program
         let arguments = segment.arguments
+        if onlyQueries(program, arguments) { return false }
+        if installsOrRuns(program, arguments) { return true }
         if ["npx", "uvx", "bunx"].contains(program) || borrowsPackages(segment) { return true }
         if program == "pipx" { return ["run", "install", "upgrade", "upgrade-all", "inject", "reinstall"].contains(arguments.first) }
         if program.hasPrefix("python"), Array(arguments.prefix(2)) == ["-m", "pip"] {
@@ -73,17 +75,6 @@ extension RiskyCommand {
             afterOption = false
         }
         return found
-    }
-
-    /// 装包、推送之外还跑了别的:那些照「普通命令」一起问,免得「始终允许 git push」连前面的脚本也放了
-    static func hasOtherCommands(_ command: String) -> Bool {
-        // `2>&1` 会被按 `&` 切出一段「1」,先拿掉描述符之间的重定向
-        let stripped = CommitMessages.strip(command)
-            .replacingOccurrences(of: #"[0-9]*>&[0-9-]+"#, with: "", options: .regularExpression)
-        let segments = CommandSegments.quoted(stripped) ?? CommandSegments.split(stripped)
-        return segments.contains { segment in
-            segment.program != "cd" && !fetches(segment) && !pushes(segment)
-        }
     }
 
     static func pushes(_ segment: CommandSegment) -> Bool {

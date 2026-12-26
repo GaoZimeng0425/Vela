@@ -64,13 +64,13 @@ struct MCPGateTests {
 
     @Test("插件的动作说成让哪个插件做什么,规则 id 照旧")
     func pluginWording() {
-        guard case .confirm(let ruleID, let reason) = verdict("mcp__plugin_slack__reply", .object([:])) else {
+        guard case .confirm(let ruleID, let reason) = verdict("mcp__plugin_slack__react", .object([:])) else {
             Issue.record("没要放行"); return
         }
-        #expect(ruleID == "mcp-tool:plugin_slack/reply")
-        #expect(reason.hasPrefix("让插件「slack」做「reply」?"))
-        let asks = keeper.asks(ToolCall(id: "", name: "mcp__plugin_slack__reply"))
-        #expect(asks.map(\.kind.scope) == ["插件「slack」的「reply」"] && asks.first?.always?.key == "mcp-tool:plugin_slack/reply")
+        #expect(ruleID == "mcp-tool:plugin_slack/react")
+        #expect(reason.hasPrefix("让插件「slack」做「react」?"))
+        let asks = keeper.asks(ToolCall(id: "", name: "mcp__plugin_slack__react"))
+        #expect(asks.map(\.kind.scope) == ["插件「slack」的「react」"] && asks.first?.always?.key == "mcp-tool:plugin_slack/react")
     }
 
     @Test("没有参数:卡上写明空对象")

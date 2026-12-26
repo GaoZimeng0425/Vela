@@ -27,7 +27,7 @@ struct CommandTablesTests {
         "docker compose exec web ls", "docker compose run web ls", "dotnet tool install dotnet-efv",
         "dotnet tool run dotnet-efv", "dotnet tool update dotnet-efv", "helm plugin install x", "gh extension install owner/repo",
         // 各家族自己划出去的
-        "git config core.fsmonitor evil.sh", "git config --get user.name", "git remote add x y", "git remote -v",
+        "git config core.fsmonitor evil.sh", "git remote add x y",
         "git bisect run test.sh", "git submodule foreach git status", "git filter-branch --tree-builder x",
         "swift repl -e 1", "go env -w GOFLAGS=-toolexec=x", "gh workflow run deploy.yml", "gh api -X DELETE repos/o/r",
         // 以别的程序的子命令出现的交互式解释器、shell、调试入口
@@ -117,7 +117,7 @@ struct CommandTablesTests {
     }
 
     @Test("划出去的只限那几类", arguments: [
-        "git add .", "git init", "git commit -m x", "kubectl create -f x", "helm install stable/nginx", "git difftool",
+        "git add .", "git init", "git commit -m x", "kubectl create -f x", "git difftool",
         "go generate ./...",
     ])
     func stillOrdinary(_ command: String) {

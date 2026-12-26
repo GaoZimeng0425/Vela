@@ -79,7 +79,7 @@ enum CommandTables {
         // `gh workflow run` 免审触发远端流程;`gh api` 拿着用户的令牌发任意请求
         "gh": ["workflow", "api"],
         // `go env -w` 改的设置,之后每次构建都读
-        "go": ["env"],
+        "go": ["env", "get"], "brew": ["bundle", "reinstall", "tap"], "cargo": ["binstall"], "npm": ["clean-install"],
         // 这一层只是前缀,后面还能跟别的子命令:pnpm recursive 在所有子项目里并发跑一条命令,
         // yarn workspace <包> <命令>、yarn global 与 composer global <命令> 各在其作用域里再跑一条;update / upgrade 的别名
         "pnpm": ["up", "recursive", "multi"], "yarn": ["up", "workspace", "global"], "composer": ["global"],

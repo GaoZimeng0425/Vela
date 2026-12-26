@@ -52,6 +52,10 @@ public struct TerminalEnterRule: GateRule {
         bundleID.map(terminalBundleIDs.contains) ?? false
     }
 
+    static func isEditor(_ bundleID: String?) -> Bool {
+        editorBundleIDs.contains(bundleID ?? "")
+    }
+
     /// 打进去的字整个就是命令的地方
     static func isShell(_ bundleID: String?) -> Bool {
         isTerminal(bundleID) && !editorBundleIDs.contains(bundleID ?? "")

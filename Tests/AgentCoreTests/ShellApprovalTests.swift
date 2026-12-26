@@ -10,9 +10,10 @@ struct ShellApprovalTests {
         Verdict(rule, ToolCall(name: "type_text", args: ["text": text]), GateScene(bundleID: bundleID))
     }
 
-    @Test("编辑器打字不过命令归类,回车照旧问", arguments: ["com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92"])
+    @Test("编辑器打字只问踩中高危的,回车照旧问", arguments: ["com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92"])
     func editors(bundleID: String) {
-        #expect(verdict("rm -rf build", in: bundleID) == .pass)
+        #expect(verdict("rm -rf build", in: bundleID) != .pass)
+        #expect(verdict("npm install", in: bundleID) == .pass)
         #expect(verdict(String(repeating: "x", count: 5_000), in: bundleID) == .pass)
         let enter = Verdict(GateChain(rules: [TerminalEnterRule()]), ToolCall(name: "press_key", args: ["key": "enter"]),
                             GateScene(bundleID: bundleID))

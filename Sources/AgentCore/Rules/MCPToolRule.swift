@@ -26,18 +26,33 @@ public struct MCPToolRule: GateRule {
         let scope = plugin.map { "插件「\($0)」的「\(parts.tool)」" } ?? "「\(parts.server)」的工具「\(parts.tool)」"
         let question = plugin.map { "让插件「\($0)」做「\(parts.tool)」?" } ?? "调用 MCP 工具「\(parts.server) / \(parts.tool)」?"
         let kind = GateClass(key: id, scope: scope)
-        return .ask([GateAsk(ruleID: id, kind: kind, always: Self.isHighRisk(parts.tool) ? nil : kind.always,
+        // 名字截短过的看不全,当高危
+        let highRisk = MCPToolName.isShortened(call.name) || Self.isHighRisk(parts.tool)
+        return .ask([GateAsk(ruleID: id, kind: kind, always: highRisk ? nil : kind.always,
                              question: question, detail: "参数:\(arguments)")])
     }
 
-    private static let highRiskWords: Set<String> = [
-        "send", "post", "publish", "delete", "remove", "pay", "purchase", "transfer", "checkout",
+    /// 与 `DangerWords` 对齐,再加改远端、花钱、执行一类。按词头认:`sendmessage`、`deletefile` 这类不分词的也算
+    private static let highRiskWords: [String] = [
+        "send", "post", "publish", "delete", "remove", "pay", "purchase", "transfer", "checkout", "reply", "forward",
+        "submit", "drop", "destroy", "erase", "purge", "trash", "truncate", "uninstall", "merge", "push", "buy",
+        "order", "refund", "charge", "subscribe", "unsubscribe", "discard", "execute",
+    ]
+
+    /// 以上面的词开头、意思无关的
+    private static let lookalikes: Set<String> = ["postgres", "postgresql", "postal", "payload", "dropdown"]
+
+    /// 第一个词是这些的只是在查
+    private static let readingVerbs: Set<String> = [
+        "get", "list", "read", "search", "find", "fetch", "describe", "count",
     ]
 
     /// 工具名按 `_`、`-`、驼峰拆词
     static func isHighRisk(_ tool: String) -> Bool {
         let spaced = tool.replacingOccurrences(of: #"([a-z0-9])([A-Z])"#, with: "$1 $2", options: .regularExpression)
             .replacingOccurrences(of: #"([A-Z]+)([A-Z][a-z])"#, with: "$1 $2", options: .regularExpression)
-        return spaced.lowercased().split { !$0.isLetter }.contains { highRiskWords.contains(String($0)) }
+        let words = spaced.lowercased().split { !$0.isLetter }.map(String.init)
+        if let first = words.first, readingVerbs.contains(first) { return false }
+        return words.contains { word in !lookalikes.contains(word) && highRiskWords.contains(where: word.hasPrefix) }
     }
 }

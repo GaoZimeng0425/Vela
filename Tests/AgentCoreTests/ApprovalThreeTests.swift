@@ -43,7 +43,7 @@ struct ApprovalThreeTests {
         "docker compose run web ls", "docker compose exec web ls", "kubectl exec web -- ls", "docker attach web",
         "dotnet tool install x", "helm plugin install x", "gh extension install o/r", "swift package plugin x",
         "swift package update", "git config core.pager x", "git remote add x y", "git bisect run test.sh",
-        "git submodule foreach git status", "go env -w GOFLAGS=-v", "gh api repos/o/r", "pip wheel x",
+        "git submodule foreach git status", "go env -w GOFLAGS=-v", "pip wheel x",
         "pnpm recursive install", "yarn global add x", "git daemon", "gem server", "git fetch --upload-pack=x",
         "npm --prefix web install",
     ])
@@ -55,7 +55,7 @@ struct ApprovalThreeTests {
         ("git push", "script-push"), ("git push -u origin main", "script-push"), ("git -C d push origin main", "script-push"),
         ("git status", "script"), ("git checkout -b topic", "script"), ("git switch main", "script"),
         ("git stash pop", "script"), ("git reset HEAD", "script"), ("git add -f x", "script"), ("swift build", "script"),
-        ("ls -la", "script"), ("npm run build", "script"), ("npm test", "script"), ("bash x.sh", "script"),
+        ("ls -la", "script"), ("npm run build", "script"), ("npm test", "script"), ("bash x.sh", "script-run"),
         ("swift package resolve", "script"), ("docker ps", "script"), ("grep npm install.md", "script"),
         ("osascript -e 'tell application \"Music\" to play'", "script-ui"),
     ])
@@ -66,7 +66,7 @@ struct ApprovalThreeTests {
     @Test("装包、推送和别的命令连写:两类都要同意过")
     func mixed() {
         #expect(classes("make && git push") == ["script", "script-push"])
-        #expect(classes("python3 x.py; npm install") == ["script", "script-fetch"])
+        #expect(classes("python3 x.py; npm install") == ["script-run", "script-fetch"])
         #expect(classes("cd web && npm install") == ["script-fetch"])
         #expect(classes("npm install 2>&1") == ["script-fetch"])
     }
@@ -162,7 +162,7 @@ struct ApprovalThreeTests {
         for command in ["git status", "swift build", "npm install", "npm ci", "rm a", "rm a"] {
             _ = try await gate.execute(script(command))
         }
-        #expect(approver.asked.map(\.alwaysScope) == ["普通命令", "装软件包、跑下载来的代码", nil, nil])
+        #expect(approver.asked.map(\.alwaysScope) == ["普通命令", "装软件包、跑容器和下载来的代码、改工具设置", nil, nil])
         #expect(state.alwaysRules == ["script", "script-fetch"])
     }
 

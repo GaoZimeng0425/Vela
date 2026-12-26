@@ -48,7 +48,7 @@
 
 ## 3. 命令头(跑脚本的「始终允许」按什么记)
 
-> **2026-12-26 作废(用户定)**:命令头、按整条原文记的做法连代码一起删了。本节里的几张表(装包与下载下来就跑、进容器执行、改全局配置、git 丢弃与改写)还在用,只用来归类:前者是「装软件包、跑下载来的代码」一类,git 丢弃与改写是高危(`CommandTables.swift`,第 9 节)。
+> **2026-12-26 作废(用户定)**:命令头、按整条原文记的做法连代码一起删了。本节里的几张表(装包与下载下来就跑、进容器执行、改全局配置、git 丢弃与改写)还在用,只用来归类:前者是「装软件包、跑容器和下载来的代码、改工具设置」一类,git 丢弃与改写是高危(`CommandTables.swift`,第 9 节)。
 
 一条命令先切成词。**不是「一条简单命令」的没有命令头**——不套用清单,也不给「始终允许」:拆开、转写之后就是另一条命令,面板上看到的管不住它。不算简单命令的有:管道与串联(`|` `&` `;` 换行)、重定向、各种展开(`$`、反引号、反斜杠、`*` `?` `[ ]` `{ }` `~`、命令替换)、括号、注释、排在最前面的变量赋值;引号里只许字面内容:单引号里全是字面;双引号里 shell 还会再解释 `$`、反引号、反斜杠、`!`,带这些的不算(登录 shell 实测 ``echo "A[`whoami`]"`` 会执行——评审抓到的漏洞:只拦 `$` 的时候,`git status "`…`"` 会被当成命令头 `git status`)。词里不经引号也照字面算的只有文字、数字与 `-._/,:@+=`,别的(`%` `!` `^` `#`……)一律当作 shell 会再解释——宁可少给,不可错给。
 
@@ -259,14 +259,16 @@ SBPL 写法(本机 `sandbox-exec -p` 逐一试过:新建、追加、改名、删
    | 高危(每次都问) |
    |---|
    | 点按、快捷键、聊天软件回车:发消息、删除、付款;⇧⌘Q 注销 |
-   | 命令与打进终端的命令:删除或覆盖文件、提权或改系统、改写远端(含 git 丢弃未提交改动、改写历史、删引用)、往外传或碰凭据、看不清做什么 |
-   | 界面脚本里有发送、删除、付款、清空废纸篓、关机重启注销的(认 AppleScript 动词与引号里的按钮名) |
-   | MCP 工具与插件动作:工具名拆词后含 send、post、publish、delete、remove、pay、purchase、transfer、checkout |
+   | 命令与打进终端的命令:删除文件或丢弃改动、提权或改系统、改写远端(含强推、改写历史、删引用)、往外传或碰凭据、看不清做什么(各类认什么见下面的归类表) |
+   | 界面脚本里有发送、删除、付款、清空废纸篓、关机重启注销的(认 AppleScript 动词与引号里的按钮名,含整段包在双引号里写成 `\"名字\"` 的),按回车键(`keystroke return / enter / linefeed`、`key code 36 / 76`),`with administrator privileges` |
+   | MCP 工具与插件动作:工具名拆词后有一个词以 send、post、publish、delete、remove、pay、purchase、transfer、checkout、reply、forward、submit、drop、destroy、erase、purge、trash、truncate、uninstall、merge、push、buy、order、refund、charge、subscribe、unsubscribe、discard、execute 开头(`sendmessage` 这类不分词的也算);第一个词是 get、list、read、search、find、fetch、describe、count 的不算;名字超长被截短、看不全的算 |
 
    | 键 | 范围文案 |
    |---|---|
    | `script` | 普通命令 |
-   | `script-fetch` | 装软件包、跑下载来的代码 |
+   | `script-fetch` | 装软件包、跑容器和下载来的代码、改工具设置 |
+   | `script-run` | 运行脚本文件或代码 |
+   | `script-kill` | 结束进程 |
    | `script-push` | git push(不含强推、删分支) |
    | `script-ui` | 能操作别的应用的脚本 |
    | `terminal-enter` | 在终端里按回车 |
@@ -276,12 +278,24 @@ SBPL 写法(本机 `sandbox-exec -p` 逐一试过:新建、追加、改名、删
    | `mcp-tool:<server>/<工具>` | 这一个工具 |
    | `foreground` | 任何应用的前台操作 |
 
-   - 装包、推送和别的命令连写时,两类都要:不然「始终允许 git push」会连前面的脚本一起放。
+   - 没有高危时,除已归类的那几段外还有别的(含 `$(…)` 里的),连「普通命令」一起问:不然「始终允许 git push」会连前面的脚本一起放。
+   - 命令的归类(总表测试 `RiskTableTests`;取子命令一律先跳过全局选项):
+
+     | 类 | 认什么 |
+     |---|---|
+     | 高危:改远端、外传 | `gh` 的写操作(含 `repo create --push`、`repo sync --force`、`secret`、`ssh-key`、`variable`、`api -XDELETE`);`kubectl apply / drain / scale / replace / patch / delete`;`helm install / upgrade / delete / uninstall`;`docker rmi / push`、`compose down -v`、`build --push`;`aws s3 cp / mv / rm / sync`;`gsutil`、`rclone` 的复制、移动、删除、同步;`terraform`、`vercel`、`wrangler`、`netlify`、`fly` 的 `apply / deploy / destroy`;`git push <地址>`;`curl`、`wget` 参数里带 `$` 变量或命令替换 |
+     | 高危:删除、发送、改系统 | `git reflog expire / delete`、`dropdb`、SQL 的 `truncate`;`git send-email`;`xattr -d com.apple.quarantine`、`defaults rename / import`、`plutil -replace / -insert / -remove`、`PlistBuddy` 的 `Set / Add / Delete`、`brew services start / restart / stop` |
+     | 高危:看不清 | `osascript` 跑脚本文件、`automator`、`shortcuts run`;只给坐标的点击(`cliclick`、`pyautogui`、`CGEvent`、`click at {x, y}`);`git -c alias.…=!…`;`GIT_SSH_COMMAND`、`GIT_EDITOR`、`GIT_PAGER`、`GIT_EXTERNAL_DIFF` 前缀赋值的 git(值是 `cat`、`less`、`true`、`:`、空的不算) |
+     | `script-fetch` | 装包(含 `brew bundle / reinstall / tap`、`go get`、`npm clean-install`、`cargo binstall`、`pip3.12 install`、`yarn --cwd`、编辑器装扩展)、下载下来就跑(含 `deno run 网址`)、进容器执行、`docker compose up / run / exec`、改工具设置 |
+     | `script-run` | shell 与解释器跑文件或内联代码(`bash x.sh`、`python3 x.py`、`node -e`、`./x.sh`、`source`),`env`、`xargs`、`nohup` 包着的一样;`--version`、`--help` 这类只读的不算 |
+     | `script-kill` | `kill`、`pkill`、`killall`(带 `sudo` 的是高危;点名结束 Vela 自己的直接拒) |
+     | `script` 普通命令 | 其余,含 `crontab -l`、`launchctl list / print`、`git remote` 与 `git config --get / --list`、不带写方法与字段的 `gh api`。`grep`、`rg`、`echo`、`cat`、`head`、`tail`、`sed -n`、`git log` 这类只读程序的参数不拿去认危险程序名和 SQL |
+
    - 旧键(命令头、整条原文、应用名、文件夹、`cmd-q`)不兼容、不匹配,设置页照列、可撤。
-   - MCP 与插件:重新加载时定义变了或没了的 server,清单里它名下的键删掉(同名的可能已是另一个东西)。
+   - MCP 与插件:定义变了或没了的 server 与插件,清单里它名下的键删掉(同名的可能已是另一个东西)。
    - 「看不清」指程序名是变量拼的、`eval`、管道进 shell、下载后执行这些。直接写了 `open`(含 `gh --web`、`code`、界面脚本)的那一行放开了 LaunchServices,同一行还有别的代码,或 `open` 的参数带 `$`、反引号、通配符、来自 `xargs`,也归这一类。
    - 「改写远端」含 `gh` 的写操作;解释器代码里起子进程跑 `rm` 归删除。
-   - 落点是终端时,`type_text` 的字也过一遍命令识别,打字那一步就问。
+   - 落点是终端时,`type_text` 的字也过一遍命令识别,打字那一步就问。落点是带集成终端的编辑器时也归类,但分不清打的是代码还是命令,只在某一段的程序名踩中高危时问(SQL、凭据文件名这类全文找词的不算)。
    - 快捷指令与 MCP 工具是别人写的,做什么看不见,所以一个一类。
 6. **高危动作要问**(新规则,前台后台都管,不多调一次模型):
    - 点到的控件名字是发送、删除、付款这类动作。中英文词表,整词匹配:「已发送」「发送记录」「支付宝」不算;「不保存」「放弃更改」算删除。真键鼠打字会先点一下目标,打字指着这种按钮也算。
@@ -313,17 +327,17 @@ SBPL 写法(本机 `sandbox-exec -p` 逐一试过:新建、追加、改名、删
 
 命令识别挡的是误操作和直白的注入,**挡不住存心绕的**。真正的边界要等沙箱(第 6 节)。
 
-- **命令里漏得了的**:解释器里的代码(`python -c`)、脚本文件的内容、先存进变量再用的。`>` 覆盖文件、`mv` / `cp` 盖掉同名文件不算删除覆盖。反过来也会多问:`grep rm 文件` 会当成删除;`git commit -m` 的说明文字不看。
+- **命令里漏得了的**:解释器里的代码与脚本文件的内容(整件算「运行脚本文件或代码」,始终允许过就不再看里面)、先存进变量再用的。`>`、`tee`、`mv`、`cp`、`sed -i` 覆盖文件留在普通命令(全问会问个不停)。反过来也会多问:`make sudo` 这类参数里的词会当成提权;`git commit -m` 的说明文字不看。
 - **没有名字的按钮认不出**:只有图标的、应用不给名字的(如微信里用坐标点「发送」)照旧直通。本机没有现成的文字识别,没有为它加。
 - **浏览器**:网页里按回车发送不问,点网页上叫「发送」的按钮会问。同意按整个浏览器记,不分网站。
 - **确认框**只写「确定」「好」的,点它不问。
 - **终端里已经打好的命令**,再按回车只算「终端里按回车」。
-- **VS Code 与 Cursor 里打字不过命令识别**:认不出字是进了集成终端还是代码,按命令问会乱问;回车那条照旧问。
+- **VS Code 与 Cursor 里打字只认程序名**:认不出字是进了集成终端还是代码;装包、跑脚本这些非高危的不问,回车那条照旧问。写代码时某一行开头正好是 `rm`、`sudo`、`eval` 会多问一次。
 - **派出去的任务第一步就带 show 打开应用**:那条链上还没动过手,按「用户直接要的」放过,前台被拒过也不拦。
 - **MCP server 不在沙箱里**,读得到手机遥控的令牌。
 - **沙箱外早就建好的硬链接**指着令牌文件的,读得到:封读按路径。
 - **借 `open` 出沙箱**:指向 `.app` 的软链接(名字看不出来)认不出。白名单的代价是多问:`python3 -m http.server & open http://localhost:8000` 会多问一类「看不清」。
-- **只读名单**里替人跑程序的参数只认 `git -c / --exec / -x / run / foreach`、`find -exec` 一类、`rg --pre`、`man -P`;`git grep -O`、`sort --compress-program`、`GIT_EDITOR=…`、`env -S` 认不出。
+- **只读名单**里替人跑程序的参数只认 `git -c / --exec / -x / run / foreach`、`find -exec` 一类、`rg --pre`、`man -P`;`git grep -O`、`sort --compress-program`、`env -S` 认不出。
 - **前台判定认引号**:引号里的话、heredoc 正文不算要跑(写进文件再跑、heredoc 喂给解释器的按要跑算);`python -c` 之类代码里拼出来的 `open` 认不出。
 - **聊天软件按 bundle id 认**,只收查得到出处的;表外的当普通应用。
 - **Webhook、定时直接起的任务**各用各的一份同意,设置页「这场对话里」不列。
