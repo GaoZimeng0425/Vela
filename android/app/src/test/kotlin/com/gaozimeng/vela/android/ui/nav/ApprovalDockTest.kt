@@ -141,7 +141,7 @@ class ApprovalDockTest {
         compose.onNode(hasText("没答上,请再试一次") and hasAnyAncestor(hasTestTag(DOCK))).assertIsDisplayed()
     }
 
-    /** 面板升起来的一路上逐帧点「放行」:最后一次挪动过后 0.3 秒,才有第一下算数 */
+    /** 面板升起来的一路上逐帧点「允许」:最后一次挪动过后 0.3 秒,才有第一下算数 */
     @Test
     fun tapsWhileThePanelRisesDoNotCount() {
         val app = VelaAppFixture()

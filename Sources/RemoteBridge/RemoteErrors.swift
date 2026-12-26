@@ -34,7 +34,7 @@ enum RemoteErrorReason: String, Sendable {
     case stepUnavailable = "step_unavailable"
     /// ABORTED:这次放行已结束(别处先答了、超时、运行被停)或请求编号不认识;无副作用
     case approvalResolved = "approval_resolved"
-    /// FAILED_PRECONDITION:这次放行说不清范围,没有「始终允许」;请求仍挂着
+    /// FAILED_PRECONDITION:高危,每次都问,没有「始终允许」;请求仍挂着
     case alwaysNotOffered = "always_not_offered"
     /// INTERNAL:兜底,其余没料到的错,原因在后
     case `internal`

@@ -116,7 +116,7 @@ class ApprovalNotificationSafetyTest : ApprovalNotificationRig() {
         assertEquals("好😀", "好😀".withVisibleMarks())
     }
 
-    /** 先点「放行」还在等解锁,又点了「拒绝」:那次放行不许再发,拒绝没送到也一样 */
+    /** 先点「允许」还在等解锁,又点了「拒绝」:那次「允许」不许再发,拒绝没送到也一样 */
     @Config(sdk = [35])
     @Test
     fun fromAndroid12ALaterDenyCancelsTheAllowThatIsWaitingForTheUnlock() {

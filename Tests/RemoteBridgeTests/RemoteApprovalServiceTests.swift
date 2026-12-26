@@ -181,7 +181,7 @@ struct RemoteApprovalServiceTests {
             $0.taskID = "t-1"
             $0.outcome = outcome
             $0.decision = decision
-            $0.text = "已在手机上放行"
+            $0.text = "已在手机上允许"
         }
     }
 
@@ -421,6 +421,6 @@ struct RemoteApprovalServiceTests {
             Issue.record("第二笔应是 resolved"); return
         }
         #expect(resolved.requestID == "r-1" && resolved.outcome == .answered && resolved.decision == .allow)
-        #expect(resolved.text == "已在手机上放行")
+        #expect(resolved.text == "已在手机上允许")
     }
 }

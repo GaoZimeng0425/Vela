@@ -272,7 +272,7 @@ public nonisolated struct Vela_Remote_V1_ApprovalResolved: Sendable {
   /// 答了的(ANSWERED、ANSWERED_ON_MAC)是哪一个;超时、运行被停与撤下为 UNSPECIFIED(都没有执行)
   public var decision: Vela_Remote_V1_ApprovalDecision = .unspecified
 
-  /// Mac 写好的一句结局,如「已在 Mac 上放行」「超时按拒绝」;卡上直接显示
+  /// Mac 写好的一句结局,如「已在 Mac 上允许」「超时按拒绝」;卡上直接显示
   public var text: String = String()
 
   public var unknownFields = SwiftProtobuf.UnknownStorage()

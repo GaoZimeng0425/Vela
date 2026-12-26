@@ -197,7 +197,6 @@ internal val longCommand =
         "  mv -n \"\$f\" \"归档/\$y/\"",
         "done",
         "find . -name '*.dmg' -mtime +30 -print",
-        "find . -name '*.dmg' -mtime +30 -delete",
         "du -sh 归档",
         "ls -la 归档",
     ).joinToString("\n")
@@ -211,7 +210,7 @@ internal fun ApprovalLongCommandPreview() {
             card =
             card(
                 "req-6",
-                question = "要整理下载目录:按月归档 PDF、删掉一个月前的安装包,可以吗?",
+                question = "要整理下载目录:按月归档 PDF、列出一个月前的安装包,可以吗?",
                 command = longCommand,
                 alwaysScope = "「始终允许」以后不再问:普通命令",
             ),

@@ -16,7 +16,7 @@ import com.gaozimeng.vela.android.proto.ApprovalDecision
  * 取消、出错(且还锁着)、超时、页被重建都不发,并在通知上说;等解锁时又点了别的按钮,这次作废。
  *
  * 不管点的时候锁没锁着,能直接发的只有横幅那一行放得下整条命令、又没有看不见的字符的;
- * 别的改开 App 到那张卡,看全了再放行。
+ * 别的改开 App 到那张卡,看全了再点「允许」。
  */
 class ApprovalUnlockActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())

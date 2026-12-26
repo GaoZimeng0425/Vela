@@ -88,7 +88,7 @@ class ApprovalOnCardsTest {
         compose.onNodeWithText("已允许").assertIsDisplayed()
         // 留在「等你」那一节原处,只是不再计数
         compose.onNodeWithText("等你").assertIsDisplayed()
-        // 撤回的那几秒里徽标不再写「等放行」,和「已放行」不打架
+        // 撤回的那几秒里徽标不再写「等放行」,和「已允许」不打架
         compose.onNodeWithText("等放行").assertDoesNotExist()
         compose.onNodeWithText("刚允许").assertIsDisplayed()
         shoot("NowPanelAllowedUndoable")

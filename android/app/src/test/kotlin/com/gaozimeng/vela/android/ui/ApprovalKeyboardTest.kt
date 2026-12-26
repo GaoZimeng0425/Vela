@@ -44,7 +44,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowToast
 
-/** 整条命令没摆在眼前就点不到「放行」:键盘升着放不下、底部那一叠让开键盘、叠着时命令滚出去了的那张 */
+/** 整条命令没摆在眼前就点不到「允许」:键盘升着放不下、底部那一叠让开键盘、叠着时命令滚出去了的那张 */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [30], qualifiers = "w360dp-h640dp-port-xhdpi", fontScale = 1.3f)

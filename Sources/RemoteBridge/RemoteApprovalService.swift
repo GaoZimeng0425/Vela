@@ -89,7 +89,7 @@ public final class RemoteApprovalService: Vela_Remote_V1_ApprovalService.SimpleS
         case .notPending:
             throw remoteRejection(.approvalResolved, detail: "这次放行已结束(别处先答了、超时、运行被停)或编号不认识,无副作用")
         case .alwaysNotOffered:
-            throw remoteRejection(.alwaysNotOffered, detail: "这次放行说不清范围,没有「始终允许」;请求仍挂着")
+            throw remoteRejection(.alwaysNotOffered, detail: "高危,每次都问,没有「始终允许」;请求仍挂着")
         }
     }
 

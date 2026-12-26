@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.time.Duration
 
-/** 点放行后卡收成「已放行 · 撤回」:撤回放回来,3 秒到了才发 */
+/** 点「允许」后卡收成「已允许 · 撤回」:撤回放回来,3 秒到了才发 */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w360dp-h760dp-port-xhdpi")

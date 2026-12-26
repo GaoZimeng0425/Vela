@@ -102,7 +102,12 @@ class ApprovalCardTest {
 
     @Test
     @Config(qualifiers = "w320dp-h760dp-port-xhdpi", fontScale = 1.3f)
-    fun labelsStayWholeOnANarrowPhone() = assertEveryLabelOnOneLine()
+    fun labelsStayWholeOnANarrowPhone() {
+        assertEveryLabelOnOneLine()
+        val deny = compose.onNodeWithText("拒绝").getUnclippedBoundsInRoot()
+        val allow = compose.onNodeWithText("允许").getUnclippedBoundsInRoot()
+        assertTrue("这个屏宽与字号应是一粒一行", deny.bottom <= allow.top)
+    }
 
     @Test
     @Config(qualifiers = "w360dp-h760dp-port-xhdpi", fontScale = 1.5f)
@@ -123,6 +128,11 @@ class ApprovalCardTest {
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             assertEquals("「$label」折行了", 1, layouts.single().lineCount)
             assertTrue(compose.onNodeWithText(label).getUnclippedBoundsInRoot().height >= 48.dp)
+        }
+        // 放不下时一粒一行,次序不变:拒绝在上、始终允许居中、允许在下
+        val spots = LABELS.map { compose.onNodeWithText(it).getUnclippedBoundsInRoot() }
+        if (spots.first().top != spots.last().top) {
+            spots.zipWithNext().forEach { (above, below) -> assertTrue("上下次序乱了:$spots", above.bottom <= below.top) }
         }
     }
 
@@ -156,6 +166,7 @@ class ApprovalCardTest {
         show()
         val deny = compose.onNodeWithText("拒绝").getUnclippedBoundsInRoot()
         val allow = compose.onNodeWithText("允许").getUnclippedBoundsInRoot()
+        assertEquals("两粒应在同一行", deny.top.value, allow.top.value, 1f)
         assertEquals(deny.width.value, allow.width.value, 1f)
         assertTrue("按钮只有 ${deny.width} 宽", deny.width > 120.dp)
     }
