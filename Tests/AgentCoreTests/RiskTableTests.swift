@@ -34,6 +34,7 @@ struct RiskTableTests {
         (#"osascript -e 'tell application "System Events" to keystroke "c" using command down' -e 'return the clipboard'"#, "script-ui"),
         (#"osascript -e 'tell application "System Events" to keystroke "press enter to continue"'"#, "script-ui"),
         (#"osascript -e 'tell application "System Events" to keystroke theText & linefeed'"#, "high"),
+        (#"osascript -e 'tell application "System Events" to keystroke (the clipboard) & return'"#, "high"),
         (#"osascript -e "tell application \"System Events\" to keystroke \"ok\" & return""#, "high"),
         (#"osascript -e "tell application \"System Events\" to tell process \"Mail\" to click button \"发送\" of window 1""#, "high"),
         (#"osascript -e "tell application \"System Events\" to click button \"删除\" of window 1""#, "high"),
