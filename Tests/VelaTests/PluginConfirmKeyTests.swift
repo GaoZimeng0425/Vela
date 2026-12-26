@@ -40,6 +40,8 @@ struct PluginConfirmKeyTests {
     func commandComesFirst() {
         #expect(PluginDialogSections.order(reviewing: true).first == .command)
         #expect(!PluginDialogSections.order(reviewing: false).contains(.command))
+        #expect(PluginDialogSections.commandTitle(1) == "会一直运行")
+        #expect(PluginDialogSections.commandTitle(2) == "会一直运行(共 2 条命令)")
     }
 
     private func pressReturn(confirmsOnReturn: Bool, failure: String?, expected: Int) async throws {

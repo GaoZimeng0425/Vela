@@ -115,6 +115,11 @@ struct PluginDialogSections: View {
         }
     }
 
+    /// 不止一条的写明条数:第一条后面能挂上很长一串,看不出底下还有
+    static func commandTitle(_ count: Int) -> String {
+        count > 1 ? "会一直运行(共 \(count) 条命令)" : "会一直运行"
+    }
+
     @ViewBuilder private var commandSection: some View {
         if !plugin.commands.isEmpty {
             Section {
@@ -125,7 +130,7 @@ struct PluginDialogSections: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } header: {
-                Text("会一直运行")
+                Text(Self.commandTitle(plugin.commands.count))
             } footer: {
                 SectionFooter("以你的身份运行,能读你的文件、能上网,也看得到别的插件的密钥。"
                     + "Vela 挡住它改 Vela 的配置、密钥目录和登录启动项,也不让它录音、用摄像头、录屏。")
