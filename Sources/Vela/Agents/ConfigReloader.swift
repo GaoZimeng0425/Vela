@@ -79,7 +79,7 @@ final class ConfigReloader {
         let skillsDirectory = parts.skillsDirectory
         // 读盘放后台,不卡主线程
         let (agents, skills) = await Task.detached {
-            (AgentProfileStore.load(from: agentsDirectory), SkillLibrary.load(from: skillsDirectory))
+            (AgentProfileStore.load(from: agentsDirectory), SkillLibrary.loadFiles(from: skillsDirectory))
         }.value
         applied = agents
         agents.problems.forEach { DebugLog.write("Agent 配置:\($0)") }

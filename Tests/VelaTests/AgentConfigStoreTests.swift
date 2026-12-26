@@ -253,7 +253,7 @@ struct AgentConfigStoreTests {
 
         try store.createSkill(name: " commit-style ")
         let file = store.skillsDirectory.appendingPathComponent("commit-style.md")
-        let loaded = SkillLibrary.load(from: store.skillsDirectory)
+        let loaded = SkillLibrary.loadFiles(from: store.skillsDirectory)
         let skill = try #require(loaded.skill(named: "commit-style"))
         #expect(skill.file.lastPathComponent == "commit-style.md" && !skill.description.isEmpty && !skill.body.isEmpty
             && loaded.problems.isEmpty)
@@ -277,12 +277,12 @@ struct AgentConfigStoreTests {
         let pack = store.skillsDirectory.appendingPathComponent("pack", isDirectory: true)
         try FileManager.default.createDirectory(at: pack, withIntermediateDirectories: true)
         try Data(skillText.utf8).write(to: pack.appendingPathComponent("SKILL.md"))
-        let loaded = SkillLibrary.load(from: store.skillsDirectory)
+        let loaded = SkillLibrary.loadFiles(from: store.skillsDirectory)
         try store.deleteSkill(try #require(loaded.skill(named: "loose")))
         try store.deleteSkill(try #require(loaded.skill(named: "pack")))
         let expected = [store.skillsDirectory.appendingPathComponent("loose.md").path, pack.path].map(plain)
         #expect(trash.paths.map(plain) == expected)
-        #expect(SkillLibrary.load(from: store.skillsDirectory).skills.isEmpty)
+        #expect(SkillLibrary.loadFiles(from: store.skillsDirectory).skills.isEmpty)
     }
 
     // MARK: - 事件的中文名
