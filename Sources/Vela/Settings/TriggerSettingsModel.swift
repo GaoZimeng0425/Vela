@@ -92,8 +92,11 @@ final class TriggerSettingsModel: ObservableObject {
         await save(storing: names) { _ in config }
     }
 
-    /// 各定时项上次响的时刻
-    var lastRang: [String: Date] { triggers.scheduleSnapshot().lastRang }
+    /// 各定时项处理到哪了
+    var history: [String: ScheduleHistory] { triggers.scheduleSnapshot().history }
+
+    /// 文件没被采用时手里是上一份:一键的暂停 / 继续不写回去,免得盖掉用户正在改的
+    var canTogglePause: Bool { load.origin != .previous }
 
     private func saving(_ work: () async -> Result<TriggerConfigLoad, TriggerConfigSaveError>)
         async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {

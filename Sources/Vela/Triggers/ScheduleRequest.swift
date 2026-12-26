@@ -5,7 +5,7 @@ import Foundation
 /// 类型不用 `schedule.` 前缀:那是到点事件,`schedule.*` 会路由给主 Agent。
 enum ScheduleRequest: Sendable, Equatable {
     case create(ScheduleTrigger)
-    /// 没给的字段不改;给了时间表就整个换掉
+    /// 没给的字段不改;给了时间表就换掉,只给时刻的沿用原来的周几或日期(`ScheduleSpec.applied`)
     case update(name: String, title: String?, instruction: String?, spec: ScheduleSpec?)
     case setPaused(name: String, paused: Bool)
     case delete(name: String)
@@ -138,18 +138,23 @@ enum ScheduleChange {
     /// 成功带 nil = 已经是请求要的样子,不用写。`redelivered`:上次进程收下、没回执就退出的那条又投了一遍,
     /// 改动可能已经写进去了,认得出是同一件就当成功
     static func apply(_ request: ScheduleRequest, to config: TriggerConfig, now: Date, calendar: Calendar,
-                      redelivered: Bool) -> Result<TriggerConfig?, ScheduleRefusal> {
+                      redelivered: Bool, history: [String: ScheduleHistory] = [:]) -> Result<TriggerConfig?, ScheduleRefusal> {
         let index = config.schedules.firstIndex { $0.name == request.name }
         let over = { (spec: ScheduleSpec) in spec.nextSlot(after: now, calendar: calendar) == nil }
         let passed = "那个时刻已经过了"
+        let finished = { (item: ScheduleTrigger) in
+            ScheduleStatus.isFinished(item, history: history[item.name], now: now, calendar: calendar)
+        }
         var updated = config
         if case .create(let item) = request {
             if let index {
                 // 重投的,或同一件又交了一次:内容一模一样就当建好了
-                return config.schedules[index] == item ? .success(nil) : refuse("已经有叫「\(item.name)」的定时了")
+                if config.schedules[index] == item { return .success(nil) }
+                // 结束了的一次性项只是还留在清单里,同名的直接顶掉它
+                if !finished(config.schedules[index]) { return refuse("已经有叫「\(item.name)」的定时了") }
             }
             if over(item.spec) { return refuse(passed) }
-            updated.schedules.append(item)
+            if let index { updated.schedules[index] = item } else { updated.schedules.append(item) }
             return .success(updated)
         }
         guard let index else {
@@ -168,11 +173,11 @@ enum ScheduleChange {
         case .setPaused(_, let paused):
             item.paused = paused
             unchanged = paused ? "它已经是暂停的" : "它本来就没有暂停"
-            if old.paused, !paused, over(old.spec) { return refuse("\(passed),继续了也不会响;要用就改时间") }
+            if old.paused, !paused, finished(old) { return refuse("\(passed),继续了也不会响;要用就改时间") }
         case .update(_, let title, let instruction, let spec):
             item.title = title ?? item.title
             item.instruction = instruction ?? item.instruction
-            item.spec = spec ?? item.spec
+            item.spec = spec?.applied(over: old.spec) ?? item.spec
             unchanged = "和现在一样,没有改动"
             if item.spec != old.spec, over(item.spec) { return refuse(passed) }
         }

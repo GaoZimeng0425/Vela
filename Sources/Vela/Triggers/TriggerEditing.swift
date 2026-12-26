@@ -117,9 +117,12 @@ struct ScheduleDraft: Equatable {
     var unit: Unit
     /// 「一次」的那一天
     var day: ScheduleDay
+    /// 打开表单时的时间表;新加的是 nil
+    private let originalSpec: ScheduleSpec?
 
-    init(existing: ScheduleTrigger? = nil, today: ScheduleDay = ScheduleDay(Date(), calendar: .current)) {
-        day = today
+    init(existing: ScheduleTrigger? = nil, now: Date = Date(), calendar: Calendar = .current) {
+        originalSpec = existing?.spec
+        day = ScheduleDay(now, calendar: calendar)
         original = existing?.name
         name = existing?.name ?? ""
         title = existing?.title ?? ""
@@ -155,6 +158,17 @@ struct ScheduleDraft: Equatable {
             countText = "30"
             unit = .minutes
         }
+        // 原来不是一次性的:日期默认取这个时刻下一次到的那天,换到「一次」时不落在过去
+        if existing?.spec.isOnce != true,
+           let next = ScheduleSpec.daily(hour: hour, minute: minute, weekdays: []).nextSlot(after: now, calendar: calendar) {
+            day = ScheduleDay(next, calendar: calendar)
+        }
+    }
+
+    /// 时间表改了却没有下一次(一次性的时刻已经过了):不能存。没动时间的已结束项照样能改别的
+    func timeProblems(now: Date, calendar: Calendar) -> [String] {
+        guard let spec, spec != originalSpec, spec.isOnce, spec.nextSlot(after: now, calendar: calendar) == nil else { return [] }
+        return ["这个时刻已经过了,不会响:改成将来的时刻"]
     }
 
     var trimmedTitle: String? {

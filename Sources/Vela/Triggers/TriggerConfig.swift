@@ -15,7 +15,9 @@ import Session
 ///   ],
 ///   "schedules": [
 ///     { "name": "brief", "title": "早报", "instruction": "整理今天的日程", "at": "09:00", "weekdays": [1, 2, 3, 4, 5] },
-///     { "name": "inbox", "instruction": "看一眼收件箱", "every": "30m" }
+///     { "name": "inbox", "instruction": "看一眼收件箱", "every": "30m" },
+///     { "name": "call", "instruction": "提醒回电话", "at": "15:00", "date": "2026-12-27" }  // 只响这一次
+///     // 每一项另可带 "paused": true(暂停)、"by": "agent"(Vela 建的,程序写的)
 ///   ]
 /// }
 /// ```

@@ -219,13 +219,15 @@ final class TriggerSources: @unchecked Sendable {
     /// 定时请求(ADR-0046):现读文件、改、写回并换给定时源。nil = 做成了(或本来就是这样),否则是原因。
     /// 文件没被采用时不写:手里是上一份,写回去会盖掉用户手改的
     func perform(_ request: ScheduleRequest, redelivered: Bool) async -> String? {
+        let history = await scheduleSnapshot().history
         let result = await saving { [self] in
             let outcome = reloader.reloadForRewrite()
             take(outcome)
             guard let load = outcome.triggers, load.origin != .previous else {
                 return .failure(.refused(["\(reloader.triggers.fileName) 有错、没有采用,没有写:"] + (outcome.triggers?.problems ?? [])))
             }
-            switch ScheduleChange.apply(request, to: load.config, now: now(), calendar: calendar, redelivered: redelivered) {
+            switch ScheduleChange.apply(request, to: load.config, now: now(), calendar: calendar, redelivered: redelivered,
+                                        history: history) {
             case .failure(let refusal): return .failure(.refused([refusal.reason]))
             case .success(nil): return .success(outcome)
             case .success(let config?): return write(config, storing: [])
@@ -241,7 +243,7 @@ final class TriggerSources: @unchecked Sendable {
     @MainActor
     func scheduleSnapshot() -> ScheduleSnapshot {
         let load = latestLoad() ?? TriggerConfigLoad(config: reloader.triggers.current, origin: .none, problems: [])
-        return ScheduleSnapshot(load: load, lastRang: schedule.lastRang)
+        return ScheduleSnapshot(load: load, history: schedule.history)
     }
 
     /// 用户点了「存进钥匙串」:现读文件,把明文的都搬进去。不拿最近一次的结果(`latestLoad`)当文件此刻的内容:

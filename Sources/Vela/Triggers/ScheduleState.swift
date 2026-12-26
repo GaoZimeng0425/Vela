@@ -1,6 +1,14 @@
 import Foundation
 import Session
 
+/// 一项处理到哪了
+struct ScheduleHistory: Sendable, Equatable {
+    /// 最近一次处理掉的点(发出的,或错过太久作罢的)
+    var lastFired: Date?
+    /// 最近一次真的发出去的点
+    var lastRang: Date?
+}
+
 /// 定时的小状态文件(`~/.vela/schedule-state.json`,与 triggers.json 同目录,随其余数据一起迁移):
 /// 每个定时项「第一次见到」的时刻(这之前的点不补)与最近一次发出(或因错过太久作罢)的点。
 /// 时间表改了(指纹变了)当新的一项重记「第一次见到」。配置里去掉的项一并删掉,再加回来也从那时起算。
@@ -42,16 +50,18 @@ final class ScheduleState {
         }
     }
 
-    /// 按当前配置对一遍:新的、时间表改了的记「第一次见到 = now」,去掉的删掉
+    /// 按当前配置对一遍:新的、时间表改了的记「第一次见到 = now」,去掉的删掉。暂停的也删(继续时从那一刻起算,
+    /// 不补暂停期间的点);处理过的一次性项例外,留着记录,免得再响一次
     func sync(_ schedules: [ScheduleTrigger], now: Date) {
         var next: [String: Entry] = [:]
         for item in schedules {
             let fingerprint = item.spec.fingerprint
-            if let old = entries[item.name], old.spec == fingerprint {
-                next[item.name] = old
-            } else {
-                next[item.name] = Entry(spec: fingerprint, firstSeen: now, lastFired: nil)
+            let old = entries[item.name].flatMap { $0.spec == fingerprint ? $0 : nil }
+            if item.paused {
+                if let old, old.lastFired != nil, item.spec.isOnce { next[item.name] = old }
+                continue
             }
+            next[item.name] = old ?? Entry(spec: fingerprint, firstSeen: now, lastFired: nil)
         }
         guard next != entries else { return }
         entries = next
@@ -74,8 +84,9 @@ final class ScheduleState {
         return true
     }
 
-    /// 各项上次响的点
-    var lastRang: [String: Date] { entries.compactMapValues(\.lastRang) }
+    var history: [String: ScheduleHistory] {
+        entries.mapValues { ScheduleHistory(lastFired: $0.lastFired, lastRang: $0.lastRang) }
+    }
 
     /// `rang`:这个点发出去了(false = 错过太久作罢)
     func markHandled(_ name: String, slot: Date, rang: Bool = true) {

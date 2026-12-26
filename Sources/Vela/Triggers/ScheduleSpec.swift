@@ -13,6 +13,21 @@ enum ScheduleSpec: Sendable, Equatable {
     /// 只响一次:这一天的 hour:minute
     case once(ScheduleDay, hour: Int, minute: Int)
 
+    var isOnce: Bool {
+        if case .once = self { true } else { false }
+    }
+
+    /// 改时间时只给了时刻(读出来是不限周几的「每天」):沿用原来的周几或那一天;原来是每隔的就成每天。
+    /// 要从限周几改成每天,把七天都写上
+    func applied(over old: ScheduleSpec) -> ScheduleSpec {
+        guard case .daily(let hour, let minute, let weekdays) = self, weekdays.isEmpty else { return self }
+        return switch old {
+        case .daily(_, _, let kept): .daily(hour: hour, minute: minute, weekdays: kept)
+        case .once(let day, _, _): .once(day, hour: hour, minute: minute)
+        case .every: self
+        }
+    }
+
     static let minimumMinutes = 5
     static let maximumMinutes = 24 * 60
 

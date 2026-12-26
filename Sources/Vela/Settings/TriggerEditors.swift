@@ -161,7 +161,9 @@ struct ScheduleEditor: View {
     }
 
     private var candidate: TriggerConfig { draft.applying(to: model.config) }
-    private var problems: [String] { TriggerConfig.fileProblems(candidate) + failure }
+    private var problems: [String] {
+        TriggerConfig.fileProblems(candidate) + draft.timeProblems(now: Date(), calendar: .current) + failure
+    }
 
     private static func weekday(_ day: Int) -> String {
         ["一", "二", "三", "四", "五", "六", "日"][day - 1]
@@ -241,6 +243,9 @@ struct ScheduleEditor: View {
 
     private func save() async {
         let draft = draft
+        // 表单开着的工夫时刻可能过去了,按下保存这一刻再查
+        let late = draft.timeProblems(now: Date(), calendar: .current)
+        guard late.isEmpty else { return failure = late }
         switch await model.save({ draft.applying(to: $0) }) {
         case .success: dismiss()
         case .failure(let error): failure = error.texts

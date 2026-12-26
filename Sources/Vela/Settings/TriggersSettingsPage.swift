@@ -51,8 +51,6 @@ private struct TriggerSettingsForm: View {
 
     @State private var editor: Editor?
     @State private var removal: Removal?
-    /// 「下次」「已结束」按它算:每分钟走一下
-    @State private var now = Date()
 
     var body: some View {
         Form {
@@ -99,7 +97,7 @@ private struct TriggerSettingsForm: View {
 
             Section {
                 ForEach(model.config.schedules, id: \.name) { schedule in
-                    ScheduleRow(schedule: schedule, lastRang: model.lastRang[schedule.name], now: now,
+                    ScheduleRow(schedule: schedule, history: model.history[schedule.name], canTogglePause: model.canTogglePause,
                                 togglePause: { togglePause(of: schedule) },
                                 edit: { editor = .schedule(schedule) },
                                 remove: { removal = Removal(list: .schedules, name: schedule.name, title: schedule.title ?? schedule.name) })
@@ -146,11 +144,7 @@ private struct TriggerSettingsForm: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear {
-            now = Date()
-            model.refresh()
-        }
-        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { now = $0 }
+        .onAppear { model.refresh() }
         .sheet(item: $editor) { editor in
             switch editor {
             case .listener: ListenerEditor(model: model)
@@ -226,30 +220,33 @@ private struct WebhookRow: View {
 
 private struct ScheduleRow: View {
     let schedule: ScheduleTrigger
-    let lastRang: Date?
-    let now: Date
+    let history: ScheduleHistory?
+    /// triggers.json 没被采用时不给一键改
+    let canTogglePause: Bool
     let togglePause: () -> Void
     let edit: () -> Void
     let remove: () -> Void
 
-    /// 第二行:Vela 建的、下次 / 已暂停 / 已结束、上次
-    private var status: String {
-        ((schedule.byAgent ? ["Vela 建的"] : [])
-            + ScheduleStatus.parts(schedule, lastRang: lastRang, now: now, calendar: .current)).joined(separator: " · ")
-    }
-
-    /// 一次性的过了时刻,暂停与继续都没有意义
-    private var canToggle: Bool {
-        schedule.spec.nextSlot(after: now, calendar: .current) != nil
-    }
-
     var body: some View {
-        SettingsRow(title: schedule.title ?? schedule.name,
-                    detail: "\(schedule.name) · \(schedule.spec.summary)\n\(status)",
-                    note: schedule.instruction, edit: edit, remove: remove) {
-            if canToggle {
+        // 「下次」「已结束」按此刻算:每个整分钟走一下。起点固定,页面重绘不会把它重置
+        TimelineView(.periodic(from: Date(timeIntervalSinceReferenceDate: 0), by: 60)) { _ in
+            row(now: Date())
+        }
+    }
+
+    private func row(now: Date) -> some View {
+        // 第二行:Vela 建的、下次 / 已暂停 / 已结束、上次
+        let status = ((schedule.byAgent ? ["Vela 建的"] : [])
+            + ScheduleStatus.parts(schedule, history: history, now: now, calendar: .current)).joined(separator: " · ")
+        // 一次性的完了,暂停与继续都没有意义
+        let finished = ScheduleStatus.isFinished(schedule, history: history, now: now, calendar: .current)
+        return SettingsRow(title: schedule.title ?? schedule.name,
+                           detail: "\(schedule.name) · \(schedule.spec.summary)", status: status,
+                           note: schedule.instruction, edit: edit, remove: remove) {
+            if !finished {
                 Button(schedule.paused ? "继续" : "暂停", action: togglePause)
                     .controlSize(.small)
+                    .disabled(!canTogglePause)
             }
         }
     }

@@ -170,6 +170,27 @@ struct ScheduleToolsFlowTests {
         await finish(rig)
     }
 
+    @Test("改只给时刻沿用周几;建与改算出来没有下一次的当场回绝,不发事件")
+    func toolTimes() async throws {
+        let existing = #"{"schedules": [{"name": "work", "instruction": "做", "at": "09:00", "weekdays": [1, 2, 3, 4, 5]}]}"#
+        let rig = try await makeRig(main: Model([]), existing: existing)
+        func run(_ name: String, _ args: [String: String]) async throws -> ToolResult {
+            try await rig.tools.execute(ToolCall(name: name, args: args))
+        }
+        let past = ["at": "09:00", "date": "today"]
+        for (name, base) in [("schedule_create", ["name": "a", "title": "甲", "instruction": "做"]),
+                             ("schedule_edit", ["name": "work", "action": "update"])] {
+            var args = base
+            args.merge(past) { $1 }
+            let result = try await run(name, args)
+            #expect(result.ok == false && result.detail.contains("已经过了"), "\(name):\(result.detail)")
+        }
+        #expect(try rig.store.events(ofType: "scheduling.*").events.isEmpty)
+        // 没有产出句柄交不出去,但时刻这一步过了
+        #expect(try await run("schedule_edit", ["name": "work", "action": "update", "at": "10:00"]).detail.contains("没有交出去"))
+        await finish(rig)
+    }
+
     @Test("参数不成形当场失败;list 第一行是现在,view 带任务说明全文")
     func toolTexts() async throws {
         let existing = #"{"schedules": [{"name": "water", "title": "喝水", "instruction": "第一行\n第二行", "at": "09:00", "paused": true}]}"#

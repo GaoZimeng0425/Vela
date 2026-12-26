@@ -124,6 +124,8 @@ struct ShortField: View {
 struct SettingsRow<Extra: View>: View {
     let title: String
     let detail: String
+    /// 细节与说明之间的一行人话(定时的状态),用说明那种字体
+    let status: String?
     let note: String?
     var edit: (() -> Void)?
     var remove: (() -> Void)?
@@ -133,10 +135,11 @@ struct SettingsRow<Extra: View>: View {
         self.init(title: title, detail: detail, note: note, edit: edit, remove: remove) { EmptyView() }
     }
 
-    init(title: String, detail: String, note: String?, edit: (() -> Void)?, remove: (() -> Void)?,
+    init(title: String, detail: String, status: String? = nil, note: String?, edit: (() -> Void)?, remove: (() -> Void)?,
          @ViewBuilder extra: @escaping () -> Extra) {
         self.title = title
         self.detail = detail
+        self.status = status
         self.note = note
         self.edit = edit
         self.remove = remove
@@ -151,6 +154,11 @@ struct SettingsRow<Extra: View>: View {
                     .font(DesignTokens.Typography.monoCaption)
                     .foregroundStyle(SurfaceColors.secondaryText)
                     .textSelection(.enabled)
+                if let status {
+                    Text(status)
+                        .font(DesignTokens.Typography.caption)
+                        .foregroundStyle(SurfaceColors.secondaryText)
+                }
                 if let note, !note.isEmpty {
                     Text(note)
                         .font(DesignTokens.Typography.caption)

@@ -67,9 +67,8 @@ final class ScheduleSource {
     /// 换配置(启动与 triggers.json 变了):对一遍状态,再看一遍
     @discardableResult
     func update(_ schedules: [ScheduleTrigger]) -> Task<Void, Never> {
-        // 暂停的不看,状态随之清掉:继续时从那一刻重新起算,不补暂停期间的点
         items = schedules.filter { !$0.paused }
-        state.sync(items, now: now())
+        state.sync(schedules, now: now())
         return refresh()
     }
 
@@ -85,8 +84,13 @@ final class ScheduleSource {
         return task
     }
 
-    /// 各项上次响的时刻
-    var lastRang: [String: Date] { state.lastRang }
+    /// 各项处理到哪了
+    var history: [String: ScheduleHistory] { state.history }
+
+    /// 一次性的处理过就完了:换了时区那个时刻又到了也不再响
+    private func isSpent(_ item: ScheduleTrigger) -> Bool {
+        item.spec.isOnce && state.history[item.name]?.lastFired != nil
+    }
 
     /// 停:撤掉定时器,之后不再看
     func stop() {
@@ -101,7 +105,7 @@ final class ScheduleSource {
         var handedAny = false
         for item in items {
             // 前面几项交 hub 时配置可能换了:每项开头与交出后都核对它仍在当前配置里
-            guard items.contains(item) else { continue }
+            guard items.contains(item), !isSpent(item) else { continue }
             if state.forgetIfAhead(item.name, now: time, by: Self.grace) {
                 DebugLog.write("定时 \(item.name) 的状态比现在晚 6 小时以上(系统时间被往回拨过?),从现在重新起算")
             }
@@ -137,7 +141,7 @@ final class ScheduleSource {
         }
         retries = stillRefused
         // 下一个点按本遍开始的时刻算:交付期间越过的点(已不晚于现在)让闹钟立即再看一遍,照样补发
-        let nextSlot = items.compactMap { $0.spec.nextSlot(after: time, calendar: calendar) }.min()
+        let nextSlot = items.filter { !isSpent($0) }.compactMap { $0.spec.nextSlot(after: time, calendar: calendar) }.min()
         var next = ([nextSlot].compactMap { $0 } + stillRefused.values.map(\.at)).min()
         // 防线(正常不可达,只防 nextSlot 算错):闹钟不晚于本遍开始、这一遍又什么都没交出去——再看也还是这样,
         // 立即到点会空转;拨到一分钟后

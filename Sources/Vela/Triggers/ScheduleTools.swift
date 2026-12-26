@@ -6,8 +6,8 @@ import Session
 /// 定时工具看到的当前情况
 struct ScheduleSnapshot: Sendable {
     let load: TriggerConfigLoad
-    /// 各项上次响的时刻(状态文件里有的)
-    let lastRang: [String: Date]
+    /// 各项处理到哪了(状态文件里有的)
+    let history: [String: ScheduleHistory]
 }
 
 /// 主 Agent 的四个定时工具(ADR-0046):列、看直接读当前配置;建、改、删只发请求事件,定时那一方收下就返回,
@@ -48,7 +48,7 @@ struct ScheduleTools: ToolExecuting {
         let items = current.load.config.schedules
         lines += items.isEmpty ? ["还没有定时。"] : items.map { item in
             ([item.name, item.title ?? item.name, item.spec.summary]
-                + ScheduleStatus.parts(item, lastRang: current.lastRang[item.name], now: time, calendar: calendar)
+                + ScheduleStatus.parts(item, history: current.history[item.name], now: time, calendar: calendar)
                 + [Self.author(item)]).joined(separator: " | ")
         }
         return .success(lines.joined(separator: "\n"))
@@ -60,7 +60,7 @@ struct ScheduleTools: ToolExecuting {
             return .failure("没有叫「\(text(call, "name") ?? "")」的定时(用 schedule_list 看有哪些)")
         }
         let lines = ["名字:\(item.name)", "标题:\(item.title ?? "(没有)")", "时间表:\(item.spec.summary)",
-                     ScheduleStatus.parts(item, lastRang: current.lastRang[name], now: now(), calendar: calendar).joined(separator: ","),
+                     ScheduleStatus.parts(item, history: current.history[name], now: now(), calendar: calendar).joined(separator: ","),
                      "谁建的:\(Self.author(item))", "任务说明:\(item.instruction)"]
         return .success(lines.joined(separator: "\n"))
     }
@@ -81,6 +81,7 @@ struct ScheduleTools: ToolExecuting {
         case .failure(let refusal): return .failure(refusal.reason)
         case .success(nil): return .failure("缺时间:给 at(可带 weekdays 或 date)、every、delay_minutes 其中一种")
         case .success(let spec?):
+            guard spec.nextSlot(after: now(), calendar: calendar) != nil else { return Self.past }
             let item = ScheduleTrigger(name: name, title: title, instruction: instruction, spec: spec, byAgent: true)
             return await send(.create(item), title: title, detail: describe(spec))
         }
@@ -102,7 +103,10 @@ struct ScheduleTools: ToolExecuting {
             case .success(let spec):
                 let (newTitle, instruction) = (text(call, "title"), text(call, "instruction"))
                 guard spec != nil || newTitle != nil || instruction != nil else { return .failure("update 要给改什么:title、instruction 或时间") }
-                let detail = spec.map { "改时间:\(describe($0))" } ?? "改内容"
+                // 按改完的样子查与说;发出去的还是给的那几项,定时那一方照文件里此刻的合
+                let merged = spec.map { given in existing.map { given.applied(over: $0.spec) } ?? given }
+                if let merged, merged != existing?.spec, merged.nextSlot(after: now(), calendar: calendar) == nil { return Self.past }
+                let detail = merged.map { "改时间:\(describe($0))" } ?? "改内容"
                 return await send(.update(name: name, title: newTitle, instruction: instruction, spec: spec),
                                   title: newTitle ?? title, detail: detail)
             }
@@ -110,6 +114,8 @@ struct ScheduleTools: ToolExecuting {
             return .failure("action 要是 update、pause、resume、delete 其中一个")
         }
     }
+
+    private static let past = ToolResult.failure("那个时刻已经过了,没有下一次:换一个将来的时刻")
 
     /// 时间表加下一次的时刻
     private func describe(_ spec: ScheduleSpec) -> String {
@@ -215,7 +221,9 @@ struct ScheduleTools: ToolExecuting {
             ToolParam(type: "string", name: "name", description: "定时的名字"),
         ], needsFreshObservation: false),
         ToolSpec(name: MainAgentToolName.scheduleEdit, description: """
-        改、暂停、继续或删掉一条定时(名字不能改)。用户要求了才动。\(handedOver)
+        改、暂停、继续或删掉一条定时(名字不能改)。用户要求了才动。\
+        update 改时间:只给 at 就只改时刻,原来限的周几或一次性的那一天不变(原来是每隔的改成每天);\
+        给了 weekdays、date、every、delay_minutes 就整个换掉;限周几的要改成每天,给 weekdays「1,2,3,4,5,6,7」。\(handedOver)
         """, parameters: [
             ToolParam(type: "string", name: "name", description: "定时的名字"),
             ToolParam(type: "string", name: "action", description: "update / pause / resume / delete"),

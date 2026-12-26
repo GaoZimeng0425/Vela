@@ -2,17 +2,23 @@ import Foundation
 
 /// 一条定时此刻的样子(定时工具与设置页同一套说法,ADR-0046)
 enum ScheduleStatus {
-    /// 「已暂停」「已结束」或「下次 …」,响过的另有「上次 …」
-    static func parts(_ item: ScheduleTrigger, lastRang: Date?, now: Date, calendar: Calendar) -> [String] {
-        let next = item.spec.nextSlot(after: now, calendar: calendar)
-        let state = if item.paused {
+    /// 一次性的已经完了:处理过(发出或错过作罢),或时刻过了
+    static func isFinished(_ item: ScheduleTrigger, history: ScheduleHistory?, now: Date, calendar: Calendar) -> Bool {
+        item.spec.isOnce && (history?.lastFired != nil || item.spec.nextSlot(after: now, calendar: calendar) == nil)
+    }
+
+    /// 「已结束」「已暂停」或「下次 …」,响过的另有「上次 …」;错过太久没响的一次性项和响过的分开说
+    static func parts(_ item: ScheduleTrigger, history: ScheduleHistory?, now: Date, calendar: Calendar) -> [String] {
+        let state = if isFinished(item, history: history, now: now, calendar: calendar) {
+            history?.lastFired != nil && history?.lastRang == nil ? "已结束(错过了,没响)" : "已结束"
+        } else if item.paused {
             "已暂停"
-        } else if let next {
+        } else if let next = item.spec.nextSlot(after: now, calendar: calendar) {
             "下次 \(stamp(next, calendar: calendar))"
         } else {
             "已结束"
         }
-        return [state] + (lastRang.map { ["上次 \(stamp($0, calendar: calendar))"] } ?? [])
+        return [state] + (history?.lastRang.map { ["上次 \(stamp($0, calendar: calendar))"] } ?? [])
     }
 
     /// 「2026-12-27(周日)09:00」
