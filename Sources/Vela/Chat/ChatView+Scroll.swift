@@ -6,23 +6,29 @@ import SwiftUI
 extension ChatView {
     /// 发出的那句话的这一轮(得是列表的最后一块)底下至少留多高:可视范围的高减去底部那道空(连同审批卡高出来的)。别的块不留(nil)
     func room(underSentTurn turn: ChatTurns.Turn, in blocks: [ChatTurns.Block]) -> CGFloat? {
-        guard turn.firstID == sentTurnID, sentTurnIsLast(in: blocks) else { return nil }
+        guard turn.firstID == blocks.last?.firstID, sentTurnIsLast(in: blocks) else { return nil }
         return max(0, listHeight - Self.listBottomInset - coverOverhang)
     }
 
-    /// 记着的那一轮是不是列表的最后一块。只有这时留得出那份高:后面还有别的块的话,留白落不到它底下
+    /// 记着的那一轮是不是列表的最后一块。只有这时留得出那份高:后面还有别的块的话,留白落不到它底下。
+    /// 记着的是临时行(号是负的)、列表里已经没有它了:它刚换成真的那一行,内容变化的通知还没到。这一拍最后一块照样留着,
+    /// 不然内容先矮一截,列表被系统拉回来、认成用户往上翻
     func sentTurnIsLast(in blocks: [ChatTurns.Block]) -> Bool {
-        sentTurnID.map { $0 == blocks.last?.firstID } ?? false
+        guard let sent = sentTurnID, let last = blocks.last else { return false }
+        return last.firstID == sent || (sent < 0 && !blocks.contains { $0.firstID == sent })
     }
 
     /// 列表的内容变了:记下发出的话,发出的走一段动画,别的瞬时跟底。交回「换了一场对话」
     func followMessages(from old: [ChatFeed.Message], to new: [ChatFeed.Message], proxy: ScrollViewProxy) -> Bool {
-        let previous = scrollScratch.follow.sentID
         let switched = scrollScratch.follow.messagesChanged(from: old, to: new)
         if switched { stopGlide() }
         // 贴顶的那一句换了才动视图状态(列表要重排);没换不惊动视图
         if sentTurnID != scrollScratch.follow.sentID { sentTurnID = scrollScratch.follow.sentID }
-        if let sent = scrollScratch.follow.sentID, sent != previous { _ = glide(entering: sent, proxy: proxy) }
+        switch scrollScratch.follow.sentChange {
+        case .none: break
+        case .sent(let id): _ = glide(entering: id, proxy: proxy)
+        case .renamed(let old, let new): scrollScratch.glide.entrance.rename(from: old, to: new)
+        }
         scrollToTarget(proxy)
         return switched
     }
@@ -49,6 +55,7 @@ extension ChatView {
                 correctWhenSettled(proxy) // 一步跳过一大段没排过的行时高度估不准,到位之后再看一眼
             case .userTookOver(let from, let to, let distance):
                 scratch.follow.glideInterrupted(from: from, to: to, distanceToEnd: distance, now: .now)
+                correctWhenSettled(proxy) // 没翻出一行字的:手离开之后补到底,不停在半路
             }
         }
         // 走不了的也要交回:上一段可能正走着,start 已经把它停了
@@ -91,15 +98,22 @@ extension ChatView {
         }
     }
 
-    /// 窗口大小变了之后,系统后面还有几拍自己的更新;它们要是把列表带离了最末,几何那一拍不会补(认成系统的就不补)。
-    /// 所以过一会儿再看一眼:还该跟、用户没在滚、还没到底,就再补一次。离屏出图里用不上它(去掉它 ChatWindowScrollTests
+    /// 等这么多眼(每眼 150 毫秒)手还没离开、开合还没走完,就不再等
+    private static var settleLooks: Int { 100 }
+
+    /// 过一会儿再看一眼,两种用处。窗口大小变了之后,系统后面还有几拍自己的更新;它们要是把列表带离了最末,几何那一拍不会补
+    /// (认成系统的就不补)。动画被手打断、又没翻出一行字:没有几何变化会再来补。所以:还该跟、用户没在滚、还没到底,就再补一次。离屏出图里用不上它(去掉它 ChatWindowScrollTests
     /// 照样过),留着是防上屏才有的那几拍。只排一个,没触发之前不重复排
     private func correctWhenSettled(_ proxy: ScrollViewProxy) {
         guard !scrollScratch.settleCheckPending else { return }
         scrollScratch.settleCheckPending = true
         Task { @MainActor in
-            // 点开的一处还在收的,等到它收完
-            repeat { try? await Task.sleep(for: .milliseconds(150)) } while scrollScratch.follow.isFolding(now: .now) && !Task.isCancelled
+            // 点开的一处还在收的等它收完,手还搭着的等它离开
+            for _ in 0..<Self.settleLooks {
+                try? await Task.sleep(for: .milliseconds(150))
+                let follow = scrollScratch.follow
+                if !follow.isFolding(now: .now), !follow.handIsOn(now: .now) { break }
+            }
             scrollScratch.settleCheckPending = false
             let follow = scrollScratch.follow
             guard follow.follows, !follow.handIsOn(now: .now), !scrollScratch.atEnd else { return }

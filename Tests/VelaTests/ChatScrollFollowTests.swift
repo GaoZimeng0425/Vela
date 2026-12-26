@@ -100,6 +100,39 @@ struct ChatScrollFollowTests {
         #expect(!scroll.follows && scroll.offersLatest)
     }
 
+    // MARK: - 临时行换成真的那一行
+
+    private func words(_ id: Int, _ text: String = "带图的一句") -> ChatFeed.Message {
+        message(id, .user(text, .text), mark: .pending)
+    }
+
+    @Test("同一拍换行号:不是新发的,贴顶的号跟过去;整张列表只有这一行时也不当成换了对话", arguments: [[], [1, 2]])
+    func swappingTheTemporaryRow(history: [Int]) {
+        var scroll = ChatScrollFollow()
+        let before = history.map { replied($0) }
+        let first = scroll.messagesChanged(from: before, to: before + [words(-1)])
+        #expect(!first)
+        #expect(scroll.sentChange == .sent(-1))
+        let swapped = scroll.messagesChanged(from: before + [words(-1)], to: before + [words(9)])
+        #expect(!swapped)
+        #expect(scroll.sentChange == .renamed(-1, 9))
+        #expect(scroll.sentID == 9)
+    }
+
+    @Test("撤下之后过一拍真的那一行才到(启动期「待发送」):不再走一次,照样贴顶", arguments: [[], [1, 2]])
+    func temporaryRowReturningLater(history: [Int]) {
+        var scroll = ChatScrollFollow()
+        let before = history.map { replied($0) }
+        _ = scroll.messagesChanged(from: before, to: before + [words(-1)])
+        _ = scroll.messagesChanged(from: before + [words(-1)], to: before)
+        _ = scroll.messagesChanged(from: before, to: before + [words(9)])
+        #expect(scroll.sentChange == .none)
+        #expect(scroll.sentID == 9)
+        // 之后再发一句一样的,照常是新发的
+        _ = scroll.messagesChanged(from: before + [words(9)], to: before + [words(9), words(10)])
+        #expect(scroll.sentChange == .sent(10))
+    }
+
     // MARK: - 动画走着
 
     @Test("动画走着:那几拍不算用户,内容长高也不补,「回到最新」不闪出来")

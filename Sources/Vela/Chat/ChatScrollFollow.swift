@@ -45,6 +45,18 @@ struct ChatScrollFollow {
     /// 历史,重新开始之后),列表只是跟底。它只管排版——它那一轮是列表的最后一块时,底下留出可视范围剩下的高
     /// (ChatView.room(underSentTurn:in:));滚到哪儿只看 `follows`
     private(set) var sentID: Int?
+    /// 最近一次内容变化对发出的话意味着什么
+    enum SentChange: Equatable {
+        case none
+        /// 新发出了一句:走一段动画
+        case sent(Int)
+        /// 同一句换了行号(临时行换成真的那一行):不是新发的
+        case renamed(Int, Int)
+    }
+
+    private(set) var sentChange = SentChange.none
+    /// 刚撤下去的、发出的那句的临时行(启动期「待发送」撤下后,真的那一行过一会儿才到)
+    private var withdrawn: ChatFeed.Kind?
     /// 列表是不是该停在最末(该在的位置)
     private(set) var follows = true
     /// 用户点开、还没收起的过程(一轮的过程、一个工具组、一张任务卡、一步),按传入的记号记
@@ -88,21 +100,46 @@ struct ChatScrollFollow {
     /// 交回「换了一场对话」:行号每场从头排,视图里按号记的别的东西(哪几轮点开着)也得跟着清
     @discardableResult
     mutating func messagesChanged(from old: [ChatFeed.Message], to new: [ChatFeed.Message]) -> Bool {
+        sentChange = .none
+        // 发出的那句是临时行的话,它要撤下去了
+        let temporary = old.first { $0.id == sentID && $0.id < 0 }.flatMap { row in
+            new.contains { $0.id == row.id } ? nil : row
+        }
+        if let temporary, let real = replacement(of: temporary, in: new, from: old) {
+            sentID = real
+            sentChange = .renamed(temporary.id, real)
+            return false
+        }
         if new.count == old.count + 1, let sent = new.last(where: \.isSpokenByUser), isAppended(sent, after: old, in: new) {
+            let isReturning = withdrawn == sent.kind
+            withdrawn = nil
             sentID = sent.id
+            sentChange = isReturning ? .none : .sent(sent.id)
             follows = true
             dropGesture()
         } else if isAnotherConversation(old, now: new) {
             sentID = nil
+            // 整张列表只有那一行临时的话时,撤下它看着像换了一场对话
+            withdrawn = new.isEmpty ? temporary?.kind : nil
             follows = true
             openedHistory = []
             followsWhenHistoryOpened = false
             dropGesture()
             return true
         }
+        if let temporary { withdrawn = temporary.kind }
         // 记着的那句被撤走了(还没轮到的一句可以撤):号留着也不会再有哪一块对得上,顺手忘掉
         if let sentID, !new.contains(where: { $0.id == sentID }) { self.sentID = nil }
         return false
+    }
+
+    /// `temporary` 撤下的同一拍里,列表多了一行内容一样的、别的行一行没动:交回它的号
+    private func replacement(of temporary: ChatFeed.Message, in new: [ChatFeed.Message], from old: [ChatFeed.Message]) -> Int? {
+        let known = Set(old.map(\.id))
+        let added = new.filter { !known.contains($0.id) }
+        guard added.count == 1, let real = added.first, real.kind == temporary.kind,
+              new.filter({ $0.id != real.id }).map(\.id) == old.filter({ $0.id != temporary.id }).map(\.id) else { return nil }
+        return real.id
     }
 
     /// 是不是换了一场对话:原来列表上的行,一行都没原样留下来(清空了,或者每一行的号、内容都对不上)。

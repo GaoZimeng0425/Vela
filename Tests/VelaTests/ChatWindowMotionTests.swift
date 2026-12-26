@@ -200,11 +200,11 @@ final class ScrollTrack {
     }
 
     /// 内容高与偏移连着 6 眼不变才算走完(每眼 50ms)
-    func settles(_ probe: ChatWindowApprovalProbe, sourceLocation: SourceLocation = #_sourceLocation) async {
+    func settles(_ probe: ChatWindowApprovalProbe, atLeast: Int = 2, sourceLocation: SourceLocation = #_sourceLocation) async {
         var looks: [[CGFloat]] = []
         await probe.settles(sourceLocation: sourceLocation) {
             looks.append([list.documentView?.frame.height ?? 0, list.contentView.bounds.minY])
-            return looks.count >= 6 && Set(looks.suffix(6)).count == 1 && offsets.count > 1
+            return looks.count >= 6 && Set(looks.suffix(6)).count == 1 && offsets.count >= atLeast
         }
     }
 

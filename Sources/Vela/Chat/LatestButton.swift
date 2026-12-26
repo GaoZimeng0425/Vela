@@ -30,12 +30,8 @@ struct LatestButtonLayer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 减少动态效果:不加过渡,直接到位。环境值之外也问 ReducedMotion(与滚动同一个开关,测试换得了)
     private var isStill: Bool { reduceMotion || ReducedMotion.isOn() }
-
-    /// 出现与收走:淡、缩放(锚在底边)、从输入卡片那一侧来回,三样同一条曲线(motion.state-change);
-    /// 走到一半反向从当下的位置折返(SwiftUI 的过渡自带)
-    private static var appear: AnyTransition {
-        .opacity.combined(with: .scale(scale: 0.8, anchor: .bottom)).combined(with: .offset(y: DesignTokens.Spacing.md))
-    }
+    /// 过渡用到了哪个样子(测试看得见过渡接没接上)
+    var observePose: @MainActor (LatestButtonPose) -> Void = { _ in }
 
     var body: some View {
         if let card, coverOverhang + DesignTokens.Spacing.sm + ChatStyle.controlHeight <= listHeight {
@@ -44,7 +40,7 @@ struct LatestButtonLayer: View {
                 ZStack {
                     if offer.isShown {
                         LatestButton(action: action, returnFocus: returnFocus)
-                            .transition(isStill ? .identity : Self.appear)
+                            .transition(LatestButtonTransition(isStill: isStill, observe: observePose))
                     }
                 }
                 .frame(width: frame.width, height: ChatStyle.controlHeight)
@@ -53,6 +49,41 @@ struct LatestButtonLayer: View {
                           y: frame.minY - coverOverhang - DesignTokens.Spacing.sm - ChatStyle.controlHeight / 2)
             }
         }
+    }
+}
+
+/// 那一粒画成什么样:淡、缩放(锚在底边)、往输入卡片那一侧挪,三样叠在一起
+struct LatestButtonPose: Equatable {
+    let opacity: Double
+    let scale: CGFloat
+    /// 往下挪多少
+    let drop: CGFloat
+
+    static let shown = LatestButtonPose(opacity: 1, scale: 1, drop: 0)
+    /// 出现之前、收走之后
+    static let hidden = LatestButtonPose(opacity: 0, scale: 0.8, drop: DesignTokens.Spacing.md)
+}
+
+struct LatestButtonPoseEffect: ViewModifier {
+    let pose: LatestButtonPose
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(pose.opacity)
+            .scaleEffect(pose.scale, anchor: .bottom)
+            .offset(y: pose.drop)
+    }
+}
+
+/// 出现与收走:在两个样子之间走,同一条曲线(motion.state-change);走到一半反向从当下的位置折返(SwiftUI 的过渡自带)
+private struct LatestButtonTransition: Transition {
+    let isStill: Bool
+    let observe: @MainActor (LatestButtonPose) -> Void
+
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        let pose: LatestButtonPose = isStill || phase.isIdentity ? .shown : .hidden
+        observe(pose)
+        return content.modifier(LatestButtonPoseEffect(pose: pose))
     }
 }
 

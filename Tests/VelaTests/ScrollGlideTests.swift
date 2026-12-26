@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Testing
 @testable import Vela
 
@@ -47,5 +47,33 @@ struct ScrollGlideTests {
         var system = path
         #expect(system.step(offset: 1060, target: 1200, content: 1960, viewport: 400, progress: 0.6) != .userTookOver(from: 1100))
         #expect(path.step(offset: 1060, target: 1200, content: 2000, viewport: 400, progress: 0.6) == .userTookOver(from: 1100))
+    }
+
+    @Test("惯性余拍带着偏移往回:不算用户,接着往最末走")
+    func carriedMovementIsNotTheUser() {
+        var path = GlidePath()
+        _ = walk(&path, from: 1000, to: 1200, progress: 0.5)
+        #expect(path.step(offset: 1060, target: 1200, content: 2000, viewport: 400, progress: 0.75, carried: true) == .move(1130))
+    }
+
+    @Test("滚轮事件算不算接手:新拨的一下算(手势开头与中途、普通滚轮);惯性余拍吞掉;手势收尾、横滑、列表以外的不管")
+    func wheelVerdicts() {
+        func verdict(_ phase: NSEvent.Phase = [], momentum: NSEvent.Phase = [], x: CGFloat = 0, y: CGFloat, onList: Bool = true) -> WheelInput.Verdict {
+            WheelInput(phase: phase, momentum: momentum, deltaX: x, deltaY: y, onList: onList).verdict
+        }
+        for y: CGFloat in [20, -20] {
+            #expect(verdict(y: y) == .takeOver)
+            #expect(verdict(.began, y: y) == .takeOver)
+            #expect(verdict(.changed, y: y) == .takeOver)
+            #expect(verdict(momentum: .began, y: y) == .swallow)
+            #expect(verdict(momentum: .changed, y: y) == .swallow)
+            #expect(verdict(momentum: .ended, y: y) == .swallow)
+            for tail: NSEvent.Phase in [.ended, .cancelled, .stationary, .mayBegin] { #expect(verdict(tail, y: y) == .ignore) }
+            #expect(verdict(x: 30, y: y) == .ignore)
+            #expect(verdict(momentum: .changed, x: 30, y: y) == .ignore)
+            #expect(verdict(y: y, onList: false) == .ignore)
+            #expect(verdict(momentum: .changed, y: y, onList: false) == .ignore)
+        }
+        #expect(verdict(.began, y: 0) == .ignore)
     }
 }

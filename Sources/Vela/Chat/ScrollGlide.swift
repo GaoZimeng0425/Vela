@@ -1,5 +1,4 @@
 import AppKit
-import Observation
 import StatusSurface
 import SwiftUI
 
@@ -9,80 +8,6 @@ import SwiftUI
 // `ScrollViewProxy.scrollTo`、`ScrollPosition.scrollTo` 和 `NSClipView.animator`,屏幕睡着时三种都停在原位不走
 // (靠屏幕刷新推进,测试量不到,亮屏下的样子没量过)。自己摆:每拍重读「最末在哪」,走到一半目标变了接着走;
 // 气泡进场用同一个进度,天然同一条曲线、同时走完
-
-/// 一段路的账,纯逻辑:这一拍偏移该摆到哪儿,或者发现偏移被别人挪了
-struct GlidePath {
-    enum Step: Equatable {
-        /// 摆到这个偏移
-        case move(CGFloat)
-        /// 用户往上挪了:停下,交还给他
-        case userTookOver(from: CGFloat)
-    }
-
-    /// 往回差这么多以内是按像素对齐带出来的,不算用户
-    static let tolerance: CGFloat = 1
-
-    /// 走到哪一成了(曲线之后,0–1)
-    private(set) var progress: CGFloat = 0
-    /// 上一拍摆完时:偏移、内容高、可视范围高
-    private var last: (offset: CGFloat, content: CGFloat, viewport: CGFloat)?
-
-    /// `offset` 是此刻的偏移,`target` 是此刻的最末。内容高或可视范围变了的那一拍,偏移往回是系统在改估值,不算用户
-    mutating func step(offset: CGFloat, target: CGFloat, content: CGFloat, viewport: CGFloat, progress next: CGFloat) -> Step {
-        if let last, offset < last.offset - Self.tolerance, content == last.content, viewport == last.viewport {
-            return .userTookOver(from: last.offset)
-        }
-        // 离得太远:先直接到离最末一屏内,只走最后这一段
-        let base = max(offset, target - viewport)
-        let share = progress < 1 ? (next - progress) / (1 - progress) : 1
-        progress = next
-        return .move(next >= 1 ? target : base + (target - base) * share)
-    }
-
-    /// 实际摆到了哪儿(滚动视图会按像素取整)
-    mutating func moved(to offset: CGFloat, content: CGFloat, viewport: CGFloat) {
-        last = (offset, content, viewport)
-    }
-}
-
-/// 刚发出的那句话的进场进度:只有那一行读 `progress`,每拍只重画它
-@MainActor
-@Observable
-final class SentEntrance {
-    private(set) var messageID: Int?
-    private(set) var progress: CGFloat = 1
-
-    func begin(_ id: Int) {
-        progress = 0
-        messageID = id
-    }
-
-    func advance(to value: CGFloat) {
-        if messageID != nil { progress = value }
-    }
-
-    func finish() {
-        if messageID != nil { messageID = nil }
-        progress = 1
-    }
-}
-
-/// 气泡进场:从输入卡片那一侧上来——淡入、从略小放大(锚在右下)、上移
-struct SentEntranceEffect: ViewModifier {
-    /// 进场开始时的大小
-    static let startScale: CGFloat = 0.92
-
-    let entrance: SentEntrance
-    let messageID: Int
-
-    func body(content: Content) -> some View {
-        let progress = entrance.messageID == messageID ? entrance.progress : 1
-        content
-            .opacity(progress)
-            .scaleEffect(Self.startScale + (1 - Self.startScale) * progress, anchor: .bottomTrailing)
-            .offset(y: (1 - progress) * DesignTokens.Spacing.md)
-    }
-}
 
 /// 按 `motion.travel` 一拍拍摆消息列表的滚动视图
 @MainActor
@@ -95,17 +20,32 @@ final class ScrollGlide {
         case userTookOver(from: CGFloat, to: CGFloat, distanceToEnd: CGFloat)
     }
 
-    /// 多久摆一拍。不用屏幕刷新的回调:屏幕睡着时它不走,列表会停在半路
-    private static let beat: Duration = .milliseconds(8)
     /// 主线程卡了一下时一拍最多补这么多时间:宁可走得久一点,也不瞬移
     private static let longestStep: TimeInterval = 1.0 / 30
+    /// 第一拍算走了多久
+    private static let firstStep: TimeInterval = 1.0 / 120
+    /// 惯性余拍过后这么久之内,偏移往回仍算它带的
+    private static let momentumTail: TimeInterval = 0.1
+
+    /// 正在走的这一段
+    private struct Run {
+        var path = GlidePath()
+        var elapsed: TimeInterval = 0
+        var previous: TimeInterval?
+        var carriedUntil: TimeInterval = -.infinity
+        let shouldContinue: @MainActor () -> Bool
+        let end: @MainActor (Ending) -> Void
+    }
 
     let entrance = SentEntrance()
+    /// 节拍从哪儿来
+    var makeClock: @MainActor () -> any GlideClock = { DisplayLinkClock() }
     /// 列表内容里的一个占位视图,靠它找到滚动视图
     weak var anchor: NSView?
-    private var task: Task<Void, Never>?
+    private var clock: (any GlideClock)?
+    private var run: Run?
     private var liveScroll: NSObjectProtocol?
-    private var wheel: Any?
+    private var wheelMonitor: Any?
 
     /// 能走动画:窗口在屏上、系统没开「减少动态效果」
     private var scrollView: NSScrollView? {
@@ -117,52 +57,108 @@ final class ScrollGlide {
     func start(entering id: Int?, shouldContinue: @escaping @MainActor () -> Bool,
                end: @escaping @MainActor (Ending) -> Void) -> Bool {
         cancel()
-        guard let scroll = scrollView else { return false }
+        guard let scroll = scrollView, let anchor else { return false }
         if let id { entrance.begin(id) }
         hold(scroll)
-        let finish: @MainActor (Ending) -> Void = { [weak self] ending in
-            self?.cancel()
-            end(ending)
-        }
-        watchHand(on: scroll) { [weak scroll] in
-            guard let scroll else { return }
-            let offset = scroll.contentView.bounds.minY
-            finish(.userTookOver(from: offset, to: offset, distanceToEnd: Self.end(of: scroll) - offset))
-        }
-        task = Task { @MainActor [weak self, weak scroll] in
-            var path = GlidePath()
-            var elapsed: TimeInterval = 0
-            var previous = ContinuousClock.now
-            while elapsed < DesignTokens.Motion.travelDuration {
-                try? await Task.sleep(for: Self.beat, tolerance: .zero)
-                guard !Task.isCancelled else { return }
-                guard let self, let scroll, shouldContinue() else { return finish(.arrived) }
-                let now = ContinuousClock.now
-                elapsed += min((now - previous) / .seconds(1), Self.longestStep)
-                previous = now
-                let progress = DesignTokens.Motion.travelCurve.value(at: min(1, elapsed / DesignTokens.Motion.travelDuration))
-                if let ending = self.advance(scroll, along: &path, to: progress) { return finish(ending) }
-            }
-            finish(.arrived)
-        }
+        run = Run(shouldContinue: shouldContinue, end: end)
+        watchHand(on: scroll)
+        let clock = makeClock()
+        self.clock = clock
+        clock.start(on: anchor) { [weak self] time in self?.tick(at: time) }
         return true
     }
 
-    /// 认出用户的手:手指搭上来(触控板手势、拖滚动条),或在列表上往上拨了滚轮。偏移自己往回也认(GlidePath),
-    /// 但用户翻的那一下常带着按需排版的估值一起变,单靠偏移认不准
-    private func watchHand(on scroll: NSScrollView, _ took: @escaping @MainActor () -> Void) {
-        liveScroll = NotificationCenter.default.addObserver(forName: NSScrollView.willStartLiveScrollNotification,
-                                                            object: scroll, queue: nil) { _ in
-            MainActor.assumeIsolated { took() }
+    /// 停下:气泡直接到位
+    func cancel() {
+        clock?.stop()
+        clock = nil
+        run = nil
+        liveScroll.map(NotificationCenter.default.removeObserver)
+        liveScroll = nil
+        wheelMonitor.map(NSEvent.removeMonitor)
+        wheelMonitor = nil
+        entrance.finish()
+    }
+
+    /// 走着时的一个滚轮事件:用户新拨的一下就交给他,惯性余拍记一笔(它带出来的位移不算用户)。交回怎么处置这个事件
+    @discardableResult
+    func wheel(_ input: WheelInput) -> WheelInput.Verdict {
+        guard run != nil else { return .ignore }
+        switch input.verdict {
+        case .takeOver: handTookOver()
+        case .swallow:
+            let until = (run?.previous ?? 0) + Self.momentumTail
+            run?.carriedUntil = until
+        case .ignore: break
         }
-        wheel = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak scroll] event in
-            MainActor.assumeIsolated {
-                if let scroll, event.window === scroll.window, event.scrollingDeltaY > 0,
-                   scroll.bounds.contains(scroll.convert(event.locationInWindow, from: nil)) {
-                    took()
-                }
+        return input.verdict
+    }
+
+    private func finish(_ ending: Ending) {
+        guard let end = run?.end else { return }
+        cancel()
+        end(ending)
+    }
+
+    /// 手搭上来了,列表还没挪
+    private func handTookOver() {
+        guard let scroll = anchor?.enclosingScrollView else { return finish(.arrived) }
+        let offset = scroll.contentView.bounds.minY
+        finish(.userTookOver(from: offset, to: offset, distanceToEnd: Self.end(of: scroll) - offset))
+    }
+
+    private func tick(at time: TimeInterval) {
+        guard let current = run else { return }
+        guard let scroll = anchor?.enclosingScrollView, current.shouldContinue() else { return finish(.arrived) }
+        let step = current.previous.map { min(max(0, time - $0), Self.longestStep) } ?? Self.firstStep
+        run?.elapsed += step
+        run?.previous = time
+        let fraction = (current.elapsed + step) / DesignTokens.Motion.travelDuration
+        let progress = fraction >= 1 ? 1 : DesignTokens.Motion.travelCurve.value(at: fraction)
+        if let ending = advance(scroll, to: progress, at: time) { return finish(ending) }
+        if fraction >= 1 { finish(.arrived) }
+    }
+
+    /// 走一拍;用户接手了交回收场
+    private func advance(_ scroll: NSScrollView, to progress: CGFloat, at time: TimeInterval) -> Ending? {
+        scroll.layoutSubtreeIfNeeded()
+        guard var path = run?.path else { return nil }
+        let clip = scroll.contentView
+        let content = scroll.documentView?.frame.height ?? 0
+        let offset = clip.bounds.minY, target = Self.end(of: scroll)
+        let viewport = clip.bounds.height - scroll.contentInsets.top - scroll.contentInsets.bottom
+        let carried = time <= (run?.carriedUntil ?? -.infinity)
+        switch path.step(offset: offset, target: target, content: content, viewport: viewport, progress: progress, carried: carried) {
+        case .userTookOver(let from):
+            return .userTookOver(from: from, to: offset, distanceToEnd: target - offset)
+        case .move(let next):
+            entrance.advance(to: progress)
+            if next != offset {
+                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: next))
+                scroll.reflectScrolledClipView(clip)
             }
-            return event
+            path.moved(to: clip.bounds.minY, content: content, viewport: viewport)
+            run?.path = path
+            return nil
+        }
+    }
+
+    /// 认出用户的手:手指搭上来(触控板手势、拖滚动条),或在列表上拨了滚轮。偏移自己往回也认(GlidePath),
+    /// 但用户翻的那一下常带着按需排版的估值一起变,单靠偏移认不准
+    private func watchHand(on scroll: NSScrollView) {
+        liveScroll = NotificationCenter.default.addObserver(forName: NSScrollView.willStartLiveScrollNotification,
+                                                            object: scroll, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated { self?.handTookOver() }
+        }
+        wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self, weak scroll] event in
+            let swallowed = MainActor.assumeIsolated {
+                guard let self, let scroll, event.window === scroll.window else { return false }
+                let input = WheelInput(phase: event.phase, momentum: event.momentumPhase,
+                                       deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY,
+                                       onList: WheelInput.reaches(scroll, at: event.locationInWindow))
+                return self.wheel(input) == .swallow
+            }
+            return swallowed ? nil : event
         }
     }
 
@@ -177,38 +173,6 @@ final class ScrollGlide {
         }
     }
 
-    /// 停下:气泡直接到位
-    func cancel() {
-        task?.cancel()
-        task = nil
-        liveScroll.map(NotificationCenter.default.removeObserver)
-        liveScroll = nil
-        wheel.map(NSEvent.removeMonitor)
-        wheel = nil
-        entrance.finish()
-    }
-
-    /// 走一拍;用户接手了交回收场
-    private func advance(_ scroll: NSScrollView, along path: inout GlidePath, to progress: CGFloat) -> Ending? {
-        scroll.layoutSubtreeIfNeeded()
-        let clip = scroll.contentView
-        let content = scroll.documentView?.frame.height ?? 0
-        let offset = clip.bounds.minY, target = Self.end(of: scroll)
-        let viewport = clip.bounds.height - scroll.contentInsets.top - scroll.contentInsets.bottom
-        switch path.step(offset: offset, target: target, content: content, viewport: viewport, progress: progress) {
-        case .userTookOver(let from):
-            return .userTookOver(from: from, to: offset, distanceToEnd: target - offset)
-        case .move(let next):
-            entrance.advance(to: progress)
-            if next != offset {
-                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: next))
-                scroll.reflectScrolledClipView(clip)
-            }
-            path.moved(to: clip.bounds.minY, content: content, viewport: viewport)
-            return nil
-        }
-    }
-
     /// 滚到最末时的偏移(内容不满一屏时停在顶上)
     private static func end(of scroll: NSScrollView) -> CGFloat {
         let insets = scroll.contentInsets
@@ -217,18 +181,25 @@ final class ScrollGlide {
 }
 
 /// 塞在列表内容里的占位:不画东西、不接点击,只让 ScrollGlide 找得到滚动视图
+final class ScrollGlideAnchorView: NSView {
+    let glide: ScrollGlide
+
+    init(glide: ScrollGlide) {
+        self.glide = glide
+        super.init(frame: .zero)
+        glide.anchor = self
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("不从归档里建") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 struct ScrollGlideAnchor: NSViewRepresentable {
     let glide: ScrollGlide
 
-    private final class Passthrough: NSView {
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    }
+    func makeNSView(context: Context) -> ScrollGlideAnchorView { ScrollGlideAnchorView(glide: glide) }
 
-    func makeNSView(context: Context) -> NSView {
-        let view = Passthrough()
-        glide.anchor = view
-        return view
-    }
-
-    func updateNSView(_ view: NSView, context: Context) { glide.anchor = view }
+    func updateNSView(_ view: ScrollGlideAnchorView, context: Context) { glide.anchor = view }
 }
