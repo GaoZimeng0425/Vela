@@ -26,13 +26,14 @@ enum PluginRepositoryScanner {
             || (marketplace == nil && files.exists(".mcp.json"))
         if isPlugin { return ScannedRepository(plugins: [plugin("", in: directory, fallback: rootName)]) }
         var result = ScannedRepository(skipped: marketplace.map(elsewhere) ?? [:])
-        result.plugins = PluginManifest.collectionFolders(files).map { folder in
+        for folder in PluginManifest.collectionFolders(files) {
             let path = folder.split(separator: "/").filter { $0 != "." }.joined(separator: "/")
-            let name = path.split(separator: "/").last.map(String.init) ?? rootName
+            // 指空、指到外面的只记原因:带着这条路径往下走,会把仓库外的东西拷进来
             guard isInside(path), root.list(path) != nil else {
-                return ScannedPlugin(path: path, name: name, manifest: nil, problem: "仓库里没有这个目录,或指到仓库外面了")
+                result.skipped[PluginText.line(path)] = "仓库里没有这个目录,或指到仓库外面了"
+                continue
             }
-            return plugin(path, in: directory, fallback: name)
+            result.plugins.append(plugin(path, in: directory, fallback: path.split(separator: "/").last.map(String.init) ?? rootName))
         }
         return result
     }

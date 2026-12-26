@@ -164,7 +164,7 @@ extension PluginStore {
                                           installedAt: installedAt, enabled: false)
                 try prepare(plugin.name, record: record, in: prepared)
                 if snapshot.copies {
-                    try PluginCode.copy(directory(of: plugin, in: snapshot), to: prepared.appendingPathComponent("code"))
+                    try PluginCode.copy(try directory(of: plugin, in: snapshot), to: prepared.appendingPathComponent("code"))
                 }
                 ready.append(plugin.name)
             }
@@ -182,8 +182,13 @@ extension PluginStore {
         return moved
     }
 
-    private func directory(of plugin: ScannedPlugin, in snapshot: Snapshot) -> URL {
-        plugin.path.isEmpty ? snapshot.directory : snapshot.directory.appendingPathComponent(plugin.path, isDirectory: true)
+    /// 拷之前再核一次:要拷的目录(链接指过去的地方)在这份仓库里面
+    private func directory(of plugin: ScannedPlugin, in snapshot: Snapshot) throws(PluginStoreError) -> URL {
+        if plugin.path.isEmpty { return snapshot.directory }
+        guard PluginDirectory(root: snapshot.directory).list(plugin.path) != nil else {
+            throw .repository("「\(plugin.path)」指到仓库外面了,没有装。")
+        }
+        return snapshot.directory.appendingPathComponent(plugin.path, isDirectory: true)
     }
 
     private func apply(_ snapshot: Snapshot, to repository: PluginRepository, staging: URL,
@@ -192,7 +197,7 @@ extension PluginStore {
         let (found, remaining) = match(snapshot, with: repository)
         if snapshot.copies {
             for (name, plugin) in found {
-                try PluginCode.copy(directory(of: plugin, in: snapshot),
+                try PluginCode.copy(try directory(of: plugin, in: snapshot),
                                     to: staging.appendingPathComponent("code/\(name)", isDirectory: true))
             }
         }
