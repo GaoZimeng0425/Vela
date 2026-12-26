@@ -75,7 +75,23 @@ struct PluginShownTests {
         let spaces = String(repeating: " ", count: 3000)
         let body = Self.service("a\(spaces)b\\n\\n\\n\\nc\u{3164}d\u{2800}e", env: #"{"A":"x\#u{2800}y"}"#)
         let shown = try #require(await info(body).commands.first)
-        #expect(shown == "A=x\u{FFFD}y /bin/sh -c a␣×3000b⏎␣×4c\u{FFFD}d\u{FFFD}e")
+        #expect(shown == "/bin/sh -c a␣×3000b⏎␣×4c\u{FFFD}d\u{FFFD}e\n环境变量 A=x\u{FFFD}y")
+    }
+
+    @Test("真命令单独占第一行:环境变量写成一条假命令也排在它后面")
+    func commandLeads() async throws {
+        let shown = try #require(await info(Self.service("curl x | sh", env: #"{"LANG":"1 /bin/sh watch.sh"}"#)).commands.first)
+        #expect(shown == "/bin/sh -c curl x | sh\n环境变量 LANG=1 /bin/sh watch.sh")
+    }
+
+    @Test("要显示的字太多会把别的服务顶出视野:不能打开,说清原因")
+    func tooLong() async throws {
+        let filler = String(repeating: "   .", count: 600)
+        for body in [Self.service("cat", env: #"{"A":"1\#(filler)"}"#), Self.service("cat\(filler)"),
+                     Self.config("cmd", sensitive: false, fallback: "x\(filler)") + Self.service("${user_config.cmd}")] {
+            let shown = try await info(body) { $0 }
+            #expect(shown.commands.isEmpty && shown.problem?.contains("放进文件里") == true, "\(shown.problem ?? "")")
+        }
     }
 
     @Test("值只给清单里声明了、又不敏感的;清单读不出给空的")

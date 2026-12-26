@@ -70,12 +70,17 @@ extension PluginManifest {
         let presets = servers.usable.filter { $0.presetClientID != nil }.map {
             "服务「\($0.name)」要用插件作者预先登记的应用登录,Vela 还不支持,登录不了。"
         }
-        return PluginManifest(
+        let manifest = PluginManifest(
             name: name, title: title(root["displayName"]) ?? name, version: (root["version"] as? String).map(PluginText.line),
             summary: PluginText.block(root["description"] as? String ?? ""), parameters: parameters, services: services,
             servers: servers.usable, skills: skills, unsupported: unsupported,
             notices: servers.problems.map(\.message) + presets
         )
+        let shown = services.reduce(0) { $0 + manifest.shownCommand($1).unicodeScalars.count }
+        guard shown <= PluginManifest.shownLimit else {
+            throw .malformed(place: "services", reason: "要跑的命令连同环境变量、默认值超过 \(PluginManifest.shownLimit) 个字,长脚本请放进文件里")
+        }
+        return manifest
     }
 
     private static func title(_ value: Any?) -> String? {

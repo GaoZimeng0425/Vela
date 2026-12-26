@@ -54,7 +54,7 @@ struct PluginControlTests {
         #expect(repo.pids("beta").isEmpty)
         let seen = try await repo.info("beta")
         #expect(seen.review == .commandsChanged && !seen.enabled)
-        #expect(seen.commands.first?.hasPrefix("A=1 ") == true)
+        #expect(seen.commands.first?.hasSuffix("\n环境变量 A=1") == true)
         #expect(repo.fixture.notices.all.filter { $0.contains("插件「beta」要跑的命令变了,先关上了") }.count == 1,
                 "\(repo.fixture.notices.all)")
         #expect(await repo.mounting.setEnabled(true, plugin: "beta").problem.contains("先打开看一眼"))

@@ -35,17 +35,20 @@ public struct PluginProcessSpec: Sendable, Equatable {
 }
 
 extension PluginManifest {
-    /// 打开之前给人看的:环境变量、命令、参数照清单原样写(这里没有用户的真值,也就不抹);
-    /// 用到的参数有默认值的,每个另起一行写明。命令里的换行显示成 ⏎,清单伪造不出这样的一行
+    /// 全部服务给人看的字加起来最多这么多:再长,排在后面的命令就被顶出视野了
+    static let shownLimit = 2000
+
+    /// 打开之前给人看的,照清单原样写(这里没有用户的真值,也就不抹)。命令连同参数单独占第一行,前面放不进别的;
+    /// 环境变量、用到的参数的默认值每个另起一行。命令里的换行显示成 ⏎,清单伪造不出这样的一行
     public func shownCommand(_ spec: PluginProcessSpec) -> String {
         let variables = spec.environment.sorted { $0.key < $1.key }
-        let words = variables.map { "\($0.key)=\($0.value)" } + [spec.command] + spec.arguments
+        let environment = variables.map { "环境变量 " + PluginText.commandLine("\($0.key)=\($0.value)", []) }
         let keys = PluginTemplate.keys(in: variables.map(\.value) + [spec.command] + spec.arguments)
         let defaults = keys.compactMap { key -> String? in
             guard let text = parameters.first(where: { $0.key == key })?.defaultValue?.text, !text.isEmpty else { return nil }
             return "\(PluginText.commandLine(key, [])) 没填时是:\(PluginText.commandLine(text, []))"
         }
-        return ([PluginText.commandLine(words[0], Array(words.dropFirst()))] + defaults).joined(separator: "\n")
+        return ([spec.commandLine] + environment + defaults).joined(separator: "\n")
     }
 }
 
