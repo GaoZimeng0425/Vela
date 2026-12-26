@@ -7,7 +7,7 @@ public struct PluginManifest: Sendable, Equatable {
     public let title: String
     public let version: String?
     public let summary: String
-    /// userConfig、channels 里的 userConfig,以及没声明的 ${变量};按键排序
+    /// userConfig、channels 里的 userConfig,以及没声明的 ${变量};按清单里写的顺序,没声明的排在后面
     public let parameters: [PluginParameter]
     /// 普通常驻进程,连同它能做的动作
     public let services: [PluginProcessSpec]
