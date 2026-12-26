@@ -162,7 +162,8 @@ struct ScheduleEditor: View {
 
     private var candidate: TriggerConfig { draft.applying(to: model.config) }
     private var problems: [String] {
-        TriggerConfig.fileProblems(candidate) + draft.timeProblems(now: Date(), calendar: .current) + failure
+        let late = draft.timeProblems(now: Date(), calendar: .current)
+        return TriggerConfig.fileProblems(candidate) + late + failure.filter { !late.contains($0) }
     }
 
     private static func weekday(_ day: Int) -> String {

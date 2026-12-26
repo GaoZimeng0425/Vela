@@ -203,7 +203,8 @@ struct ScheduleToolsFlowTests {
             #expect(result.ok == false && result.detail.contains("name 要是"), "\(action):\(result.detail)")
         }
         let base = ["name": "a", "title": "甲", "instruction": "做", "at": "09:00"]
-        for (key, value) in [("instruction", "用 ⟦secret:3⟧ 登录"), ("instruction", "password=hunter2hunter2"), ("title", "⟦secret:3⟧")] {
+        for (key, value) in [("instruction", "用 ⟦secret:3⟧ 登录"), ("instruction", "password=hunter2hunter2"),
+                             ("instruction", "打开 https://example.com/d/〔已抹掉的密钥〕/edit"), ("title", "⟦secret:3⟧")] {
             var args = base
             args[key] = value
             let label = key == "title" ? "标题" : "说明"

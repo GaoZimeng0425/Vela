@@ -160,11 +160,13 @@ struct ScheduleTools: ToolExecuting {
     }
 
     /// 存不住的文字:密钥引用只在这段对话里解得开,像密钥的串落盘时会被抹掉(请求要记进事件日志)。
-    /// 照样收下的话,到点读到的是解不开的记号或占位符
+    /// 照样收下的话,到点读到的是解不开的记号或占位符。用户话里的长编号进事件日志时已经抹过一遍,读到手就是占位符,也算
     private func unkeepable(title: String?, instruction: String?) -> ToolResult? {
         for (label, value) in [("标题", title), ("说明", instruction)] {
-            guard let value, value.contains("⟦secret:") || SecretRedactor.redact(value) != value else { continue }
-            return .failure("没有交出去:\(label)里有存不住的密钥或长编号,请用户在设置页自己填。")
+            guard let value, value.contains("⟦secret:") || value.contains(SecretRedactor.placeholder)
+                || SecretRedactor.redact(value) != value else { continue }
+            return .failure("没有交出去:\(label)里有存不住的密钥或长编号。密钥请用户在设置页自己填;"
+                + "长链接、长编号到点也会被抹掉,记到文件里,说明只写读哪个文件。")
         }
         return nil
     }
@@ -249,7 +251,7 @@ struct ScheduleTools: ToolExecuting {
         ToolSpec(name: MainAgentToolName.scheduleEdit, description: """
         改、暂停、继续或删掉一条定时(名字不能改)。\(whoAsks)\
         update 改时间:只给 at 就只改时刻,原来限的周几或一次性的那一天不变(原来是每隔的改成每天);\
-        给了 weekdays、date、every、delay_minutes 就整个换掉;限周几的要改成每天,给 weekdays「1,2,3,4,5,6,7」。\(handedOver)
+        给了 weekdays、date、every、delay_minutes 就整个换掉;限周几的、一次性的要改成每天,给 weekdays「1,2,3,4,5,6,7」。\(handedOver)
         """, parameters: [
             ToolParam(type: "string", name: "name", description: "定时的名字"),
             ToolParam(type: "string", name: "action", description: "update / pause / resume / delete"),
