@@ -99,9 +99,9 @@ struct PluginStatusTextTests {
 
     static let table: [(PluginInfo, String)] = [
         (info(enabled: false), "已关闭"),
-        (info(enabled: false, state: .connected(services: 1)), "正在停止…"),
-        (info(enabled: false, state: .needsConfig(missing: ["t"])), "还差 1 个必填参数"),
-        (info(state: .needsConfig(missing: ["a", "b"])), "还差 2 个必填参数"),
+        (info(enabled: false, state: .connected(services: 1)), "已关闭"),
+        (info(enabled: false, state: .needsConfig(missing: ["t"])), "还差 1 个参数"),
+        (info(state: .needsConfig(missing: ["a", "b"])), "还差 2 个参数"),
         (info(), "正在启动…"),
         (info(state: .launched(at: now.addingTimeInterval(-3), lostAt: nil)), "正在启动…"),
         (info(state: .launched(at: now.addingTimeInterval(-30), lostAt: nil), actions: [act]), "已启动,还没接入"),

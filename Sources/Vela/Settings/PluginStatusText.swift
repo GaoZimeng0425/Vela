@@ -25,11 +25,9 @@ struct PluginStatusText: Equatable {
         case .commandsChanged: return PluginStatusText("要跑的命令变了,打开看一眼", .attention)
         case nil: break
         }
-        // 关着又缺参数的,后台给的就是 needsConfig:先认它,否则会一直显示「正在停止」
+        // 关着又缺参数的,后台给的就是 needsConfig:先认它
         if case .needsConfig(let missing) = plugin.state { return needsParameters(missing.count) }
-        guard plugin.enabled else {
-            return plugin.state == .off ? PluginStatusText("已关闭", .quiet) : PluginStatusText("正在停止…", .quiet)
-        }
+        guard plugin.enabled else { return PluginStatusText("已关闭", .quiet) }
         switch plugin.state {
         case .off: return PluginStatusText("正在启动…", .quiet)
         case .needsConfig(let missing): return needsParameters(missing.count)
@@ -61,7 +59,7 @@ struct PluginStatusText: Equatable {
     }
 
     private static func needsParameters(_ count: Int) -> PluginStatusText {
-        PluginStatusText("还差 \(count) 个必填参数", .attention)
+        PluginStatusText("还差 \(count) 个参数", .attention)
     }
 
     private static func launched(_ plugin: PluginInfo, at: Date, lostAt: Date?, now: Date) -> PluginStatusText {

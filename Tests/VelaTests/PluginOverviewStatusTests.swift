@@ -36,20 +36,20 @@ struct PluginOverviewStatusTests {
 
     private func text(_ plugin: PluginInfo) -> String { PluginStatusText.of(plugin, now: Date()).text }
 
-    @Test("关着又缺参数的说缺几个,不说正在停止;拨开关先弹窗")
+    @Test("关着又缺参数的说缺几个,不说已关闭;拨开关先弹窗")
     func offAndMissing() async throws {
         let empty = try await info(needsToken, state: #""enabled":false"#, approved: true)
-        #expect(text(empty) == "还差 1 个必填参数")
+        #expect(text(empty) == "还差 1 个参数")
         #expect(empty.needsDialogToEnable)
         // 存过钥匙串、现在里面没有了
         let lost = try await info(needsToken, state: #""enabled":false,"values":{"token":"${keychain}"}"#, approved: true)
-        #expect(text(lost) == "还差 1 个必填参数")
+        #expect(text(lost) == "还差 1 个参数")
         #expect(lost.needsDialogToEnable)
     }
 
     @Test("开着缺参数的也一样")
     func onAndMissing() async throws {
-        #expect(try await text(info(needsToken, state: #""enabled":true"#, approved: true)) == "还差 1 个必填参数")
+        #expect(try await text(info(needsToken, state: #""enabled":true"#, approved: true)) == "还差 1 个参数")
     }
 
     @Test("没打开过、关着、命令变了")
