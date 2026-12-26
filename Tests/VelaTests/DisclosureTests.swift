@@ -8,7 +8,7 @@ import TestWaits
 
 /// 开合:箭头原地转、子行淡入淡出、下面的东西跟着让位;同排的标题、徽标、统计那一行一点不动
 @MainActor
-@Suite("开合", .serialized, .windowTurn, .timeLimit(.minutes(3)))
+@Suite("开合", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(3)))
 struct DisclosureTests {
     typealias Step = ChatFeed.TaskEntry.Step
 

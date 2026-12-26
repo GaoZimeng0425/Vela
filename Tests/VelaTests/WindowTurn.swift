@@ -26,6 +26,27 @@ extension Trait where Self == WindowTurn {
     static var windowTurn: Self { Self() }
 }
 
+/// 要换掉「减少动态效果」那个全局开关(`ReducedMotion.isOn`)、或者量的东西随它变的套件标这个:全进程一次只跑一条,
+/// 免得一套换成开着的时候,另一套正在量动画。标在 `.windowTurn` 后面(两个队伍按同一个次序排,不会互相等死)
+struct MotionSwitch: SuiteTrait, TestTrait, TestScoping {
+    var isRecursive: Bool { true }
+
+    func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
+        try await WindowTurnQueue.motion.enter()
+        do {
+            try await function()
+        } catch {
+            await WindowTurnQueue.motion.leave()
+            throw error
+        }
+        await WindowTurnQueue.motion.leave()
+    }
+}
+
+extension Trait where Self == MotionSwitch {
+    static var motionSwitch: Self { Self() }
+}
+
 /// 先来先进,同时最多放 `width` 条进去
 actor WindowTurnQueue {
     private struct Waiter {
@@ -34,6 +55,8 @@ actor WindowTurnQueue {
     }
 
     static let shared = WindowTurnQueue(width: 2)
+    /// 见 MotionSwitch
+    static let motion = WindowTurnQueue(width: 1)
 
     private var free: Int
     private var waiting: [Waiter] = []

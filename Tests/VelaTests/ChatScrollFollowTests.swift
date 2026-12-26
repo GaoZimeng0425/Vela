@@ -81,7 +81,7 @@ struct ChatScrollFollowTests {
     func latestRequestedFollowsAgain() {
         var scroll = scrolledAway()
         let now = ContinuousClock.now
-        scroll.latestRequested(now: now)
+        scroll.latestRequested()
         #expect(scroll.follows && !scroll.offersLatest && !scroll.isScrolling)
         scroll.noteScrollRequested()
         #expect(scroll.geometryChanged(from: list(200, content: 1000), to: list(524, content: 1000), now: now) == .none)
@@ -89,22 +89,54 @@ struct ChatScrollFollowTests {
         #expect(scroll.geometryChanged(from: list(524, content: 1000), to: list(524, content: 1040), now: later) == .realign(againLater: false))
     }
 
-    @Test("点了之后惯性还没停的几拍不算翻走,接着补回最末;过了这一会儿再往上翻照旧算")
-    func momentumAfterLatestIsIgnored() {
+    @Test("点了之后马上往上翻:立刻算他的,不拽回去")
+    func scrollingUpRightAfterLatestTakesOver() {
         var scroll = scrolledAway()
         let now = ContinuousClock.now
-        scroll.latestRequested(now: now)
+        scroll.latestRequested()
         scroll.noteScrollRequested()
         _ = scroll.geometryChanged(from: list(200, content: 1000), to: list(524, content: 1000), now: now)
-        #expect(scroll.geometryChanged(from: list(524, content: 1000), to: list(470, content: 1000), now: now + .milliseconds(50))
-            == .realign(againLater: true))
-        #expect(scroll.follows && !scroll.offersLatest)
-        // 流式正在写时点:滚过去的结果还没到,回复又长了一截,也不算翻走
-        #expect(scroll.geometryChanged(from: list(470, content: 1000), to: list(460, content: 1100), now: now + .milliseconds(120))
-            == .realign(againLater: true))
-        #expect(scroll.follows && !scroll.offersLatest)
-        #expect(scroll.geometryChanged(from: list(624, content: 1100), to: list(300, content: 1100), now: now + .seconds(1)) == .userMoved)
+        #expect(scroll.geometryChanged(from: list(524, content: 1000), to: list(300, content: 1000), now: now + .milliseconds(50)) == .userMoved)
         #expect(!scroll.follows && scroll.offersLatest)
+    }
+
+    // MARK: - 动画走着
+
+    @Test("动画走着:那几拍不算用户,内容长高也不补,「回到最新」不闪出来")
+    func glidingBeatsAreNotTheUser() {
+        var scroll = scrolledAway()
+        let now = ContinuousClock.now
+        scroll.latestRequested()
+        scroll.glideBegan()
+        #expect(scroll.geometryChanged(from: list(200, content: 1000), to: list(300, content: 1000), now: now) == .none)
+        #expect(scroll.geometryChanged(from: list(300, content: 1000), to: list(280, content: 1200), now: now) == .none)
+        #expect(scroll.isGliding && scroll.follows && !scroll.offersLatest && !scroll.isScrolling)
+    }
+
+    @Test("走完交回瞬时跟底:迟到的往下那几拍不算用户,回复再长照旧补")
+    func glideEndReturnsToInstantFollowing() {
+        var scroll = ChatScrollFollow()
+        let now = ContinuousClock.now
+        scroll.glideBegan()
+        scroll.glideEnded(now: now)
+        #expect(!scroll.isGliding)
+        #expect(scroll.geometryChanged(from: list(400, content: 1000), to: list(524, content: 1000), now: now) == .none)
+        #expect(!scroll.isScrolling)
+        #expect(scroll.geometryChanged(from: list(524, content: 1000), to: list(524, content: 1040), now: now) == .realign(againLater: false))
+    }
+
+    @Test("动画走着时用户往上翻:立刻停下、不再追,「回到最新」出来;只带出一两点的还照旧跟")
+    func userTakesOverAGlide() {
+        var scroll = ChatScrollFollow()
+        let now = ContinuousClock.now
+        scroll.glideBegan()
+        scroll.glideInterrupted(from: 400, to: 300, distanceToEnd: 224, now: now)
+        #expect(!scroll.isGliding && !scroll.follows && scroll.offersLatest && scroll.handIsOn(now: now))
+
+        var resting = ChatScrollFollow()
+        resting.glideBegan()
+        resting.glideInterrupted(from: 400, to: 398, distanceToEnd: 126, now: now)
+        #expect(!resting.isGliding && resting.follows)
     }
 
     // MARK: - 哪句算发出的话

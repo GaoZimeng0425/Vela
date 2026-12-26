@@ -27,6 +27,15 @@ struct LatestButtonLayer: View {
     let action: () -> Void
     /// 收走时它正拿着键盘焦点:焦点交给谁
     let returnFocus: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 减少动态效果:不加过渡,直接到位。环境值之外也问 ReducedMotion(与滚动同一个开关,测试换得了)
+    private var isStill: Bool { reduceMotion || ReducedMotion.isOn() }
+
+    /// 出现与收走:淡、缩放(锚在底边)、从输入卡片那一侧来回,三样同一条曲线(motion.state-change);
+    /// 走到一半反向从当下的位置折返(SwiftUI 的过渡自带)
+    private static var appear: AnyTransition {
+        .opacity.combined(with: .scale(scale: 0.8, anchor: .bottom)).combined(with: .offset(y: DesignTokens.Spacing.md))
+    }
 
     var body: some View {
         if let card, coverOverhang + DesignTokens.Spacing.sm + ChatStyle.controlHeight <= listHeight {
@@ -34,11 +43,12 @@ struct LatestButtonLayer: View {
                 let frame = proxy[card]
                 ZStack {
                     if offer.isShown {
-                        LatestButton(action: action, returnFocus: returnFocus).transition(.opacity)
+                        LatestButton(action: action, returnFocus: returnFocus)
+                            .transition(isStill ? .identity : Self.appear)
                     }
                 }
                 .frame(width: frame.width, height: ChatStyle.controlHeight)
-                .microInteractionAnimation(value: offer.isShown)
+                .animation(isStill ? nil : DesignTokens.Motion.stateChange, value: offer.isShown)
                 .position(x: frame.midX,
                           y: frame.minY - coverOverhang - DesignTokens.Spacing.sm - ChatStyle.controlHeight / 2)
             }

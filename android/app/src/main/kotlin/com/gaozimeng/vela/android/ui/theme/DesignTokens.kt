@@ -158,5 +158,7 @@ object DesignTokens {
         val surfaceFade = MotionSpec(durationMillis = 350, x1 = 0.42f, y1 = 0f, x2 = 1f, y2 = 1f)
         /** motion.micro-interaction · 100ms ease-in-out */
         val microInteraction = MotionSpec(durationMillis = 100, x1 = 0.42f, y1 = 0f, x2 = 0.58f, y2 = 1f)
+        /** motion.travel · 300ms cubic-bezier(0.2, 0, 0, 1) */
+        val travel = MotionSpec(durationMillis = 300, x1 = 0.2f, y1 = 0f, x2 = 0f, y2 = 1f)
     }
 }

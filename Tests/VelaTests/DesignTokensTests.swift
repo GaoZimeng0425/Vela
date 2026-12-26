@@ -44,6 +44,8 @@ struct DesignTokensTests {
         #expect(text.contains("public static let stateChange = Animation.easeInOut(duration: 0.2)"))
         #expect(text.contains("public static let surfaceFade = Animation.easeIn(duration: 0.35)"))
         #expect(text.contains("public static let surfaceFadeDuration: TimeInterval = 0.35"))
+        #expect(text.contains("public static let travel = Animation.timingCurve(0.2, 0, 0, 1, duration: 0.3)"))
+        #expect(text.contains("public static let travelCurve = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.2, y: 0),"))
         // components 不生成;只给手机的令牌(colors.mobile.*、typography.mobile-*)也不生成
         #expect(!text.contains("glassCard"))
         #expect(!text.contains("backdrop"))
@@ -59,7 +61,7 @@ struct DesignTokensTests {
         let threeLevels = DesignDoc(entries: [.init(key: "colors.a.b.c", value: "#000000")])
         #expect(throws: DesignTokensGenerator.Unsupported.self) { try DesignTokensGenerator.render(threeLevels) }
         let badCurve = DesignDoc(entries: [.init(key: "motion.pop.duration", value: "200ms"),
-                                           .init(key: "motion.pop.timingFunction", value: "cubic-bezier(0, 0, 1, 1)")])
+                                           .init(key: "motion.pop.timingFunction", value: "cubic-bezier(0, 0, 1, 1.5)")]) // 出界 = 回弹
         #expect(throws: DesignTokensGenerator.Unsupported.self) { try DesignTokensGenerator.render(badCurve) }
         let keyword = DesignDoc(entries: [.init(key: "rounded.default", value: "8px")])
         #expect(try DesignTokensGenerator.render(keyword).contains("public static let `default`: CGFloat = 8"))

@@ -54,8 +54,10 @@ struct ChatScrollFollow {
 
     /// 上一拍几何里离最末还有多远
     private var distance: CGFloat = 0
-    /// 刚点过「回到最新」,到这个时刻之前挪动不算用户的:触控板、滚轮的惯性还没停的几拍
-    private var jumpingUntil: ContinuousClock.Instant?
+    /// 动画正在把列表带向最末(ScrollGlide):这期间的几拍是它自己走的,不认人;用户接手由 glideInterrupted 进来
+    private(set) var isGliding = false
+    /// 动画刚走完,到这个时刻之前往下的挪动是它最后几拍迟到的结果
+    private var glideSettlingUntil: ContinuousClock.Instant?
 
     /// 该不该给「回到最新」。跟着底的时候不给:内容瞬间长高、还没滚到的那一拍不能闪出来
     var offersLatest: Bool { !follows && distance > Self.latestGap }
@@ -122,10 +124,32 @@ struct ChatScrollFollow {
     }
 
     /// 用户点了「回到最新」:等于自己翻回了底部。手上那一回滚动作废;点开着的过程不动
-    mutating func latestRequested(now: ContinuousClock.Instant) {
+    mutating func latestRequested() {
         follows = true
         dropGesture()
-        jumpingUntil = now + Self.idleAfter
+    }
+
+    // MARK: - 动画走着
+
+    mutating func glideBegan() {
+        isGliding = true
+        scrollRequested = false
+    }
+
+    /// 走完了(或作废了):交回瞬时跟底
+    mutating func glideEnded(now: ContinuousClock.Instant) {
+        guard isGliding else { return }
+        isGliding = false
+        glideSettlingUntil = now + Self.settlingAfter
+    }
+
+    /// 动画走着时用户接手,把列表从 `from` 挪到了 `to`:从这一刻起照他自己翻的算
+    mutating func glideInterrupted(from: CGFloat, to: CGFloat, distanceToEnd: CGFloat, now: ContinuousClock.Instant) {
+        isGliding = false
+        distance = distanceToEnd
+        scrollBegan(at: from)
+        scrolled(to: to, distanceToEnd: distanceToEnd)
+        movedAt = now
     }
 
     /// 用户点开一轮的过程、一个工具组、一张任务卡(`key` 是调用方给这一处的记号):是在看历史。列表停住不追,
@@ -189,13 +213,10 @@ struct ChatScrollFollow {
         if viewportChanged { viewportChangedAt = now }
         if new.containerSize.height > 0 { distance = Self.distanceToEnd(new) } // 还没量过的那一拍不记
 
-        // 刚点过「回到最新」:惯性的余拍把列表带离最末,不记成用户翻走,补回去
-        if let jumpingUntil, now < jumpingUntil {
-            guard follows, !Self.atBottom(new) else { return .none }
-            return .realign(againLater: true)
-        }
+        if isGliding { return .none }
 
         let moved = new.contentOffset.y != old.contentOffset.y
+        let glideTail = new.contentOffset.y > old.contentOffset.y && glideSettlingUntil.map { now < $0 } ?? false
         let idle = isIdle(now)
         let systemSettling = old.containerSize.height == 0 || Self.distanceToEnd(old) < -Self.atEndTolerance
             || viewportChangedAt.map { now - $0 < Self.settlingAfter } ?? false
@@ -203,7 +224,7 @@ struct ChatScrollFollow {
             // 回弹、被拉回底部:这一回的起点挪到这儿,免得回弹之后轻拨一下被算成翻远了
             scrolled(to: new.contentOffset.y, distanceToEnd: Self.distanceToEnd(new))
         }
-        if moved, !requested, !systemSettling {
+        if moved, !requested, !systemSettling, !glideTail {
             if idle { // 上一回收尾,另起一回
                 scrollEnded(at: old.contentOffset.y, atBottom: Self.atBottom(old))
                 scrollBegan(at: old.contentOffset.y)
@@ -240,7 +261,6 @@ struct ChatScrollFollow {
 
     /// 手上这一回作废:换了一段内容(发出一句、换了对话、点开历史),它是冲着上一段内容翻的
     private mutating func dropGesture() {
-        jumpingUntil = nil
         gesture = nil
         movedAt = nil
     }
