@@ -5,7 +5,7 @@ import ImageIO
 /// read_image:读一张图片文件,由视觉模型回答(不截屏、不开应用)。
 /// 起因(2026-12-16):look 只能截屏,要看图片文件只能先用应用打开再截屏;看图应用的窗口不在主屏、
 /// 或对话窗口挡在前面时截不到,模型连环 look 空转到 30 步墙。
-/// 路径只收绝对路径或 ~ 开头的(与门控共用 ImageFilePath);发给视觉模型前要放行(门控规则 7,按文件夹记)。
+/// 路径只收绝对路径或 ~ 开头的(与门控共用 ImageFilePath);发给视觉模型前要放行(门控规则 7,读图是一类)。
 /// 不在连环预算表里:读不同的图片是正常节奏。
 public struct ReadImageTool: AgentTool {
     public let name = "read_image"

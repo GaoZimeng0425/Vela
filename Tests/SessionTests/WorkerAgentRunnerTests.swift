@@ -258,10 +258,10 @@ struct WorkerAgentRunnerTests {
 
     @Test("按对话窗口上的档:自动放行不问;标准档下清单里有的也不问;撤销后照旧问")
     func modesApplyToTasks() async {
-        let permissions = PermissionState(alwaysRules: ["run-script:brew list"])
+        let permissions = PermissionState(alwaysRules: ["script"])
         permissions.setMode(.autoApprove)
         let autoLog = ProgressLog()
-        let auto = await runner(script("rm -rf build"), permissions: permissions)
+        let auto = await runner(script("swift build"), permissions: permissions)
             .run(task) { autoLog.all.append($0) }
         #expect(auto.outcome == .completed(conclusion: "好了"))
         #expect(!autoLog.all.contains { if case .approvalPending = $0 { true } else { false } })
@@ -295,7 +295,7 @@ struct WorkerAgentRunnerTests {
         let worker = runner(model, approvals: approvals, sessions: sessions, permissions: permissions)
         let run = Task { await worker.run(task) { _ in } }
         await TestWaits.first(of: approvals.$pending) { $0.count == 1 }
-        #expect(approvals.pending.first?.alwaysScope == "命令头「git status」")
+        #expect(approvals.pending.first?.alwaysScope == "普通命令")
         alwaysAllowApproval(approvals, taskID: "t-1")
         let result = try #require(await TestWaits.value(run)) // 实现退化、运行不收尾时当场报红,而不是挂死
         #expect(result.outcome == .completed(conclusion: "好"))
@@ -304,8 +304,8 @@ struct WorkerAgentRunnerTests {
         let gates = records(events, .gate).compactMap { decoded($0, as: GateDecision.self) }
         #expect(gates.map(\.outcome) == [.approved, .alwaysAllowed])
         #expect(gates.map(\.always) == [true, nil])
-        #expect(gates[1].ruleID == "run-script:git status")
-        #expect(permissions.alwaysRules == ["run-script:git status"])
+        #expect(gates[1].ruleID == "script")
+        #expect(permissions.alwaysRules == ["script"])
     }
 
     @Test("只读规划:目录里只剩只看不动的工具;动手的调用以失败回喂,不到门控、不弹审批")

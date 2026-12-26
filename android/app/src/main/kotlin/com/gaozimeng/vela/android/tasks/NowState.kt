@@ -61,7 +61,7 @@ fun nowLine(
     val step =
         TaskLineage(cards).kinship(latest).waitingLine
             ?: currentStepText(latest)
-            ?: if (latest.taskId in answered) "已放行" else latest.columnLabel
+            ?: if (latest.taskId in answered) "已允许" else latest.columnLabel
     val atMs = progressAtMs(latest)
     return NowLine(
         taskId = latest.taskId,

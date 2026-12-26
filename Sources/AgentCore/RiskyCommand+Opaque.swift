@@ -13,9 +13,6 @@ extension RiskyCommand {
         if segment.piped, isShell { return true }
         if segment.processInput, isShell || sources || interprets { return true }
         if segment.hereString, isShell { return true }
-        if ["npx", "uvx", "bunx"].contains(segment.program) { return true }
-        if segment.program == "pipx", segment.arguments.first == "run" { return true }
-        if segment.program == "pnpm", segment.arguments.first == "dlx" { return true }
         guard segment.substitution else { return false }
         let inline = segment.arguments.contains { word in
             CommandSegment.isShortFlag(word, containing: "c") || (interprets && CommandSegment.isShortFlag(word, containing: "e"))

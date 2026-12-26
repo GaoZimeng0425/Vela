@@ -85,18 +85,15 @@ struct ReadImageGateTests {
         #expect(reason.contains("不存在"))
     }
 
-    @Test("始终允许:按文件夹记,范围说明是「读图文件夹「…」」;本次一直同意则不分文件夹")
+    @Test("始终允许:读图是一类,不分文件夹")
     func alwaysRule() throws {
         let dir = try tempFolder()
         defer { try? FileManager.default.removeItem(at: dir) }
         let path = dir.appendingPathComponent("a.png").path
         FileManager.default.createFile(atPath: path, contents: Data([1]))
         let ask = try #require(keeper.asks(ToolCall(name: "read_image", args: ["file": path])).first)
-        let key = "read-image:\(dir.path)"
-        #expect(ask.always == AlwaysRule(key: key, scope: "读图文件夹「\(dir.path)」"))
+        #expect(ask.always == AlwaysRule(key: "read-image", scope: "读任何文件夹的图片"))
         #expect(ask.kind.key == "read-image")
-        #expect(AlwaysConfirm().alwaysMatch(ask, allowed: [key]) != nil)
-        #expect(AlwaysConfirm().alwaysMatch(ask, allowed: ["read-image:/Users/x/别处"]) == nil)
-        #expect(AlwaysRuleLabel.describe(key) == AlwaysRuleLabel(kind: "读图文件夹", target: dir.path))
+        #expect(AlwaysRuleLabel.describe("read-image") == AlwaysRuleLabel(kind: "读图", target: "读任何文件夹的图片"))
     }
 }

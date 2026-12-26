@@ -44,7 +44,7 @@ public enum ScriptCommand {
 
     /// 有没有哪一处 osascript 的脚本在命令里看不全:既不在 `-e` 里也不在就地的 heredoc / here-string 里
     /// (文件、管道、重定向进来的),或那些内容里有 shell 会展开的 `$`、反引号
-    private static func hasUnseenOsascript(_ command: String) -> Bool {
+    static func hasUnseenOsascript(_ command: String) -> Bool {
         var rest = Substring(command)
         let word = #"(^|(?<=[\s;&|(`$/"']))osascript(?=[\s;&|)"'`<>]|$)"#
         while let found = rest.range(of: word, options: [.regularExpression, .caseInsensitive]) {

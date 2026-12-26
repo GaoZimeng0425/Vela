@@ -36,7 +36,7 @@ struct ForegroundApprovalTests {
         let log: Log
         var answer = Approval.allowed
         func approve(_ request: ApprovalRequest) async -> Approval {
-            log.add("ask:\(request.conversationScope)")
+            log.add("ask:\(request.alwaysScope ?? "高危")")
             return answer
         }
     }
@@ -81,7 +81,7 @@ struct ForegroundApprovalTests {
     @Test("拒绝:任务不中止,什么都没发生,记住了下次不再弹卡;没要前台的不问")
     func denied() async throws {
         let log = Log()
-        let chain = try chain(log, answer: .denied)
+        let chain = try chain(log, answer: .denied, permissions: PermissionState())
         let first = try await chain.execute(front)
         let second = try await chain.execute(front)
         #expect(first.effect == .refused && first.detail.contains("不让用前台"))
@@ -95,7 +95,7 @@ struct ForegroundApprovalTests {
         let enter = ToolCall(name: "press_key", args: ["key": "enter", "foreground": "true"])
         let both = Log()
         _ = try await chain(both, permissions: PermissionState(), bundleID: "com.apple.Terminal").execute(enter)
-        #expect(both.all == ["ask:在终端里按回车、任何应用的前台操作。点「放行」:前台整场都同意,其余只这一次", "run:press_key"])
+        #expect(both.all == ["ask:在终端里按回车、任何应用的前台操作", "run:press_key"])
 
         let listed = Log()
         let permissions = PermissionState()

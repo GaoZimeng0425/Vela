@@ -55,8 +55,7 @@ struct AppearanceFollowTests {
         _ = NSApplication.shared
         let factory = HiddenPanelFactory()
         let controller = StatusPanelController(scheduler: MainQueueDelayScheduler(), factory: factory)
-        controller.gateChoices = GateChoices(deny: {}, always: GateAlwaysOption(scope: "命令头「git status」") {},
-                                             conversation: GateAlwaysOption(scope: "普通命令") {}, approve: {})
+        controller.gateChoices = GateChoices(deny: {}, always: GateAlwaysOption(scope: "普通命令") {}, approve: {})
         controller.show(.awaitingApproval(.one(reason: "执行命令?\ngit status -s")))
         try expectFollows(try #require(factory.window))
     }

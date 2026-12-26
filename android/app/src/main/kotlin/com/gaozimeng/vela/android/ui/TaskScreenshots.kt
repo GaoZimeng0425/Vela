@@ -156,7 +156,7 @@ private fun handling(
         .setText(text)
         .build()
 
-/** 一张挂着的放行:问的话、命令块、可记的范围、挂出与截止时刻 */
+/** 一张挂着的放行(删文件,高危:没有可记的范围):问的话、命令块、挂出与截止时刻 */
 private fun approval(taskId: String): ApprovalRequest =
     ApprovalRequest
         .newBuilder()
@@ -166,8 +166,6 @@ private fun approval(taskId: String): ApprovalRequest =
         .setTaskKind("清理")
         .setQuestion("要在写入方式里跑一条命令")
         .setCommand("rm -rf \"\$HOME/Library/Caches/Vela/scratch\"")
-        .setAlwaysScope("「始终允许」会记住:命令头「rm」")
-        .setConversationScope("「本次一直同意」会记到这场对话结束:删除或覆盖文件的命令")
         .setCreatedAtMs(NOW - 90_000)
         .setDeadlineMs(NOW + 20 * 60_000)
         .build()
@@ -334,7 +332,7 @@ internal fun TaskDetailRunningPreview() {
     }
 }
 
-/** 卡详情 · 等放行:放行条(三个按钮,中间那个出在说得清范围的时候)、经手记录 */
+/** 卡详情 · 等放行:放行条(高危,只有「拒绝」「允许」)、经手记录 */
 @Preview(name = "Tasks · Detail approval", showBackground = true, backgroundColor = 0xFF000000, widthDp = PHONE_WIDTH_DP, heightDp = PHONE_HEIGHT_DP)
 @Composable
 internal fun TaskDetailApprovalPreview() {

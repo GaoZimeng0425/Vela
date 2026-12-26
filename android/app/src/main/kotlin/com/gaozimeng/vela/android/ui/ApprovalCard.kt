@@ -43,8 +43,8 @@ import kotlinx.coroutines.delay
  * 放行卡与它的一叠(对话页在输入条上方;别的页从底部升起,见 ui/nav/ApprovalDock.kt;docs/design/approval-card.md 的手机版):
  * - 挂着的卡按挂出先后,最旧的在最上面;有卡才出。同一张玻璃,靠琥珀的「待放行」徽标与一排按钮提醒人。
  * - 卡上:徽标与剩余时间一行,任务说明一行、问的话、命令块(等宽,空 = 不出;超过六行在块里滚),
- *   范围说明,底下拒绝 / 始终允许 / 本次一直同意 / 放行([ApprovalActions];给不了的那粒不出)。
- * - 一张卡结束时,就在原处换成结局那句话(如「已在 Mac 上放行」),停四秒再撤(展示时长由流管)。
+ *   范围说明,底下拒绝 / 始终允许 / 允许([ApprovalActions];高危卡没有中间那粒)。
+ * - 一张卡结束时,就在原处换成结局那句话(如「已在 Mac 上允许」),停四秒再撤(展示时长由流管)。
  * - 来一张长出来、走一张收回去,动到一半能接着走([ApprovalSlots])。
  * - 按下的那一瞬到回复回来之前按钮不可再按([answeringIds] 是正在答的编号)。
  * 剩余时间每半分钟走一格;时刻从 [now] 起算,预览给定值、真机用系统钟。
@@ -54,10 +54,9 @@ import kotlinx.coroutines.delay
 fun approvalNoticeText(notice: ApprovalNotice): String =
     when (notice) {
         ApprovalNotice.AlwaysNotOffered -> "这次说不清「始终允许」的范围,请换一个回答"
-        ApprovalNotice.ConversationNotOffered -> "这次给不了「本次一直同意」,请换一个回答"
         ApprovalNotice.AnswerFailed -> "没答上,请再试一次"
         ApprovalNotice.Ended -> "这件事已经结束,没有发出"
-        ApprovalNotice.Expired -> "超时了,没有放行"
+        ApprovalNotice.Expired -> "超时了,没有允许"
         ApprovalNotice.Changed -> "内容变了,没有发出,请再看一眼"
     }
 

@@ -481,7 +481,7 @@ struct ComposerCard: View {
                 Spacer()
                 sendButton
             }
-            .modifier(ClickGrace(id: isCovered, settled: true)) // 刚揭开时:「放行」上连点的第二下别落到「发送」上
+            .modifier(ClickGrace(id: isCovered, settled: true)) // 刚揭开时:「允许」上连点的第二下别落到「发送」上
         }
         .padding(.horizontal, ChatStyle.composerInset)
         .padding(.top, ChatStyle.composerTopInset)

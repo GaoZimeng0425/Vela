@@ -129,11 +129,12 @@ class ApprovalFixtureTest {
             kinds,
         )
         assertEquals("停机收尾一次(两条流一起)", 1, ends)
-        // 带范围的几种卡与「本次一直同意」的结局都要在夹具里
+        // 高危的、能始终允许的、含前台的卡与「允许」「始终允许」的结局都要在夹具里
         val cards = seenCards.values
-        assertTrue("缺带范围的卡", cards.any { it.hasConversationScope() && !it.onceNotOffered })
-        assertTrue("缺只问一次的卡", cards.any { it.onceNotOffered })
-        assertTrue("缺含前台的合卡", cards.any { it.onceAlsoRemembers })
-        assertTrue("缺「本次一直同意」的结局", ApprovalDecision.APPROVAL_DECISION_ALLOW_CONVERSATION in decisions)
+        assertTrue("缺能始终允许的卡", cards.any { it.hasAlwaysScope() && !it.onceAlsoRemembers })
+        assertTrue("缺高危卡", cards.any { !it.hasAlwaysScope() })
+        assertTrue("缺含前台的卡", cards.any { it.onceAlsoRemembers })
+        assertTrue("缺「允许」的结局", ApprovalDecision.APPROVAL_DECISION_ALLOW in decisions)
+        assertTrue("缺「始终允许」的结局", ApprovalDecision.APPROVAL_DECISION_ALWAYS in decisions)
     }
 }

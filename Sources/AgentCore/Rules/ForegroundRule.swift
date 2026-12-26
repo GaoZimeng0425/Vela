@@ -105,7 +105,7 @@ public struct ForegroundRule: GateRule {
     }
 
     private static func item(question: String, refusal: String) -> GateAsk {
-        GateAsk(ruleID: key, kind: GateClass(key: key, scope: scope), always: AlwaysRule(key: key, scope: scope),
-                question: question, refusal: refusal)
+        let kind = GateClass(key: key, scope: scope)
+        return GateAsk(ruleID: key, kind: kind, always: kind.always, question: question, refusal: refusal)
     }
 }

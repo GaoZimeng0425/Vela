@@ -147,7 +147,7 @@ private fun DockLayout(
                     // 打着字时卡收成一行,只在输入条压到最矮之后还有空时给它留
                     typing -> (left - TightInput.roundToPx()).coerceIn(0, TouchTarget.roundToPx())
 
-                    // 命令露够一整行又点得到「放行」:起码三行触控区,按钮叠得高的按量到的给
+                    // 命令露够一整行又点得到「允许」:起码三行触控区,按钮叠得高的按量到的给
                     else -> maxOf((TouchTarget * ROWS_KEPT).roundToPx(), kept.card)
                 }
             val below = (covers + inputs).map { it.measure(loose.copy(maxHeight = left.coerceAtLeast(0))) }

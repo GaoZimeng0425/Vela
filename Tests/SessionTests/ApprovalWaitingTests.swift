@@ -24,9 +24,10 @@ struct ApprovalWaitingTests {
     private let front = ToolCall(name: "press_key", args: ["key": "tab", "foreground": "true"])
 
     private func gated(_ tools: Tools, _ center: TaskCardApprover, _ taskID: String,
-                       _ conversation: ConversationApprovals) -> GatedExecutor {
+                       _ conversation: ConversationApprovals, _ permissions: PermissionState? = nil) -> GatedExecutor {
         GatedExecutor(inner: tools, chain: .standard(), approver: center.approver(for: taskID),
-                      scene: { _ in GateScene(appName: "备忘录", appPID: 1) }, conversation: conversation)
+                      scene: { _ in GateScene(appName: "备忘录", appPID: 1) }, conversation: conversation,
+                      permissions: permissions)
     }
 
     private func shows(_ center: TaskCardApprover, _ ids: [String]) async -> Bool {
@@ -75,36 +76,39 @@ struct ApprovalWaitingTests {
 
     private func script(_ command: String) -> ToolCall { ToolCall(name: "run_script", args: ["command": command]) }
 
-    @Test("别处的同类卡:这边点本次一直同意,那张自己收掉、重新裁决后执行")
+    @Test("别处的同类卡:这边点始终允许,那张自己收掉、重新裁决后执行")
     func coveredCardRunsWithoutAnswer() async throws {
         let (center, book, settled) = wired()
         let tools = Tools()
-        let a = gated(tools, center, "a", book.current), b = gated(tools, center, "b", book.current)
-        let first = Task { try await a.execute(script("rm x")) }
+        let permissions = PermissionState()
+        permissions.onChange { _ in Task { @MainActor in center.recheckCovered() } }
+        let a = gated(tools, center, "a", book.current, permissions), b = gated(tools, center, "b", book.current, permissions)
+        let first = Task { try await a.execute(script("ls")) }
         #expect(await shows(center, ["a"]))
-        let second = Task { try await b.execute(script("rm y")) }
+        let second = Task { try await b.execute(script("pwd")) }
         #expect(await shows(center, ["a", "b"]))
-        center.answer(requestID: center.pending[0].requestID, decision: .session, from: .mac)
+        center.answer(requestID: center.pending[0].requestID, decision: .always, from: .mac)
         #expect(try await TestWaits.result(first).ok)
         #expect(try await TestWaits.result(second).ok)
-        #expect(tools.ran.sorted() == ["rm x", "rm y"] && center.pending.isEmpty)
-        #expect(settled.items.map(\.1) == [.answered(.session, from: .mac), .covered])
+        #expect(tools.ran.sorted() == ["ls", "pwd"] && center.pending.isEmpty)
+        #expect(settled.items.map(\.1) == [.answered(.always, from: .mac), .covered])
     }
 
-    @Test("只同意了一半的不收:卡还挂着,没执行")
-    func halfCoveredStays() async throws {
+    @Test("只盖住一半的、高危的都不收:卡还挂着,没执行", arguments: ["pwd && npm install", "rm y"])
+    func halfCoveredStays(other: String) async throws {
         let (center, book, settled) = wired()
         let tools = Tools()
-        let a = gated(tools, center, "a", book.current), b = gated(tools, center, "b", book.current)
-        let first = Task { try await a.execute(script("rm x")) }
+        let permissions = PermissionState()
+        let a = gated(tools, center, "a", book.current, permissions), b = gated(tools, center, "b", book.current, permissions)
+        let first = Task { try await a.execute(script("ls")) }
         #expect(await shows(center, ["a"]))
-        let second = Task { try await b.execute(script("rm y && sudo ls")) }
+        let second = Task { try await b.execute(script(other)) }
         #expect(await shows(center, ["a", "b"]))
-        center.answer(requestID: center.pending[0].requestID, decision: .session, from: .mac)
+        center.answer(requestID: center.pending[0].requestID, decision: .always, from: .mac)
         #expect(try await TestWaits.result(first).ok)
         center.recheckCovered()
         #expect(center.pending.map(\.taskID) == ["b"] && settled.items.count == 1)
-        #expect(tools.ran == ["rm x"])
+        #expect(tools.ran == ["ls"])
         second.cancel()
         _ = await TestWaits.finished(second)
     }

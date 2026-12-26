@@ -205,7 +205,7 @@ class TalkWithNowTest {
         app.ask(request("r", task = "a"))
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(1_000)
-        compose.onNodeWithText("放行").performClick()
+        compose.onNodeWithText("允许").performClick()
         compose.waitForIdle()
         holdAndSay("说到一半")
 
@@ -217,7 +217,7 @@ class TalkWithNowTest {
         liftAndSettle()
 
         assertStoppedAndKept(app, "说到一半")
-        compose.onNodeWithText("放行").assertExists()
+        compose.onNodeWithText("允许").assertExists()
         assertEquals(emptyList<Any>(), app.answerer.answers)
     }
 
@@ -245,7 +245,7 @@ class TalkWithNowTest {
 
         compose.onNodeWithText("有 1 件等你放行,说完再看").assertIsDisplayed()
         compose.onNodeWithText("等你 1").assertIsDisplayed()
-        compose.onNodeWithText("放行").assertDoesNotExist()
+        compose.onNodeWithText("允许").assertDoesNotExist()
         compose.onNodeWithText("拒绝").assertDoesNotExist()
         val screen = compose.onRoot().fetchSemanticsNode().boundsInRoot
         assertTrue(bounds("now-bar").bottom <= bounds("talk-panel").top)
@@ -260,12 +260,12 @@ class TalkWithNowTest {
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(100)
         compose.onNodeWithText("有 1 件等你放行,说完再看").assertDoesNotExist()
-        compose.onNodeWithText("放行").performClick()
+        compose.onNodeWithText("允许").performClick()
         compose.mainClock.advanceTimeBy(100)
         assertEquals(emptyList<Any>(), app.answerer.answers)
 
         compose.mainClock.advanceTimeBy(1_000)
-        compose.onNodeWithText("放行").performClick()
+        compose.onNodeWithText("允许").performClick()
         compose.mainClock.advanceTimeBy(100)
         assertEquals(1, app.answerer.answers.size)
     }
@@ -276,7 +276,7 @@ class TalkWithNowTest {
         val app = show()
         askThenLock(app)
 
-        compose.onNodeWithText("放行").assertIsDisplayed()
+        compose.onNodeWithText("允许").assertIsDisplayed()
         compose.onNodeWithText("rm -rf ~/Downloads/tmp").assertIsDisplayed()
         compose.onNodeWithText("说完再看", substring = true).assertDoesNotExist()
     }

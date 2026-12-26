@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.time.Duration
 
-/** 点放行后卡收成「已放行 · 撤回」:撤回放回来,3 秒到了才发 */
+/** 点「允许」后卡收成「已允许 · 撤回」:撤回放回来,3 秒到了才发 */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w360dp-h760dp-port-xhdpi")
@@ -39,19 +39,19 @@ class ApprovalUndoUiTest {
         app.ask(request("r1", command = "ls"))
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(1_000)
-        compose.onNodeWithText("放行").performClick()
+        compose.onNodeWithText("允许").performClick()
         compose.waitForIdle()
     }
 
     @Test
     fun undoBringsTheCardBackAndNothingGoesOut() {
         allowOnStatusPage()
-        compose.onNodeWithText("已放行").assertIsDisplayed()
-        compose.onNodeWithText("放行").assertDoesNotExist()
+        compose.onNodeWithText("已允许").assertIsDisplayed()
+        compose.onNodeWithText("允许").assertDoesNotExist()
 
         compose.onNodeWithText("撤回").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("放行").assertIsDisplayed()
+        compose.onNodeWithText("允许").assertIsDisplayed()
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
         assertEquals(emptyList<Any>(), app.answerer.answers)
     }

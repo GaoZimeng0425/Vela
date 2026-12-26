@@ -84,7 +84,7 @@ private fun TaskBadge(
     )
 }
 
-/** 卡右上的徽标。点过放行、还能撤回的那几秒(连发出去之前)卡仍在「等放行」那一列,照写会和「已放行」打架:写「刚放行」,撤回了变回去。发出去或拒绝之后、卡挪列之前([answered])下面已经没有按钮,这枚徽标收起 */
+/** 卡右上的徽标。点过允许、还能撤回的那几秒(连发出去之前)卡仍在「等放行」那一列,照写会和「已允许」打架:写「刚允许」,撤回了变回去。发出去或拒绝之后、卡挪列之前([answered])下面已经没有按钮,这枚徽标收起 */
 @Composable
 private fun CardBadge(
     card: TaskCard,
@@ -92,7 +92,7 @@ private fun CardBadge(
     answered: Boolean,
 ) {
     when {
-        justAllowed -> TaskBadge(column = TaskColumn.TASK_COLUMN_UNSPECIFIED, label = "刚放行")
+        justAllowed -> TaskBadge(column = TaskColumn.TASK_COLUMN_UNSPECIFIED, label = "刚允许")
         answered && card.column == TaskColumn.TASK_COLUMN_AWAITING_APPROVAL -> Unit
         else -> TaskBadge(column = card.column, label = card.columnLabel)
     }

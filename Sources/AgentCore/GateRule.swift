@@ -5,16 +5,6 @@ import Foundation
 /// 链上的一条规则:只判「这次调用要不要问」,不弹卡、不记账(那是 `GatedExecutor`)。
 public protocol GateRule: Sendable {
     func judge(_ call: ToolCall, in scene: GateScene) -> GateJudgement
-    /// 对上「始终允许」清单里哪一条;默认与 `ask.always?.key` 全等。
-    /// 必须是协议要求:执行器拿的是 `any GateRule`,只写在扩展里不会动态派发
-    func alwaysMatch(_ ask: GateAsk, allowed: Set<String>) -> String?
-}
-
-extension GateRule {
-    public func alwaysMatch(_ ask: GateAsk, allowed: Set<String>) -> String? {
-        guard let key = ask.always?.key, allowed.contains(key) else { return nil }
-        return key
-    }
 }
 
 public enum GateJudgement: Sendable, Equatable {
@@ -39,6 +29,7 @@ public struct GateClass: Sendable, Hashable {
 public struct GateAsk: Sendable, Equatable {
     public let ruleID: String
     public let kind: GateClass
+    /// nil = 高危:每次都问,不看清单与记忆,卡上没有「始终允许」
     public let always: AlwaysRule?
     /// 一句,不带换行
     public let question: String

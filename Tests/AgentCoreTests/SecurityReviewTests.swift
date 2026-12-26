@@ -9,26 +9,15 @@ struct SecurityReviewTests {
     private func asks(_ command: String) -> [GateAsk] {
         guard case .items(let items) = chain.judge(ToolCall(name: "run_script", args: ["command": command]), in: GateScene())
         else { return [] }
-        return items.map(\.ask)
+        return items
     }
 
-    @Test("踩中危险类的命令:命令头的「始终允许」盖不住", arguments: [
-        ("gh repo view", "gh repo delete o/r --yes"), ("gh pr view", "gh pr merge 5"),
-        ("docker system df", "docker system prune -f"),
+    @Test("踩中高危的命令没有「始终允许」,同一程序只读的那几条盖不住它", arguments: [
+        "gh repo delete o/r --yes", "gh pr merge 5", "docker system prune -f", "rm -rf build",
     ])
-    func headDoesNotCoverDanger(granted: String, risky: String) throws {
-        let allowed: Set<String> = Set(asks(granted).compactMap(\.always?.key))
-        let ask = try #require(asks(risky).first)
-        #expect(ask.kind.key != "script", "应当归进危险类:\(risky)")
-        #expect(ScriptRule().alwaysMatch(ask, allowed: allowed) == nil)
-        if let always = ask.always { #expect(always.key == "run-script:" + risky) }
-    }
-
-    @Test("危险命令能给「始终允许」时只给这一条原文")
-    func dangerOffersOnlyWholeCommand() throws {
-        let whole = try #require(asks("rm -rf build").first?.always)
-        #expect(whole.key == "run-script:rm -rf build" && whole.scope == "这一条命令「rm -rf build」")
-        #expect(asks("gh repo delete o/r --yes").allSatisfy { $0.always == nil })
+    func dangerHasNoAlways(_ risky: String) {
+        let found = asks(risky)
+        #expect(!found.isEmpty && found.allSatisfy { $0.always == nil && $0.kind.key != "script" })
     }
 
     @Test("open 的几种变体也算抢前台", arguments: [

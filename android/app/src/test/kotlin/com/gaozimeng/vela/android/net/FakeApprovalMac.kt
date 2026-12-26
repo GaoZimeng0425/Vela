@@ -38,9 +38,6 @@ class FakeApprovalMac : ApprovalServiceGrpc.ApprovalServiceImplBase() {
         /** `always_not_offered`:这次没有可记的范围 */
         AlwaysNotOffered,
 
-        /** `conversation_not_offered`:这张卡给不了「本次一直同意」 */
-        ConversationNotOffered,
-
         /** `bad_request`:参数不合法 */
         BadRequest,
 
@@ -106,11 +103,6 @@ class FakeApprovalMac : ApprovalServiceGrpc.ApprovalServiceImplBase() {
                     Status.FAILED_PRECONDITION.withDescription("always_not_offered: 说不清范围").asRuntimeException(),
                 )
 
-            AnswerMode.ConversationNotOffered ->
-                responseObserver.onError(
-                    Status.FAILED_PRECONDITION.withDescription("conversation_not_offered: 没有这一项").asRuntimeException(),
-                )
-
             AnswerMode.BadRequest ->
                 responseObserver.onError(
                     Status.INVALID_ARGUMENT.withDescription("bad_request: 参数不合法").asRuntimeException(),
@@ -170,7 +162,7 @@ fun pendingEvent(
 /** 一张结束了 */
 fun resolvedEvent(
     id: String,
-    text: String = "已在 Mac 上放行",
+    text: String = "已在 Mac 上允许",
     outcome: ApprovalOutcome = ApprovalOutcome.APPROVAL_OUTCOME_ANSWERED,
     decision: ApprovalDecision = ApprovalDecision.APPROVAL_DECISION_ALLOW,
     serverTimeMs: Long = SERVER_NOW_MS,

@@ -44,7 +44,7 @@ struct PluginActionFlowTests {
         let agents: AgentAssembly
         let plugins: PluginMounting
         let feed: ChatFeed
-        let consents: ConversationBook
+        let permissions: PermissionState
     }
 
     private static let actions = #"""
@@ -71,18 +71,17 @@ struct PluginActionFlowTests {
         let base = TestTempRoot.url.appendingPathComponent("plugin-flow-\(UUID().uuidString)")
         try install(base)
         let hub = EventHub(store: store, routes: routes)
-        let consents = ConversationBook()
+        let permissions = PermissionState(mode: .autoApprove)
         let plugins = PluginMounting(.init(
             root: base.appendingPathComponent("plugins"), home: base,
             environment: { ["HOME": base.path, "PATH": "/usr/bin:/bin"] },
             deliver: { await hub.submit($0, from: PluginRoutes.nodeID) },
             watch: { _ in }, unwatch: { _ in }, secrets: ConfigSecrets(store: MemoryKeychain()),
-            agents: PluginFixture.agents(in: base), consents: consents, log: { _ in }, notice: { _ in }))
+            agents: PluginFixture.agents(in: base), log: { _ in }, notice: { _ in }, permissions: permissions))
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
         let startup = Task { await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in }) }
         let feed = ChatFeed()
         let approvals = TaskCardApprover()
-        let permissions = PermissionState(mode: .autoApprove)
         let sessions = try AgentSessions(root: base.appendingPathComponent("sessions")) { _ in }
         let workers = AgentProfile.builtinWorkers.map { builtin in
             let profile = AgentProfile(id: builtin.id, summary: builtin.summary, systemPrompt: "干活",
@@ -103,7 +102,8 @@ struct PluginActionFlowTests {
         await agents.start(after: startup)
         await plugins.start()
         #expect(await wait { await plugins.state(of: "box") == .connected(services: 1) })
-        return Rig(base: base, store: store, main: main, agents: agents, plugins: plugins, feed: feed, consents: consents)
+        return Rig(base: base, store: store, main: main, agents: agents, plugins: plugins, feed: feed,
+                   permissions: permissions)
     }
 
     /// 最多等 20 秒
@@ -215,10 +215,10 @@ struct PluginActionFlowTests {
         defer { finish(rig) }
         rig.agents.entries.typed("改个名")
         try await claimed(rig)
-        // 清同意要赶在排空之前:清掉那一刻手上那件还没回话
-        rig.consents.current.remember([GateClass(key: "mcp-tool:plugin_box/added", scope: "工具")], allowed: true)
+        // 定义变了的,撤同意要赶在排空之前:撤掉那一刻手上那件还没回话
+        rig.permissions.allowAlways("mcp-tool:plugin_box/added")
         let (store, answered) = (rig.store, PluginCollected<Int>())
-        rig.consents.onChange { answered.add((try? store.events(ofType: "outcome.*").events.count) ?? -1) }
+        rig.permissions.onChange { _ in answered.add((try? store.events(ofType: "outcome.*").events.count) ?? -1) }
         if changed {
             let file = rig.base.appendingPathComponent("code/.claude-plugin/plugin.json")
             let manifest = try String(contentsOf: file, encoding: .utf8)
@@ -231,7 +231,7 @@ struct PluginActionFlowTests {
         }
         _ = await rig.plugins.reload()
         #expect(try rig.store.events(ofType: "outcome.*").events.map(\.type) == ["outcome.completed.box.rename_file"])
-        #expect(answered.all.first == 0, "\(answered.all)")
+        #expect(answered.all == (changed ? [0] : []), "\(answered.all)")
     }
 
     @Test("改定义重起时撤下的那件:说的是重新启动了")

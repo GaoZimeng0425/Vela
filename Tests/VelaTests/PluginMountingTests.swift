@@ -98,6 +98,24 @@ cat > /dev/null
 
 @Suite("插件接线:起进程、接入、沙箱、停", .serialized, .timeLimit(.minutes(1)))
 struct PluginMountingTests {
+    @Test("插件换了参数:重扫时撤它的同意,退出后改的重启也认得出")
+    func changedPluginForgetsConsent() async throws {
+        let fixture = try await PluginFixture(started: false)
+        let permissions = fixture.permissions
+        try fixture.install(script: "cat > /dev/null", enabled: false)
+        await fixture.mounting.start()
+        permissions.allowAlways("mcp-tool:plugin_folder-watch/x")
+        _ = await fixture.mounting.reload()
+        #expect(permissions.alwaysRules == ["mcp-tool:plugin_folder-watch/x"])
+        let restarted = PermissionState(alwaysRules: permissions.alwaysRules, definitions: permissions.definitions)
+        try fixture.install(script: "cat > /dev/null", enabled: false, values: #"{"k":"v"}"#)
+        _ = ConsentDefinitions.reconcile(plugins: await PluginStore(root: fixture.root).installed(), in: restarted)
+        #expect(restarted.alwaysRules.isEmpty)
+        _ = await fixture.mounting.reload()
+        #expect(permissions.alwaysRules.isEmpty)
+        await fixture.finish()
+    }
+
     /// 最多等 5 秒
     private func connected(_ fixture: PluginFixture) async -> Bool {
         for _ in 0..<500 {

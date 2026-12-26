@@ -25,7 +25,7 @@ struct PluginFixture {
     /// 问过几次环境变量
     let asked = PluginCollected<Int>()
     let keychain = MemoryKeychain()
-    let consents = ConversationBook()
+    let permissions = PermissionState()
     let mounting: PluginMounting
     var agents: AgentConfigStore { Self.agents(in: base) }
 
@@ -58,8 +58,8 @@ struct PluginFixture {
                 return .duplicate
             },
             watch: watched.add, unwatch: unwatched.add,
-            secrets: ConfigSecrets(store: keychain, onValue: watched.add), agents: Self.agents(in: base), consents: consents,
-            log: logs.add, notice: notices.add)
+            secrets: ConfigSecrets(store: keychain, onValue: watched.add), agents: Self.agents(in: base),
+            log: logs.add, notice: notices.add, permissions: permissions)
         // 废纸篓换成临时目录里的
         parts.trash = { url in
             let trash = base.appendingPathComponent("trash")

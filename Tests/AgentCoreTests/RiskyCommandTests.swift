@@ -21,7 +21,7 @@ struct RiskyCommandTests {
     @Test("提权、改系统", arguments: [
         "sudo ls", "doas ls", "su root", "mkfs.ext4 /dev/x", "diskutil list", "launchctl load x.plist", "crontab -e",
         "defaults write com.apple.dock autohide -bool true", "defaults -currentHost delete com.x k", "shutdown -h now",
-        "reboot", "/usr/bin/killall Dock", "nohup launchctl start x",
+        "reboot", "nohup launchctl start x",
     ])
     func system(_ command: String) {
         #expect(risks(command).contains(.system))
@@ -90,9 +90,9 @@ struct RiskyCommandTests {
         #expect(risks(#"osascript -e 'return 1'"#) == [.ui])
     }
 
-    @Test("普通命令什么都不中", arguments: [
+    @Test("普通命令不是高危", arguments: [
         #"git commit -m "fix rm bug""#, #"git commit -am 'sudo; rm -rf'"#, #"git tag v1 --message="eval | sh""#,
-        #"git merge x -m"rm old""#, "git push origin main", "git checkout feature", "git checkout -b new",
+        #"git merge x -m"rm old""#, "git push origin main", "git checkout -b new",
         "git switch -d HEAD", "git add -f a", "git ls-files -d", "git config -f .gitmodules -l", "ls -la",
         "curl -s https://e.com", "curl -sfL -o a.txt -D h.txt https://e.com", "curl -X GET https://e.com",
         "curl -s https://e.com | python3 -m json.tool", "curl -s https://e.com | jq .", "defaults read com.apple.dock",
@@ -100,7 +100,7 @@ struct RiskyCommandTests {
         "find . -name '*.swift'", "diff <(ls a) <(ls b)", "npm install", "echo x | grep bash", "gh pr view 1",
     ])
     func plain(_ command: String) {
-        #expect(risks(command) == [])
+        #expect(!risks(command).contains { $0.isHighRisk })
     }
 
     @Test("命中多类都列")

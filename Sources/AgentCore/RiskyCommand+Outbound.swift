@@ -42,15 +42,16 @@ extension RiskyCommand {
         let arguments = segment.arguments
         if sendingPrograms.contains(program) { return true }
         switch program {
-        // 参数里带命令替换:别处读到的东西能拼进网址带出去
-        case "curl": return segment.substitution || curlSends(arguments)
+        // 参数里带变量、命令替换:别处读到的东西能拼进网址带出去
+        case "curl": return segment.substitution || arguments.contains { $0.contains("$") } || curlSends(arguments)
         case "wget":
-            return segment.substitution || changesMethod(arguments, "--method")
+            return segment.substitution || arguments.contains { $0.contains("$") } || changesMethod(arguments, "--method")
                 || arguments.contains { $0.hasPrefix("--post-") || $0.hasPrefix("--body-") }
         case "rsync": return arguments.contains(where: isRemotePath)
         case "gh": return ghSends(arguments) || Array(arguments.prefix(2)) == ["auth", "token"]
-        case "aws": return arguments.first == "s3" && ["cp", "sync"].contains(arguments.dropFirst().first ?? "")
-        case "rclone": return ["copy", "sync"].contains(arguments.first ?? "")
+        case "git": return pushesToAddress(arguments)
+        case "aws": return ["cp", "sync", "mv"].contains { positional(program, arguments).starts(with: ["s3", $0]) }
+        case "rclone", "gsutil": return ["cp", "copy", "sync"].contains(positional(program, arguments).first ?? "")
         case "http", "https": return httpieSends(arguments)
         default: return false
         }
@@ -73,15 +74,7 @@ extension RiskyCommand {
     private static func ghSends(_ arguments: [String]) -> Bool {
         let named = arguments.filter { !$0.hasPrefix("-") }.map { $0.lowercased() }
         if let verb = ghVerb("gist", named), !ghReading.contains(verb) { return true }
-        guard named.first == "api" else { return false }
-        let explicit = ["-X", "--method"]
-        if arguments.contains(where: { word in explicit.contains { word.hasPrefix($0) } }) {
-            return changesMethod(arguments, "--method") || changesMethod(arguments, "-X")
-        }
-        // 带字段不写方法时,gh 自己按 POST 发
-        return arguments.contains { word in
-            ["-f", "-F", "--field", "--raw-field", "--input"].contains { word.hasPrefix($0) }
-        }
+        return named.first == "api" && ghAPIWrites(arguments)
     }
 
     private static let curlUploadOptions = ["--data", "--form", "--upload-file", "--json"]

@@ -3,7 +3,7 @@ import SwiftUI
 import Testing
 @testable import StatusSurface
 
-/// 放行卡的零件(浮窗的放行卡、对话窗口的审批卡、任务面板的放行条共用):理由的拆法、按钮的文案与高度、第三个按钮出不出现。
+/// 放行卡的零件(浮窗的放行卡、对话窗口的审批卡、任务面板的放行条共用):理由的拆法、按钮的文案与高度、「始终允许」出不出现。
 /// 真 SwiftUI 布局一遍量尺寸,不比具体像素(字体与系统版本会变),只比「是不是整点」「谁比谁大」
 @MainActor
 @Suite("放行卡零件", .timeLimit(.minutes(1)))
@@ -40,13 +40,12 @@ struct GateCardPartsTests {
         #expect(withBlock > sentenceOnly + 20)
     }
 
-    @Test("四个按钮的文案与次序:浮窗与对话窗口同一套")
+    @Test("三个按钮的文案与次序:拒绝、始终允许、允许,浮窗与对话窗口同一套")
     func buttonTitles() {
         #expect(GateButton.Role.deny.title == "拒绝")
         #expect(GateButton.Role.alwaysAllow.title == "始终允许")
-        #expect(GateButton.Role.conversation.title == "本次一直同意")
-        #expect(GateButton.Role.approve.title == "放行")
-        #expect(GateButton.Role.allCases == [.deny, .alwaysAllow, .conversation, .approve])
+        #expect(GateButton.Role.approve.title == "允许")
+        #expect(GateButton.Role.allCases == [.deny, .alwaysAllow, .approve])
     }
 
     @Test("按钮高度是整点:浮窗按内容的理想尺寸建窗、尺寸取整;对话窗口里的小一号更矮")
@@ -60,53 +59,34 @@ struct GateCardPartsTests {
         }
     }
 
-    @Test("一排按钮:说得清范围的规则才出「始终允许」,那一排更宽")
+    @Test("一排按钮:高危的没有「始终允许」,有的那一排更宽")
     func rowGrowsWithAlwaysAllow() {
-        func width(alwaysAllow: (() -> Void)?) -> CGFloat {
-            size(GateButtons(size: .compact, shortcuts: false, deny: {}, alwaysAllow: alwaysAllow, conversation: nil, approve: {})).width
-        }
-        let two = width(alwaysAllow: nil)
-        let three = width(alwaysAllow: {})
+        let two = size(row(.compact, always: false).fixedSize()).width
+        let three = size(row(.compact).fixedSize()).width
         #expect(two > 40)
         #expect(three > two + 60)
     }
 
-    private func row(_ size: GateCardSize, always: Bool = true, conversation: Bool = true, approve: Bool = true) -> GateButtons {
-        GateButtons(size: size, shortcuts: false, deny: {}, alwaysAllow: always ? {} : nil,
-                    conversation: conversation ? {} : nil, approve: approve ? {} : nil)
+    private func row(_ size: GateCardSize, always: Bool = true) -> GateButtons {
+        GateButtons(size: size, shortcuts: false, deny: {}, alwaysAllow: always ? {} : nil, approve: {})
     }
 
-    @Test("四个按钮:放得下排一行,放不下排两行;每个按钮保持原宽,不截字", arguments: [GateCardSize.regular, .compact])
-    func fourButtonsWrapInsteadOfTruncating(size: GateCardSize) {
+    @Test("三个按钮:放得下排一行,放不下排两行;每个按钮保持原宽,不截字", arguments: [GateCardSize.regular, .compact])
+    func buttonsWrapInsteadOfTruncating(size: GateCardSize) {
         let oneLine = self.size(GateButton(role: .deny, size: size) {}).height
-        let wide = self.size(row(size).frame(width: 460))
-        #expect(wide.height == oneLine)
-        let narrow = self.size(row(size).frame(width: 260))
-        #expect(narrow.height > oneLine * 2)
-        // 两行里最宽的一行放得进 260:按钮没被压窄
-        let pair = self.size(row(size, always: false).fixedSize()).width
-        #expect(pair - self.size(GateButton(role: .deny, size: size) {}).width <= 260)
-        #expect(self.size(row(size).fixedSize()).width > 260)
+        #expect(self.size(row(size).frame(width: 460)).height == oneLine)
+        #expect(self.size(row(size).frame(width: 200)).height > oneLine * 1.8)
+        #expect(self.size(row(size).fixedSize()).width > 200)
     }
 
-    @Test("可以不给的两项:nil 就不出")
-    func optionalChoicesAreOmitted() {
-        func width(_ view: GateButtons) -> CGFloat { size(view.fixedSize()).width }
-        let all = width(row(.compact))
-        #expect(width(row(.compact, conversation: false)) < all - 60)
-        #expect(width(row(.compact, approve: false)) < all - 30)
-    }
-
-    @Test("范围说明:两种各占一行,都没有就什么都不画")
+    @Test("范围说明只有「始终允许」一行,高危的卡什么都不画")
     func scopeLines() {
-        func height(_ conversation: String?, _ always: String?) -> CGFloat {
-            size(VStack(spacing: 0) { GateScopeText(conversation: conversation, always: always) }.frame(width: 360)).height
+        func height(_ always: String?) -> CGFloat {
+            size(VStack(spacing: 0) { GateScopeText(always: always) }.frame(width: 360)).height
         }
-        let one = height("普通命令", nil)
-        #expect(one > 0)
-        #expect(height(nil, "命令头「ls」") == one)
-        #expect(height("普通命令", "命令头「ls」") > one * 1.8)
-        #expect(height(nil, nil) == 0)
+        #expect(height("普通命令") > 0)
+        #expect(height(nil) == 0)
+        #expect(GateScopeText.alwaysLine("普通命令") == "「始终允许」以后不再问:普通命令")
     }
 
     @Test("命令块跟着命令变长:长命令折行后比短命令高")
@@ -166,14 +146,14 @@ struct GateCardPartsTests {
         func card(_ command: String) -> some View {
             VStack(alignment: .leading, spacing: size.rowSpacing) {
                 GateReasonText(GateReason("执行命令?\n" + command), size: size)
-                GateScopeText(conversation: nil, always: "命令头「echo」")
-                GateButtons(size: size, shortcuts: false, deny: {}, alwaysAllow: {}, conversation: nil, approve: {})
+                GateScopeText(always: "普通命令")
+                GateButtons(size: size, shortcuts: false, deny: {}, alwaysAllow: {}, approve: {})
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("card")) } action: { frames.buttons = $0 }
             }
             .frame(width: 364)
             .coordinateSpace(.named("card"))
         }
-        let row = self.size(GateButtons(size: size, shortcuts: false, deny: {}, alwaysAllow: {}, conversation: nil, approve: {}))
+        let row = self.size(GateButtons(size: size, shortcuts: false, deny: {}, alwaysAllow: {}, approve: {}))
 
         let (host, window) = windowed(card(lines(40)))
         defer { window.close() }

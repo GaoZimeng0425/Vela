@@ -46,7 +46,7 @@ struct PluginFolderWatchTests {
                 return .duplicate
             },
             watch: { _ in }, unwatch: { _ in }, secrets: ConfigSecrets(store: MemoryKeychain()),
-            agents: PluginFixture.agents(in: base), consents: ConversationBook(), log: { _ in }, notice: { _ in }))
+            agents: PluginFixture.agents(in: base), log: { _ in }, notice: { _ in }))
         defer {
             mounting.stopForExit()
             try? FileManager.default.removeItem(at: base)
@@ -79,7 +79,7 @@ struct PluginFolderWatchTests {
             environment: { ["HOME": base.path, "PATH": "/usr/bin:/bin"] },
             deliver: { await hub.submit($0, from: PluginRoutes.nodeID) },
             watch: { _ in }, unwatch: { _ in }, secrets: ConfigSecrets(store: MemoryKeychain()),
-            agents: PluginFixture.agents(in: base), consents: ConversationBook(), log: { _ in }, notice: { _ in }))
+            agents: PluginFixture.agents(in: base), log: { _ in }, notice: { _ in }))
         defer {
             mounting.stopForExit()
             try? FileManager.default.removeItem(at: base)

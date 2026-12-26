@@ -11,7 +11,8 @@ struct AlwaysAllowSettingsPage: View {
         Form {
             Section {
                 Text("权限档在对话窗口输入框下方切换:只读规划(只留看屏、查控件、查应用、打开应用)、"
-                    + "标准(要确认的动作弹审批卡)、自动放行(要确认的也不问,只有改 Vela 自己的配置还问)。重启后仍是上次选的。"
+                    + "标准(要确认的动作弹审批卡)、自动放行(只有高危动作才问)。重启后仍是上次选的。"
+                    + "高危动作(发送、删除、付款、改系统、往外传这一类)每次都问,清单管不到。"
                     + "这一档和下面的清单,对哪种来源起头的任务都一样算,Webhook 与定时也在内。")
                     .font(DesignTokens.Typography.body)
             } header: {
@@ -60,7 +61,7 @@ struct ConversationSection: View {
         } header: {
             Text("这场对话里")
         } footer: {
-            SectionFooter("在审批卡上点「本次一直同意」、拒绝用前台,会记在这里,到这场对话结束为止。")
+            SectionFooter("在审批卡上点「允许」同意用前台,或拒绝用前台,会记在这里,到这场对话结束为止。")
         }
     }
 }
@@ -98,7 +99,7 @@ private struct RulesSection: View {
         } header: {
             Text("始终允许的规则")
         } footer: {
-            SectionFooter("在审批卡(任务卡或状态浮窗)上点「始终允许」会记在这里:以后对得上的动作不再问。"
+            SectionFooter("在审批卡(任务卡或状态浮窗)上点「始终允许」会记在这里:以后同类动作不再问。"
                 + "撤销后这类动作下一次照旧弹审批卡。清单存在 ~/.vela/always-allow.json;"
                 + "在 Vela 之外改过的不加载。")
         }
