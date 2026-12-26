@@ -168,7 +168,7 @@ final class PhoneApprovalSource: RemoteApprovalSource {
         case .answered(.always, .phone): "已在手机上始终允许"
         case .timedOut, .answered(.expired, _): "超时按拒绝"
         case .runStopped: "任务被停止,按拒绝"
-        case .covered, .answered(.recheck, _): "同一类已经同意,不用再答"
+        case .covered, .answered(.recheck, _): "这件不用再答了"
         case .withdrawn, .answered(.withdrawn, _): "你说了新的话,已撤下,没有执行"
         }
     }

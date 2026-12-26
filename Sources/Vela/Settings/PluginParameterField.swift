@@ -9,7 +9,8 @@ struct PluginParameterField: View {
     @Binding var draft: PluginDraft
 
     private var key: String { parameter.key }
-    private var label: String { parameter.required ? "\(parameter.title)(必填)" : parameter.title }
+    private var title: String { AuthoredText.oneLine(parameter.title) }
+    private var label: String { parameter.required ? "\(title)(必填)" : title }
 
     /// 空格子里的灰字:让人看得出能填。敏感的默认值不往外写
     var prompt: String {
@@ -22,7 +23,7 @@ struct PluginParameterField: View {
 
     /// 作者的说明,接上范围、默认值、多值写法
     var hint: String {
-        var parts = [parameter.summary]
+        var parts = [AuthoredText.oneLine(parameter.summary)]
         let low = parameter.minimum.map { PluginValue.number($0).text }
         let high = parameter.maximum.map { PluginValue.number($0).text }
         if let low, let high {
@@ -62,15 +63,15 @@ struct PluginParameterField: View {
             LabeledContent(label) {
                 Text("保存后清空")
                 Button("撤销") { draft.cleared.remove(key) }
-                    .accessibilityLabel("撤销清空「\(parameter.title)」")
+                    .accessibilityLabel("撤销清空「\(title)」")
             }
         } else if isStored, !draft.replacing.contains(key) {
             LabeledContent(label) {
                 Text("已存在钥匙串")
                 Button("更改") { draft.replacing.insert(key) }
-                    .accessibilityLabel("更改「\(parameter.title)」")
+                    .accessibilityLabel("更改「\(title)」")
                 Button("清空") { draft.cleared.insert(key) }
-                    .accessibilityLabel("清空「\(parameter.title)」")
+                    .accessibilityLabel("清空「\(title)」")
             }
         } else {
             HStack(spacing: DesignTokens.Spacing.sm) {
@@ -78,7 +79,7 @@ struct PluginParameterField: View {
                             prompt: Text(secretPrompt))
                 if isStored {
                     Button("不改了") { draft.keepStored(key) }
-                        .accessibilityLabel("不改「\(parameter.title)」了")
+                        .accessibilityLabel("不改「\(title)」了")
                 }
             }
         }
@@ -107,7 +108,7 @@ struct PluginParameterField: View {
             Button("选择…") {
                 if let picked = PluginPaths.pick(directory: parameter.type == .directory) { draft.texts[key] = picked }
             }
-            .accessibilityLabel("为「\(parameter.title)」选择\(parameter.type == .directory ? "文件夹" : "文件")")
+            .accessibilityLabel("为「\(title)」选择\(parameter.type == .directory ? "文件夹" : "文件")")
         }
     }
 

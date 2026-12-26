@@ -1,3 +1,4 @@
+import AgentCore
 import Foundation
 import Plugins
 
@@ -15,6 +16,8 @@ struct PluginDraft: Equatable {
     var cleared: Set<String> = []
     var reportInstruction = ""
     var agents: Set<String> = []
+    /// 动作名 → 权限选单上现在选的
+    var permissions: [String: ActionPermission] = [:]
 
     /// `defaultAgent`:头一次打开时预先勾上的(主 Agent)
     init(_ plugin: PluginInfo, defaultAgent: String) {
@@ -29,6 +32,7 @@ struct PluginDraft: Equatable {
             }
         }
         reportInstruction = plugin.reportInstruction ?? ""
+        permissions = Dictionary(plugin.actions.map { ($0.name, $0.permission) }) { first, _ in first }
         agents = Set(plugin.agents)
         if plugin.review == .firstOpen, agents.isEmpty { agents = [defaultAgent] }
     }
@@ -107,8 +111,17 @@ struct PluginDraft: Equatable {
             }
         }
         let instruction = reportInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
-        return PluginEdit(values: values, secrets: fresh, cleared: cleared.subtracting(fresh.keys),
-                          reportInstruction: instruction.isEmpty ? nil : instruction,
-                          agents: agents.sorted(), approves: approving ? plugin.fingerprint : nil)
+        var result = PluginEdit(values: values, secrets: fresh, cleared: cleared.subtracting(fresh.keys),
+                                reportInstruction: instruction.isEmpty ? nil : instruction,
+                                agents: agents.sorted(), approves: approving ? plugin.fingerprint : nil)
+        result.permissions = changedPermissions(from: plugin)
+        if !result.permissions.isEmpty { result.definition = plugin.definition }
+        return result
+    }
+
+    /// 只交改过的:弹窗开着时别处(审批卡、「始终允许」页)改了的不被盖回去
+    private func changedPermissions(from plugin: PluginInfo) -> [String: ActionPermission] {
+        let shown = Dictionary(plugin.actions.map { ($0.name, $0.permission) }) { first, _ in first }
+        return permissions.filter { shown[$0.key] != $0.value }
     }
 }

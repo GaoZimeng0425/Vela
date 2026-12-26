@@ -8,6 +8,17 @@ public struct MCPToolRule: GateRule {
 
     public init() {}
 
+    /// 这个工具名在清单里与单独选法里的键;不是 MCP 工具名是 nil
+    public static func key(for toolName: String) -> String? {
+        MCPToolName.split(toolName).map { prefix + "\($0.server)/\($0.tool)" }
+    }
+
+    /// 名字像发送、删除这类(或长得看不全):跟随权限档时每次都问
+    public static func isHighRisk(toolName: String) -> Bool {
+        guard let parts = MCPToolName.split(toolName) else { return true }
+        return MCPToolName.isShortened(toolName) || isHighRisk(parts.tool)
+    }
+
     public func judge(_ call: ToolCall, in scene: GateScene) -> GateJudgement {
         guard MCPToolName.isMCP(call.name) else { return .pass }
         guard let parts = MCPToolName.split(call.name) else { return .reject("MCP 工具名不合规范:\(call.name)") }
@@ -26,10 +37,9 @@ public struct MCPToolRule: GateRule {
         let scope = plugin.map { "插件「\($0)」的「\(parts.tool)」" } ?? "「\(parts.server)」的工具「\(parts.tool)」"
         let question = plugin.map { "让插件「\($0)」做「\(parts.tool)」?" } ?? "调用 MCP 工具「\(parts.server) / \(parts.tool)」?"
         let kind = GateClass(key: id, scope: scope)
-        // 名字截短过的看不全,当高危
-        let highRisk = MCPToolName.isShortened(call.name) || Self.isHighRisk(parts.tool)
+        let highRisk = Self.isHighRisk(toolName: call.name)
         return .ask([GateAsk(ruleID: id, kind: kind, always: highRisk ? nil : kind.always,
-                             question: question, detail: "参数:\(arguments)")])
+                             question: question, detail: "参数:\(arguments)", userChooses: plugin != nil)])
     }
 
     /// 与 `DangerWords` 对齐,再加改远端、花钱、执行一类。按词头认:`sendmessage`、`deletefile` 这类不分词的也算

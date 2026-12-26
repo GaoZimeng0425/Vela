@@ -85,7 +85,7 @@ private func parameter(_ key: String, _ type: PluginParameter.Kind = .string, re
 
 private let now = Date(timeIntervalSince1970: 1_000_000)
 private let act = PluginActionInfo(name: "a", summary: "", suggested: nil)
-private let asked = PluginActionInfo(name: "b", summary: "", suggested: .ask)
+private let denied = PluginActionInfo(name: "b", summary: "", suggested: .deny, permission: .deny)
 
 struct PluginStatusTextTests {
     @Test("「插件」页排在「Agent 配置」与「Webhook 与定时」之间")
@@ -106,7 +106,7 @@ struct PluginStatusTextTests {
         (info(state: .launched(at: now.addingTimeInterval(-3), lostAt: nil)), "正在启动…"),
         (info(state: .launched(at: now.addingTimeInterval(-30), lostAt: nil), actions: [act]), "已启动,还没接入"),
         (info(state: .launched(at: now.addingTimeInterval(-30), lostAt: nil)), "在运行,还没报过事"),
-        (info(state: .connected(services: 1), actions: [act, asked]), "已接入 · 1 个工具"),
+        (info(state: .connected(services: 1), actions: [act, denied]), "已接入 · 1 个工具"),
         (info(state: .connected(services: 1)), "已接入"),
         (info(state: .failed(PluginFailure(reason: "端口被占用", retryAt: now.addingTimeInterval(7.2), attempt: 2))),
          "退出了(端口被占用),8 秒后重启,第 2 次"),

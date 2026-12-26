@@ -10,15 +10,19 @@ enum ConsentDefinitions {
     private static let mcpPrefix = "mcp-tool:"
     private static let pluginPrefix = "mcp-tool:plugin_"
 
-    static func reconcile(servers: [MCPServerConfig], in permissions: PermissionState) -> Set<String> {
+    @discardableResult
+    static func reconcile(servers: [MCPServerConfig], in permissions: PermissionState) -> PermissionState.Reconciliation {
         let now = servers.map { ("\(mcpPrefix)\($0.name)/", fingerprint(of: $0)) }
         return permissions.reconcile(definitions: Dictionary(now) { _, last in last }) { key in
             key.hasPrefix(mcpPrefix) && !key.hasPrefix(pluginPrefix)
         }
     }
 
-    static func reconcile(plugins: [InstalledPlugin], in permissions: PermissionState) -> Set<String> {
-        let now = plugins.map { ("\(pluginPrefix)\($0.name)/", fingerprint(of: $0)) }
+    static func prefix(plugin: String) -> String { "\(pluginPrefix)\(plugin)/" }
+
+    @discardableResult
+    static func reconcile(plugins: [InstalledPlugin], in permissions: PermissionState) -> PermissionState.Reconciliation {
+        let now = plugins.map { (prefix(plugin: $0.name), fingerprint(of: $0)) }
         return permissions.reconcile(definitions: Dictionary(now) { _, last in last }) { $0.hasPrefix(pluginPrefix) }
     }
 
@@ -32,9 +36,10 @@ enum ConsentDefinitions {
         }
     }
 
-    /// 清单里写的进程与动作、装它时记下的来源与参数。代进本机环境变量之前的样子:PATH 变了不算;
-    /// 开关也不算:关了再开还是同一个东西
-    private static func fingerprint(of plugin: InstalledPlugin) -> String {
+    /// 清单里写的进程与动作、参数默认值、装它时记下的来源。代进本机环境变量之前的样子:PATH 变了不算;
+    /// 开关与用户填的参数值也不算:GitHub 插件的代码就在 ~/.vela/plugins/<名>/code,沙箱没封、指纹里没有代码内容,
+    /// 能改 state.json 的直接改代码同意照样留着。代价:在 Vela 外面改了参数,直接允许留着、不提示
+    static func fingerprint(of plugin: InstalledPlugin) -> String {
         let services = (plugin.manifest?.services ?? []).map { service -> [String: Any] in
             let actions = service.actions.map { action -> [String: Any] in
                 let schema = try? JSONSerialization.jsonObject(with: action.inputSchema, options: .fragmentsAllowed)
@@ -48,7 +53,6 @@ enum ConsentDefinitions {
             // 认可命令时的那份指纹,含用到的参数的默认值:要重新看的,同意也不算数了
             "approval": plugin.manifest?.fingerprint ?? "",
             "source": plugin.record.map { String(describing: $0.source) } ?? "",
-            "values": plugin.record?.values.mapValues(\.text) ?? [:],
             "services": services, "problem": plugin.problem ?? "",
         ])
     }

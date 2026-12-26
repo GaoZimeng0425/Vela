@@ -33,7 +33,7 @@ struct PluginStatusText: Equatable {
         case .needsConfig(let missing): return needsParameters(missing.count)
         case .launched(let at, let lostAt): return launched(plugin, at: at, lostAt: lostAt, now: now)
         case .connected:
-            let tools = plugin.actions.filter(\.isOffered).count
+            let tools = plugin.actions.filter { $0.permission != .deny }.count
             return PluginStatusText(tools > 0 ? "已接入 · \(tools) 个工具" : "已接入", .good)
         case .failed(let failure): return failed(failure, now: now)
         }
@@ -80,11 +80,6 @@ struct PluginStatusText: Equatable {
         date.formatted(.verbatim("\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
                                  timeZone: .current, calendar: .current))
     }
-}
-
-extension PluginActionInfo {
-    /// 作者建议每次都问、不允许的,这一版还做不到,不给 agent
-    var isOffered: Bool { suggested != .ask && suggested != .deny }
 }
 
 extension PluginInfo {
