@@ -13,6 +13,9 @@ struct EditorFrame<Fields: View>: View {
     var sectioned = false
     /// 还没走完的下一步(不是错误):灰字写在底部,「保存」置灰
     var nextStep: String?
+    var confirmTitle = "保存"
+    /// false = 回车不触发确认键:它要用户亲手点(打开插件)
+    var confirmsOnReturn = true
     @ViewBuilder let fields: () -> Fields
 
     var body: some View {
@@ -30,7 +33,7 @@ struct EditorFrame<Fields: View>: View {
                             Warning(problem)
                         }
                     } header: {
-                        Text("还不能保存")
+                        Text("还不能\(confirmTitle)")
                     }
                 }
             }
@@ -39,8 +42,9 @@ struct EditorFrame<Fields: View>: View {
             .navigationTitle(title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消", action: cancel) }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存", action: save).disabled(!problems.isEmpty || nextStep != nil || isSaving)
+                // `.confirmationAction` 与 `.primaryAction` 的按钮系统都会配上回车;不要回车的放 `.destructiveAction`
+                ToolbarItem(placement: confirmsOnReturn ? .confirmationAction : .destructiveAction) {
+                    Button(confirmTitle, action: save).disabled(!problems.isEmpty || nextStep != nil || isSaving)
                 }
             }
         }
