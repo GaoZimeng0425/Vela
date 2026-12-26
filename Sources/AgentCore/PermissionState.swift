@@ -45,11 +45,37 @@ public final class PermissionState: @unchecked Sendable {
     private let lock = NSLock()
     private var current: PermissionMode
     private var rules: Set<String>
+    /// 清单里的同意是对哪一份定义给的:规则键前缀(`mcp-tool:<server>/`)→ 定义的指纹
+    private var stored: [String: String]
     private var listeners: [UUID: @Sendable (Change) -> Void] = [:]
 
-    public init(mode: PermissionMode = .standard, alwaysRules: Set<String> = []) {
+    public init(mode: PermissionMode = .standard, alwaysRules: Set<String> = [], definitions: [String: String] = [:]) {
         current = mode
         rules = alwaysRules
+        stored = definitions
+    }
+
+    public var definitions: [String: String] { lock.withLock { stored } }
+
+    /// 现在的定义同记着的比:变了、没了、从没记过指纹的,清单里它名下的键撤掉,指纹换成现在这一份。
+    /// `covering`:这次比的是哪一类前缀,别的不动。回撤掉的前缀
+    @discardableResult
+    public func reconcile(definitions now: [String: String], covering: (String) -> Bool) -> Set<String> {
+        let (changed, dirty, snapshot) = lock.withLock {
+            let ruled = rules.filter(covering).compactMap { key in key.firstIndex(of: "/").map { String(key[...$0]) } }
+            let known = Set(ruled).union(stored.keys.filter(covering))
+            let changed = known.filter { stored[$0] == nil || stored[$0] != now[$0] }
+            let kept = rules.filter { key in !changed.contains { key.hasPrefix($0) } }
+            let next = stored.filter { !covering($0.key) }.merging(now) { _, new in new }
+            // 清单空着时指纹不单独落盘(下次记一条时一起写):清单没敢读的那次启动,不能盖掉原文件
+            let dirty = kept != rules || (next != stored && !kept.isEmpty)
+            rules = kept
+            stored = next
+            return (changed, dirty, kept)
+        }
+        // 指纹变了也要落盘,走清单变化这一路
+        if dirty { notify(.rules(snapshot)) }
+        return changed
     }
 
     public var mode: PermissionMode { lock.withLock { current } }

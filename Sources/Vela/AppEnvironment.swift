@@ -408,7 +408,8 @@ final class AppEnvironment: ObservableObject {
         let permissionStore = AlwaysAllowStore(url: VelaHome.url("always-allow.json"))
         let loadedRules = permissionStore.load()
         let permissionMode = PermissionModeStore(defaults: .standard)
-        let permissionState = PermissionState(mode: permissionMode.load(), alwaysRules: Set(loadedRules.rules))
+        let permissionState = PermissionState(mode: permissionMode.load(), alwaysRules: Set(loadedRules.rules),
+                                              definitions: loadedRules.definitions)
         permissionMode.follow(permissionState)
         let permissionOptions = PermissionOptions(state: permissionState, store: permissionStore)
         permissionOptions.onProblem = { [chatFeed, statusArbiter] text in
@@ -416,6 +417,7 @@ final class AppEnvironment: ObservableObject {
             Task { @MainActor [statusArbiter] in statusArbiter.notice(text) } // 有人在说话就不盖,事后补显示
         }
         self.permissionOptions = permissionOptions
+        mcp.guardConsent(permissionState) // 放在落盘接好之后:这里撤掉的要写回去
         if let problem = loadedRules.problem {
             chatFeed.addNotice(problem)
             notice.announce(.error(problem, area: .storage))
@@ -482,7 +484,7 @@ final class AppEnvironment: ObservableObject {
         permissionState.conversations.onChange { Task { @MainActor in approvals.recheckCovered() } }
         permissionState.onChange { _ in Task { @MainActor in approvals.recheckCovered() } }
         let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools)
-        let plugins = PluginMounting.live(hub: eventHub, secrets: secrets) { [chatFeed] text in
+        let plugins = PluginMounting.live(hub: eventHub, secrets: secrets, permissions: permissionState) { [chatFeed] text in
             Task { @MainActor in chatFeed.addNotice(text) }
         }
         self.plugins = plugins
@@ -568,8 +570,7 @@ final class AppEnvironment: ObservableObject {
         // 运行中重新加载(/reload,ADR-0031):MCP 重连、skill 重扫、干活 Agent 换 profile 与路由、主 Agent 换配置(下一轮生效)
         // 建在手机遥控的接线之前:手机来的 /reload 也走它
         let configReloader = ConfigReloader.live(mcp: mcp, hooks: hooks, makeWorker: makeWorker, agents: agents,
-                                                 mainLocal: mainCatalog, triggers: triggers, routes: routeLoader, plugins: plugins,
-                                                 permissions: permissionState)
+                                                 mainLocal: mainCatalog, triggers: triggers, routes: routeLoader, plugins: plugins)
         self.configReloader = configReloader
         // 手机遥控(ADR-0036):令牌落在这里,第一次打开「手机」页的开关才生成;上次退出时开着,启动就把监听打开。
         // 对话服务经 extraServices 注册:发话走打字入口(带 via,ADR-0036 第 3.4 节),停止走上面那条 Esc 路

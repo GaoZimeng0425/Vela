@@ -29,6 +29,8 @@ actor PluginMounting {
         var sandboxUsable: @Sendable (String) async -> Bool = { await WriteSandbox.isUsable($0) }
         /// 给用户看的字(提示、/reload 摘要)先抹过密钥
         var redact: @Sendable (String) -> String = { $0 }
+        /// 「始终允许」清单:重扫时定义同记着的指纹对不上就撤
+        var permissions: PermissionState?
     }
 
     /// 别的线程要碰的:入口看到的动静找到插件,退出时收进程
@@ -58,8 +60,6 @@ actor PluginMounting {
     private var plans: [String: PluginPlan] = [:]
     private var listening: Task<(source: PluginEventSource, port: UInt16), Error>?
     private var tail: Task<String?, Never>?
-    /// 重扫时发现定义变了或没了的插件,还没被取走的
-    private var redefined: Set<String> = []
     /// 工具目录装不下、没给 agent 的动作(插件 → 动作名);同一批只提示一次
     private var omitted: [String: [String]] = [:]
     /// `start()` 清完残留之前不起进程:早起的会被当成上次残留收掉
@@ -98,11 +98,6 @@ actor PluginMounting {
         }
         tail = next
         return await next.value
-    }
-
-    func takeRedefined() -> Set<String> {
-        defer { redefined = [] }
-        return redefined
     }
 
     /// 应用退出:先关入口,再收进程(设计 c.5)。堵住调用线程,最多约 2 秒
@@ -160,11 +155,12 @@ actor PluginMounting {
 
     private func rescan() async -> String? {
         let installed = await store.installed()
+        // 新的动作给出去之前先撤旧的同意
+        let redefined = parts.permissions.map { ConsentDefinitions.reconcile(plugins: installed, in: $0) } ?? []
         // 一个插件也没有就不取环境变量:头一次取要起一个登录 shell
         let system = installed.isEmpty ? [:] : await parts.environment()
         let previous = plans
         plans = Dictionary(uniqueKeysWithValues: installed.map { ($0.name, PluginPlan.make($0, system: system)) })
-        redefined.formUnion(previous.keys.filter { previous[$0]?.verdict != plans[$0]?.verdict })
         shared.board.withLock { board in
             for plugin in installed {
                 board.sensitive[plugin.name, default: [:]].merge(PluginRedaction.values(of: plugin)) { _, new in new }
@@ -198,6 +194,8 @@ actor PluginMounting {
             running.append(service)
         }
         for service in running { await service.settled() }
+        // 重起完再撤一次:在这之前点的是对旧插件的
+        redefined.forEach { parts.permissions?.forgetAlways(prefix: $0) }
         guard !installed.isEmpty else { return nil }
         let unsandboxed = shared.board.withLock { Set($0.unsandboxed.map(\.plugin)) }
         let lines = installed.map { plugin in

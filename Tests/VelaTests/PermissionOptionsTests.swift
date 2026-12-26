@@ -254,6 +254,20 @@ struct PermissionOptionsTests {
         }
     }
 
+    @Test("定义指纹跟清单存在同一个文件里")
+    func definitionsRoundTrip() throws {
+        let dir = TestTempRoot.url.appendingPathComponent("vela-defs-\(UUID().uuidString)")
+        let suite = "vela.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let store = AlwaysAllowStore(url: dir.appendingPathComponent("always-allow.json"), defaults: defaults)
+        try store.save(["mcp-tool:a/x"], definitions: ["mcp-tool:a/": "abc"])
+        #expect(store.load() == .init(rules: ["mcp-tool:a/x"], definitions: ["mcp-tool:a/": "abc"]))
+    }
+
     @Test("清单存不了盘:告诉用户(这次运行内照常生效)")
     func persistFailureIsReported() async throws {
         let dir = TestTempRoot.url.appendingPathComponent("vela-opt-\(UUID().uuidString)")
