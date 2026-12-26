@@ -192,7 +192,7 @@ final class MainAgentTools: ToolExecuting {
     }
 
     nonisolated static let loadSkillSpec = ToolSpec(name: loadSkillToolName, description: """
-                                                    取一个 skill 的正文(用户写好的做法、流程与约定):系统提示词末尾的 skill 目录里列着有哪些。\
+                                                    取一个 skill 的正文(写好的做法、流程与说明):系统提示词末尾的 skill 目录里列着有哪些。\
                                                     要求对得上某个 skill 时先取再照做;用户用 $名字 点名的已附在输入里,不必再取。
                                                     """, parameters: [ToolParam(type: "string", name: "name", description: "skill 名(目录里的名字)")],
                                                     needsFreshObservation: false)

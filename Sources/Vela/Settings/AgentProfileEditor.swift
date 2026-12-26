@@ -97,7 +97,11 @@ struct AgentProfileEditor: View {
     }
 
     private var isMain: Bool { base?.id == AgentProfile.mainID }
-    private var skillCatalog: [String] { model.skills.skills.map(\.name) }
+    /// 能引用的:用户的文件加自带的
+    private var skillCatalog: [String] {
+        Set(model.skills.skills.map(\.name) + BuiltinSkills.all.map(\.name)).sorted()
+    }
+
     private var serverCatalog: [String] { model.mcp.config.servers.map(\.name) }
     private var id: String { draft.id.trimmingCharacters(in: .whitespacesAndNewlines) }
 
