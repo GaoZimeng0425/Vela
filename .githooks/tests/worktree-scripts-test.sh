@@ -355,9 +355,11 @@ check "锁没释放" lock_free
 
 begin "feat-done: 上个进程死后留下的锁文件不挡路;成功后合并、清理、放锁、推送、部署"
 echo 999999 >"$lock"
+printf 'ps -axo command= >"%s"\n' "$T/ps.txt" >"$T/ps.sh"
 : >"$BUILD_LOG"
-run feat_done d1
+run env FAKE_BUILD_HOOK="$T/ps.sh" sh -c 'cd "$1" && git feat-done d1' x "$MAIN"
 check "rc=$rc" [ "$rc" = 0 ]
+check "进队时没带收尾宽限" grep -q "queue.pl --limit 10800 --grace 30 " "$T/ps.txt"
 check "没合并" git -C "$MAIN" cat-file -e develop:d1.txt
 refute "worktree 还在" [ -e "$MAIN/.worktree/d1" ]
 refute "分支还在" git -C "$MAIN" show-ref --verify refs/heads/feature/d1

@@ -2,11 +2,12 @@
 # 全机重活排队(.githooks/queue.pl、queue-bin/、android/gradlew 里那一段)的自动化测试。
 #
 # 怎么跑:  sh .githooks/tests/queue-test.sh
-# 要多久:  约 1 分钟;总时限 VELA_TEST_LIMIT 秒(默认 240),到点杀掉、清理并返回 124。
+# 要多久:  三到五分钟;总时限 VELA_TEST_LIMIT 秒(默认 600),到点杀掉、清理并返回 124。
 # 依赖:    git、perl、bash、zsh、/usr/bin/timeout(macOS 自带)。
 # 隔离:    全部在 mktemp 的临时仓库里做(假 swift、假 rtk),HOME 与 git 全局配置也指到临时目录。
 # 反证:    VELA_TEST_SRC=<改坏的 .githooks 副本> 指定被测脚本来源,应当出现 FAIL。
-# 生命期:  长期在仓库里;自己起的进程最长 sleep 30 秒自灭,退出时清掉。
+# 机器很忙时起一串进程要好几秒,所以能靠「放行」对时的不靠秒数;靠秒数的留足余量。
+# 生命期:  长期在仓库里;自己起的进程最长 120 秒自灭,退出时清掉。
 
 if [ -z "${VELA_TEST_INNER:-}" ]; then
   self=$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")
@@ -22,7 +23,7 @@ if [ -z "${VELA_TEST_INNER:-}" ]; then
     alarm $limit;
     waitpid($pid, 0);
     exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
-  ' -- "${VELA_TEST_LIMIT:-240}" sh "$self"
+  ' -- "${VELA_TEST_LIMIT:-600}" sh "$self"
   rc=$?
   pkill -KILL -f "$tmp" 2>/dev/null
   chmod -R u+w "$tmp" 2>/dev/null
@@ -53,9 +54,14 @@ rc=0
 case "$tag" in
   pass*) shift 2; for a in "$@"; do printf '[%s]\n' "$a"; done; echo to-stderr >&2; rc=7 ;;
   nest*) swift build inner; rc=$? ;;
-  tree*) sleep 30 & echo $! >"$RUN_LOG.grandchild"; wait ;;
-  long*) sleep 30 ;;
-  *) sleep "${FAKE_SLEEP:-0}" ;;
+  clean*) env -i PATH="$PATH" HOME="$HOME" RUN_LOG="$RUN_LOG" swift build inner; rc=$? ;;
+  # hold 开头的占着位置,直到测试放行(最多 120 秒)
+  hold*) echo $$ >"$RUN_LOG.$tag.pid"; n=0
+    while [ ! -e "$RUN_LOG.release" ] && [ "$n" -lt 1200 ]; do sleep 0.1; n=$((n + 1)); done ;;
+  tree*) sleep 90 & echo $! >"$RUN_LOG.grandchild"; wait ;;
+  long*) sleep 90 ;;
+  *) [ -z "${RUN_LOG:-}" ] || echo $$ >"$RUN_LOG.$tag.pid"
+    sleep "${FAKE_SLEEP:-0}" ;;
 esac
 [ -z "${RUN_LOG:-}" ] || echo "E $tag" >>"$RUN_LOG"
 exit "$rc"
@@ -102,8 +108,8 @@ begin() {
   export RUN_LOG
   : >"$RUN_LOG"
 }
-# run 命令…:带 30 秒上限跑一次,stdout、stderr 分开记
-run() { perl -e 'alarm shift; exec @ARGV' 30 "$@" >"$T/out" 2>"$T/err"; rc=$?; }
+# run 命令…:带 90 秒上限跑一次,stdout、stderr 分开记
+run() { perl -e 'alarm shift; exec @ARGV' 90 "$@" >"$T/out" 2>"$T/err"; rc=$?; }
 # 有上限的等待:最多 n 个 0.1 秒
 until_ok() {
   un_n=$1
@@ -128,11 +134,17 @@ bg() {
   (cd "$bg_dir" && exec "$@") >"$T/$bg_out" 2>&1 &
   pid=$!
 }
-# hold <秒>:先让一个任务占住位置
+# hold:先让一个任务占住位置,release 放行并等它走完;hold_for <秒>:到点自己放行
 hold() {
-  bg "$T/wt-d" hold.out env FAKE_SLEEP="$1" swift build hold
+  rm -f "$RUN_LOG.release"
+  bg "$T/wt-d" hold.out swift build hold
   holder=$pid
-  until_ok 100 logged "S hold" || fail "占位任务没起来"
+  until_ok 600 logged "S hold" || fail "占位任务没起来"
+}
+release() { : >"$RUN_LOG.release"; wait "$holder"; }
+hold_for() {
+  hold
+  (sleep "$1"; : >"$RUN_LOG.release") >/dev/null 2>&1 &
 }
 
 begin "同时 6 个:任意时刻最多 1 个在跑,按到达顺序"
@@ -140,7 +152,7 @@ pids=""
 for i in 1 2 3 4 5 6; do
   bg "$T/wt-a" "six.$i" env FAKE_SLEEP=0.3 swift build "j$i"
   pids="$pids $pid"
-  until_ok 100 sh -c 'n=$(ls "$1" 2>/dev/null | grep -c "^[0-9]*$"); [ "$n" -ge "$2" ] || grep -qx "E j$2" "$3"' x "$QDIR" "$i" "$RUN_LOG" || fail "第 $i 个没排上"
+  until_ok 600 sh -c 'n=$(ls "$1" 2>/dev/null | grep -c "^[0-9]*$"); [ "$n" -ge "$2" ] || grep -qx "E j$2" "$3"' x "$QDIR" "$i" "$RUN_LOG" || fail "第 $i 个没排上"
 done
 for p in $pids; do wait "$p" || fail "有任务失败"; done
 check "最多应 1 个,实为 $(peak)" [ "$(peak)" = 1 ]
@@ -151,7 +163,7 @@ check "流水应 6 行" [ "$(($(wc -l <"$QDIR/log")))" = 6 ]
 begin "queueSlots=2 时最多 2 个;非法值当 1"
 git -C "$MAIN" config vela.queueSlots 2
 pids=""
-for i in 1 2 3 4; do bg "$T/wt-a" "two.$i" env FAKE_SLEEP=2 swift build "j$i"; pids="$pids $pid"; done
+for i in 1 2 3 4; do bg "$T/wt-a" "two.$i" env FAKE_SLEEP=5 swift build "j$i"; pids="$pids $pid"; done
 for p in $pids; do wait "$p" || fail "有任务失败"; done
 check "最多应 2 个,实为 $(peak)" [ "$(peak)" = 2 ]
 git -C "$MAIN" config vela.queueSlots abc
@@ -162,64 +174,42 @@ for p in $pids; do wait "$p" || fail "有任务失败"; done
 check "非法值应当 1,实为 $(peak)" [ "$(peak)" = 1 ]
 git -C "$MAIN" config --unset vela.queueSlots
 
-begin "占位的进程被 kill -9 后下一个能接上"
-hold 20
+begin "占位的进程被 kill -9 后:原任务整棵收掉,下一个能接上"
+bg "$T/wt-a" tree.out swift build tree
+holder=$pid
+until_ok 600 [ -s "$RUN_LOG.grandchild" ] || fail "占位任务没起来"
 bg "$T/wt-a" next.out swift build next
 next=$pid
-until_ok 100 has_tickets 2 || fail "下一个没排上"
+until_ok 600 has_tickets 2 || fail "下一个没排上"
 refute "占位时下一个就跑了" logged "S next"
 kill -KILL "$holder"
-until_ok 50 logged "E next" || fail "5 秒内没接上"
+until_ok 150 logged "E next" || fail "5 秒内没接上"
 wait "$next" || fail "下一个失败"
+until_ok 150 sh -c '! kill -0 "$(cat "$1")"' x "$RUN_LOG.grandchild" || fail "原任务 5 秒后还活着"
 
 begin "排队中被 TERM:同一工作树重来回到原位,别的工作树占不了"
-hold 6
+hold
 bg "$T/wt-a" a1.out swift build a1
 a1=$pid
-until_ok 100 has_tickets 2 || fail "a1 没排上"
+until_ok 600 has_tickets 2 || fail "a1 没排上"
 bg "$T/wt-b" b.out swift build b
 b=$pid
-until_ok 100 has_tickets 3 || fail "b 没排上"
+until_ok 600 has_tickets 3 || fail "b 没排上"
 kill -TERM "$a1"
 wait "$a1"
 check "a1 应按 143 退出" [ $? = 143 ]
 bg "$T/wt-c" c.out swift build c
 c=$pid
-until_ok 100 has_tickets 4 || fail "c 没排上"
+until_ok 600 has_tickets 4 || fail "c 没排上"
 bg "$T/wt-a/sub" a2.out swift build a2
 a2=$pid
+# a2 接回 a1 的票(票数不变),它排上了再放行
+until_ok 600 grep -q "排队中" "$T/a2.out" || fail "a2 没排上"
+release
 wait "$a2" || fail "a2 失败"
 wait "$b" || fail "b 失败"
 wait "$c" || fail "c 失败"
-wait "$holder"
 check "顺序不对: $(starts)" [ "$(starts)" = "hold a2 b c" ]
-
-begin "alarm+exec 包着的:排队时间不算;跑起来后时限照样生效"
-hold 4
-run perl -e 'alarm shift; exec @ARGV' 2 swift build quick
-check "等待超过时限不该被杀,rc=$rc" [ "$rc" = 0 ]
-check "没跑到" logged "E quick"
-wait "$holder"
-run perl -e 'alarm shift; exec @ARGV' 2 swift build long
-check "跑起来后应 124,rc=$rc" [ "$rc" = 124 ]
-
-begin "timeout / gtimeout 包着的:排队时间不算;跑起来后时限照样生效"
-hold 4
-bg "$T/wt-b" g.out gtimeout -k 5 2 swift build viag
-g=$pid
-run timeout 2 swift build quick
-check "等待超过时限不该被杀,rc=$rc" [ "$rc" = 0 ]
-wait "$g" || fail "gtimeout 那个被杀了"
-wait "$holder"
-run timeout 2 swift build long
-check "跑起来后应 124,rc=$rc" [ "$rc" = 124 ]
-
-begin "看穿外壳:timeout 选项、env、nice、rtk proxy"
-hold 4
-run timeout --kill-after=5 -s TERM --foreground 2 env -u NOPE A=1 nice -n 1 rtk proxy swift build wrapped
-check "rc=$rc" [ "$rc" = 0 ]
-check "没排队(顺序 $(starts))" [ "$(starts)" = "hold wrapped" ]
-check "没等占位的跑完" [ "$(peak)" = 1 ]
 
 begin "重入不死锁"
 run swift build nest
@@ -229,8 +219,15 @@ run perl "$Q" --limit 20 sh -c 'swift build inner2'
 check "rc=$rc" [ "$rc" = 0 ]
 check "内层没跑" logged "E inner2"
 
+begin "占着位置时里面清了环境再调,不会等自己"
+run env VELA_QUEUE_LIMIT=10 swift build clean
+check "rc=$rc" [ "$rc" = 0 ]
+check "内层没跑" logged "E inner"
+refute "内层去排队了" grep -q "排队中" "$T/err"
+check "票没删干净" [ "$(tickets)" = 0 ]
+
 begin "轻活不排队"
-hold 8
+hold
 for args in "package resolve" "run x" "--version" "build --show-bin-path" "test --help"; do
   run swift $args
   check "swift $args 失败 rc=$rc" [ "$rc" = 0 ]
@@ -240,21 +237,25 @@ done
 run timeout 5 ls "$T"
 check "timeout ls 失败" [ "$rc" = 0 ]
 check "占位的还应在跑" alive "$holder"
+release
 
 begin "VELA_QUEUE_TICKET 指向不存在的文件时照样排"
-hold 2
-run env VELA_QUEUE_TICKET="$T/nope" swift build after
-check "rc=$rc" [ "$rc" = 0 ]
+hold
+bg "$T/wt-a" after.out env VELA_QUEUE_TICKET="$T/nope" swift build after
+after=$pid
+until_ok 600 grep -q "排队中" "$T/after.out" || fail "没说在排队"
+release
+wait "$after" || fail "没跑成"
 check "没排队" [ "$(peak)" = 1 ]
-check "没说在排队" grep -q "排队中" "$T/err"
-check "没说轮到了" grep -q "轮到了" "$T/err"
+check "没说轮到了" grep -q "轮到了" "$T/after.out"
 
 begin "等到上限退出 75"
-hold 10
+hold
 run env VELA_QUEUE_LIMIT=2 swift build never
 check "rc=$rc" [ "$rc" = 75 ]
 check "没说停在哪" grep -q "等到上限了(2 秒),停在:排队" "$T/err"
 refute "不该跑" logged "S never"
+release
 
 begin "退出码、stdout、stderr、带空格引号的参数原样透传(不等与等过都一样)"
 printf '[a b]\n["q" $x]\n[]\n' >"$T/want"
@@ -262,7 +263,8 @@ run swift build pass "a b" '"q" $x' ""
 check "rc=$rc" [ "$rc" = 7 ]
 check "stdout 变了" cmp -s "$T/want" "$T/out"
 check "不等时 stderr 多了字" [ "$(cat "$T/err")" = to-stderr ]
-hold 2
+hold
+(until_ok 600 grep -q "排队中" "$T/err"; : >"$RUN_LOG.release") >/dev/null 2>&1 &
 run swift build pass "a b" '"q" $x' ""
 check "等过后 rc=$rc" [ "$rc" = 7 ]
 check "等过后 stdout 变了" cmp -s "$T/want" "$T/out"
@@ -271,7 +273,7 @@ check "stderr 丢了命令的输出" grep -qx to-stderr "$T/err"
 begin "运行中收到 TERM:子孙进程都没了,位置放出来"
 bg "$T/wt-a" tree.out swift build tree
 tree=$pid
-until_ok 100 [ -s "$RUN_LOG.grandchild" ] || fail "没起来"
+until_ok 600 [ -s "$RUN_LOG.grandchild" ] || fail "没起来"
 kill -TERM "$tree"
 wait "$tree"
 rc=$?
@@ -293,25 +295,27 @@ check "rc=$rc" [ "$rc" = 7 ]
 check "命令没跑" grep -qx '\[x\]' "$T/out"
 check "没出声" grep -q "直接执行" "$T/err"
 rm -f "$QDIR"
-hold 5
+hold
 run env VELA_SKIP_QUEUE=1 swift build skip
 check "rc=$rc" [ "$rc" = 0 ]
 check "占位的还应在跑" alive "$holder"
+release
 
 begin "现状:列出在跑、排队、最近跑完的;流水超过 1000 行只留 500 行"
 mkdir -p "$QDIR"
 awk 'BEGIN { for (i = 1; i <= 1000; i++) print "t\tw\tc" i "\t0\t0\t0\t0" }' >"$QDIR/log"
 run swift build first
 check "流水应剩 500 行,实为 $(wc -l <"$QDIR/log")" [ "$(($(wc -l <"$QDIR/log")))" = 500 ]
-hold 4
+hold
 bg "$T/wt-b" w.out swift build waiting-one
 waiting=$pid
-until_ok 100 has_tickets 2 || fail "没排上"
+until_ok 600 has_tickets 2 || fail "没排上"
 run perl "$Q"
 check "rc=$rc" [ "$rc" = 0 ]
 check "没列在跑的" grep -q "wt-d.*swift build hold" "$T/out"
 check "没列排队的" grep -q "wt-b.*swift build waiting-one" "$T/out"
 check "没列跑完的" grep -q "swift build first" "$T/out"
+release
 wait "$waiting"
 
 begin "--claude-env:写出的那行 source 两遍 PATH 只加一次,sh、bash、zsh 都行"
@@ -350,7 +354,7 @@ cp "$T/wt-a/android/gradlew" "$T/export/android/gradlew"
 gitdir=$(git -C "$T/wt-a" rev-parse --absolute-git-dir)
 for env_git in "" "GIT_DIR=$gitdir"; do
   : >"$RUN_LOG"
-  hold 3
+  hold
   run env $env_git sh -c 'cd "$1" && sh gradlew spotlessCheck --console=plain' x "$T/wt-a/android"
   check "spotlessCheck rc=$rc($env_git)" [ "$rc" = 0 ]
   check "spotlessCheck 排队了($env_git)" alive "$holder"
@@ -358,12 +362,15 @@ for env_git in "" "GIT_DIR=$gitdir"; do
   run env $env_git sh -c 'cd "$1" && sh "$2/export/android/gradlew" assembleDebug' x "$T" "$T"
   check "仓库外的副本应直接跑($env_git)" alive "$holder"
   check "仓库外 rc=$rc" grep -qx "gradle assembleDebug pass=unset" "$T/out"
-  run env $env_git sh -c 'cd "$1" && ./gradlew :app:testDebugUnitTest' x "$T/wt-a/android"
-  check "rc=$rc($env_git)" [ "$rc" = 0 ]
-  refute "测试任务没排队($env_git)" alive "$holder"
-  check "PASS 漏进去了($env_git)" grep -qx "gradle :app:testDebugUnitTest pass=unset" "$T/out"
-  wait "$holder"
+  bg "$T/wt-a/android" gradle.out env $env_git ./gradlew :app:testDebugUnitTest
+  heavy=$pid
+  until_ok 600 grep -q "排队中" "$T/gradle.out" || fail "测试任务没排队($env_git)"
+  release
+  wait "$heavy" || fail "测试任务没跑成($env_git)"
+  check "PASS 漏进去了($env_git)" grep -qx "gradle :app:testDebugUnitTest pass=unset" "$T/gradle.out"
 done
+
+. "$(dirname "$0")/queue-limit-cases.sh"
 
 finish
 echo "── $cases 个用例,失败 $fails"

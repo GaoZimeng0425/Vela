@@ -83,7 +83,7 @@ needs_queue() {
   [ "$(vela_test_plan "$wt" "$nq_base...HEAD")" != none ]
 }
 if needs_queue; then
-  exec perl "$main_wt/.githooks/queue.pl" --limit 10800 --label "git feat-done $name" sh "$0" "$name"
+  exec perl "$main_wt/.githooks/queue.pl" --limit 10800 --grace 30 --label "git feat-done $name" sh "$0" "$name"
 fi
 
 # ── 互斥:两个收尾同时跑会抢主检出的 stash / checkout / merge ──

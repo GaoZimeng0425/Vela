@@ -9,6 +9,10 @@
 #   到点先 TERM 整组,宽限几秒(VELA_LIMIT_GRACE,默认 5)后 KILL,返回 124,
 #   并在 stderr 说停在哪一步。平时原样返回子进程退出码。
 #   收到 INT/TERM/HUP 转给子进程,然后自己也按同一信号退出,外层 sh 才会跟着停。
+#   进来时 HUP 已经是忽略的(nohup)就不接手,子进程也保持忽略。
+#   queue.pl 另传两个只用一次的变量,读走就删,里层的 vela_limit 看不到:
+#     VELA_LIMIT_GRACE_ONCE  只给这一层的宽限秒数,优先于 VELA_LIMIT_GRACE。
+#     VELA_LIMIT_OWNER       起它的排队脚本的进程号;那个进程没了(被 kill -9,位置已经放出)就当收到 TERM。
 #   SwiftPM 起的子进程另立进程组,只发给组会漏,所以连后代一起发;
 #   Gradle 守护进程除外(别的 worktree 可能在用)。
 #
@@ -31,16 +35,20 @@ vela_limit() {
       print STDERR "✋ vela_limit: 用法 <正整数秒> <说明> 命令…\n";
       exit 2;
     }
-    my $grace = $ENV{VELA_LIMIT_GRACE};
+    my $once = delete $ENV{VELA_LIMIT_GRACE_ONCE};
+    my $grace = $once // $ENV{VELA_LIMIT_GRACE};
     $grace = 5 unless defined $grace && $grace =~ /\A[0-9]+\z/;
+    my $owner = delete $ENV{VELA_LIMIT_OWNER};
+    undef $owner unless defined $owner && $owner =~ /\A[1-9][0-9]*\z/;
 
     my $got;
-    $SIG{$_} = sub { $got //= $_[0] } for qw(INT TERM HUP);
+    my @caught = grep { $_ ne "HUP" || ($SIG{HUP} // "") ne "IGNORE" } qw(INT TERM HUP);
+    $SIG{$_} = sub { $got //= $_[0] } for @caught;
 
     my $pid = fork() // die "fork: $!\n";
     if (!$pid) {
       setpgrp(0, 0);
-      $SIG{$_} = "DEFAULT" for qw(INT TERM HUP);
+      $SIG{$_} = "DEFAULT" for @caught;
       $SIG{$_} = "IGNORE" for qw(TTIN TTOU);
       open(STDIN, "<", "/dev/null") or die "stdin: $!\n";
       { exec { $cmd[0] } @cmd; }
@@ -84,9 +92,20 @@ vela_limit() {
       waitpid($pid, 0) unless defined $status;
     };
 
+    # 僵尸还应 kill 0,另看一眼 ps;ps 没答上来不算没了。
+    sub gone {
+      my ($p) = @_;
+      return !kill(0, $p) || `ps -o stat= -p $p` =~ /\A\s*Z/;
+    }
+
     my $deadline = time + $secs;
+    my $looked = 0;
     while (1) {
       $reap->();
+      if ($owner && !$got && time - $looked >= 1) {
+        $looked = time;
+        $got = "TERM" if gone($owner);
+      }
       last if defined $status && !$got;
       if ($got) {
         $stop->($got);

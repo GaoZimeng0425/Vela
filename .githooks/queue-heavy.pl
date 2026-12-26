@@ -10,8 +10,9 @@ sub unwrap {
     while (@args && $args[0] =~ /\A-/) {
       my $opt = shift @args;
       last if $opt eq "--";
-      if ($opt =~ /\A(?:-k|-s|--kill-after|--signal)\z/) { shift @args }
-      elsif ($opt !~ /\A(?:-[ks].+|--(?:kill-after|signal)=.*|--foreground|--preserve-status|--verbose|-v)\z/) { return }
+      if ($opt =~ /\A(?:--kill-after|--signal)\z/) { shift @args }
+      elsif ($opt =~ /\A-[fpv]*[ks](.*)\z/) { shift @args if $1 eq "" } # -vk5、-fk 5 这种合写
+      elsif ($opt !~ /\A(?:-[fpv]+|--(?:kill-after|signal)=.*|--foreground|--preserve-status|--verbose)\z/) { return }
     }
     shift @args; # 时长
     return @args;
