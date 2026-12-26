@@ -337,7 +337,7 @@ struct PluginActionFlowTests {
                                                      produces: plugin.produces.filter { $0 != "outcome.failed.*" })
         let mainModel = Model([call("dispatch_task", ["kind": "desktop", "instruction": "数"]), WorkerAgentPoolTests.say("派了"),
                                WorkerAgentPoolTests.say("好")])
-        let worker = Model([call("mcp__plugin_box__list_files", ["name": "slow"]), WorkerAgentPoolTests.say("在查"),
+        let worker = Model([call("mcp__plugin_box__list_files", ["name": "hold"]), WorkerAgentPoolTests.say("在查"),
                             WorkerAgentPoolTests.say("没数成")])
         let rig = try await makeRig(main: mainModel, worker: worker, workerPlugins: ["box"],
                                     routes: RouteTable(nodes: nodes, routes: table.routes))
