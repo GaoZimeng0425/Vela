@@ -44,8 +44,9 @@ extension PluginManifest {
         let variables = spec.environment.sorted { $0.key < $1.key }
         let environment = variables.map { "环境变量 " + PluginText.commandLine("\($0.key)=\($0.value)", []) }
         let keys = PluginTemplate.keys(in: variables.map(\.value) + [spec.command] + spec.arguments)
+        let written = Dictionary(parameters.map { ($0.key, $0.defaultValue?.text) }) { first, _ in first }
         let defaults = keys.compactMap { key -> String? in
-            guard let text = parameters.first(where: { $0.key == key })?.defaultValue?.text, !text.isEmpty else { return nil }
+            guard let text = written[key] ?? nil, !text.isEmpty else { return nil }
             return "\(PluginText.commandLine(key, [])) 没填时是:\(PluginText.commandLine(text, []))"
         }
         return ([spec.commandLine] + environment + defaults).joined(separator: "\n")

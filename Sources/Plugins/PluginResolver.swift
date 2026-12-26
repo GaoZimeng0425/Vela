@@ -26,10 +26,11 @@ enum PluginTemplate {
     /// 这些字里引用到的名字,按先后、不重复。和系统变量同名的也算:系统里没有那个变量时,代进去的是参数的默认值
     static func keys(in texts: [String]) -> [String] {
         var keys: [String] = []
+        var seen: Set<String> = [] // 清单是别人写的,引用可能成千上万:逐个比会是平方
         for text in texts {
             for case let .reference(name, _) in segments(text) {
                 let key = configKey(name) ?? name
-                if !keys.contains(key) { keys.append(key) }
+                if seen.insert(key).inserted { keys.append(key) }
             }
         }
         return keys
