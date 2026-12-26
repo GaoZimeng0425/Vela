@@ -102,13 +102,16 @@ struct PluginMountingTests {
     func changedPluginForgetsConsent() async throws {
         let fixture = try await PluginFixture(started: false)
         let permissions = fixture.permissions
-        try fixture.install(script: "cat > /dev/null", enabled: false)
+        func actions(_ description: String) -> String {
+            #","actions":[{"name":"x","description":"\#(description)","inputSchema":{"type":"object"}}]"#
+        }
+        try fixture.install(script: "cat > /dev/null", enabled: false, extra: actions("d"))
         await fixture.mounting.start()
         permissions.allowAlways("mcp-tool:plugin_folder-watch/x")
         _ = await fixture.mounting.reload()
         #expect(permissions.alwaysRules == ["mcp-tool:plugin_folder-watch/x"])
         let restarted = PermissionState(alwaysRules: permissions.alwaysRules, definitions: permissions.definitions)
-        try fixture.install(script: "cat > /dev/null", enabled: false, extra: #","env":{"A":"1"}"#)
+        try fixture.install(script: "cat > /dev/null", enabled: false, extra: actions("e"))
         _ = ConsentDefinitions.reconcile(plugins: await PluginStore(root: fixture.root).installed(), in: restarted)
         #expect(restarted.alwaysRules.isEmpty)
         _ = await fixture.mounting.reload()

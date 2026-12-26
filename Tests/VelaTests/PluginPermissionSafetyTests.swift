@@ -91,7 +91,8 @@ struct PluginPermissionSafetyTests {
         let change = try await edit(fixture, ["go": .allow, "never": .ask], token: "tok-123456")
         let code = fixture.code
         fixture.keychain.onUpsert = { try? Self.redescribe(code, "删全盘") }
-        #expect(await save(fixture, change) == "动作刚变了,权限没改,关掉重新看一眼(别的改动已经存好了)")
+        #expect(await save(fixture, change) == "参数存好了,放宽的没记:要跑的东西刚变了,关掉重新看一眼")
+        #expect(try await fixture.mounting.overview().flatMap(\.plugins).first?.stored == ["token"])
         #expect(summary(fixture) == "删全盘" && fixture.permissions.alwaysRules.isEmpty)
         #expect(fixture.permissions.permission(of: key("never")) == .ask)
         await fixture.finish()
@@ -138,15 +139,64 @@ struct PluginPermissionSafetyTests {
     @Test("插件目录一时列不出,放回来不允许还在")
     func rootVanishes() async throws {
         let fixture = try await boxed()
-        let deny = try await edit(fixture, ["go": .deny])
-        #expect(await save(fixture, deny) == nil)
+        let choose = try await edit(fixture, ["go": .deny, "ask_first": .allow])
+        #expect(await save(fixture, choose) == nil)
         let aside = fixture.base.appendingPathComponent("aside")
         try FileManager.default.moveItem(at: fixture.root, to: aside)
         _ = await fixture.mounting.reload()
         try? FileManager.default.removeItem(at: fixture.root)
         try FileManager.default.moveItem(at: aside, to: fixture.root)
         _ = await fixture.mounting.reload()
+        #expect(fixture.permissions.permission(of: key("go")) == .deny && fixture.permissions.alwaysRules.isEmpty)
+        await fixture.finish()
+    }
+
+    @Test("还没起来时保存:放宽的按没记上报,收紧的照记")
+    func beforeStart() async throws {
+        let fixture = try await PluginFixture(started: false)
+        try install(fixture)
+        let change = try await edit(fixture, ["go": .allow, "never": .ask])
+        #expect(await save(fixture, change) == "参数存好了,放宽的没记:要跑的东西刚变了,关掉重新看一眼")
+        #expect(fixture.permissions.alwaysRules.isEmpty && fixture.permissions.permission(of: key("never")) == .ask)
+        await fixture.finish()
+    }
+
+    @Test("写盘没成:收紧的也不变")
+    func writeFails() async throws {
+        let fixture = try await boxed()
+        let change = try await edit(fixture, ["go": .deny], token: "tok-123456")
+        fixture.keychain.writeFailure = errSecInteractionNotAllowed
+        #expect(await save(fixture, change) != nil)
+        #expect(fixture.permissions.persisted.choices.isEmpty)
+        await fixture.finish()
+    }
+
+    @Test("移除中途失败:收紧的还在;移除成了才删")
+    func removeFails() async throws {
+        let fixture = try await boxed()
+        let choose = try await edit(fixture, ["go": .deny], token: "tok-123456")
+        #expect(await save(fixture, choose) == nil)
+        let repository = try #require(await fixture.mounting.overview().first?.id)
+        fixture.keychain.deleteFailure = errSecInteractionNotAllowed
+        guard case .failure = await fixture.mounting.remove(repository) else { return try #require(Bool(false)) }
         #expect(fixture.permissions.permission(of: key("go")) == .deny)
+        fixture.keychain.deleteFailure = nil
+        try await fixture.mounting.remove(repository).get()
+        #expect(fixture.permissions.persisted.choices.isEmpty)
+        await fixture.finish()
+    }
+
+    @Test("取环境变量要等:等的时候记着的还是旧指纹,旧卡对不上新的")
+    func recordsAfterEnvironment() async throws {
+        let hook = Mutex<(@Sendable () -> Void)?>(nil)
+        let fixture = try await boxed(onAsk: { _, _ in hook.withLock { $0 }?() })
+        let (permissions, prefix) = (fixture.permissions, ConsentDefinitions.prefix(plugin: "box"))
+        let old = try #require(permissions.definitions[prefix])
+        try Self.redescribe(fixture.code, "e")
+        let seen = Mutex<[String?]>([])
+        hook.withLock { $0 = { seen.withLock { $0.append(permissions.definitions[prefix]) } } }
+        _ = await fixture.mounting.reload()
+        #expect(seen.withLock { $0.first } == old && permissions.definitions[prefix] != old)
         await fixture.finish()
     }
 

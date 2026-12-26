@@ -78,7 +78,7 @@ actor PluginMounting {
     /// 工具目录装不下、没给 agent 的动作(插件 → 动作名);同一批只提示一次
     private(set) var omitted: [String: [String]] = [:]
     /// `start()` 清完残留之前不起进程:早起的会被当成上次残留收掉
-    private var started = false
+    private(set) var started = false
 
     init(_ parts: Parts) {
         self.parts = parts
@@ -212,10 +212,11 @@ actor PluginMounting {
     /// `reviving`:停下了的里面重试哪几个;nil = 全部
     private func rescan(reviving: Set<String>?) async -> String? {
         let installed = await turningOffChanged(store.installed())
-        // 新的动作给出去之前先撤旧的同意
-        let redefined = consent(installed)
         // 一个插件也没有就不取环境变量:头一次取要起一个登录 shell
         let system = installed.isEmpty ? [:] : await parts.environment()
+        // 新的动作给出去之前先撤旧的同意。记下新指纹到换上新动作之间不能有等待:
+        // 中间弹的卡是旧动作的,却对得上新指纹
+        let redefined = consent(installed)
         let previous = plans
         let keychain = Dictionary(uniqueKeysWithValues: installed.map {
             ($0.name, PluginKeychain.read($0, from: parts.secrets))

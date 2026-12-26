@@ -163,7 +163,7 @@ extension PluginMounting: PluginControlling {
         }
         await apply(reviving: [name])
         if !loosen(edit, plugin: name) {
-            result = .failure(PluginControlError(message: "动作刚变了,权限没改,关掉重新看一眼(别的改动已经存好了)"))
+            result = .failure(PluginControlError(message: "参数存好了,放宽的没记:要跑的东西刚变了,关掉重新看一眼"))
         }
         return (result, reassigned)
     }
@@ -186,9 +186,10 @@ extension PluginMounting: PluginControlling {
         }
     }
 
-    /// false = 弹窗里看到的那一份定义已经不是现在的,有放宽的没记
+    /// false = 有放宽的没记:弹窗里看到的那一份定义已经不是现在的,或者还没起来、没重扫过
     private func loosen(_ edit: PluginEdit, plugin: String) -> Bool {
-        guard let state = parts.permissions else { return true }
+        guard edit.loosens, let state = parts.permissions else { return true }
+        guard started else { return false }
         let seen = (prefix: ConsentDefinitions.prefix(plugin: plugin), fingerprint: edit.definition)
         return edit.permissions.filter(\.value.loosens).allSatisfy { action, permission in
             state.choose(permission, for: PluginPermissions.key(plugin: plugin, action: action), definedAs: seen)
