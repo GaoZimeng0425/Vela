@@ -113,17 +113,17 @@ public struct TokenEstimator: Sendable, Equatable {
         guard case .assistantMessage(let reply) = events[replySeq].data, let usage = reply.usage else { return nil }
         var header: EpochHeader?
         var tail: String?
-        var system: String?
         for event in events[..<replySeq] {
             switch event.data {
             case .requestHeader(let data): header = data.header
-            case .systemMessage(let data): system = SessionRequestAssembly.text(of: data.message.content)
             case .plugin(let record) where record.type == VelaRecordType.requestTail.rawValue:
                 if case .object(let fields) = record.data { tail = fields["runtimeContext"]?.stringValue }
             default: break
             }
         }
         guard let header else { return nil }
+        // 那次发出去的系统提示词是面上开头那条;之后追加的更新算在条目里
+        let system = try SessionRequestAssembly.systemPrompt(before: try SessionSeq(replySeq), in: session, events: events)
         guard envelope.system == system,
               header.tools == (envelope.tools.isEmpty ? nil : envelope.tools.map(SessionRequestAssembly.schema(of:))) else { return nil }
         if let latest = events.last(where: { if case .requestHeader = $0.data { return true }; return false }),
