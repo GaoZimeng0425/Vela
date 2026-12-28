@@ -155,6 +155,8 @@ final class WebSettingsModel {
             draftTests[service.id] = state
         } else {
             tests[service.id] = state
+            // 面板先看草稿那份:不丢的话,清空 key 再测还停在上一次
+            draftTests[service.id] = nil
         }
     }
 

@@ -110,6 +110,16 @@ struct WebReviewWiringTests {
         web.workerTools(masker: masker) { ToolRegistry(web: $0) }
     }
 
+    @Test("用没保存的 key 试过,清空再测:面板看这一次的结果")
+    func retest() async throws {
+        let settings = try assembly().settings()
+        let exa = try #require(WebService.named("exa"))
+        await settings.test(exa, key: "typed")
+        #expect(settings.draftTests["exa"] != nil)
+        await settings.test(exa)
+        #expect(settings.draftTests["exa"] == nil && settings.tests["exa"] == .failed("还没填 key"))
+    }
+
     @Test("网页里冒出来的密钥算成批的,挤不掉用户自己的")
     func bulk() async throws {
         let masker = SecretMasker(vault: InMemoryVault())
