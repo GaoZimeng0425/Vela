@@ -102,6 +102,40 @@ struct ScriptGateTests {
         #expect(result.detail == GatedExecutor.changedScript)
     }
 
+    @Test("命令那一类过了、卡上只问别的,期间脚本换了:不执行")
+    func changedWhileAskingSomethingElse() async throws {
+        let box = Box(ScriptInspection(fingerprint: "a"))
+        let tools = Tools()
+        let approver = Approver(.allowed, onAsk: { box.inspection = ScriptInspection(fingerprint: "b") })
+        let chain = GatedExecutor(inner: tools, chain: GateChain(rules: [ScriptRule(), AlwaysConfirm()]), approver: approver,
+                                  scene: { _ in GateScene(scripts: box.inspection) },
+                                  permissions: PermissionState(alwaysRules: ["script-run"]))
+        let result = try await chain.execute(Self.run)
+        #expect(approver.asked.first?.reason == "测试拦截")
+        #expect(tools.ran.isEmpty && result.detail == GatedExecutor.changedScript)
+    }
+
+    @Test("取现场期间被停:不执行(第一次取、放行后再取都一样)", arguments: [1, 2])
+    func cancelledWhileReadingScene(cancelAt: Int) async {
+        let tools = Tools()
+        let taken = ApprovalChainTests.Begun()
+        let chain = GatedExecutor(inner: tools, chain: .standard(), approver: Approver(.allowed), scene: { _ in
+            taken.note()
+            if taken.count == cancelAt { withUnsafeCurrentTask { $0?.cancel() } }
+            // 第一次取就停的那条不弹卡:自动放行档下没有别处会再看一眼取消
+            return cancelAt == 1 ? GateScene() : GateScene(scripts: Self.found)
+        }, permissions: PermissionState(mode: .autoApprove))
+        let run = Task { try await chain.execute(Self.run) }
+        await #expect(throws: CancellationError.self) { try await run.value }
+        #expect(tools.ran.isEmpty && taken.count == cancelAt)
+    }
+
+    @Test("那一行里的制表符换成空格")
+    func tabsBecomeSpaces() throws {
+        let reason = try #require(card(Self.run, ScriptInspection(hits: [Self.hit(5, "rm\t-rf x")], fingerprint: "a"))).reason
+        #expect(reason.contains("rm -rf x") && !reason.contains("\t"))
+    }
+
     @Test("脚本没变:放行就执行")
     func unchanged() async throws {
         let tools = Tools()

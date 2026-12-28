@@ -57,6 +57,8 @@ public struct ScriptInspector: Sendable {
     /// 一条命令最多看几个文件、归类合计多少字节
     static let fileLimit = 8
     static let byteLimit = 65536
+    /// 脚本套脚本最多往下认几回:cd 着自己叫自己的,目录会越走越深
+    private static let walkLimit = 16
 
     public let home: String
     private let read: @Sendable ([String], _ limit: Int) async -> ScriptFile?
@@ -88,17 +90,27 @@ public struct ScriptInspector: Sendable {
     public func inspect(_ command: String, from directory: String?) async -> ScriptInspection {
         let directories = directory.map { [$0] } ?? []
         var queue = ScriptReferences.list(in: command, home: home, directories: directories)
+        // 读过的 shell 脚本的正文:换个目录再跑到它,里面的相对路径指的是另一批文件
+        var shellSources: [String: String] = [:]
+        var walked: Set<[String]> = []
         var seen: Set<String> = []
         var stamps: [String] = []
         var found: [Found] = []
         var bytes = Self.byteLimit
         var reading = readTime
         var asking = gitTime
+        func follow(_ source: String, _ path: String, from reference: ScriptReference) {
+            guard walked.count < Self.walkLimit, walked.insert([path] + reference.directories).inserted else { return }
+            queue += ScriptReferences.list(in: source, home: home, directories: reference.directories, script: path)
+        }
         while !queue.isEmpty, seen.count < Self.fileLimit, bytes > 0, reading > .zero {
             let reference = queue.removeFirst()
             let limit = bytes
-            guard let file = await timed(&reading, { await read(reference.candidates, limit) }) ?? nil,
-                  seen.insert(file.path).inserted else { continue }
+            guard let file = await timed(&reading, { await read(reference.candidates, limit) }) ?? nil else { continue }
+            guard seen.insert(file.path).inserted else {
+                if let source = shellSources[file.path] { follow(source, file.path, from: reference) }
+                continue
+            }
             let head = file.head.prefix(bytes)
             guard !head.prefix(8192).contains(0), let source = Self.decode(head) else { continue }
             bytes -= head.count
@@ -109,7 +121,8 @@ public struct ScriptInspector: Sendable {
             if !findings.isEmpty, await timed(&asking, { await isCommitted(file) }) == true { findings = [] }
             found += ordered(findings).map { Found(path: file.path, finding: $0) }
             if language == .shell {
-                queue += ScriptReferences.list(in: source, home: home, directories: directories, script: file.path)
+                shellSources[file.path] = source
+                follow(source, file.path, from: reference)
             }
         }
         return ScriptInspection(hits: await hits(found), fingerprint: stamps.isEmpty ? nil : stamps.joined(separator: "\n"))

@@ -34,6 +34,15 @@ struct ScriptContentsTests {
         #expect(found.compactMap(\.candidates.first) == paths)
     }
 
+    @Test("$PWD 与 $(pwd):知道在哪个目录才换,跟着 cd 走", arguments: [
+        (#"bash "$PWD/a.sh""#, ["/w/a.sh"]), ("cd sub && bash ${PWD}/a.sh", ["/w/sub/a.sh"]), ("bash $(pwd)/a.sh", ["/w/a.sh"]),
+    ])
+    func workingDirectory(command: String, paths: [String]) {
+        let known = ScriptReferences.list(in: command, home: "/h", directories: ["/w"])
+        #expect(known.compactMap(\.candidates.first) == paths)
+        #expect(ScriptReferences.list(in: command, home: "/h", directories: []).isEmpty)
+    }
+
     @Test("语言:谁来跑优先,其次 #!,再次扩展名")
     func language() {
         #expect(ScriptContents.language(runner: "python3", path: "/a.sh", text: "") == .python)

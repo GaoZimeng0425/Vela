@@ -13,6 +13,14 @@ struct ScriptInspectionTests {
         "F/wrap3.sh", "python3 -u F/del.py", "python3 F/spawn2.py", "node --no-warnings F/rm.mjs", "python3 F/cred.py",
         "uv run F/del.py", "bash F/link.sh", "cd R && bash changed.sh", "cd R && bash staged.sh",
         "cat >> F/del.py <<'EOF'\nprint(1)\nEOF\npython3 F/del.py", "bash F/crlf.sh", "bash F/trap.sh",
+        // 解释器的开关不带值:后面照样是脚本
+        "bash -e F/x.sh", "sh -e F/x.sh", "bash -m F/x.sh", "bash -euo pipefail F/x.sh", "bash -E F/x.sh", "bash -C F/x.sh",
+        "bash -O extglob F/x.sh", "bash +o posix F/x.sh", "python3 -I F/x.py", "python3 -E F/x.py", "python3 -O F/x.py",
+        "python3 -d F/x.py", "python3 -W ignore F/x.py", "ruby -d F/x.rb", "ruby -W F/x.rb", "perl -W F/x.pl", "perl -X F/x.pl",
+        "node --max-old-space-size 4096 F/x.js", "bash -lc 'bash F/clean.sh'",
+        // 目录:$PWD、带空格的脚本目录、套着跑的按跑到它那一刻的目录找
+        #"cd F && bash "$PWD/clean.sh""#, #"cd F && bash "${PWD}/clean.sh""#, "cd F && bash $(pwd)/clean.sh",
+        #"bash "F/sp ace/run.sh""#, #"bash "F/sp ace/cd.sh""#, "cd F && bash nest/wrap.sh",
     ])
     func asks(command: String) async throws {
         let fixture = try await ScriptFixture.shared()
@@ -27,6 +35,7 @@ struct ScriptInspectionTests {
         "bash F/plainpush.sh", "cat F/clean.sh", "grep -n rm F/clean.sh", "git diff F/clean.sh", "python3 -m json.tool F/clean.sh",
         "node F/node_modules/.bin/x.js", #"echo "bash F/clean.sh""#, #"git commit -m "bash F/clean.sh""#,
         "cat > F/clean.sh <<'EOF'\necho hi\nEOF\nbash F/clean.sh",
+        "bash -c 'echo hi' F/clean.sh", "python3 -c 'print(1)' F/del.py", "python3 -Im json.tool F/clean.sh",
     ])
     func passes(command: String) async throws {
         let fixture = try await ScriptFixture.shared()
@@ -65,6 +74,40 @@ struct ScriptInspectionTests {
         let scripts = await fixture.inspect("bash F/fifo.sh")
         #expect(scripts == .none)
         #expect(started.duration(to: .now) < .seconds(5))
+    }
+
+    @Test("标准档跑没有高危的脚本:弹普通卡,有「始终允许」")
+    func standardModeOrdinaryCard() async throws {
+        let fixture = try await ScriptFixture.shared()
+        let scripts = await fixture.inspect("bash F/ok.sh")
+        let approver = Recording()
+        let chain = GatedExecutor(inner: Done(), chain: .standard(), approver: approver,
+                                  scene: { _ in GateScene(scripts: scripts) }, permissions: PermissionState())
+        _ = try await chain.execute(ToolCall(name: "run_script", args: ["command": fixture.expand("bash F/ok.sh")]))
+        #expect(approver.scopes == ["运行脚本文件或代码"])
+    }
+
+    @Test("内容指纹:没改一样,只加一行无关的也变")
+    func fingerprintFollowsContent() async throws {
+        let fixture = try await ScriptFixture.make()
+        let first = await fixture.inspect("bash F/clean.sh")
+        #expect(await fixture.inspect("bash F/clean.sh") == first)
+        try fixture.put("F/clean.sh", ScriptFixture.clean + "echo done\n")
+        let changed = await fixture.inspect("bash F/clean.sh")
+        #expect(changed.hits == first.hits && changed.fingerprint != first.fingerprint && first.fingerprint != nil)
+    }
+
+    /// 换一个会起子进程、写文件的假 git:启动参数里没套沙箱的话标记就出来了
+    @Test("问 git 套着沙箱:起不了别的程序、写不了盘")
+    func gitRunsSandboxed() async throws {
+        let fixture = try await ScriptFixture.make()
+        let mark = fixture.home + "/mark"
+        try fixture.put("fake-git", "#!/bin/sh\n/usr/bin/touch '\(mark)'\nexit 0\n")
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fixture.home + "/fake-git")
+        let reader = ScriptFileReader(home: fixture.home, git: [fixture.home + "/fake-git"])
+        let file = try #require(reader.read([fixture.loose + "/clean.sh"], limit: 100))
+        _ = await reader.isCommitted(file)
+        #expect(!FileManager.default.fileExists(atPath: mark))
     }
 
     @Test("打进终端的字不知道在哪个目录:只认绝对路径与 cd 之后的")
@@ -141,5 +184,20 @@ struct ScriptInspectionTests {
         }
         #expect(await !fixture.inspect("cd R && bash clean.sh").hits.isEmpty)
         #expect(try FileManager.default.contentsOfDirectory(atPath: marks).isEmpty)
+    }
+
+    private final class Recording: Approving, @unchecked Sendable {
+        private let lock = NSLock()
+        private var asked: [String] = []
+        var scopes: [String] { lock.withLock { asked } }
+        func approve(_ request: ApprovalRequest) async -> Approval {
+            lock.withLock { asked.append(request.alwaysScope ?? "") }
+            return .allowed
+        }
+    }
+
+    private struct Done: ToolExecuting {
+        let specs: [ToolSpec] = []
+        func execute(_ call: ToolCall) async throws -> ToolResult { .success("ok") }
     }
 }

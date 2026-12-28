@@ -34,6 +34,11 @@ struct ScriptFixture {
         "a.scpt": "display dialog \"hi\"\n",
         "x.command": "echo hi\n",
         "bin.dat": "a\u{0}b rm -rf x\n",
+        "x.sh": clean, "x.py": "import os\nos.remove(\"a\")\n", "x.rb": "FileUtils.rm_rf(\"build\")\n",
+        "x.pl": "unlink(\"a\");\n", "x.js": "require(\"fs\").rmSync(\"a\")\n",
+        "nest/wrap.sh": "#!/bin/bash\n./clean.sh\n",
+        "sp ace/clean.sh": clean, "sp ace/run.sh": "#!/bin/bash\n\"$(dirname \"$0\")/clean.sh\"\n",
+        "sp ace/cd.sh": "#!/bin/bash\nDIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nbash \"$DIR/clean.sh\"\n",
         "node_modules/.bin/x.js": "require(\"fs\").rmSync(\"x\")\n",
     ]
 

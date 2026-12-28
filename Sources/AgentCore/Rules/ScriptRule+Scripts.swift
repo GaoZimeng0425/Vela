@@ -45,10 +45,10 @@ extension ScriptRule {
         return "\(text.prefix(lineLimit))…(这一行共 \(text.count) 字)"
     }
 
-    /// 不可见与双向字符换成 �:脚本里写着它们不该让命令跑不了,也不该让卡面与实际对不上
+    /// 制表符换成空格(手机端当它是看不见的字符)。不可见与双向字符换成 �:脚本里写着它们不该让命令跑不了,也不该让卡面与实际对不上
     private static func printable(_ text: String) -> String {
         String(String.UnicodeScalarView(text.unicodeScalars.map { scalar in
-            scalar != "\t" && GateText.hasHiddenCharacters(String(scalar)) ? "\u{FFFD}" : scalar
+            scalar == "\t" ? " " : GateText.hasHiddenCharacters(String(scalar)) ? "\u{FFFD}" : scalar
         }))
     }
 }

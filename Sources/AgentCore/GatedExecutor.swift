@@ -54,6 +54,8 @@ public actor GatedExecutor: ToolExecuting {
     public func execute(_ call: ToolCall) async throws -> ToolResult {
         while true {
             let scene = await scene(call)
+            // 取现场要读盘、问 git,这工夫运行可能被停了
+            try Task.checkCancellation()
             let items: [GateAsk]
             switch chain.judge(call, in: scene) {
             case .reject(let reason):
@@ -224,7 +226,7 @@ public actor GatedExecutor: ToolExecuting {
             conversation.remember(asks.filter { $0.refusal != nil }.map(\.kind), allowed: true)
         }
         await report(call, asks, card, outcome: .approved, waitMs: waitMs, always: always)
-        return await recheck(call, all: all)
+        return try await recheck(call, all: all)
     }
 
     /// 卡上只问前台时,拒绝回给模型的话
@@ -240,7 +242,7 @@ public actor GatedExecutor: ToolExecuting {
             return try await turnedDown(answer, call, asks, card, waitMs: nil)
         case .allowed, .always, .recheck:
             await report(call, asks, card, outcome: .remembered)
-            return await recheck(call, all: all)
+            return try await recheck(call, all: all)
         }
     }
 
@@ -260,9 +262,11 @@ public actor GatedExecutor: ToolExecuting {
 
     /// 高危的与读过脚本的,放行后、执行前整条链重判一次:与刚才问的不一样就不执行。只重判这一次,不再弹卡。
     /// 看整次判出的(`all`)而不只卡上那几件:命令那一类记住了、卡上只问前台时,脚本照样可能被换
-    private func recheck(_ call: ToolCall, all: [GateAsk]) async -> Verdict {
+    private func recheck(_ call: ToolCall, all: [GateAsk]) async throws -> Verdict {
         guard all.contains(where: \.recheck) else { return .run }
-        if case .items(let now) = chain.judge(call, in: await scene(call)) {
+        let current = await scene(call)
+        try Task.checkCancellation()
+        if case .items(let now) = chain.judge(call, in: current) {
             // 内容编号单独比:那几行没变、别处加了东西的,卡面看不出来
             if Set(now.map(\.kind)) == Set(all.map(\.kind)), now.map(\.fingerprint) == all.map(\.fingerprint),
                GateChain.card(now).reason == GateChain.card(all).reason {
