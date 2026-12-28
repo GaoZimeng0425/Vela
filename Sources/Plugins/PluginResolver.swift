@@ -105,7 +105,7 @@ enum PluginTemplate {
     }
 }
 
-/// 把真值填进进程与服务的定义。只填一遍:值里的 `${…}` 原样到达
+/// 把真值填进进程的定义。只填一遍:值里的 `${…}` 原样到达
 public struct PluginResolver: Sendable {
     private let values: [String: String]
     private let builtins: [String: String]
@@ -135,17 +135,6 @@ public struct PluginResolver: Sendable {
         )
     }
 
-    public func resolve(_ server: PluginServer) -> PluginServer {
-        let transport: PluginServer.Transport = switch server.transport {
-        case let .stdio(command, arguments, variables):
-            .stdio(command: fill(command), arguments: arguments.map(fill), environment: environment(variables))
-        case let .http(url, headers):
-            // 引用了没填的选填参数的请求头整条不带
-            .http(url: fill(url), headers: headers.filter { !hasUnfilled($0.value) }.mapValues(fill))
-        }
-        return PluginServer(name: server.name, transport: transport, presetClientID: server.presetClientID)
-    }
-
     /// 三个插件变量同时作为环境变量给进程;清单里写了同名的盖不过它们
     private func environment(_ declared: [String: String]) -> [String: String] {
         let own = builtins.filter { $0.key.hasPrefix("CLAUDE_") }
@@ -168,12 +157,5 @@ public struct PluginResolver: Sendable {
                 }
             }
         }.joined()
-    }
-
-    private func hasUnfilled(_ text: String) -> Bool {
-        PluginTemplate.segments(text).contains { segment in
-            guard case let .reference(name, defaultText) = segment else { return false }
-            return !PluginTemplate.isUnknownForm(name) && value(name) == nil && defaultText == nil
-        }
     }
 }

@@ -48,6 +48,8 @@ public enum ToolActivity {
         "search_history": ("翻记录", ["query", "entry", "task_id", "from"]),
         "save_note": ("记下", ["text", "delete"]),
         "load_skill": ("读技能", ["name"]),
+        EventTools.send: ("发事件", []),
+        EventTools.list: ("查事件", ["plugin"]),
         "schedule_create": ("建定时", ["title", "name"]),
         "schedule_list": ("查定时", []),
         "schedule_view": ("看定时", ["name"]),
@@ -70,7 +72,18 @@ public enum ToolActivity {
 
     /// 展示用的工具名:捎话那种调用换成 `noticeStep`。分法与工具自己一致——有 task_id 的才是捎话,派活多填了 notice 的还是派活
     public static func name(of call: ToolCall) -> String {
-        call.name == "dispatch_task" && text(call, ["task_id"]) != nil && text(call, ["notice"]) != nil ? noticeStep : call.name
+        if call.name == EventTools.send, let event = PluginEvent(call: call) { return sentPrefix + event.name }
+        return call.name == "dispatch_task" && text(call, ["task_id"]) != nil && text(call, ["notice"]) != nil ? noticeStep : call.name
+    }
+
+    /// 发给插件的事在展示用的工具名里写成 `send_event/<插件>.<动作>`:给人看的是「插件 / 动作」,不是工具名
+    private static let sentPrefix = EventTools.send + "/"
+
+    /// 发事件的调用换成「那个动作、那几个参数」来看;别的原样
+    private static func unwrapped(_ call: ToolCall) -> ToolCall {
+        let shown = name(of: call)
+        guard shown.hasPrefix(sentPrefix) else { return call }
+        return ToolCall(id: call.id, name: shown, arguments: (try? PluginEvent.arguments(of: call).get()) ?? .object([:]))
     }
 
     /// 动作名
@@ -110,12 +123,16 @@ public enum ToolActivity {
 
     /// 这一步的说明,原文(没并行、没截短):模型写的描述 → 命令或目标 → 工具名
     public static func detail(of call: ToolCall) -> String {
-        text(call, [descriptionKey]) ?? target(of: call) ?? fallback(toolName: name(of: call))
+        let call = unwrapped(call)
+        return text(call, [descriptionKey]) ?? target(of: call) ?? fallback(toolName: name(of: call))
     }
 
     /// 没有说明时写的工具名:认得的工具动作名已经说清了,不露内部名;认不出的写「server / 工具」或工具名
     public static func fallback(toolName: String) -> String {
         guard known[toolName] == nil else { return "" }
+        if toolName.hasPrefix(sentPrefix), let event = PluginEvent(String(toolName.dropFirst(sentPrefix.count))) {
+            return "\(event.plugin) / \(event.action)"
+        }
         return MCPToolName.split(toolName).map { "\($0.server) / \($0.tool)" } ?? toolName
     }
 
@@ -127,6 +144,7 @@ public enum ToolActivity {
 
     /// 点开一步先看到的:真实命令;MCP 是参数原文;别的工具是它的目标。没有可写的为 nil
     public static func input(of call: ToolCall) -> String? {
+        let call = unwrapped(call)
         if call.name == "run_script" { return ScriptCommand.text(of: call).map { "$ \($0)" } }
         if known[name(of: call)] != nil { return target(of: call, wholePath: true) }
         guard case .object(let arguments) = call.arguments, !arguments.isEmpty else { return nil }

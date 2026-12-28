@@ -55,7 +55,6 @@ public struct MCPConfig: Sendable, Equatable {
                 if case .string(let name)? = item["name"], MCPServerConfig.isValidName(name) {
                     at += "(\(name))"
                     if !seen.insert(name).inserted { problems.append("\(at) 名字「\(name)」重复了") }
-                    if name.hasPrefix("plugin_") { problems.append("\(at) plugin_ 开头的名字留给插件") }
                 }
                 let parsed = MCPServerConfig.parse(item, at: at)
                 if let server = parsed.server { servers.append(server) }
@@ -218,8 +217,11 @@ public struct MCPServerConfig: Sendable, Equatable, CustomStringConvertible, Cus
 
     static func isLoopback(_ host: String) -> Bool {
         let lower = host.lowercased()
-        return lower == "localhost" || lower.hasSuffix(".localhost") || lower == "127.0.0.1" || lower == "::1"
-            || lower.hasPrefix("127.")
+        if lower == "localhost" || lower.hasSuffix(".localhost") || lower == "::1" { return true }
+        // 只认 127.0.0.0/8 的 IPv4 字面量:按前缀认的话 127.0.0.1.evil.example 也成了本机
+        let parts = lower.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts.first == "127"
+            && parts.allSatisfy { $0.allSatisfy(\.isNumber) && UInt8($0) != nil }
     }
 
     /// 请求头名字(RFC 9110 的 token):字母、数字与 `!#$%&'*+-.^_`|~`

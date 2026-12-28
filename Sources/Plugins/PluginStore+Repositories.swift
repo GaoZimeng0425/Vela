@@ -55,7 +55,7 @@ extension PluginStore {
         }
         try Task.checkCancellation()
         guard !snapshot.scanned.plugins.isEmpty else {
-            throw PluginStoreError.repository("这里没有插件:找不到 .claude-plugin/plugin.json,也没有 .mcp.json。")
+            throw PluginStoreError.repository("这里没有插件:找不到 .claude-plugin/plugin.json。")
         }
         var report = PluginRepositoryReport(repository: repository, skipped: snapshot.scanned.skipped)
         report.added = try register(snapshot.scanned.plugins, of: snapshot, staging: staging, skipped: &report.skipped)

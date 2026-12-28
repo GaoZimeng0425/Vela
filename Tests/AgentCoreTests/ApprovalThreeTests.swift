@@ -211,6 +211,7 @@ struct ApprovalThreeTests {
         #expect(AlwaysRuleLabel.describe("script-push").target == "git push(不含强推、删分支)")
         #expect(AlwaysRuleLabel.describe("run-shortcut:倒计时") == AlwaysRuleLabel(kind: "快捷指令", target: "倒计时"))
         #expect(AlwaysRuleLabel.describe("mcp-tool:s/t") == AlwaysRuleLabel(kind: "工具", target: "s/t"))
+        #expect(AlwaysRuleLabel.describe("plugin-action:s/t") == AlwaysRuleLabel(kind: "插件动作", target: "s/t"))
         #expect(AlwaysRuleLabel.describe("run-script:git status") == AlwaysRuleLabel(kind: "其他", target: "run-script:git status"))
     }
 }

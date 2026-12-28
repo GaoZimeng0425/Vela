@@ -91,15 +91,14 @@ enum PluginParameterParser {
         }
     }
 
-    /// 清单里五处引用了什么:${user_config.X} 必须声明过;别的 ${变量} 补成参数
+    /// 清单里引用了什么:${user_config.X} 必须声明过;别的 ${变量} 补成参数
     static func withUndeclared(
-        _ declared: [PluginParameter], services: [PluginProcessSpec], servers: [PluginServer]
+        _ declared: [PluginParameter], services: [PluginProcessSpec]
     ) throws(PluginManifestError) -> [PluginParameter] {
         var byKey = Dictionary(declared.map { ($0.key, $0) }) { first, _ in first }
         // 参数与引用都可能成千上万,逐个线性找会是平方
         let declaredKeys = Set(declared.map(\.key))
         let texts = services.flatMap { [$0.command] + $0.arguments + $0.environment.sorted { $0.key < $1.key }.map(\.value) }
-            + servers.flatMap(templates)
         for case let .reference(name, defaultText) in texts.flatMap(PluginTemplate.segments) {
             if let key = PluginTemplate.configKey(name) {
                 guard declaredKeys.contains(key) else { throw .undefinedParameter(key) }
@@ -111,14 +110,5 @@ enum PluginParameterParser {
             }
         }
         return byKey.values.sorted { $0.key < $1.key }
-    }
-
-    private static func templates(_ server: PluginServer) -> [String] {
-        switch server.transport {
-        case let .stdio(command, arguments, environment):
-            [command] + arguments + environment.sorted { $0.key < $1.key }.map(\.value)
-        case let .http(url, headers):
-            [url] + headers.sorted { $0.key < $1.key }.map(\.value)
-        }
     }
 }

@@ -3,9 +3,6 @@ import Plugins
 
 /// 一个装着的插件这次该怎么办(纯函数)。第一批只起本机文件夹插件的 `services`
 struct PluginPlan: Equatable {
-    /// 没有常驻服务的插件打开了也不会有动静
-    static let nothingToRun = "它带的是工具或技能,这一版还接不了"
-
     enum Verdict: Equatable {
         case off
         /// 起不了,原因给用户看
@@ -16,7 +13,7 @@ struct PluginPlan: Equatable {
     }
 
     let verdict: Verdict
-    /// 起得来、但有一部分这一版做不到
+    /// 起得来、但带着归别处管的东西
     var notes: [String] = []
     /// 要交给遮密钥那一层盯着的值
     var secrets: [String] = []
@@ -32,7 +29,6 @@ struct PluginPlan: Equatable {
             return PluginPlan(verdict: .blocked("要跑的命令变了,打开看一眼"))
         }
         if let failure = keychain.failure { return PluginPlan(verdict: .blocked(failure)) }
-        guard !manifest.services.isEmpty else { return PluginPlan(verdict: .blocked(nothingToRun)) }
         let values = keychain.filling(record.values)
         let resolver = PluginResolver(parameters: manifest.parameters, values: values,
                                       root: plugin.codeDirectory, data: plugin.dataDirectory, system: system)
@@ -46,7 +42,7 @@ struct PluginPlan: Equatable {
         }
         let secrets = manifest.parameters.filter { $0.sensitive || keychain.values[$0.key] != nil }
             .flatMap { PluginRedaction.pieces(of: values[$0.key]?.text ?? "") }
-        return PluginPlan(verdict: .ready(manifest.services.map(resolver.resolve)), notes: partial(manifest), secrets: secrets)
+        return PluginPlan(verdict: .ready(manifest.services.map(resolver.resolve)), notes: manifest.notices, secrets: secrets)
     }
 
     /// 关着的也要知道缺什么(开关点不开)
@@ -64,14 +60,6 @@ struct PluginPlan: Equatable {
         manifest.parameters.map(\.key).filter { key in
             resolver.missing.contains(key) || (record.values[key] != nil && filled[key] == nil)
         }
-    }
-
-    /// 这一版做不到的部分,`/reload` 摘要与设置页都用
-    static func partial(_ manifest: PluginManifest) -> [String] {
-        // 一个常驻服务都没有的不写这条:那种整个开不了,原因已经在 `problem` 里
-        let hasMore = !manifest.services.isEmpty && !(manifest.servers.isEmpty && manifest.skills.isEmpty)
-        let later = hasMore ? ["它还带了工具或技能,这一版先不接"] : []
-        return later + manifest.notices
     }
 
     static func fileKind(_ path: String) -> PluginFileKind? {

@@ -31,7 +31,7 @@ struct PluginPermissionTests {
         return fixture
     }
 
-    private func key(_ action: String) -> String { "mcp-tool:plugin_box/\(action)" }
+    private func key(_ action: String) -> String { "plugin-action:box/\(action)" }
 
     private func offered(_ fixture: PluginFixture) -> [String] {
         fixture.mounting.offered(to: ["box"])().map(\.action.name)
@@ -166,8 +166,8 @@ struct PluginPermissionTests {
         #expect(loaded.problem != nil && loaded.rules.isEmpty && loaded.choices.isEmpty)
         let state = PermissionState(choices: loaded.choices)
         let options = PermissionOptions(state: state, store: store)
-        state.suggest(["mcp-tool:plugin_box/go": .ask])
-        state.reconcile(definitions: ["mcp-tool:plugin_box/": "1"]) { _ in true }
+        state.suggest(["plugin-action:box/go": .ask])
+        state.reconcile(definitions: ["plugin-action:box/": "1"]) { _ in true }
         // 变化经主线程转过来才排写盘
         try await Task.sleep(for: .milliseconds(200))
         await options.flushWrites()

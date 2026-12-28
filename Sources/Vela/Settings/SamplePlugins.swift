@@ -47,12 +47,12 @@ struct SamplePlugins: PluginControlling {
             plugin("tool-\(index)", "工具 \(index)", enabled: index <= 3,
                    state: index <= 3 ? .connected(services: 1) : .off, review: index <= 3 ? nil : .firstOpen)
         }
-        // 两种用不了的:清单里没有能用的,和只带工具、技能的
+        // 两种用不了的:清单里没有能用的,和只带 MCP、skill 的
         let unusable = (1...13).map { index in
             setAside("commands-\(index)", "只带命令 \(index)",
                      reason: PluginManifestError.nothingUsable(["commands"]).message)
         } + (1...13).map { index in
-            setAside("tools-\(index)", "只带工具 \(index)", reason: "带的是工具和技能,这一版还接不了。")
+            setAside("tools-\(index)", "只带 MCP \(index)", reason: PluginManifestError.nothingUsable(["mcpServers", "skills"]).message)
         }
         return PluginRepositoryInfo(id: .github("example/official"), title: "example/official",
                                     commit: "0f1e2d3c4b5a", plugins: usable + unusable)

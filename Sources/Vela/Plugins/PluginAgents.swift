@@ -3,7 +3,7 @@ import Foundation
 import Plugins
 import Session
 
-/// 「给谁用」:agent 配置文件里的 `plugins`,写了工具名单的一并放行这个插件的工具(设计 f.4)
+/// 「给谁用」:agent 配置文件里的 `plugins`,写了工具名单的一并放行发事件、查事件两个工具(设计 f.4)
 struct PluginAgents: Sendable {
     let store: AgentConfigStore
 
@@ -46,8 +46,8 @@ struct PluginAgents: Sendable {
         let plugins = profile.plugins.filter { $0 != plugin } + (adding ? [plugin] : [])
         draft.plugins = plugins == (builtin?.plugins ?? []) ? nil : plugins
         if let names = profile.toolNames {
-            let pattern = "mcp__plugin_\(plugin)_*"
-            let changed = adding ? names.union([pattern]) : names.subtracting([pattern])
+            // 一个插件都不挂了才收走那两个
+            let changed = adding ? names.union(EventTools.all) : plugins.isEmpty ? names.subtracting(EventTools.all) : names
             draft.tools = changed == builtin?.toolNames ? nil : .only(changed)
         }
         return draft

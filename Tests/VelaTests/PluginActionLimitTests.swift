@@ -25,9 +25,7 @@ struct PluginActionLimitTests {
     }
 
     private func bytes(_ entries: [PluginActionEntry]) -> [Int] {
-        let ledger = PluginActionLedger(.init(availability: { _ in .ready }))
-        let tools = PluginActionTools(caller: .main, actions: { entries }, ledger: ledger, handle: { nil })
-        return tools.specs.map { spec in
+        entries.map(\.spec).map { spec in
             spec.parameters.reduce(spec.description.utf8.count) { $0 + $1.name.utf8.count + $1.description.utf8.count }
         }
     }
@@ -42,7 +40,7 @@ struct PluginActionLimitTests {
     func catalog() throws {
         let marks = "a" + String(repeating: "\u{301}", count: 1_000)
         let many = try entries((0..<200).map { action("f\($0)", marks) })
-        let fitted = PluginActionTools.fit(["p": many])
+        let fitted = PluginActionCatalog.fit(["p": many])
         let kept = fitted.kept["p"] ?? []
         #expect(!kept.isEmpty && kept.count < 200 && fitted.omitted["p"]?.count == 200 - kept.count)
         #expect(bytes(kept).reduce(0, +) <= 144_000)
@@ -52,9 +50,8 @@ struct PluginActionLimitTests {
     func chineseKept() throws {
         let entry = try entries([action("go", String(repeating: "字", count: 1_024),
                                         parameter: String(repeating: "参", count: 500))])
-        let ledger = PluginActionLedger(.init(availability: { _ in .ready }))
-        let spec = try #require(PluginActionTools(caller: .main, actions: { entry }, ledger: ledger, handle: { nil }).specs.first)
-        #expect(spec.description.hasPrefix(String(repeating: "字", count: 1_024) + "\n"))
+        let spec = try #require(entry.first?.spec)
+        #expect(spec.description == String(repeating: "字", count: 1_024))
         #expect(spec.parameters.map(\.description) == [String(repeating: "参", count: 500)])
     }
 }

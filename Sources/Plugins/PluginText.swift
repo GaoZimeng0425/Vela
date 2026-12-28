@@ -72,9 +72,7 @@ enum PluginText {
     }
 
     /// 会执行或当标识用的每一处;出现就拒装,不悄悄改
-    static func check(
-        services: [PluginProcessSpec], servers: [PluginServer], skills: [String], parameters: [PluginParameter]
-    ) throws(PluginManifestError) {
+    static func check(services: [PluginProcessSpec], parameters: [PluginParameter]) throws(PluginManifestError) {
         func refuse(_ texts: [String], _ place: String, allowing: Set<Unicode.Scalar> = []) throws(PluginManifestError) {
             if texts.contains(where: { hasControls($0, allowing: allowing) }) { throw .controlCharacters(place) }
         }
@@ -84,19 +82,6 @@ enum PluginText {
             let place = "services.\(service.name)"
             try refuse([service.command] + Array(service.environment.keys), place)
             try refuse(service.arguments, place, allowing: inScripts)
-        }
-        for server in servers {
-            let place = "服务「\(server.name)」"
-            switch server.transport {
-            case let .stdio(command, arguments, environment):
-                try refuse([command] + Array(environment.keys), place)
-                try refuse(arguments, place, allowing: inScripts)
-            case let .http(url, headers):
-                try refuse([url] + Array(headers.keys) + Array(headers.values), place)
-            }
-        }
-        for skill in skills {
-            try refuse([skill], "skill「\(skill)」")
         }
         for parameter in parameters {
             let defaults: [String] = switch parameter.defaultValue {

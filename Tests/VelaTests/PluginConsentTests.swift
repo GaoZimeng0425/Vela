@@ -5,8 +5,8 @@ import Testing
 
 @Suite("插件动作的「始终允许」:开关不撤,定义变了、移除了才撤", .serialized, .timeLimit(.minutes(2)))
 struct PluginConsentTests {
-    private let beta = "mcp-tool:plugin_beta/go"
-    private let others: Set<String> = ["mcp-tool:plugin_alpha/go", "mcp-tool:a/b", "script"]
+    private let beta = "plugin-action:beta/go"
+    private let others: Set<String> = ["plugin-action:alpha/go", "mcp-tool:a/b", "script"]
 
     private func running() async throws -> PluginRepositoryFixture {
         let repo = try await PluginRepositoryFixture()

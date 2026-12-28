@@ -459,7 +459,8 @@ struct KnownTools: ToolExecuting {
 
     func execute(_ call: ToolCall) async throws -> ToolResult {
         guard inner.specs.contains(where: { $0.name == call.name }) else {
-            return .failure("这次运行里没有 \(call.name) 这个工具:server 没连上,或它没有这个工具")
+            let why = EventTools.all.contains(call.name) ? "这次运行没有挂着的插件" : "server 没连上,或它没有这个工具"
+            return .failure("这次运行里没有 \(call.name) 这个工具:\(why)")
         }
         return try await inner.execute(call)
     }
@@ -486,6 +487,10 @@ public struct AllowlistedTools: ToolExecuting {
     /// 目录要到开工才定得下来的在内层:就绪交给它做
     public func prepare() async { await inner.prepare() }
 
+    public func refusalBeforeGate(_ call: ToolCall) async -> ToolResult? {
+        allows(call.name) ? await inner.refusalBeforeGate(call) : nil
+    }
+
     private func allows(_ name: String) -> Bool {
         names.contains { pattern in
             pattern.hasSuffix("*") ? name.hasPrefix(String(pattern.dropLast())) : pattern == name
@@ -495,7 +500,7 @@ public struct AllowlistedTools: ToolExecuting {
 
 /// 只读规划档(ADR-0025):目录只留 `keeps` 认可的工具,别的调用以失败回喂;其余档位原样透传。
 /// 包在门控外面:被它挡下的调用到不了门控,不会为一个做不了的动作弹审批。
-/// 两类 Agent 同一份:只看不动的几个,加主 Agent 自己那几个;挂上来的 MCP 工具这一档都不能调(ADR-0037 第 6 条)
+/// 两类 Agent 同一份:只看不动的几个,加主 Agent 自己那几个;挂上来的 MCP 工具与插件动作这一档都不能调(ADR-0037 第 6 条)
 struct PlanningLimitedTools: ToolExecuting {
     let inner: any ToolExecuting
     let permissions: PermissionState?
@@ -507,9 +512,14 @@ struct PlanningLimitedTools: ToolExecuting {
 
     func execute(_ call: ToolCall) async throws -> ToolResult {
         guard limiting, !keeps(call.name) else { return try await inner.execute(call) }
+        return .failure("现在是只读规划档,做不了 \(call.name):\(allowance(of: call.name))")
+    }
+
+    private func allowance(of name: String) -> String {
+        if MCPToolName.isMCP(name) { return "挂着的 MCP 工具这一档都不能调" }
+        if name == EventTools.send { return "插件的动作这一档都不能调" }
         let web = inner.specs.contains { $0.name.hasPrefix("web_") } ? "、搜索和读网页" : ""
-        let allowed = MCPToolName.isMCP(call.name) ? "挂着的 MCP 工具这一档都不能调" : "只能看屏幕、读图、查控件、查应用、打开应用\(web)"
-        return .failure("现在是只读规划档,做不了 \(call.name):\(allowed)")
+        return "只能看屏幕、读图、查控件、查应用、打开应用\(web)"
     }
 
     private var limiting: Bool { permissions?.mode == .readOnly }
