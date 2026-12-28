@@ -82,8 +82,17 @@ enum WebTestCaption {
         case nil: nil
         case .running: "正在测试…"
         case .failed(let why): why
+        case .done(.failed(let search), .failed(let fetch)): both(search, fetch)
         case .done(let search, let fetch): line("搜索", search) + ";" + line("读网页", fetch)
         }
+    }
+
+    /// 两项都没通:原因一样只说一次;不一样时第二句去掉重复的服务名
+    private static func both(_ search: String, _ fetch: String) -> String {
+        guard search != fetch else { return "搜索、读网页都没通:\(search)" }
+        let name = search.prefix { $0 != ":" } + ":"
+        let rest = fetch.hasPrefix(name) ? String(fetch.dropFirst(name.count)) : fetch
+        return "搜索没通:\(search);读网页没通:\(rest)"
     }
 
     private static func line(_ name: String, _ check: WebSettingsModel.Check) -> String {

@@ -133,6 +133,15 @@ struct WebReviewWiringTests {
         #expect(caption.contains("搜索") && caption.contains("读网页"), "\(caption)")
     }
 
+    @Test("两项都没通:服务名只说一遍")
+    func bothFailed() {
+        for second in ["甲家:超时了", "甲家:连不上"] {
+            let caption = WebTestCaption.text(.done(search: .failed("甲家:超时了"), fetch: .failed(second))) ?? ""
+            #expect(caption.components(separatedBy: "甲家").count == 2, "\(caption)")
+            #expect(caption.contains("搜索") && caption.contains("读网页") && caption.contains("超时了"), "\(caption)")
+        }
+    }
+
     @Test("没保存的 key 试出来的结果不进列表,关掉面板就丢")
     func draft() async throws {
         let settings = try assembly().settings()
