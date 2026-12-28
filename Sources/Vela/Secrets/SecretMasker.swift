@@ -175,6 +175,11 @@ actor SecretMasker {
         cache[text] = result
     }
 
+    /// 搜索词能不能发出去:只查见过的密钥值与样子固定的令牌,不按键名与句子猜
+    func carriesSecret(_ text: String) -> Bool {
+        known.replacingBare(in: text, hidingWatched: true) != text || SecretRedactor.containsFixedFormatSecret(text)
+    }
+
     // MARK: - 引用 → 真值
 
     /// 取一个引用的真值;真值里还夹着引用的一并解开。金库里没有(Vela 重启过)为 nil

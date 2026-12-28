@@ -11,7 +11,7 @@ public struct GateChain: Sendable {
     /// 标准链。前台放最后:前面拒了就轮不到它记「动过手」。前台规则记着这次运行动没动过手,每次运行建一条链
     public static func standard(shown: ShownMark = ShownMark()) -> GateChain {
         GateChain(rules: [TerminalEnterRule(), LogoutRule(), QuitKeyRule(), QuitAppRule(), RunShortcutRule(), ReadImageRule(),
-                          ScriptRule(), MCPToolRule(), PluginActionRule(),
+                          WebFetchRule(), ScriptRule(), MCPToolRule(), PluginActionRule(),
                           DangerRule(), ForegroundRule(shown: shown)])
     }
 

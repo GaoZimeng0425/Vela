@@ -3,7 +3,7 @@ import SwiftUI
 
 /// 设置窗口的分页(侧栏顺序即声明顺序)。
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case hotkeys, permissions, alwaysAllow, models, agentConfig, plugins, triggers, phone, preview, general
+    case hotkeys, permissions, alwaysAllow, models, web, agentConfig, plugins, triggers, phone, preview, general
 
     var id: String { rawValue }
 
@@ -13,6 +13,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .permissions: "权限"
         case .alwaysAllow: "始终允许"
         case .models: "模型"
+        case .web: "联网"
         case .agentConfig: "Agent 配置"
         case .plugins: "插件"
         case .triggers: "Webhook 与定时"
@@ -28,6 +29,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .permissions: "lock.shield"
         case .alwaysAllow: "checkmark.shield"
         case .models: "brain"
+        case .web: "globe"
         case .agentConfig: "person.text.rectangle"
         case .plugins: "puzzlepiece.extension"
         case .triggers: "clock.arrow.circlepath"
@@ -147,6 +149,7 @@ struct SettingsView: View {
         case .permissions: PermissionsSettingsPage()
         case .alwaysAllow: AlwaysAllowSettingsPage()
         case .models: ModelSettingsPage(model: AppEnvironment.shared.modelSettings)
+        case .web: WebSettingsPage(model: AppEnvironment.shared.webSettings)
         case .agentConfig: AgentConfigSettingsPage()
         case .plugins:
             PluginsSettingsPage(model: AppEnvironment.shared.pluginSettings,

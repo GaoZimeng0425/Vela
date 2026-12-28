@@ -84,8 +84,8 @@ extension SecretMasker {
         Observation(text: await mask(observation.text), imageJPEG: observation.imageJPEG, capturedAt: observation.capturedAt)
     }
 
-    func mask(_ result: ToolResult) async -> ToolResult {
-        ToolResult(ok: result.ok, detail: await mask(result.detail), image: result.image, effect: result.effect)
+    func mask(_ result: ToolResult, bulk: Bool = false) async -> ToolResult {
+        ToolResult(ok: result.ok, detail: await mask(result.detail, bulk: bulk), image: result.image, effect: result.effect)
     }
 
     private func mask(_ value: JSONValue) async -> JSONValue {

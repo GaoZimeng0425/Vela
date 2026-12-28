@@ -18,6 +18,7 @@ import SwiftUI
 import TaskBoard
 import Transcriber
 import UsageStats
+import WebAccess
 
 /// 依赖容器:全仓唯一允许引用具体实现做组装的地方(ADR-0001)。
 @MainActor
@@ -127,6 +128,8 @@ final class AppEnvironment: ObservableObject {
     let pluginSettings: PluginSettingsModel
     /// 设置「模型」页的数据(ADR-0041)
     let modelSettings: ModelSettingsModel
+    /// 「联网」页的数据(ADR-0048)
+    let webSettings: WebSettingsModel
     /// 对话窗口(菜单栏项与全局热键开关)
     lazy var chatWindow: ChatWindowController = ChatWindowController(
         feed: chatFeed, voice: chatVoice, clocks: turnClocks, permissions: permissionOptions, taskActions: agents.taskActions,
@@ -241,8 +244,12 @@ final class AppEnvironment: ObservableObject {
         }
         // 带到前面过的应用(ADR-0015 第 6 条):全机一份,open_app 记、两类 Agent 的门控查
         let shownApp = ShownMark(recentFront: { frontmostTracker.effectiveFrontmost()?.pid })
+        // 联网(ADR-0048):搜索与读网页各选一家,每次调用现读设置;没配好的工具不进目录
+        let web = WebAssembly(defaults: .standard, watch: { secrets.watch($0) })
+        web.problem.map { notice.announce(.error($0, area: .node)) }
+        webSettings = web.settings()
         // 工具注册表(九个动作工具 + wait_script、stop_script + look);打字走 TextInjector 三级回落
-        let toolRegistry = ToolRegistry(
+        let toolRegistry = { (webAccess: any WebAccessing) -> ToolRegistry in ToolRegistry(
             typing: TextInjectorTyping(injector: injector),
             poster: EscapeYieldingPoster { body in await SessionEscape.yieldDuring(body) }, // Agent 按 Esc 时让出打断键
             elements: snapshotter, shortcuts: shortcuts,
@@ -254,10 +261,11 @@ final class AppEnvironment: ObservableObject {
             foreground: .live(target: actionTarget),
             background: LiveBackgroundActions(),
             appScreenshot: { await screenCapturer.screenshot(ofApp: $0) },
-            shown: shownApp)
+            shown: shownApp,
+            web: webAccess) }
         // 参数里的引用在门控里面、动手前一刻换成真值(挂上来的 MCP 工具由 MCPMounting 同样包一层)
         // 没有能看图的模型时 look / read_image 从目录里拿掉;设置里配上了下一次开工就有
-        let workerTools = SecretResolvingTools(inner: models.gated(toolRegistry), masker: secrets)
+        let workerTools = web.workerTools(masker: secrets, gating: models.gated, registry: toolRegistry)
         // 会话核心(ADR-0033):~/.vela/sessions 下一场会话一个 JSONL——主 Agent 的对话、干活任务、听写都在这里;
         // 保留 30 天,原始录音只留 7 天。目录建不出来时退回不落盘的一套(这次启动的对话不会保存),照常启动
         let sessionsRoot = VelaHome.url("sessions")
@@ -524,7 +532,8 @@ final class AppEnvironment: ObservableObject {
             sessions: sessions, // 会话核心;重启后从这里接回上一场对话(ADR-0033 第 11.6 节)
             modelName: models.decisionModelName, feed: chatFeed,
             context: PermissionAwareContext( // 请求尾部现画在途任务(4.3 第 6 条);不是标准档时再带一句权限档(ADR-0025)
-                base: InFlightTasksContext(board: taskBoard), permissions: permissionState),
+                base: InFlightTasksContext(board: taskBoard), permissions: permissionState,
+                web: { [access = web.runtime] in access.searchProvider() != nil || access.fetchProvider() != nil }),
             memoryCatalog: MemoryCatalogContext(store: memory), skillCatalog: mainTools.skills, // 记忆目录(4.9 第 10 条)、skill 目录(ADR-0030)
             compactor: models.runtime.compactor(for: .main),
             // 配置里整篇引用的 skill 开头现读,接在系统提示词后面(ADR-0016 第 3 条)
