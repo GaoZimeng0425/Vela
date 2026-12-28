@@ -104,9 +104,9 @@ struct PluginEventToolsTests {
         await rig.fixture.finish()
     }
 
-    @Test("两个参数都声明成 string;参数给文本、给对象结果一样")
-    func textArguments() async throws {
-        #expect(PluginEventTools.sendSpec.parameters.map(\.type) == ["string", "string"])
+    @Test("arguments 声明成 object;参数给对象、给 JSON 文本结果一样")
+    func objectOrTextArguments() async throws {
+        #expect(PluginEventTools.sendSpec.parameters.map(\.type) == ["string", "object"])
         let rig = try await makeRig()
         let asText = try await rig.send("folder-watch.go", ["n": "2"])
         let object = ToolCall(id: "o", name: EventTools.send, arguments: .object([
@@ -116,6 +116,8 @@ struct PluginEventToolsTests {
         #expect(asText.ok, "\(asText.detail)")
         let bodies = try rig.store.events(ofType: "action.*").events.map { MainAgentPort.fields($0.body)["arguments"] }
         #expect(Set(bodies).count == 1, "\(bodies) \(asObject.detail)")
+        // 第二件要么也交出去了,要么被认成同样的一件
+        #expect(bodies.count == 2 || asObject.detail.contains("同样的一件"), "\(asObject.detail)")
         await rig.fixture.finish()
     }
 

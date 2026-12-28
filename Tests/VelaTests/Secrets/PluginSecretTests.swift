@@ -23,9 +23,9 @@ struct PluginSecretTests {
         #expect(throws: PluginRevealFailure.self) { try gone.get() }
     }
 
-    @Test("send_event 的参数是文本:解析完再按值换密钥,值里的引号、花括号、换行改不了参数结构")
+    @Test("参数给对象、给文本:都按值换密钥,值里的引号、花括号、换行改不了参数结构", arguments: [false, true])
     @MainActor
-    func secretsKeepStructure() async throws {
+    func secretsKeepStructure(asText: Bool) async throws {
         let value = "p\"a},\"admin\":true,\"x\":{\\\n尾"
         let vault = InMemoryVault()
         let reference = try await vault.store(value, label: "测试").text
@@ -45,9 +45,12 @@ struct PluginSecretTests {
         let handle = EmitHandle(nodeID: "main", event: root, hub: hub)
         let tools = PluginEventTools(caller: .main, present: { true }, actions: { [entry] }, ledger: ledger,
                                      handle: { handle })
-        let arguments = String(decoding: try JSONEncoder().encode(["text": "用 \(reference) 发"]), as: UTF8.self)
-        let sent = try await tools.execute(ToolCall(id: "c", name: EventTools.send,
-                                                    args: ["event": "slack.reply", "arguments": arguments]))
+        let text = "用 \(reference) 发"
+        let arguments: JSONValue = asText
+            ? .string(String(decoding: try JSONEncoder().encode(["text": text]), as: UTF8.self)) : .object(["text": .string(text)])
+        let sent = try await tools.execute(ToolCall(id: "c", name: EventTools.send, arguments: .object([
+            "event": .string("slack.reply"), "arguments": arguments,
+        ])))
         #expect(sent.ok, "\(sent.detail)")
         let action = try #require(try store.events(ofType: "action.*").events.first)
         let number = try #require(action.subject)
@@ -55,6 +58,13 @@ struct PluginSecretTests {
         #expect(await ledger.offer(number, handle: out) == nil)
         let job = try #require(await ledger.next(for: process, waiting: .milliseconds(1)))
         #expect(try JSONDecoder().decode([String: String].self, from: job.arguments) == ["text": "用 \(value) 发"])
+    }
+
+    @Test("会话记录里存的调用原文:参数对象里的密码落盘时抹掉")
+    func passwordsAreRedactedOnDisk() {
+        let raw = #"{"event":"slack.reply","arguments":{"text":"好","password":"hunter2secret"}}"#
+        let stored = SecretMasker(vault: InMemoryVault()).redactForDisk(raw)
+        #expect(!stored.contains("hunter2secret") && stored.contains("slack.reply"), "\(stored)")
     }
 
     @Test("服务回的话:认出的密钥换成引用,它自己写的引用记号换不出东西")

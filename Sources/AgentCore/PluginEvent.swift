@@ -42,7 +42,7 @@ public struct PluginEvent: Equatable, Sendable {
         }
     }
 
-    /// 调用里 `arguments` 参数给的对象:JSON 文本,直接给了对象的也认;没给是空对象
+    /// 调用里 `arguments` 参数给的对象;写成 JSON 文本的也认,没给是空对象
     public static func arguments(of call: ToolCall) -> Result<JSONValue, ArgumentsProblem> {
         switch call.arguments["arguments"] {
         case nil, .null: return .success(.object([:]))

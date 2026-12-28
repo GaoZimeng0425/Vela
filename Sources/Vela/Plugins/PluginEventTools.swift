@@ -30,9 +30,7 @@ struct PluginEventTools: ToolExecuting {
             + "没做成会另外告诉你原因。要回话的事件,查到的内容会另外送来、叫醒你;现在还没有,说一句在查什么就收口,不要编,不要反复调。",
         parameters: [
             ToolParam(type: "string", name: "event", description: "插件.动作,照清单里写的,例如 slack.reply"),
-            // 嵌套参数一律按文本发给模型(与 MCP 工具同一做法):不是每个模型服务都认嵌套的 object
-            ToolParam(type: "string", name: "arguments", description: "这个事件的参数,写成一个 JSON 对象的文本;没有参数给 {}",
-                      required: false),
+            ToolParam(type: "object", name: "arguments", description: "这个事件的参数对象;没有参数给 {}", required: false),
         ])
 
     static let listSpec = ToolSpec(
