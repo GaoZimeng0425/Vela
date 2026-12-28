@@ -224,7 +224,8 @@ public struct OpenAICompatibleClient: LanguageModel {
             if let effort { body["reasoning_effort"] = effort }
             if config.clearThinking || carries { body["thinking"] = ["clear_thinking": false] }
         }
-        urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
+        // 键序固定:字典的遍历顺序每次都可能不同,不固定的话工具声明(在提示词最前面)次次写法不一样,前缀缓存一次也命不中
+        urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
         return urlRequest
     }
 
