@@ -76,7 +76,7 @@ extension MainAgentRunner {
     /// 不带状态块——只影响记账,手动压缩不看触发线
     private func manualEnvelope(_ session: SessionLog) async -> RequestEnvelope {
         var system = (try? SessionRequestAssembly.history(of: session, images: NoSessionImages()))?.system
-        if system?.isEmpty != false { system = await systemPrompt(for: profile, tools: tools) }
+        if system?.isEmpty != false { system = await systemPrompt(for: profile, tools: tools).map(\.text).joined() }
         return RequestEnvelope(system: system ?? profile.systemPrompt, tools: tools.specs, runtimeContext: nil, runFirstSeq: nil, observes: false)
     }
 }

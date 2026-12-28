@@ -58,7 +58,7 @@ public struct SessionImagesUnavailable: Error {
 /// 观察只带最新一份(ADR-0033 第 1 节第 9 条):surface 上每一份观察都是一条消息(照 DSH 记运行时上下文的做法,
 /// 每份都追加、都在面上),这里只取最后那一条,位置照旧在它入账的地方——与旧账模型投影里的观察规则同一条。
 public struct SessionHistory: Sendable, Equatable {
-    /// 生效的系统提示词(surface 第 0 位是 system 消息时的正文);还没有为 nil。
+    /// 面上开头那条 system 消息的正文,发请求用的就是它;之后追加的更新在 `items` 里(ADR-0026 第 22 节)。还没有为 nil。
     public let system: String?
     /// 历史条目,与 `seqs` 同序:各自是哪一条事件(surface 上的节点)。
     public let items: [ConversationItem]
@@ -140,6 +140,8 @@ public enum SessionRequestAssembly {
         for node in nodes {
             if let message = try session.deriveEventMessage(events[node.value]) { pairs.append((node, message)) }
         }
+        // 开头按事件类型认,不按折出来的消息认:开头是空内容时它不产消息,不能把后面的更新当成开头
+        let head = headNode(of: nodes) { events[$0.value] }
         var system: String?
         var items: [ConversationItem] = []
         var seqs: [SessionSeq] = []
@@ -155,7 +157,12 @@ public enum SessionRequestAssembly {
         for (node, message) in pairs {
             switch message {
             case .system(let m):
-                system = text(of: m.content)
+                if node == head {
+                    system = text(of: m.content)
+                } else {
+                    items.append(SystemPromptAdmission.reminder(m.content))
+                    seqs.append(node)
+                }
             case .developer:
                 // Vela 不写 developer 消息(工具增删走请求头);出现了也不进请求。
                 break
@@ -189,13 +196,8 @@ public enum SessionRequestAssembly {
     public static func items(before replySeq: SessionSeq, in session: SessionLog, events: [SessionEvent]? = nil) throws -> [ConversationItem] {
         let events = events ?? session.snapshotEvents()
         guard replySeq.value <= events.count else { return [] }
-        var nodes = try session.surface().nodes
-        for event in events[replySeq.value...].reversed() {
-            guard case .replace = event.surfaceOp, let index = nodes.firstIndex(of: event.seq) else { continue }
-            let shadowed = (event.sourceEventSeqs ?? []).filter { isSurfaceMessage(events[$0.value]) }
-            nodes.replaceSubrange(index...index, with: shadowed)
-        }
-        let visible = nodes.filter { $0 < replySeq }
+        let visible = try nodes(before: replySeq, in: session, events: events)
+        let head = headNode(of: visible) { events[$0.value] }
         let thisTurn = currentTurnNodes(visible, events: events[..<replySeq.value])
         let retained = retainedObservation(nodes: thisTurn) { events[$0.value] }
         var names: [String: String] = [:]
@@ -220,6 +222,9 @@ public enum SessionRequestAssembly {
                 items.append(.assistant(reply(from: data.message.content)))
             case .toolResult(let data):
                 items.append(toolResult(of: data.message, event: event, names: names))
+            case .systemMessage(let data):
+                guard seq != head, !data.message.content.isEmpty else { continue }
+                items.append(SystemPromptAdmission.reminder(data.message.content))
             default:
                 break
             }
@@ -260,14 +265,6 @@ public enum SessionRequestAssembly {
         var sizes: [String: Int] = [:]
         for case .image(let image) in content { sizes[image.attachment.attachmentId] = image.attachment.bytes }
         return sizes
-    }
-
-    /// 这条事件是不是面上的一条消息(替换事件的 `sourceEventSeqs` 里混着压缩的开始与摘要,它们不在面上)。
-    private static func isSurfaceMessage(_ event: SessionEvent) -> Bool {
-        switch event.type {
-        case "user/message", "assistant/message", "tool/result", "system/message", "developer/message": true
-        default: false
-        }
     }
 
     /// 用户的话的来源:挂钩追加的带是哪个挂钩(与旧记录转换器写的同一个形状);循环自己入账的是用户。
