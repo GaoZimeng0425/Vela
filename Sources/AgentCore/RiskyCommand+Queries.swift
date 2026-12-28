@@ -31,16 +31,27 @@ extension RiskyCommand {
         var sendsData = false
         while let word = rest.popFirst() {
             guard word.hasPrefix("-") else {
-                if word.contains("*") { return false } // 通配出来的文件名可能以 `-` 开头
+                if mayGlob(word) { return false }
                 continue
             }
             guard let option = queryOption(word) else { return false }
             gets = gets || option.gets
             guard let kind = option.kind else { continue }
-            guard let value = option.attached ?? rest.popFirst(), allows(value, for: kind) else { return false }
+            guard let value = option.attached ?? separateValue(&rest), allows(value, for: kind) else { return false }
             sendsData = sendsData || kind == "d"
         }
         return gets || !sendsData
+    }
+
+    /// 分开写的值。切词会丢掉空词(`-A "" -T 文件`),接下来那个以 `-` 开头的可能是另一个选项:不认
+    private static func separateValue(_ rest: inout ArraySlice<String>) -> String? {
+        guard let value = rest.popFirst(), !value.hasPrefix("-"), !mayGlob(value) else { return nil }
+        return value
+    }
+
+    /// 通配出来的文件名可能以 `-` 开头
+    private static func mayGlob(_ word: String) -> Bool {
+        word.contains("*") || word.hasPrefix("?") || word.hasPrefix("[")
     }
 
     private static func queryOption(_ word: String) -> QueryOption? {

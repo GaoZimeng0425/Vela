@@ -46,7 +46,7 @@ extension RiskyCommand {
         case "curl":
             if segment.substitution || arguments.contains(where: { $0.contains("$") }) { return true }
             // `-G -d 名=值` 只是拼查询串;`xargs` 还会往后接参数
-            return curlSends(arguments) && !(isPlainQuery(arguments) && !segment.words.contains("xargs"))
+            return curlSends(arguments) && !(isPlainQuery(arguments) && !segment.words.contains(where: CommandSegment.isXargs))
         case "wget":
             return segment.substitution || arguments.contains { $0.contains("$") } || changesMethod(arguments, "--method")
                 || arguments.contains { $0.hasPrefix("--post-") || $0.hasPrefix("--body-") }

@@ -4,6 +4,9 @@ import Foundation
 /// 只在换完那条 curl 只是查询时换;变量可能在别处被改过、值可能变出新参数的,整条不换
 enum LoopValues {
     private static let limit = 64
+    /// 每种组合都要把整条命令归类一遍,「组合数 × 命令字节数」超过这个数就不代入、照旧问,免得卡住审批。
+    /// 依据:2026-12-28 那批误弹卡里最大的是 21 × 681 = 14301,留了近三倍
+    private static let workLimit = 40000
 
     private struct Loop {
         /// for 那条命令的序号
@@ -18,7 +21,7 @@ enum LoopValues {
     }
 
     private struct Scan {
-        var headers: Set<Int> = []
+        var headers: [Int: String] = [:]
         /// 循环体里的 curl:第几条命令、外面套着哪些循环
         var queries: [(command: Int, loops: [Loop])] = []
     }
@@ -36,8 +39,11 @@ enum LoopValues {
             substitutable(commands[query.command], query.loops, in: joined)
         }
         let names = Set(references.map(\.loop.name))
-        guard !references.isEmpty, untouched(words, names: names, headers: scan.headers),
-              let choices = combinations(references.map(\.loop)) else { return [] }
+        // 同名的 for 出现两次(嵌套时里层改的是同一个变量),取哪个值说不准
+        let repeated = names.contains { name in scan.headers.values.filter { $0 == name }.count > 1 }
+        guard !references.isEmpty, !repeated, untouched(words, names: names, headers: Set(scan.headers.keys)),
+              let choices = combinations(references.map(\.loop)),
+              choices.count * joined.utf8.count <= workLimit else { return [] }
         return choices.map { replacing(references, with: $0, in: joined) }
     }
 
@@ -63,7 +69,7 @@ enum LoopValues {
             if rest.first == "for" {
                 let next = index + 1 < commands.count ? commands[index + 1].first : nil
                 pending = next == "do" ? loop(Array(rest), id: index) : nil
-                if pending != nil { found.headers.insert(index) }
+                if let pending { found.headers[index] = pending.name }
             } else if segment(Array(rest)).program == "curl" {
                 found.queries.append((index, stack.compactMap(\.self)))
             }
@@ -98,7 +104,8 @@ enum LoopValues {
 
     /// 这条 curl 里能换的位置;有一种取值换完不是只查询的,整条不换
     private static func substitutable(_ words: [Range<String.Index>], _ loops: [Loop], in command: String) -> [Reference] {
-        guard !words.contains(where: { command[$0] == "xargs" }) else { return [] } // 参数还会从别处接上来
+        // xargs 还会从别处接参数上来
+        guard !words.contains(where: { CommandSegment.isXargs(String(command[$0])) }) else { return [] }
         var references: [Reference] = []
         for word in words {
             guard let found = self.references(in: word, of: command, loops: loops) else { return [] }
@@ -169,8 +176,9 @@ enum LoopValues {
             if words.contains(where: { word in names.contains { opensExpansion(word, $0) } }) { return false }
             if headers.contains(index) || command.program == "curl" { return true }
             return outsideInlineCode(words, command).allSatisfy { word in
-                let plain = CommandSegment.unquoted(Substring(word))
-                return !names.contains { mentions(plain, $0) }
+                // 整个词比一遍,再按空白和 `<`、`>` 切开比:`q<文件`、`let "q = …"`
+                let pieces = [CommandSegment.unquoted(Substring(word))] + CommandSegment.words(of: word)
+                return !names.contains { name in pieces.contains { mentions($0, name) } }
             }
         }
     }
@@ -180,9 +188,10 @@ enum LoopValues {
         word.components(separatedBy: "${" + name).dropFirst().contains { !$0.hasPrefix("}") }
     }
 
-    /// `read q`、`q=…`、`((q++))`、`printf -vq`
+    /// `read q`、`q=…`、`((q++))`、`printf -vq`、`print -rvq`
     private static func mentions(_ word: String, _ name: String) -> Bool {
-        word == name || word == "-v" + name || ["=", "+", "[", "?", "--"].contains { word.hasPrefix(name + $0) }
+        if CommandSegment.isShortFlag(word, containing: "v"), word.hasSuffix("v" + name) { return true }
+        return word == name || ["=", "+", "[", "?", "--"].contains { word.hasPrefix(name + $0) }
     }
 
     /// 解释器的内联代码是它自己的语言,里面的同名词改不了 shell 变量

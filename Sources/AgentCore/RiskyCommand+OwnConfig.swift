@@ -20,10 +20,11 @@ extension RiskyCommand {
     // MARK: 复制来源
 
     /// 把只被读的来源路径遮掉再认:从别处的 plugins 复制进 skills 不是改 Vela 的配置。
-    /// 只在命令里每一处 `.vela` 都是 `.vela/skills/`、又没有 `..` 时遮,目的地跑不出 skills
+    /// 只在命令里每一处 `.vela` 都是 `.vela/skills`、又没有 `..` 时遮;复制还要目的地那个词自己
+    /// 指着 skills 且看得清(见 `staysInSkills`)。软链接、变量里藏的 `..` 认不出
     static func maskingSources(_ command: String) -> String {
         let bare = command.filter { !"\"'\\".contains($0) }
-        guard [command, bare].allSatisfy({ !matches(#"\.vela(?!/skills/)"#, $0) }), !command.contains("..") else {
+        guard [command, bare].allSatisfy({ !matches(#"\.vela(?!/skills(?![^/\s;&|()<>"']))"#, $0) }), !command.contains("..") else {
             return command
         }
         let parsed = ShellWords.commands(in: command)
@@ -44,14 +45,23 @@ extension RiskyCommand {
         let plain = words.map { CommandSegment.unquoted(command[$0]) }
         let segment = CommandSegment(words: plain, piped: false, hereString: false, processInput: false,
                                      substitution: false, substitutedProgram: false)
-        guard !segment.command.isEmpty, !plain.contains("xargs") else { return [] } // xargs 往后接的才是目的地
+        guard !segment.command.isEmpty, !plain.contains(where: CommandSegment.isXargs) else { return [] } // xargs 往后接的才是目的地
         let arguments = withoutRedirects(words.suffix(segment.arguments.count), in: command)
         let positional = arguments.filter { !command[$0].hasPrefix("-") }
         switch segment.program {
-        case "cp", "mv", "rsync", "ditto": return Array(positional.dropLast())
+        case "cp", "rsync", "ditto": // `mv` 会把来源挪走,照旧问
+            guard let target = positional.last, staysInSkills(String(command[target])) else { return [] }
+            return Array(positional.dropLast())
         case "sed": return onlyReadsConfig(segment) ? positional : []
         default: return readers.contains(segment.program) ? arguments : []
         }
+    }
+
+    /// 目的地写明在 `.vela/skills` 底下:没有能爬出去或展开成别处的 `..`、花括号、命令替换、通配
+    private static func staysInSkills(_ word: String) -> Bool {
+        let target = CommandSegment.unquoted(Substring(word))
+        return matches(#"\.vela/skills(/|$)"#, target) && !target.contains("..")
+            && !["{", "$(", "`", "*", "?", "["].contains { target.contains($0) }
     }
 
     /// 重定向目标是往里写的,不能当来源

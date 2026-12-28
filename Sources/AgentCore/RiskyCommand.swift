@@ -23,8 +23,10 @@ public enum RiskyCommand {
             // 只有「外传」按代入后的重新认;别的类一条不少
             risks = expanded.reduce(risks.subtracting([.exfil])) { $0.union(classify($1)) }
         }
-        // 收窄不许让删除变少
-        if body != command || !expanded.isEmpty, classify(command).contains(.delete) { risks.insert(.delete) }
+        // 引号里另跑的命令只认一次,不跟着每种代入重复
+        risks.formUnion(embeddedRisks(body))
+        // 收窄不许让删除变少:摘了正文的按原文再认一遍(代入只减「外传」,删除本来就在)
+        if body != command, classify(command).union(embeddedRisks(command)).contains(.delete) { risks.insert(.delete) }
         // 密钥标记看原文:写在提交说明、文档正文里的也会换成真密钥
         if command.contains("⟦secret:") { risks.insert(.exfil) }
         if risks.contains(.opaque) { risks.remove(.run) } // 看不清的已经说了「运行代码」
@@ -53,6 +55,11 @@ public enum RiskyCommand {
         }
     }
 
+    private static func embeddedRisks(_ command: String) -> Set<CommandRisk> {
+        let stripped = CommitMessages.strip(command)
+        return embeddedCommands(stripped, Parsed(stripped).quoted).reduce(into: []) { $0.formUnion(risks(in: $1)) }
+    }
+
     private static func classify(_ command: String) -> Set<CommandRisk> {
         let stripped = CommitMessages.strip(command)
         let parsed = Parsed(stripped)
@@ -69,7 +76,6 @@ public enum RiskyCommand {
         if !parsed.reading, deletesInCode(stripped, segments) { risks.insert(.delete) }
         let judged = maskingSources(stripped)
         if editsOwnPrograms(judged, judged == stripped ? segments : Parsed(judged).segments) { risks.insert(.config) }
-        for inner in embeddedCommands(stripped, quoted) { risks.formUnion(Self.risks(in: inner)) }
         return risks
     }
 

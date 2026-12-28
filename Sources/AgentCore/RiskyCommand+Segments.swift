@@ -146,7 +146,7 @@ extension RiskyCommand {
         case "sed": return false // 脚本里的 `w` 能写文件
         case "git", "rg", "ag": return false // `git grep -O`、`--pager` 会去跑别的程序
         case "sort": return passesThrough(segment) && !arguments.contains {
-                CommandSegment.isShortFlag($0, containing: "o") || $0.hasPrefix("--output")
+                CommandSegment.isShortFlag($0, containing: "o") || $0.hasPrefix("--o") // `--out=` 这类缩写也算
             }
         case "uniq": return arguments.filter { !$0.hasPrefix("-") }.count < 2 // 第二个是输出文件
         default: return inertPrograms.contains(first) || onlyReads(segment) || passesThrough(segment)
