@@ -301,8 +301,8 @@ struct PluginActionReviewTests {
             let root = try #require(await hub.submit(said, from: "main").recorded)
             let ledger = PluginActionLedger(.init(availability: { _ in .ready }))
             let handle = EmitHandle(nodeID: "main", event: root, hub: hub)
-            let tools = PluginActionTools(caller: .main, actions: { [entry] }, ledger: ledger, handle: { handle })
-            let result = try await tools.execute(ToolCall(id: "c", name: entry.toolName, arguments: .object([:])))
+            let tools = PluginEventTools(caller: .main, present: { true }, actions: { [entry] }, ledger: ledger, handle: { handle })
+            let result = try await tools.execute(ToolCall(id: "c", name: EventTools.send, args: ["event": entry.event]))
             #expect(result.detail.contains("没有交出去"), "缺 \(missing)")
         }
     }

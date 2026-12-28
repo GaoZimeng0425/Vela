@@ -45,6 +45,8 @@ actor PluginMounting {
     struct Board {
         var services: [String: PluginService] = [:]
         var instructions: [String: String] = [:]
+        /// 装着的插件
+        var installed: Set<String> = []
         /// 开着、起得来的插件里能给 agent 用的动作
         var actions: [String: [PluginActionEntry]] = [:]
         /// 给 agent 看的插件清单;头一遍扫完之前为 nil
@@ -77,7 +79,7 @@ actor PluginMounting {
     private var tail: Task<Void, Never>?
     /// agent 配置改过之后走一次重新加载(组装根给)
     private var onAgentsChanged: @Sendable () async -> Void = {}
-    /// 工具目录装不下、没给 agent 的动作(插件 → 动作名);同一批只提示一次
+    /// 超了额度、没给 agent 的动作(插件 → 动作名);同一批只提示一次
     private(set) var omitted: [String: [String]] = [:]
     /// `start()` 清完残留之前不起进程:早起的会被当成上次残留收掉
     private(set) var started = false
@@ -174,17 +176,19 @@ actor PluginMounting {
 
     // MARK: - 动作
 
-    /// 这个 agent 的工具目录:挂了插件的,接上那几个插件的动作。`handle`:它此刻的产出句柄
+    /// 这个 agent 的工具目录:挂了插件的,接上发事件、查事件两个工具。`handle`:它此刻的产出句柄
     nonisolated func tools(for profile: AgentProfile, local: any ToolExecuting, caller: PluginCaller,
                            handle: @escaping @MainActor @Sendable () -> EmitHandle?,
                            asked: @escaping @MainActor @Sendable (String, Bool) -> Void = { _, _ in }) -> any ToolExecuting {
         let names = profile.plugins
         guard !names.isEmpty else { return local }
-        let actions = offered(to: names)
-        let plugins = PluginActionTools(caller: caller, actions: actions, ledger: ledger, handle: handle, asked: asked)
-        // 工具名单对插件的工具同样生效(和 MCP 工具一样);干活 Agent 的挂在运行器那层名单之外,这里自己过一遍
+        let shared = shared
+        let plugins = PluginEventTools(
+            caller: caller, present: { shared.board.withLock { board in names.contains { board.installed.contains($0) } } },
+            actions: offered(to: names), ledger: ledger, handle: handle, permissions: parts.permissions, asked: asked)
+        // 工具名单对这两个同样生效(和 MCP 工具一样);干活 Agent 的挂在运行器那层名单之外,这里自己过一遍
         let listed: any ToolExecuting = profile.toolNames.map { AllowlistedTools(inner: plugins, names: $0) } ?? plugins
-        // 插件的排前面:认不出的 mcp__ 名字仍旧落到原来最后那一份上
+        // 排前面:CombinedTools 把没挂上的 mcp__ 名字交给最后一份
         return CombinedTools([listed, local])
     }
 
@@ -242,11 +246,13 @@ actor PluginMounting {
         let actions = plans.mapValues { plan -> [PluginProcessSpec] in
             if case .ready(let specs) = plan.verdict { specs } else { [] }
         }
-        let catalog = PluginActionTools.fit(Dictionary(uniqueKeysWithValues: actions.map {
+        let catalog = PluginActionCatalog.fit(Dictionary(uniqueKeysWithValues: actions.map {
             ($0.key, Self.entries($0.value, plugin: $0.key))
         }))
         let roster = Self.rosterEntries(installed, plans: plans, keychain: keychain, redact: parts.redact)
-        shared.board.withLock { ($0.actions, $0.roster) = (catalog.kept, roster) }
+        shared.board.withLock { board in
+            (board.actions, board.roster, board.installed) = (catalog.kept, roster, Set(installed.map(\.name)))
+        }
         tellOmitted(catalog.omitted)
         await stopUnwanted()
         var running: [PluginService] = []

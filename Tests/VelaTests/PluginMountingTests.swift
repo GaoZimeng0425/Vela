@@ -206,11 +206,11 @@ struct PluginMountingTests {
             let profile = AgentProfile(id: "w", summary: "w", systemPrompt: "p", toolNames: allowed, plugins: ["folder-watch"])
             return fixture.mounting.tools(for: profile, local: CombinedTools([]), caller: .task("t"), handle: { nil }).specs.map(\.name)
         }
-        let tool = "plugin__folder-watch__go"
-        #expect(names(nil) == [tool])
+        let tools = [EventTools.send, EventTools.list]
+        #expect(names(nil) == tools)
         #expect(names(["click"]).isEmpty)
-        #expect(names(["plugin__folder-watch__*"]) == [tool])
-        #expect(names([tool]) == [tool])
+        #expect(names(Set(tools)) == tools)
+        #expect(names([EventTools.list]) == [EventTools.list])
         await fixture.finish()
     }
 
@@ -229,15 +229,12 @@ struct PluginMountingTests {
             #"{"name":"\#($0)","description":"\#(String(repeating: "短", count: 1000))","inputSchema":{}}"#
         }.joined(separator: ","))
         _ = await fixture.mounting.reload()
-        func offered(_ plugins: [String]) -> [ToolSpec] {
-            let profile = AgentProfile(id: "w", summary: "w", systemPrompt: "p", plugins: plugins)
-            return fixture.mounting.tools(for: profile, local: CombinedTools([]), caller: .main, handle: { nil }).specs
-        }
-        let small = ["plugin__z-small__x", "plugin__z-small__y"]
-        #expect(offered(["z-small"]).map(\.name) == small)
-        #expect(offered(["folder-watch", "z-small"]).map(\.name).suffix(2) == small[...])
-        let specs = offered(["folder-watch"])
-        let go = try #require(specs.first { $0.name.hasSuffix("__go") })
+        func offered(_ plugins: [String]) -> [PluginActionEntry] { fixture.mounting.offered(to: plugins)() }
+        let small = ["z-small.x", "z-small.y"]
+        #expect(offered(["z-small"]).map(\.event) == small)
+        #expect(offered(["folder-watch", "z-small"]).map(\.event).suffix(2) == small[...])
+        let specs = offered(["folder-watch"]).map(\.spec)
+        let go = try #require(specs.first { $0.name.hasSuffix(".go") })
         let shown = ([go.description] + go.parameters.map(\.description)).joined(separator: "\n")
         #expect(!shown.contains("⟦") && !shown.contains("\u{200E}") && !shown.contains("\u{200B}"))
         #expect(shown.contains("零宽"))
@@ -427,7 +424,7 @@ struct PluginMountingTests {
         let handle = EmitHandle(nodeID: "main", event: root, hub: hub)
         let profile = AgentProfile(id: "main", summary: "主", systemPrompt: "p", plugins: ["folder-watch"])
         let tools = fixture.mounting.tools(for: profile, local: CombinedTools([]), caller: .main, handle: { handle })
-        let sent = try await tools.execute(ToolCall(id: "c", name: "plugin__folder-watch__go", arguments: .object([:])))
+        let sent = try await tools.execute(ToolCall(id: "c", name: EventTools.send, args: eventArgs("folder-watch.go")))
         #expect(sent.detail.contains("还没有结果"), "\(sent.detail)")
         func failures() -> [SubscriberEvent] { (try? store.events(ofType: "outcome.failed.*").events) ?? [] }
         // 等插件节点收下、排上了队,再拨钟:拨早了它当场就按「没接入」处理

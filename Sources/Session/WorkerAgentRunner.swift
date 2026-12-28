@@ -456,7 +456,7 @@ struct KnownTools: ToolExecuting {
 
     func execute(_ call: ToolCall) async throws -> ToolResult {
         guard inner.specs.contains(where: { $0.name == call.name }) else {
-            let why = PluginToolName.isPlugin(call.name) ? "插件没开,或没有这个动作" : "server 没连上,或它没有这个工具"
+            let why = EventTools.all.contains(call.name) ? "这次运行没有挂着的插件" : "server 没连上,或它没有这个工具"
             return .failure("这次运行里没有 \(call.name) 这个工具:\(why)")
         }
         return try await inner.execute(call)
@@ -484,6 +484,10 @@ public struct AllowlistedTools: ToolExecuting {
     /// 目录要到开工才定得下来的在内层:就绪交给它做
     public func prepare() async { await inner.prepare() }
 
+    public func refusalBeforeGate(_ call: ToolCall) async -> ToolResult? {
+        allows(call.name) ? await inner.refusalBeforeGate(call) : nil
+    }
+
     private func allows(_ name: String) -> Bool {
         names.contains { pattern in
             pattern.hasSuffix("*") ? name.hasPrefix(String(pattern.dropLast())) : pattern == name
@@ -510,7 +514,7 @@ struct PlanningLimitedTools: ToolExecuting {
 
     private func allowance(of name: String) -> String {
         if MCPToolName.isMCP(name) { return "挂着的 MCP 工具这一档都不能调" }
-        if PluginToolName.isPlugin(name) { return "插件的动作这一档都不能调" }
+        if name == EventTools.send { return "插件的动作这一档都不能调" }
         return "只能看屏幕、读图、查控件、查应用、打开应用"
     }
 

@@ -50,6 +50,7 @@ public actor GatedExecutor: ToolExecuting {
     }
 
     public func execute(_ call: ToolCall) async throws -> ToolResult {
+        if let refusal = await inner.refusalBeforeGate(call) { return refusal }
         while true {
             let scene = await scene(call)
             let items: [GateAsk]

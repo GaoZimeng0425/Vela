@@ -74,7 +74,7 @@ enum PluginOverview {
         return PluginActionInfo(
             name: action.name, summary: AuthoredText.oneLine(action.summary), suggested: action.suggested,
             permission: chosen ?? PluginPermissions.standing(action.suggested),
-            highRisk: PluginActionRule.isHighRisk(toolName: PluginPermissions.toolName(plugin: plugin, action: action.name)))
+            highRisk: PluginActionRule.isHighRisk(action: action.name))
     }
 
     /// 会自己再去下载程序来跑的命令

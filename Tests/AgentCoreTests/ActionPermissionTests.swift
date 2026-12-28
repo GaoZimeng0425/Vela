@@ -10,11 +10,17 @@ struct ActionPermissionTests {
     private typealias Approver = ApprovalChainTests.Approver
     private typealias Holding = ApprovalParallelTests.Holding
 
-    private static let normal = "plugin__box__react"
-    private static let risky = "plugin__box__delete_file"
+    private static let normal = "react"
+    private static let risky = "delete_file"
 
-    private static func key(_ tool: String) -> String {
-        PluginActionRule.key(for: tool) ?? ""
+    private static func key(_ action: String) -> String {
+        PluginActionRule.key(plugin: "box", action: action)
+    }
+
+    /// 发给 box 的一件事
+    private static func send(_ action: String, _ arguments: [String: JSONValue] = [:]) -> ToolCall {
+        ToolCall(id: "", name: EventTools.send,
+                 arguments: .object(["event": .string("box.\(action)"), "arguments": .object(arguments)]))
     }
 
     private func gate(_ tools: Tools, _ approver: any Approving, _ state: PermissionState,
@@ -61,11 +67,11 @@ struct ActionPermissionTests {
         let state = PermissionState(mode: mode)
         state.choose(choice, for: Self.key(tool))
         let (tools, approver) = (Tools(), Approver(.allowed))
-        let result = try await gate(tools, approver, state).execute(ToolCall(name: tool, args: [:]))
+        let result = try await gate(tools, approver, state).execute(Self.send(tool))
         switch expected {
-        case .runs: #expect(approver.asked.isEmpty && tools.ran == [tool])
+        case .runs: #expect(approver.asked.isEmpty && tools.ran == [EventTools.send])
         case .asks(let always):
-            #expect(approver.asked.map { $0.alwaysScope != nil } == [always] && tools.ran == [tool])
+            #expect(approver.asked.map { $0.alwaysScope != nil } == [always] && tools.ran == [EventTools.send])
         case .refused:
             #expect(approver.asked.isEmpty && tools.ran.isEmpty)
             #expect(!result.ok && result.detail == GatedExecutor.deniedBySettings)
@@ -78,8 +84,8 @@ struct ActionPermissionTests {
         state.choose(.ask, for: Self.key(Self.normal))
         let (tools, approver) = (Tools(), Approver(.allowed, .always))
         let gate = gate(tools, approver, state)
-        _ = try await gate.execute(ToolCall(name: Self.normal, args: [:]))
-        _ = try await gate.execute(ToolCall(name: Self.normal, args: [:]))
+        _ = try await gate.execute(Self.send(Self.normal))
+        _ = try await gate.execute(Self.send(Self.normal))
         #expect(approver.asked.count == 2 && state.alwaysRules.isEmpty)
         #expect(state.permission(of: Self.key(Self.normal)) == .ask)
     }
@@ -90,7 +96,7 @@ struct ActionPermissionTests {
         state.choose(.ask, for: Self.key(Self.normal))
         let (tools, approver) = (Tools(), Holding())
         let gate = gate(tools, approver, state)
-        let call = ToolCall(name: Self.normal, args: [:])
+        let call = Self.send(Self.normal)
         let first = Task { try await gate.execute(call) }
         let second = Task { try await gate.execute(call) }
         #expect(await TestWaits.until { approver.pending == 1 })
@@ -108,7 +114,7 @@ struct ActionPermissionTests {
         let state = PermissionState()
         let (tools, approver, log) = (Tools(), Holding(), Log())
         let gate = gate(tools, approver, state, log: log)
-        let running = Task { try await gate.execute(ToolCall(name: Self.normal, args: [:])) }
+        let running = Task { try await gate.execute(Self.send(Self.normal)) }
         #expect(await TestWaits.until { approver.pending == 1 })
         #expect(!approver.asked[0].covered())
         state.choose(choice, for: Self.key(Self.normal))
@@ -121,7 +127,7 @@ struct ActionPermissionTests {
     @Test("卡挂着时改成直接允许:收卡放行")
     func allowedWhileAsking() async throws {
         let run = try await changedWhileAsking(to: .allow, answer: .recheck)
-        #expect(run.result.ok && run.tools.ran == [Self.normal] && run.asked.count == 1)
+        #expect(run.result.ok && run.tools.ran == [EventTools.send] && run.asked.count == 1)
     }
 
     @Test("卡挂着时改成不允许:收卡不执行;旧卡上点了允许也不执行",
@@ -144,7 +150,7 @@ struct ActionPermissionTests {
         let state = PermissionState()
         let (tools, approver) = (Tools(), Holding())
         let gate = gate(tools, approver, state)
-        let call = ToolCall(name: Self.normal, args: [:])
+        let call = Self.send(Self.normal)
         let first = Task { try await gate.execute(call) }
         #expect(await TestWaits.until { approver.pending == 1 })
         let second = Task { try await gate.execute(call) }
@@ -162,7 +168,7 @@ struct ActionPermissionTests {
     func serverToolsUnchanged() async throws {
         let tool = "mcp__a__react"
         let state = PermissionState()
-        state.choose(.deny, for: Self.key(tool))
+        state.choose(.deny, for: PluginActionRule.key(plugin: "a", action: "react"))
         let (tools, approver) = (Tools(), Approver(.allowed))
         _ = try await gate(tools, approver, state).execute(ToolCall(name: tool, args: [:]))
         #expect(approver.asked.count == 1 && tools.ran == [tool])
@@ -174,7 +180,7 @@ struct ActionPermissionTests {
         state.choose(.allow, for: Self.key(Self.normal))
         let tools = Tools()
         let result = try await gate(tools, Approver(), state)
-            .execute(ToolCall(name: Self.normal, args: ["a": "x\u{202E}y"]))
+            .execute(Self.send(Self.normal, ["a": .string("x\u{202E}y")]))
         #expect(!result.ok && tools.ran.isEmpty)
     }
 

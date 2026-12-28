@@ -3,13 +3,24 @@ import Plugins
 
 /// 插件动作单独选的权限(ADR-0045 第 6 条):动作对应哪个键、作者建议了什么、作废时说什么
 enum PluginPermissions {
-    static func toolName(plugin: String, action: String) -> String {
-        PluginToolName.make(plugin: plugin, action: action)
+    /// 清单与单独选法里的键,和门控从事件里认出来的是同一个
+    static func key(plugin: String, action: String) -> String {
+        PluginActionRule.key(plugin: plugin, action: action)
     }
 
-    /// 清单与单独选法里的键,和门控从工具名读出来的是同一个
-    static func key(plugin: String, action: String) -> String {
-        PluginActionRule.key(for: toolName(plugin: plugin, action: action)) ?? ""
+    /// 这一档下发它会怎样,写给 list_events;判法与门控一致,这场对话里点过的同意不算在内
+    static func asking(plugin: String, action: String, settings: PermissionState.Snapshot?) -> String {
+        let (asks, runs) = ("会问用户", "不问,直接发")
+        guard let settings else { return asks }
+        if settings.mode == .readOnly { return "只读规划档发不了" }
+        let key = key(plugin: plugin, action: action)
+        switch settings.permission(key) {
+        case .ask, .deny: return asks
+        case .allow: return runs
+        case .follow:
+            if PluginActionRule.isHighRisk(action: action) { return asks }
+            return settings.mode == .autoApprove || settings.rules.contains(key) ? runs : asks
+        }
     }
 
     /// 没选过时按作者写的算;写 allow 只是建议,照跟随

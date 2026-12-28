@@ -13,6 +13,12 @@ extension PluginMounting {
             if entry.status == .on, case .failed(let failure)? = services[entry.name]?.state, failure.retryAt == nil {
                 entry.status = .stopped
             }
+            // 只给挂给它的列动作;认的与 send_event 是同一个函数
+            if entry.status == .on, profile.plugins.contains(entry.name) {
+                entry.actions = offered(to: [entry.name])().map {
+                    PluginRoster.Action(name: $0.action.name, summary: parts.redact($0.summary))
+                }
+            }
             return entry
         }
         return PluginRoster.render(live, for: profile, among: profiles)
