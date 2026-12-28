@@ -26,6 +26,7 @@ public struct SandboxFolders: Sendable {
     static let scriptProtected = [
         ".gitconfig", ".config/git", ".cargo/bin", ".cargo/env", ".cargo/config", ".cargo/config.toml",
         ".gradle/init.d", "go/bin", "Library/Caches/com.gaozimeng.vela",
+        "Library/pnpm/store/v11/links", // pnpm 全局装的命令,真身在这儿
     ]
     /// 里面写着要 Vela 拉起的程序(不在沙箱里):默认不许写,只有这一条命令申请并经放行才放开
     public static let grantable = [".vela/mcp.json", ".vela/hooks.json", ".vela/plugins"]

@@ -16,7 +16,7 @@ struct SandboxEscapeTests {
     init() throws {
         base = TestTempRoot.url.appendingPathComponent("vela-escape-\(UUID().uuidString)", isDirectory: true)
         let folder = base.appendingPathComponent("home", isDirectory: true)
-        for directory in [".vela", ".cargo", ".bun/install", ".config/git", "work", "other"] {
+        for directory in [".vela", ".cargo", ".bun/install", "Library/pnpm/store", ".config/git", "work", "other"] {
             try FileManager.default.createDirectory(at: folder.appendingPathComponent(directory), withIntermediateDirectories: true)
         }
         home = SandboxFolders.canonicalPath(of: folder.path)
@@ -64,11 +64,12 @@ struct SandboxEscapeTests {
 
     @Test("工具缓存写得进,PATH 里能放可执行文件的写不进,几个上级目录改不了名")
     func toolFolders() async throws {
-        let open = "mkdir -p .npm .bun/install/cache .cargo/registry .vela/memory && "
+        let open = "mkdir -p .npm .bun/install/cache .cargo/registry .vela/memory Library/pnpm/store/v11/files && "
             + "touch .npm/x .bun/install/cache/x .cargo/registry/x .vela/memory/x && echo x > /dev/null && ps -p 1"
         #expect(try await exit(open) == 0)
         for command in ["mkdir -p .bun/bin; echo x > .bun/bin/git", "mkdir -p .cargo/bin; echo x > .cargo/bin/x",
-                        "echo x > .cargo/env", "mv .cargo .c2", "mv .bun .b2", "mv .vela .v2"] {
+                        "echo x > .cargo/env", "mkdir -p Library/pnpm/store/v11/links/x",
+                        "mv Library/pnpm/store/v11 v", "mv .cargo .c2", "mv .bun .b2", "mv .vela .v2"] {
             #expect(try await exit(command) != 0, "应拦住:\(command)")
         }
         #expect(!exists(".bun/bin/git") && !exists(".cargo/bin/x") && !exists(".cargo/env") && exists(".cargo") && exists(".vela"))
