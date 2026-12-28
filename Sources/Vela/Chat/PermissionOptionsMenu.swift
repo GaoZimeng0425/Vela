@@ -30,7 +30,7 @@ struct PermissionOptionsMenu: View {
         }
         // 下拉单开着时胶囊保持悬停的样子(isOn)
         .buttonStyle(CapsuleButtonStyle(fill: SurfaceColors.fillHover, isOn: isOpen))
-        .help("权限档:\(options.mode.title)——\(options.mode.macDetail)")
+        .help("权限档:\(options.mode.title)——\(options.mode.detail)")
         .accessibilityLabel("权限档")
         .accessibilityValue(options.mode.title)
     }
@@ -75,7 +75,7 @@ struct PermissionMenuList: View {
                             .foregroundStyle(.primary)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(mode.title).font(DesignTokens.Typography.body).foregroundStyle(.primary).lineLimit(1)
-                            Text(mode.macDetail).font(DesignTokens.Typography.caption).foregroundStyle(ComposerPopup.detailColor).lineLimit(2)
+                            Text(mode.detail).font(DesignTokens.Typography.caption).foregroundStyle(ComposerPopup.detailColor).lineLimit(2)
                         }
                         Spacer(minLength: 0)
                         // 对勾的位置给每一行都留着(没选中的那行是透明的),三行的文字起止对齐

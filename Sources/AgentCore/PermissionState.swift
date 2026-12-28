@@ -24,13 +24,8 @@ public enum PermissionMode: String, Sendable, Equatable, CaseIterable, Codable {
         switch self {
         case .standard: "要确认的动作弹审批卡,其余直接做"
         case .autoApprove: "只有高危动作才问,其余直接做"
-        case .readOnly: "只看屏幕、读图、查控件、查应用、打开应用,别的都不做"
+        case .readOnly: "只看屏幕、读图、查控件、查应用、打开应用、搜索和读网页(搜索词和网址会发给联网服务),别的都不做"
         }
-    }
-
-    /// Mac 上给用户看的那句。`detail` 同时发给手机、记在 proto/ 的对话夹具里,改它要连夹具一起重录
-    public var macDetail: String {
-        self == .readOnly ? "只看屏幕、读图、查控件、查应用、打开应用、搜索和读网页(搜索词和网址会发给联网服务),别的都不做" : detail
     }
 }
 
