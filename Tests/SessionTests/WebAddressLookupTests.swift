@@ -62,7 +62,7 @@ struct WebAddressLookupTests {
     @Test("web_search / web_fetch 做成的结果算;别的工具、失败的、搜索词里回显的不算")
     func results() throws {
         for tool in ["web_search", "web_fetch"] {
-            #expect(try covers(called(tool, result: "第一行\n网址:\(link)")))
+            #expect(try covers(called(tool, result: "第一行\n网址:\(link)", arguments: #"{"url":"https://b.com","query":"q"}"#)))
             #expect(try !covers(called(tool, result: link, ok: false)))
         }
         #expect(try !covers(called("run_script", result: link)))

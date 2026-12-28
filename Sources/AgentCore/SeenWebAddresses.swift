@@ -7,7 +7,14 @@ public struct SeenWebAddresses: Sendable {
 
     public init() {}
 
-    /// 记下这段文字里的网址(带协议的与裸域名写法)。`excluding` 是这次调用自己的参数:
+    /// web_fetch 读成了:它自己那个网址算出现过(已经读过,再读不多带东西);
+    /// 结果里嵌在它路径、参数里的另一个网址(原样或接长了)不算
+    public mutating func addFetch(of address: WebAddress, result: String) {
+        addresses.append(address)
+        add(result, excluding: address.tail)
+    }
+
+    /// 记下这段文字里的网址(带协议的与裸域名写法)。`excluding` 是这次调用自己带去的文字:
     /// 里面带着的网址(含编码、嵌着的),原样或接长了再出现都不记——那是模型拼的
     public mutating func add(_ text: String, excluding: String = "") {
         let echoed = excluding.isEmpty ? [] : Self.carried(in: excluding)

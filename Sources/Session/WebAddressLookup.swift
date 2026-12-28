@@ -3,7 +3,7 @@ import Foundation
 import SessionCore
 
 /// 这个网址在这场会话里出现过没有(ADR-0048 第 8 条):直接从会话日志里查,不另记账。日志只追加,压缩过的旧内容也在。
-/// 只认两种来源:这场会话的输入(定时除外),与 web_search / web_fetch 做成了的结果。
+/// 只认两种来源:这场会话的输入(定时除外),与 web_search / web_fetch 做成了的结果(读成的那个网址本身也算)。
 /// 模型写的都不算:派活说明、捎话、任务结果、定时、压缩摘要、别的工具的结果
 enum WebAddressLookup {
     static let tools: Set<String> = ["web_search", "web_fetch"]
@@ -19,8 +19,7 @@ enum WebAddressLookup {
                 guard data.message.isError != true, let call = calls[data.message.toolCallId], tools.contains(call.name) else {
                     continue
                 }
-                // 结果里回显了自己参数的话,参数里的网址仍是模型拼的
-                seen.add(body(of: data, call: call), excluding: argument(of: call))
+                record(data, of: call, into: &seen)
             case .userMessage(let message):
                 // 压缩摘要是换掉一段的写法(replace),是模型写的
                 guard message.source == .user, event.surfaceOp == .append, let text = input(message) else { continue }
@@ -33,16 +32,17 @@ enum WebAddressLookup {
         return false
     }
 
-    private static func argument(of call: ToolCallData) -> String {
-        let arguments = try? JSONSerialization.jsonObject(with: Data(call.arguments.utf8)) as? [String: Any]
-        return arguments?[call.name == "web_search" ? "query" : "url"] as? String ?? ""
-    }
-
-    /// web_fetch 结果开头那行「网址:」是回显要读的网址,不参与认
-    private static func body(of data: ToolResultData, call: ToolCallData) -> String {
+    /// 一次做成了的 web_search / web_fetch 带来的网址
+    private static func record(_ data: ToolResultData, of call: ToolCallData, into seen: inout SeenWebAddresses) {
         let text = SessionRequestAssembly.text(of: data.message.content)
-        guard call.name == "web_fetch", text.hasPrefix("网址:") else { return text }
-        return String(text.drop { $0 != "\n" })
+        let arguments = try? JSONSerialization.jsonObject(with: Data(call.arguments.utf8)) as? [String: Any]
+        guard call.name == "web_fetch" else {
+            // 搜索词里写的网址是模型拼的,结果里回显也不算
+            seen.add(text, excluding: arguments?["query"] as? String ?? "")
+            return
+        }
+        guard case .success(let address) = WebAddress.check(arguments?["url"] as? String) else { return }
+        seen.addFetch(of: address, result: text)
     }
 
     /// 一条消息里算输入的那部分;不是输入返回 nil

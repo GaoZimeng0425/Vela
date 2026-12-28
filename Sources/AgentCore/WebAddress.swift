@@ -56,9 +56,14 @@ public struct WebAddress: Sendable, Equatable {
         return WebAddress(sent: sent, host: host, port: port, segments: segments, query: query)
     }
 
+    /// 主机之后的部分(路径与参数)
+    var tail: String {
+        segments.joined(separator: "/") + (query.map { "?\($0)" } ?? "")
+    }
+
     /// 比较参数回显用:主机、路径、参数,百分号编码全解开
     var canonical: String {
-        let rest = segments.joined(separator: "/") + (query.map { "?\($0)" } ?? "")
+        let rest = tail
         return "\(host)\(port.map { ":\($0)" } ?? "")/" + (WebText.layers(rest).last ?? rest)
     }
 
@@ -67,8 +72,7 @@ public struct WebAddress: Sendable, Equatable {
 
     /// 路径或参数里还嵌着另一个网址(含编码写法):转发类网站能把它原样送出去
     var carriesAddress: Bool {
-        let rest = segments.joined(separator: "/") + (query.map { "?\($0)" } ?? "")
-        return WebText.layers(rest).contains {
+        return WebText.layers(tail).contains {
             $0.range(of: Self.nested, options: [.regularExpression, .caseInsensitive]) != nil
         }
     }
