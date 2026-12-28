@@ -39,11 +39,17 @@ struct SecretResolvingTools: ToolExecuting {
         }
         for argument in arguments {
             for text in Set([argument, argument.removingPercentEncoding ?? argument]) {
-                guard await masker.mask(text, bulk: true) == text else {
+                guard await !leaks(text, by: call.name) else {
                     return ToolResult(effect: .rejected, detail: "参数里认出了密钥,\(call.name) 会把它发给外面的服务,没有执行")
                 }
             }
         }
         return await masker.mask(try await inner.execute(call), bulk: true)
+    }
+
+    /// 搜索词是人话,键名与句子那些规则会错拦;网址照用整套
+    private func leaks(_ text: String, by tool: String) async -> Bool {
+        guard tool != "web_search" else { return await masker.carriesSecret(text) }
+        return await masker.mask(text, bulk: true) != text
     }
 }

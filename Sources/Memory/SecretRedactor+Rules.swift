@@ -65,6 +65,25 @@ extension SecretRedactor {
 
     static let rules: [Rule] = prefixedRules + headerRules + keyValueRules + sentenceRules + bareRules
 
+    /// 只认样子固定的:带固定前缀的令牌、写法固定的串、私钥块;不靠键名与句子判断。
+    /// 给发出去的搜索词用(ADR-0048 第 9 条):「密码 SHA256 加盐」这类话不能当成密钥
+    public static func containsFixedFormatSecret(_ text: String) -> Bool {
+        let inserted = Insertions()
+        var found = false
+        let replace: (String) -> String? = { _ in
+            found = true
+            return nil
+        }
+        _ = redactPrivateKeyBlocks(text, using: replace, tracking: inserted)
+        for chunk in chunks(text) {
+            let present = presentWords(in: chunk)
+            for rule in prefixedRules where rule.applies(present: present) {
+                _ = apply(rule, to: chunk, using: replace, tracking: inserted)
+            }
+        }
+        return found
+    }
+
     /// 各家带固定前缀的令牌与写法固定的串
     private static let prefixedRules: [Rule] = [
         // OpenAI / Anthropic、GitHub、Slack、AWS(长期 AKIA、临时 ASIA)、Google、GitLab

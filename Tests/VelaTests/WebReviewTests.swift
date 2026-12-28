@@ -80,6 +80,36 @@ struct WebReviewWiringTests {
         #expect(transport.requests.isEmpty)
     }
 
+    @Test("普通搜索词里提到密钥、密码这些词,照样能搜", arguments: [
+        "密钥 RSA2048 够不够安全", "私钥 ed25519 怎么生成", "密码 SHA256 加盐",
+        "what token is base64url", "password is PBKDF2 hashed meaning",
+    ])
+    func plainQueries(query: String) async throws {
+        let result = try await tools(try assembly()).execute(ToolCall(name: "web_search", args: ["query": query]))
+        #expect(result.effect != .rejected, "\(result.detail)")
+        #expect(transport.requests.count == 1)
+    }
+
+    @Test("搜索词里已知的密钥值、固定样子的令牌照样拒;网址仍用整套规则")
+    func stillRefused() async throws {
+        let masker = SecretMasker(vault: InMemoryVault())
+        let mine = "Tr0ub4dor-3xQ9zzLm4"
+        _ = await masker.mask("password=\(mine)")
+        let layered = assemblyTools(try assembly(), masker: masker)
+        for query in ["查 \(mine) 是什么", "sk-proj-" + String(repeating: "Ab3d", count: 8), "查 \(token(4))",
+                      "-----BEGIN PRIVATE KEY-----"] {
+            let result = try await layered.execute(ToolCall(name: "web_search", args: ["query": query]))
+            #expect(result.effect == .rejected, "\(query)")
+        }
+        let url = ToolCall(name: "web_fetch", args: ["url": "https://a.com/?password=Hunter22abc"])
+        #expect(try await layered.execute(url).effect == .rejected)
+        #expect(transport.requests.isEmpty)
+    }
+
+    private func assemblyTools(_ web: WebAssembly, masker: SecretMasker) -> any ToolExecuting {
+        web.workerTools(masker: masker) { ToolRegistry(web: $0) }
+    }
+
     @Test("网页里冒出来的密钥算成批的,挤不掉用户自己的")
     func bulk() async throws {
         let masker = SecretMasker(vault: InMemoryVault())
