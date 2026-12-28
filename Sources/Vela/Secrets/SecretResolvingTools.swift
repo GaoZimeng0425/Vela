@@ -18,12 +18,10 @@ struct SecretResolvingTools: ToolExecuting {
     func prepare() async { await inner.prepare() }
 
     func execute(_ call: ToolCall) async throws -> ToolResult {
+        guard !Self.outward.contains(call.name) else { return try await sendOut(call) }
         guard call.name != Self.script else { return await masker.mask(try await inner.execute(call)) }
         let refs = call.arguments.strings.flatMap(SecretRef.all(in:))
         guard !refs.isEmpty else { return await masker.mask(try await inner.execute(call)) }
-        guard !Self.outward.contains(call.name) else {
-            return ToolResult(effect: .rejected, detail: "参数里有密钥引用,\(call.name) 会把它发给外面的服务,没有执行")
-        }
         switch await masker.values(of: refs) {
         case .missing(let gone):
             return ToolResult(effect: .rejected, detail: SecretGone(refs: gone).localizedDescription)
@@ -31,5 +29,21 @@ struct SecretResolvingTools: ToolExecuting {
             let filled = call.arguments.mappingStrings { SecretRef.replacing(in: $0) { values[$0] } }
             return await masker.mask(try await inner.execute(ToolCall(id: call.id, name: call.name, arguments: filled)))
         }
+    }
+
+    /// 发给外面的两个工具:参数里有引用或认得出的真密钥(含百分号编码的)就拒绝;拿回来的是外面的文字,认出的算成批
+    private func sendOut(_ call: ToolCall) async throws -> ToolResult {
+        let arguments = call.arguments.strings
+        guard arguments.flatMap(SecretRef.all(in:)).isEmpty else {
+            return ToolResult(effect: .rejected, detail: "参数里有密钥引用,\(call.name) 会把它发给外面的服务,没有执行")
+        }
+        for argument in arguments {
+            for text in Set([argument, argument.removingPercentEncoding ?? argument]) {
+                guard await masker.mask(text, bulk: true) == text else {
+                    return ToolResult(effect: .rejected, detail: "参数里认出了密钥,\(call.name) 会把它发给外面的服务,没有执行")
+                }
+            }
+        }
+        return await masker.mask(try await inner.execute(call), bulk: true)
     }
 }

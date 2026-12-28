@@ -8,6 +8,9 @@ final class WebRuntime: WebAccessing, @unchecked Sendable {
     private var config: WebConfig
     private var keys: [String: String]
     private let transport: any WebTransport
+    private var changes = 0
+
+    var revision: Int { lock.withLock { changes } }
 
     init(config: WebConfig, keys: [String: String], transport: any WebTransport) {
         self.config = config
@@ -19,6 +22,7 @@ final class WebRuntime: WebAccessing, @unchecked Sendable {
         lock.withLock {
             self.config = config
             self.keys = keys
+            changes += 1
         }
     }
 

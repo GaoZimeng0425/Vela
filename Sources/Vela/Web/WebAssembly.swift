@@ -45,6 +45,13 @@ struct WebAssembly {
         WebGatedTools(inner: tools, access: runtime)
     }
 
+    /// 干活与主 Agent 的执行工具:注册表带上联网、没配好的过滤掉、参数与结果过密钥那层。正式装配与测试同一个。
+    /// `gating` 是别的过滤层(视觉模型那层),套在里面
+    func workerTools(masker: SecretMasker, gating: (any ToolExecuting) -> any ToolExecuting = { $0 },
+                     registry: (any WebAccessing) -> any ToolExecuting) -> any ToolExecuting {
+        SecretResolvingTools(inner: gated(gating(registry(runtime))), masker: masker)
+    }
+
     @MainActor
     func settings() -> WebSettingsModel {
         WebSettingsModel(store: store, keys: keys, transport: transport, problem: problem) { [runtime, watch] config, keys in

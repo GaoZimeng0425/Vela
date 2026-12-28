@@ -504,7 +504,8 @@ struct PlanningLimitedTools: ToolExecuting {
 
     func execute(_ call: ToolCall) async throws -> ToolResult {
         guard limiting, !keeps(call.name) else { return try await inner.execute(call) }
-        let allowed = MCPToolName.isMCP(call.name) ? "挂着的 MCP 工具这一档都不能调" : "只能看屏幕、读图、查控件、查应用、打开应用"
+        let web = inner.specs.contains { $0.name.hasPrefix("web_") } ? "、搜索和读网页" : ""
+        let allowed = MCPToolName.isMCP(call.name) ? "挂着的 MCP 工具这一档都不能调" : "只能看屏幕、读图、查控件、查应用、打开应用\(web)"
         return .failure("现在是只读规划档,做不了 \(call.name):\(allowed)")
     }
 
