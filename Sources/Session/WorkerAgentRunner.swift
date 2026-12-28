@@ -73,7 +73,8 @@ public final class WorkerAgentRunner {
         landingPID: @escaping @Sendable () -> pid_t? = { nil },
         shown: ShownMark = ShownMark(),
         landingControls: @escaping @Sendable (ToolCall) -> [GateControl] = { _ in [] },
-        onForeground: @escaping @Sendable (ForegroundEvent) -> Void = { _ in }
+        onForeground: @escaping @Sendable (ForegroundEvent) -> Void = { _ in },
+        inspectScripts: @escaping @Sendable (String, Bool) async -> ScriptInspection = { _, _ in .none }
     ) {
         self.profile = profile
         self.model = model
@@ -83,7 +84,7 @@ public final class WorkerAgentRunner {
                                 frontmostName: frontmostName, targetName: targetName,
                                 landingName: landingName, landing: landing,
                                 drivesScreen: drivesScreen, occupancy: occupancy, landingPID: landingPID, shown: shown,
-                                landingControls: landingControls, onForeground: onForeground)
+                                landingControls: landingControls, onForeground: onForeground, inspectScripts: inspectScripts)
         self.approvals = approvals
         self.permissions = permissions
         self.sessions = sessions
