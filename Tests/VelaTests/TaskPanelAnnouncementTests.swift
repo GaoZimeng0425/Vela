@@ -68,4 +68,13 @@ struct TaskPanelAnnouncementTests {
             queued.cancel()
         }
     }
+
+    @Test("命令后面接着的脚本行不算命令的行数")
+    func scriptLinesNotCounted() async throws {
+        try await withPanel { approvals, heard in
+            let card = await ask(approvals, "t1", "执行命令?\nbash a.sh\n\n\(ScriptRule.hitsHeader)共 1 处):\n~/a.sh:1  rm x")
+            #expect(heard.lines == ["待放行:执行命令?bash a.sh"])
+            card.cancel()
+        }
+    }
 }

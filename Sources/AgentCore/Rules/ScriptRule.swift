@@ -7,68 +7,73 @@ public struct ScriptRule: GateRule {
 
     public func judge(_ call: ToolCall, in scene: GateScene) -> GateJudgement {
         switch call.name {
-        case "run_script": script(call)
-        case "type_text" where TerminalEnterRule.isShell(scene.bundleID): terminalText(call)
+        case "run_script": script(call, scene.scripts)
+        case "type_text" where TerminalEnterRule.isShell(scene.bundleID): terminalText(call, scene.scripts)
         case "type_text" where TerminalEnterRule.isEditor(scene.bundleID): editorText(call)
         default: .pass
         }
     }
 
-    private func script(_ call: ToolCall) -> GateJudgement {
+    private func script(_ call: ToolCall, _ scripts: ScriptInspection) -> GateJudgement {
         guard let command = ScriptCommand.text(of: call) else { return .reject("run_script 缺少命令") }
         if let problem = ScriptCommand.undisplayableReason(command) ?? RiskyCommand.rejection(of: command) {
             return .reject(problem)
         }
-        let risks = Self.ordered(RiskyCommand.risks(in: command))
+        let own = RiskyCommand.risks(in: command)
+        // 脚本文件里踩中的并进来:只多不少
+        let risks = Self.ordered(own.union(Self.risks(scripts)))
         // 放后台的(命令活到这次任务结束)在卡上写明:用户看到的就是将要发生的
         let background = call.bool("background") == true ? "(放后台,这次任务结束才终止)" : ""
         let interface = ScriptCommand.usesForeground(command) ? "(会操作界面,必要时先把目标应用切到前台)" : ""
-        let question = "执行命令?\(Self.warning(risks))\(background)\(interface)"
+        let warnings = [Self.warning(Self.ordered(own))].filter { !$0.isEmpty } + Self.phrases(scripts)
+        let question = "执行命令?\(warnings.joined(separator: ";"))\(background)\(interface)"
         var kinds = risks.map(Self.kind)
         // 踩中高危的这一条整条都不给「始终允许」
         let highRisk = risks.contains(where: \.isHighRisk)
         // 已归类的那几段之外还有别的,连「普通命令」一起问
-        if risks.isEmpty || (!highRisk && RiskyCommand.hasOtherCommands(command)) {
+        if own.isEmpty || (!highRisk && RiskyCommand.hasOtherCommands(command)) {
             kinds.insert(GateClass(key: "script", scope: "普通命令"), at: 0)
         }
         return .ask(kinds.map {
             GateAsk(ruleID: Self.idPrefix + command, kind: $0, always: highRisk ? nil : $0.always,
-                    question: question, detail: command)
+                    question: question, detail: command + Self.listing(scripts.hits),
+                    recheck: scripts.fingerprint != nil, fingerprint: scripts.fingerprint)
         })
     }
 
     /// 规则 id 的前缀,后面是命令原文
     static let idPrefix = "run-script:"
 
-    private func typedText(_ call: ToolCall) -> String {
+    static func typedText(_ call: ToolCall) -> String {
         (call.string("text") ?? "").replacingOccurrences(of: "\r", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// 终端里打字:字里带要问的命令的,打字那一步就问;普通命令不问
-    private func terminalText(_ call: ToolCall) -> GateJudgement {
-        let text = typedText(call)
+    private func terminalText(_ call: ToolCall, _ scripts: ScriptInspection) -> GateJudgement {
+        let text = Self.typedText(call)
         if let problem = RiskyCommand.rejection(of: text, typedIntoTerminal: true) { return .reject(problem) }
-        let risks = Self.ordered(RiskyCommand.risks(in: text))
-        return ask(typing: text, risks: risks)
+        return ask(typing: text, risks: RiskyCommand.risks(in: text), scripts: scripts)
     }
 
     /// 编辑器(可能是它的集成终端):分不清打的是代码还是命令,只在某一段的程序名踩中高危时问
     private func editorText(_ call: ToolCall) -> GateJudgement {
-        let text = typedText(call)
+        let text = Self.typedText(call)
         if let problem = RiskyCommand.selfHarm(RiskyCommand.segments(of: text)) { return .reject(problem) }
-        let risks = Self.ordered(RiskyCommand.programRisks(in: text).filter(\.isHighRisk))
-        return ask(typing: text, risks: risks)
+        return ask(typing: text, risks: RiskyCommand.programRisks(in: text).filter(\.isHighRisk))
     }
 
-    private func ask(typing text: String, risks: [CommandRisk]) -> GateJudgement {
+    private func ask(typing text: String, risks own: Set<CommandRisk>, scripts: ScriptInspection = .none) -> GateJudgement {
+        let risks = Self.ordered(own.union(Self.risks(scripts)))
         guard !risks.isEmpty else { return .pass }
         // 打字是一次打完的,太长不拒:卡上只显示开头
         if ScriptCommand.hasHiddenCharacters(text) { return .reject("要打的字里有不可见或双向控制字符,面板显示会与实际不一致,已拒绝") }
-        let question = "往终端里打这条命令?\(Self.warning(risks))"
+        let warnings = [Self.warning(Self.ordered(own))].filter { !$0.isEmpty } + Self.phrases(scripts)
+        let question = "往终端里打这条命令?\(warnings.joined(separator: ";"))"
         let highRisk = risks.contains(where: \.isHighRisk)
         return .ask(risks.map(Self.kind).map {
             GateAsk(ruleID: "terminal-text", kind: $0, always: highRisk ? nil : $0.always, question: question,
-                    detail: ScriptCommand.cardExcerpt(text))
+                    detail: ScriptCommand.cardExcerpt(text) + Self.listing(scripts.hits),
+                    recheck: scripts.fingerprint != nil, fingerprint: scripts.fingerprint)
         })
     }
 
@@ -82,7 +87,7 @@ public struct ScriptRule: GateRule {
     }
 
     /// 问话里接在「它会」后面的;能操作界面的由括号里那句说
-    private static func harm(_ risk: CommandRisk) -> String? {
+    static func harm(_ risk: CommandRisk) -> String? {
         switch risk {
         case .delete: "删除文件或丢弃改动"
         case .system: "提权或改系统"
