@@ -1,5 +1,6 @@
 import AgentCore
 import AppKit
+import SessionCore
 import Testing
 import TestWaits
 @testable import Session
@@ -65,6 +66,14 @@ struct ChatWindowSnapshotTests {
         try await stage(behind: behind, name: "latest", size: Self.normal, draft: Self.draft, dark: dark) { _, _ in }
     }
 
+    /// 顶栏右侧的上下文容量条:占用约 20% 与 2% 两种,深浅两种外观
+    @Test("容量条留影", arguments: [200_000, 24_000], [true, false])
+    func shootContext(used: Int, dark: Bool) async throws {
+        let usage = SessionCore.TokenUsage(inputTokens: used, outputTokens: 500, cacheReadTokens: used * 22 / 25)
+        try await stage(behind: dark ? "black" : "white", name: "context\(used / 10_000)", size: Self.normal, draft: Self.draft,
+                        dark: dark, usage: usage) { _, _ in }
+    }
+
     /// 最小的窗口里卡长到顶,卡头与问的话正好压在顶栏过渡的位置上;同一张卡在高窗口里离过渡远远的,拿它当完整的比
     @Test("审批卡长到窗口顶:压在顶栏过渡的位置上,卡里的字不糊、不淡", arguments: ["white", "black"])
     func cardAtTheTopStaysSharp(behind: String) async throws {
@@ -128,8 +137,9 @@ struct ChatWindowSnapshotTests {
     /// 搭好台子:一段对话,列表停在中段(顶栏与输入卡片底下都压着消息);`act` 摆出要拍的样子,画好了拍下来
     @discardableResult
     private func stage(behind: String, name: String, size: NSSize, draft: String, approvals: TaskCardApprover? = nil, voice: ChatVoiceInput? = nil,
-                       dark: Bool = true, act: @MainActor (ChatWindowController, NSWindow) async throws -> Void) async throws -> NSBitmapImageRep {
-        let feed = try ChatWindowFixture.conversation(rounds: 16)
+                       dark: Bool = true, usage: SessionCore.TokenUsage? = nil,
+                       act: @MainActor (ChatWindowController, NSWindow) async throws -> Void) async throws -> NSBitmapImageRep {
+        let feed = try ChatWindowFixture.conversation(rounds: 16, usage: usage)
         feed.updateTask(.init(taskID: "t1", kind: "desktop", instruction: "把下载目录里上个月的截图按日期分进文件夹,重名的先别动", stage: .awaitingApproval))
         let actions = ChatTaskActions(approvals: approvals, stop: nil, stepDetail: { _, _ in nil })
         return try await ChatWindowFixture.withWindow(feed: feed, size: size, permissions: PermissionOptions(state: PermissionState()), voice: voice,

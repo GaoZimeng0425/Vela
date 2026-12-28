@@ -299,6 +299,13 @@ components:
     textColor: "{colors.orange}"
   status-dot-idle:
     textColor: "{colors.green}"
+  capacity-bar:
+    backgroundColor: "{colors.fill-active}"
+    textColor: "{colors.text-secondary}"
+    typography: "{typography.label}"
+    rounded: "{rounded.full}"
+    width: 56px
+    height: 4px
   floating-line:
     textColor: "{colors.primary}"
     typography: "{typography.lead}"
@@ -492,6 +499,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 - **图标按钮({components.icon-button})**:置顶、停止。关窗口不用它:窗口左上角是系统的关闭键,不自己画(苹果规范 `windows.md › Best practices`)。28pt 的点击区,图形 12–13,说明文字的灰;悬停时出一层圆底,悬停提示写清按了会怎样。挤在文字行里的(如任务卡收起行上的停止、模型限额的小箭头)点击区 20×20,正好是一行的高,不把那一行撑高;苹果规范给 macOS 的下限就是 20×20(`accessibility.md › Mobility`)。
 - **消息指示条**:长内容旁边的一列短横线,一条一个落点,点了跳过去。当前那条更长、用主色,其余短、用更淡一级的字色;线粗 2,两端圆。短、当前、指着三档长度取 {spacing.sm}、{spacing.md}、{spacing.lg}。指着时浮出那一处的开头,浮层是第 2 层的玻璃。出现在哪个界面、怎么压缩与露一段,写在那个界面的说明里。每条的点击高度是 12 到 6,低于图标按钮那条引的 20×20 下限:这是「一条一条、整列不超过六成」换来的例外,靠整列先浮出那句话、认准了再点补上。
 - **状态点**:一粒 7pt 的圆点,正在处理时是 {components.status-dot-running},空闲时是 {components.status-dot-idle}。
+- **容量条({components.capacity-bar})**:某个量在一段范围里占了多少,现在只用于上下文占用(Mac 对话窗口顶栏)。宽 56、高 4、两头全圆,槽是 {colors.fill-active},填充是 {colors.text-secondary};有占用但很少时填充至少 4 宽。中性色,不随占用多少变绿、橙、红(它们在这里各有别的意思)。旁边的数字等宽({typography.label}),变化时不抖。进行中的操作不用它(那是做完就消失的进度)。Mac 上是系统的 Gauge 配自定的样式。
 - **图标**:只用 SF Symbols;应用自己的标记是帆形 logo。图标字号从 {typography.icon-xs}、{typography.icon-sm}、{typography.icon-md}、{typography.icon-lg} 里选。
 
 **界面说明**:某个界面由哪些组件拼成、各块怎么摆、哪里不动,按界面另有一份——

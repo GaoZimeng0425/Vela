@@ -21,7 +21,8 @@ enum ChatWindowFixture {
     }
 
     /// `rounds` 个来回,每句都占两三行:滚动之后顶栏与输入卡片底下都压着字。回复要特定的字就给 `answer`
-    static func conversation(rounds: Int, answer: String? = nil) throws -> ChatFeed {
+    /// `usage`:最后一条回复带的用量(顶栏的容量条读它);不给就一条都不带
+    static func conversation(rounds: Int, answer: String? = nil, usage: SessionCore.TokenUsage? = nil) throws -> ChatFeed {
         let store = SessionStore()
         let registry = SessionProjectionRegistry(store: store)
         let inboxHandle = try registry.register(InboxProjection())
@@ -35,8 +36,8 @@ enum ChatWindowFixture {
             let answer = answer ?? "整理好了,一共三条:进度、风险、下周安排。第 \(index) 版放在桌面的「周报」文件夹里,看过之后说一声再发。"
             let reply = SessionCore.AssistantMessage(id: "r\(index)", content: [.text(TextBlock(text: answer))],
                                                      source: ModelMessageSource(provider: "p", model: "m"))
-            try session.append(.assistantMessage(AssistantMessageData(turn: 1, step: 1, message: reply, stream: [])),
-                               surfaceOp: .append)
+            let data = AssistantMessageData(turn: 1, step: 1, message: reply, stream: [], usage: index == rounds - 1 ? usage : nil)
+            try session.append(.assistantMessage(data), surfaceOp: .append)
         }
         let feed = ChatFeed()
         try feed.follow(session, chat: chatHandle, inbox: inboxHandle, registry: registry)

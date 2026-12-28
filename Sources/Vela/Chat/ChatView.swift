@@ -113,6 +113,7 @@ struct ChatView: View {
                 }
             }
             Spacer()
+            if let usage = feed.contextUsage { ContextGauge(usage: usage) }
             pinButton
         }
         .padding(.leading, CardWindowKeys.contentLeading) // 左上角是系统的关闭键
