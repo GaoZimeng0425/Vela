@@ -11,9 +11,7 @@ struct PluginResolverTests {
        "interval": {"type": "number", "title": "t", "description": "d", "default": 15}},
      "services": {"s": {"command": "${CLAUDE_PLUGIN_ROOT}/run", "args": ["${user_config.interval}", "${MODE:-fast}", "$x ${ }"],
                         "env": {"TOKEN": "${user_config.token}", "SUFFIX": "${user_config.suffix}", "H": "${HOME}",
-                                "P": "${CLAUDE_PROJECT_DIR}", "D": "${CLAUDE_PLUGIN_DATA}"}}},
-     "mcpServers": {"m": {"type": "http", "url": "https://x/${user_config.interval}",
-                          "headers": {"A": "Bearer ${user_config.token}", "B": "v ${user_config.suffix}"}}}}
+                                "P": "${CLAUDE_PROJECT_DIR}", "D": "${CLAUDE_PLUGIN_DATA}"}}}}
     """#
 
     private func resolver(_ values: [String: PluginValue]) throws -> (PluginManifest, PluginResolver) {
@@ -41,11 +39,6 @@ struct PluginResolverTests {
         let service = resolver.resolve(plugin.services[0])
         #expect(service.environment["TOKEN"] == value)
         #expect(service.arguments[1] == "${HOME}")
-    }
-
-    @Test func dropsHeadersWithUnfilledOptional() throws {
-        let (plugin, resolver) = try resolver(["token": .string("s"), "interval": .number(30)])
-        #expect(resolver.resolve(plugin.servers[0]).transport == .http(url: "https://x/30", headers: ["A": "Bearer s"]))
     }
 
     @Test func reportsMissingRequired() throws {

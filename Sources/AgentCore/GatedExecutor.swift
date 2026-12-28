@@ -164,7 +164,7 @@ public actor GatedExecutor: ToolExecuting {
         }
     }
 
-    /// 卡上各件所属前缀(`mcp-tool:<server>/`)现在的定义指纹;没有指纹的那几类是空的
+    /// 卡上各件所属前缀(`mcp-tool:<server>/`、`plugin-action:<插件>/`)现在的定义指纹;没有指纹的那几类是空的
     private func definitions(behind asks: [GateAsk]) -> [String?] {
         let known = permissions?.definitions ?? [:]
         return asks.map { ask in

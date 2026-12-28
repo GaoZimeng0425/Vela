@@ -89,32 +89,9 @@ struct PluginManifestErrorTests {
             == "动作「a」里有不认识的字段「title」,只能写 name、description、inputSchema、permission、answers。")
     }
 
-    @Test(arguments: ["../shared/server.js", "./a/../../b.json", "/etc/x.json"])
-    func pathOutsidePlugin(path: String) {
-        #expect(message(manifest(#"{"name": "p", "mcpServers": "\#(path)"}"#))
-            == "「\(path)」指到插件目录外面了,不能装。")
-        #expect(message(manifest(#"{"name": "p", "skills": "\#(path)"}"#))
-            == "「\(path)」指到插件目录外面了,不能装。")
-    }
-
     @Test func onlyUnsupportedContent() {
         let result = manifest(#"{"name": "p"}"#, extra: ["hooks/hooks.json": "{}", "commands/a.md": ""])
         #expect(message(result) == "这个插件里没有 Vela 能用的东西:只有 commands、hooks。")
         #expect(message(manifest(#"{"name": "p"}"#)) == "这个插件里没有 Vela 能用的东西。")
-    }
-
-    @Test(arguments: [
-        (#"{"type": "sse", "url": "https://x"}"#, "服务「x」用的是 SSE 连接,Vela 只支持 HTTP 和本地进程。这个服务用不了。"),
-        (#"{"type": "ws", "url": "wss://x"}"#, "服务「x」用的是 ws 连接,Vela 只支持 HTTP 和本地进程。这个服务用不了。"),
-        (#"{"type": "http", "url": "https://x", "headersHelper": "a.sh"}"#,
-         "服务「x」的请求头要跑一条命令来取(headersHelper),Vela 不支持。这个服务用不了。"),
-    ])
-    func unusableServer(entry: String, text: String) throws {
-        // 只有这一个服务:整个插件装不了,说的是它为什么用不了
-        #expect(message(manifest(#"{"name": "p", "mcpServers": {"x": "# + entry + "}}")) == text)
-        // 旁边还有能用的:照装,写在提示里
-        let plugin = try parsed(manifest(#"{"name": "p", "mcpServers": {"ok": {"command": "y"}, "x": "# + entry + "}}"))
-        #expect(plugin.servers.map(\.name) == ["ok"])
-        #expect(plugin.notices == [text])
     }
 }

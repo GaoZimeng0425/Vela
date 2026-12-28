@@ -86,7 +86,7 @@ struct PluginControlTests {
         await repo.fixture.finish()
     }
 
-    @Test("用不上的两种(什么都没有、只带工具或技能)记成用不上;清单写坏、文件夹不见了、正常的不算")
+    @Test("用不上的两种(什么都没有、只带 MCP 或 skill)记成用不上;清单写坏、文件夹不见了、正常的不算")
     func usable() async throws {
         let repo = try await PluginRepositoryFixture()
         let manifests = [
@@ -107,7 +107,7 @@ struct PluginControlTests {
         await repo.fixture.finish()
     }
 
-    @Test("只带工具或技能的开不了,说原因;有常驻服务又带这些的写一条说明")
+    @Test("只带 MCP 或 skill 的开不了,说原因;有常驻服务又带这些的写一条说明")
     func nothingToRun() async throws {
         let repo = try await PluginRepositoryFixture()
         let folder = repo.repository.appendingPathComponent("tools/.claude-plugin")
@@ -117,13 +117,14 @@ struct PluginControlTests {
         try repo.plugin("beta", top: servers + ",")
         try await repo.add()
         let info = try await repo.info("tools")
-        #expect(info.problem == PluginPlan.nothingToRun && info.review == nil && info.state == .off)
-        #expect(await repo.mounting.setEnabled(true, plugin: "tools").problem == PluginPlan.nothingToRun)
+        let reason = PluginManifestError.nothingUsable(["mcpServers"]).message
+        #expect(info.problem == reason && info.review == nil && info.state == .off)
+        #expect(await repo.mounting.setEnabled(true, plugin: "tools").problem == reason)
         let approval = PluginEdit(values: [:], agents: ["main"], approves: info.fingerprint)
-        #expect(await repo.mounting.save(approval, plugin: "tools").problem == PluginPlan.nothingToRun)
+        #expect(await repo.mounting.save(approval, plugin: "tools").problem == reason)
         #expect(try !repo.state("tools").contains("approved"))
         let beta = try await repo.info("beta")
-        #expect(beta.problem == nil && beta.notes == ["它还带了工具或技能,这一版先不接"], "\(beta.notes)")
+        #expect(beta.problem == nil && beta.notes == ["它还带了 MCP,不归插件管,要用到「Agent 配置」里加。"], "\(beta.notes)")
         await repo.fixture.finish()
     }
 

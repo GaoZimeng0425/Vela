@@ -8,14 +8,12 @@ import Plugins
 /// 指纹随清单存盘,退出后改、再启动也认得出。只存哈希:定义里可能有令牌
 enum ConsentDefinitions {
     private static let mcpPrefix = "mcp-tool:"
-    private static let pluginPrefix = "mcp-tool:plugin_"
+    private static let pluginPrefix = "plugin-action:"
 
     @discardableResult
     static func reconcile(servers: [MCPServerConfig], in permissions: PermissionState) -> PermissionState.Reconciliation {
         let now = servers.map { ("\(mcpPrefix)\($0.name)/", fingerprint(of: $0)) }
-        return permissions.reconcile(definitions: Dictionary(now) { _, last in last }) { key in
-            key.hasPrefix(mcpPrefix) && !key.hasPrefix(pluginPrefix)
-        }
+        return permissions.reconcile(definitions: Dictionary(now) { _, last in last }) { $0.hasPrefix(mcpPrefix) }
     }
 
     static func prefix(plugin: String) -> String { "\(pluginPrefix)\(plugin)/" }

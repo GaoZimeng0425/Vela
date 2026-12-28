@@ -8,7 +8,7 @@ import TestTempRoot
 @MainActor
 @Suite("MCP 定义变了撤同意", .timeLimit(.minutes(1)))
 struct ReloadConsentTests {
-    private let rules: Set<String> = ["mcp-tool:a/x", "mcp-tool:b/y", "mcp-tool:plugin_box/rename_file", "script"]
+    private let rules: Set<String> = ["mcp-tool:a/x", "mcp-tool:b/y", "plugin-action:box/rename_file", "script"]
 
     private final class Rig {
         let directory = TestTempRoot.url.appendingPathComponent("consent-\(UUID().uuidString)")

@@ -95,7 +95,7 @@ struct PluginFolderWatchTests {
         let profile = AgentProfile(id: "main", summary: "主", systemPrompt: "测试", plugins: ["folder-watch"])
         let tools = mounting.tools(for: profile, local: CombinedTools([]), caller: .main, handle: { handle })
 
-        let renamed = try await tools.execute(ToolCall(id: "1", name: "mcp__plugin_folder-watch__rename_file",
+        let renamed = try await tools.execute(ToolCall(id: "1", name: "plugin__folder-watch__rename_file",
                                                        args: ["name": "旧名.txt", "new_name": "新名.txt"]))
         #expect(renamed.ok)
         #expect(await wait { (try? store.events(ofType: "outcome.completed.*").events.count) == 1 })
@@ -104,7 +104,7 @@ struct PluginFolderWatchTests {
         let notes = await mounting.notes(for: .main)
         #expect(notes.first?.contains("已把 旧名.txt 改名为 新名.txt") == true)
 
-        let listed = try await tools.execute(ToolCall(id: "2", name: "mcp__plugin_folder-watch__list_files", args: [:]))
+        let listed = try await tools.execute(ToolCall(id: "2", name: "plugin__folder-watch__list_files", args: [:]))
         #expect(listed.ok)
         #expect(await wait { (try? store.events(ofType: "outcome.answered.*").events.count) == 1 })
         let answer = try #require(try store.events(ofType: "outcome.answered.*").events.first)

@@ -114,6 +114,7 @@ public enum ToolActivity {
     /// 没有说明时写的工具名:认得的工具动作名已经说清了,不露内部名;认不出的写「server / 工具」或工具名
     public static func fallback(toolName: String) -> String {
         guard known[toolName] == nil else { return "" }
+        if let action = PluginToolName.split(toolName) { return "\(action.plugin) / \(action.action)" }
         return MCPToolName.split(toolName).map { "\($0.server) / \($0.tool)" } ?? toolName
     }
 

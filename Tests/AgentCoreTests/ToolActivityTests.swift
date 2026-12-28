@@ -52,6 +52,7 @@ struct ToolActivityTests {
         ("run_shortcut", ["正在运行快捷指令", "已运行快捷指令", "运行快捷指令失败", "未执行 运行快捷指令"]),
         ("mcp__pulse__create_note", ["正在调用 pulse / create_note", "已调用 pulse / create_note", "调用失败 pulse / create_note",
                                      "未执行 调用 pulse / create_note"]),
+        ("plugin__box__react", ["正在调用 box / react", "已调用 box / react", "调用失败 box / react", "未执行 调用 box / react"]),
         ("没见过的", ["正在调用 没见过的", "已调用 没见过的", "调用失败 没见过的", "未执行 调用 没见过的"]),
     ])
     func phrases(tool: String, expected: [String]) {

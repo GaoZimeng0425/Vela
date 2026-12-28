@@ -113,10 +113,10 @@ struct PluginOverviewStatusTests {
         #expect(lost.needsDialogToEnable)
     }
 
-    @Test("只带工具的关着时收起来")
+    @Test("只带 MCP 的关着时收起来")
     func toolsOnly() async throws {
         let plugin = try await info(#"{"name":"p","mcpServers":{"a":{"command":"x"}}}"#, state: #""enabled":false"#)
         #expect(plugin.isSetAside)
-        #expect(text(plugin) == PluginPlan.nothingToRun)
+        #expect(text(plugin) == PluginManifestError.nothingUsable(["mcpServers"]).message)
     }
 }

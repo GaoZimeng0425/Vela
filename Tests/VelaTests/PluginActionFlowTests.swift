@@ -137,7 +137,7 @@ struct PluginActionFlowTests {
 
     @Test("主 Agent:改名交出去当场返回;做成了不为它开一轮,下一次说话带上一行;作者要每次都问的动作也在目录里")
     func mainAction() async throws {
-        let model = Model([call("mcp__plugin_box__rename_file", ["name": "a"]), WorkerAgentPoolTests.say("交给插件了"),
+        let model = Model([call("plugin__box__rename_file", ["name": "a"]), WorkerAgentPoolTests.say("交给插件了"),
                            WorkerAgentPoolTests.say("嗯")])
         let rig = try await makeRig(main: model, worker: Model([WorkerAgentPoolTests.say("x")]))
         defer { finish(rig) }
@@ -145,7 +145,7 @@ struct PluginActionFlowTests {
         #expect(await wait { (try? rig.store.events(ofType: "outcome.*").events.count) == 1 })
         #expect(await wait { !rig.main.isRunning && model.requests.count >= 2 })
         let names = model.requests[0].tools.map(\.name)
-        #expect(names.contains("mcp__plugin_box__rename_file") && names.contains("mcp__plugin_box__wipe"))
+        #expect(names.contains("plugin__box__rename_file") && names.contains("plugin__box__wipe"))
         #expect(texts(model).contains { $0.contains("交给插件「box」了") })
         #expect(model.requests.count == 2)
         rig.agents.entries.typed("好了吗")
@@ -193,7 +193,7 @@ struct PluginActionFlowTests {
 
     @Test("主 Agent:问出去的,内容到了叫醒它")
     func mainAnswer() async throws {
-        let model = Model([call("mcp__plugin_box__list_files"), WorkerAgentPoolTests.say("在查"),
+        let model = Model([call("plugin__box__list_files"), WorkerAgentPoolTests.say("在查"),
                            WorkerAgentPoolTests.say("查到了")])
         let rig = try await makeRig(main: model, worker: Model([WorkerAgentPoolTests.say("x")]))
         defer { finish(rig) }
@@ -205,7 +205,7 @@ struct PluginActionFlowTests {
 
     @Test("主 Agent:没做成的叫醒它")
     func mainFailure() async throws {
-        let model = Model([call("mcp__plugin_box__rename_file", ["name": "bad"]), WorkerAgentPoolTests.say("交给插件了"),
+        let model = Model([call("plugin__box__rename_file", ["name": "bad"]), WorkerAgentPoolTests.say("交给插件了"),
                            WorkerAgentPoolTests.say("没改成")])
         let rig = try await makeRig(main: model, worker: Model([WorkerAgentPoolTests.say("x")]))
         defer { finish(rig) }
@@ -218,7 +218,7 @@ struct PluginActionFlowTests {
     func failureAfterWorkerFinished() async throws {
         let mainModel = Model([call("dispatch_task", ["kind": "desktop", "instruction": "改名"]),
                                WorkerAgentPoolTests.say("派了"), WorkerAgentPoolTests.say("知道了")])
-        let worker = Model([call("mcp__plugin_box__rename_file", ["name": "bad-slow"]), WorkerAgentPoolTests.say("交出去了")])
+        let worker = Model([call("plugin__box__rename_file", ["name": "bad-slow"]), WorkerAgentPoolTests.say("交出去了")])
         let rig = try await makeRig(main: mainModel, worker: worker, workerPlugins: ["box"])
         defer { finish(rig) }
         rig.agents.entries.typed("改个名")
@@ -236,7 +236,7 @@ struct PluginActionFlowTests {
     }
 
     private func slowRename(_ name: String = "slow") -> Model {
-        Model([call("mcp__plugin_box__rename_file", ["name": name]), WorkerAgentPoolTests.say("交给插件了"),
+        Model([call("plugin__box__rename_file", ["name": name]), WorkerAgentPoolTests.say("交给插件了"),
                WorkerAgentPoolTests.say("知道了")])
     }
 
@@ -259,7 +259,7 @@ struct PluginActionFlowTests {
         rig.agents.entries.typed("改个名")
         try await claimed(rig)
         // 定义变了的,撤同意要赶在排空之前:撤掉那一刻手上那件还没回话
-        rig.permissions.allowAlways("mcp-tool:plugin_box/added")
+        rig.permissions.allowAlways("plugin-action:box/added")
         let (store, answered) = (rig.store, PluginCollected<Int>())
         rig.permissions.onChange { _ in answered.add((try? store.events(ofType: "outcome.*").events.count) ?? -1) }
         if changed {
@@ -287,8 +287,8 @@ struct PluginActionFlowTests {
 
     @Test("改定义重起时撤下的那件:说的是重新启动了")
     func restartWithdraws() async throws {
-        let model = Model([call("mcp__plugin_box__rename_file", ["name": "slow"]),
-                           call("mcp__plugin_box__rename_file", ["name": "slow2"]),
+        let model = Model([call("plugin__box__rename_file", ["name": "slow"]),
+                           call("plugin__box__rename_file", ["name": "slow2"]),
                            WorkerAgentPoolTests.say("交给插件了"), WorkerAgentPoolTests.say("知道了")])
         let rig = try await makeRig(main: model, worker: Model([WorkerAgentPoolTests.say("x")]))
         defer { finish(rig) }
@@ -338,7 +338,7 @@ struct PluginActionFlowTests {
 
     @Test("服务马上回话:内容恰好读到一次")
     func fastReplyReadOnce() async throws {
-        let model = Model([call("mcp__plugin_box__list_files", ["name": "fast"]), WorkerAgentPoolTests.say("在查"),
+        let model = Model([call("plugin__box__list_files", ["name": "fast"]), WorkerAgentPoolTests.say("在查"),
                            WorkerAgentPoolTests.say("查到了"), WorkerAgentPoolTests.say("嗯"), WorkerAgentPoolTests.say("嗯")])
         let rig = try await makeRig(main: model, worker: Model([WorkerAgentPoolTests.say("x")]))
         defer { finish(rig) }
@@ -356,7 +356,7 @@ struct PluginActionFlowTests {
     func workerStepNote() async throws {
         let mainModel = Model([call("dispatch_task", ["kind": "desktop", "instruction": "改名再数"]),
                                WorkerAgentPoolTests.say("派了"), WorkerAgentPoolTests.say("好")])
-        let worker = Model([call("mcp__plugin_box__rename_file", ["name": "a"]), call("mcp__plugin_box__list_files"),
+        let worker = Model([call("plugin__box__rename_file", ["name": "a"]), call("plugin__box__list_files"),
                             WorkerAgentPoolTests.say("在查"), WorkerAgentPoolTests.say("数完了")])
         let rig = try await makeRig(main: mainModel, worker: worker, workerPlugins: ["box"])
         defer { finish(rig) }
@@ -375,13 +375,15 @@ struct PluginActionFlowTests {
                                                      produces: plugin.produces.filter { $0 != "outcome.failed.*" })
         let mainModel = Model([call("dispatch_task", ["kind": "desktop", "instruction": "数"]), WorkerAgentPoolTests.say("派了"),
                                WorkerAgentPoolTests.say("好")])
-        let worker = Model([call("mcp__plugin_box__list_files", ["name": "hold"]), WorkerAgentPoolTests.say("在查"),
+        let worker = Model([call("plugin__box__list_files", ["name": "hold"]), WorkerAgentPoolTests.say("在查"),
                             WorkerAgentPoolTests.say("没数成")])
         let rig = try await makeRig(main: mainModel, worker: worker, workerPlugins: ["box"],
                                     routes: RouteTable(nodes: nodes, routes: table.routes))
         defer { finish(rig) }
         rig.agents.entries.typed("数一下")
         try await claimed(rig)
+        // 服务领走时干活 Agent 可能还没进入等待:这时就杀,失败会在它这一轮里读掉,走不到要测的那条路
+        #expect(await wait { rig.agents.pool?.suspended.isEmpty == false })
         for entry in PluginLeftovers(file: rig.base.appendingPathComponent("plugins/.running.json")).read() {
             kill(entry.pid, SIGKILL)
         }
@@ -393,7 +395,7 @@ struct PluginActionFlowTests {
     func workerWaitsForAnswer() async throws {
         let mainModel = Model([call("dispatch_task", ["kind": "desktop", "instruction": "数文件"]),
                                WorkerAgentPoolTests.say("派了")])
-        let worker = Model([call("mcp__plugin_box__list_files"), WorkerAgentPoolTests.say("在查"),
+        let worker = Model([call("plugin__box__list_files"), WorkerAgentPoolTests.say("在查"),
                             WorkerAgentPoolTests.say("数完了")])
         let rig = try await makeRig(main: mainModel, worker: worker, workerPlugins: ["box"])
         defer { finish(rig) }

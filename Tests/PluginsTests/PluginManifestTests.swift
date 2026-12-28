@@ -42,36 +42,49 @@ struct PluginManifestTests {
 
     @Test func velaManifestWinsAndIsNotMerged() throws {
         let plugin = try parsed(FakeFolder(files: [
-            ".vela-plugin/plugin.json": #"{"name": "from-vela", "mcpServers": {"a": {"command": "x"}}}"#,
-            manifestPath: #"{"name": "from-claude", "version": "9", "mcpServers": {"b": {"command": "y"}}}"#,
+            ".vela-plugin/plugin.json": #"{"name": "from-vela", "services": {"a": {"command": "x"}}}"#,
+            manifestPath: #"{"name": "from-claude", "version": "9", "services": {"b": {"command": "y"}}}"#,
         ]).parse())
         #expect(plugin.name == "from-vela")
         #expect(plugin.version == nil)
-        #expect(plugin.servers.map(\.name) == ["a"])
+        #expect(plugin.services.map(\.name) == ["a"])
     }
 
-    @Test func onlyMCPFileTakesFolderName() throws {
-        let plugin = try parsed(FakeFolder(files: [".mcp.json": #"{"mcpServers": {"a": {"command": "x"}}}"#]).parse("my-tool"))
-        #expect(plugin.name == "my-tool")
-        #expect(plugin.title == "my-tool")
+    /// MCP 与 skill 进 agent loop,插件走 EventHub:只带这两样的装不了,带了什么说什么
+    @Test(arguments: [
+        ([".mcp.json": #"{"mcpServers": {"a": {"command": "x"}}}"#], "MCP"),
+        ([manifestPath: #"{"name": "p", "mcpServers": {"a": {"command": "x"}}}"#], "MCP"),
+        ([manifestPath: #"{"name": "p"}"#, "skills/a/SKILL.md": ""], "skill"),
+        ([manifestPath: #"{"name": "p", "skills": "./more"}"#], "skill"),
+        ([manifestPath: #"{"name": "p"}"#, ".mcp.json": "{}", "skills/a/SKILL.md": "", "commands/a.md": ""], "MCP 和 skill"),
+    ])
+    func onlyAgentConfigParts(files: [String: String], carried: String) {
+        #expect(message(FakeFolder(files: files).parse()) == "它带的是 \(carried),不归插件管,到「Agent 配置」里加。")
     }
 
-    @Test func laterServerDefinitionsWin() throws {
+    @Test(arguments: [
+        (#""mcpServers": {"a": {"command": "x"}}"#, "MCP"),
+        (#""skills": "./more""#, "skill"),
+        (#""mcpServers": "./a.json", "skills": "./more""#, "MCP 和 skill"),
+    ])
+    func servicesAlongsideAgentConfigPartsGetANote(extra: String, carried: String) throws {
+        let plugin = try parsed(manifest(#"{"name": "p", "services": {"s": {"command": "x"}}, "# + extra + "}"))
+        #expect(plugin.notices == ["它还带了 \(carried),不归插件管,要用到「Agent 配置」里加。"])
+        #expect(plugin.services.map(\.name) == ["s"])
+    }
+
+    /// 不归插件管的不解析:写坏了、指到外面了也不挡装,里面的 ${变量} 不变成参数
+    @Test func agentConfigPartsAreNotRead() throws {
         let plugin = try parsed(manifest(
-            #"{"name": "p", "mcpServers": ["./extra.json", {"a": {"command": "inline"}}]}"#,
-            extra: [".mcp.json": #"{"a": {"command": "root"}, "b": {"command": "root"}}"#,
-                    "extra.json": #"{"mcpServers": {"b": {"command": "extra"}}}"#]
+            #"{"name": "p", "services": {"s": {"command": "x"}}, "mcpServers": "../x.json", "skills": 3}"#,
+            extra: [".mcp.json": #"{"a": {"command": "${TOKEN}\u202E"}}"#]
         ))
-        #expect(plugin.servers.map(\.name) == ["a", "b"])
-        #expect(plugin.servers.map(\.transport) == [
-            .stdio(command: "inline", arguments: [], environment: [:]),
-            .stdio(command: "extra", arguments: [], environment: [:]),
-        ])
+        #expect(plugin.parameters.isEmpty)
     }
 
     @Test func unknownTopLevelFieldsAreIgnored() throws {
-        let plugin = try parsed(manifest(#"{"name": "p", "whatever": {"x": 1}, "mcpServers": {"a": {"command": "x", "timeout": 3}}}"#))
-        #expect(plugin.servers.count == 1)
+        let plugin = try parsed(manifest(#"{"name": "p", "whatever": {"x": 1}, "services": {"s": {"command": "x"}}}"#))
+        #expect(plugin.services.count == 1 && plugin.notices.isEmpty)
     }
 
     @Test func unsupportedPartsAreListed() throws {
@@ -79,20 +92,12 @@ struct PluginManifestTests {
             #"""
             {"name": "p", "agents": "./a.md", "experimental": {"monitors": "./m.json"},
              "channels": [{"server": "a", "userConfig": {"bot": {"type": "string", "title": "t", "description": "d"}}}],
-             "mcpServers": ["./bundle.mcpb", {"a": {"command": "x"}}]}
+             "services": {"s": {"command": "x"}}}
             """#,
             extra: ["hooks/hooks.json": "{}", ".lsp.json": "{}", "output-styles/x.md": ""]
         ))
-        #expect(plugin.unsupported == [".mcpb", "agents", "channels", "hooks", "lspServers", "monitors", "outputStyles"])
+        #expect(plugin.unsupported == ["agents", "channels", "hooks", "lspServers", "monitors", "outputStyles"])
         #expect(plugin.parameters.map(\.key) == ["bot"])
-    }
-
-    @Test func skillsAddToDefaultDirectory() throws {
-        let plugin = try parsed(manifest(
-            #"{"name": "p", "skills": ["./more", "./single"]}"#,
-            extra: ["skills/a/SKILL.md": "", "skills/notes.md": "", "more/b/SKILL.md": "", "single/SKILL.md": ""]
-        ))
-        #expect(plugin.skills == ["skills/a", "more/b", "single"])
     }
 
     @Test func undeclaredVariablesBecomeParameters() throws {

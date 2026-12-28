@@ -110,7 +110,7 @@ struct PluginControlSaveTests {
         try repo.fixture.agents.saveAgent(id: "mail", draft: draft)
         try await repo.open("beta", agents: ["main", "mail"]).get()
         let mail = try #require(repo.fixture.agents.readAgents().profiles.first { $0.id == "mail" })
-        #expect(mail.plugins == ["beta"] && mail.toolNames == ["run_script", "mcp__plugin_beta_*"])
+        #expect(mail.plugins == ["beta"] && mail.toolNames == ["run_script", "plugin__beta__*"])
         #expect(try await repo.info("beta").agents == ["main", "mail"])
         #expect(reloads.all.count == 1)
         try await repo.mounting.save(PluginEdit(values: [:], agents: []), plugin: "beta").get()

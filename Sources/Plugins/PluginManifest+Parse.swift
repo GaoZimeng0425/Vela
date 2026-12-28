@@ -53,28 +53,20 @@ extension PluginManifest {
         guard PluginName.isValid(name) else { throw .invalidName(name) }
 
         let services = try PluginServiceParser.services(root["services"])
-        let servers = try PluginServerParser.servers(root["mcpServers"], files: files)
-        let skills = try PluginSkillParser.skills(root["skills"], files: files)
         let channels = try PluginParameterParser.channels(root["channels"])
         let declared = try PluginParameterParser.parameters(root["userConfig"]) + channels
         let parameters = try PluginParameterParser.ordered(
-            PluginParameterParser.withUndeclared(declared, services: services, servers: servers.usable), manifest: source
+            PluginParameterParser.withUndeclared(declared, services: services), manifest: source
         )
-        try PluginText.check(services: services, servers: servers.usable, skills: skills, parameters: parameters)
-        let unsupported = unsupportedParts(root, files: files, bundles: servers.hasBundle)
+        try PluginText.check(services: services, parameters: parameters)
+        let unsupported = unsupportedParts(root, files: files)
 
-        if services.isEmpty, servers.usable.isEmpty, skills.isEmpty {
-            if let problem = servers.problems.first { throw problem }
-            throw .nothingUsable(unsupported)
-        }
-        let presets = servers.usable.filter { $0.presetClientID != nil }.map {
-            "服务「\($0.name)」要用插件作者预先登记的应用登录,Vela 还不支持,登录不了。"
-        }
+        if services.isEmpty { throw .nothingUsable(unsupported) }
+        let elsewhere = agentConfigParts(unsupported).map { "它还带了 \($0),不归插件管,要用到「Agent 配置」里加。" }
         let manifest = PluginManifest(
             name: name, title: title(root["displayName"]) ?? name, version: (root["version"] as? String).map(PluginText.line),
             summary: PluginText.block(root["description"] as? String ?? ""), parameters: parameters, services: services,
-            servers: servers.usable, skills: skills, unsupported: unsupported,
-            notices: servers.problems.map(\.message) + presets
+            unsupported: unsupported, notices: elsewhere.map { [$0] } ?? []
         )
         let shown = services.reduce(0) { $0 + manifest.shownCommand($1).unicodeScalars.count }
         guard shown <= PluginManifest.shownLimit else {
@@ -122,17 +114,23 @@ extension PluginManifest {
         return found.sorted()
     }
 
-    private static func unsupportedParts(_ root: [String: Any], files: PluginFiles, bundles: Bool) -> [String] {
+    /// 带的东西里归「Agent 配置」管的那几样:MCP 与 skill 进 agent loop,插件走 EventHub,两回事。没带是 nil
+    static func agentConfigParts(_ parts: [String]) -> String? {
+        let named = [("mcpServers", "MCP"), ("skills", "skill")].filter { parts.contains($0.0) }.map(\.1)
+        return named.isEmpty ? nil : named.joined(separator: " 和 ")
+    }
+
+    private static func unsupportedParts(_ root: [String: Any], files: PluginFiles) -> [String] {
         let defaults = [
             "agents": "agents", "commands": "commands", "hooks": "hooks/hooks.json", "lspServers": ".lsp.json",
-            "monitors": "monitors/monitors.json", "outputStyles": "output-styles", "themes": "themes", "workflows": "workflows",
+            "mcpServers": ".mcp.json", "monitors": "monitors/monitors.json", "outputStyles": "output-styles",
+            "skills": "skills", "themes": "themes", "workflows": "workflows",
         ]
         let experimental = root["experimental"] as? [String: Any] ?? [:]
         var parts = defaults.filter { key, path in
             root[key] != nil || experimental[key] != nil || files.exists(path)
         }.map(\.key)
         if (root["channels"] as? [Any])?.isEmpty == false { parts.append("channels") }
-        if bundles { parts.append(".mcpb") }
         return parts.sorted()
     }
 }

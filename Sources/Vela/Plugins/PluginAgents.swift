@@ -46,7 +46,7 @@ struct PluginAgents: Sendable {
         let plugins = profile.plugins.filter { $0 != plugin } + (adding ? [plugin] : [])
         draft.plugins = plugins == (builtin?.plugins ?? []) ? nil : plugins
         if let names = profile.toolNames {
-            let pattern = "mcp__plugin_\(plugin)_*"
+            let pattern = PluginToolName.allActions(of: plugin)
             let changed = adding ? names.union([pattern]) : names.subtracting([pattern])
             draft.tools = changed == builtin?.toolNames ? nil : .only(changed)
         }

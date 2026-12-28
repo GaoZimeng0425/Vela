@@ -10,11 +10,11 @@ struct ActionPermissionTests {
     private typealias Approver = ApprovalChainTests.Approver
     private typealias Holding = ApprovalParallelTests.Holding
 
-    private static let normal = "mcp__plugin_box__react"
-    private static let risky = "mcp__plugin_box__delete_file"
+    private static let normal = "plugin__box__react"
+    private static let risky = "plugin__box__delete_file"
 
     private static func key(_ tool: String) -> String {
-        MCPToolRule.key(for: tool) ?? ""
+        PluginActionRule.key(for: tool) ?? ""
     }
 
     private func gate(_ tools: Tools, _ approver: any Approving, _ state: PermissionState,

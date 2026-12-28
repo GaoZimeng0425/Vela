@@ -1,16 +1,15 @@
 import AgentCore
-import MCPServer
 import Plugins
 
 /// 插件动作单独选的权限(ADR-0045 第 6 条):动作对应哪个键、作者建议了什么、作废时说什么
 enum PluginPermissions {
     static func toolName(plugin: String, action: String) -> String {
-        MCPToolName.make(server: "plugin_" + plugin, tool: action)
+        PluginToolName.make(plugin: plugin, action: action)
     }
 
     /// 清单与单独选法里的键,和门控从工具名读出来的是同一个
     static func key(plugin: String, action: String) -> String {
-        MCPToolRule.key(for: toolName(plugin: plugin, action: action)) ?? ""
+        PluginActionRule.key(for: toolName(plugin: plugin, action: action)) ?? ""
     }
 
     /// 没选过时按作者写的算;写 allow 只是建议,照跟随

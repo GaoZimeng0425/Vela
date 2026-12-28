@@ -53,13 +53,13 @@ enum PluginOverview {
             let text = record?.values[key]?.text ?? ""
             return text == ConfigSecrets.mark ? live.keychain.values[key] != nil : !text.isEmpty
         }
-        let notes = (manifest.map { reminders($0, sensitive: sensitive) + PluginPlan.partial($0) } ?? []) + live.notes
+        let notes = (manifest.map { reminders($0, sensitive: sensitive) + $0.notices } ?? []) + live.notes
         var info = PluginInfo(
             id: plugin.name, title: AuthoredText.oneLine(record?.title ?? manifest?.title ?? plugin.name),
             version: manifest?.version.map(AuthoredText.oneLine), summary: AuthoredText.oneLine(manifest?.summary ?? ""),
             enabled: record?.enabled ?? false, state: state(plugin, live),
-            problem: problem(plugin).map(live.redact),
-            isUsable: !plugin.nothingUsable && manifest?.services.isEmpty != true, review: review(plugin), fingerprint: manifest?.fingerprint,
+            problem: plugin.problem.map(live.redact),
+            isUsable: !plugin.nothingUsable, review: review(plugin), fingerprint: manifest?.fingerprint,
             commands: manifest.map { manifest in manifest.services.map(manifest.shownCommand) } ?? [],
             actions: manifest?.services.flatMap(\.actions).map { action($0, of: plugin.name, live) } ?? [],
             parameters: declared.map { sensitive.contains($0.key) ? $0.markedSensitive() : $0 }, values: values, stored: stored,
@@ -74,7 +74,7 @@ enum PluginOverview {
         return PluginActionInfo(
             name: action.name, summary: AuthoredText.oneLine(action.summary), suggested: action.suggested,
             permission: chosen ?? PluginPermissions.standing(action.suggested),
-            highRisk: MCPToolRule.isHighRisk(toolName: PluginPermissions.toolName(plugin: plugin, action: action.name)))
+            highRisk: PluginActionRule.isHighRisk(toolName: PluginPermissions.toolName(plugin: plugin, action: action.name)))
     }
 
     /// 会自己再去下载程序来跑的命令
@@ -92,13 +92,8 @@ enum PluginOverview {
         return found
     }
 
-    /// 开不了的原因:清单读不出这类,或里面没有这一版接得了的东西
-    static func problem(_ plugin: InstalledPlugin) -> String? {
-        plugin.problem ?? (plugin.manifest?.services.isEmpty == true ? PluginPlan.nothingToRun : nil)
-    }
-
     static func review(_ plugin: InstalledPlugin) -> PluginReview? {
-        guard problem(plugin) == nil, let record = plugin.record, let manifest = plugin.manifest else { return nil }
+        guard plugin.problem == nil, let record = plugin.record, let manifest = plugin.manifest else { return nil }
         guard let approved = record.approved else { return record.enabled ? nil : .firstOpen }
         return approved == manifest.fingerprint ? nil : .commandsChanged
     }
@@ -107,7 +102,7 @@ enum PluginOverview {
         let failed = { (reason: String) in PluginState.failed(PluginFailure(reason: live.redact(reason), retryAt: nil, attempt: 0)) }
         guard plugin.record?.enabled == true else {
             // 开不了的不催着填参数
-            let missing = problem(plugin) == nil ? PluginPlan.missing(plugin, keychain: live.keychain) : []
+            let missing = plugin.problem == nil ? PluginPlan.missing(plugin, keychain: live.keychain) : []
             return missing.isEmpty ? .off : .needsConfig(missing: missing)
         }
         switch PluginPlan.make(plugin, system: [:], keychain: live.keychain).verdict {
