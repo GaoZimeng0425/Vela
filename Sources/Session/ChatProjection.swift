@@ -94,6 +94,8 @@ public struct ChatProjection: SessionProjectionWiring {
     public static let stateVersion = 5
     /// 插件动作「做成了」那一条话的开头(Vela 的 `PluginOutcome` 照它写)
     public static let pluginResultPrefix = "〔插件结果〕"
+    /// 给 agent 的插件清单的开头(Vela 的 `PluginRoster` 照它写);列表里不出行
+    public static let pluginRosterPrefix = "〔插件清单〕"
     /// 消息列表不进会话摘要
     public static let summary = false
     public typealias State = ChatState
@@ -126,7 +128,7 @@ public struct ChatProjection: SessionProjectionWiring {
         case .userMessage(let message):
             guard let row = state.inputRow[message.id] else {
                 // 不是从收件口来的:观察不成行;挂钩追加的话追加进来的照写法出行;替换进来的(压缩的检查点)不出行
-                guard event.surfaceOp == .append else { return state }
+                guard event.surfaceOp == .append, PluginRosterNote.text(of: message) == nil else { return state }
                 if case .runtimeContext = message.source { return state }
                 var next = state
                 next.append(Self.kind(for: SessionRequestAssembly.text(of: message.content)), from: event)

@@ -277,7 +277,7 @@ extension AgentSessions {
     static func searchableText(of event: SessionEvent, names: [String: String], skippingTools: Set<String>) -> String? {
         switch event.data {
         case .userMessage(let message):
-            guard event.surfaceOp == .append else { return nil }
+            guard event.surfaceOp == .append, PluginRosterNote.text(of: message) == nil else { return nil }
             if case .runtimeContext = message.source { return nil }
             return SessionRequestAssembly.text(of: message.content)
         case .assistantMessage(let data):

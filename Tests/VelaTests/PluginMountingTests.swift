@@ -10,7 +10,7 @@ import TestWaits
 @testable import Vela
 
 /// 不等人的钟:要睡到什么时候,就当已经到了
-private final class FastClock: PluginClock {
+final class FastClock: PluginClock {
     private let ahead = Mutex<TimeInterval>(0)
 
     func now() -> Date { Date().addingTimeInterval(ahead.withLock { $0 }) }
