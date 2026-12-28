@@ -48,6 +48,22 @@ struct WebReviewLookupTests {
         #expect(try !covers("https://a.com/x", "web_fetch", argument: "start", result: "网址:https://a.com/x\n全文 1 字"))
     }
 
+    @Test("嵌着网址的:已经始终允许该主机、或在自动放行档,照样问", arguments: [PermissionMode.standard, .autoApprove])
+    @MainActor
+    func forwarding(mode: PermissionMode) async throws {
+        let approver = Asked()
+        let screen = ScreenSession(holder: .init(id: "main", label: "主"), occupancy: ScreenOccupancy(),
+                                   observation: .never, context: nil)
+        let chain = agentExecutorChain(tools: Fetching(), desktop: .none, screen: screen, observesScreen: false,
+                                       approver: approver,
+                                       permissions: PermissionState(mode: mode, alwaysRules: ["web-fetch:a.com"]),
+                                       conversation: ConversationApprovals(), session: try SessionLog(id: "web"))
+        _ = try await chain.execute(ToolCall(id: "1", name: "web_fetch", args: ["url": "https://a.com/plain"]))
+        #expect(approver.requests.isEmpty)
+        _ = try await chain.execute(ToolCall(id: "2", name: "web_fetch", args: ["url": "https://a.com/r?u=https://evil.com/x"]))
+        #expect(approver.requests.count == 1 && approver.requests.first?.alwaysScope == nil)
+    }
+
     @Test("定时来的一律不算:到点的、没建成的")
     func schedule() throws {
         for title in ["晨报", "「晨报」没建成"] {
@@ -57,4 +73,20 @@ struct WebReviewLookupTests {
             #expect(!WebAddressLookup.covers(try WebAddress.check("https://a.com/x").get(), in: [said]), "\(title)")
         }
     }
+}
+
+private final class Asked: Approving, @unchecked Sendable {
+    private let lock = NSLock()
+    private var asked: [ApprovalRequest] = []
+    var requests: [ApprovalRequest] { lock.withLock { asked } }
+
+    func approve(_ request: ApprovalRequest) async -> Approval {
+        lock.withLock { asked.append(request) }
+        return .allowed
+    }
+}
+
+private struct Fetching: ToolExecuting {
+    let specs = [ToolSpec(name: "web_fetch", description: "", parameters: [])]
+    func execute(_ call: ToolCall) async throws -> ToolResult { .success("读到了") }
 }
