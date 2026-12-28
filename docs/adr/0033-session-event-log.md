@@ -446,7 +446,7 @@ Vela 把同一场对话记了四遍,各有各的读法:
 |---|---|---|
 | 开场输入、步界插队、挂钩加话入账 | `user/message`(append) | 读插队不另发事件:claim 本身已落 `agent/inbox/spliced`;钩子名进消息的 `source` |
 | 观察入账 | `user/message`(来源 `runtime-context`)+ `vela/observation` | 只带最新一份(第 1 节第 9 条):每份都追加(照 DSH 的 `RuntimeContextProjection`),拼请求时只取最后那一条、位置在它入账的地方;面上的旧观察到压缩时随被压的那一段一起盖掉。计时、采集时刻进 `vela/observation`。(2026-12-18 实现时更正:原先写的是「新的一条 surface 替换盖住前一条,文本没变不发」,做法与理由见第 10 节乙的记录) |
-| 系统提示词 | `system/message` | 本会话首条占第 0 位;变了就替换第 0 位 |
+| 系统提示词 | `system/message` | 本会话首条占第 0 位;变了就替换第 0 位(2026-12-28 改:变了的段先追加在末尾,见 ADR-0026 第 22 节) |
 | 请求配置 | `request/header`(reason:initial / resume / change / series)、`request/context` | 请求尾部(状态块、记忆目录、稳尾、思考回传的开关)每条请求记一条 `vela/request-tail` |
 | 发请求前、顶层工具执行前、下一次请求边界 | 三个检查点位置(`SessionCheckpointPolicy`,fail-closed) | 照 DSH 放在循环内部,不算钩子点 |
 | 回复入账 | `assistant/message`(含 usage) | 被打断的半句:有字记 `interrupted: true`,无字记 `assistant/attempt` |
