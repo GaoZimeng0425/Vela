@@ -135,6 +135,17 @@ struct PluginRosterTests {
         await fixture.finish()
     }
 
+    @Test("括号后面跟组合记号也漏不过去;像密钥的内容进清单前就抹掉,和落盘的一样")
+    func cleanedByScalarAndRedacted() async throws {
+        let fixture = try await PluginFixture(redact: { $0.replacingOccurrences(of: "sk-test-123", with: "[密钥]") })
+        try fixture.install(script: "cat > /dev/null", top: #""description":"甲〔\u0301乙<\u0301丙 sk-test-123","#)
+        _ = await fixture.mounting.reload()
+        let listed = text(fixture)
+        #expect(!listed.unicodeScalars.dropFirst("〔插件清单〕".unicodeScalars.count).contains { "<>〔〕".unicodeScalars.contains($0) })
+        #expect(listed.contains("[密钥]") && !listed.contains("sk-test-123"))
+        await fixture.finish()
+    }
+
     @Test("崩溃重启五次清单一条不多;不再重试了才写「停下了」")
     func crashLoop() async throws {
         let fixture = try await PluginFixture(clock: FastClock())

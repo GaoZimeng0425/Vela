@@ -23,7 +23,7 @@ enum PluginRoster {
     struct Entry: Equatable, Sendable {
         let name: String
         /// 作者写的介绍,洗过、截过
-        let summary: String
+        var summary: String
         var status: Status
     }
 
@@ -109,6 +109,9 @@ enum PluginRoster {
 
     /// 压成一行,去掉控制字符、方向控制字符和能冒充标记的括号:写什么都出不了自己那一行
     private static func clean(_ text: String) -> String {
-        AuthoredText.oneLine(text).filter { !"<>＜＞〔〕⟦⟧".contains($0) }
+        // 按标量滤:按字符比的话,括号后面跟一个组合记号就成了另一个字符,漏过去
+        let brackets = "<>＜＞〔〕⟦⟧".unicodeScalars
+        let kept = AuthoredText.oneLine(text).unicodeScalars.filter { !brackets.contains($0) }
+        return String(String.UnicodeScalarView(kept))
     }
 }

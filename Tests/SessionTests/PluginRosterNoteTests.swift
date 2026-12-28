@@ -106,6 +106,28 @@ struct PluginRosterNoteTests {
         await reborn.recover()
         await reborn.run(typed: "二")
         #expect(rosters(model.requests[0]) == [Self.v1])
+        #expect(reborn.session?.id == first.session?.id)
+    }
+
+    @Test("干活 Agent 接着做同一件任务:上次那份还在,不重复给")
+    func workerResumed() async throws {
+        let (sessions, root) = try tempSessions("roster-worker")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = LedgerScriptedModel([Self.ok])
+        let profile = AgentProfile(id: "w", summary: "w", systemPrompt: "干活", usesScreen: false)
+        let worker = WorkerAgentRunner(profile: profile, occupancy: ScreenOccupancy(), model: model,
+                                       tools: LedgerQuickTools(), sensors: LedgerQuietSensor(), approvals: TaskCardApprover(),
+                                       permissions: PermissionState(), frontmostBundleID: { nil }, landing: { $0 },
+                                       sessions: sessions)
+        worker.pluginRoster = { PluginRosterNote(text: Self.v1) }
+        let first = WorkerTask(taskID: "t", kind: "w", instruction: "做事", triggerSeq: 1, rootSeq: 1)
+        let done = try #require(await TestWaits.value(Task { await worker.run(first) { _ in } }))
+        let again = WorkerTask(taskID: "t", kind: "w", instruction: "做事", triggerSeq: 2, rootSeq: 1, round: 2,
+                               resumes: try #require(done.journalID))
+        let message = userMessage(id: "more", text: "接着做")
+        let resumed = try #require(await TestWaits.value(Task { await worker.run(again, notices: [message]) { _ in } }))
+        #expect(resumed.journalID == done.journalID && model.requests.count == 2)
+        #expect(rosters(try #require(model.requests.last)) == [Self.v1])
     }
 
     @Test("上次那份被压缩盖掉了:下一步再给一份完整的")

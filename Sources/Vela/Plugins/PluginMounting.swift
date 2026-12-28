@@ -245,7 +245,7 @@ actor PluginMounting {
         let catalog = PluginActionTools.fit(Dictionary(uniqueKeysWithValues: actions.map {
             ($0.key, Self.entries($0.value, plugin: $0.key))
         }))
-        let roster = Self.rosterEntries(installed, plans: plans, keychain: keychain)
+        let roster = Self.rosterEntries(installed, plans: plans, keychain: keychain, redact: parts.redact)
         shared.board.withLock { ($0.actions, $0.roster) = (catalog.kept, roster) }
         tellOmitted(catalog.omitted)
         await stopUnwanted()

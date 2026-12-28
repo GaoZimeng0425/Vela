@@ -20,10 +20,14 @@ extension PluginMounting {
 
     /// 重扫时算好:清单要的东西都在这时的盘上与钥匙串里
     static func rosterEntries(_ installed: [InstalledPlugin], plans: [String: PluginPlan],
-                              keychain: [String: PluginKeychain]) -> [PluginRoster.Entry] {
+                              keychain: [String: PluginKeychain],
+                              redact: (String) -> String) -> [PluginRoster.Entry] {
         installed.compactMap { plugin in
             let info = PluginOverview.info(plugin, .init(keychain: keychain[plugin.name] ?? .init()))
-            return PluginRoster.entry(info, verdict: plans[plugin.name]?.verdict ?? .off)
+            var entry = PluginRoster.entry(info, verdict: plans[plugin.name]?.verdict ?? .off)
+            // 落盘时像密钥的会被抹掉;内存里不先抹,重启后比全文不等,会多给一份
+            if let summary = entry?.summary { entry?.summary = redact(summary) }
+            return entry
         }
     }
 }

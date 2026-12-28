@@ -22,7 +22,9 @@ public struct PluginRosterNote: Sendable, Equatable {
     }
 
     static func text(of message: UserMessage) -> String? {
-        guard message.source == SessionRequestAssembly.userSource(hook: hook) else { return nil }
+        // 先只看来源种类:没装插件的人每一步也会扫到这里,别为每条用户的话都造一份来源来比
+        guard case .unknown("vela/hook", _) = message.source,
+              message.source == SessionRequestAssembly.userSource(hook: hook) else { return nil }
         let text = SessionRequestAssembly.text(of: message.content)
         return text.hasPrefix(ChatProjection.pluginRosterPrefix) ? text : nil
     }

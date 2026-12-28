@@ -73,6 +73,7 @@ struct PluginActionFlowTests {
     }
 
     private func makeRig(main mainModel: Model, worker workerModel: Model, workerPlugins: [String] = [],
+                         mainPlugins: [String] = ["box"],
                          store: EventStore = .inMemory(), routes: RouteTable = BuiltinRoutes.table) async throws -> Rig {
         let base = TestTempRoot.url.appendingPathComponent("plugin-flow-\(UUID().uuidString)")
         try install(base)
@@ -98,7 +99,7 @@ struct PluginActionFlowTests {
                                      frontmostBundleID: { nil }, landing: { $0 }, sessions: sessions)
         }
         let tools = AgentAssembly.mainTools(routes: BuiltinRoutes.table, board: board)
-        let profile = AgentProfile(id: "main", summary: "主", systemPrompt: "测试", plugins: ["box"])
+        let profile = AgentProfile(id: "main", summary: "主", systemPrompt: "测试", plugins: mainPlugins)
         let catalog = plugins.tools(for: profile, local: tools, caller: .main, handle: { tools.currentHandle })
         let main = MainAgentRunner(profile: profile, model: mainModel, tools: catalog, status: Panel(),
                                    sessions: sessions, feed: feed, approvals: approvals, permissions: permissions)
@@ -169,6 +170,18 @@ struct PluginActionFlowTests {
         #expect(await wait { mainModel.requests.count == 4 })
         #expect(rosterLines(mainModel.requests[3]).last == "- box:没开。用户在设置的「插件」里打开才能用。")
         #expect(!rig.feed.messages.contains { "\($0)".contains("插件清单") })
+    }
+
+    @Test("主 Agent 没挂的插件,清单里写着哪个干活 Agent 能用")
+    func rosterNamesHolders() async throws {
+        let model = Model([WorkerAgentPoolTests.say("嗯")])
+        let rig = try await makeRig(main: model, worker: Model([WorkerAgentPoolTests.say("x")]), workerPlugins: ["box"],
+                                    mainPlugins: [])
+        defer { finish(rig) }
+        rig.agents.entries.typed("在吗")
+        #expect(await wait { model.requests.count == 1 })
+        let line = try #require(model.requests.first.map(rosterLines)?.first)
+        #expect(line.hasPrefix("- box:开着,没给你用,") && line.contains("desktop"), "\(line)")
     }
 
     private func rosterLines(_ request: ModelRequest) -> [String] {
