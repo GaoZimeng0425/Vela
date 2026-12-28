@@ -156,13 +156,18 @@ struct ScriptSandboxTests {
             let rules = try await profile(command)
             for item in closed { #expect(rules.contains(item), "\(command) 应拦 \(item)") }
         }
-        for command in ["open -g a.txt", "open https://a.b", "gh pr view --web", "shortcuts run 早安"] {
+        let web = try await profile("open https://a.b")
+        #expect(!web.contains("lsopen") && web.contains("appleevent-send"))
+        for command in ["open -g a.txt", "open https://a.b; true", "gh pr view --web", "shortcuts run 早安"] {
             let rules = try await profile(command)
             #expect(!rules.contains("lsopen") && !rules.contains("appleevent-send"), "\(command)")
         }
         #expect(try await !profile("docker ps").contains("docker|podman"))
         #expect(try await !profile("sh -c 'tmux ls'").contains("tmux-"))
         #expect(try await !profile("hc agent list").contains(".config/herdr"))
+        for folder in [".config/herdr-app", ".local/state/herdr-core"] {
+            #expect(try await profile("git status").contains(folder))
+        }
         #expect(try await profile("defaults write a.b c d").contains("com.gaozimeng.vela"))
         // 这几份内核都认:命令照常跑
         for command in ["echo ok", "echo ok; docker() { :; }; open() { :; }", "echo ok; defaults() { :; }; defaults write a b"] {

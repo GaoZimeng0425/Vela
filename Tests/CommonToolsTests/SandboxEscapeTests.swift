@@ -16,7 +16,7 @@ struct SandboxEscapeTests {
     init() throws {
         base = TestTempRoot.url.appendingPathComponent("vela-escape-\(UUID().uuidString)", isDirectory: true)
         let folder = base.appendingPathComponent("home", isDirectory: true)
-        for directory in [".vela", ".cargo", ".bun", ".config/git", "work", "other"] {
+        for directory in [".vela", ".cargo", ".bun/install", ".config/git", "work", "other"] {
             try FileManager.default.createDirectory(at: folder.appendingPathComponent(directory), withIntermediateDirectories: true)
         }
         home = SandboxFolders.canonicalPath(of: folder.path)
@@ -72,6 +72,25 @@ struct SandboxEscapeTests {
             #expect(try await exit(command) != 0, "应拦住:\(command)")
         }
         #expect(!exists(".bun/bin/git") && !exists(".cargo/bin/x") && !exists(".cargo/env") && exists(".cargo") && exists(".vela"))
+    }
+
+    @Test("mcp.json、hooks.json 经放行:改名盖上去与直接覆盖都成")
+    func grantedConfigFiles() async throws {
+        for name in ["mcp.json", "hooks.json"] {
+            let file = home + "/.vela/" + name
+            try "old".write(toFile: file, atomically: true, encoding: .utf8)
+            #expect(try await exit("echo a > \(file).t && mv \(file).t \(file)", writing: [file]) == 0)
+            #expect(try await exit("echo b > \(file)", writing: [file]) == 0)
+            #expect(try String(contentsOfFile: file, encoding: .utf8) == "b\n")
+        }
+    }
+
+    @Test("tmux 的套接字删不掉、改不了名;直接写了 tmux 的才放开")
+    func tmuxSocketStays() async throws {
+        let sandbox = ScriptSandbox(environment: [:], home: URL(fileURLWithPath: home))
+        let rule = "(deny file-write-unlink (regex"
+        #expect(try await sandbox.launch(of: "/bin/zsh", command: "sh x.sh").arguments[1].contains(rule))
+        #expect(try await !sandbox.launch(of: "/bin/zsh", command: "tmux ls").arguments[1].contains(rule))
     }
 
     @Test("放行过的仓库里 git 照常")

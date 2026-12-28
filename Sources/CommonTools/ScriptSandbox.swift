@@ -144,12 +144,16 @@ final class ScriptSandbox: @unchecked Sendable {
         let kept = added.filter { path in !SandboxFolders.grantable.contains { path == home + "/" + $0 } }
         let pinned = Set(parents + folders.open + kept).sorted().map { line("literal", $0) }
         var apps = ["file-mount", "job-creation"]
-        if !lifts.contains(.apps) { apps += ["appleevent-send", "lsopen"] }
+        if !lifts.contains(.apps) { apps.append("appleevent-send") }
+        if !lifts.contains(.apps), !lifts.contains(.web) { apps.append("lsopen") }
         let ownDomains = #"(preference-domain "com.gaozimeng.vela" "kCFPreferencesAnyApplication" ".GlobalPreferences")"#
         var sockets: [String] = []
         if !lifts.contains(.docker) { sockets.append(#"(remote unix-socket (path-regex #"/(docker|podman)[^/]*\.sock$"))"#) }
         if !lifts.contains(.tmux) { sockets.append(#"(remote unix-socket (path-regex #"^/private/tmp/tmux-[0-9]+/"))"#) }
-        if !lifts.contains(.herdr) { sockets.append("(remote unix-socket (subpath \"\(escaped(home + "/.config/herdr"))\"))") }
+        if !lifts.contains(.herdr) {
+            sockets += [".config/herdr", ".config/herdr-app", ".local/state/herdr-core"]
+                .map { "(remote unix-socket (subpath \"\(escaped(home + "/" + $0))\"))" }
+        }
         let devices = ["null", "zero", "tty", "ptmx", "stdout", "stderr", "dtracehelper"].map { "(literal \"/dev/\($0)\")" }
             + [##"(regex #"^/dev/ttys[0-9]+")"##, #"(subpath "/dev/fd")"#]
         let rules = [
@@ -164,6 +168,8 @@ final class ScriptSandbox: @unchecked Sendable {
             lifts.contains(.preferences) ? "(deny user-preference-write \(ownDomains))" : "(deny user-preference-write)",
             sockets.isEmpty ? "" : "(deny network-outbound \(sockets.joined(separator: " ")))",
             "(deny file-write-unlink \(pinned.joined(separator: " ")))",
+            // tmux 的套接字在放开的临时目录里:删掉它,下一个 tmux 服务起在哪就由这条命令说了算
+            lifts.contains(.tmux) ? "" : ##"(deny file-write-unlink (regex #"^/private/tmp/tmux-[0-9]+(/|$)"))"##,
             "(deny file-write-create (require-all (vnode-type SYMLINK) (require-any \(pinned.joined(separator: " ")))))",
             "(deny system-fcntl (fcntl-command 80 110))",
         ]

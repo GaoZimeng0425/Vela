@@ -10,8 +10,8 @@ public struct SandboxFolders: Sendable {
 
     /// 工具的缓存与状态(照 agent-safehouse 的 toolchains,宁少勿多;版本管理器与带凭据的配置文件不放),加 Vela 的配置
     static let openDirectories = [
-        ".npm", ".cache", ".bun", ".cargo", ".gradle", ".m2", "go", ".swiftpm", ".vela",
-        ".local/share/uv", ".local/share/pnpm", "Library/Caches", "Library/Logs", "Library/pnpm",
+        ".npm", ".cache", ".bun/install/cache", ".cargo", ".gradle", ".m2", "go", ".swiftpm", ".vela",
+        "Library/Caches", "Library/Logs", "Library/pnpm/store",
         "Library/org.swift.swiftpm", "Library/Developer/Xcode", "Library/Developer/CoreSimulator",
     ]
 
@@ -24,8 +24,8 @@ public struct SandboxFolders: Sendable {
     ]
     /// run_script 另外永远不许写的:下次 git、下次开终端会跑起来的,与 Vela 自己的缓存
     static let scriptProtected = [
-        ".gitconfig", ".config/git", ".bun/bin", ".cargo/bin", ".cargo/env", ".cargo/config.toml",
-        "Library/pnpm/bin", "go/bin", "Library/Caches/com.gaozimeng.vela",
+        ".gitconfig", ".config/git", ".cargo/bin", ".cargo/env", ".cargo/config", ".cargo/config.toml",
+        ".gradle/init.d", "go/bin", "Library/Caches/com.gaozimeng.vela",
     ]
     /// 里面写着要 Vela 拉起的程序(不在沙箱里):默认不许写,只有这一条命令申请并经放行才放开
     public static let grantable = [".vela/mcp.json", ".vela/hooks.json", ".vela/plugins"]
@@ -82,7 +82,10 @@ public struct SandboxFolders: Sendable {
         // 文件系统默认不分大小写:比的时候也不分
         let lower = path.lowercased()
         let within = { (folder: String) in lower == folder.lowercased() || lower.hasPrefix(folder.lowercased() + "/") }
-        if Self.grantable.contains(where: { within(home + "/" + $0) }) { return .ask(everyTime: true) }
+        if let item = Self.grantable.map({ home + "/" + $0 }).first(where: within) {
+            // 沙箱只认原路径本身:批了子路径也写不进
+            return path == item ? .ask(everyTime: true) : .reject("\(display(path)) 不能单独申请,改成申请 \(display(item))")
+        }
         if never().contains(where: within) { return .reject("\(display(path)) 永远不许脚本写,申请了也不行") }
         if open.contains(where: within) { return .open }
         let prefix = lower == "/" ? "/" : lower + "/"

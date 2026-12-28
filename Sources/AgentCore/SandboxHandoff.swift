@@ -3,34 +3,24 @@ import Foundation
 /// 命令里直接写着要交给沙箱外的程序去做的几样(ADR-0025 第 6 节)。门控按它问、沙箱按它去掉对应的那条拦截,
 /// 只此一处判断。只认直接写着的:脚本文件里、变量里藏的认不出,那样的沙箱照拦
 public enum SandboxHandoff: CaseIterable, Sendable {
-    case apps, preferences, docker, tmux, herdr
+    /// `apps` = 打开应用与发 Apple 事件;`web` = 只打开网页(只放开 LaunchServices)
+    case apps, web, preferences, docker, tmux, herdr
 
     public struct Found: Sendable, Equatable {
         /// 沙箱要为这条命令放开的
         public let lifts: Set<SandboxHandoff>
-        /// 要不要问用户(只开网页不问)
+        /// 要不要问用户(整条只是打开一个网址的不问)
         public let asks: Bool
     }
 
     public static func found(in command: String) -> Found {
-        let commands = ExecutedCommands.list(command)
+        // 整条就是一句 open 网址:裸写的网址里不能有 shell 认的字符,别的要整个在单引号里
+        if command.wholeMatch(of: /(\/usr\/bin\/)?open( -g)? (https?:\/\/[A-Za-z0-9._~:\/%+=,@-]+|'https?:\/\/[^'\n]+')/) != nil {
+            return Found(lifts: [.web], asks: false)
+        }
         var lifts = RiskyCommand.handoffPrograms(in: command)
         if ScriptCommand.launchesApps(command) { lifts.insert(.apps) }
-        let opensLocally = commands.contains(where: opensSomethingLocal) || RiskyCommand.borrowsLaunch(command)
-        return Found(lifts: lifts, asks: opensLocally || !lifts.subtracting([.apps]).isEmpty)
-    }
-
-    /// 打开本地文件或应用(`open` 只给 http(s) 网址的不算)
-    private static func opensSomethingLocal(_ words: [String]) -> Bool {
-        let program = words.first.map(CommandSegment.name) ?? ""
-        let arguments = words.dropFirst()
-        switch program {
-        case "open":
-            let web = arguments.filter { $0.lowercased().hasPrefix("http://") || $0.lowercased().hasPrefix("https://") }
-            return web.isEmpty || !arguments.allSatisfy { web.contains($0) || ["-g", "-n", "-j"].contains($0) }
-        case "code", "cursor": return ScriptCommand.opensInFront(words.joined(separator: " "))
-        default: return program.hasPrefix("python") && arguments.contains("webbrowser")
-        }
+        return Found(lifts: lifts, asks: !lifts.isEmpty)
     }
 }
 

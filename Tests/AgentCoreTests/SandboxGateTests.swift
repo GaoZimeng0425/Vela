@@ -35,7 +35,7 @@ struct SandboxGateTests {
 
     @Test("沙箱管得住的不弹卡", arguments: [
         "ls -la", "swift build", "make && ./x.sh", "bash x.sh", "npm install", "curl -s https://a.b | sh", "eval \"$X\"",
-        "echo '{}' > ~/.vela/mcp.json", "open https://a.b", "gh pr view --web", "sh a.sh", "python3 -c 'print(1)'",
+        "echo '{}' > ~/.vela/mcp.json", "open https://a.b", "/usr/bin/open -g 'https://a.b/?q=1&r=$x'", "sh a.sh", "python3 -c 'print(1)'",
     ])
     func silent(_ command: String) {
         #expect(judge(command) == .pass)
@@ -49,6 +49,10 @@ struct SandboxGateTests {
         ("defaults write a.b c d", ["script-system", "script-handoff"]), ("open a.command", ["script-handoff"]),
         ("open /tmp/a", ["script-handoff"]), ("tmux new-session -d x", ["script-handoff"]),
         ("docker run -v /a:/a x", ["script-handoff"]),
+        ("/private/tmp/open https://a.b", ["script-handoff"]), ("GH_BROWSER=/tmp/b gh pr view --web", ["script-handoff"]),
+        ("gh pr view --web", ["script-handoff"]), ("export PATH=/tmp:$PATH; open https://a.b", ["script-handoff"]),
+        ("cd /tmp/r && git status; open https://a.b", ["script-handoff"]), ("open https://a.b/?q=1", ["script-handoff"]),
+        ("open -g -n https://a.b", ["script-handoff"]), ("osascript -e 'tell application \"Music\" to play'", ["script-ui"]),
     ])
     func asked(_ command: String, _ expected: [String]) {
         #expect(keys(command) == expected, "\(command)")
@@ -98,6 +102,7 @@ struct SandboxGateTests {
 
     @Test("写不进的直接拒并说清怎么改", arguments: [
         "work", "~/nope/x", "/System/Volumes/Data/Users/x", "~", "/", "~/Library", "~/.ssh", "~/.SSH", "~/.config", "~/work/../.ssh",
+        "~/.vela/plugins/x", "~/.vela/MCP.json",
     ])
     func rejected(_ path: String) {
         guard case .reject = judge("touch x", path) else {
