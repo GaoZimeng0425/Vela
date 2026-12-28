@@ -136,14 +136,14 @@ macOS 的「原生沙箱」有三种,对 Vela 的适用度完全不同:
 
 `run_script` 的沙箱默认哪儿都不许写,只放开一张目录表(`Sources/AgentCore/SandboxFolders.swift`,只此一处)。照 DSH 的 `seatbeltProfileArgs` 三行:`(allow default)` → `(deny file-write*)` → `(allow file-write* …)`,每条命令现拼。
 
-- **放开的**:系统临时目录与几个 `/dev` 节点、工具的缓存与状态(`~/.npm`、`~/.cache`、`~/.cargo`、`~/Library/Caches` 等)、`~/.vela`、「始终允许」过的目录、这条命令申请并经放行的目录。
-- **永远不许写的**(盖过上面):凭据目录、钥匙串、LaunchAgents、shell 启动文件、Vela 的偏好与缓存、`always-allow.json`、`remote-token`、`~/.gitconfig`、`~/.config/git`、`~/.cargo/bin` 这类 PATH 里能放可执行文件的地方;它们的上级目录改不了名。`mcp.json`、`hooks.json`、`plugins/` 默认不许写,申请放行才放开。放开的目录自身不许改名、删除、换成链接。
-- **堵交给别的进程去写**:发 AppleEvent、打开应用、挂载、建任务、写偏好、连 docker / tmux / herdr 的 socket 都拦;命令里直接写着要用的,问过用户后只放开那一类(`SandboxHandoff`,门控与沙箱共用一处判断;只开 http(s) 网址的不问)。`ps` 放在沙箱外跑。
+- **放开的**:系统临时目录与几个 `/dev` 节点、工具的缓存与状态(`~/.npm`、`~/.cache`、`~/.cargo`、`~/.bun/install/cache`、`~/Library/pnpm/store`、`~/Library/Caches` 等;`~/.bun/bin`、`~/.local/bin` 里链接指向的真身所在的目录不放,改真身等于改命令)、`~/.vela`、「始终允许」过的目录、这条命令申请并经放行的目录。
+- **永远不许写的**(盖过上面):凭据目录、钥匙串、LaunchAgents、shell 启动文件、Vela 的偏好与缓存、`always-allow.json`、`remote-token`、`~/.gitconfig`、`~/.config/git`、`~/.cargo/bin` 这类 PATH 里能放可执行文件的地方;它们的上级目录改不了名。`mcp.json`、`hooks.json`、`plugins/` 默认不许写,申请放行才放开,只能申请这三个原路径本身。放开的目录自身不许改名、删除、换成链接。
+- **堵交给别的进程去写**:发 AppleEvent、打开应用、挂载、建任务、写偏好、连 docker / tmux / herdr 的 socket 都拦;命令里直接写着要用的,问过用户后只放开那一类(`SandboxHandoff`,门控与沙箱共用一处判断;已经问「能操作别的应用」的不问第二遍)。只有整条就是 `open`(或 `/usr/bin/open`,可带 `-g`)加一个 http(s) 网址的不问,且只放开打开应用、不放开 AppleEvent。tmux 的套接字目录还不许删改名。`ps` 放在沙箱外跑。
 - **出界重提**:照 DSH 的 escalation(被拦 → 提示模型 → 带参数重提 → 问用户)。参数是 `write_folders`,每个目录问一件,自动放行档也问;`~/Library` 下、家目录的点开头、`/Applications`、`/opt`、`/usr/local` 与 Vela 的三样没有「始终允许」。
 - **与 DSH 有意不同**:Vela 从家目录跑、没有工作区,所以按目录放开并记住;DSH 是批准后那一条命令整条放宽。
 - **门控跟着变**:沙箱管得住的(普通命令、跑脚本、装包与下载来的代码、看不清的、改 Vela 配置)不再问;删除、提权、改远端、外传、发送、付款、推送、操作界面、结束进程照旧问。往终端、编辑器里打字不经过沙箱,归类不变。
 - **套不上就不执行**;`VELA_SCRIPT_SANDBOX=0` 照旧关掉,那时门控按原来的全部归类问。`hooks.json` 里用户自己写的命令与插件仍是原来那套(只封敏感路径)。
-- **没做的**:`.git/hooks` 与 `.git/config` 不封(少弹卡,用户知情);圈里的删除靠命令归类,归类认不出的拦不住;联网不管;MCP 与桌面操作不经过沙箱。
+- **没做的**:`.git/hooks` 与 `.git/config` 不封(少弹卡,用户知情);圈里的删除靠命令归类,归类认不出的拦不住;联网不管;MCP 与桌面操作不经过沙箱;「能操作别的应用」始终允许过或自动放行档下,osascript 指挥终端能出沙箱;orb、rex 没归类,不问;看不清的命令不再问,里面藏的推送、外传拦不住。
 
 ## 7. 对既有决策的修订
 

@@ -35,6 +35,7 @@ struct ModelAssembly {
     var brain: any LanguageModel { runtime.brain }
     var vision: any LanguageModel { runtime.vision }
     var decisionModelName: String? { runtime.decisionModelName }
+    var decisionUsesZhipu: Bool { runtime.decisionUsesZhipu }
     var contextWindow: Int { runtime.contextWindow }
     var problems: [String] { [configProblem].compactMap { $0 } + runtime.problems }
 
@@ -43,13 +44,13 @@ struct ModelAssembly {
         VisionGatedTools(inner: tools) { [runtime] in runtime.hasVision }
     }
 
-    /// 设置页:存下就换上,下一次请求用新的客户端;窗口大小跟着告诉标题栏
+    /// 设置页:存下就换上,下一次请求用新的客户端;换完喊一声,界面上的窗口大小与模型名跟着换
     @MainActor
     func settings(announce: @escaping (String) -> Void,
-                  windowChanged: @escaping (Int) -> Void) -> ModelSettingsModel {
+                  changed: @escaping (ModelRuntime) -> Void) -> ModelSettingsModel {
         ModelSettingsModel(store: store, keys: keys, problem: configProblem) { [runtime] config in
             runtime.apply(config).forEach(announce)
-            windowChanged(runtime.contextWindow)
+            changed(runtime)
         }
     }
 }

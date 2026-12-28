@@ -137,12 +137,10 @@ let package = Package(
         .testTarget(name: "ComputerUseTests", dependencies: ["ComputerUse", "AgentCore", "TestWaits"]),
         .testTarget(name: "StatusSurfaceTests", dependencies: ["StatusSurface", "TestWaits"]),
         .testTarget(name: "PermissionsTests", dependencies: ["Permissions"]),
-        // SessionTests 里多一个 Memory:切回旧对话的测试要接真正的密钥抹除器(ADR-0033 第 12 节);
-        // CommonTools 与 WebAccess:出现过的网址要走真 web_fetch 加假服务、整条门控链(ADR-0048 第 8 条)
+        // SessionTests 里多一个 Memory:切回旧对话的测试要接真正的密钥抹除器(ADR-0033 第 12 节)
         .testTarget(
             name: "SessionTests",
-            dependencies: ["Session", "SessionCore", "ScreenContext", "AgentCore", "ComputerUse", "TestWaits", "TestTempRoot", "UsageStats", "Memory",
-                           "CommonTools", "WebAccess"]
+            dependencies: ["Session", "SessionCore", "ScreenContext", "AgentCore", "ComputerUse", "TestWaits", "TestTempRoot", "UsageStats", "Memory"]
         ),
         .testTarget(name: "SpeakerTests", dependencies: ["Speaker"]),
         .testTarget(name: "UsageStatsTests", dependencies: ["UsageStats", "TestTempRoot"]),

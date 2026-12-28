@@ -21,7 +21,8 @@ enum ChatWindowFixture {
     }
 
     /// `rounds` 个来回,每句都占两三行:滚动之后顶栏与输入卡片底下都压着字。回复要特定的字就给 `answer`
-    static func conversation(rounds: Int, answer: String? = nil) throws -> ChatFeed {
+    /// `usage`:最后一条回复带的用量(顶栏的容量条读它);不给就一条都不带
+    static func conversation(rounds: Int, answer: String? = nil, usage: SessionCore.TokenUsage? = nil) throws -> ChatFeed {
         let store = SessionStore()
         let registry = SessionProjectionRegistry(store: store)
         let inboxHandle = try registry.register(InboxProjection())
@@ -35,8 +36,8 @@ enum ChatWindowFixture {
             let answer = answer ?? "整理好了,一共三条:进度、风险、下周安排。第 \(index) 版放在桌面的「周报」文件夹里,看过之后说一声再发。"
             let reply = SessionCore.AssistantMessage(id: "r\(index)", content: [.text(TextBlock(text: answer))],
                                                      source: ModelMessageSource(provider: "p", model: "m"))
-            try session.append(.assistantMessage(AssistantMessageData(turn: 1, step: 1, message: reply, stream: [])),
-                               surfaceOp: .append)
+            let data = AssistantMessageData(turn: 1, step: 1, message: reply, stream: [], usage: index == rounds - 1 ? usage : nil)
+            try session.append(.assistantMessage(data), surfaceOp: .append)
         }
         let feed = ChatFeed()
         try feed.follow(session, chat: chatHandle, inbox: inboxHandle, registry: registry)
@@ -46,6 +47,7 @@ enum ChatWindowFixture {
     /// 按真实配置建一扇窗(不上屏),交给 `body` 用,用完关掉、清掉它留下的设置
     static func withWindow<Result>(feed: ChatFeed, size: NSSize, permissions: PermissionOptions? = nil,
                                    voice: ChatVoiceInput? = nil, taskActions: ChatTaskActions = .inert,
+                                   modelInfo: ComposerModelInfo? = nil,
                                    onSend: @escaping (String, [InputAttachment]) -> Void = { _, _ in },
                                    store: AttachmentStore = sandboxStore(),
                                    _ body: @MainActor (ChatWindowController, NSWindow) async throws -> Result) async rethrows -> Result {
@@ -53,7 +55,7 @@ enum ChatWindowFixture {
         let suite = "vela.tests.chatWindow.\(UUID().uuidString)"
         defer { UserDefaults().removePersistentDomain(forName: suite) }
         let controller = ChatWindowController(feed: feed, voice: voice ?? makeVoice(), permissions: permissions, taskActions: taskActions,
-                                              pinDefaults: UserDefaults(suiteName: suite)!, store: store, onSend: onSend)
+                                              pinDefaults: UserDefaults(suiteName: suite)!, store: store, modelInfo: modelInfo, onSend: onSend)
         controller.chooseFiles = { _, done in
             Issue.record("测试里不开系统的选文件面板:要点附件按钮的用例自己换掉 chooseFiles")
             done(nil)

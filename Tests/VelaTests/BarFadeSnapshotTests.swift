@@ -30,11 +30,11 @@ struct BarFadeSnapshotTests {
         }
     }
 
-    /// 过渡的末尾(顶栏下沿 66 到过渡末尾 90,上下各多看一点)没有横着的缝:每一行像素的锐度,与往下三行字的同一位置(完整的)比,
+    /// 过渡的末尾(顶栏下沿 48 到过渡末尾 72,上下各多看一点)没有横着的缝:每一行像素的锐度,与往下三行字的同一位置(完整的)比,
     /// 相邻两行像素之间不许一下跳很多。有缝的时候是从 0.6 一步跳到 1
     private func expectNoSeam(in picture: NSBitmapImageRep) throws {
         let linePitch: CGFloat = 19
-        let left: [(row: CGFloat, ratio: Double)] = try stride(from: CGFloat(60), through: 100, by: 0.5).compactMap { row in
+        let left: [(row: CGFloat, ratio: Double)] = try stride(from: CGFloat(42), through: 82, by: 0.5).compactMap { row in
             let whole = try WindowSnapshot.sharpness(of: picture, row: row + linePitch * 3, columns: 110..<172)
             guard whole > 0.03 else { return nil } // 两行字之间的空当,没有东西可比
             return try (row, WindowSnapshot.sharpness(of: picture, row: row, columns: 110..<172) / whole)

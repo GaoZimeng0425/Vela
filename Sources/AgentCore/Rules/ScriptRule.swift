@@ -43,7 +43,9 @@ public struct ScriptRule: GateRule {
             let fenced: Set<CommandRisk> = risks.contains(.ui) ? [.config, .run, .fetch] : [.config, .run, .fetch, .opaque]
             risks.removeAll(where: fenced.contains)
         }
-        let handsOff = sandboxed && SandboxHandoff.found(in: command).asks
+        let found = SandboxHandoff.found(in: command)
+        // 只为打开应用、发事件的,已经有「能操作别的应用」那一件就不问第二遍
+        let handsOff = sandboxed && found.asks && !(risks.contains(.ui) && found.lifts == [.apps])
         // 放后台的(命令活到这次任务结束)在卡上写明:用户看到的就是将要发生的
         let background = call.bool("background") == true ? "(放后台,这次任务结束才终止)" : ""
         let interface = ScriptCommand.usesForeground(command) ? "(会操作界面,必要时先把目标应用切到前台)" : ""

@@ -16,7 +16,7 @@ struct ChatWindowScrollTests {
     private let size = NSSize(width: 440, height: 580)
 
     /// 顶栏与它底下的过渡占 0–88,可视范围从那儿开始;出图从 90 行起比
-    private let belowHeader: CGFloat = 90
+    private let belowHeader: CGFloat = 72
     /// 窗高 580 时输入卡片占 476–568
     private let composerTop: CGFloat = 476
 
@@ -124,14 +124,14 @@ struct ChatWindowScrollTests {
         let firstEver = try await withStage(feed: followed(fresh)) { try await $0.shot() }
         let atEnd = try await withStage(feed: followed(filled)) { try await $0.shot() }
 
-        // 发出的话(气泡加「待处理」)占可视范围顶上五十来点;短回复的气泡从 152 上下起,不进前一条比的那一带
-        #expect(atTop.differs(from: firstEver, rows: belowHeader..<162) == 0)
-        #expect(afterShortReply.differs(from: firstEver, rows: belowHeader..<146) == 0)
+        // 发出的话(气泡加「待处理」)占可视范围顶上五十来点;短回复的气泡从 134 上下起,不进前一条比的那一带
+        #expect(atTop.differs(from: firstEver, rows: belowHeader..<144) == 0)
+        #expect(afterShortReply.differs(from: firstEver, rows: belowHeader..<128) == 0)
         // 发出之前那里是更早的内容:证明上面两条不是空比空
-        #expect(before.differs(from: firstEver, rows: belowHeader..<162) > 0)
+        #expect(before.differs(from: firstEver, rows: belowHeader..<144) > 0)
         // 写满之后停在底,与一打开就这样长的对话一模一样;发出的话被顶出了可视范围(证明比的是变化过的画面)
         #expect(afterLongReply.differs(from: atEnd, rows: belowHeader..<(composerTop - 14)) == 0)
-        #expect(afterLongReply.differs(from: afterShortReply, rows: belowHeader..<146) > 0)
+        #expect(afterLongReply.differs(from: afterShortReply, rows: belowHeader..<128) > 0)
     }
 
     @Test("跟到底:在输入框里打了多行字,输入卡片长高,列表内容的末尾还在卡片上方")

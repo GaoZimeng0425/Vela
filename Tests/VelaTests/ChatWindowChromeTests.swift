@@ -1,4 +1,5 @@
 import AppKit
+import SessionCore
 import StatusSurface
 import SwiftUI
 import Testing
@@ -44,21 +45,23 @@ struct ChatWindowChromeTests {
             @MainActor func reachesList(x: CGFloat, y: CGFloat) -> Bool {
                 window.contentView?.superview?.hitTest(NSPoint(x: x, y: 580 - y))?.isDescendant(of: list) ?? false
             }
-            #expect(!reachesList(x: 406, y: 37), "置顶按钮")
-            #expect(!reachesList(x: 250, y: 37), "中间的空白")
+            #expect(!reachesList(x: 406, y: 26), "置顶按钮")
+            #expect(!reachesList(x: 250, y: 26), "中间的空白")
             #expect(reachesList(x: 250, y: 300), "对照:列表中间")
         }
     }
 
-    @Test("左上角是系统的关闭键:不压卡片的圆角、不与头像和名字重叠;右上角只剩置顶,照样点得到")
+    @Test("左上角是系统的关闭键:不压卡片的圆角、不与顶栏的字重叠;右上角只剩置顶,照样点得到")
     func systemCloseButton() async throws {
-        try await ChatWindowApprovalProbe.run { probe in
+        let usage = SessionCore.TokenUsage(inputTokens: 24_000, outputTokens: 10)
+        try await ChatWindowApprovalProbe.run(feed: try ChatWindowFixture.conversation(rounds: 1, usage: usage)) { probe in
             let window = probe.window
-            #expect(await probe.settles { probe.item("Vela") != nil && probe.item("置顶对话窗口") != nil })
+            @MainActor func gauge() -> ChatWindowApprovalProbe.Item? { probe.items.first { $0.text.hasPrefix("上下文 ") } }
+            #expect(await probe.settles { gauge() != nil && probe.item("置顶对话窗口") != nil })
             let key = try #require(ChatWindowFixture.closeButton(in: window))
             #expect(ChatWindowFixture.cornerClearance(of: key, radius: DesignTokens.Radius.window) >= 8, "\(key)")
-            let name = try #require(probe.item("Vela")).frame
-            #expect(name.minX - key.maxX >= 12 + 28, "头像排在两者之间:\(key) \(name)")
+            let left = try #require(gauge()).frame
+            #expect(left.minX - key.maxX >= 12, "\(key) \(left)")
             #expect(probe.items.filter { $0.text.hasPrefix("关闭") }.isEmpty, "自画的关闭键没有了")
 
             // 标题栏盖在顶栏上面:点置顶要落到我们自己的内容上,点关闭键落到系统的键上
@@ -92,7 +95,7 @@ struct ChatWindowChromeTests {
         window.contentView = NSHostingView(rootView: ScrollView {
             Color.clear.frame(maxWidth: .infinity).frame(height: 3000)
         }
-        .safeAreaBar(edge: .top, spacing: 0) { Text("顶栏").frame(maxWidth: .infinity).frame(height: 66) }
+        .safeAreaBar(edge: .top, spacing: 0) { Text("顶栏").frame(maxWidth: .infinity).frame(height: 48) }
         .scrollEdgeEffectStyle(.soft, for: .top)
         .ignoresSafeArea())
         window.contentView?.layoutSubtreeIfNeeded()
@@ -111,7 +114,7 @@ struct ChatWindowChromeTests {
         return (list?.view.contentView.bounds.minY ?? 0) > 100
     }
 
-    /// 顶栏下沿(约 66 点)上下一带里,横贯大半个宽度、厚不过 1 点的图层在哪(原点在左上角)。
+    /// 顶栏下沿(约 48 点)上下一带里,横贯大半个宽度、厚不过 1 点的图层在哪(原点在左上角)。
     /// 只看这一带:窗口卡片的顶边自己有一道 1 点的高光。离屏画不出玻璃,没法比像素,所以直接找画线的图层
     private func hairlines(in window: NSWindow) -> [CGRect] {
         guard let root = window.contentView?.layer else { return [] }

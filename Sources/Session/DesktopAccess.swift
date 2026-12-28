@@ -230,8 +230,7 @@ func agentExecutorChain(tools: any ToolExecuting, desktop: DesktopAccess, screen
         inner: tools, chain: .standard(shown: desktop.shown), approver: approver,
         scene: { call in
             GateScene(bundleID: await desktop.frontmostBundleID(), appName: desktop.landingName(),
-                      appPID: desktop.landingPID(), controls: { desktop.landingControls(call) },
-                      seenAddress: { WebAddressLookup.covers($0, in: session.snapshotEvents()) })
+                      appPID: desktop.landingPID(), controls: { desktop.landingControls(call) })
         },
         conversation: conversation, permissions: permissions, foreground: screen.foreground,
         onDecision: { GateRecording.append($0, to: session) }) // 门控裁决记进这场会话(ADR-0033 第 11.3 节)

@@ -99,7 +99,7 @@ public struct ShellScriptRunner: ScriptRunning {
 /// 半路停掉用 `StopScriptTool`;后台命令按运行隔离(`BackgroundScripts`),这次运行结束就终止——前台命令的上限不动。
 public struct RunScriptTool: AgentTool {
     public let name = "run_script"
-    public let description = "在用户的 shell 里执行一条命令(工作目录为主目录),回读输出末尾与退出码;删除、推送、外传、交给别的程序等要用户同意。命令跑在沙箱里:只写得进临时目录、工具缓存与 ~/.vela,写别处要用 write_folders 申请;读不到 Vela 的访问令牌,~/.ssh、shell 启动文件等申请了也改不了;swift build / swift test 要带 --disable-sandbox。~/.vela 是 Vela 自己的配置,用户要改就直接改,不用绕道终端:接 MCP server 是往 mcp.json 的 servers 里加一项(name,加 command、args、env 或 url、headers;文件权限保持 600),再把名字加进要用它的 agent 的 agents/<名字>.json(主 Agent 是 main.json)的 mcp 数组,存好自动生效,下一件任务能用。要打开应用或网页、用 docker / tmux / hc,直接写在命令里,写在脚本文件里会被拦。切分支用 git switch(git checkout 会每次都问)。适合查文件、跑 git / 构建 / 脚本。要跑超过两分钟的命令(统计大目录、构建、下载)用 background 放后台,再用 wait_script 取结果,不用再跑了用 stop_script 停掉。"
+    public let description = "在用户的 shell 里执行一条命令(工作目录为主目录),回读输出末尾与退出码;删除、推送、外传、交给别的程序等要用户同意。命令跑在沙箱里:只写得进临时目录、工具缓存与 ~/.vela,写别处要用 write_folders 申请;改 ~/.vela 里的 mcp.json、hooks.json、plugins 要把那一项本身写进 write_folders;读不到 Vela 的访问令牌,~/.ssh、shell 启动文件等申请了也改不了;swift build / swift test 要带 --disable-sandbox。~/.vela 是 Vela 自己的配置,用户要改就直接改,不用绕道终端:接 MCP server 是往 mcp.json 的 servers 里加一项(name,加 command、args、env 或 url、headers;文件权限保持 600),再把名字加进要用它的 agent 的 agents/<名字>.json(主 Agent 是 main.json)的 mcp 数组,存好自动生效,下一件任务能用。要打开应用或网页、用 docker / tmux / hc,直接写在命令里,写在脚本文件里会被拦。切分支用 git switch(git checkout 会每次都问)。适合查文件、跑 git / 构建 / 脚本。要跑超过两分钟的命令(统计大目录、构建、下载)用 background 放后台,再用 wait_script 取结果,不用再跑了用 stop_script 停掉。"
     public let parameters = [
         // 标成必填,模型才每次都写;真漏写了也照常执行(execute 不看它),界面改写命令本身
         ToolParam(type: "string", name: ToolActivity.descriptionKey,
@@ -192,7 +192,7 @@ public struct RunScriptTool: AgentTool {
               output.range(of: "operation not permitted", options: .caseInsensitive) != nil else { return "" }
         return "\n(注:输出里有 operation not permitted,可能是沙箱拦的:圈外的目录默认不许写。确实要写的,把目录写进 write_folders"
             + "(每行一个,绝对路径或 ~ 开头)、原样重提一次,会问用户;被拒了就停下来说明,别绕道终端或别的应用。"
-            + "~/.ssh、shell 启动文件等申请了也写不进)"
+            + "~/.ssh、shell 启动文件等申请了也写不进;改 ~/.vela 里的 mcp.json、hooks.json、plugins 要把那一项本身写进 write_folders,申请 ~/.vela 没用)"
     }
 }
 

@@ -22,6 +22,8 @@ struct ChatView: View {
     var permissions: PermissionOptions?
     /// 输入框的「/ 与 $ 命令弹窗」(窗口控制器持有;不给就不出;接线在 ComposerMenuHookup)
     var composerMenu: ComposerMenuModel?
+    /// 输入卡片底排的模型与思考强度(组装根接线;不给就不出)
+    var modelInfo: ComposerModelInfo?
     /// 各轮计时的共享对象(组装根接线):窗口与远程适配器读同一份,组头才对得上(ADR-0036)
     var clocks: TurnClockMonitor = TurnClockMonitor()
     /// 会话附件目录里一张图的位置(名字、会话编号;组装根接线)
@@ -93,32 +95,18 @@ struct ChatView: View {
     // MARK: - 顶部身份栏
 
     private var header: some View {
-        HStack(spacing: 12) {
-            // 头像:帆形 logo 染成正文的颜色(应用自己的标记,docs/design/chat-window.md「顶栏」)
-            Image(nsImage: MenuBarSail.image)
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .foregroundStyle(.primary)
-                .frame(height: Self.avatarHeight)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Vela").font(DesignTokens.Typography.title).foregroundStyle(.primary)
-                HStack(spacing: 6) {
-                    Circle().fill(feed.isRunning ? SurfaceColors.orange : SurfaceColors.green)
-                        .frame(width: Self.statusDotSize, height: Self.statusDotSize)
-                    Text(feed.isRunning ? "正在处理…" : "在线")
-                        .font(DesignTokens.Typography.body)
-                        .foregroundStyle(SurfaceColors.secondaryText)
-                }
-            }
-            Spacer()
+        HStack(spacing: DesignTokens.Spacing.md) {
+            if let usage = feed.contextUsage { ContextGauge(usage: usage) }
+            Spacer(minLength: 0)
             pinButton
         }
         .padding(.leading, CardWindowKeys.contentLeading) // 左上角是系统的关闭键
         .padding(.trailing, 20)
-        .padding(.top, 18)
+        // 这一行的竖向中线对齐系统的关闭键
+        .padding(.top, CardWindowKeys.keyCenterY - Self.iconButtonHit / 2)
         .padding(.bottom, 8)
+        // 顶栏是一个容器:只剩置顶一件时,读屏的框别并成整条顶栏
+        .accessibilityElement(children: .contain)
         // 整条顶栏连空白处一起接住点击与拖动:底下压着可选中文字的气泡,别让点击穿过去;空白处拖动照旧能挪窗口
         .contentShape(Rectangle())
     }
@@ -344,10 +332,6 @@ struct ChatView: View {
     /// 下拉单的宽度。ZCode 的是 256,它的说明短;这里的档位说明长一些,加宽到两句说明各占一行
     private static let permissionMenuWidth: CGFloat = 296
 
-    /// 顶栏头像的高度:帆形 logo 实心、显得重,28 与「Vela」标题的视觉重量相配(DESIGN.md 没给数,按视觉重量定)
-    private static let avatarHeight: CGFloat = 28
-    /// 顶栏状态点的直径(DESIGN.md「状态点」:7pt,没有令牌)
-    private static let statusDotSize: CGFloat = 7
     /// 图标按钮(置顶)的点击区(DESIGN.md「图标按钮」:28pt)
     private static let iconButtonHit: CGFloat = 28
 
@@ -369,7 +353,7 @@ struct ChatView: View {
     }
 
     private func inputCard(isCovered: Bool) -> some View {
-        ComposerCard(input: input, voice: voice, permissions: permissions, composerMenu: composerMenu,
+        ComposerCard(input: input, voice: voice, permissions: permissions, composerMenu: composerMenu, modelInfo: modelInfo,
                      permissionMenuOpen: $permissionMenu.isOpen, approvals: taskActions.approvals,
                      isRunning: feed.isRunning, isCovered: isCovered, onSend: onSend)
     }
@@ -381,6 +365,7 @@ struct ComposerCard: View {
     let voice: ChatVoiceInput
     let permissions: PermissionOptions?
     var composerMenu: ComposerMenuModel?
+    var modelInfo: ComposerModelInfo?
     @Binding var permissionMenuOpen: Bool
     var approvals: TaskCardApprover?
     /// 这一轮还在跑(发送按钮的悬停提示不一样)
@@ -408,14 +393,16 @@ struct ComposerCard: View {
                             .allowsHitTesting(false)
                     }
                 }
-            HStack(spacing: 14) {
-                HStack(spacing: DesignTokens.Spacing.sm) {
-                    VoiceInputButton(voice: voice, meter: .microphone)
-                    AttachmentButton { input.pickFiles() }
+            HStack(spacing: DesignTokens.Spacing.sm) {
+                AttachmentButton { input.pickFiles() }
+                if let permissions { PermissionOptionsMenu(options: permissions, isOpen: $permissionMenuOpen).fixedSize() }
+                // 中间这一段最先让位:模型那行字放不下就截断,别的控件不被挤窄
+                Group {
+                    if let modelInfo { ComposerModelLabel(info: modelInfo) } else { Color.clear.frame(height: 0) }
                 }
-                if let permissions { PermissionOptionsMenu(options: permissions, isOpen: $permissionMenuOpen) }
-                Spacer()
-                sendButton
+                .frame(maxWidth: .infinity, alignment: .leading)
+                ComposerVoiceSendButton(voice: voice, meter: .microphone, canSend: canSend,
+                                        sendHint: isRunning ? "发送后插进当前这一轮,下一步就处理" : "发送(回车)", send: send)
             }
             .modifier(ClickGrace(id: isCovered, settled: true)) // 刚揭开时:「允许」上连点的第二下别落到「发送」上
         }
@@ -432,10 +419,6 @@ struct ComposerCard: View {
         .padding(.bottom, ChatStyle.composerMargin)
         // 卡片连四周的空当一起接住点击与拖动(理由同顶栏)
         .contentShape(Rectangle())
-    }
-
-    private var sendButton: some View {
-        ChatSendButton(enabled: canSend, hint: isRunning ? "发送后插进当前这一轮,下一步就处理" : "发送", action: send)
     }
 
     private var canSend: Bool {
@@ -457,7 +440,7 @@ struct ComposerCard: View {
 
 /// 卡片样式常量:只剩没有令牌对应的(气泡内边距、对面留的空当、控件的高);圆角、字号从 `DesignTokens` 取,颜色从 `SurfaceColors` 取
 enum ChatStyle {
-    /// 输入卡片那一排控件的高:语音按钮、权限档选择器、发送按钮等高(DESIGN.md「浮层」)
+    /// 输入卡片那一排控件的高:附件按钮、权限档选择器、话筒与发送的组合按钮等高(DESIGN.md「浮层」)
     static let controlHeight: CGFloat = 30
     /// 消息气泡的内边距
     static let bubbleInset: CGFloat = 12
@@ -611,31 +594,6 @@ struct ChatBubble: View {
             .fill(fill)
             .overlay(RoundedRectangle(cornerRadius: DesignTokens.Radius.lg, style: .continuous)
                 .strokeBorder(SurfaceColors.edge, lineWidth: 1))
-    }
-}
-
-/// 发送按钮(DESIGN.md「发送按钮」):与同一排的语音按钮、权限档选择器等高。
-/// 有字可发时底提到最实的一档;没字时退回、字变灰、点不了
-struct ChatSendButton: View {
-    let enabled: Bool
-    /// 悬停提示
-    let hint: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Text("发送").font(DesignTokens.Typography.bodyStrong)
-                Image(systemName: "return").font(DesignTokens.Typography.iconXs)
-            }
-            .padding(.horizontal, 14)
-            .frame(height: ChatStyle.controlHeight)
-            .foregroundStyle(enabled ? SurfaceColors.text : SurfaceColors.disabledText)
-        }
-        .buttonStyle(CapsuleButtonStyle(fill: enabled ? SurfaceColors.fillEmphasis : SurfaceColors.fillHover))
-        .disabled(!enabled)
-        .help(hint)
-        .accessibilityLabel("发送")
     }
 }
 
