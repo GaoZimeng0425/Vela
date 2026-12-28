@@ -7,40 +7,69 @@ public struct SeenWebAddresses: Sendable {
 
     public init() {}
 
-    /// web_fetch 读成了:它自己那个网址算出现过(已经读过,再读不多带东西);
-    /// 结果里嵌在它路径、参数里的另一个网址(原样或接长了)不算
+    /// web_fetch 读成了:它自己那个网址算出现过(已经读过,再读不多带东西)。路径、参数里出现过的别家主机,
+    /// 结果里同主机的网址一律不记:数据能藏在主机名里,网站回显一下就出去了
     public mutating func addFetch(of address: WebAddress, result: String) {
+        let foreign = Set(Self.mentioned(in: address.tail).hosts).subtracting([address.host])
         addresses.append(address)
-        add(result, excluding: address.tail)
+        addresses += Self.addresses(in: result).filter { !foreign.contains($0.host) }
     }
 
-    /// 记下这段文字里的网址(带协议的与裸域名写法)。`excluding` 是这次调用自己带去的文字:
-    /// 里面带着的网址(含编码、嵌着的),原样或接长了再出现都不记——那是模型拼的
+    /// 记下这段文字里的网址(带协议的与裸域名写法)。`excluding` 是模型拼的搜索词:里面带路径或参数的网址
+    /// (含编码、嵌着的)原样或接长了再出现都不记;只提到主机的,不记那个主机的「只有主机」写法
     public mutating func add(_ text: String, excluding: String = "") {
-        let echoed = excluding.isEmpty ? [] : Self.carried(in: excluding)
+        let mentioned = excluding.isEmpty ? Mentioned(hosts: [], addresses: []) : Self.mentioned(in: excluding)
+        let hosts = Set(mentioned.hosts)
+        let deep = Set(mentioned.addresses.filter { !$0.isBare }.map(\.canonical))
         addresses += Self.addresses(in: text).filter { found in
-            echoed.isEmpty || !echoed.contains(where: found.canonical.hasPrefix)
+            !(found.isBare && hosts.contains(found.host)) && !deep.contains(where: found.canonical.hasPrefix)
         }
     }
 
-    /// 参数里带着的网址:逐层解码,每层再从嵌着的协议头、参数值、路径各段往后认。只有主机的不算
-    private static func carried(in argument: String) -> [String] {
-        let pieces = WebText.layers(argument).flatMap { layer -> [Substring] in
-            var starts = [layer.startIndex]
-            var rest = layer.startIndex
-            while let scheme = layer.range(of: "https?://", options: [.regularExpression, .caseInsensitive],
-                                           range: rest..<layer.endIndex) {
-                starts.append(scheme.lowerBound)
-                rest = scheme.upperBound
+    /// 参数里写到的主机与网址
+    private struct Mentioned {
+        let hosts: [String]
+        let addresses: [WebAddress]
+    }
+
+    /// 逐层解码,每层都找。主机在整段上认,多长都不截;网址从每个主机、协议头起往后认一条(嵌着的也认得到),
+    /// 每条最多看一个网址那么长,所以耗时与长度成线性。同样的串只查一次
+    private static func mentioned(in argument: String) -> Mentioned {
+        var hosts: Set<String> = []
+        var urls: Set<String> = []
+        for layer in WebText.layers(argument) {
+            let whole = NSRange(layer.startIndex..., in: layer)
+            var starts: Set<Int> = []
+            for match in hostPatterns.flatMap({ $0.matches(in: layer, range: whole) }) {
+                guard let range = Range(match.range, in: layer) else { continue }
+                hosts.insert(String(layer[range]))
+                starts.insert(match.range.location)
             }
-            starts += layer.indices.filter { "/=&?#".contains(layer[$0]) }.map { layer.index(after: $0) }
-            return starts.prefix(pieceLimit).map { layer[$0...].prefix(WebAddress.maxLength) }
+            for start in starts {
+                let reach = NSRange(location: start, length: min(whole.length - start, WebAddress.maxLength + 1))
+                if let url = pattern.firstMatch(in: layer, options: [.anchored, .withTransparentBounds], range: reach),
+                   let range = Range(url.range, in: layer) {
+                    urls.insert(String(layer[range]))
+                }
+            }
         }
-        return Set(pieces).flatMap { addresses(in: String($0)) }.filter { !$0.isBare }.map(\.canonical)
+        let found = urls.flatMap(variants(of:)).compactMap(address(written:))
+        let named = hosts.flatMap(variants(of:)).compactMap(address(written:))
+        return Mentioned(hosts: (named + found).map(\.host), addresses: found)
     }
 
-    /// 一层里至多从这么多处往后认
-    private static let pieceLimit = 100
+    /// 协议头带着的主机部分;不带协议的域名(中文域名单认一遍,免得粘着的中文盖掉英文域名)
+    private static let hostPatterns = [
+        #"(?i)https?://[^\s<>"'`\\/?#\x{3001}\x{3002}\x{FF0C}]+"#,
+        #"(?i)(?<![a-z0-9_.-])(?:[a-z0-9_-]{1,63}\.){1,32}(?:xn--[a-z0-9-]{2,59}|[a-z]{2,63})"#,
+        #"(?<![\p{L}\p{N}_.-])(?:[\p{L}\p{N}_-]{1,63}\.){1,32}\p{L}{2,63}"#,
+    ].map(regex)
+
+    // 写死的式子,编不过属于程序错误
+    private static func regex(_ source: String) -> NSRegularExpression {
+        // swiftlint:disable:next force_try
+        try! NSRegularExpression(pattern: source)
+    }
 
     public func covers(_ asked: WebAddress) -> Bool {
         addresses.contains { seen in
@@ -64,12 +93,14 @@ public struct SeenWebAddresses: Sendable {
         let range = NSRange(text.startIndex..., in: text)
         return pattern.matches(in: text, range: range).flatMap { match -> [WebAddress] in
             guard let found = Range(match.range, in: text) else { return [] }
-            return variants(of: String(text[found])).compactMap { candidate in
-                let full = candidate.lowercased().hasPrefix("http") && candidate.contains("://")
-                    ? candidate : "https://" + candidate
-                return try? WebAddress.check(full).get()
-            }
+            return variants(of: String(text[found])).compactMap(address(written:))
         }
+    }
+
+    private static func address(written candidate: String) -> WebAddress? {
+        let full = candidate.lowercased().hasPrefix("http") && candidate.contains("://")
+            ? candidate : "https://" + candidate
+        return try? WebAddress.check(full).get()
     }
 
     /// 网址后面常粘着标点与中文:原样、到第一个非英文字符为止,两种各再一个个去掉结尾的标点
