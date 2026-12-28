@@ -283,16 +283,15 @@ struct InFlightTasksContext: RuntimeContextProviding {
 struct PermissionAwareContext: RuntimeContextProviding {
     let base: any RuntimeContextProviding
     let permissions: PermissionState
-    var web: @Sendable () -> Bool = { false }
 
     func render() async -> String {
         let text = await base.render()
-        guard let line = Self.line(for: permissions.mode, web: web()) else { return text }
+        guard let line = Self.line(for: permissions.mode) else { return text }
         let block = ["<vela:permission>", line, "</vela:permission>"].joined(separator: "\n")
         return text.isEmpty ? block : text + "\n" + block
     }
 
-    static func line(for mode: PermissionMode, web: Bool = false) -> String? {
+    static func line(for mode: PermissionMode) -> String? {
         switch mode {
         case .standard:
             nil
@@ -300,7 +299,7 @@ struct PermissionAwareContext: RuntimeContextProviding {
             "权限档是「自动放行」:高危动作(发送、删除、付款、改系统、改 Vela 自己的配置、往外传……)仍会问用户,其余直接做。"
         case .readOnly:
             "权限档是「只读规划」:现在只能看、不能动手——点击、打字、按键、跑脚本、跑快捷指令、退出应用都做不了,"
-                + "你和干活 Agent 手里都只有看屏幕、查控件、查应用、打开应用\(web ? "、搜索和读网页" : "")。要动手的事不要做、也不要派执行类的活;直接告诉用户现在是只读规划,"
+                + "你和干活 Agent 手里都只有看屏幕、查控件、查应用、打开应用、搜索和读网页。要动手的事不要做、也不要派执行类的活;直接告诉用户现在是只读规划,"
                 + "可以先出方案。用户要动手,请他把对话窗口的权限档切回「标准」或「自动放行」。"
         }
     }
