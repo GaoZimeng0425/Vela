@@ -187,7 +187,7 @@ struct FileLabel: View {
     }
 }
 
-/// 输入卡片底排的附件按钮:与语音按钮同样的圆钮
+/// 输入卡片底排最左的附件按钮:一粒圆钮
 struct AttachmentButton: View {
     let action: () -> Void
 

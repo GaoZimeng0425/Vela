@@ -55,6 +55,9 @@ struct ModelConfig: Codable, Equatable, Sendable {
         return (provider, model)
     }
 
+    /// 决策模型是智谱的:思考强度只有它认(设置页出不出那一项、输入卡片底排写不写强度)
+    var decisionUsesZhipu: Bool { decision.flatMap(entry)?.provider.endpoint?.isGLM == true }
+
     /// 指向已经不在(或不再能看图)的模型的选择清掉
     func droppingDanglingReferences() -> ModelConfig {
         var cleaned = self

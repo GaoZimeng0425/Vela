@@ -58,7 +58,7 @@ struct PermissionViewsTests {
         #expect(forty == twenty)
     }
 
-    @Test("输入卡片那一排的三个控件等高:权限档选择器、语音按钮、发送按钮")
+    @Test("输入卡片那一排的控件等高:权限档选择器、话筒与发送的组合按钮、审批卡上的语音按钮")
     func composerControlsShareHeight() {
         let options = PermissionOptions(state: PermissionState())
         let coordinator = SessionCoordinator(dictation: AgentAssemblyTests.HoldingDictation(),
@@ -69,8 +69,8 @@ struct PermissionViewsTests {
         let select = size(PermissionOptionsMenu(options: options, isOpen: .constant(false))).height
         let selectOpen = size(PermissionOptionsMenu(options: options, isOpen: .constant(true))).height
         let mic = size(VoiceInputButton(voice: voice, meter: .microphone)).height
-        let send = size(ChatSendButton(enabled: true, hint: "发送") {}).height
-        let sendDisabled = size(ChatSendButton(enabled: false, hint: "发送") {}).height
+        let send = size(ComposerVoiceSendButton(voice: voice, meter: .microphone, canSend: true, sendHint: "发送") {}).height
+        let sendDisabled = size(ComposerVoiceSendButton(voice: voice, meter: .microphone, canSend: false, sendHint: "发送") {}).height
         for height in [select, selectOpen, mic, send, sendDisabled] {
             #expect(height == ChatStyle.controlHeight, "\(height)")
         }

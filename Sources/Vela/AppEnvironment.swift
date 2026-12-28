@@ -130,10 +130,13 @@ final class AppEnvironment: ObservableObject {
     /// 对话窗口(菜单栏项与全局热键开关)
     lazy var chatWindow: ChatWindowController = ChatWindowController(
         feed: chatFeed, voice: chatVoice, clocks: turnClocks, permissions: permissionOptions, taskActions: agents.taskActions,
-        commands: composerCommands,
+        commands: composerCommands, modelInfo: composerModel,
         attachmentImage: { [sessions] name, session in sessions.imageURL(name: name, session: session) }) { [weak self] text, attachments in
             self?.sendTyped(text, attachments: attachments)
         }
+
+    /// 输入卡片底排的模型与思考强度;设置页存下后跟着换
+    private let composerModel = ComposerModelInfo()
 
     /// 任务面板(菜单栏开关、换样式):干活 Agent 的任务卡单独放一处,能拖、能置顶、能关
     lazy var taskPanel: TaskPanelController = TaskPanelController(feed: chatFeed, actions: agents.taskActions)
@@ -398,7 +401,7 @@ final class AppEnvironment: ObservableObject {
         // 两类 Agent(ADR-0024 第 6 节第 6 步):干活 Agent 一次性;主 Agent 是全机一份的长期会话,两类都能动手,
         // 用什么工具由各自的配置定(ADR-0037)——主 Agent 默认全给,不挂 MCP。
         // 启动顺序(4.6 第 6 条):看板重放完 → 干活 Agent 的适配器 → 主 Agent 的适配器 → 入口收新事件(AgentAssembly.start)
-        let chatFeed = ChatFeed(contextWindow: models.contextWindow) // 标题栏「上下文 …/窗口」的分母(ADR-0026 第 3 节)
+        let chatFeed = ChatFeed(contextWindow: models.contextWindow) // 顶栏容量条的分母(ADR-0026 第 3 节)
         self.chatFeed = chatFeed
         // 各轮的计时(ADR-0036):订阅列表、合并到下一拍再 track,窗口没开也照常量;远程适配器读同一份
         let turnClocks = TurnClockMonitor()
@@ -534,7 +537,11 @@ final class AppEnvironment: ObservableObject {
         self.main = main
         // 设置页存下就换上:下一次请求用新的客户端,在途的用旧的跑完
         modelSettings = models.settings(announce: { notice.announce(.error($0, area: .node)) },
-                                        windowChanged: { [weak chatFeed] in chatFeed?.setContextWindow($0) })
+                                        changed: { [weak chatFeed, composerModel] runtime in
+                                            chatFeed?.setContextWindow(runtime.contextWindow)
+                                            composerModel.update(model: runtime.decisionModelName, usesZhipu: runtime.decisionUsesZhipu)
+                                        })
+        composerModel.update(model: models.decisionModelName, usesZhipu: models.decisionUsesZhipu)
         let agents = AgentAssembly(.init(
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
             approvals: approvals, sessions: sessions, mcp: mcp, plugins: plugins, upgrade: upgrade,

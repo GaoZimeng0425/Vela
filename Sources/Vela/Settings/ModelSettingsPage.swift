@@ -55,7 +55,7 @@ struct ModelSettingsPage: View {
                 modelChoices(where: { _ in true }) { ModelRef?.some($0) }
             }
             .help("听到指令后拿主意的模型")
-            if usesZhipu {
+            if config.decisionUsesZhipu {
                 Picker("思考强度", selection: $effort) {
                     Text("低").tag("low")
                     Text("高").tag("high")
@@ -141,9 +141,6 @@ struct ModelSettingsPage: View {
     private var decision: Binding<ModelRef?> {
         Binding(get: { config.decision }, set: { if let ref = $0 { model.setDecision(ref) } })
     }
-
-    private var chosen: (provider: ModelProvider, model: ModelEntry)? { config.decision.flatMap(config.entry) }
-    private var usesZhipu: Bool { chosen?.provider.endpoint?.isGLM == true }
 
     private static func host(_ provider: ModelProvider) -> String {
         provider.endpoint.flatMap { URL(string: $0.origin)?.host() } ?? provider.address

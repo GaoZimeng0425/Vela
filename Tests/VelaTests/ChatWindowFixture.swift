@@ -47,6 +47,7 @@ enum ChatWindowFixture {
     /// 按真实配置建一扇窗(不上屏),交给 `body` 用,用完关掉、清掉它留下的设置
     static func withWindow<Result>(feed: ChatFeed, size: NSSize, permissions: PermissionOptions? = nil,
                                    voice: ChatVoiceInput? = nil, taskActions: ChatTaskActions = .inert,
+                                   modelInfo: ComposerModelInfo? = nil,
                                    onSend: @escaping (String, [InputAttachment]) -> Void = { _, _ in },
                                    store: AttachmentStore = sandboxStore(),
                                    _ body: @MainActor (ChatWindowController, NSWindow) async throws -> Result) async rethrows -> Result {
@@ -54,7 +55,7 @@ enum ChatWindowFixture {
         let suite = "vela.tests.chatWindow.\(UUID().uuidString)"
         defer { UserDefaults().removePersistentDomain(forName: suite) }
         let controller = ChatWindowController(feed: feed, voice: voice ?? makeVoice(), permissions: permissions, taskActions: taskActions,
-                                              pinDefaults: UserDefaults(suiteName: suite)!, store: store, onSend: onSend)
+                                              pinDefaults: UserDefaults(suiteName: suite)!, store: store, modelInfo: modelInfo, onSend: onSend)
         controller.chooseFiles = { _, done in
             Issue.record("测试里不开系统的选文件面板:要点附件按钮的用例自己换掉 chooseFiles")
             done(nil)
