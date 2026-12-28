@@ -97,6 +97,27 @@ struct ChatWindowComposerRowTests {
         }
     }
 
+    @Test("默认窗宽下,最长的权限档加最长的强度也写得全,不截断")
+    func modelFitsAtDefaultWidth() async throws {
+        @MainActor func modelWidth(window: CGFloat) async throws -> CGFloat {
+            var found: CGFloat = 0
+            try await withRow(width: window) { row in
+                let probe = row.probe
+                let standard = try #require(permission(in: probe)).frame.width
+                probe.permissions.select(.autoApprove)
+                row.defaults.set("max", forKey: ModelPreferences.effortKey)
+                #expect(await probe.settles {
+                    probe.item("glm-5.3-flash · 最大") != nil && (permission(in: probe)?.frame.width ?? 0) > standard
+                })
+                found = try #require(model(in: probe)).frame.width
+            }
+            return found
+        }
+        let wide = try await modelWidth(window: 700)
+        #expect(try await modelWidth(window: 440) == wide)
+        #expect(try await modelWidth(window: 360) < wide) // 对照:最窄时确实截断了
+    }
+
     @Test("录音前、录音中、识别完:整粒按钮与左边的邻居一点不挪", arguments: widths)
     func nothingMoves(width: CGFloat) async throws {
         try await withRow(width: width) { row in

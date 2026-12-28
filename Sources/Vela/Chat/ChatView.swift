@@ -393,7 +393,7 @@ struct ComposerCard: View {
                             .allowsHitTesting(false)
                     }
                 }
-            HStack(spacing: 14) {
+            HStack(spacing: DesignTokens.Spacing.sm) {
                 AttachmentButton { input.pickFiles() }
                 if let permissions { PermissionOptionsMenu(options: permissions, isOpen: $permissionMenuOpen).fixedSize() }
                 // 中间这一段最先让位:模型那行字放不下就截断,别的控件不被挤窄

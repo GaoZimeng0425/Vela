@@ -21,12 +21,14 @@ final class ChatWindowApprovalProbe {
     static let patience: Duration = .seconds(20)
 
     let approvals: TaskCardApprover
+    let permissions: PermissionOptions
     let controller: ChatWindowController
     let window: NSWindow
     private var asking: [Task<Approval, Never>] = []
 
-    init(approvals: TaskCardApprover, controller: ChatWindowController, window: NSWindow) {
+    init(approvals: TaskCardApprover, permissions: PermissionOptions, controller: ChatWindowController, window: NSWindow) {
         self.approvals = approvals
+        self.permissions = permissions
         self.controller = controller
         self.window = window
     }
@@ -45,8 +47,9 @@ final class ChatWindowApprovalProbe {
         openCount += 1
         defer { openCount -= 1 }
         let approvals = TaskCardApprover(timeout: timeout)
+        let permissions = PermissionOptions(state: PermissionState())
         let actions = ChatTaskActions(approvals: approvals, stop: nil, stepDetail: stepDetail)
-        try await ChatWindowFixture.withWindow(feed: feed, size: size, permissions: PermissionOptions(state: PermissionState()), voice: voice,
+        try await ChatWindowFixture.withWindow(feed: feed, size: size, permissions: permissions, voice: voice,
                                                taskActions: actions, modelInfo: modelInfo, onSend: onSend) { controller, window in
             // 没排进屏幕的窗口不把鼠标事件交给 SwiftUI 的按钮:全透明地排在最后面,用户看不见、也点不到
             window.alphaValue = 0
@@ -54,7 +57,7 @@ final class ChatWindowApprovalProbe {
             // 设置窗口按「看得见的那扇对话窗口」定层级(SettingsWindow.raise),认的是窗口的代理:摘掉,别让并行跑的置顶测试认到这扇
             window.delegate = nil
             window.orderBack(nil)
-            let probe = ChatWindowApprovalProbe(approvals: approvals, controller: controller, window: window)
+            let probe = ChatWindowApprovalProbe(approvals: approvals, permissions: permissions, controller: controller, window: window)
             defer { probe.asking.forEach { $0.cancel() } }
             try await body(probe)
         }
