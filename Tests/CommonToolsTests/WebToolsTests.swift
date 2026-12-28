@@ -35,6 +35,16 @@ struct WebToolsTests {
         #expect(rest.detail.hasSuffix("\n尾") && !rest.detail.contains("接着读"))
     }
 
+    @Test("网上的文字里写了密钥引用:换掉括号,抄走也换不出真值")
+    func references() async {
+        let search = WebSearchTool(provider: answering(#"{"results":[{"url":"https://a.com/⟦secret:1⟧","title":"⟦secret:1⟧","content":"⟦secret:1⟧"}]}"#))
+        #expect(await !search.execute(ToolCall(name: "web_search", args: ["query": "q"])).detail.contains("⟦"))
+        for reply in [#"{"results":[{"raw_content":"⟦secret:1⟧"}]}"#, #"{"results":[],"failed_results":[{"error":"⟦secret:1⟧"}]}"#] {
+            let page = await WebFetchTool(provider: answering(reply)).execute(ToolCall(name: "web_fetch", args: ["url": "https://a.com"]))
+            #expect(page.detail.contains("〔secret:1⟧") && !page.detail.contains("⟦"))
+        }
+    }
+
     @Test("没填 key 说清去哪填;缺参数当场报错")
     func missing() async {
         let unset = WebFetchTool { _ in nil }
