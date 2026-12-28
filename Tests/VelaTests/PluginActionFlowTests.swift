@@ -153,6 +153,31 @@ struct PluginActionFlowTests {
         #expect(rig.feed.messages.contains { "\($0)".contains("box 的 rename_file 做成了") })
     }
 
+    @Test("装配好的主 Agent 与干活 Agent 都看到插件清单;关掉之后下一句带上新的;对话窗口里没有")
+    func rosterReachesAgents() async throws {
+        let mainModel = Model([call("dispatch_task", ["kind": "desktop", "instruction": "看看"]),
+                               WorkerAgentPoolTests.say("派了"), WorkerAgentPoolTests.say("知道了"), WorkerAgentPoolTests.say("嗯")])
+        let worker = Model([WorkerAgentPoolTests.say("好了")])
+        let rig = try await makeRig(main: mainModel, worker: worker, workerPlugins: ["box"])
+        defer { finish(rig) }
+        rig.agents.entries.typed("干活")
+        #expect(await wait { mainModel.requests.count == 3 && !rig.main.isRunning })
+        #expect(rosterLines(mainModel.requests[0]) == ["- box:开着。"])
+        #expect(worker.requests.first.map(rosterLines) == ["- box:开着。"])
+        _ = await rig.plugins.setEnabled(false, plugin: "box")
+        rig.agents.entries.typed("好了吗")
+        #expect(await wait { mainModel.requests.count == 4 })
+        #expect(rosterLines(mainModel.requests[3]).last == "- box:没开。用户在设置的「插件」里打开才能用。")
+        #expect(!rig.feed.messages.contains { "\($0)".contains("插件清单") })
+    }
+
+    private func rosterLines(_ request: ModelRequest) -> [String] {
+        request.items.flatMap { item -> [String] in
+            guard case .user(let text) = item, text.hasPrefix(ChatProjection.pluginRosterPrefix) else { return [] }
+            return text.split(separator: "\n").filter { $0.hasPrefix("- ") }.map(String.init)
+        }
+    }
+
     @Test("主 Agent:问出去的,内容到了叫醒它")
     func mainAnswer() async throws {
         let model = Model([call("mcp__plugin_box__list_files"), WorkerAgentPoolTests.say("在查"),

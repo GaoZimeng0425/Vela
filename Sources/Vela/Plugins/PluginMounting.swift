@@ -47,6 +47,8 @@ actor PluginMounting {
         var instructions: [String: String] = [:]
         /// 开着、起得来的插件里能给 agent 用的动作
         var actions: [String: [PluginActionEntry]] = [:]
+        /// 给 agent 看的插件清单;头一遍扫完之前为 nil
+        var roster: [PluginRoster.Entry]?
         var events: PluginEventSource?
         /// 这次起来没套上沙箱的进程;提示过的插件另记,重起不再弹
         var unsandboxed: Set<PluginProcessID> = []
@@ -243,7 +245,8 @@ actor PluginMounting {
         let catalog = PluginActionTools.fit(Dictionary(uniqueKeysWithValues: actions.map {
             ($0.key, Self.entries($0.value, plugin: $0.key))
         }))
-        shared.board.withLock { $0.actions = catalog.kept }
+        let roster = Self.rosterEntries(installed, plans: plans, keychain: keychain)
+        shared.board.withLock { ($0.actions, $0.roster) = (catalog.kept, roster) }
         tellOmitted(catalog.omitted)
         await stopUnwanted()
         var running: [PluginService] = []

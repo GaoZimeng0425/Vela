@@ -1,0 +1,29 @@
+import AgentCore
+import Plugins
+import Session
+
+extension PluginMounting {
+    /// 这个 agent 此刻该看到的插件清单;头一遍还没扫完为 nil。步边界上叫:只读内存,不读盘、不读钥匙串、不排队
+    nonisolated func roster(for profile: AgentProfile, among profiles: [AgentProfile]) -> PluginRosterNote? {
+        let (entries, services) = shared.board.withLock { ($0.roster, $0.services) }
+        guard let entries else { return nil }
+        let live = entries.map { entry in
+            var entry = entry
+            // 不再自动重试的失败;还会重试的仍旧算开着
+            if entry.status == .on, case .failed(let failure)? = services[entry.name]?.state, failure.retryAt == nil {
+                entry.status = .stopped
+            }
+            return entry
+        }
+        return PluginRoster.render(live, for: profile, among: profiles)
+    }
+
+    /// 重扫时算好:清单要的东西都在这时的盘上与钥匙串里
+    static func rosterEntries(_ installed: [InstalledPlugin], plans: [String: PluginPlan],
+                              keychain: [String: PluginKeychain]) -> [PluginRoster.Entry] {
+        installed.compactMap { plugin in
+            let info = PluginOverview.info(plugin, .init(keychain: keychain[plugin.name] ?? .init()))
+            return PluginRoster.entry(info, verdict: plans[plugin.name]?.verdict ?? .off)
+        }
+    }
+}

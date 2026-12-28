@@ -231,7 +231,13 @@ final class AgentAssembly {
         self.pool = pool
         pool.plugins = plugins
         pool.reissueOutcome = { event, parent in _ = await hub.receive(event, from: PluginRoutes.nodeID, after: parent) }
-        if let plugins { main.stepNotes = { await plugins.notes(for: .main) } }
+        if let plugins {
+            main.stepNotes = { await plugins.notes(for: .main) }
+            main.pluginRoster = { [weak self] in
+                guard let self else { return nil }
+                return plugins.roster(for: main.profile, among: [main.profile] + workers.map(\.profile))
+            }
+        }
         let reissue = Self.appFailureReissue(hub: hub)
         pool.reissueFailure = reissue
         tools.reissueFailure = reissue
