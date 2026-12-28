@@ -23,6 +23,11 @@ macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(22
 
 开工先加载 `vela-workflow`;在 ZCode 里写代码还要先加载 `ub-mode`。任何时候都要守的几条:
 
+- **先调研,有了精确好用的方案再动手;agent 相关的需求都要对照 DSH**(2026-12-28 用户定,原话「以后 agent 相关的需求, 都要对照 DSH, AGENTS.md 里写清楚, 一定要先调研, 有一个精确的好用的方案再动手, 不用浪费我的时间」):
+  - 算 agent 相关的:循环、工具、审批与权限、沙箱、会话、上下文与压缩、子智能体、skill、MCP、插件、钩子、定时。
+  - DSH = DeepSeek Harness,本机在 `~/Learn/agents/coding-agents/deepseek-harness`。先读 `docs/subsystems/<主题>.zh.md`,再读对应的 `packages/` 源码,不凭印象说。
+  - 方案写明:DSH 怎么做(到文件和函数)、Vela 现在怎么做、照搬哪些、哪里有意不同和为什么、系统自带或别家有没有更简单的做法、大概多少代码。没有这样一份方案不写代码。DSH 没有的也写一句。
+  - 不靠自己跑试验代替查资料。写着写着发现在补越来越少见的情况,停下来:多半是方向错了。
 - 需求进入方式:用户只说人话提事,agent 负责路由与落地,用户不碰 git。
 - 新功能、改 3 个以上文件、跨模块重构、改公开接口、涉及安全或性能:按 `vela-workflow` 里的 Ruflo 官方流程组队,不一个人闷头做。
 - 不在主检出提交:`git feat <name>` 开工,在 `.worktree/<name>` 里改,回主检出 `git feat-done <name>` 合并。
