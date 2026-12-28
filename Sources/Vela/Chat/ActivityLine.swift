@@ -77,6 +77,7 @@ struct ActivityText: Equatable {
     private static let symbols = [
         "run_script": "terminal", "wait_script": "terminal", "stop_script": "terminal",
         "look": "eye", "read_image": "photo", "list_apps": "square.grid.2x2",
+        "web_search": "magnifyingglass", "web_fetch": "globe",
         "open_app": "macwindow", "quit_app": "xmark.square", "run_shortcut": "square.stack.3d.up",
         "find_control": "magnifyingglass", "search_history": "magnifyingglass",
         "click": "cursorarrow.click", "type_text": "keyboard", "press_key": "keyboard", "scroll": "arrow.up.and.down",

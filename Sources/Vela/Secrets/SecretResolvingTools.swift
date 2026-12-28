@@ -10,6 +10,9 @@ struct SecretResolvingTools: ToolExecuting {
     /// 跑命令的不在这里填:真值写进命令行会被 `ps` 看到,由 `SecretScripts` 放进环境变量
     private static let script = RunScriptTool().name
 
+    /// 参数要发给外面的服务:绝不换成真值,有引用就当场拒绝(ADR-0048 第 9 条)
+    private static let outward: Set<String> = ["web_search", "web_fetch"]
+
     var specs: [ToolSpec] { inner.specs }
 
     func prepare() async { await inner.prepare() }
@@ -18,6 +21,9 @@ struct SecretResolvingTools: ToolExecuting {
         guard call.name != Self.script else { return await masker.mask(try await inner.execute(call)) }
         let refs = call.arguments.strings.flatMap(SecretRef.all(in:))
         guard !refs.isEmpty else { return await masker.mask(try await inner.execute(call)) }
+        guard !Self.outward.contains(call.name) else {
+            return ToolResult(effect: .rejected, detail: "参数里有密钥引用,\(call.name) 会把它发给外面的服务,没有执行")
+        }
         switch await masker.values(of: refs) {
         case .missing(let gone):
             return ToolResult(effect: .rejected, detail: SecretGone(refs: gone).localizedDescription)

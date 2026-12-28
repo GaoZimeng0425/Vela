@@ -3,7 +3,7 @@ import Foundation
 extension WebService {
     static let rustxng = WebService(
         id: "rustxng", name: "RustXNG", host: "127.0.0.1:29483", summary: "你自己跑的元搜索(Docker),不用 key;默认来源对中文较弱,配了代理就读不了网页",
-        requirement: .address(default: RustXNG.defaultAddress), homepage: "https://github.com/MakiDaisuke/RustXNG"
+        requirement: .address(default: RustXNG.defaultAddress), homepage: "https://github.com/RustXNG/RustXNG"
     ) { _, address, transport in
         RustXNG.baseURL(address ?? RustXNG.defaultAddress).map { base in
             RustXNG(base: base, call: WebCall(service: "RustXNG", key: nil, transport: transport,
