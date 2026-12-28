@@ -27,7 +27,7 @@ struct WebAddressLookupTests {
 
     private let link = "https://a.com/x?d=1"
 
-    @Test("输入不分来源", arguments: [ChatFeed.Source.voice, .text, .phone, .webhook, .schedule, .plugin])
+    @Test("输入不分来源(定时除外)", arguments: [ChatFeed.Source.voice, .text, .phone, .webhook, .plugin])
     func inputs(source: ChatFeed.Source) throws {
         #expect(try covers([said(EventInputLabel.render(source: source, title: "t", body: "看 \(link)"))]))
     }
@@ -62,7 +62,7 @@ struct WebAddressLookupTests {
     @Test("web_search / web_fetch 做成的结果算;别的工具、失败的、搜索词里回显的不算")
     func results() throws {
         for tool in ["web_search", "web_fetch"] {
-            #expect(try covers(called(tool, result: "网址:\(link)")))
+            #expect(try covers(called(tool, result: "第一行\n网址:\(link)")))
             #expect(try !covers(called(tool, result: link, ok: false)))
         }
         #expect(try !covers(called("run_script", result: link)))

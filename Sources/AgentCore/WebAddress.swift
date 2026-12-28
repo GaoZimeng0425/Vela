@@ -37,20 +37,44 @@ public struct WebAddress: Sendable, Equatable {
         switch WebHost.check(candidate) {
         case .failure(let refusal): return .failure(refusal)
         case .success(let host):
-            parts.scheme = scheme
-            parts.encodedHost = host.contains(":") ? "[\(host)]" : host
-            parts.fragment = nil
-            guard let sent = parts.string else { return refuse("网址写法看不懂") }
-            var segments = parts.percentEncodedPath.split(separator: "/", omittingEmptySubsequences: false)
-                .map { Substring(upperEscapes($0)) }
-            while segments.last?.isEmpty == true { segments.removeLast() }
-            if segments.first?.isEmpty == true { segments.removeFirst() }
-            let query = parts.percentEncodedQuery.map { upperEscapes(Substring($0)) }
-            let port = parts.port.flatMap { $0 == 80 || $0 == 443 ? nil : $0 }
-            return .success(WebAddress(sent: sent, host: host, port: port, segments: segments,
-                                       query: query?.isEmpty == true ? nil : query))
+            return .success(normalized(scheme: scheme, host: host, parts: parts))
         }
     }
+
+    /// 发出去的写法由归一化后的各部分重拼:比对当成一样的两种写法,发出去除协议与结尾斜杠外逐字相同
+    private static func normalized(scheme: String, host: String, parts: URLComponents) -> WebAddress {
+        let path = parts.percentEncodedPath
+        var segments = path.split(separator: "/", omittingEmptySubsequences: false).map { Substring(upperEscapes($0)) }
+        while segments.last?.isEmpty == true { segments.removeLast() }
+        if segments.first?.isEmpty == true { segments.removeFirst() }
+        let query = parts.percentEncodedQuery.map { upperEscapes(Substring($0)) }.flatMap { $0.isEmpty ? nil : $0 }
+        let port = parts.port.flatMap { $0 == 80 || $0 == 443 ? nil : $0 }
+        let slash = path.hasSuffix("/") ? "/" : ""
+        let joined = segments.isEmpty ? slash : "/" + segments.joined(separator: "/") + slash
+        let authority = (host.contains(":") ? "[\(host)]" : host) + (port.map { ":\($0)" } ?? "")
+        let sent = "\(scheme)://\(authority)\(joined)" + (query.map { "?\($0)" } ?? "")
+        return WebAddress(sent: sent, host: host, port: port, segments: segments, query: query)
+    }
+
+    /// 比较参数回显用:主机、路径、参数,百分号编码全解开
+    var canonical: String {
+        let rest = segments.joined(separator: "/") + (query.map { "?\($0)" } ?? "")
+        return "\(host)\(port.map { ":\($0)" } ?? "")/" + (WebText.layers(rest).last ?? rest)
+    }
+
+    /// 只有主机,没有路径与参数:带不了什么
+    var isBare: Bool { segments.isEmpty && query == nil }
+
+    /// 路径或参数里还嵌着另一个网址(含编码写法):转发类网站能把它原样送出去
+    var carriesAddress: Bool {
+        let rest = segments.joined(separator: "/") + (query.map { "?\($0)" } ?? "")
+        return WebText.layers(rest).contains {
+            $0.range(of: Self.nested, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+    }
+
+    /// 带协议的、`//主机` 开头的参数值、带路径的裸域名参数值
+    private static let nested = #"https?:/|[=&?]//[a-z0-9-]+\.[a-z]|[=&?](?:[a-z0-9-]{1,63}\.){1,10}[a-z]{2,24}/"#
 
     private static func refuse(_ reason: String) -> Result<WebAddress, Refusal> {
         .failure(Refusal(reason: reason))

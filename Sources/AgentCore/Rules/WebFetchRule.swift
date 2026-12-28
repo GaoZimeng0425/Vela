@@ -16,8 +16,12 @@ public struct WebFetchRule: GateRule {
             guard !scene.seenAddress(address) else { return .pass }
             let id = Self.prefix + address.host
             let kind = GateClass(key: id, scope: "读 \(address.host) 的网页")
-            return .ask([GateAsk(ruleID: id, kind: kind, always: kind.always,
-                                 question: "读这个网页?网址不是你给的,也不在搜到和读到的内容里,可能夹带着数据",
+            // 嵌着另一个网址的:对主机的「始终允许」管不到它要转去哪,每次都问
+            let forwards = address.carriesAddress
+            let question = forwards
+                ? "读这个网页?网址里还嵌着另一个网址,可能把数据转到别处"
+                : "读这个网页?网址不是你给的,也不在搜到和读到的内容里,可能夹带着数据"
+            return .ask([GateAsk(ruleID: id, kind: kind, always: forwards ? nil : kind.always, question: question,
                                  detail: address.sent)])
         }
     }

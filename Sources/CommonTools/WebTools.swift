@@ -4,7 +4,9 @@ import WebAccess
 
 /// 网上拿回来的东西包起来交给模型:标明是资料,夹在两行相同的随机界符之间(原文伪造不出结束)
 enum ExternalContent {
-    static func wrap(_ text: String, from label: String) -> String {
+    static func wrap(_ foreign: String, from label: String) -> String {
+        // 外来文字里的 `⟦` 换掉:抄进别的工具参数会换出真值(同 EntryEventText.foreign)。界符在这之后生成
+        let text = String(String.UnicodeScalarView(foreign.unicodeScalars.map { $0 == "⟦" ? "〔" : $0 }))
         var marker: String
         repeat {
             marker = "⟦" + UUID().uuidString.prefix(8).lowercased() + "⟧"
@@ -86,6 +88,7 @@ public struct WebFetchTool: AgentTool {
             return .failure("现在没有可用的读网页服务,请用户在设置「联网」页选一家并填好要填的")
         }
         do {
+            await cache.sync(access.revision)
             let key = WebPageCache.Key(service: provider.serviceID, url: address.sent)
             let page: WebPage
             if let cached = await cache.page(key) {
@@ -129,6 +132,15 @@ public actor WebPageCache {
 
     public init(now: @escaping @Sendable () -> Date = { Date() }) {
         self.now = now
+    }
+
+    private var revision = 0
+
+    /// 设置或 key 变过:读过的页全丢
+    func sync(_ current: Int) {
+        guard current != revision else { return }
+        revision = current
+        entries = []
     }
 
     func page(_ key: Key) -> WebPage? {

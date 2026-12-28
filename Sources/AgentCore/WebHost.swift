@@ -21,7 +21,7 @@ enum WebHost {
             guard !isPrivate(v4: bytes) else { return refused }
             return .success(bytes.map(String.init).joined(separator: "."))
         }
-        let local = ["localhost", "local", "internal", "arpa"]
+        let local = ["localhost", "local", "internal", "arpa", "lan", "home", "corp", "localdomain"]
         guard labels.count > 1, labels.allSatisfy({ !$0.isEmpty }), !local.contains(String(labels[labels.count - 1])),
               host.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "." || $0 == "_") }) else {
             return refused
@@ -60,9 +60,12 @@ enum WebHost {
         let head = Array(bytes[0..<12])
         let mapped = head == [UInt8](repeating: 0, count: 10) + [0xFF, 0xFF]
         let nat64 = head == [0, 0x64, 0xFF, 0x9B] + [UInt8](repeating: 0, count: 8)
+        // 本地用的 NAT64 段整个算内网;`::ffff:0:a.b.c.d` 按里面的 IPv4 判
+        if Array(bytes[0..<6]) == [0, 0x64, 0xFF, 0x9B, 0, 1] { return true }
+        let translated = head == [UInt8](repeating: 0, count: 8) + [0xFF, 0xFF, 0, 0]
         // `::`、`::1` 与废弃的 IPv4 兼容写法都落在这里:前 96 位全零的一概按内网
         if head.allSatisfy({ $0 == 0 }) { return true }
-        if mapped || nat64 { return isPrivate(v4: Array(bytes[12..<16])) }
+        if mapped || translated || nat64 { return isPrivate(v4: Array(bytes[12..<16])) }
         if bytes[0] == 0x20 && bytes[1] == 0x02 { return isPrivate(v4: Array(bytes[2..<6])) }
         return false
     }

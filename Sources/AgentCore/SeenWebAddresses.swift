@@ -7,11 +7,33 @@ public struct SeenWebAddresses: Sendable {
 
     public init() {}
 
-    /// 记下这段文字里的网址(带协议的与裸域名写法)。`excluding` 里也有的不记
+    /// 记下这段文字里的网址(带协议的与裸域名写法)。`excluding` 是这次调用自己的参数:
+    /// 里面带着的网址(含编码、嵌着的),原样或接长了再出现都不记——那是模型拼的
     public mutating func add(_ text: String, excluding: String = "") {
-        let skipped = excluding.isEmpty ? [] : Self.addresses(in: excluding)
-        addresses += Self.addresses(in: text).filter { !skipped.contains($0) }
+        let echoed = excluding.isEmpty ? [] : Self.carried(in: excluding)
+        addresses += Self.addresses(in: text).filter { found in
+            echoed.isEmpty || !echoed.contains(where: found.canonical.hasPrefix)
+        }
     }
+
+    /// 参数里带着的网址:逐层解码,每层再从嵌着的协议头、参数值、路径各段往后认。只有主机的不算
+    private static func carried(in argument: String) -> [String] {
+        let pieces = WebText.layers(argument).flatMap { layer -> [Substring] in
+            var starts = [layer.startIndex]
+            var rest = layer.startIndex
+            while let scheme = layer.range(of: "https?://", options: [.regularExpression, .caseInsensitive],
+                                           range: rest..<layer.endIndex) {
+                starts.append(scheme.lowerBound)
+                rest = scheme.upperBound
+            }
+            starts += layer.indices.filter { "/=&?#".contains(layer[$0]) }.map { layer.index(after: $0) }
+            return starts.prefix(pieceLimit).map { layer[$0...].prefix(WebAddress.maxLength) }
+        }
+        return Set(pieces).flatMap { addresses(in: String($0)) }.filter { !$0.isBare }.map(\.canonical)
+    }
+
+    /// 一层里至多从这么多处往后认
+    private static let pieceLimit = 100
 
     public func covers(_ asked: WebAddress) -> Bool {
         addresses.contains { seen in
@@ -25,9 +47,11 @@ public struct SeenWebAddresses: Sendable {
     // 写死的式子,编不过属于程序错误
     // swiftlint:disable:next force_try
     private static let pattern = try! NSRegularExpression(
-        pattern: #"(?i)https?://[^\s<>"'`\\\x{3001}\x{3002}\x{FF0C}\x{FF1B}\x{FF1A}\x{FF01}\x{FF1F}\x{FF08}\x{FF09}【】「」『』《》]+|(?:[a-z0-9_-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#][a-z0-9\-._~:/?#\[\]@!$&()*+,;=%]*)?"#)
+        pattern: #"(?i)https?://[^\s<>"'`\\\x{3001}\x{3002}\x{FF0C}\x{FF1B}\x{FF1A}\x{FF01}\x{FF1F}\x{FF08}\x{FF09}【】「」『』《》]+|(?<![a-z0-9_.-])(?:[a-z0-9_-]{1,63}\.){1,32}[a-z]{2,63}(?::\d{1,5})?(?:[/?#][a-z0-9\-._~:/?#\[\]@!$&()*+,;=%]*)?"#)
 
     private static let trailing: Set<Character> = [".", ",", ";", ":", "!", "?", ")", "]", "}", "*", "_", "~", "|"]
+
+    private static let trailingLimit = 32
 
     static func addresses(in text: String) -> [WebAddress] {
         let range = NSRange(text.startIndex..., in: text)
@@ -44,9 +68,11 @@ public struct SeenWebAddresses: Sendable {
     /// 网址后面常粘着标点与中文:原样、到第一个非英文字符为止,两种各再一个个去掉结尾的标点
     private static func variants(of found: String) -> Set<String> {
         var result: Set<String> = []
-        for var candidate in [found, String(found.prefix(while: \.isASCII))] {
+        // 超长的先丢,不去一个个削结尾;削也有上限
+        for var candidate in [found, String(found.prefix(while: \.isASCII))] where candidate.count <= WebAddress.maxLength {
             result.insert(candidate)
-            while let last = candidate.last, trailing.contains(last) {
+            for _ in 0..<trailingLimit {
+                guard let last = candidate.last, trailing.contains(last) else { break }
                 candidate.removeLast()
                 result.insert(candidate)
             }
