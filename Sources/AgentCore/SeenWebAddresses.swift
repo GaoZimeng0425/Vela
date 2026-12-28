@@ -7,23 +7,31 @@ public struct SeenWebAddresses: Sendable {
 
     public init() {}
 
-    /// web_fetch 读成了:它自己那个网址算出现过(已经读过,再读不多带东西)。路径、参数里出现过的别家主机,
-    /// 结果里同主机的网址一律不记:数据能藏在主机名里,网站回显一下就出去了
+    /// web_fetch 读成了:它自己那个网址算出现过(已经读过,再读不多带东西)。路径、参数里出现过的主机,
+    /// 结果里同一个域(最后两段)的网址一律不记:数据能藏在主机名里,网站回显一下就出去了。
+    /// 和正在读的网址主机完全相同的照记
     public mutating func addFetch(of address: WebAddress, result: String) {
-        let foreign = Set(Self.mentioned(in: address.tail).hosts).subtracting([address.host])
+        let sites = Set(Self.mentioned(in: address.tail).hosts.map(Self.site))
         addresses.append(address)
-        addresses += Self.addresses(in: result).filter { !foreign.contains($0.host) }
+        addresses += Self.addresses(in: result).filter { $0.host == address.host || !sites.contains(Self.site($0.host)) }
     }
 
     /// 记下这段文字里的网址(带协议的与裸域名写法)。`excluding` 是模型拼的搜索词:里面带路径或参数的网址
-    /// (含编码、嵌着的)原样或接长了再出现都不记;只提到主机的,不记那个主机的「只有主机」写法
+    /// (含编码、嵌着的)原样或接长了再出现都不记;只提到主机的,不记同一个域的「只有主机」写法。搜索词超过上限的(web_search 现在直接拒,旧日志里可能有),结果整个不记
     public mutating func add(_ text: String, excluding: String = "") {
+        guard excluding.count <= WebAddress.maxLength else { return }
         let mentioned = excluding.isEmpty ? Mentioned(hosts: [], addresses: []) : Self.mentioned(in: excluding)
-        let hosts = Set(mentioned.hosts)
+        let sites = Set(mentioned.hosts.map(Self.site))
         let deep = Set(mentioned.addresses.filter { !$0.isBare }.map(\.canonical))
         addresses += Self.addresses(in: text).filter { found in
-            !(found.isBare && hosts.contains(found.host)) && !deep.contains(where: found.canonical.hasPrefix)
+            !(found.isBare && sites.contains(Self.site(found.host))) && !deep.contains(where: found.canonical.hasPrefix)
         }
+    }
+
+    /// 主机的最后两段。按整个主机比有缝:回显时加个转义,认出来的就是另一个主机。
+    /// co.uk、github.io 这类会多排除一些,只是多问
+    private static func site(_ host: String) -> String {
+        host.split(separator: ".").suffix(2).joined(separator: ".")
     }
 
     /// 参数里写到的主机与网址
@@ -53,8 +61,8 @@ public struct SeenWebAddresses: Sendable {
                 }
             }
         }
-        let found = urls.flatMap(variants(of:)).compactMap(address(written:))
-        let named = hosts.flatMap(variants(of:)).compactMap(address(written:))
+        let found = urls.flatMap(ends(of:)).compactMap(address(written:))
+        let named = hosts.flatMap(ends(of:)).compactMap(address(written:))
         return Mentioned(hosts: (named + found).map(\.host), addresses: found)
     }
 
@@ -101,6 +109,19 @@ public struct SeenWebAddresses: Sendable {
         let full = candidate.lowercased().hasPrefix("http") && candidate.contains("://")
             ? candidate : "https://" + candidate
         return try? WebAddress.check(full).get()
+    }
+
+    /// 参数里认出的串:结尾标点只分「原样」与「一次削净」(排除按前缀比,削净的那个盖得住中间的),
+    /// 不像结果里那样一个个削——重复的串后面跟一串点会很慢
+    private static func ends(of found: String) -> Set<String> {
+        var result: Set<String> = []
+        for candidate in [found, String(found.prefix(while: \.isASCII))] where candidate.count <= WebAddress.maxLength {
+            result.insert(candidate)
+            var end = candidate[...]
+            while let last = end.last, trailing.contains(last) { end = end.dropLast() }
+            result.insert(String(end))
+        }
+        return result
     }
 
     /// 网址后面常粘着标点与中文:原样、到第一个非英文字符为止,两种各再一个个去掉结尾的标点

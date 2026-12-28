@@ -65,6 +65,16 @@ struct WebToolsTests {
         #expect(!ToolRegistry().names.contains("web_search"))
     }
 
+    @Test("搜索词超过 2000 字直接拒并说原因,不发请求")
+    func oversizedQuery() async {
+        let provider = StubProvider("甲家")
+        let result = await search(WebSearchTool(access: StubAccess(provider)), String(repeating: "长", count: 2001))
+        #expect(!result.ok && result.detail.contains("2000"), "\(result.detail)")
+        #expect(provider.calls.isEmpty)
+        _ = await search(WebSearchTool(access: StubAccess(provider)), String(repeating: "长", count: 2000))
+        #expect(provider.calls.count == 1)
+    }
+
     @Test("结果包成外部内容,不回显搜索词;每次现问选中的是哪家")
     func searching() async {
         let first = StubProvider("甲家")

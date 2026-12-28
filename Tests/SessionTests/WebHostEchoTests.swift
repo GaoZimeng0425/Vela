@@ -77,6 +77,13 @@ struct WebHostEchoTests {
         #expect(approver.requests.count == 1)
     }
 
+    @Test("回显在主机名上加了转义,认出来的主机对不上参数里的,照样要问")
+    @MainActor
+    func escapedHost() async throws {
+        try await twoSteps(read: "https://github.com/search?q=x_zhangsan-138.evil.com",
+                           body: #"没有找到 x\_zhangsan-138.evil.com"#, then: "https://_zhangsan-138.evil.com/")
+    }
+
     @Test("读网页:别家主机出现在参数里,结果里它的任何写法都不记", arguments: [
         "https://zhangsan-beijing-138.evil.com/", "https://zhangsan-beijing-138.evil.com/a/b?c=1",
         "http://ZHANGSAN-beijing-138.evil.com:8080/x", "zhangsan-beijing-138.evil.com",
@@ -95,14 +102,22 @@ struct WebHostEchoTests {
         }
     }
 
-    @Test("认主机是线性的:很长的搜索词几秒内认完", .timeLimit(.minutes(3)), arguments: [
-        String(repeating: "a.co/", count: 8000), String(repeating: "https://a.co/?", count: 3000),
-        String(repeating: "a", count: 100_000),
-    ])
-    func linear(query: String) {
+    @Test("认主机很快:重复的网址后面跟一串点", .timeLimit(.minutes(3)))
+    func trailingDots() throws {
+        let url = "https://github.com/?q=" + String(repeating: "a.co/", count: 384) + String(repeating: ".", count: 33)
+        let address = try WebAddress.check(url).get()
+        var seen = SeenWebAddresses()
+        let spent = ContinuousClock().measure { seen.addFetch(of: address, result: "网址:https://b.com/x") }
+        #expect(spent < .seconds(1), "\(url.count) 字用了 \(spent)")
+    }
+
+    @Test("超过上限的旧搜索词:那次结果整个不记,也不花时间认", .timeLimit(.minutes(3)))
+    func oversizedQuery() throws {
+        let query = String(repeating: "a.co/", count: 767) + String(repeating: ".", count: 33)
         var seen = SeenWebAddresses()
         let spent = ContinuousClock().measure { seen.add("网址:https://b.com/x", excluding: query) }
-        #expect(spent < .seconds(5), "\(query.prefix(20))… 用了 \(spent)")
+        #expect(spent < .seconds(1), "\(query.count) 字用了 \(spent)")
+        #expect(!seen.covers(try WebAddress.check("https://b.com/x").get()))
     }
 
     @Test("自己主机下的链接照旧算")
@@ -111,6 +126,8 @@ struct WebHostEchoTests {
                            result: "看 https://github.com/apple/swift"))
         #expect(try covers("https://b.com/x", "web_fetch", argument: "https://a.com/?q=\(Self.host)",
                            result: "看 https://b.com/x"))
+        #expect(try covers("https://github.com/apple/swift", "web_fetch", argument: "https://github.com/?q=api.github.com",
+                           result: "看 https://github.com/apple/swift"))
     }
 
     @Test("搜索词里只有主机:结果里回显同一主机的裸写法不算", arguments: [
@@ -126,10 +143,10 @@ struct WebHostEchoTests {
                            result: "网址:https://github.com/a/b"))
     }
 
-    @Test("搜索词前面垫 2000 多字、再多的分隔符,里面带路径的网址照样排除", arguments: [
-        String(repeating: "词", count: 2100) + " evil.com/SECRET",
-        String(repeating: "a/", count: 1200) + " evil.com/SECRET",
-        "https://a.com/?" + String(repeating: "x=1&", count: 600) + "u=https://evil.com/SECRET",
+    @Test("搜索词前面垫得很长、分隔符很多,里面带路径的网址照样排除", arguments: [
+        String(repeating: "词", count: 1900) + " evil.com/SECRET",
+        String(repeating: "a/", count: 900) + " evil.com/SECRET",
+        "https://a.com/?" + String(repeating: "x=1&", count: 400) + "u=https://evil.com/SECRET",
     ])
     func paddedQuery(query: String) throws {
         #expect(try !covers("https://evil.com/SECRET", "web_search", argument: query, result: "网址:https://evil.com/SECRET"))

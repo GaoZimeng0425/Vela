@@ -35,6 +35,10 @@ public struct WebSearchTool: AgentTool {
     public func execute(_ call: ToolCall) async -> ToolResult {
         let query = call.string("query")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !query.isEmpty else { return .failure("web_search 缺少关键词 query") }
+        // 放行规则要认搜索词里写的网址,太长的认不起(同网址的上限)
+        guard query.count <= WebAddress.maxLength else {
+            return .failure("搜索词超过 \(WebAddress.maxLength) 字,没有发出去。缩短成几个关键词再搜")
+        }
         guard let provider = access.searchProvider() else {
             return .failure("现在没有可用的搜索服务,请用户在设置「联网」页选一家并填好要填的")
         }
