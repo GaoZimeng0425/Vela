@@ -230,7 +230,7 @@ public final class WorkerAgentRunner {
                           SystemPromptPart(name: "引用的 skill", text: skills)],
             maxSteps: maxSteps, inbox: inbox,
             compactor: compactor, modelName: modelName, checkpointPolicy: sessions.checkpointPolicy,
-            images: sessions.images, events: events)
+            images: sessions.images, events: events, persistedText: sessions.redacted)
         let outcome = await withRunScope(observesScreen: profile.observesScreen != .never, backgroundScripts: backgroundScripts) {
             await drive(loop, session, opening: opening, taskID: task.taskID)
         }

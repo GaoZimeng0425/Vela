@@ -551,7 +551,7 @@ public final class MainAgentRunner {
                              tools: executorChain(for: profile, tools: tools, screen: screen, session: session),
                              sensors: sensors(for: profile, screen: screen), systemParts: parts, maxSteps: maxSteps, inbox: inbox,
                              compactor: compactor, modelName: modelName, checkpointPolicy: sessions.checkpointPolicy,
-                             images: sessions.images, events: events)
+                             images: sessions.images, events: events, persistedText: sessions.redacted)
         let ending: ChatFeed.Ending
         let reason: String?
         do {

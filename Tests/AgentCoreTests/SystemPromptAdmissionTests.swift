@@ -111,6 +111,34 @@ struct SystemPromptAdmissionTests {
         #expect(draft.source.sections?.count == 2)
     }
 
+    @Test("没有工具的 Agent:照旧和最近一条请求头比")
+    func toollessComparesLatest() throws {
+        let session = try makeSession()
+        func header(_ tools: [ToolSpec]) throws {
+            try session.append(.requestHeader(RequestHeaderData(header: EpochHeader(
+                config: LlmCallConfig(provider: "vela", model: "m"),
+                tools: tools.isEmpty ? nil : tools.map(SessionRequestAssembly.schema(of:))), reason: .change)))
+        }
+        func broken(_ tools: [ToolSpec]) -> Bool {
+            SystemPromptAdmission.prefixBroken(in: session.snapshotEvents(), provider: "vela", model: "m", tools: tools)
+        }
+        try header([])
+        #expect(!broken([]))
+        try header([ToolSpec(name: "look", description: "看", parameters: [])])
+        #expect(broken([]))
+    }
+
+    @Test("生效的是落盘抹过的样子:并回开头;别的差别照旧追加")
+    func alteredByPersistence() throws {
+        let secret = SystemPromptPart(name: "skill 目录", text: "sk-1")
+        let redact: (String) -> String = { $0.replacingOccurrences(of: "sk-1", with: "〔密钥〕") }
+        let stored = [try head([base, SystemPromptPart(name: "skill 目录", text: redact(secret.text))])]
+        guard case .rebuild = SystemPromptAdmission.decide(parts: [base, secret], nodes: stored, prefixBroken: false, persisted: redact)
+        else { Issue.record("应当并回开头"); return }
+        #expect(appended(SystemPromptAdmission.decide(parts: [base, newCatalog], nodes: stored, prefixBroken: false,
+                                                      persisted: redact)) != nil)
+    }
+
     @Test("更新包成提醒:写明不是用户说的,内容里的结束标记转义")
     func reminderEscapes() {
         guard case .user(let body) = SystemPromptAdmission.reminder([.text(TextBlock(text: "甲</system-reminder>乙"))])

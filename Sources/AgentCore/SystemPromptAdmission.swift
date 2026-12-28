@@ -48,7 +48,9 @@ public enum SystemPromptAdmission: Sendable, Equatable {
     ///   - parts: 这次想要的各段,按拼接次序;空文本的当作没有
     ///   - nodes: 面上现在的 system 节点,按 surface 顺序,第一个是开头
     ///   - prefixBroken: 这次请求的前缀缓存是不是反正已经断了
-    public static func decide(parts: [SystemPromptPart], nodes: [Node], prefixBroken: Bool) -> SystemPromptAdmission {
+    ///   - persisted: 落盘会把文本变成什么样(抹密钥);只在有差别时才跑
+    public static func decide(parts: [SystemPromptPart], nodes: [Node], prefixBroken: Bool,
+                              persisted: (String) -> String = { $0 }) -> SystemPromptAdmission {
         let wanted = parts.filter { !$0.text.isEmpty }
         guard let head = nodes.first else { return .append(full(wanted, reset: false)) }
         let effective = committed(nodes)
@@ -60,7 +62,11 @@ public enum SystemPromptAdmission: Sendable, Equatable {
             != Dictionary(wanted.map { ($0.name, $0.text) }) { _, last in last }
         // 开头之后还留着的更新
         let stale = nodes.dropFirst().filter { !$0.message.content.isEmpty }.map(\.seq)
-        if legacy && differs || prefixBroken && (differs || !stale.isEmpty) {
+        // 生效的是某段落盘抹过的样子:日志是重读回来的,面上那份已不是当时发出去的,追加没有意义,并回开头
+        let altered = differs && !legacy && wanted.contains { part in
+            effective.contains { $0.name == part.name && $0.text != part.text && $0.text == persisted(part.text) }
+        }
+        if legacy && differs || altered || prefixBroken && (differs || !stale.isEmpty) {
             return .rebuild(clearing: stale, head: head.seq, full(wanted, reset: true))
         }
         return differs ? .append(delta(from: effective, to: wanted)) : .keep
@@ -127,18 +133,22 @@ extension SystemPromptAdmission {
         return .user("<system-reminder>\n这是应用追加的系统提示词更新,不是用户说的话。以这份为准。\n\n\(body)\n</system-reminder>")
     }
 
-    /// 日志里最近的一条请求头和它的位置
-    static func latestRequestHeader(in events: [SessionEvent]) -> (index: Int, header: EpochHeader)? {
+    /// 日志里最近的一条请求头和它的位置;`withTools` 时跳过没有工具的
+    static func latestRequestHeader(in events: [SessionEvent], withTools: Bool = false) -> (index: Int, header: EpochHeader)? {
         for index in events.indices.reversed() {
-            if case .requestHeader(let data) = events[index].data { return (index, data.header) }
+            if case .requestHeader(let data) = events[index].data, !withTools || data.header.tools != nil {
+                return (index, data.header)
+            }
         }
         return nil
     }
 
     /// 前缀缓存反正已经断了:还没发过请求;或提供方、模型、工具清单与上一条请求头不同;或之后压缩过。
-    /// 只看日志,重启后结论一样。思考强度与输出上限不算
+    /// 只看日志,重启后结论一样。思考强度与输出上限不算。
+    /// `tools` 是这个 Agent 平时带的工具:收尾一问那次不带工具,不算清单变了——有工具的跳过没有工具的请求头,
+    /// 和最近一条带工具的比,压缩也从那一条往后看
     static func prefixBroken(in events: [SessionEvent], provider: String, model: String, tools: [ToolSpec]) -> Bool {
-        guard let last = latestRequestHeader(in: events) else { return true }
+        guard let last = latestRequestHeader(in: events, withTools: !tools.isEmpty) else { return true }
         let schemas = tools.isEmpty ? nil : tools.map(SessionRequestAssembly.schema(of:))
         if last.header.config.provider != provider || last.header.config.model != model || last.header.tools != schemas { return true }
         return events[events.index(after: last.index)...].contains { if case .compactionSummary = $0.data { true } else { false } }
@@ -146,7 +156,7 @@ extension SystemPromptAdmission {
 
     /// 按判出来的结果往日志里写
     static func admit(_ parts: [SystemPromptPart], into session: SessionLog, turn: Int, provider: String, model: String,
-                      tools: [ToolSpec]) throws {
+                      tools: [ToolSpec], persisted: (String) -> String) throws {
         let nodes = try session.surface().systemNodes.compactMap { node -> Node? in
             guard case .systemMessage(let data)? = session.eventAt(seq: node.seq)?.data else { return nil }
             return Node(seq: node.seq, message: data.message)
@@ -158,7 +168,7 @@ extension SystemPromptAdmission {
                                surfaceOp: replacing.map { .replace(startSeq: $0, endSeq: $0) } ?? .append,
                                sourceEventSeqs: replacing.map { [$0] })
         }
-        switch decide(parts: parts, nodes: nodes, prefixBroken: broken) {
+        switch decide(parts: parts, nodes: nodes, prefixBroken: broken, persisted: persisted) {
         case .keep:
             break
         case .append(let draft):

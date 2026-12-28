@@ -101,6 +101,8 @@ public struct AgentLoop: Sendable {
     private let sensors: (any Sensing)?
     /// 系统提示词的各段;发出去的是日志面上开头那条,变了的段怎么进日志见 `SystemPromptAdmission`
     private let systemParts: [SystemPromptPart]
+    /// 落盘会把文本变成什么样(抹密钥):重读回来的系统提示词靠它认出来
+    private let persistedText: @Sendable (String) -> String
     /// 原地打转的门槛(ADR-0024 4.4 第 8 条):连着这么多步调用都没有执行就提前收口,结局 `stuck`。
     /// 数的人是挂在步边界上的空转识别(`SpinDetection`),不在循环里。
     /// 2026-12-16 起:被拦的调用以前与普通失败一样回喂、照扣一步,模型换问法重发能把 30 步全耗在被拦上
@@ -139,18 +141,21 @@ public struct AgentLoop: Sendable {
     /// - Parameters:
     ///   - session: 不在这里传;每次 `run(_:opening:)` 给一场会话。
     ///   - systemParts: 系统提示词的各段,依次直接相接;空文本的段当作没有。
+    ///   - persistedText: 会话落盘用的抹除器(`AgentSessions.redacted`);不落盘的照默认原样。
     ///   - events: 事件实例。不传 = 循环自己建一个、只挂内置挂钩(单独跑循环、测试用);
     ///     传了就由传的人按顺序注册好:然后是挂在点上的(请求尾部的状态块、重试策略、收尾一问、空转识别、一步多调用的规则)
     public init(
         model: any LanguageModel, tools: any ToolExecuting, sensors: (any Sensing)?, systemParts: [SystemPromptPart],
         maxSteps: Int? = nil, inbox: SessionCore.AgentInbox? = nil, compactor: any Compacting = NoCompaction(),
         modelName: String? = nil, providerName: String = "vela", checkpointPolicy: SessionCheckpointPolicy? = nil,
-        images: any SessionImageStoring = NoSessionImages(), events: LoopEvents? = nil
+        images: any SessionImageStoring = NoSessionImages(), events: LoopEvents? = nil,
+        persistedText: @escaping @Sendable (String) -> String = { $0 }
     ) {
         self.model = model
         self.tools = tools
         self.sensors = sensors
         self.systemParts = systemParts
+        self.persistedText = persistedText
         self.maxSteps = maxSteps.map { max(1, $0) }
         self.inbox = inbox
         self.compactor = compactor
@@ -173,12 +178,13 @@ public struct AgentLoop: Sendable {
         model: any LanguageModel, tools: any ToolExecuting, sensors: (any Sensing)?, system: String,
         maxSteps: Int? = nil, inbox: SessionCore.AgentInbox? = nil, compactor: any Compacting = NoCompaction(),
         modelName: String? = nil, providerName: String = "vela", checkpointPolicy: SessionCheckpointPolicy? = nil,
-        images: any SessionImageStoring = NoSessionImages(), events: LoopEvents? = nil
+        images: any SessionImageStoring = NoSessionImages(), events: LoopEvents? = nil,
+        persistedText: @escaping @Sendable (String) -> String = { $0 }
     ) {
         self.init(model: model, tools: tools, sensors: sensors,
                   systemParts: [SystemPromptPart(name: Self.systemPromptPartName, text: system)], maxSteps: maxSteps, inbox: inbox,
                   compactor: compactor, modelName: modelName, providerName: providerName, checkpointPolicy: checkpointPolicy,
-                  images: images, events: events)
+                  images: images, events: events, persistedText: persistedText)
     }
 
     /// 切换期间保留(ADR-0033 第 11.8 节):还没改写的调用方按旧签名建循环,带旧的两格收件口与「运行在账上的第一条序号」。
@@ -496,9 +502,10 @@ public struct AgentLoop: Sendable {
 
         /// 系统提示词对齐到各段(ADR-0026 第 22 节):开头能不动就不动,变了的段追加在末尾,前缀断了才并回开头。
         /// 一轮开头与每次拼请求时各对一次:一轮中途压缩过或工具清单变了也会并回。
-        func ensureSystemPrompt(specs: [ToolSpec]) throws {
+        /// 工具清单按平时那份看,收尾一问不带工具不算变了。
+        func ensureSystemPrompt() throws {
             try SystemPromptAdmission.admit(systemParts, into: session, turn: turn, provider: providerName, model: modelLabel,
-                                            tools: specs)
+                                            tools: tools.specs, persisted: persistedText)
         }
 
         /// 发出去的系统提示词:面上开头那条的正文。
@@ -596,7 +603,7 @@ public struct AgentLoop: Sendable {
 
         /// 拼一次请求:问「请求发出前」拿控制项,记下请求头与请求尾部。条目取自给模型的历史,尾部按请求尾部记录的拼法。
         func request(step number: Int, tail: StepTail, specs: [ToolSpec]) async throws -> ModelRequest {
-            try ensureSystemPrompt(specs: specs)
+            try ensureSystemPrompt()
             let history = try SessionRequestAssembly.history(of: session, images: images)
             let items = history.items
             let system = history.system ?? ""
@@ -905,7 +912,7 @@ public struct AgentLoop: Sendable {
         do {
             try await events.emit(RunDidStart(stepLimit: maxSteps))
             try put(.turnStart(TurnStartData(turn: turn)))
-            try ensureSystemPrompt(specs: tools.specs)
+            try ensureSystemPrompt()
             for input in opening { try await admit(input) }
 
             var ended: LoopOutcome?
