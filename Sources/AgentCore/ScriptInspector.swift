@@ -169,7 +169,7 @@ public struct ScriptInspector: Sendable {
                 return []
             }
             if !paths.isEmpty {
-                return paths.map { ScriptReference(candidates: [$0], directories: reference.directories, runner: reference.runner) }
+                return paths.map { ScriptReference(candidates: [$0], directories: reference.directories, runner: reference.runner, isLiteral: true) }
             }
         }
         return []

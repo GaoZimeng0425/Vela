@@ -40,6 +40,12 @@ struct ScriptFixture {
         "sp ace/clean.sh": clean, "sp ace/run.sh": "#!/bin/bash\n\"$(dirname \"$0\")/clean.sh\"\n",
         "sp ace/cd.sh": "#!/bin/bash\nDIR=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nbash \"$DIR/clean.sh\"\n",
         "node_modules/.bin/x.js": "require(\"fs\").rmSync(\"x\")\n",
+        // 没扩展名、后面跟着 -n / -c 的脚本
+        "run": clean, "deploy": clean, "app": "FileUtils.rm_rf(\"build\")\n",
+        // case 分支与数组里的通配符:旁边放着危险的 .sh,当成要跑就会读到
+        "cases/pick.sh": "#!/bin/bash\ncase \"$1\" in\n  *.sh) bash \"$1\";;\n  src/*)\n    echo src;;\nesac\n",
+        "cases/list.sh": "#!/bin/bash\nFILES=(\n  *.sh\n)\necho \"${FILES[@]}\"\n",
+        "cases/danger.sh": clean, "cases/src/danger.sh": clean,
     ]
 
     let home: String

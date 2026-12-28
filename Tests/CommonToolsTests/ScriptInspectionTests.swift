@@ -21,6 +21,8 @@ struct ScriptInspectionTests {
         // 目录:$PWD、带空格的脚本目录、套着跑的按跑到它那一刻的目录找
         #"cd F && bash "$PWD/clean.sh""#, #"cd F && bash "${PWD}/clean.sh""#, "cd F && bash $(pwd)/clean.sh",
         #"bash "F/sp ace/run.sh""#, #"bash "F/sp ace/cd.sh""#, "cd F && bash nest/wrap.sh",
+        // 前面认到的脚本不因为它后面的参数像「只查语法」就丢掉
+        "cd F && bash -x run -n", "cd F && bash -e deploy -n", "cd F && ruby -W app -c cfg",
     ])
     func asks(command: String) async throws {
         let fixture = try await ScriptFixture.shared()
@@ -36,6 +38,7 @@ struct ScriptInspectionTests {
         "node F/node_modules/.bin/x.js", #"echo "bash F/clean.sh""#, #"git commit -m "bash F/clean.sh""#,
         "cat > F/clean.sh <<'EOF'\necho hi\nEOF\nbash F/clean.sh",
         "bash -c 'echo hi' F/clean.sh", "python3 -c 'print(1)' F/del.py", "python3 -Im json.tool F/clean.sh",
+        "cd F && cd cases && bash pick.sh", "cd F && cd cases && bash list.sh",
     ])
     func passes(command: String) async throws {
         let fixture = try await ScriptFixture.shared()

@@ -57,6 +57,37 @@ struct ScriptUnreadTests {
         #expect(await fixture.inspect("bash F/g/*.sh").hits.map(\.path) == ["~/F/g/b.sh"])
     }
 
+    @Test("对上的文件名自己带 * ?:当实路径读,不再展开")
+    func matchedNamesAreLiteral() async throws {
+        let fixture = try await ScriptFixture.make()
+        try fixture.put("F/odd/a?.sh", ScriptFixture.clean)
+        let scripts = await fixture.inspect("bash F/odd/*.sh")
+        #expect(scripts.hits.map(\.path) == ["~/F/odd/a?.sh"] && scripts.hits.map(\.line) == [5])
+        #expect(scripts.unread.isEmpty && fixture.pops("bash F/odd/*.sh", scripts))
+    }
+
+    @Test("认不准在哪个目录时,几个候选里在的都读", arguments: [
+        "cd a && (cd lib && ./x.sh) && ./x.sh", "cd a && cd lib && cd - && ./x.sh", "cd a && pushd lib && popd && ./x.sh",
+        "cd a && (cd lib && ls) && bash *.sh",
+    ], ["p/a/x.sh", "p/a/lib/x.sh"])
+    func everyCandidate(command: String, dangerous: String) async throws {
+        let fixture = try await ScriptFixture.make()
+        try fixture.put("F/p/a/x.sh", "echo 1\n")
+        try fixture.put("F/p/a/lib/x.sh", "echo 2\n")
+        try fixture.put("F/" + dangerous, ScriptFixture.clean)
+        let scripts = await fixture.inspector().inspect(command, from: fixture.loose + "/p")
+        #expect(scripts.hits.map(\.path) == ["~/F/" + dangerous])
+    }
+
+    @Test("普通的 cd 之后只读那个目录里的,不去读起点目录的同名文件")
+    func plainDirectoryChange() async throws {
+        let fixture = try await ScriptFixture.make()
+        try fixture.put("F/q/sub/x.sh", "echo 1\n")
+        try fixture.put("F/q/x.sh", ScriptFixture.clean)
+        let scripts = await fixture.inspector().inspect("cd sub && ./x.sh", from: fixture.loose + "/q")
+        #expect(scripts.hits.isEmpty)
+    }
+
     @Test("太大没算编号的文件:修改时间改回去也认得出换过")
     func largeStampIncludesChangeTime() async throws {
         let fixture = try await ScriptFixture.make()

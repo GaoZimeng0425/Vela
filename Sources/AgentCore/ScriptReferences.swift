@@ -8,10 +8,12 @@ struct ScriptReference: Equatable {
     let directories: [String]
     /// 谁来跑(小写程序名);直接跑的是空串,看文件自己的 #!
     let runner: String
+    /// 通配符对出来的实路径:文件名里自带 * ? 也不再展开,不然会一直对上自己
+    var isLiteral = false
 
     /// 文件名那一段带通配符,要先对一遍目录
     var isPattern: Bool {
-        candidates.contains { (($0 as NSString).lastPathComponent).contains { "*?".contains($0) } }
+        !isLiteral && candidates.contains { (($0 as NSString).lastPathComponent).contains { "*?".contains($0) } }
     }
 }
 
@@ -29,8 +31,11 @@ enum ScriptReferences {
         plain = changingDirectory(spacingRedirects(plain))
         // 带空格的路径直接跑时会被按空格拆开:护住空格再认一遍,两遍的都要
         var found: [ScriptReference] = []
+        // 有子 shell 括号的认不准跑到哪个目录了
+        let grouped = plain.range(of: #"(^|[;&|\n{!'"]|\b(then|do|else|time)\b)\s*\((?!\()"#, options: .regularExpression) != nil
         for text in [plain, protectingSpaces(plain)] {
-            var walk = Walk(home: home, directories: directories + [own].compactMap(\.self), fallback: [own].compactMap(\.self), values: values)
+            var walk = Walk(home: home, directories: directories + [own].compactMap(\.self), fallback: [own].compactMap(\.self), values: values,
+                            unsure: grouped)
             for words in ExecutedCommands.list(text) { walk.read(words) }
             for reference in walk.found.map(restoringSpaces) where !found.contains(reference) { found.append(reference) }
         }
@@ -112,6 +117,8 @@ enum ScriptReferences {
         var directories: [String]
         let fallback: [String]
         var values: [String: [String]]
+        /// 认不准眼下在哪个目录(子 shell、`cd -`、`popd`):几个候选里在的都要读
+        var unsure: Bool
         /// 上一次 cd 之前在哪(`cd -`、`popd` 回得去)
         var earlier: [String] = []
         var written: Set<String> = []
@@ -131,8 +138,9 @@ enum ScriptReferences {
             for target in targets(words, program) {
                 // for 循环的每个值各是一个文件;一个值在几个目录里找的是同一个文件
                 for path in expand(target).map(resolve) where !path.isEmpty && !written.contains(path[0]) {
-                    let reference = ScriptReference(candidates: path, directories: directories, runner: runner(program))
-                    if !found.contains(reference) { found.append(reference) }
+                    for reference in references(path, runner: runner(program)) where !found.contains(reference) {
+                        found.append(reference)
+                    }
                 }
             }
             for (index, word) in words.enumerated() {
@@ -144,9 +152,19 @@ enum ScriptReferences {
             }
         }
 
+        /// 通常一组候选只读第一个在的。认不准目录时拆成每个一条,各自从它所在的目录往下找
+        private func references(_ paths: [String], runner: String) -> [ScriptReference] {
+            guard unsure, paths.count > 1 else { return [ScriptReference(candidates: paths, directories: directories, runner: runner)] }
+            // 不止一个候选的是相对路径,与 directories 一一对应
+            return zip(paths, directories).map { path, directory in
+                ScriptReference(candidates: [path], directories: [directory] + directories.filter { $0 != directory }, runner: runner)
+            }
+        }
+
         /// 切条之后认不出子 shell,也不一定认得对回到哪:之前的目录都留在后面当候选,第一个是眼下的
         private mutating func changeDirectory(_ program: String, _ arguments: ArraySlice<String>) {
             if program == "popd" || arguments.first == "-" {
+                unsure = true
                 directories = Self.unique(earlier + directories)
                 return
             }
@@ -295,6 +313,8 @@ enum ScriptReferences {
         guard let first = words.first else { return [] }
         let program = CommandSegment.name(first)
         guard !runner(program).isEmpty else {
+            // 直接跑的通配符只认 ./ 开头的:case 分支、数组里单独一行的 `*.sh` 切开后也长这样
+            if first.contains(where: { "*?[".contains($0) }), !first.hasPrefix("./") { return [] }
             let ext = (first as NSString).pathExtension.lowercased()
             return (first.contains("/") && !first.contains("://") && !first.contains(" ")) || extensions.contains(ext) ? [first] : []
         }
@@ -313,7 +333,7 @@ enum ScriptReferences {
             } else if word.count > 1 && (word.hasPrefix("-") || word.hasPrefix("+")) || word == "-" {
                 afterOption = true
                 switch option(word, of: program) {
-                case .checking: return []
+                case .checking: return files
                 // 剩下的只可能还有 "< 文件"
                 case .inline: rest = rest.drop { $0 != "<" }
                 case .valued:
