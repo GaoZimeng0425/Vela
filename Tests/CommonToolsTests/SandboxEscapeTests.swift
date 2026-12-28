@@ -98,7 +98,8 @@ struct SandboxEscapeTests {
         let git = "git -c user.name=t -c user.email=t@e -c commit.gpgsign=false -c core.hooksPath=/dev/null"
         let command = "cd \(home)/work && \(git) init -q && touch f && \(git) add f && \(git) commit -qm x "
             + "&& \(git) remote add origin /nowhere"
-        #expect(try await exit(command, writing: [home + "/work"]) == 0)
+        let result = try await runner().run(command: command, writeFolders: [home + "/work"], timeout: .seconds(20))
+        #expect(result.exitCode == 0, "\(result.output)")
     }
 
     @Test("只读打开受保护文件再用 fcntl 改它:报错")
