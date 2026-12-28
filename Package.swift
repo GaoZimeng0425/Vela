@@ -81,7 +81,7 @@ let package = Package(
         .target(name: "ShortcutsBridge", dependencies: ["ProcessRunner"]),
         .target(name: "ProcessRunner"),
         .target(name: "Provider", dependencies: ["AgentCore"]),
-        .target(name: "CommonTools", dependencies: ["AgentCore", "ShortcutsBridge", "ScreenContext", "ProcessRunner", "ComputerUse"]),
+        .target(name: "CommonTools", dependencies: ["AgentCore", "ShortcutsBridge", "ScreenContext", "ProcessRunner", "ComputerUse", "WebAccess"]),
         .target(name: "ComputerUse", dependencies: ["AgentCore"]),
         .target(name: "ScreenContext", dependencies: ["AgentCore"]),
         // 会话核心(ADR-0033):只追加的事件日志是唯一的事实,收件口、给模型的历史、界面都是它的投影。
@@ -149,7 +149,8 @@ let package = Package(
         .testTarget(name: "ProviderTests", dependencies: ["Provider", "AgentCore", "TestTempRoot"]),
         .testTarget(
             name: "CommonToolsTests",
-            dependencies: ["CommonTools", "ScreenContext", "AgentCore", "ProcessRunner", "ShortcutsBridge", "ComputerUse", "TestWaits", "TestTempRoot"]
+            dependencies: ["CommonTools", "ScreenContext", "AgentCore", "ProcessRunner", "ShortcutsBridge", "ComputerUse", "TestWaits", "TestTempRoot",
+                           "WebAccess"]
         ),
         .testTarget(name: "ScreenContextTests", dependencies: ["ScreenContext", "AgentCore", "TestWaits"]),
         .testTarget(name: "SessionCoreTests", dependencies: ["SessionCore", "TestWaits", "TestTempRoot"]),

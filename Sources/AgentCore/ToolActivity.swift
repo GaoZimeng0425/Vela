@@ -30,6 +30,8 @@ public enum ToolActivity {
         "stop_script": ("停后台命令", ["job"]),
         "look": ("看屏幕", ["question"]),
         "read_image": ("看图片", ["file"]),
+        "web_search": ("搜索网页", ["query"]),
+        "web_fetch": ("读网页", ["url"]),
         "list_apps": ("查应用", ["query"]),
         "open_app": ("打开应用", ["name"]),
         "quit_app": ("退出应用", ["name"]),

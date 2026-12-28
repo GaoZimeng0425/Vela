@@ -92,8 +92,13 @@ public struct GateScene: Sendable {
     /// 这次调用会按到的控件,由近到远(自己、上一级、上两级)。同步 AX,有预算;只有高危规则读
     public let controls: @Sendable () -> [GateControl]
 
+    /// 这个网址在这场会话里出现过没有(读网页的规则读);没接记录的按没出现过
+    public let seenAddress: @Sendable (WebAddress) -> Bool
+
     public init(bundleID: String? = nil, appName: String? = nil, appPID: pid_t? = nil,
-                controls: @escaping @Sendable () -> [GateControl] = { [] }) {
+                controls: @escaping @Sendable () -> [GateControl] = { [] },
+                seenAddress: @escaping @Sendable (WebAddress) -> Bool = { _ in false }) {
+        self.seenAddress = seenAddress
         self.bundleID = bundleID
         self.appName = appName
         self.appPID = appPID
