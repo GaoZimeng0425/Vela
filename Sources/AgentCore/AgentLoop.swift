@@ -99,7 +99,8 @@ public struct AgentLoop: Sendable {
     private let tools: any ToolExecuting
     /// 每步发请求前的屏幕观察;nil = 不观察(profile 不看屏幕),这一步不追加观察。按需看的在 `Sensing.isDue` 里答
     private let sensors: (any Sensing)?
-    private let system: String
+    /// 系统提示词的各段;发出去的是日志面上开头那条,变了的段怎么进日志见 `SystemPromptAdmission`
+    private let systemParts: [SystemPromptPart]
     /// 原地打转的门槛(ADR-0024 4.4 第 8 条):连着这么多步调用都没有执行就提前收口,结局 `stuck`。
     /// 数的人是挂在步边界上的空转识别(`SpinDetection`),不在循环里。
     /// 2026-12-16 起:被拦的调用以前与普通失败一样回喂、照扣一步,模型换问法重发能把 30 步全耗在被拦上
@@ -132,13 +133,16 @@ public struct AgentLoop: Sendable {
 
     /// 模型名没给时记进日志的占位:请求头的提供方与模型不能是空的。
     public static let unspecifiedModel = "unspecified"
+    /// 只给一整段系统提示词(`system:`)时这一段的名字
+    public static let systemPromptPartName = "系统提示词正文"
 
     /// - Parameters:
     ///   - session: 不在这里传;每次 `run(_:opening:)` 给一场会话。
+    ///   - systemParts: 系统提示词的各段,依次直接相接;空文本的段当作没有。
     ///   - events: 事件实例。不传 = 循环自己建一个、只挂内置挂钩(单独跑循环、测试用);
     ///     传了就由传的人按顺序注册好:然后是挂在点上的(请求尾部的状态块、重试策略、收尾一问、空转识别、一步多调用的规则)
     public init(
-        model: any LanguageModel, tools: any ToolExecuting, sensors: (any Sensing)?, system: String,
+        model: any LanguageModel, tools: any ToolExecuting, sensors: (any Sensing)?, systemParts: [SystemPromptPart],
         maxSteps: Int? = nil, inbox: SessionCore.AgentInbox? = nil, compactor: any Compacting = NoCompaction(),
         modelName: String? = nil, providerName: String = "vela", checkpointPolicy: SessionCheckpointPolicy? = nil,
         images: any SessionImageStoring = NoSessionImages(), events: LoopEvents? = nil
@@ -146,7 +150,7 @@ public struct AgentLoop: Sendable {
         self.model = model
         self.tools = tools
         self.sensors = sensors
-        self.system = system
+        self.systemParts = systemParts
         self.maxSteps = maxSteps.map { max(1, $0) }
         self.inbox = inbox
         self.compactor = compactor
@@ -162,6 +166,19 @@ public struct AgentLoop: Sendable {
             CallRule(own)
             self.events = own
         }
+    }
+
+    /// 系统提示词只有一整段的写法
+    public init(
+        model: any LanguageModel, tools: any ToolExecuting, sensors: (any Sensing)?, system: String,
+        maxSteps: Int? = nil, inbox: SessionCore.AgentInbox? = nil, compactor: any Compacting = NoCompaction(),
+        modelName: String? = nil, providerName: String = "vela", checkpointPolicy: SessionCheckpointPolicy? = nil,
+        images: any SessionImageStoring = NoSessionImages(), events: LoopEvents? = nil
+    ) {
+        self.init(model: model, tools: tools, sensors: sensors,
+                  systemParts: [SystemPromptPart(name: Self.systemPromptPartName, text: system)], maxSteps: maxSteps, inbox: inbox,
+                  compactor: compactor, modelName: modelName, providerName: providerName, checkpointPolicy: checkpointPolicy,
+                  images: images, events: events)
     }
 
     /// 切换期间保留(ADR-0033 第 11.8 节):还没改写的调用方按旧签名建循环,带旧的两格收件口与「运行在账上的第一条序号」。
@@ -477,20 +494,18 @@ public struct AgentLoop: Sendable {
             return LoopAborted(reason: classed.reason, underlying: classed.underlying)
         }
 
-        /// 系统提示词占 surface 第 0 位:本场会话的第一条;变了就替换第 0 位。
-        func ensureSystemPrompt() throws {
-            let message = SystemMessage(id: UUID().uuidString, content: [.text(TextBlock(text: system))],
-                                        source: SystemPromptMessageSource())
-            let surface = try session.surface()
-            let nodes = surface.nodes
-            if let head = nodes.first, case .systemMessage(let data)? = session.eventAt(seq: head)?.data {
-                if SessionRequestAssembly.text(of: data.message.content) == system { return }
-                try put(.systemMessage(SystemMessageData(turn: turn, step: 0, message: message)),
-                        surfaceOp: .replace(startSeq: head, endSeq: head), sourceEventSeqs: [head])
-                return
-            }
-            // 第 0 位还不是系统消息(本场会话第一次开轮):追加就是第 0 位
-            try put(.systemMessage(SystemMessageData(turn: turn, step: 0, message: message)), surfaceOp: .append)
+        /// 系统提示词对齐到各段(ADR-0026 第 22 节):开头能不动就不动,变了的段追加在末尾,前缀断了才并回开头。
+        /// 一轮开头与每次拼请求时各对一次:一轮中途压缩过或工具清单变了也会并回。
+        func ensureSystemPrompt(specs: [ToolSpec]) throws {
+            try SystemPromptAdmission.admit(systemParts, into: session, turn: turn, provider: providerName, model: modelLabel,
+                                            tools: specs)
+        }
+
+        /// 发出去的系统提示词:面上开头那条的正文。
+        func systemHead() -> String {
+            guard let node = try? session.surface().systemNodes.first,
+                  case .systemMessage(let data)? = session.eventAt(seq: node.seq)?.data else { return "" }
+            return SessionRequestAssembly.text(of: data.message.content)
         }
 
         /// 请求头(ADR-0024 4.8 第 9 条):每个会话的第一条请求、配置或工具清单变了、最近一次压缩成功之后的第一次请求,各记一条。
@@ -504,15 +519,13 @@ public struct AgentLoop: Sendable {
                     ? LlmCallConfigAdapterDefaults(reasoningEffort: hasEffort ? true : nil, maxTokens: hasMax ? true : nil) : nil,
                 tools: specs.isEmpty ? nil : specs.map(SessionRequestAssembly.schema(of:)))
             let log = session.snapshotEvents()
-            guard let last = log.lastIndex(where: { if case .requestHeader = $0.data { return true }; return false }) else {
+            guard let last = SystemPromptAdmission.latestRequestHeader(in: log) else {
                 try put(.requestHeader(RequestHeaderData(header: header, reason: .initial)))
                 try put(.requestContext(RequestContext(provider: providerName, model: modelLabel)))
                 return
             }
-            let summarized = log[log.index(after: last)...].contains { if case .compactionSummary = $0.data { return true }; return false }
-            let same: Bool
-            if case .requestHeader(let data) = log[last].data { same = data.header == header } else { same = false }
-            if same, !summarized { return }
+            let summarized = log[log.index(after: last.index)...].contains { if case .compactionSummary = $0.data { return true }; return false }
+            if last.header == header, !summarized { return }
             try put(.requestHeader(RequestHeaderData(header: header, reason: summarized ? .series : .change,
                                                      startsSeries: summarized ? true : nil)))
         }
@@ -583,8 +596,10 @@ public struct AgentLoop: Sendable {
 
         /// 拼一次请求:问「请求发出前」拿控制项,记下请求头与请求尾部。条目取自给模型的历史,尾部按请求尾部记录的拼法。
         func request(step number: Int, tail: StepTail, specs: [ToolSpec]) async throws -> ModelRequest {
+            try ensureSystemPrompt(specs: specs)
             let history = try SessionRequestAssembly.history(of: session, images: images)
             let items = history.items
+            let system = history.system ?? ""
             let asked = RequestWillSend(step: number, request: ModelRequest(system: system, items: items, tools: specs, runtimeContext: tail.text),
                                         controls: RequestControls())
             let controls = try await events.emit(asked)
@@ -691,13 +706,16 @@ public struct AgentLoop: Sendable {
             let specs = wrapping ? [] : tools.specs
             // 这一步看不看屏幕,一步只问一次
             let due: (any Sensing)? = if let sensors, await sensors.isDue() { sensors } else { nil }
-            let envelope = RequestEnvelope(system: system, tools: specs, runtimeContext: tail.text,
-                                           runFirstSeq: runFirstSeq, observes: due != nil)
+            // 每次用时现算:压缩之后开头可能被并过,不能留旧值
+            func envelope() -> RequestEnvelope {
+                RequestEnvelope(system: systemHead(), tools: specs, runtimeContext: tail.text,
+                                runFirstSeq: runFirstSeq, observes: due != nil)
+            }
 
             /// 一次尝试。重试不再问步边界:收口、追加条目、尾部加话一步只算一次,空转识别也不会把上一步重数一遍
             func attempt(_ tryNumber: Int) async throws -> StepEnd {
-                if try await events.emit(CompactionWillRun(step: number, envelope: envelope)) != .skipCompaction {
-                    _ = await compact(.stepBoundary, envelope)
+                if try await events.emit(CompactionWillRun(step: number, envelope: envelope())) != .skipCompaction {
+                    _ = await compact(.stepBoundary, envelope())
                 }
                 try checkCancellation()
                 if !wrapping { try await readSteer() }
@@ -726,7 +744,7 @@ public struct AgentLoop: Sendable {
                         // 接口报上下文超长(ADR-0024 4.8 第 3 条):强制压缩一次再重发一次(强制压缩不问「压缩之前」);
                         // 给模型的历史没变(压不出东西、或摘要在退避中)就不白发,重发仍超长也不再来——都按模型出错收尾。
                         // 上下文超长不算「请求出错后」,不问重试(ADR-0026 4.1)
-                        guard !resent, await compact(.contextOverflow, envelope) else {
+                        guard !resent, await compact(.contextOverflow, envelope()) else {
                             throw LoopAborted(reason: LoopAborted.modelErrorReason, underlying: overflow)
                         }
                         try Task.checkCancellation()
@@ -887,7 +905,7 @@ public struct AgentLoop: Sendable {
         do {
             try await events.emit(RunDidStart(stepLimit: maxSteps))
             try put(.turnStart(TurnStartData(turn: turn)))
-            try ensureSystemPrompt()
+            try ensureSystemPrompt(specs: tools.specs)
             for input in opening { try await admit(input) }
 
             var ended: LoopOutcome?

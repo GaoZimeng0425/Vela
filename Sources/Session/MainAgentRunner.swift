@@ -541,12 +541,12 @@ public final class MainAgentRunner {
         let profile = self.profile
         let tools = self.tools
         await tools.prepare()
-        let system = await systemPrompt(for: profile, tools: tools)
+        let parts = await systemPrompt(for: profile, tools: tools)
         let screen = await beginScreen(for: profile)
         defer { endScreen(screen) }
         let loop = AgentLoop(model: model,
                              tools: executorChain(for: profile, tools: tools, screen: screen, session: session),
-                             sensors: sensors(for: profile, screen: screen), system: system, maxSteps: maxSteps, inbox: inbox,
+                             sensors: sensors(for: profile, screen: screen), systemParts: parts, maxSteps: maxSteps, inbox: inbox,
                              compactor: compactor, modelName: modelName, checkpointPolicy: sessions.checkpointPolicy,
                              images: sessions.images, events: events)
         let ending: ChatFeed.Ending
@@ -642,15 +642,19 @@ public final class MainAgentRunner {
         profile.toolNames.map { AllowlistedTools(inner: tools, names: $0) } ?? tools
     }
 
-    /// 这一轮的系统提示词:配置里的那份 + 整篇引用的 skill + (挂了 MCP server)一段说明 + (工具清单里有 load_skill)skill 目录。
-    /// 后两段各自跟着配置与工具清单走,没有就不接——不写配置时与以前逐字相同。
-    /// 目录变了系统提示词跟着变,请求配置按「配置变了」重记一条(ADR-0024 4.8 第 9 条)
-    func systemPrompt(for profile: AgentProfile, tools: any ToolExecuting) async -> String {
-        var text = WorkerPrompts.fitting(profile.systemPrompt, toolNames: tools.specs.map(\.name))
-        if !profile.skillNames.isEmpty { text += await skillText(profile.skillNames) }
-        if !profile.mcpServers.isEmpty { text += MainAgentPrompt.mountedNote }
-        if tools.specs.contains(where: { $0.name == MainAgentToolName.loadSkill }) { text += await skillCatalog?.render() ?? "" }
-        return text
+    /// 这一轮的系统提示词各段:配置里的那份、整篇引用的 skill、(挂了 MCP server)一段说明、(工具清单里有 load_skill)skill 目录。
+    /// 后两段各自跟着配置与工具清单走,没有就是空段——不写配置时发出去的与以前逐字相同。
+    /// 哪段变了只追加那一段,开头不动(ADR-0026 第 22 节)
+    func systemPrompt(for profile: AgentProfile, tools: any ToolExecuting) async -> [SystemPromptPart] {
+        let base = WorkerPrompts.fitting(profile.systemPrompt, toolNames: tools.specs.map(\.name))
+        let skills = profile.skillNames.isEmpty ? "" : await skillText(profile.skillNames)
+        let mounted = profile.mcpServers.isEmpty ? "" : MainAgentPrompt.mountedNote
+        let loadsSkills = tools.specs.contains { $0.name == MainAgentToolName.loadSkill }
+        let catalog = loadsSkills ? await skillCatalog?.render() ?? "" : ""
+        return [SystemPromptPart(name: AgentLoop.systemPromptPartName, text: base),
+                SystemPromptPart(name: "引用的 skill", text: skills),
+                SystemPromptPart(name: "MCP 说明", text: mounted),
+                SystemPromptPart(name: "skill 目录", text: catalog)]
     }
 
     // MARK: - 界面态
