@@ -257,7 +257,8 @@ final class AppEnvironment: ObservableObject {
             foreground: .live(target: actionTarget),
             background: LiveBackgroundActions(),
             appScreenshot: { await screenCapturer.screenshot(ofApp: $0) },
-            shown: shownApp)
+            shown: shownApp,
+            web: { WebSettings().provider(for: $0) }) // 联网(ADR-0048):每次调用现读选了哪家
         // 参数里的引用在门控里面、动手前一刻换成真值(挂上来的 MCP 工具由 MCPMounting 同样包一层)
         // 没有能看图的模型时 look / read_image 从目录里拿掉;设置里配上了下一次开工就有
         let workerTools = SecretResolvingTools(inner: models.gated(toolRegistry), masker: secrets)
@@ -436,6 +437,8 @@ final class AppEnvironment: ObservableObject {
             inner: ScreenSensor(snapshot: { await snapshotter.capture() },
                                 screenshot: { [pointingScreenshots] in await pointingScreenshots.take() }),
             masker: secrets) // 入账之前就换,会话记录里也没有真值
+        // 跑脚本文件前先看内容(ADR-0025 第 9 节);那一行上卡前把密钥换成引用
+        let scriptInspector = ScriptInspector.live { await secrets.mask($0, bulk: true) }
         // 用电脑的那一套:主 Agent 与干活 Agent 同一份接线(ADR-0037)。屏幕占用登记全机只有这一个
         let desktop = DesktopAccess(
             sensors: workerSensors, context: contextState,
@@ -451,7 +454,8 @@ final class AppEnvironment: ObservableObject {
             landingControls: { actionTarget.controls(for: $0, elements: snapshotter) },
             onForeground: { event in // 前台开始用、用完了告诉用户
                 Task { @MainActor in ForegroundNotice.report(event, status: statusArbiter, feed: chatFeed) }
-            })
+            },
+            inspectScripts: { await scriptInspector.inspect($0, from: $1 ? scriptInspector.home : nil) })
         // 后台命令(ADR-0039):每件任务、主 Agent 的每一轮各一份登记处,run_script 放后台的命令记在这里,结束时全部终止
         let makeScripts: @Sendable () -> any BackgroundScripting = {
             ScriptJobs(runner: SecretScripts(masker: secrets, shell: ShellScriptRunner(announce: scriptSandboxAnnounce)))
@@ -478,7 +482,8 @@ final class AppEnvironment: ObservableObject {
                 mountHooks: { events in await hooks.mount(events) },
                 backgroundScripts: makeScripts,
                 drivesScreen: desktop.drivesScreen, landingPID: desktop.landingPID, shown: desktop.shown,
-                landingControls: desktop.landingControls, onForeground: desktop.onForeground)
+                landingControls: desktop.landingControls, onForeground: desktop.onForeground,
+                inspectScripts: desktop.inspectScripts)
         }
         let workers = workerProfiles.map(makeWorker)
         // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)
@@ -510,7 +515,7 @@ final class AppEnvironment: ObservableObject {
         }
         self.plugins = plugins
         pluginSettings = PluginSettingsModel(plugins: plugins)
-        // 主 Agent 的工具目录:挂了插件的,插件动作接在它本机那几个前面(换配置时照这个重算)
+        // 主 Agent 的工具目录:挂了插件的,发事件、查事件两个工具接在它本机那几个前面(换配置时照这个重算)
         let mainCatalog: @MainActor (AgentProfile) -> any ToolExecuting = { profile in
             plugins.tools(for: profile, local: mainLocal, caller: .main, handle: { mainTools.currentHandle })
         }

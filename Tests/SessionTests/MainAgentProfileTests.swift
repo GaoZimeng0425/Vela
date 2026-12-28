@@ -224,12 +224,24 @@ struct MainAgentProfileTests {
         #expect(notices(feed) == ["已取消:放行被拒"])
     }
 
+    @Test("只读规划档:查能发哪些事件照常,不弹放行")
+    func readOnlyListsEvents() async {
+        let permissions = PermissionState()
+        permissions.setMode(.readOnly)
+        let model = ControlledModel([ControlledModel.call(EventTools.list, id: "c1"), ControlledModel.say("好")])
+        let tools = RecordingTools([EventTools.list])
+        let main = make(model, tools: tools, permissions: permissions)
+        main.receive(typed(1))
+        await settle(main)
+        #expect(tools.executed == [EventTools.list])
+    }
+
     @Test("只读规划档:挂着的 MCP 工具与插件动作调不了、也不弹放行,动作选了直接允许也一样;自己的工具照常",
-          arguments: ["mcp__pulse__why", "mcp__plugin_box__send"])
+          arguments: ["mcp__pulse__why", EventTools.send])
     func readOnlyBlocksMCP(tool: String) async {
         let permissions = PermissionState()
         permissions.setMode(.readOnly)
-        permissions.choose(.allow, for: "mcp-tool:plugin_box/send")
+        permissions.choose(.allow, for: "plugin-action:box/send")
         let model = ControlledModel([ControlledModel.call(tool, id: "c1"), ControlledModel.call("save_note", ["text": "记住"], id: "c2"),
                                      ControlledModel.say("好")])
         let tools = RecordingTools([tool, "save_note"])

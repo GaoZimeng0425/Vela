@@ -8,7 +8,7 @@
 
 ## 一句话
 
-单个菜单栏进程（ADR-0002），代码按「能力适配器」拆成 **20 个库 + 1 个可执行**（ADR-0001 / ADR-0022）：**组装根 → 会话编排层 → 能力模块 → 内核**，依赖单向；产品路径上只有 `AppEnvironment` 认识具体实现，只有 `AgentLoop` 跑决策循环，只有 `SessionCoordinator` 管并发。
+单个菜单栏进程（ADR-0002），代码按「能力适配器」拆成 **21 个库 + 1 个可执行**（ADR-0001 / ADR-0022）：**组装根 → 会话编排层 → 能力模块 → 内核**，依赖单向；产品路径上只有 `AppEnvironment` 认识具体实现，只有 `AgentLoop` 跑决策循环，只有 `SessionCoordinator` 管并发。
 
 ## 一、模块分层与依赖
 
@@ -47,6 +47,7 @@ flowchart TD
         SCREEN["ScreenContext<br/>AX 快照 / ref 表<br/>截图 / 点位解析"]
         BRIDGE["ShortcutsBridge → ProcessRunner<br/>有界子进程运行"]
         MCPB["MCPServer<br/>MCP 客户端:自管 server 进程 + 官方 SDK"]
+        WEB["WebAccess<br/>搜索与读网页:五家服务各一个适配器"]
     end
 
     subgraph REMOTE["对外服务(ADR-0036):自带网络地基,不依赖任何 Vela 模块"]
@@ -130,6 +131,7 @@ flowchart TD
 | `ScreenContext` | 屏幕感知 | AgentCore | `AXSnapshotter`、`ScreenCaptureKitCapturer`、`FrontmostTracker` |
 | `ShortcutsBridge` | 快捷指令桥 | ProcessRunner | `CLIShortcutsRunner` |
 | `ProcessRunner` | 有界子进程 | — | `BoundedWait`、`SystemProcess` |
+| `WebAccess` | 搜索与读网页(ADR-0048):一个接口、Parallel / Firecrawl / Exa / Tavily / RustXNG 五家适配器 | —（只依赖 Foundation） | `WebProvider`、`WebService` |
 
 外部依赖原有四个：`KeyboardShortcuts`（热键）、`swift-markdown-ui`（对话窗口的 markdown 渲染）、`GRDB`（事件日志库，只有 `EventCore` 用）与 MCP 官方 `swift-sdk`(0.12.1,只有 `MCPServer` 用;连带 swift-system、swift-log 与 HTTP 传输用的 eventsource / swift-nio)。测试目标另用 `swift-syntax`(解析源码,扫出写死的样式数值,ADR-0029;只给测试)。手机遥控(ADR-0036)另带 grpc 与 NIO 全家:`grpc-swift-2`、`grpc-swift-nio-transport`、`grpc-swift-protobuf`、`swift-protobuf`、`swift-nio`(全部锁死版本),只有 `RemoteBridgeProto` 与 `RemoteBridge` 用。
 
@@ -194,6 +196,7 @@ sequenceDiagram
 | 决策模型 | `Provider.OpenAICompatibleClient` | OpenAI 兼容 SSE；大脑与视觉两个实例；状态块 `<vela:ctx>` 走 `runtimeContext` 沉到请求尾部（前缀缓存） |
 | 感知 | `ScreenContext.AXSnapshotter` + `Session.ScreenSensor` | 每轮重采 AX 快照，可交互元素带稳定 `[eN]`；截图只在 `look` 时按需 |
 | 工具 | `CommonTools.ToolRegistry` + `Vela.CombinedTools` | 9 个动作工具 + `wait_script`、`stop_script`(等、停 `run_script` 放后台的命令,ADR-0039)+ `find_control` + `look`；工具失败用 `ToolResult.failure` 表达，只有中止才抛错。干活 Agent 开工前先让工具目录就绪(`prepare()`):挂了 MCP server 的,内建目录后面接上它的 `mcp__<server>__<tool>` |
+| 联网 | `CommonTools.WebSearchTool` / `WebFetchTool` + `WebAccess` + `Vela.WebSettings` | 设置「联网」页给搜索与读网页各选一家(key 在钥匙串每家一条),每次调用现读;失败不换别家;长网页分页;都不问(ADR-0048) |
 | 门控 | `AgentCore.GateChain` + `GatedExecutor` + `TaskCardApprover` | 一条有序规则链,一次调用合成一张卡:终端回车 / 注销 / ⌘Q / `quit_app` / `run_shortcut` / `read_image` / `run_script`(命令按删除覆盖、提权改系统、改写远端、外传碰凭据、看不清、操作别的应用归类;改 Vela 自己的偏好与脚本点名 Vela 直接拒) / 终端里打危险命令 / MCP 工具(模型编出来的工具名不弹审批;ADR-0018) / 高危控件与快捷键(发消息、删除、付款;放行后界面变了不执行) / 用前台。卡上是拒绝、始终允许、允许:高危的(发送、删除、付款、改系统、往外传这一类)每次都问、没有「始终允许」,前台被拒记到这场对话结束、任务不中止,其余拒绝 = 该任务失败(ADR-0024 4.2 第 6 条)。放行挂在任务名下(主 Agent 的挂在主 Agent 名下,ADR-0037),对话窗口的审批卡、任务面板的任务卡、恰好一件在等时的状态浮窗与手机都答得了,30 分钟没人处理按拒绝。前台开始用与用完了,浮窗说一句,用过的在对话里留一行(ADR-0025 第 9 节) |
 | 权限档与「始终允许」 | `AgentCore.PermissionState` + `CommandTables` + `Vela.PermissionOptions` | 三档(只读规划 / 标准 / 自动放行),对话窗口上现选,重启后仍是上次选的;哪种来源开的轮与任务都按它(2026-12-24 用户定);「始终允许」按类记进 `~/.vela/always-allow.json`,带指纹,被外部改过的整份不加载;设置页可撤销,同一页的「这场对话里」列出这场对话里让用与被拒的前台,也可撤销(ADR-0025) |
 | 用户 agent 配置 | `Vela.AgentProfileStore` + `Session.AgentProfile` | `~/.vela/agents/<id>.json` 一种干活 Agent 一个文件,同名覆盖内建的(`desktop`、`rewrite`),写了的字段换掉、没写的沿用;同一个目录里的 `main.json` 是主 Agent 的配置(同一个格式,内建的默认不挂 MCP、不整篇引用 skill,`observesScreen` / `usesScreen` / `maxConcurrent` 在它里面写了算错;换配置下一轮生效,ADR-0037);内建的加用户的一起进默认路由表(每种一个节点、三条路由)与主 Agent 能派的清单;每个文件配这种 agent 的系统提示词、能用哪些工具、引用哪些 skill、挂载哪些 MCP server;启动时读一次,运行中用 /reload 重新读,在跑的任务用开工时那份跑完(ADR-0031);坏文件不采用并提示(ADR-0016 第 1 条) |

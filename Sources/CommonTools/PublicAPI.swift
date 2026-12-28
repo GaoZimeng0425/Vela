@@ -3,6 +3,7 @@ import ComputerUse
 import Foundation
 import ScreenContext
 import ShortcutsBridge
+import WebAccess
 
 // MARK: - 工具协议(值类型 ToolCall/ToolResult/ToolParam 定义在 AgentCore)
 
@@ -49,7 +50,7 @@ public struct ToolRegistry: ToolExecuting {
     }
 
     /// 全家桶(真机装配入口):九个动作工具 + wait_script 与 stop_script(等、停 run_script 放后台的命令)+ 可选的 look 与 read_image
-    /// (给了视觉模型才有)与 find_control(给了查询器才有)。
+    /// (给了视觉模型才有)与 find_control(给了查询器才有),web_search 与 web_fetch(给了联网才有)。
     /// 元素操作按 ref 走 `elements`(与传感器共享同一快照器);
     /// 全选/删除选中 = press_key cmd+a / delete;读窗口/找元素 = 每轮屏幕观察自带。
     public init(
@@ -69,7 +70,8 @@ public struct ToolRegistry: ToolExecuting {
         frontmostPID: (@Sendable () async -> pid_t?)? = nil,
         pointOwnerPID: (@Sendable (CGPoint) -> pid_t?)? = nil,
         windowCovers: (@Sendable (pid_t, CGPoint) -> Bool)? = nil,
-        shown: ShownMark = ShownMark()
+        shown: ShownMark = ShownMark(),
+        web: (@Sendable (WebUse) -> (any WebProvider)?)? = nil
     ) {
         // 点击、打字、按键、滚动默认在后台做,明说要前台才经前台守卫切过去;会操作界面的脚本也经它切;
         // look 按它判目标在不在后台;其余工具不挂
@@ -93,7 +95,8 @@ public struct ToolRegistry: ToolExecuting {
             [LookTool(vision: $0, screenshot: screenshot, appScreenshot: appScreenshot, foreground: foreground),
              ReadImageTool(vision: $0)]
         } ?? []
-        self.init(tools: actions + seeing)
+        let online: [any AgentTool] = web.map { [WebSearchTool(provider: $0), WebFetchTool(provider: $0)] } ?? []
+        self.init(tools: actions + seeing + online)
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {

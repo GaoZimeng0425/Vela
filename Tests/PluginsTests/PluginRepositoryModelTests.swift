@@ -56,8 +56,18 @@ struct PluginRepositoryModelTests {
             #"{"s":{"command":"x","args":["a","b"],"env":{"K":"${K}"}},"t":{"command":"x"}}"#,
         ].map { try fingerprint($0) }
         #expect(Set(changed + [base]).count == 6)
-        let server = try fingerprint("{}", extra: #","mcpServers":{"m":{"command":"x"}}"#)
-        #expect(server != (try fingerprint("{}", extra: #","mcpServers":{"m":{"command":"y"}}"#)))
+        // MCP 不归插件管,改它不用重新认可
+        let withServer = try fingerprint(#"{"s":{"command":"x","args":["a","b"],"env":{"K":"${K}"}}}"#,
+                                         extra: #","mcpServers":{"m":{"command":"x"}}"#)
+        #expect(withServer == base)
+    }
+
+    /// 现值写死:带 services 的插件已经认可过的,改清单解析不该让人重看一遍
+    @Test func serviceFingerprintIsPinned() throws {
+        let services = #"{"s":{"command":"${user_config.bin}","args":["a"],"env":{"K":"${K}"}},"t":{"command":"y"}}"#
+        let config = #","userConfig":{"bin":{"type":"string","title":"t","description":"d","default":"/bin/a"}}"#
+        let now = try fingerprint(services, extra: config)
+        #expect(now == "dabbd9314ec1562304c3495390a4864f2a6bee630fa362c0913aeeb0e5707737")
     }
 
     @Test func fingerprintFollowsReferencedDefaults() throws {
@@ -71,11 +81,6 @@ struct PluginRepositoryModelTests {
         #expect(try print("/bin/a") != print("/bin/b"))
         #expect(try print("/bin/a", reference: "${bin}") != print("/bin/b", reference: "${bin}"))
         #expect(try print("/bin/a") == print("/bin/a", unused: "changed"))
-        let server = #","mcpServers":{"m":{"type":"http","url":"https://${user_config.host}"}},"userConfig":"#
-        func remote(_ host: String) throws -> String {
-            try fingerprint("{}", extra: server + #"{"host":{"type":"string","title":"t","description":"d","default":"\#(host)"}}"#)
-        }
-        #expect(try remote("a") != remote("b"))
     }
 
     /// 从访达启动的 Vela 环境里没有 LANG,这时代进去的是同名参数的默认值
@@ -85,11 +90,6 @@ struct PluginRepositoryModelTests {
                 + #""description":"d","default":"\#(value)"}}"#)
         }
         #expect(try print("/bin/a") != print("/bin/b"))
-    }
-
-    @Test func movingACommandBetweenServicesAndServersChangesIt() throws {
-        let service = try fingerprint(#"{"s":{"command":"x"}}"#)
-        #expect(try service != fingerprint("{}", extra: #","mcpServers":{"m":{"command":"x"}}"#))
     }
 
     @Test func leftoverDirectoryNeedsAWrittenPath() throws {

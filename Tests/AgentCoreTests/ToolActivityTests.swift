@@ -52,6 +52,7 @@ struct ToolActivityTests {
         ("run_shortcut", ["正在运行快捷指令", "已运行快捷指令", "运行快捷指令失败", "未执行 运行快捷指令"]),
         ("mcp__pulse__create_note", ["正在调用 pulse / create_note", "已调用 pulse / create_note", "调用失败 pulse / create_note",
                                      "未执行 调用 pulse / create_note"]),
+        ("send_event/box.react", ["正在调用 box / react", "已调用 box / react", "调用失败 box / react", "未执行 调用 box / react"]),
         ("没见过的", ["正在调用 没见过的", "已调用 没见过的", "调用失败 没见过的", "未执行 调用 没见过的"]),
     ])
     func phrases(tool: String, expected: [String]) {
@@ -62,6 +63,19 @@ struct ToolActivityTests {
     private func outcome(_ tool: String, _ result: ToolResult, command: String = "", rejected: Bool = false) -> [String] {
         let outcome = ToolActivity.outcome(of: call(tool, ["command": command]), result, rejected: rejected)
         return ["\(ToolActivity.phase(ok: outcome.ok, note: outcome.note))", outcome.note]
+    }
+
+    @Test("发给插件的事:任务卡与运行记录上写「插件 / 动作」,展开的是那几个参数;写得不对的照工具名")
+    func pluginEvents() {
+        let sent = ToolCall(id: "c", name: EventTools.send,
+                            arguments: .object(["event": .string("slack.reply"), "arguments": .object(["text": .string("好")])]))
+        #expect(ToolActivity.name(of: sent) == "send_event/slack.reply")
+        #expect(ToolActivity.detail(of: sent) == "好")
+        #expect(ToolActivity.input(of: sent)?.contains("好") == true && ToolActivity.input(of: sent)?.contains("slack.reply") == false)
+        let bare = call(EventTools.send, ["event": "slack.ping"])
+        #expect(ToolActivity.detail(of: bare) == "slack / ping" && ToolActivity.input(of: bare) == nil)
+        #expect(ToolActivity.name(of: call(EventTools.send, ["event": "nope"])) == EventTools.send)
+        #expect(ToolActivity.action(of: EventTools.send) == "发事件" && ToolActivity.action(of: EventTools.list) == "查事件")
     }
 
     @Test("走到哪了:命令退出码非 0 算失败,写退出码与输出最后一行;成了的照旧是结果第一行")

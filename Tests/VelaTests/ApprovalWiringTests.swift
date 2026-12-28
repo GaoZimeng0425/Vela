@@ -73,6 +73,8 @@ struct ApprovalWiringTests {
         #expect(count("landingControls: { actionTarget.controls(for: $0, elements: snapshotter) }") == 1) // 主 Agent 的
         #expect(count("landingControls: desktop.landingControls") == 1) // 干活 Agent 的
         #expect(count("onForeground: desktop.onForeground") == 1)
+        #expect(count("inspectScripts: { await scriptInspector.inspect($0, from: $1 ? scriptInspector.home : nil) }") == 1) // 主 Agent 的
+        #expect(count("inspectScripts: desktop.inspectScripts") == 1) // 干活 Agent 的
         #expect(count("mainTools.conversations = permissionState.conversations") == 1)
         #expect(count("mcp.guardConsent(permissionState)") == 1) // MCP 定义变了撤同意
         #expect(count("permissions: permissionState) { [chatFeed] text in") == 1) // 插件同理

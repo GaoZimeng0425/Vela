@@ -28,7 +28,7 @@ struct PluginPermissionSafetyTests {
         return fixture
     }
 
-    private func key(_ action: String) -> String { "mcp-tool:plugin_box/\(action)" }
+    private func key(_ action: String) -> String { "plugin-action:box/\(action)" }
 
     private static func replace(_ code: URL, _ old: String, _ new: String) throws {
         let file = code.appendingPathComponent(".claude-plugin/plugin.json")
@@ -216,15 +216,15 @@ struct PluginPermissionSafetyTests {
     @Test("装了几百个插件:落盘的指纹只带有选法的,存得进读得回")
     func manyPlugins() throws {
         try withStore { store in
-            let state = PermissionState(choices: ["mcp-tool:plugin_box/pay": .deny])
+            let state = PermissionState(choices: ["plugin-action:box/pay": .deny])
             let now = Dictionary(uniqueKeysWithValues: (0..<600).map {
                 (ConsentDefinitions.prefix(plugin: "collection-plugin-\($0)"), String(repeating: "b", count: 64))
-            }).merging(["mcp-tool:plugin_box/": "a"]) { _, new in new }
+            }).merging(["plugin-action:box/": "a"]) { _, new in new }
             state.reconcile(definitions: now) { _ in true }
             let stored = state.persisted
-            #expect(stored.definitions == ["mcp-tool:plugin_box/": "a"] && state.definitions.count == 601)
+            #expect(stored.definitions == ["plugin-action:box/": "a"] && state.definitions.count == 601)
             try store.save(Array(stored.rules), definitions: stored.definitions, choices: stored.choices)
-            #expect(store.load().choices == ["mcp-tool:plugin_box/pay": .deny])
+            #expect(store.load().choices == ["plugin-action:box/pay": .deny])
         }
     }
 
@@ -241,7 +241,7 @@ struct PluginPermissionSafetyTests {
     @Test("清单文件没了:说一声,只说一次")
     func missingFile() throws {
         try withStore { store in
-            try store.save([], choices: ["mcp-tool:plugin_box/pay": .deny])
+            try store.save([], choices: ["plugin-action:box/pay": .deny])
             try FileManager.default.removeItem(at: store.url)
             #expect(store.load().problem?.contains("不见了") == true)
             #expect(store.load() == .init())

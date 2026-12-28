@@ -301,12 +301,12 @@ struct AgentConfigSettingsModelTests {
         #expect(state.reloads == 1 && state.reloadSummary == "已重新加载:第 1 次")
     }
 
-    @Test("设置页:叫「Agent 配置」,排在模型之后、Webhook 与定时之前")
+    @Test("设置页:叫「Agent 配置」,排在模型与联网之后、Webhook 与定时之前")
     func page() {
         let pages = SettingsPage.allCases
         #expect(SettingsPage.agentConfig.title == "Agent 配置")
         #expect(!SettingsPage.agentConfig.symbol.isEmpty)
-        #expect(pages.firstIndex(of: .agentConfig) == pages.firstIndex(of: .models).map { $0 + 1 })
+        #expect(pages.firstIndex(of: .agentConfig) == pages.firstIndex(of: .web).map { $0 + 1 })
         #expect(pages.firstIndex(of: .triggers) == pages.firstIndex(of: .agentConfig).map { $0 + 2 }) // 中间是「插件」页
     }
 }

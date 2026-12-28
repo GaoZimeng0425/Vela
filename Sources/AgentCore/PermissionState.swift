@@ -24,7 +24,7 @@ public enum PermissionMode: String, Sendable, Equatable, CaseIterable, Codable {
         switch self {
         case .standard: "要确认的动作弹审批卡,其余直接做"
         case .autoApprove: "只有高危动作才问,其余直接做"
-        case .readOnly: "只看屏幕、读图、查控件、查应用、打开应用,别的都不做"
+        case .readOnly: "只看屏幕、读图、查控件、查应用、打开应用、搜索和读网页(搜索词和网址会发给联网服务),别的都不做"
         }
     }
 }
@@ -82,7 +82,7 @@ public final class PermissionState: @unchecked Sendable {
     private let lock = NSLock()
     private var current: PermissionMode
     private var rules: Set<String>
-    /// 清单里的同意是对哪一份定义给的:规则键前缀(`mcp-tool:<server>/`)→ 定义的指纹
+    /// 清单里的同意是对哪一份定义给的:规则键前缀(`mcp-tool:<server>/`、`plugin-action:<插件>/`)→ 定义的指纹
     private var stored: [String: String]
     /// 单独选的里清单装不下的那几种:每次都问、不允许、盖过作者建议的跟随。直接允许只在 `rules` 里
     private var chosen: [String: ActionPermission]

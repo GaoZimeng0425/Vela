@@ -103,7 +103,8 @@ enum ChatToolCategory: Equatable {
 
     static func of(toolName: String) -> ChatToolCategory {
         switch toolName {
-        case MainAgentTools.searchToolName, "look", "read_image", "list_apps", "find_control", "load_skill": .lookUp
+        case MainAgentTools.searchToolName, "look", "read_image", "list_apps", "find_control", "load_skill",
+             "web_search", "web_fetch": .lookUp
         case "run_script", "wait_script", "stop_script", "run_shortcut", "open_app", "quit_app", "click", "type_text", "press_key", "scroll": .run
         case TaskDispatchReceipt.toolName, ToolActivity.noticeStep, ToolActivity.waitStep, MainAgentTools.stopToolName: .task
         case MainAgentTools.saveToolName: .note

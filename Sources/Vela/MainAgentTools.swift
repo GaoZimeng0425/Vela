@@ -88,7 +88,7 @@ final class MainAgentTools: ToolExecuting {
     /// 组装根接好主 Agent 的口之后再交进来(工具与口互相引用,先建工具后建口)
     func attach(_ port: MainAgentPort) { self.port = port }
 
-    /// 这一轮的产出句柄(插件动作工具发事件用);还没接上为 nil
+    /// 这一轮的产出句柄(发插件事件用);还没接上为 nil
     var currentHandle: EmitHandle? { port?.currentHandle }
 
     nonisolated func execute(_ call: ToolCall) async throws -> ToolResult {
@@ -299,7 +299,7 @@ struct PermissionAwareContext: RuntimeContextProviding {
             "权限档是「自动放行」:高危动作(发送、删除、付款、改系统、改 Vela 自己的配置、往外传……)仍会问用户,其余直接做。"
         case .readOnly:
             "权限档是「只读规划」:现在只能看、不能动手——点击、打字、按键、跑脚本、跑快捷指令、退出应用都做不了,"
-                + "你和干活 Agent 手里都只有看屏幕、查控件、查应用、打开应用。要动手的事不要做、也不要派执行类的活;直接告诉用户现在是只读规划,"
+                + "你和干活 Agent 手里都只有看屏幕、查控件、查应用、打开应用、搜索和读网页。要动手的事不要做、也不要派执行类的活;直接告诉用户现在是只读规划,"
                 + "可以先出方案。用户要动手,请他把对话窗口的权限档切回「标准」或「自动放行」。"
         }
     }

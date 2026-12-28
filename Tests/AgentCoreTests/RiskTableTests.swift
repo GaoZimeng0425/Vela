@@ -207,7 +207,7 @@ struct RiskTableTests {
         ("count_charges", false), ("query_postgres", false), ("create_issue", false),
     ])
     func mcpWords(_ tool: String, _ high: Bool) {
-        #expect(MCPToolRule.isHighRisk(tool) == high, "\(tool)")
+        #expect(ExternalToolCheck.isHighRisk(tool) == high, "\(tool)")
     }
 
     @Test("名字截短过、看不全的 MCP 工具算高危")

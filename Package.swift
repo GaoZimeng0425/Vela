@@ -30,6 +30,7 @@ let package = Package(
         .library(name: "Plugins", targets: ["Plugins"]),
         .library(name: "RemoteBridgeProto", targets: ["RemoteBridgeProto"]),
         .library(name: "RemoteBridge", targets: ["RemoteBridge"]),
+        .library(name: "WebAccess", targets: ["WebAccess"]),
     ],
     dependencies: [
         // 全局热键 + 录制控件(Carbon 注册,无需权限;工单 18 / ADR-0012)
@@ -58,7 +59,7 @@ let package = Package(
             "StatusSurface", "Permissions", "Session",
             "Speaker", "UsageStats", "ShortcutsBridge",
             "Provider", "CommonTools", "ComputerUse", "ScreenContext", "AgentCore", "EventCore", "TaskBoard", "Memory", "SecretVault",
-            "MCPServer", "RemoteBridge", "ProcessRunner", "Plugins",
+            "MCPServer", "RemoteBridge", "ProcessRunner", "Plugins", "WebAccess",
             .product(name: "MarkdownUI", package: "swift-markdown-ui"),
             // 菜单的键位列显示录下的热键(AppMenu)
             .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
@@ -80,7 +81,7 @@ let package = Package(
         .target(name: "ShortcutsBridge", dependencies: ["ProcessRunner"]),
         .target(name: "ProcessRunner"),
         .target(name: "Provider", dependencies: ["AgentCore"]),
-        .target(name: "CommonTools", dependencies: ["AgentCore", "ShortcutsBridge", "ScreenContext", "ProcessRunner", "ComputerUse"]),
+        .target(name: "CommonTools", dependencies: ["AgentCore", "ShortcutsBridge", "ScreenContext", "ProcessRunner", "ComputerUse", "WebAccess"]),
         .target(name: "ComputerUse", dependencies: ["AgentCore"]),
         .target(name: "ScreenContext", dependencies: ["AgentCore"]),
         // 会话核心(ADR-0033):只追加的事件日志是唯一的事实,收件口、给模型的历史、界面都是它的投影。
@@ -99,6 +100,9 @@ let package = Package(
         .target(name: "MCPServer", dependencies: ["AgentCore", "ProcessRunner", .product(name: "MCP", package: "swift-sdk")]),
         // 插件的清单、参数、目录、启停(ADR-0045):只依赖 Foundation 与 ProcessRunner,不认识 Session、AgentCore、MCPServer
         .target(name: "Plugins", dependencies: ["ProcessRunner"]),
+        // 联网的搜索与读网页(ADR-0048):叶子,只依赖 Foundation;每家一个适配器
+        .target(name: "WebAccess"),
+        .testTarget(name: "WebAccessTests", dependencies: ["WebAccess"]),
         // 手机遥控的契约(ADR-0036 第 3.1 节):proto 生成的 Swift,单独一个 target,生成文件提交进仓(scripts/gen-proto.sh 重新生成)
         .target(name: "RemoteBridgeProto", dependencies: [
             .product(name: "GRPCCore", package: "grpc-swift-2"),
@@ -145,7 +149,8 @@ let package = Package(
         .testTarget(name: "ProviderTests", dependencies: ["Provider", "AgentCore", "TestTempRoot"]),
         .testTarget(
             name: "CommonToolsTests",
-            dependencies: ["CommonTools", "ScreenContext", "AgentCore", "ProcessRunner", "ShortcutsBridge", "ComputerUse", "TestWaits", "TestTempRoot"]
+            dependencies: ["CommonTools", "ScreenContext", "AgentCore", "ProcessRunner", "ShortcutsBridge", "ComputerUse", "TestWaits", "TestTempRoot",
+                           "WebAccess"]
         ),
         .testTarget(name: "ScreenContextTests", dependencies: ["ScreenContext", "AgentCore", "TestWaits"]),
         .testTarget(name: "SessionCoreTests", dependencies: ["SessionCore", "TestWaits", "TestTempRoot"]),

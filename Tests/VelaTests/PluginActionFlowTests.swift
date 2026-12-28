@@ -137,7 +137,7 @@ struct PluginActionFlowTests {
 
     @Test("主 Agent:改名交出去当场返回;做成了不为它开一轮,下一次说话带上一行;作者要每次都问的动作也在目录里")
     func mainAction() async throws {
-        let model = Model([call("mcp__plugin_box__rename_file", ["name": "a"]), WorkerAgentPoolTests.say("交给插件了"),
+        let model = Model([call(EventTools.send, eventArgs("box.rename_file", ["name": "a"])), WorkerAgentPoolTests.say("交给插件了"),
                            WorkerAgentPoolTests.say("嗯")])
         let rig = try await makeRig(main: model, worker: Model([WorkerAgentPoolTests.say("x")]))
         defer { finish(rig) }
@@ -145,7 +145,13 @@ struct PluginActionFlowTests {
         #expect(await wait { (try? rig.store.events(ofType: "outcome.*").events.count) == 1 })
         #expect(await wait { !rig.main.isRunning && model.requests.count >= 2 })
         let names = model.requests[0].tools.map(\.name)
-        #expect(names.contains("mcp__plugin_box__rename_file") && names.contains("mcp__plugin_box__wipe"))
+        #expect(names.contains(EventTools.send) && names.contains(EventTools.list))
+        #expect(!names.contains { $0.hasPrefix("plugin__") })
+        let roster = try #require(model.requests[0].items.compactMap { item -> String? in
+            guard case .user(let text) = item, text.hasPrefix(ChatProjection.pluginRosterPrefix) else { return nil }
+            return text
+        }.first)
+        #expect(roster.contains("- box.rename_file:") && roster.contains("- box.wipe:"))
         #expect(texts(model).contains { $0.contains("交给插件「box」了") })
         #expect(model.requests.count == 2)
         rig.agents.entries.typed("好了吗")
@@ -168,8 +174,38 @@ struct PluginActionFlowTests {
         _ = await rig.plugins.setEnabled(false, plugin: "box")
         rig.agents.entries.typed("好了吗")
         #expect(await wait { mainModel.requests.count == 4 })
+        // 开关插件不动工具清单(动了整段对话的缓存作废)
+        #expect(mainModel.requests[3].tools == mainModel.requests[0].tools)
+        #expect(mainModel.requests[0].tools.contains { $0.name == EventTools.send })
         #expect(rosterLines(mainModel.requests[3]).last == "- box:没开。用户在设置的「插件」里打开才能用。")
         #expect(!rig.feed.messages.contains { "\($0)".contains("插件清单") })
+    }
+
+    @Test("一轮进行到一半:关掉的当场发不出,打开后同一轮的下一步就发得出去;工具清单不动")
+    func switchedMidTurn() async throws {
+        let send = call(EventTools.send, eventArgs("box.rename_file", ["name": "a"]))
+        // 模型第 1、2 次请求先扣住:它那句话放出来之前开关插件
+        let model = Model([send, send, WorkerAgentPoolTests.say("好了")], holding: [1, 2])
+        let rig = try await makeRig(main: model, worker: Model([WorkerAgentPoolTests.say("x")]))
+        defer { finish(rig) }
+        let state = rig.base.appendingPathComponent("plugins/box/state.json")
+        let on = try Data(contentsOf: state)
+        rig.agents.entries.typed("改个名")
+        #expect(await wait { model.requests.count == 1 })
+        _ = await rig.plugins.setEnabled(false, plugin: "box")
+        model.release(1)
+        #expect(await wait { model.requests.count == 2 })
+        #expect(model.requests[1].items.contains { "\($0)".contains("没有交出去") })
+        try on.write(to: state)
+        _ = await rig.plugins.reload()
+        // 服务接入之前交出去的会回「还没接入」:那是另一回事
+        #expect(await wait { await rig.plugins.state(of: "box") == .connected(services: 1) })
+        model.release(2)
+        // 打开后插件自己也回了话(改名做成或没做成),主 Agent 可能因此多一次请求
+        #expect(await wait { model.requests.count >= 3 })
+        #expect(model.requests[2].items.contains { "\($0)".contains("交给插件「box」了") },
+                "\(String(describing: model.requests[2].items.last))")
+        #expect(model.requests.allSatisfy { $0.tools == model.requests[0].tools })
     }
 
     @Test("主 Agent 没挂的插件,清单里写着哪个干活 Agent 能用")
@@ -193,7 +229,7 @@ struct PluginActionFlowTests {
 
     @Test("主 Agent:问出去的,内容到了叫醒它")
     func mainAnswer() async throws {
-        let model = Model([call("mcp__plugin_box__list_files"), WorkerAgentPoolTests.say("在查"),
+        let model = Model([call(EventTools.send, eventArgs("box.list_files")), WorkerAgentPoolTests.say("在查"),
                            WorkerAgentPoolTests.say("查到了")])
         let rig = try await makeRig(main: model, worker: Model([WorkerAgentPoolTests.say("x")]))
         defer { finish(rig) }
@@ -205,7 +241,7 @@ struct PluginActionFlowTests {
 
     @Test("主 Agent:没做成的叫醒它")
     func mainFailure() async throws {
-        let model = Model([call("mcp__plugin_box__rename_file", ["name": "bad"]), WorkerAgentPoolTests.say("交给插件了"),
+        let model = Model([call(EventTools.send, eventArgs("box.rename_file", ["name": "bad"])), WorkerAgentPoolTests.say("交给插件了"),
                            WorkerAgentPoolTests.say("没改成")])
         let rig = try await makeRig(main: model, worker: Model([WorkerAgentPoolTests.say("x")]))
         defer { finish(rig) }
@@ -218,7 +254,7 @@ struct PluginActionFlowTests {
     func failureAfterWorkerFinished() async throws {
         let mainModel = Model([call("dispatch_task", ["kind": "desktop", "instruction": "改名"]),
                                WorkerAgentPoolTests.say("派了"), WorkerAgentPoolTests.say("知道了")])
-        let worker = Model([call("mcp__plugin_box__rename_file", ["name": "bad-slow"]), WorkerAgentPoolTests.say("交出去了")])
+        let worker = Model([call(EventTools.send, eventArgs("box.rename_file", ["name": "bad-slow"])), WorkerAgentPoolTests.say("交出去了")])
         let rig = try await makeRig(main: mainModel, worker: worker, workerPlugins: ["box"])
         defer { finish(rig) }
         rig.agents.entries.typed("改个名")
@@ -236,7 +272,7 @@ struct PluginActionFlowTests {
     }
 
     private func slowRename(_ name: String = "slow") -> Model {
-        Model([call("mcp__plugin_box__rename_file", ["name": name]), WorkerAgentPoolTests.say("交给插件了"),
+        Model([call(EventTools.send, eventArgs("box.rename_file", ["name": name])), WorkerAgentPoolTests.say("交给插件了"),
                WorkerAgentPoolTests.say("知道了")])
     }
 
@@ -259,7 +295,7 @@ struct PluginActionFlowTests {
         rig.agents.entries.typed("改个名")
         try await claimed(rig)
         // 定义变了的,撤同意要赶在排空之前:撤掉那一刻手上那件还没回话
-        rig.permissions.allowAlways("mcp-tool:plugin_box/added")
+        rig.permissions.allowAlways("plugin-action:box/added")
         let (store, answered) = (rig.store, PluginCollected<Int>())
         rig.permissions.onChange { _ in answered.add((try? store.events(ofType: "outcome.*").events.count) ?? -1) }
         if changed {
@@ -287,8 +323,8 @@ struct PluginActionFlowTests {
 
     @Test("改定义重起时撤下的那件:说的是重新启动了")
     func restartWithdraws() async throws {
-        let model = Model([call("mcp__plugin_box__rename_file", ["name": "slow"]),
-                           call("mcp__plugin_box__rename_file", ["name": "slow2"]),
+        let model = Model([call(EventTools.send, eventArgs("box.rename_file", ["name": "slow"])),
+                           call(EventTools.send, eventArgs("box.rename_file", ["name": "slow2"])),
                            WorkerAgentPoolTests.say("交给插件了"), WorkerAgentPoolTests.say("知道了")])
         let rig = try await makeRig(main: model, worker: Model([WorkerAgentPoolTests.say("x")]))
         defer { finish(rig) }
@@ -338,7 +374,7 @@ struct PluginActionFlowTests {
 
     @Test("服务马上回话:内容恰好读到一次")
     func fastReplyReadOnce() async throws {
-        let model = Model([call("mcp__plugin_box__list_files", ["name": "fast"]), WorkerAgentPoolTests.say("在查"),
+        let model = Model([call(EventTools.send, eventArgs("box.list_files", ["name": "fast"])), WorkerAgentPoolTests.say("在查"),
                            WorkerAgentPoolTests.say("查到了"), WorkerAgentPoolTests.say("嗯"), WorkerAgentPoolTests.say("嗯")])
         let rig = try await makeRig(main: model, worker: Model([WorkerAgentPoolTests.say("x")]))
         defer { finish(rig) }
@@ -356,7 +392,7 @@ struct PluginActionFlowTests {
     func workerStepNote() async throws {
         let mainModel = Model([call("dispatch_task", ["kind": "desktop", "instruction": "改名再数"]),
                                WorkerAgentPoolTests.say("派了"), WorkerAgentPoolTests.say("好")])
-        let worker = Model([call("mcp__plugin_box__rename_file", ["name": "a"]), call("mcp__plugin_box__list_files"),
+        let worker = Model([call(EventTools.send, eventArgs("box.rename_file", ["name": "a"])), call(EventTools.send, eventArgs("box.list_files")),
                             WorkerAgentPoolTests.say("在查"), WorkerAgentPoolTests.say("数完了")])
         let rig = try await makeRig(main: mainModel, worker: worker, workerPlugins: ["box"])
         defer { finish(rig) }
@@ -375,13 +411,15 @@ struct PluginActionFlowTests {
                                                      produces: plugin.produces.filter { $0 != "outcome.failed.*" })
         let mainModel = Model([call("dispatch_task", ["kind": "desktop", "instruction": "数"]), WorkerAgentPoolTests.say("派了"),
                                WorkerAgentPoolTests.say("好")])
-        let worker = Model([call("mcp__plugin_box__list_files", ["name": "hold"]), WorkerAgentPoolTests.say("在查"),
+        let worker = Model([call(EventTools.send, eventArgs("box.list_files", ["name": "hold"])), WorkerAgentPoolTests.say("在查"),
                             WorkerAgentPoolTests.say("没数成")])
         let rig = try await makeRig(main: mainModel, worker: worker, workerPlugins: ["box"],
                                     routes: RouteTable(nodes: nodes, routes: table.routes))
         defer { finish(rig) }
         rig.agents.entries.typed("数一下")
         try await claimed(rig)
+        // 服务领走时干活 Agent 可能还没进入等待:这时就杀,失败会在它这一轮里读掉,走不到要测的那条路
+        #expect(await wait { rig.agents.pool?.suspended.isEmpty == false })
         for entry in PluginLeftovers(file: rig.base.appendingPathComponent("plugins/.running.json")).read() {
             kill(entry.pid, SIGKILL)
         }
@@ -393,7 +431,7 @@ struct PluginActionFlowTests {
     func workerWaitsForAnswer() async throws {
         let mainModel = Model([call("dispatch_task", ["kind": "desktop", "instruction": "数文件"]),
                                WorkerAgentPoolTests.say("派了")])
-        let worker = Model([call("mcp__plugin_box__list_files"), WorkerAgentPoolTests.say("在查"),
+        let worker = Model([call(EventTools.send, eventArgs("box.list_files")), WorkerAgentPoolTests.say("在查"),
                             WorkerAgentPoolTests.say("数完了")])
         let rig = try await makeRig(main: mainModel, worker: worker, workerPlugins: ["box"])
         defer { finish(rig) }

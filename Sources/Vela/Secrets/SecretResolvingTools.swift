@@ -18,6 +18,10 @@ struct SecretResolvingTools: ToolExecuting {
         guard call.name != Self.script else { return await masker.mask(try await inner.execute(call)) }
         let refs = call.arguments.strings.flatMap(SecretRef.all(in:))
         guard !refs.isEmpty else { return await masker.mask(try await inner.execute(call)) }
+        // 这两个的参数会发给外面的服务,不换成真值
+        guard !["web_search", "web_fetch"].contains(call.name) else {
+            return ToolResult(effect: .rejected, detail: "参数里有密钥引用,不能发给联网服务")
+        }
         switch await masker.values(of: refs) {
         case .missing(let gone):
             return ToolResult(effect: .rejected, detail: SecretGone(refs: gone).localizedDescription)

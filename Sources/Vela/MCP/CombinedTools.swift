@@ -18,6 +18,11 @@ struct CombinedTools: ToolExecuting {
         for part in parts { await part.prepare() }
     }
 
+    func refusalBeforeGate(_ call: ToolCall) async -> ToolResult? {
+        guard let owner = parts.first(where: { $0.specs.contains { $0.name == call.name } }) else { return nil }
+        return await owner.refusalBeforeGate(call)
+    }
+
     func execute(_ call: ToolCall) async throws -> ToolResult {
         for part in parts where part.specs.contains(where: { $0.name == call.name }) {
             return try await part.execute(call)

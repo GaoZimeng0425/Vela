@@ -1,3 +1,4 @@
+import AgentCore
 import Foundation
 
 /// 看不看屏幕(每一步发请求前采不采观察,连同状态块、前台轨迹)。配置文件里写 true / false / "onDemand"
@@ -29,7 +30,7 @@ public struct AgentProfile: Sendable, Equatable {
     /// 挂载的 MCP server(ADR-0018),按 `mcp.json` 里的名字:这些 server 的工具进这件 agent 的工具目录,
     /// 由 `toolNames` 与内建工具同一份白名单过滤。空 = 不挂
     public let mcpServers: [String]
-    /// 能用哪些插件(ADR-0045),按插件名:它们的动作进这个 agent 的工具目录。空 = 不用
+    /// 能用哪些插件(ADR-0045),按插件名:它能给这几个发事件。空 = 不用
     public let plugins: [String]
     /// 看不看屏幕、什么时候看
     public let observesScreen: ScreenObservation
@@ -95,6 +96,8 @@ extension AgentProfile {
 extension AgentProfile {
     /// 只读规划档留下的工具(ADR-0025):看屏、读图、查控件、查应用、打开应用——打开只是把窗口换到前面,不改任何东西;
     /// 读图只读文件、不改它,把图发给视觉模型之前照样要放行(门控规则 7)。
+    /// 搜索与读网页也只读(ADR-0048)。
     /// 没有沙箱,保证不了一条命令只读,所以 run_script 不在其中。其余工具这一档不给,连目录里都不出现
-    public static let planningTools: Set<String> = ["look", "read_image", "find_control", "list_apps", "open_app"]
+    public static let planningTools: Set<String> = ["look", "read_image", "find_control", "list_apps", "open_app",
+                                                    "web_search", "web_fetch", EventTools.list]
 }

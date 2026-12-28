@@ -138,7 +138,7 @@ struct TriggerEditingTests {
         #expect(!SettingsPage.triggers.symbol.isEmpty)
         // 模型与它之间 2026-12-20 插了「Agent 配置」(ADR-0038)
         #expect(pages.firstIndex(of: .triggers) == pages.firstIndex(of: .agentConfig).map { $0 + 2 }) // 中间是「插件」页
-        #expect(pages.firstIndex(of: .agentConfig) == pages.firstIndex(of: .models).map { $0 + 1 })
+        #expect(pages.firstIndex(of: .agentConfig) == pages.firstIndex(of: .models).map { $0 + 2 }) // 紧挨模型的是「联网」(ADR-0048)
         #expect(Array(pages.suffix(2)) == [.preview, .general])
     }
 }
