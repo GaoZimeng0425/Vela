@@ -145,7 +145,7 @@ struct WebReviewWiringTests {
 
     @Test("只读规划:给用户看的说明讲清会发给联网服务;没配好时给模型的那句不提联网")
     func planning() async {
-        #expect(PermissionMode.readOnly.detail.contains("联网服务") && PermissionMode.readOnly.detail.contains("网址"))
+        #expect(PermissionMode.readOnly.macDetail.contains("联网服务") && PermissionMode.readOnly.macDetail.contains("网址"))
         struct Empty: RuntimeContextProviding { func render() async -> String { "" } }
         let state = PermissionState(mode: .readOnly, alwaysRules: [])
         let with = await PermissionAwareContext(base: Empty(), permissions: state, web: { true }).render()
