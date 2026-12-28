@@ -37,7 +37,7 @@ public enum PluginManifestError: Error, Equatable, Sendable {
     private var rawMessage: String {
         switch self {
         case .noPlugin:
-            "这里没有插件:找不到 .claude-plugin/plugin.json,也没有 .mcp.json。"
+            "这里没有插件:找不到 .claude-plugin/plugin.json。"
         case let .collection(folders):
             "这个仓库是插件合集,没有单独的插件。选一个装:\(folders.joined(separator: "、"))。"
         case let .unreadable(file, line, reason):

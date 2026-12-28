@@ -25,7 +25,7 @@ struct PluginManifestErrorTests {
 
     @Test func nothingThere() {
         #expect(message(FakeFolder(files: ["README.md": ""]).parse())
-            == "这里没有插件:找不到 .claude-plugin/plugin.json,也没有 .mcp.json。")
+            == "这里没有插件:找不到 .claude-plugin/plugin.json。")
     }
 
     @Test func collectionFromMarketplaceFile() {

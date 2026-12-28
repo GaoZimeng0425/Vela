@@ -8,7 +8,7 @@ import Plugins
 /// 指纹随清单存盘,退出后改、再启动也认得出。只存哈希:定义里可能有令牌
 enum ConsentDefinitions {
     private static let mcpPrefix = "mcp-tool:"
-    private static let pluginPrefix = "plugin-action:"
+    private static let pluginPrefix = PluginActionRule.prefix
 
     @discardableResult
     static func reconcile(servers: [MCPServerConfig], in permissions: PermissionState) -> PermissionState.Reconciliation {

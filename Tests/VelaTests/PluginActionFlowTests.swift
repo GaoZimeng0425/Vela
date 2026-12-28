@@ -181,6 +181,33 @@ struct PluginActionFlowTests {
         #expect(!rig.feed.messages.contains { "\($0)".contains("插件清单") })
     }
 
+    @Test("一轮进行到一半:关掉的当场发不出,打开后同一轮的下一步就发得出去;工具清单不动")
+    func switchedMidTurn() async throws {
+        let send = call(EventTools.send, eventArgs("box.rename_file", ["name": "a"]))
+        // 模型第 1、2 次请求先扣住:它那句话放出来之前开关插件
+        let model = Model([send, send, WorkerAgentPoolTests.say("好了")], holding: [1, 2])
+        let rig = try await makeRig(main: model, worker: Model([WorkerAgentPoolTests.say("x")]))
+        defer { finish(rig) }
+        let state = rig.base.appendingPathComponent("plugins/box/state.json")
+        let on = try Data(contentsOf: state)
+        rig.agents.entries.typed("改个名")
+        #expect(await wait { model.requests.count == 1 })
+        _ = await rig.plugins.setEnabled(false, plugin: "box")
+        model.release(1)
+        #expect(await wait { model.requests.count == 2 })
+        #expect(model.requests[1].items.contains { "\($0)".contains("没有交出去") })
+        try on.write(to: state)
+        _ = await rig.plugins.reload()
+        // 服务接入之前交出去的会回「还没接入」:那是另一回事
+        #expect(await wait { await rig.plugins.state(of: "box") == .connected(services: 1) })
+        model.release(2)
+        // 打开后插件自己也回了话(改名做成或没做成),主 Agent 可能因此多一次请求
+        #expect(await wait { model.requests.count >= 3 })
+        #expect(model.requests[2].items.contains { "\($0)".contains("交给插件「box」了") },
+                "\(String(describing: model.requests[2].items.last))")
+        #expect(model.requests.allSatisfy { $0.tools == model.requests[0].tools })
+    }
+
     @Test("主 Agent 没挂的插件,清单里写着哪个干活 Agent 能用")
     func rosterNamesHolders() async throws {
         let model = Model([WorkerAgentPoolTests.say("嗯")])

@@ -30,7 +30,9 @@ struct PluginEventTools: ToolExecuting {
             + "没做成会另外告诉你原因。要回话的事件,查到的内容会另外送来、叫醒你;现在还没有,说一句在查什么就收口,不要编,不要反复调。",
         parameters: [
             ToolParam(type: "string", name: "event", description: "插件.动作,照清单里写的,例如 slack.reply"),
-            ToolParam(type: "object", name: "arguments", description: "这个事件的参数对象;没有参数给 {}", required: false),
+            // 嵌套参数一律按文本发给模型(与 MCP 工具同一做法):不是每个模型服务都认嵌套的 object
+            ToolParam(type: "string", name: "arguments", description: "这个事件的参数,写成一个 JSON 对象的文本;没有参数给 {}",
+                      required: false),
         ])
 
     static let listSpec = ToolSpec(
@@ -72,13 +74,23 @@ struct PluginEventTools: ToolExecuting {
         let offered = actions()
         let written = call.string("event") ?? ""
         guard let entry = offered.first(where: { $0.event == written }) else {
-            return refused("现在发不了「\(EntryEventText.foreign(String(written.prefix(100))))」。\(Self.available(offered))")
+            let name = AuthoredText.inline(EntryEventText.foreign(String(written.prefix(100))))
+            return refused("现在发不了「\(name)」。\(Self.available(offered))")
         }
         let usage = "\n\(entry.event) 的写法:\n\(PluginActionCatalog.parameters(entry))"
-        guard let object = PluginEvent.arguments(of: call) else { return refused("arguments 要是一个对象。\(usage)") }
+        // 写在外面的参数会被当没给,事照样发出去
+        if case .object(let fields) = call.arguments, !Set(fields.keys).isSubset(of: ["event", "arguments"]) {
+            return refused("参数要放进 arguments。\(usage)")
+        }
+        let object: JSONValue
+        switch PluginEvent.arguments(of: call) {
+        case .success(let given): object = given
+        case .failure(let problem): return refused("\(problem.reason)。\(usage)")
+        }
         switch entry.schema.arguments(for: ToolCall(id: call.id, name: entry.event, arguments: object)) {
         case .success(let arguments): return .success((entry, arguments))
-        case .failure(.invalidArguments(let reason)): return refused("\(reason)。\(usage)")
+        // 原因里带着清单写的参数名
+        case .failure(.invalidArguments(let reason)): return refused("\(AuthoredText.inline(reason))。\(usage)")
         }
     }
 

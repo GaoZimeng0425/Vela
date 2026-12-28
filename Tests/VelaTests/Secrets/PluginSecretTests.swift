@@ -1,7 +1,9 @@
-import EventCore
+import AgentCore
 import Foundation
+import Plugins
 import SecretVault
 import Testing
+@testable import EventCore
 @testable import Vela
 
 @Suite("插件动作与密钥")
@@ -19,6 +21,40 @@ struct PluginSecretTests {
         #expect(try JSONDecoder().decode([String: String].self, from: filled) == ["text": "用 \(key) 发"])
         let gone = await PluginMounting.reveal(Data(#"{"a":"⟦secret:999⟧"}"#.utf8), with: masker)
         #expect(throws: PluginRevealFailure.self) { try gone.get() }
+    }
+
+    @Test("send_event 的参数是文本:解析完再按值换密钥,值里的引号、花括号、换行改不了参数结构")
+    @MainActor
+    func secretsKeepStructure() async throws {
+        let value = "p\"a},\"admin\":true,\"x\":{\\\n尾"
+        let vault = InMemoryVault()
+        let reference = try await vault.store(value, label: "测试").text
+        let masker = SecretMasker(vault: vault)
+        let manifest = #"{"name":"slack","services":{"s":{"command":"x","actions":[{"name":"reply","description":"回","inputSchema":{"type":"object","properties":{"text":{"type":"string"}}}}]}}}"#
+        let parsed = PluginManifest.parse(folderName: "slack",
+                                          read: { $0 == ".claude-plugin/plugin.json" ? Data(manifest.utf8) : nil },
+                                          list: { $0.isEmpty ? [".claude-plugin"] : nil })
+        let process = PluginProcessID(plugin: "slack", service: "s")
+        let entry = PluginActionEntry(process: process, action: try #require(try parsed.get().services.first?.actions.first))
+        let store = EventStore.inMemory()
+        let hub = EventHub(store: store, routes: BuiltinRoutes.table)
+        let said = SourceEvent(id: "u1", type: "input.typed", summary: "发", body: .object(["text": .string("发")]))
+        let root = try #require(await hub.submit(said, from: "keyboard").recorded)
+        let ledger = PluginActionLedger(.init(availability: { _ in .ready },
+                                              reveal: { await PluginMounting.reveal($0, with: masker) }))
+        let handle = EmitHandle(nodeID: "main", event: root, hub: hub)
+        let tools = PluginEventTools(caller: .main, present: { true }, actions: { [entry] }, ledger: ledger,
+                                     handle: { handle })
+        let arguments = String(decoding: try JSONEncoder().encode(["text": "用 \(reference) 发"]), as: UTF8.self)
+        let sent = try await tools.execute(ToolCall(id: "c", name: EventTools.send,
+                                                    args: ["event": "slack.reply", "arguments": arguments]))
+        #expect(sent.ok, "\(sent.detail)")
+        let action = try #require(try store.events(ofType: "action.*").events.first)
+        let number = try #require(action.subject)
+        let out = EmitHandle(nodeID: PluginRoutes.nodeID, event: action, hub: hub)
+        #expect(await ledger.offer(number, handle: out) == nil)
+        let job = try #require(await ledger.next(for: process, waiting: .milliseconds(1)))
+        #expect(try JSONDecoder().decode([String: String].self, from: job.arguments) == ["text": "用 \(value) 发"])
     }
 
     @Test("服务回的话:认出的密钥换成引用,它自己写的引用记号换不出东西")

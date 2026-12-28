@@ -44,7 +44,7 @@ enum PluginRoster {
     /// Vela 用不了的不列。`verdict`:接线这次打算拿它怎么办(带着真的环境变量算的)
     static func entry(_ info: PluginInfo, verdict: PluginPlan.Verdict) -> Entry? {
         guard info.isUsable else { return nil }
-        return Entry(name: clean(info.id), summary: String(clean(info.summary).prefix(summaryLimit)),
+        return Entry(name: AuthoredText.inline(info.id), summary: String(AuthoredText.inline(info.summary).prefix(summaryLimit)),
                      status: status(info, verdict: verdict))
     }
 
@@ -108,7 +108,7 @@ enum PluginRoster {
         guard !entry.actions.isEmpty else { return [] }
         switch detail {
         case .summaries: return entry.actions.map {
-                "  - \(entry.name).\($0.name):\(String(clean($0.summary).prefix(summaryLimit)))"
+                "  - \(entry.name).\($0.name):\(String(AuthoredText.inline($0.summary).prefix(summaryLimit)))"
             }
         case .names: return entry.actions.map { "  - \(entry.name).\($0.name)" }
         case .count: return ["  有 \(entry.actions.count) 个事件,用 \(EventTools.list) 查"]
@@ -129,7 +129,7 @@ enum PluginRoster {
     }
 
     private static func holders(of plugin: String, in profiles: [AgentProfile]) -> String {
-        let ids = profiles.filter { $0.plugins.contains(plugin) }.map { clean($0.id) }
+        let ids = profiles.filter { $0.plugins.contains(plugin) }.map { AuthoredText.inline($0.id) }
         return ids.isEmpty ? "还没给任何 agent 用" : "没给你用,\(ids.joined(separator: "、")) 能用"
     }
 
@@ -137,13 +137,5 @@ enum PluginRoster {
         let status = entry.status.sentence + (grant.map { "," + $0 } ?? "")
         let summary = withSummary && !entry.summary.isEmpty ? "介绍:\(entry.summary)" : ""
         return "- \(entry.name):\(status)。\(summary)"
-    }
-
-    /// 压成一行,去掉控制字符、方向控制字符和能冒充标记的括号:写什么都出不了自己那一行
-    private static func clean(_ text: String) -> String {
-        // 按标量滤:按字符比的话,括号后面跟一个组合记号就成了另一个字符,漏过去
-        let brackets = "<>＜＞〔〕⟦⟧".unicodeScalars
-        let kept = AuthoredText.oneLine(text).unicodeScalars.filter { !brackets.contains($0) }
-        return String(String.UnicodeScalarView(kept))
     }
 }

@@ -81,7 +81,7 @@ public enum ToolActivity {
     private static func unwrapped(_ call: ToolCall) -> ToolCall {
         let shown = name(of: call)
         guard shown.hasPrefix(sentPrefix) else { return call }
-        return ToolCall(id: call.id, name: shown, arguments: PluginEvent.arguments(of: call) ?? .object([:]))
+        return ToolCall(id: call.id, name: shown, arguments: (try? PluginEvent.arguments(of: call).get()) ?? .object([:]))
     }
 
     /// 动作名

@@ -81,11 +81,12 @@ enum PluginActionCatalog {
         return (kept, omitted)
     }
 
-    /// 参数写法:一行一个
+    /// 参数写法:一行一个。参数名与说明是作者写的,各自压成一行,伪造不出别的条目
     static func parameters(_ entry: PluginActionEntry) -> String {
         let lines = entry.spec.parameters.map { parameter in
-            let note = parameter.description.isEmpty ? "" : ":\(parameter.description)"
-            return "  - \(parameter.name)(\(parameter.type),\(parameter.required ? "必填" : "可不给"))\(note)"
+            let text = AuthoredText.inline(parameter.description)
+            let note = text.isEmpty ? "" : ":\(text)"
+            return "  - \(AuthoredText.inline(parameter.name))(\(parameter.type),\(parameter.required ? "必填" : "可不给"))\(note)"
         }
         return lines.isEmpty ? "  参数:没有,arguments 给 {}" : (["  参数:"] + lines).joined(separator: "\n")
     }
@@ -94,10 +95,10 @@ enum PluginActionCatalog {
     static func listing(_ entries: [PluginActionEntry], named: Bool, asks: (PluginActionEntry) -> String) -> String {
         let full: String = entries.map { entry -> String in
             let waits = entry.action.answers ? "要等回话" : "不回话"
-            return "- \(entry.event):\(entry.summary)\n  \(waits);\(asks(entry))\n\(parameters(entry))"
+            return "- \(entry.event):\(AuthoredText.inline(entry.summary))\n  \(waits);\(asks(entry))\n\(parameters(entry))"
         }.joined(separator: "\n")
         if named || full.utf8.count <= listLimit { return full }
-        let brief: [String] = entries.map { "- \($0.event):\(ByteLimit.prefix(AuthoredText.oneLine($0.summary), bytes: 200))" }
+        let brief: [String] = entries.map { "- \($0.event):\(ByteLimit.prefix(AuthoredText.inline($0.summary), bytes: 200))" }
         return (["太长,只列名字与说明;带上 plugin 再查,看参数。"] + brief).joined(separator: "\n")
     }
 }

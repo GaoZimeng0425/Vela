@@ -56,8 +56,9 @@ struct PluginActionGateTests {
     }
 
     @Test("arguments 不是对象、太长、带不可见字符:直接拒,不问", arguments: [
-        (JSONValue.string("不是对象"), "对象"),
-        (JSONValue.array([]), "对象"),
+        (JSONValue.string("写坏了"), "不是 JSON 文本"),
+        (JSONValue.string("[1]"), "不是对象"),
+        (JSONValue.array([]), "不是对象"),
         (JSONValue.object(["q": .string(String(repeating: "x", count: 4_000))]), "太长"),
         (JSONValue.object(["q": .string("a\u{200B}b")]), "不可见"),
         (JSONValue.string(#"{"q":"a\u202Eb"}"#), "不可见"),
@@ -93,7 +94,8 @@ struct PluginActionGateTests {
             PluginEvent.arguments(of: ToolCall(id: "", name: EventTools.send,
                                                arguments: .object(value.map { ["arguments": $0] } ?? [:])))
         }
-        #expect(given(nil) == .object([:]) && given(.string(#"{"a":1}"#)) != nil && given(.string("[1]")) == nil)
+        #expect(given(nil) == .success(.object([:])) && given(.string(#"{"a":1}"#)) == given(.object(["a": .number(1)])))
+        #expect(given(.string("[1]")) == .failure(.notObject) && given(.string("{")) == .failure(.notJSON))
         #expect(PluginActionRule.isHighRisk(action: "delete_file") && !PluginActionRule.isHighRisk(action: "go"))
     }
 }

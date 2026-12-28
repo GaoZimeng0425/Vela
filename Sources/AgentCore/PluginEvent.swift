@@ -31,16 +31,27 @@ public struct PluginEvent: Equatable, Sendable {
 
     public var name: String { "\(plugin).\(action)" }
 
-    /// 调用里 `arguments` 参数给的对象;没给是空对象,写成 JSON 文本的也认。别的写法是 nil
-    public static func arguments(of call: ToolCall) -> JSONValue? {
+    public enum ArgumentsProblem: Error, Equatable, Sendable {
+        case notJSON, notObject
+
+        public var reason: String {
+            switch self {
+            case .notJSON: "arguments 不是 JSON 文本"
+            case .notObject: "arguments 不是对象"
+            }
+        }
+    }
+
+    /// 调用里 `arguments` 参数给的对象:JSON 文本,直接给了对象的也认;没给是空对象
+    public static func arguments(of call: ToolCall) -> Result<JSONValue, ArgumentsProblem> {
         switch call.arguments["arguments"] {
-        case nil, .null: return .object([:])
-        case .object(let object): return .object(object)
+        case nil, .null: return .success(.object([:]))
+        case .object(let object): return .success(.object(object))
         case .string(let text):
-            let parsed = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
-            guard case .object? = parsed else { return nil }
-            return parsed
-        default: return nil
+            guard let parsed = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)) else { return .failure(.notJSON) }
+            guard case .object = parsed else { return .failure(.notObject) }
+            return .success(parsed)
+        default: return .failure(.notObject)
         }
     }
 
