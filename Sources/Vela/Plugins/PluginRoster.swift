@@ -8,10 +8,12 @@ enum PluginRoster {
     enum Status: Equatable {
         case on, off, needsConfig, stopped
 
+        static let offHint = "用户在设置的「插件」里打开才能用"
+
         var sentence: String {
             switch self {
             case .on: "开着"
-            case .off: "没开。用户在设置的「插件」里打开才能用"
+            case .off: "没开。\(Self.offHint)"
             case .needsConfig: "缺参数,用户在设置的「插件」里填好才能用"
             case .stopped: "停下了,原因在设置的「插件」里"
             }
@@ -58,13 +60,40 @@ enum PluginRoster {
             let text = ChatProjection.pluginRosterPrefix + "\n现在没有插件,之前清单里的都不能用了。"
             return PluginRosterNote(text: text, isEmpty: true)
         }
-        let grants = shown.map { profile.plugins.contains($0.name) ? nil : holders(of: $0.name, in: profiles) }
-        let text = { (withSummary: Bool) in
-            let lines = zip(shown, grants).map { line($0, grant: $1, withSummary: withSummary) }
+        // 「给谁用」只写在开着的上:别的打开时弹窗里会选
+        let grants = shown.map { entry in
+            entry.status == .on && !profile.plugins.contains(entry.name) ? holders(of: entry.name, in: profiles) : nil
+        }
+        return PluginRosterNote(text: fitted(Array(zip(shown, grants))))
+    }
+
+    /// 超了先去掉介绍;还超,没开的合成一行;还超,那一行截断。开着、缺参数、停下了的永远各占一行
+    private static func fitted(_ shown: [(entry: Entry, grant: String?)]) -> String {
+        let text = { (entries: [(entry: Entry, grant: String?)], withSummary: Bool) in
+            let lines = entries.map { line($0.entry, grant: $0.grant, withSummary: withSummary) }
             return ([header] + lines).joined(separator: "\n")
         }
-        let full = text(true)
-        return PluginRosterNote(text: full.utf8.count <= byteLimit ? full : text(false))
+        for withSummary in [true, false] {
+            let candidate = text(shown, withSummary)
+            if candidate.utf8.count <= byteLimit { return candidate }
+        }
+        let off = shown.filter { $0.entry.status == .off }.map(\.entry.name)
+        guard !off.isEmpty else { return text(shown, false) }
+        let others = text(shown.filter { $0.entry.status != .off }, false)
+        return others + "\n" + offLine(off, room: byteLimit - others.utf8.count - 1)
+    }
+
+    private static func offLine(_ names: [String], room: Int) -> String {
+        let head = "- 没开的(\(Status.offHint)):"
+        let full = head + names.joined(separator: "、")
+        if full.utf8.count <= room { return full }
+        let tail = " 等 \(names.count) 个"
+        var used = head.utf8.count + tail.utf8.count
+        let kept = names.prefix { name in
+            used += name.utf8.count + "、".utf8.count
+            return used <= room
+        }
+        return head + kept.joined(separator: "、") + tail
     }
 
     private static func holders(of plugin: String, in profiles: [AgentProfile]) -> String {
@@ -73,8 +102,7 @@ enum PluginRoster {
     }
 
     private static func line(_ entry: Entry, grant: String?, withSummary: Bool) -> String {
-        let joint = entry.status == .on ? "," : "。"
-        let status = entry.status.sentence + (grant.map { joint + $0 } ?? "")
+        let status = entry.status.sentence + (grant.map { "," + $0 } ?? "")
         let summary = withSummary && !entry.summary.isEmpty ? "介绍:\(entry.summary)" : ""
         return "- \(entry.name):\(status)。\(summary)"
     }

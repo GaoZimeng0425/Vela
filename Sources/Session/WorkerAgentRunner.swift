@@ -154,8 +154,6 @@ public final class WorkerAgentRunner {
         return try await sessions.open(previous)
     }
 
-    /// 跑一轮。排队时附上的捎话(`notices`)第一轮开工前放进插队格,接着做的轮直接当这一轮的输入;返回前读出没读的条数、作废剩下的,
-    /// 记进收尾记录。
     /// 步边界上的插件清单与做成了的那几行;两样都没接就不挂
     private func mountPluginNotes(on events: LoopEvents, taskID: String, session: SessionLog) {
         let (notes, roster) = (stepNotes, pluginRoster)
@@ -168,6 +166,8 @@ public final class WorkerAgentRunner {
         }
     }
 
+    /// 跑一轮。排队时附上的捎话(`notices`)第一轮开工前放进插队格,接着做的轮直接当这一轮的输入;返回前读出没读的条数、作废剩下的,
+    /// 记进收尾记录。
     public func run(_ task: WorkerTask, notices: [UserMessage] = [],
                     progress: @escaping @MainActor (WorkerTaskProgress) -> Void) async -> WorkerTaskResult {
         let session: SessionLog

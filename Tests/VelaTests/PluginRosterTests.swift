@@ -34,8 +34,31 @@ struct PluginRosterTests {
         - watch:停下了,原因在设置的「插件」里。介绍:盯文件
         - jira:开着,没给你用,desktop 能用。介绍:查单子
         """)
-        let nobody = PluginRoster.render([entries[1]], for: agent("main", []), among: [])
-        #expect(nobody.text.hasSuffix("打开才能用。还没给任何 agent 用。介绍:记笔记"))
+        let nobody = PluginRoster.render([entries[4]], for: agent("main", []), among: [])
+        #expect(nobody.text.hasSuffix("开着,还没给任何 agent 用。介绍:查单子"))
+        // 没开着的不写给谁用:打开时弹窗里会选
+        let closed = PluginRoster.render(Array(entries[1...3]), for: agent("main", []), among: [])
+        #expect(!closed.text.contains("agent") && !closed.text.contains("没给你用"))
+    }
+
+    @Test("没开的太多:合成一行,再多就写「等 N 个」;开着的一个一行都在")
+    func manyOff() {
+        let on = (0..<3).map { Entry(name: "on\($0)", summary: "开着的", status: .on) }
+        let off = { (count: Int, width: Int) in
+            (0..<count).map { Entry(name: String(repeating: "p", count: width) + "\($0)", summary: "介绍", status: .off) }
+        }
+        let render = { (entries: [Entry]) in
+            PluginRoster.render(entries, for: agent("main", on.map(\.name)), among: []).text
+        }
+        let listed = render(off(300, 4) + on)
+        #expect(listed.utf8.count <= PluginRoster.byteLimit)
+        #expect(listed.contains("\n- 没开的(用户在设置的「插件」里打开才能用):pppp0、pppp1、"))
+        #expect(listed.contains("pppp299") && !listed.contains(" 等 "))
+        let cut = render(off(300, 40) + on)
+        #expect(cut.utf8.count <= PluginRoster.byteLimit && cut.hasSuffix(" 等 300 个"))
+        for text in [listed, cut] {
+            #expect(on.allSatisfy { text.contains("\n- \($0.name):开着。") })
+        }
     }
 
     @Test("干活 Agent 只看它挂了的;一个没挂就是「没有」")
