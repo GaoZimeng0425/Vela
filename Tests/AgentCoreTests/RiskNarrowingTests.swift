@@ -39,7 +39,7 @@ private extension RiskNarrowingTests {
         """#,
         // 第 284 张
         #"""
-        for r in significant-gravitas/auto-gpt SuperAGI/SuperAGI all-hands-ai/openhands; do curl -sL --max-time 15 "https://api.github.com/repos/$r" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d.get("full_name") or d.get("message"),"|",d.get("stargazers_count"))'; done
+        for r in significant-gravitas/auto-gpt SuperAGI/SuperAGI all-hands-ai/openhands cline/cline bytedance/UI-TARS browser-use/browser-use skyvern-ai/skyvern X-PLUG/MobileAgent TencentQQGYLab/AppAgent home-assistant/core tovernx/willow kortix-ai/suna CherryHQ/cherry-studio OpenInterpreter/01 FlowiseAI/Flowise langflow-ai/langflow openai/codex openclaw/openclaw steipete/clawdbot Mirix-AI/MIRIX topoteretes/cognee; do curl -sL --max-time 15 "https://api.github.com/repos/$r" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d.get("full_name") or d.get("message"),"|",d.get("stargazers_count"),"|",(d.get("pushed_at") or "")[:10],"|",(d.get("description") or "")[:110])'; done
         """#,
         // 第 285 张
         #"""

