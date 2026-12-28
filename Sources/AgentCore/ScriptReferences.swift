@@ -1,7 +1,7 @@
 import Foundation
 
 /// 一条命令会跑到的脚本文件:只认路径,不读文件(纯函数)
-struct ScriptReference: Equatable {
+struct ScriptReference: Hashable {
     /// 依次试的绝对路径,第一个是普通文件的就是它
     let candidates: [String]
     /// 跑到它那一刻在哪些目录:它里面的相对路径从这里找起
@@ -19,8 +19,10 @@ struct ScriptReference: Equatable {
 
 enum ScriptReferences {
     /// directories:相对路径从哪些目录找起;终端里打的不知道在哪,给空的。
-    /// script:正文来自哪个脚本文件;里面的 $(dirname "$0") 换成它所在的目录,相对路径在别处找不到时也从那里找
-    static func list(in command: String, home: String, directories: [String], script: String? = nil) -> [ScriptReference] {
+    /// script:正文来自哪个脚本文件;里面的 $(dirname "$0") 换成它所在的目录,相对路径在别处找不到时也从那里找。
+    /// expired:到点没有,一条命令问一次;到了就停,给的是半截,调用方要丢掉
+    static func list(in command: String, home: String, directories: [String], script: String? = nil,
+                     expired: () -> Bool = { false }) -> [ScriptReference] {
         var plain = RiskyCommand.withoutDescriptorRedirects(CommitMessages.strip(command)).replacingOccurrences(of: "&>", with: ">")
         plain = plain.replacingOccurrences(of: #"\$\(\s*pwd(?:\s+-[LP])?\s*\)|`\s*pwd\s*`|\$\{PWD\}|\$PWD\b"#,
                                            with: NSRegularExpression.escapedTemplate(for: "${\(workingKey)}"), options: .regularExpression)
@@ -31,25 +33,35 @@ enum ScriptReferences {
         plain = changingDirectory(spacingRedirects(plain))
         // 带空格的路径直接跑时会被按空格拆开:护住空格再认一遍,两遍的都要
         var found: [ScriptReference] = []
+        var listed: Set<ScriptReference> = []
         // 有子 shell 括号的认不准跑到哪个目录了
         let grouped = plain.range(of: #"(^|[;&|\n{!'"]|\b(then|do|else|time)\b)\s*\((?!\()"#, options: .regularExpression) != nil
-        for text in [plain, protectingSpaces(plain)] {
+        let held = protectingSpaces(plain)
+        for text in held == plain ? [plain] : [plain, held] {
             var walk = Walk(home: home, directories: directories + [own].compactMap(\.self), fallback: [own].compactMap(\.self), values: values,
                             unsure: grouped)
-            for words in ExecutedCommands.list(text) { walk.read(words) }
-            for reference in walk.found.map(restoringSpaces) where !found.contains(reference) { found.append(reference) }
+            for words in ExecutedCommands.list(text) {
+                if expired() { return found }
+                walk.read(words)
+            }
+            for reference in walk.found.map(restoringSpaces) where listed.insert(reference).inserted { found.append(reference) }
         }
         return found
     }
 
     private static let heldSpace = "\u{F8FF}"
 
+    /// 引号里的路径与 `\ ` 里的空格换成占位
     private static func protectingSpaces(_ text: String) -> String {
-        var result = text
-        for match in text.matches(of: #/(["'])([^"'\n;&|]*\/[^"'\n;&|]*)\1/#).reversed() where match.output.2.contains(" ") {
-            result.replaceSubrange(match.range, with: "\"" + match.output.2.replacingOccurrences(of: " ", with: heldSpace) + "\"")
+        var result = ""
+        var rest = text.startIndex
+        for match in text.matches(of: #/(["'])([^"'\n;&|]*\/[^"'\n;&|]*)\1/#) where match.output.2.contains(" ") {
+            result += text[rest..<match.range.lowerBound]
+            result += "\"" + match.output.2.replacingOccurrences(of: " ", with: heldSpace) + "\""
+            rest = match.range.upperBound
         }
-        return result
+        result += text[rest...]
+        return result.replacingOccurrences(of: "\\ ", with: heldSpace)
     }
 
     private static func restoringSpaces(_ reference: ScriptReference) -> ScriptReference {
@@ -123,6 +135,7 @@ enum ScriptReferences {
         var earlier: [String] = []
         var written: Set<String> = []
         var found: [ScriptReference] = []
+        var listed: Set<ScriptReference> = []
 
         mutating func read(_ words: [String]) {
             guard let first = words.first else { return }
@@ -132,13 +145,14 @@ enum ScriptReferences {
                 return
             }
             if program == "for", words.count > 3, words[2] == "in" {
-                values[words[1]] = Array(words.dropFirst(3).prefix(8))
+                // 取到归类与只问 git 的名额加一:再多的由个数上限报「太多」,不在这里悄悄丢
+                values[words[1]] = Array(words.dropFirst(3).prefix(ScriptInspector.matchLimit))
                 return
             }
             for target in targets(words, program) {
                 // for 循环的每个值各是一个文件;一个值在几个目录里找的是同一个文件
                 for path in expand(target).map(resolve) where !path.isEmpty && !written.contains(path[0]) {
-                    for reference in references(path, runner: runner(program)) where !found.contains(reference) {
+                    for reference in references(path, runner: runner(program)) where listed.insert(reference).inserted {
                         found.append(reference)
                     }
                 }
@@ -169,7 +183,12 @@ enum ScriptReferences {
                 return
             }
             let target = arguments.first { !$0.hasPrefix("-") } ?? "~"
-            let reached = expand(target).filter { !$0.contains { "*?".contains($0) } }.flatMap(resolve)
+            let targets = expand(target).filter { !$0.contains { "*?".contains($0) } }.map(resolve)
+            // 循环里的 `cd $d`:不知道眼下是哪一个
+            if targets.count > 1 { unsure = true }
+            // 每个目标在眼下目录里的那个排前面,候选上限才不会被第一个目标占满
+            // 系统认不了的长路径不留:一串相对的 cd 会越接越长,后面每一步都更慢
+            let reached = (targets.compactMap(\.first) + targets.flatMap { $0.dropFirst() }).filter { $0.utf8.count <= Int(PATH_MAX) }
             earlier = directories
             directories = reached.isEmpty ? fallback : Self.unique(reached + directories)
         }
@@ -198,9 +217,10 @@ enum ScriptReferences {
                 let key = String(match.output.1)
                 guard let choices = key == "HOME" ? [home] : values[key] else { return [] }
                 let name = String(match.output.0)
-                results = results.flatMap { result in choices.map { value in
+                // 几个循环变量乘起来会很多,同样到名额为止
+                results = Array(results.lazy.flatMap { result in choices.map { value in
                     result.replacingOccurrences(of: name, with: value.hasPrefix("~/") ? home + value.dropFirst() : value)
-                } }
+                } }.prefix(ScriptInspector.matchLimit))
             }
             // 通配符只留文件名那一段的,读取端去对
             return results.filter { !$0.contains { "$`".contains($0) } && !($0 as NSString).deletingLastPathComponent.contains { "*?".contains($0) } }
@@ -268,7 +288,20 @@ enum ScriptReferences {
         if word == "-" { return .inline }
         if CommandSegment.shells.contains(program) { return shellOption(word) }
         if program.hasPrefix("python") { return pythonOption(word) }
-        return interpreters[program]?.kind(word) ?? .flag
+        let kind = interpreters[program]?.kind(word) ?? .flag
+        if case .flag = kind, hasInlineLetter(word, program) { return .inline }
+        return kind
+    }
+
+    /// perl、ruby 连写里带 e 的(`-ne`、`-pe`)代码在命令里;碰到自带值的字母,后面都是它的值
+    private static func hasInlineLetter(_ word: String, _ program: String) -> Bool {
+        guard ["perl", "ruby"].contains(program), word.hasPrefix("-"), !word.hasPrefix("--") else { return false }
+        let perl = program == "perl"
+        for letter in word.dropFirst() {
+            if letter == "e" || perl && letter == "E" { return true }
+            if (perl ? "IMmFixCdD" : "IrCEFixKW").contains(letter) { return false }
+        }
+        return false
     }
 
     /// shell:带 c 的(`-c`、`-lc`)是内联,`-s` 读标准输入,以 o / O 结尾的(`-euo`、`+O`)带一个值

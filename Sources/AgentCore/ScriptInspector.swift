@@ -85,6 +85,11 @@ public struct ScriptInspector: Sendable {
                 walk.miss(nil, .tooMany)
                 break
             }
+            // 读盘时限用完了,后面的一个都读不了
+            if walk.reading <= .zero {
+                walk.miss(reference.candidates.first, .unfinished)
+                break
+            }
             await visit(reference, full: full, &walk)
         }
         let unread = walk.unread.map { ScriptInspection.Unread(path: $0.path.map(shortened), why: $0.why) }
@@ -125,7 +130,7 @@ public struct ScriptInspector: Sendable {
         let whole = walk.bytes == Self.byteLimit
         walk.bytes -= head.count
         let language = ScriptContents.language(runner: reference.runner, path: file.path, text: source)
-        let reading = read(source, language, &walk)
+        let reading = timedSync(&walk) { ScriptContents.read(source, language, expired: $0) }
         var findings = reading.findings
         let clipped = file.size > head.count
         // 踩中了或没看完才问 git;问不出来(超时、没装、出错)按 agent 写的算
@@ -143,13 +148,13 @@ public struct ScriptInspector: Sendable {
         }
     }
 
-    /// 归类,时限是整条命令合计的;运行被停了也就此打住
-    private func read(_ source: String, _ language: ScriptContents.Language, _ walk: inout Walk) -> ScriptContents.Reading {
+    /// 归类与从脚本里认路径,时限是整条命令合计的;运行被停了也就此打住
+    private func timedSync<Value>(_ walk: inout Walk, _ work: (_ expired: @escaping @Sendable () -> Bool) -> Value) -> Value {
         let started = ContinuousClock.now
         let deadline = started.advanced(by: walk.classifying)
-        let reading = ScriptContents.read(source, language) { Task.isCancelled || ContinuousClock.now >= deadline }
+        let value = work { Task.isCancelled || ContinuousClock.now >= deadline }
         walk.classifying -= started.duration(to: .now)
-        return reading
+        return value
     }
 
     private func committed(_ file: ScriptFile, _ walk: inout Walk) async -> Bool {
@@ -158,7 +163,17 @@ public struct ScriptInspector: Sendable {
 
     private func follow(_ source: String, _ path: String, from reference: ScriptReference, _ walk: inout Walk) {
         guard walk.walked.count < Self.walkLimit, walk.walked.insert([path] + reference.directories).inserted else { return }
-        walk.queue += ScriptReferences.list(in: source, home: home, directories: reference.directories, script: path)
+        // 时间已经用完:连切词都不做
+        guard walk.classifying > .zero else { return walk.miss(path, .unfinished) }
+        var over = false
+        let references = timedSync(&walk) { expired in
+            ScriptReferences.list(in: source, home: home, directories: reference.directories, script: path) {
+                over = over || expired()
+                return over
+            }
+        }
+        // 认到一半的不留:两次停在不同的地方,会被当成文件变了
+        if over { walk.miss(path, .unfinished) } else { walk.queue += references }
     }
 
     /// 带通配符的:第一个对上了文件的目录说了算

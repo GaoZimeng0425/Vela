@@ -31,7 +31,7 @@ struct ScriptUnreadTests {
         // 命令本身要短:太长的会在归类之前就被拦下
         let run = { (count: Int) in "cd F && " + (1...count).map { "bash n\($0).sh" }.joined(separator: "; ") }
         #expect(await why(fixture, run(8)).isEmpty)
-        #expect(await why(fixture, run(8) + "; cd \(fixture.repo) && bash clean.sh").isEmpty)
+        #expect(await why(fixture, run(8) + "; cd R && bash clean.sh").isEmpty)
         #expect(await why(fixture, run(45)) == [.tooMany])
     }
 
@@ -47,6 +47,18 @@ struct ScriptUnreadTests {
         #expect(first.hits.isEmpty && first.unread.map(\.why) == [.unfinished])
         #expect(await inspector.inspect(command, from: fixture.home) == first)
         #expect(await fixture.inspect("bash F/clean.sh").fingerprint != first.fingerprint)
+    }
+
+    @Test("归类到点后不再从脚本里认路径、往下读")
+    func referencesShareTheTimeLimit() async throws {
+        let fixture = try await ScriptFixture.shared()
+        let reader = ScriptFileReader(home: fixture.home)
+        let inspector = ScriptInspector(home: fixture.home, read: { reader.read($0, limit: $1) },
+                                        isCommitted: { await reader.isCommitted($0) }, mask: { $0 },
+                                        readTime: .seconds(30), gitTime: .seconds(30), classifyTime: .zero)
+        let scripts = await inspector.inspect(fixture.expand("bash F/wrap3.sh"), from: fixture.home)
+        #expect(scripts.unread.map(\.why) == [.unfinished])
+        #expect(scripts.fingerprint?.contains("/F/clean.sh") == false)
     }
 
     @Test("通配符:对上的文件都看")

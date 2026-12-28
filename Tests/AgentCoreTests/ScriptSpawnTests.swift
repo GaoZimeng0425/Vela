@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import AgentCore
 
@@ -31,8 +32,78 @@ struct ScriptSpawnTests {
 
     @Test("只是一句话的字符串、不起进程的多行正文不算")
     func prose() {
-        #expect(lines("import subprocess\nprint(\"不要跑 rm -rf x\")\nDOC = \"\"\"\nrm -rf build\n\"\"\"\n", .python).isEmpty)
+        #expect(lines("import subprocess\nprint(\"不要跑 rm -rf x\")\ndef f():\n    \"\"\"\n    rm -rf build\n    \"\"\"\n", .python).isEmpty)
+        #expect(lines("DOC = \"\"\"\nrm -rf build\n\"\"\"\n", .python).isEmpty)
         #expect(lines("subprocess.run(\n    [\"ls\"],\n)\nnames = [\n    \"a\",\n    \"b\",\n]\n", .python).isEmpty)
+    }
+
+    @Test("直接引入的删除函数", arguments: [
+        "from shutil import rmtree\nrmtree(x)", "import shutil as sh\nsh.rmtree(x)", "from os import remove\nf = 1",
+        "from os import path, unlink\nf = 1", "from os import rmdir\nf = 1",
+    ])
+    func importedDeletes(source: String) {
+        #expect(!lines(source, .python).isEmpty)
+    }
+
+    @Test("fs/promises 起别名的删除;自己定义同名函数不算")
+    func aliasedDeletes() {
+        for name in ["rm", "unlink", "rmdir"] { #expect(lines("await fsp.\(name)(p)", .node) == [1]) }
+        #expect(lines("def rmtree(p):\n    pass\n", .python).isEmpty)
+    }
+
+    @Test("起过进程的文件里,别处写好的多行脚本也看", arguments: [
+        ("import subprocess\ncmd = \"\"\"\nrm -rf build\n\"\"\"\nsubprocess.run(cmd, shell=True)\n", 3),
+        ("import subprocess\nsh(\"\"\"\nrm -rf build\n\"\"\")\n", 3),
+    ])
+    func storedScript(source: String, line: Int) {
+        #expect(lines(source, .python) == [line])
+    }
+
+    @Test("带 e 的连写是内联代码,后面的文件是被处理的", arguments: [
+        "perl -0777 -ne 'print' x.pl", "perl -pe 's/a/b/' x.pl", "ruby -ne 'print' x.rb", "perl -i.bak -pe 's/a/b/' x.pl",
+    ])
+    func inlineCluster(command: String) {
+        #expect(references(command).isEmpty)
+    }
+
+    @Test("选项自带的值里有 e 不算内联", arguments: ["perl -Ilib/core x.pl", "perl -MData::Dumper x.pl", "ruby -Ivendor x.rb"])
+    func clusterValue(command: String) {
+        #expect(!references(command).isEmpty)
+    }
+
+    @Test("for 的值超过 8 个不丢")
+    func longLoop() {
+        let names = (1...12).map(String.init).joined(separator: " ")
+        #expect(references("for f in \(names); do bash $f.sh; done") == (1...12).map { "/w/\($0).sh" })
+    }
+
+    @Test("循环里换目录:每个目录的都是候选,各拆一条")
+    func loopedDirectories() {
+        let found = references("for d in p1 p2; do cd $d; bash build.sh; cd ..; done")
+        #expect(found.contains("/w/p1/build.sh") && found.contains("/w/p2/build.sh"))
+    }
+
+    @Test("认路径到点就停:到点判断一条命令问一次")
+    func stopsWhenExpired() {
+        var asked = 0
+        let text = (1...50).map { "bash s\($0).sh" }.joined(separator: "\n")
+        _ = ScriptReferences.list(in: text, home: "/h", directories: ["/w"]) {
+            asked += 1
+            return asked > 3
+        }
+        #expect(asked == 4)
+    }
+
+    @Test("一串相对的 cd 不会越接越长")
+    func longRunOfDirectoryChanges() {
+        let text = String(repeating: "cd sub\n", count: 400) + "bash x.sh"
+        let found = ScriptReferences.list(in: text, home: "/h", directories: ["/w"])
+        #expect(found.flatMap(\.candidates).allSatisfy { $0.utf8.count <= Int(PATH_MAX) + 5 })
+    }
+
+    @Test("反斜杠空格的路径直接跑")
+    func escapedSpace() {
+        #expect(references(#"/a/my\ dir/x.sh"#).contains("/a/my dir/x.sh"))
     }
 
     private func references(_ command: String) -> [String] {

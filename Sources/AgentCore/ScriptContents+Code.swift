@@ -4,7 +4,7 @@ import Foundation
 extension ScriptContents {
     private static let sql = #"\b(drop\s+(table|database)|delete\s+from|truncate\s+table)\b"#
     private static let calls = #"os\.(remove|unlink|rmdir|removedirs)|shutil\.rmtree|\bfs(\.promises)?\.(rm|unlink)|\b(rm|unlink|rmdir)Sync"#
-        + #"|\.unlink\(|File\.delete|FileUtils\.rm|\brimraf\b|\bsend2trash\b|\bremoveItem\(|(?<![.\w$]|def |function |func )(rm|unlink|rmdir)\s*\("#
+        + #"|\.unlink\(|File\.delete|(?<!def |function |func )\brmtree\s*\(|\bfsp\.(rm|unlink|rmdir)\s*\(|\bfrom\s+os\s+import\b.*\b(remove|unlink|rmdir)\b|FileUtils\.rm|\brimraf\b|\bsend2trash\b|\bremoveItem\(|(?<![.\w$]|def |function |func )(rm|unlink|rmdir)\s*\("#
     private static let spawns = #"subprocess|os\.(system|popen|exec|spawn)|child_process|\b(system|spawn|spawnSync|execSync|execFile|execFileSync|Popen)\b"#
     private static let evals = #"(?<![.\w$])eval\s*\("#
     private static let positional = "CGEvent|pyautogui"
@@ -50,12 +50,17 @@ extension ScriptContents {
         return found.filter { seen.insert("\($0.line) \($0.risk)").inserted }
     }
 
-    /// 跨行的写法:参数一行一个的列表、三引号与反引号里的整段脚本
+    /// 跨行的写法:参数一行一个的列表、三引号与反引号里的整段脚本(先存进变量、别处再跑的也算)
     private static func regions(_ lines: [String], from first: Int, _ language: Language, _ progress: Progress,
                                 _ risks: (String) -> Set<CommandRisk>) -> [Finding] {
         let source = SourceScan(lines, comment: language == .node ? "//" : "#")
         var found: [Finding] = []
         var covered = -1
+        // 要按 shell 归类的多行字符串;行首就是三引号的是说明文字,写在起进程调用里的除外
+        var scripts = Set(source.literals.indices.filter { index in
+            let literal = source.literals[index]
+            return literal.value.contains("\n") && !matches(lines[literal.line], #"^\s*[rRuUbBfF]{0,2}("""|''')"#)
+        })
         for index in lines.indices {
             if progress.isOver() { return [] }
             let spawning = matches(lines[index], spawns)
@@ -72,9 +77,13 @@ extension ScriptContents {
             let inside = source.literals.filter { $0.line >= index && $0.line <= end }
             found += joined(inside.filter { !$0.value.contains("\n") }, lines, from: first, progress, risks)
             guard spawning else { continue }
-            for literal in inside where literal.value.contains("\n") {
-                found += shell(literal.value.components(separatedBy: "\n"), from: first + literal.line, progress)
-            }
+            scripts.formUnion(source.literals.indices.filter { at in
+                let literal = source.literals[at]
+                return literal.line >= index && literal.line <= end && literal.value.contains("\n")
+            })
+        }
+        for literal in scripts.sorted().map({ source.literals[$0] }) {
+            found += shell(literal.value.components(separatedBy: "\n"), from: first + literal.line, progress)
         }
         return found
     }
