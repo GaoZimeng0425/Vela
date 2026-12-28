@@ -175,13 +175,11 @@ struct MCPConfigTests {
         }
     }
 
-    @Test("plugin_ 开头的名字留给插件")
-    func pluginPrefixReserved() {
-        let parsed = MCPConfig.parse(Data(#"{"servers":[{"name":"plugin_slack","command":"x"}]}"#.utf8))
-        guard case .failure(let errors) = parsed else {
-            Issue.record("收下了")
-            return
-        }
-        #expect(errors.problems.contains { $0.contains("plugin_ 开头的名字留给插件") })
+    @Test("本机只认 localhost、::1 与 127.0.0.0/8 的 IPv4 字面量", arguments: [
+        ("http://127.0.0.1/x", true), ("http://127.9.8.7/x", true), ("http://localhost:1/x", true),
+        ("http://127.0.0.1.evil.example/x", false), ("http://127.evil.example/x", false), ("http://127.1.1.300/x", false),
+    ])
+    func loopback(url: String, allowed: Bool) throws {
+        #expect(MCPServerConfig.acceptable(url: try #require(URL(string: url))) == allowed)
     }
 }

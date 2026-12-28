@@ -205,11 +205,15 @@ public protocol ToolExecuting: Sendable {
     /// 编排层在拍目录快照、建执行器链之前调。必须是协议的正式要求:调用方拿的是 `any ToolExecuting`,
     /// 只写在扩展里不会动态派发,各执行器自己的实现就永远不会被调到
     func prepare() async
+    /// 问用户之前就能定下来做不成的(要发的事件发不出、参数不对):回原因,不弹放行卡。nil = 照常走门控。
+    /// 与 `prepare` 一样得是协议的正式要求;包着别的执行器的要往里传
+    func refusalBeforeGate(_ call: ToolCall) async -> ToolResult?
 }
 
 extension ToolExecuting {
     /// 默认什么都不做:内建工具的目录是现成的
     public func prepare() async {}
+    public func refusalBeforeGate(_: ToolCall) async -> ToolResult? { nil }
 }
 
 extension ToolResult {

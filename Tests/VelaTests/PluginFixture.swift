@@ -13,6 +13,12 @@ final class PluginCollected<Value: Sendable>: Sendable {
 }
 
 /// 临时目录里的插件根与本机文件夹插件;进程是真的 /bin/sh,入口是真的端口
+/// `send_event` 的参数(给按字符串拼调用的假模型用):事件参数写成 JSON 文本
+func eventArgs(_ event: String, _ arguments: [String: String] = [:]) -> [String: String] {
+    let data = (try? JSONEncoder().encode(arguments)) ?? Data("{}".utf8)
+    return ["event": event, "arguments": String(decoding: data, as: UTF8.self)]
+}
+
 struct PluginFixture {
     let base: URL
     let root: URL

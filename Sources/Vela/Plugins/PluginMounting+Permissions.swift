@@ -12,11 +12,17 @@ extension PluginMounting {
         }
     }
 
-    /// 这几个插件此刻给得出去的动作:用户不允许的不给。拿的那一刻现算,改选法不用重扫、不重启进程
+    /// 这几个插件此刻能发的动作:开着、起得来、没停下、用户没选不允许。拿的那一刻现算,改选法不用重扫、不重启进程
     nonisolated func offered(to plugins: [String]) -> @Sendable () -> [PluginActionEntry] {
         let (shared, permissions) = (shared, parts.permissions)
         return {
-            let entries = shared.board.withLock { board in plugins.flatMap { board.actions[$0] ?? [] } }
+            let entries = shared.board.withLock { board in
+                // 不再自动重试的失败算停下了,清单里也这么写
+                plugins.filter { name in
+                    guard case .failed(let failure)? = board.services[name]?.state else { return true }
+                    return failure.retryAt != nil
+                }.flatMap { board.actions[$0] ?? [] }
+            }
             guard let settings = permissions?.snapshot() else { return entries }
             return entries.filter {
                 settings.permission(PluginPermissions.key(plugin: $0.process.plugin, action: $0.action.name)) != .deny

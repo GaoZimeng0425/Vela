@@ -122,7 +122,7 @@ final class WorkerAgentPool {
     var reissueFailure: AppFailureReissue?
     /// 插件的结果没人收时往上交(组装根接;没接时不补)
     var reissueOutcome: (@Sendable (SourceEvent, SubscriberEvent) async -> Void)?
-    /// 插件的接线(ADR-0045):干活 Agent 的动作工具与「做成了」那一行从它来;nil = 不接
+    /// 插件的接线(ADR-0045):干活 Agent 的发事件工具与「做成了」那一行从它来;nil = 不接
     var plugins: PluginMounting?
     /// 测试用:捎话查过路由、事件还没交出
     var beforeNoticeEmit: (@MainActor () async -> Void)?

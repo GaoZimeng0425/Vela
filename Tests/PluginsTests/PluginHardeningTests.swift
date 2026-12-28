@@ -122,7 +122,7 @@ struct PluginManifestHardeningTests {
         let listing = ["": [".vela-plugin", ".claude-plugin"], ".vela-plugin": ["plugin.json"], ".claude-plugin": ["plugin.json"]]
         let result = PluginManifest.parse(
             folderName: "demo",
-            read: { $0 == manifestPath ? Data(#"{"name": "other", "mcpServers": {"a": {"command": "x"}}}"#.utf8) : nil },
+            read: { $0 == manifestPath ? Data(#"{"name": "other", "services": {"s": {"command": "x"}}}"#.utf8) : nil },
             list: { listing[$0] }
         )
         #expect(message(result) == "「.vela-plugin/plugin.json」在,但读不了(超过 1 MiB、没有权限,或指到插件目录外面了)。")
@@ -132,10 +132,9 @@ struct PluginManifestHardeningTests {
     func oversizedFilesAreReported(path: String) throws {
         let root = try scratchDirectory()
         try put(String(repeating: " ", count: PluginDirectory.fileLimit + 1), at: path, in: root)
+        // 只有 .mcp.json 的目录也要认出来:读不了就说读不了;清单读不了不能退回去认它
         if path != ".mcp.json" {
             try put(#"{"mcpServers": {"a": {"command": "x"}}}"#, at: ".mcp.json", in: root)
-        } else {
-            try put(#"{"name": "p", "mcpServers": {"a": {"command": "x"}}}"#, at: manifestPath, in: root)
         }
         #expect(message(PluginDirectory(root: root).manifest(folderName: "p"))?.hasPrefix("「\(path)」在,但读不了") == true)
     }
@@ -159,7 +158,7 @@ struct PluginManifestHardeningTests {
 
     @Test(arguments: ["", #"\u202E"#])
     func emptyDisplayNameFallsBackToName(title: String) throws {
-        let plugin = try parsed(manifest(#"{"name": "p", "displayName": "\#(title)", "mcpServers": {"a": {"command": "x"}}}"#))
+        let plugin = try parsed(manifest(#"{"name": "p", "displayName": "\#(title)", "services": {"s": {"command": "x"}}}"#))
         #expect(plugin.title == "p")
     }
 
@@ -169,16 +168,9 @@ struct PluginManifestHardeningTests {
         #""services": {"s": {"command": "x", "args": ["a\rb"]}}"#,
         #""services": {"s": {"command": "x", "args": ["a\u2028b"]}}"#,
         #""services": {"s": {"command": "x", "args": ["a\n\u202E"]}}"#,
-        #""mcpServers": {"a": {"command": "x\ty"}}"#,
         #""services": {"s": {"command": "x", "env": {"A\u0000": "v"}}}"#,
-        #""mcpServers": {"a\u202E": {"command": "x"}}"#,
-        #""mcpServers": {"a": {"command": "x\u2066"}}"#,
-        #""mcpServers": {"a": {"command": "x", "args": ["\u001B"]}}"#,
-        #""mcpServers": {"a": {"command": "x", "env": {"A\u200F": "v"}}}"#,
-        #""mcpServers": {"a": {"url": "https://x/\u202E"}}"#,
-        #""mcpServers": {"a": {"url": "https://x", "headers": {"A": "v\r\nB: 1"}}}"#,
         #""userConfig": {"k": {"type": "string", "title": "t", "description": "d", "default": "a\u202E"}},"#
-            + #""mcpServers": {"a": {"command": "x"}}"#,
+            + #""services": {"s": {"command": "x"}}"#,
     ])
     func controlCharactersInExecutedTextAreRefused(body: String) {
         #expect(message(manifest(#"{"name": "p", "# + body + "}"))?.hasSuffix(cannotInstall) == true)
@@ -187,39 +179,20 @@ struct PluginManifestHardeningTests {
     /// python -c、sh -c 带多行脚本是正常写法
     @Test func argumentsMayHoldNewlinesAndTabs() throws {
         let entry = #"{"command": "sh", "args": ["-c", "if x; then\n\ty\nfi"]}"#
-        let plugin = try parsed(manifest(#"{"name": "p", "services": {"s": "# + entry + #"}, "mcpServers": {"m": "# + entry + "}}"))
+        let plugin = try parsed(manifest(#"{"name": "p", "services": {"s": "# + entry + "}}"))
         #expect(plugin.services[0].arguments == ["-c", "if x; then\n\ty\nfi"])
         #expect(plugin.services[0].commandLine == "sh -c if x; then⏎⇥y⏎fi")
-        #expect(plugin.servers[0].commandLine == "sh -c if x; then⏎⇥y⏎fi")
     }
 
     /// 代入的值没过清单那道检查:给人看时照样一个字符都不藏
     @Test func commandLineHidesNothing() {
         let spec = PluginProcessSpec(name: "s", command: "x", arguments: ["a\r\nb", "c\u{202E}d"], environment: [:], actions: [])
         #expect(spec.commandLine == "x a\u{FFFD}⏎b c\u{FFFD}d")
-        #expect(PluginServer(name: "m", transport: .http(url: "https://x", headers: [:])).commandLine == nil)
-    }
-
-    @Test func controlCharactersInSkillNamesAreRefused() {
-        let result = manifest(#"{"name": "p"}"#, extra: ["skills/a\u{202E}b/SKILL.md": ""])
-        #expect(message(result) == "skill「skills/ab」" + cannotInstall)
     }
 
     @Test func messagesDoNotCarryControlCharacters() {
         let result = manifest(#"{"name": "p", "services": {"s": {"command": "x", "\#(dirty)\n": 1}}}"#)
         #expect(message(result) == "services.s 里有不认识的字段「ab」,只能写 command、args、env、actions。")
-    }
-
-    @Test func serverNamesWithSlashesAreRewritten() throws {
-        let plugin = try parsed(manifest(#"{"name": "p", "mcpServers": {"": {"command": "x"}, "a//b.c": {"command": "y"}}}"#))
-        #expect(plugin.servers.map(\.name) == ["_", "a_b_c"])
-        #expect(message(manifest(#"{"name": "p", "mcpServers": {"a/b": {"command": "x"}, "a_b": {"command": "y"}}}"#))
-            == "mcpServers 写错了:两个服务改名后都叫「a_b」。")
-    }
-
-    @Test(arguments: ["./../\u{301}/x", "./a/../\u{301}b", "/\u{301}etc"])
-    func combiningMarksDoNotHideParentSegments(path: String) {
-        #expect(throws: PluginManifestError.pathOutside(path)) { try PluginComponentPath.relative(path) }
     }
 
     @Test(arguments: ["https://github.com/o/r/tree/main/a/../\u{301}/b", "https://github.com/o/r/tree/main/../\u{301}"])
@@ -312,7 +285,7 @@ struct PluginFinishingTests {
         let spec = PluginProcessSpec(name: "s", command: "x", arguments: arguments, environment: [:], actions: [])
         var found = 0
         let spent = try ContinuousClock().measure {
-            found = try PluginParameterParser.withUndeclared(declared, services: [spec], servers: []).count
+            found = try PluginParameterParser.withUndeclared(declared, services: [spec]).count
         }
         #expect(found == 6000)
         #expect(spent < .seconds(15))
@@ -327,7 +300,7 @@ struct PluginFinishingTests {
     @Test func descriptionsKeepEmojiSequencesAndTurnTabsIntoSpaces() throws {
         let emoji = "\u{1F469}\u{200D}\u{1F4BB}\u{1F3F4}\u{E0067}\u{E0062}\u{E007F}\u{2764}\u{FE0F}"
         let plugin = try parsed(manifest(
-            #"{"name": "p", "description": "a\tb\#(emoji)", "mcpServers": {"m": {"command": "x"}}}"#
+            #"{"name": "p", "description": "a\tb\#(emoji)", "services": {"s": {"command": "x"}}}"#
         ))
         #expect(plugin.summary.unicodeScalars.elementsEqual("a b\(emoji)".unicodeScalars))
     }
@@ -351,7 +324,7 @@ struct PluginFinishingTests {
         let root = TestTempRoot.url.appendingPathComponent("plugins-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: root.appendingPathComponent(".claude-plugin"), withIntermediateDirectories: true)
         try Data("note".utf8).write(to: root.appendingPathComponent(".vela-plugin"))
-        try Data(#"{"name": "p", "mcpServers": {"m": {"command": "x"}}}"#.utf8).write(to: root.appendingPathComponent(manifestPath))
+        try Data(#"{"name": "p", "services": {"s": {"command": "x"}}}"#.utf8).write(to: root.appendingPathComponent(manifestPath))
         #expect(try parsed(PluginDirectory(root: root).manifest(folderName: "p")).name == "p")
     }
 }

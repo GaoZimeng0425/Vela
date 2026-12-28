@@ -507,7 +507,7 @@ final class AppEnvironment: ObservableObject {
         }
         self.plugins = plugins
         pluginSettings = PluginSettingsModel(plugins: plugins)
-        // 主 Agent 的工具目录:挂了插件的,插件动作接在它本机那几个前面(换配置时照这个重算)
+        // 主 Agent 的工具目录:挂了插件的,发事件、查事件两个工具接在它本机那几个前面(换配置时照这个重算)
         let mainCatalog: @MainActor (AgentProfile) -> any ToolExecuting = { profile in
             plugins.tools(for: profile, local: mainLocal, caller: .main, handle: { mainTools.currentHandle })
         }
