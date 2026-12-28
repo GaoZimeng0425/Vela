@@ -96,7 +96,8 @@ struct SandboxEscapeTests {
     @Test("放行过的仓库里 git 照常")
     func gitWorks() async throws {
         let git = "git -c user.name=t -c user.email=t@e -c commit.gpgsign=false -c core.hooksPath=/dev/null"
-        let command = "cd \(home)/work && \(git) init -q && touch f && \(git) add f && \(git) commit -qm x "
+        // 从 git 别名里跑测试时环境带着 GIT_DIR,不清掉会指到跑测试的这个仓库
+        let command = "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR; cd \(home)/work && \(git) init -q && touch f && \(git) add f && \(git) commit -qm x "
             + "&& \(git) remote add origin /nowhere"
         let result = try await runner().run(command: command, writeFolders: [home + "/work"], timeout: .seconds(20))
         #expect(result.exitCode == 0, "\(result.output)")
