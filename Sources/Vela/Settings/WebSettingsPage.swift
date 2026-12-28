@@ -32,8 +32,8 @@ struct WebSettingsPage: View {
 
     private var choiceSection: some View {
         Section {
-            choice("搜索", selection: Binding(get: { model.config.search }, set: { model.setSearch($0) }))
-            choice("读网页", selection: Binding(get: { model.config.fetch }, set: { model.setFetch($0) }))
+            choice("搜索", \.searchSummary, selection: Binding(get: { model.config.search }, set: { model.setSearch($0) }))
+            choice("读网页", \.fetchSummary, selection: Binding(get: { model.config.fetch }, set: { model.setFetch($0) }))
         } header: {
             Text("正在用")
         } footer: {
@@ -42,13 +42,14 @@ struct WebSettingsPage: View {
     }
 
     @ViewBuilder
-    private func choice(_ title: String, selection: Binding<String>) -> some View {
+    private func choice(_ title: String, _ about: KeyPath<WebService, String>,
+                        selection: Binding<String>) -> some View {
         Picker(selection: selection) {
             Text("不用").tag(WebConfig.off)
             ForEach(WebService.all) { Text($0.name).tag($0.id) }
         } label: {
             Text(title)
-            if let summary = WebService.named(selection.wrappedValue)?.summary {
+            if let summary = WebService.named(selection.wrappedValue)?[keyPath: about] {
                 Text(summary).foregroundStyle(SurfaceColors.secondaryText)
             }
         }
@@ -65,7 +66,7 @@ struct WebSettingsPage: View {
                     Button("测试") { Task { await model.test(service) } }
                         .controlSize(.small)
                         .disabled(model.tests[service.id] == .running)
-                        .help("发一次搜索,看通不通")
+                        .help("搜一次、读一次 example.com,看通不通")
                 }
             }
         } header: {
@@ -80,8 +81,15 @@ enum WebTestCaption {
         switch state {
         case nil: nil
         case .running: "正在测试…"
-        case .passed(let seconds): String(format: "通了,%.1f 秒", seconds)
         case .failed(let why): why
+        case .done(let search, let fetch): line("搜索", search) + ";" + line("读网页", fetch)
+        }
+    }
+
+    private static func line(_ name: String, _ check: WebSettingsModel.Check) -> String {
+        switch check {
+        case .passed(let seconds): String(format: "%@通了,%.1f 秒", name, seconds)
+        case .failed(let why): "\(name)没通:\(why)"
         }
     }
 }
@@ -119,14 +127,20 @@ struct WebServiceEditor: View {
                 Button("测试") {
                     Task { await settings.test(service, key: key, address: needsAddress ? address : nil) }
                 }
-                .disabled(settings.tests[service.id] == .running)
-                if let caption = WebTestCaption.text(settings.tests[service.id]) {
+                .disabled(shown == .running)
+                if let caption = WebTestCaption.text(shown) {
                     Text(caption).font(DesignTokens.Typography.caption).foregroundStyle(SurfaceColors.secondaryText)
                 }
             }
         }
         .frame(width: 480, height: 320)
         .onAppear { if needsAddress { address = settings.address(service) } }
+        .onDisappear { settings.discardDraft(service) }
+    }
+
+    /// 没保存的那份试过就看它,否则看列表里那份
+    private var shown: WebSettingsModel.TestState? {
+        settings.draftTests[service.id] ?? settings.tests[service.id]
     }
 
     private func save() {

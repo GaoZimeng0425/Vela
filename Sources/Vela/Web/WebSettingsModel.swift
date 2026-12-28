@@ -6,15 +6,24 @@ import WebAccess
 @MainActor
 @Observable
 final class WebSettingsModel {
-    enum TestState: Equatable {
-        case running
+    /// 搜索或读网页一项试下来
+    enum Check: Equatable {
         case passed(seconds: Double)
         case failed(String)
+    }
+
+    enum TestState: Equatable {
+        case running
+        /// 缺东西,没发请求
+        case failed(String)
+        case done(search: Check, fetch: Check)
     }
 
     private(set) var config: WebConfig
     private(set) var problem: String?
     private(set) var tests: [String: TestState] = [:]
+    /// 用没保存的 key 或地址试出来的,只给编辑面板看
+    private(set) var draftTests: [String: TestState] = [:]
     /// 视图只读这份,不在画的时候读钥匙串
     private(set) var storedKeys: [String: String]
     private let keys: WebKeyStore
@@ -86,6 +95,10 @@ final class WebSettingsModel {
         var next = config
         if case .address(let standard) = service.requirement {
             let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+            // 先查再存:带账号的地址一个字都不落盘
+            if !trimmed.isEmpty, service.provider(key: nil, address: trimmed, transport: transport) == nil {
+                throw WebConfigError.badAddress
+            }
             next.addresses[service.id] = trimmed.isEmpty || trimmed == standard ? nil : trimmed
         }
         if !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -93,6 +106,7 @@ final class WebSettingsModel {
         }
         try store.save(next)
         tests[service.id] = nil
+        draftTests[service.id] = nil
         storedKeys = WebAssembly.readKeys(keys).keys
         adopt(next)
     }
@@ -113,22 +127,45 @@ final class WebSettingsModel {
 
     func canRemove(_ service: WebService) -> Bool { hasKey(service) || config.addresses[service.id] != nil }
 
-    /// 用弹窗里正填着的(空的用存着的)搜一次
+    /// 用弹窗里正填着的(空的用存着的)把搜索与读网页各试一次
     func test(_ service: WebService, key: String = "", address: String? = nil) async {
         let typed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let draft = !typed.isEmpty || address.map { $0 != self.address(service) } == true
         guard let provider = service.provider(key: typed.isEmpty ? storedKeys[service.id] : typed,
                                               address: address ?? config.addresses[service.id], transport: transport) else {
-            tests[service.id] = .failed(service.requirement == .requiredKey ? "还没填 key" : "地址用不了")
+            record(.failed(service.requirement == .requiredKey ? "还没填 key" : "地址用不了"), for: service, draft: draft)
             return
         }
-        tests[service.id] = .running
+        record(.running, for: service, draft: draft)
+        async let search = Self.check { _ = try await provider.search("Swift") }
+        async let fetch = Self.check { _ = try await provider.fetch("https://example.com") }
+        let done = await TestState.done(search: search, fetch: fetch)
+        // 面板关掉了、这份草稿丢了,结果也不要了
+        if draft, draftTests[service.id] == nil { return }
+        record(done, for: service, draft: draft)
+    }
+
+    /// 编辑面板关掉:没保存的 key 试出来的结果跟着丢
+    func discardDraft(_ service: WebService) {
+        draftTests[service.id] = nil
+    }
+
+    private func record(_ state: TestState, for service: WebService, draft: Bool) {
+        if draft {
+            draftTests[service.id] = state
+        } else {
+            tests[service.id] = state
+        }
+    }
+
+    private nonisolated static func check(_ body: @Sendable () async throws -> Void) async -> Check {
         let started = ContinuousClock.now
         do {
-            _ = try await provider.search("Swift")
+            try await body()
             let spent = started.duration(to: .now).components
-            tests[service.id] = .passed(seconds: Double(spent.seconds) + Double(spent.attoseconds) / 1e18)
+            return .passed(seconds: Double(spent.seconds) + Double(spent.attoseconds) / 1e18)
         } catch {
-            tests[service.id] = .failed(error.localizedDescription)
+            return .failed(error.localizedDescription)
         }
     }
 

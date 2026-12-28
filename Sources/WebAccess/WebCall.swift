@@ -53,7 +53,8 @@ struct WebCall: Sendable {
     func check(_ response: WebResponse) throws {
         switch response.status {
         case 200..<300: return
-        case 401, 403: throw failure(.badKey(response.status))
+        case 401: throw failure(.badKey(response.status))
+        case 403: throw failure(.forbidden(message(in: response.body)))
         case 402, 429, 432, 433: throw failure(.quota(response.status))
         case 300..<400: throw failure(.rejected(response.status, "服务要求跳转,没有跟"))
         default: throw failure(.rejected(response.status, message(in: response.body)))
@@ -77,18 +78,19 @@ struct WebCall: Sendable {
         return clean(found ?? String(decoding: body.prefix(2000), as: UTF8.self))
     }
 
-    /// 接口的原文是外部内容:先抹掉 key,控制与不可见字符换成空格,截短
+    /// 接口的原文是外部内容:先抹掉 key,控制与不可见字符换成空格,`⟦` 换掉(拼不出密钥引用),截短
     func clean(_ text: String) -> String {
         let masked = key.map { text.replacingOccurrences(of: $0, with: "***") } ?? text
         let flat = String(String.UnicodeScalarView(masked.unicodeScalars.map { scalar in
             switch scalar.properties.generalCategory {
             case .control, .format, .lineSeparator, .paragraphSeparator: " "
-            default: scalar
+            default: scalar == "⟦" ? "〔" : scalar
             }
         })).split(separator: " ").joined(separator: " ")
         return flat.count > Self.messageLimit ? String(flat.prefix(Self.messageLimit)) + "…" : flat
     }
 
+    /// `why` 是服务说的原话,没说就给空串
     func page(title: String?, text: String?, unreadable why: @autoclosure () -> String) throws -> WebPage {
         guard let text, !text.isEmpty else { throw failure(.unreadable(clean(why()))) }
         return WebPage(title: title.map { String($0.prefix(WebSearchHit.titleLimit)) }, text: text)

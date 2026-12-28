@@ -38,7 +38,7 @@ struct ExaTests {
         let request = try #require(transport.requests.first)
         #expect(request.url?.absoluteString == "https://api.exa.ai/contents")
         #expect(request.bodyJSON["urls"] as? [String] == ["https://a.com"])
-        #expect(request.bodyJSON["text"] as? Bool == true)
+        #expect((request.bodyJSON["text"] as? [String: Any])?["linkStyle"] as? String == "full")
         let failing = try provider(FakeTransport(
             #"{"results":[],"statuses":[{"id":"u","status":"error","error":{"tag":"CRAWL_NOT_FOUND","httpStatusCode":404}}]}"#))
         #expect(await failureKind { try await failing.fetch("https://a.com") } == .unreadable("CRAWL_NOT_FOUND 404"))

@@ -7,7 +7,7 @@ struct WebServiceTests {
     @Test("五家,默认 Parallel 排第一")
     func registry() {
         #expect(WebService.all.map(\.id) == ["parallel", "firecrawl", "exa", "tavily", "rustxng"])
-        #expect(WebService.all.allSatisfy { !$0.name.isEmpty && !$0.summary.isEmpty })
+        #expect(WebService.all.allSatisfy { !$0.name.isEmpty && !$0.searchSummary.isEmpty && !$0.fetchSummary.isEmpty })
     }
 
     @Test("key 只发给它自己那一家,不进别家的请求,也不进错误文字")

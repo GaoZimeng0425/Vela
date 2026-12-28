@@ -2,7 +2,8 @@ import Foundation
 
 extension WebService {
     static let parallel = WebService(
-        id: "parallel", name: "Parallel", host: "mcp.parallel.ai", summary: "不填 key 也能用,填了额度更高;读网页能过多数反爬验证",
+        id: "parallel", name: "Parallel", host: "mcp.parallel.ai", searchSummary: "不填 key 也能用,填了额度更高",
+        fetchSummary: "不填 key 也能用;能过多数反爬验证",
         requirement: .optionalKey, homepage: "https://platform.parallel.ai"
     ) { key, _, transport in
         ParallelProvider(call: WebCall(service: "Parallel", key: key, transport: transport))
@@ -74,7 +75,7 @@ struct ParallelProvider: WebSearchProvider, WebFetchProvider {
         let why = fetched.errors?.first.map { error in
             [error.error_type, error.http_status_code.map(String.init)].compactMap(\.self).joined(separator: " ")
         }
-        return try call.page(title: first?.title, text: text, unreadable: why ?? "没有内容")
+        return try call.page(title: first?.title, text: text, unreadable: why ?? "")
     }
 
     private func tool<T: Decodable>(_ name: String, _ arguments: [String: Any], timeout: TimeInterval,
@@ -95,12 +96,30 @@ struct ParallelProvider: WebSearchProvider, WebFetchProvider {
 
     /// 回的可能是 SSE(`data: {…}`)或直接一个 JSON;SSE 取带结果的那一条
     private func message(in body: Data) throws -> Data {
-        let text = String(decoding: body, as: UTF8.self)
-        if text.first == "{" { return body }
-        let lines = text.split(whereSeparator: \.isNewline).filter { $0.hasPrefix("data:") }
-        guard let line = lines.last(where: { $0.contains("\"result\"") || $0.contains("\"error\"") }) else {
-            throw call.failure(.badResponse)
+        if body.first == UInt8(ascii: "{") { return body }
+        let found = Self.events(in: body).last { data in
+            let text = String(decoding: data, as: UTF8.self)
+            return text.contains("\"result\"") || text.contains("\"error\"")
         }
-        return Data(line.dropFirst("data:".count).utf8)
+        guard let found else { throw call.failure(.badResponse) }
+        return found
+    }
+
+    /// SSE 按字节只认 `\n` 切行(去掉结尾的 `\r`):U+2028 这些是正文里的字,不是换行。
+    /// 空行分开各个 event,一个 event 的几行 `data:` 用 `\n` 拼起来
+    private static func events(in body: Data) -> [Data] {
+        let prefix = Data("data:".utf8)
+        var events: [Data] = []
+        var pending: [Data] = []
+        for var line in body.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false) + [Data()] {
+            if line.last == UInt8(ascii: "\r") { line = line.dropLast() }
+            if line.starts(with: prefix) {
+                pending.append(Data(line.dropFirst(prefix.count)))
+            } else if line.isEmpty, !pending.isEmpty {
+                events.append(Data(pending.joined(separator: Data("\n".utf8))))
+                pending = []
+            }
+        }
+        return events
     }
 }

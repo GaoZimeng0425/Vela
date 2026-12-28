@@ -2,7 +2,8 @@ import Foundation
 
 extension WebService {
     static let tavily = WebService(
-        id: "tavily", name: "Tavily", host: "api.tavily.com", summary: "给 agent 用的搜索,要 key",
+        id: "tavily", name: "Tavily", host: "api.tavily.com", searchSummary: "给 agent 用的搜索,要 key",
+        fetchSummary: "提取网页正文,要 key",
         requirement: .requiredKey, homepage: "https://app.tavily.com"
     ) { key, _, transport in
         TavilyProvider(call: WebCall(service: "Tavily", key: key, transport: transport))
@@ -35,7 +36,8 @@ struct TavilyProvider: WebSearchProvider, WebFetchProvider {
     }
 
     func search(_ query: String) async throws -> [WebSearchHit] {
-        let found = try await post("search", ["query": query, "max_results": webSearchLimit],
+        let found = try await post("search", ["query": query, "max_results": webSearchLimit,
+                                              "include_published_date": true],
                                    timeout: WebCall.searchTimeout, as: Search.self)
         return Array(found.results.compactMap {
             WebSearchHit.cleaned(title: $0.title, url: $0.url, date: $0.published_date, summary: $0.content)
@@ -46,7 +48,7 @@ struct TavilyProvider: WebSearchProvider, WebFetchProvider {
         let extracted = try await post("extract", ["urls": [url], "format": "markdown"],
                                        timeout: WebCall.fetchTimeout, as: Extract.self)
         return try call.page(title: nil, text: extracted.results.first?.raw_content,
-                             unreadable: extracted.failed_results?.first?.error ?? "没有内容")
+                             unreadable: extracted.failed_results?.first?.error ?? "")
     }
 
     private func post<T: Decodable>(_ path: String, _ body: [String: Any], timeout: TimeInterval,

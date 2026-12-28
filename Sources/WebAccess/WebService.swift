@@ -16,18 +16,22 @@ public struct WebService: Sendable, Identifiable {
     public let name: String
     /// 请求发到哪(设置页显示;RustXNG 以填的地址为准)
     public let host: String
-    public let summary: String
+    /// 设置页「搜索」「读网页」两行各自的说明
+    public let searchSummary: String
+    public let fetchSummary: String
     public let requirement: Requirement
     /// 申请 key 或看怎么装的页面
     public let homepage: URL?
     private let build: @Sendable (_ key: String?, _ address: String?, _ transport: any WebTransport) -> Provider?
 
-    init(id: String, name: String, host: String, summary: String, requirement: Requirement, homepage: String,
+    init(id: String, name: String, host: String, searchSummary: String, fetchSummary: String,
+         requirement: Requirement, homepage: String,
          build: @escaping @Sendable (String?, String?, any WebTransport) -> Provider?) {
         self.id = id
         self.name = name
         self.host = host
-        self.summary = summary
+        self.searchSummary = searchSummary
+        self.fetchSummary = fetchSummary
         self.requirement = requirement
         self.homepage = URL(string: homepage)
         self.build = build

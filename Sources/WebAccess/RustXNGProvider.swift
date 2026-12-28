@@ -2,7 +2,8 @@ import Foundation
 
 extension WebService {
     static let rustxng = WebService(
-        id: "rustxng", name: "RustXNG", host: "127.0.0.1:29483", summary: "你自己跑的元搜索(Docker),不用 key;默认来源对中文较弱,配了代理就读不了网页",
+        id: "rustxng", name: "RustXNG", host: "127.0.0.1:29483", searchSummary: "你自己跑的元搜索(Docker),不用 key;默认来源对中文较弱",
+        fetchSummary: "用你自己跑的服务读,不用 key;它配了代理就读不了网页",
         requirement: .address(default: RustXNG.defaultAddress), homepage: "https://github.com/RustXNG/RustXNG"
     ) { _, address, transport in
         RustXNG.baseURL(address ?? RustXNG.defaultAddress).map { base in
@@ -74,7 +75,7 @@ struct RustXNG: WebSearchProvider, WebFetchProvider {
         try call.check(response)
         let scraped = try call.decode(Scrape.self, from: response.body)
         return try call.page(title: scraped.title, text: scraped.status == "ok" ? scraped.markdown : nil,
-                             unreadable: scraped.why.isEmpty ? "没有内容" : scraped.why)
+                             unreadable: scraped.why)
     }
 
     private func get(_ path: String, _ query: KeyValuePairs<String, String>, timeout: TimeInterval) throws -> URLRequest {

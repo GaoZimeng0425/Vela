@@ -14,9 +14,13 @@ struct WebConfig: Codable, Equatable, Sendable {
 
 enum WebConfigError: LocalizedError, Equatable {
     case broken
+    case badAddress
 
     var errorDescription: String? {
-        "存着的联网设置读不出来,没有覆盖它;到设置的「联网」页点「另存旧内容,重新配置」"
+        switch self {
+        case .broken: "存着的联网设置读不出来,没有覆盖它;到设置的「联网」页点「另存旧内容,重新配置」"
+        case .badAddress: "这个地址用不了,没有保存:要 https,或本机的 http,不能带用户名密码与参数"
+        }
     }
 }
 

@@ -68,9 +68,10 @@ struct WebWiringTests {
         let settings = web.settings()
         settings.setSearch("rustxng")
         #expect(web.runtime.searchProvider()?.serviceID == "rustxng")
-        try settings.save(try service("rustxng"), key: "", address: "http://192.168.1.5:29483")
-        #expect(web.runtime.searchProvider() == nil)
-        #expect(settings.missing("rustxng")?.contains("地址") == true)
+        #expect(throws: WebConfigError.badAddress) {
+            try settings.save(try service("rustxng"), key: "", address: "http://192.168.1.5:29483")
+        }
+        #expect(web.runtime.searchProvider()?.serviceID == "rustxng")
         settings.setSearch("firecrawl")
         #expect(web.runtime.searchProvider()?.serviceID == "firecrawl")
     }
@@ -97,7 +98,8 @@ struct WebWiringTests {
         await settings.test(try service("exa"))
         #expect(settings.tests["exa"] == .failed("还没填 key"))
         await settings.test(try service("exa"), key: "typed")
-        #expect(settings.tests["exa"] == .failed("Exa:key 不对或没有权限(HTTP 401)"))
+        let why = "Exa:key 不对或没有权限(HTTP 401)"
+        #expect(settings.draftTests["exa"] == .done(search: .failed(why), fetch: .failed(why)))
     }
 
     @Test("参数里有密钥引用:当场拒绝,绝不换成真值")

@@ -2,7 +2,8 @@ import Foundation
 
 extension WebService {
     static let exa = WebService(
-        id: "exa", name: "Exa", host: "api.exa.ai", summary: "按语义找网页,要 key",
+        id: "exa", name: "Exa", host: "api.exa.ai", searchSummary: "按语义找网页,要 key",
+        fetchSummary: "取网页正文,要 key",
         requirement: .requiredKey, homepage: "https://dashboard.exa.ai/api-keys"
     ) { key, _, transport in
         ExaProvider(call: WebCall(service: "Exa", key: key, transport: transport))
@@ -53,12 +54,12 @@ struct ExaProvider: WebSearchProvider, WebFetchProvider {
     }
 
     func fetch(_ url: String) async throws -> WebPage {
-        let response = try await post("contents", ["urls": [url], "text": true], timeout: WebCall.fetchTimeout)
+        let response = try await post("contents", ["urls": [url], "text": ["linkStyle": "full"]], timeout: WebCall.fetchTimeout)
         let why = response.statuses?.compactMap(\.error).first.map { error in
             [error.tag, error.httpStatusCode.map(String.init)].compactMap(\.self).joined(separator: " ")
         }
         return try call.page(title: response.results.first?.title, text: response.results.first?.text,
-                             unreadable: why ?? "没有内容")
+                             unreadable: why ?? "")
     }
 
     private func post(_ path: String, _ body: [String: Any], timeout: TimeInterval) async throws -> Response {
