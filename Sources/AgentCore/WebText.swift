@@ -1,9 +1,9 @@
 import Foundation
 
 /// 网址里层层编码的文字
-enum WebText {
+public enum WebText {
     /// 解到不变为止(至多五层),每一层都交出来
-    static func layers(_ text: String) -> [String] {
+    public static func layers(_ text: String) -> [String] {
         var result = [text]
         for _ in 0..<5 {
             guard let last = result.last, last.contains("%") else { break }

@@ -120,6 +120,18 @@ struct WebReviewWiringTests {
         #expect(settings.draftTests["exa"] == nil && settings.tests["exa"] == .failed("还没填 key"))
     }
 
+    @Test("多层编码、夹着坏转义的令牌,两个工具都拒", arguments: ["web_search", "web_fetch"])
+    func layeredSecrets(tool: String) async throws {
+        let doubled = token(5).replacingOccurrences(of: "_", with: "%255F")
+        let broken = "%zz&k=" + token(6).replacingOccurrences(of: "_", with: "%5F")
+        for value in [doubled, broken] {
+            let argument = tool == "web_search" ? ["query": "查 " + value] : ["url": "https://a.com/?q=" + value]
+            let result = try await tools(try assembly()).execute(ToolCall(name: tool, args: argument))
+            #expect(result.effect == .rejected && result.detail.contains("密钥"), "\(value): \(result.detail)")
+        }
+        #expect(transport.requests.isEmpty)
+    }
+
     @Test("网页里冒出来的密钥算成批的,挤不掉用户自己的")
     func bulk() async throws {
         let masker = SecretMasker(vault: InMemoryVault())

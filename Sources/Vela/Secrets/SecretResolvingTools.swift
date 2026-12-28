@@ -31,14 +31,14 @@ struct SecretResolvingTools: ToolExecuting {
         }
     }
 
-    /// 发给外面的两个工具:参数里有引用或认得出的真密钥(含百分号编码的)就拒绝;拿回来的是外面的文字,认出的算成批
+    /// 发给外面的两个工具:参数里有引用或认得出的真密钥(逐层百分号解码着查,坏转义只跳过它自己)就拒绝;拿回来的是外面的文字,认出的算成批
     private func sendOut(_ call: ToolCall) async throws -> ToolResult {
         let arguments = call.arguments.strings
         guard arguments.flatMap(SecretRef.all(in:)).isEmpty else {
             return ToolResult(effect: .rejected, detail: "参数里有密钥引用,\(call.name) 会把它发给外面的服务,没有执行")
         }
         for argument in arguments {
-            for text in Set([argument, argument.removingPercentEncoding ?? argument]) {
+            for text in WebText.layers(argument) {
                 guard await !leaks(text, by: call.name) else {
                     return ToolResult(effect: .rejected, detail: "参数里认出了密钥,\(call.name) 会把它发给外面的服务,没有执行")
                 }
