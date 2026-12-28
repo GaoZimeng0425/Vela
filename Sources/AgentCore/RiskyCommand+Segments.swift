@@ -135,6 +135,24 @@ extension RiskyCommand {
             && !segment.arguments.contains { $0.hasPrefix("--compress-program") }
     }
 
+    private static let inertPrograms: Set<String> = ["ls", "mkdir", "touch", "test", "[", "pwd", "true"]
+
+    /// 只读或无害、不往已有文件里写内容的一段。程序名要直接写着:`./ls`、套了包装的不算
+    static func isHarmless(_ segment: CommandSegment) -> Bool {
+        guard let first = segment.words.first, first == segment.command.first, !first.contains("/"),
+              !segment.substitution else { return false }
+        let arguments = segment.arguments
+        switch segment.program {
+        case "sed": return false // 脚本里的 `w` 能写文件
+        case "git", "rg", "ag": return false // `git grep -O`、`--pager` 会去跑别的程序
+        case "sort": return passesThrough(segment) && !arguments.contains {
+                CommandSegment.isShortFlag($0, containing: "o") || $0.hasPrefix("--output")
+            }
+        case "uniq": return arguments.filter { !$0.hasPrefix("-") }.count < 2 // 第二个是输出文件
+        default: return inertPrograms.contains(first) || onlyReads(segment) || passesThrough(segment)
+        }
+    }
+
     /// 有 `>` 或 `|`(描述符重定向已去掉),同时有一段在跑脚本、跑 shell 或进容器:`echo 'rm …' > a.sh && sh a.sh`
     static func feedsRunner(_ command: String, _ segments: [CommandSegment]) -> Bool {
         guard command.contains(">") || command.contains("|") else { return false }

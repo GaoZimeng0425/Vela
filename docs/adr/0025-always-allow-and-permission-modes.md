@@ -278,14 +278,19 @@ SBPL 写法(本机 `sandbox-exec -p` 逐一试过:新建、追加、改名、删
    | `mcp-tool:<server>/<工具>` | 这一个工具 |
    | `foreground` | 任何应用的前台操作 |
 
+   - **2026-12-28 修订:收窄三类误判**。起因:最近弹的 21 张卡里 15 张是误判。只改归类,拿不准照旧问,「删除」一条不少。
+     - 只查询的 `curl` 不算外传:选项全在白名单里,带数据时必须有 `-G` 且每个值是「名=…」、不读文件。`for 名 in 字面值` 循环体里 `curl` 参数中的 `$名` 按真值逐个归类(组合不超过 64);变量在别处出现过、值能变出新参数的不换。
+     - `cat > 某.md <<'界'` 的正文不参与归类。条件:整条里其余各段只读或无害、不往别的文件写、没有命令替换;正文自己写着删除的不摘。
+     - 从别处的 `mcp.json`、`hooks.json`、`plugins` 复制进 `~/.vela/skills/` 不算改配置:只遮掉来源路径,且命令里每一处 `.vela` 都是 `.vela/skills/`、没有 `..`。
+     - 代价:白名单与这几个条件都是按词面认的,多出约三百行;认漏的写法只是照旧弹卡,认宽的那几种见 9.3。
    - 没有高危时,除已归类的那几段外还有别的(含 `$(…)` 里的),连「普通命令」一起问:不然「始终允许 git push」会连前面的脚本一起放。
    - 命令的归类(总表测试 `RiskTableTests`;取子命令一律先跳过全局选项):
 
      | 类 | 认什么 |
      |---|---|
-     | 高危:改远端、外传 | `gh` 的写操作(含 `repo create --push`、`repo sync --force`、`secret`、`ssh-key`、`variable`、`api -XDELETE`);`kubectl apply / drain / scale / replace / patch / delete`;`helm install / upgrade / delete / uninstall`;`docker rmi / push`、`compose down -v`、`build --push`;`aws s3 cp / mv / rm / sync`;`gsutil`、`rclone` 的复制、移动、删除、同步;`terraform`、`vercel`、`wrangler`、`netlify`、`fly` 的 `apply / deploy / destroy`;`git push <地址>`;`curl`、`wget` 参数里带 `$` 变量或命令替换 |
+     | 高危:改远端、外传 | `gh` 的写操作(含 `repo create --push`、`repo sync --force`、`secret`、`ssh-key`、`variable`、`api -XDELETE`);`kubectl apply / drain / scale / replace / patch / delete`;`helm install / upgrade / delete / uninstall`;`docker rmi / push`、`compose down -v`、`build --push`;`aws s3 cp / mv / rm / sync`;`gsutil`、`rclone` 的复制、移动、删除、同步;`terraform`、`vercel`、`wrangler`、`netlify`、`fly` 的 `apply / deploy / destroy`;`git push <地址>`;`curl`、`wget` 参数里带 `$` 变量或命令替换(只查询的 `curl` 除外,见下面 2026-12-28 修订) |
      | 高危:删除、发送、改系统 | `git reflog expire / delete`、`dropdb`、SQL 的 `truncate`;`git send-email`;`xattr -d com.apple.quarantine`、`defaults rename / import`、`plutil -replace / -insert / -remove`、`PlistBuddy` 的 `Set / Add / Delete`、`brew services start / restart / stop` |
-     | 高危:改 Vela 自己的配置 | 要写 `~/.vela` 里 `mcp.json`、`hooks.json`、`plugins/` 的,与整个倒进 `~/.vela` 的(第 10 节) |
+     | 高危:改 Vela 自己的配置 | 要写 `~/.vela` 里 `mcp.json`、`hooks.json`、`plugins/` 的,与整个倒进 `~/.vela` 的(第 10 节);只是从别处的 `plugins` 复制进 `skills/` 的不算 |
      | 高危:看不清 | `osascript` 跑脚本文件、`automator`、`shortcuts run`;只给坐标的点击(`cliclick`、`pyautogui`、`CGEvent`、`click at {x, y}`);`git -c alias.…=!…`;`GIT_SSH_COMMAND`、`GIT_EDITOR`、`GIT_PAGER`、`GIT_EXTERNAL_DIFF` 前缀赋值的 git(值是 `cat`、`less`、`true`、`:`、空的不算) |
      | `script-fetch` | 装包(含 `brew bundle / reinstall / tap`、`go get`、`npm clean-install`、`cargo binstall`、`pip3.12 install`、`yarn --cwd`、编辑器装扩展)、下载下来就跑(含 `deno run 网址`)、进容器执行、`docker compose up / run / exec`、改工具设置 |
      | `script-run` | shell 与解释器跑文件或内联代码(`bash x.sh`、`python3 x.py`、`node -e`、`./x.sh`、`source`),`env`、`xargs`、`nohup` 包着的一样;`--version`、`--help` 这类只读的不算 |
@@ -329,6 +334,7 @@ SBPL 写法(本机 `sandbox-exec -p` 逐一试过:新建、追加、改名、删
 命令识别挡的是误操作和直白的注入,**挡不住存心绕的**。真正的边界要等沙箱(第 6 节)。
 
 - **命令里漏得了的**:解释器里的代码与脚本文件的内容(整件算「运行脚本文件或代码」,始终允许过就不再看里面)、先存进变量再用的。`>`、`tee`、`mv`、`cp`、`sed -i` 覆盖文件留在普通命令(全问会问个不停)。反过来也会多问:`make sudo` 这类参数里的词会当成提权;`git commit -m` 的说明文字不看。
+- **收窄带来的**(2026-12-28):先写一个 `.md`、下一次调用再 `sh` 它(或改名后跑),正文那次没认;写进 `.md` 的话(含 skill、`AGENTS.md`)本身能影响之后的 agent,归类不看。查询串里带得出的字只限命令里写明的字面值,但查询本身照样发往任意网站。循环变量经 `declare -n`、拼出来的变量名等存心绕的手法改掉,按列表里的字面值归类。
 - **没有名字的按钮认不出**:只有图标的、应用不给名字的(如微信里用坐标点「发送」)照旧直通。本机没有现成的文字识别,没有为它加。
 - **浏览器**:网页里按回车发送不问,点网页上叫「发送」的按钮会问。同意按整个浏览器记,不分网站。
 - **确认框**只写「确定」「好」的,点它不问。

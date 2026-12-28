@@ -16,32 +16,60 @@ public enum CommandRisk: String, CaseIterable, Sendable {
 /// 命令归类(纯函数)。挡的是误操作和直白的注入,挡不住存心绕的(ADR-0025 第 9.3 节)
 public enum RiskyCommand {
     public static func risks(in command: String) -> Set<CommandRisk> {
+        let body = DocumentBodies.strip(command)
+        var risks = classify(body)
+        let expanded = LoopValues.expansions(of: CommitMessages.strip(body))
+        if !expanded.isEmpty {
+            // 只有「外传」按代入后的重新认;别的类一条不少
+            risks = expanded.reduce(risks.subtracting([.exfil])) { $0.union(classify($1)) }
+        }
+        // 收窄不许让删除变少
+        if body != command || !expanded.isEmpty, classify(command).contains(.delete) { risks.insert(.delete) }
+        // 密钥标记看原文:写在提交说明、文档正文里的也会换成真密钥
+        if command.contains("⟦secret:") { risks.insert(.exfil) }
+        if risks.contains(.opaque) { risks.remove(.run) } // 看不清的已经说了「运行代码」
+        return risks
+    }
+
+    /// 切好的一条命令:归类要看的几种形态
+    private struct Parsed {
+        let loose: [CommandSegment]
+        let quoted: [CommandSegment]
+        let fed: Bool
+        let reading: Bool
+        let segments: [CommandSegment]
+
+        init(_ stripped: String) {
+            loose = CommandSegments.split(stripped)
+            // 尊重引号的那一遍切不出来(引号没合上)就拿前一遍顶
+            quoted = CommandSegments.quoted(stripped) ?? loose
+            let plain = RiskyCommand.withoutDescriptorRedirects(stripped)
+            let plainQuoted = CommandSegments.quoted(plain) ?? CommandSegments.split(plain)
+            // 写出去或喂给别人、同一条里又有跑它的:只读程序的参数照认
+            fed = RiskyCommand.feedsRunner(plain, plainQuoted)
+            // 整条都是只读的(grep、echo…):引号里的字不再按分隔符切开认
+            reading = !fed && RiskyCommand.isReadingOnly(plain, plainQuoted)
+            segments = RiskyCommand.withFoundCommands(reading ? plainQuoted : loose + quoted)
+        }
+    }
+
+    private static func classify(_ command: String) -> Set<CommandRisk> {
         let stripped = CommitMessages.strip(command)
-        let loose = CommandSegments.split(stripped)
-        // 尊重引号的那一遍切不出来(引号没合上)就拿前一遍顶
-        let quoted = CommandSegments.quoted(stripped) ?? loose
-        let plain = withoutDescriptorRedirects(stripped)
-        let plainQuoted = CommandSegments.quoted(plain) ?? CommandSegments.split(plain)
-        // 写出去或喂给别人、同一条里又有跑它的:只读程序的参数照认
-        let fed = feedsRunner(plain, plainQuoted)
-        // 整条都是只读的(grep、echo…):引号里的字不再按分隔符切开认
-        let reading = !fed && isReadingOnly(plain, plainQuoted)
-        let segments = withFoundCommands(reading ? plainQuoted : loose + quoted)
-        var risks = segments.reduce(into: Set<CommandRisk>()) { $0.formUnion(Self.risks(of: $1, exempting: !fed)) }
+        let parsed = Parsed(stripped)
+        let (quoted, segments) = (parsed.quoted, parsed.segments)
+        var risks = segments.reduce(into: Set<CommandRisk>()) { $0.formUnion(Self.risks(of: $1, exempting: !parsed.fed)) }
         risks.formUnion(launchRisks(quoted))
         risks.formUnion(interfaceRisks(stripped, segments))
         if ScriptCommand.drivesUI(stripped) || drivesOtherApps(stripped, segments) { risks.insert(.ui) }
-        if quoted.contains(where: isUnseenProgram) || runsDownload(loose) || borrowsLaunch(command)
+        if quoted.contains(where: isUnseenProgram) || runsDownload(parsed.loose) || borrowsLaunch(command)
             || hidesWhatRuns(stripped, segments) {
             risks.insert(.opaque)
         }
         risks.formUnion(actionRisks(command, quoted))
-        if !reading, deletesInCode(stripped, segments) { risks.insert(.delete) }
-        if editsOwnPrograms(stripped, segments) { risks.insert(.config) }
-        // 密钥标记看原文:写在提交说明里的也会换成真密钥
-        if command.contains("⟦secret:") { risks.insert(.exfil) }
+        if !parsed.reading, deletesInCode(stripped, segments) { risks.insert(.delete) }
+        let judged = maskingSources(stripped)
+        if editsOwnPrograms(judged, judged == stripped ? segments : Parsed(judged).segments) { risks.insert(.config) }
         for inner in embeddedCommands(stripped, quoted) { risks.formUnion(Self.risks(in: inner)) }
-        if risks.contains(.opaque) { risks.remove(.run) } // 看不清的已经说了「运行代码」
         return risks
     }
 
