@@ -17,6 +17,100 @@ extension RiskyCommand {
         }
     }
 
+    // MARK: 复制来源
+
+    /// 把只被读的来源路径遮掉再认:从别处的 plugins 复制进 skills 不是改 Vela 的配置。
+    /// 只在命令里每一处 `.vela` 都是 `.vela/skills`、又没有 `..` 时遮;复制还要目的地那个词自己
+    /// 指着 skills 且看得清(见 `staysInSkills`)。软链接、变量里藏的 `..` 认不出
+    static func maskingSources(_ command: String) -> String {
+        let bare = command.filter { !"\"'\\".contains($0) }
+        guard [command, bare].allSatisfy({ !matches(#"\.vela(?!/skills(?![^/\s;&|()<>"']))"#, $0) }), !command.contains("..") else {
+            return command
+        }
+        let parsed = ShellWords.commands(in: command)
+        let climbs = parsed.list.flatMap(\.words).contains { range in
+            let word = CommandSegment.unquoted(command[range])
+            return matches(#"\.vela"#, word) && word.contains("..")
+        }
+        guard parsed.closed, !climbs else { return command }
+        var result = command
+        for range in parsed.list.flatMap({ sourceWords($0.words, in: command) }).reversed() {
+            result.replaceSubrange(range, with: maskingPaths(String(command[range])))
+        }
+        return result
+    }
+
+    /// 一条命令里只被读的那些参数
+    private static func sourceWords(_ words: [Range<String.Index>], in command: String) -> [Range<String.Index>] {
+        let plain = words.map { CommandSegment.unquoted(command[$0]) }
+        let segment = CommandSegment(words: plain, piped: false, hereString: false, processInput: false,
+                                     substitution: false, substitutedProgram: false)
+        guard !segment.command.isEmpty, !plain.contains(where: CommandSegment.isXargs) else { return [] } // xargs 往后接的才是目的地
+        let arguments = withoutRedirects(words.suffix(segment.arguments.count), in: command)
+        let positional = arguments.filter { !command[$0].hasPrefix("-") }
+        switch segment.program {
+        case "cp", "rsync", "ditto": // `mv` 会把来源挪走,照旧问
+            guard let target = positional.last, staysInSkills(String(command[target])) else { return [] }
+            return Array(positional.dropLast())
+        case "sed": return onlyReadsConfig(segment) ? positional : []
+        default: return readers.contains(segment.program) ? arguments : []
+        }
+    }
+
+    /// 目的地写明在 `.vela/skills` 底下:没有能爬出去或展开成别处的 `..`、花括号、命令替换、通配
+    private static func staysInSkills(_ word: String) -> Bool {
+        let target = CommandSegment.unquoted(Substring(word))
+        return matches(#"\.vela/skills(/|$)"#, target) && !target.contains("..")
+            && !["{", "$(", "`", "*", "?", "["].contains { target.contains($0) }
+    }
+
+    /// 重定向目标是往里写的,不能当来源
+    private static func withoutRedirects(
+        _ words: ArraySlice<Range<String.Index>>, in command: String
+    ) -> [Range<String.Index>] {
+        var kept: [Range<String.Index>] = []
+        var isTarget = false
+        for range in words {
+            let word = String(command[range])
+            let unquoted = word.replacingOccurrences(
+                of: #"'[^']*'|"(\\.|[^"\\])*"|\\."#, with: "", options: .regularExpression
+            )
+            if isTarget {
+                isTarget = false
+            } else if word.range(of: #"^[0-9]*(>>?|<)\z"#, options: .regularExpression) != nil {
+                isTarget = true
+            } else if !unquoted.contains(where: { "<>".contains($0) }) {
+                kept.append(range)
+            }
+        }
+        return kept
+    }
+
+    /// 词里以 `/`、`~/`、`$HOME/` 起头、指着别处 mcp.json / hooks.json / plugins 的路径
+    private static func maskingPaths(_ word: String) -> String {
+        let path = #"(?:(?<![^|:=,\s])|(?<=^["']))(?:~|\$HOME|\$\{HOME\})?/[^\s"'|;,:\\<>]*"#
+        var result = word
+        var from = word.startIndex
+        var found: [Range<String.Index>] = []
+        while let range = word.range(of: path, options: .regularExpression, range: from..<word.endIndex) {
+            if namesOtherPrograms(String(word[range])) { found.append(range) }
+            from = range.upperBound
+        }
+        for range in found.reversed() {
+            result.replaceSubrange(range, with: "SOURCE")
+        }
+        return result
+    }
+
+    private static func namesOtherPrograms(_ path: String) -> Bool {
+        guard !matches(#"\.vela"#, path),
+              let target = path.range(of: programFiles, options: [.regularExpression, .caseInsensitive]) else { return false }
+        // 到文件名为止要看得清:变量、通配、花括号能指到别处
+        let head = String(path[..<target.upperBound])
+            .replacingOccurrences(of: #"^\$(HOME|\{HOME\})"#, with: "", options: .regularExpression)
+        return !head.contains { "$*?[]{}`".contains($0) }
+    }
+
     private static let programFiles = #"\b(mcp|hooks)\.json|(?<![\w.-])plugins(?![\w.-])"#
 
     private static let readers: Set<String> = [

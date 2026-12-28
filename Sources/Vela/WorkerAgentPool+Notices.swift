@@ -16,6 +16,7 @@ extension WorkerAgentPool {
         let allowed = runner.profile.toolNames
         let profile = runner.profile
         runner.stepNotes = { [weak self] taskID in await self?.plugins?.notes(for: .task(taskID)) ?? [] }
+        runner.pluginRoster = { [weak self] in self?.plugins?.roster(for: profile, among: []) }
         runner.extraTools = { [weak self] taskID, given in
             let base = self?.plugins?.tools(
                 for: profile, local: given, caller: .task(taskID),

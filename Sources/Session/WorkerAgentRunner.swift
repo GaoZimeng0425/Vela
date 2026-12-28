@@ -39,6 +39,8 @@ public final class WorkerAgentRunner {
     private let mountHooks: (@Sendable (LoopEvents) async -> Void)?
     /// 步边界上要带给这件任务的几行(插件动作做成了;只在内存里,取走就没了)
     public var stepNotes: (@MainActor @Sendable (_ taskID: String) async -> [String])?
+    /// 步边界上对一遍的插件清单,变了才追加。给 nil = 还不知道有哪些
+    public var pluginRoster: (@MainActor @Sendable () async -> PluginRosterNote?)?
     /// 后台命令的登记处(ADR-0039):每次运行新建一份(run_script 放后台的命令记在这里),运行结束全部终止;
     /// 不给 = 这次运行的 run_script 放不了后台
     private let backgroundScripts: (@Sendable () -> any BackgroundScripting)?
@@ -152,6 +154,18 @@ public final class WorkerAgentRunner {
         return try await sessions.open(previous)
     }
 
+    /// 步边界上的插件清单与做成了的那几行;两样都没接就不挂
+    private func mountPluginNotes(on events: LoopEvents, taskID: String, session: SessionLog) {
+        let (notes, roster) = (stepNotes, pluginRoster)
+        guard notes != nil || roster != nil else { return }
+        events.on(PluginRosterNote.hook) { (event: StepBoundary) -> StepDecision in
+            guard !event.last else { return .noOpinion }
+            let listed = await roster?()?.addition(to: session)
+            let done = await notes?(taskID) ?? []
+            return StepDecision(added: AddedEntries((listed.map { [$0] } ?? []) + done))
+        }
+    }
+
     /// 跑一轮。排队时附上的捎话(`notices`)第一轮开工前放进插队格,接着做的轮直接当这一轮的输入;返回前读出没读的条数、作废剩下的,
     /// 记进收尾记录。
     public func run(_ task: WorkerTask, notices: [UserMessage] = [],
@@ -193,13 +207,7 @@ public final class WorkerAgentRunner {
         let (events, counter) = makeEvents(session: session, screen: screen, progress: progress)
         // 别的来源的挂钩排在内建之后(注册的先后就是收到的先后);每件任务开工时挂,随实例销毁
         await mountHooks?(events)
-        if let stepNotes {
-            let taskID = task.taskID
-            events.on("插件") { (event: StepBoundary) -> StepDecision in
-                guard !event.last else { return .noOpinion }
-                return StepDecision(added: AddedEntries(await stepNotes(taskID)))
-            }
-        }
+        mountPluginNotes(on: events, taskID: task.taskID, session: session)
 
         // 第一轮:日志第一条是任务说明,由循环入账(ADR-0028 第 1 节第 11 条);接着做的轮,入账的是捎来的话
         let opening = task.resumes == nil

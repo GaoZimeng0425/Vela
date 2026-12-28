@@ -155,6 +155,9 @@ public final class MainAgentRunner {
         didSet { if oldValue == nil { mountStepNotes() } }
     }
 
+    /// 步边界上对一遍的插件清单,变了才追加;挂钩随 `stepNotes` 一起挂。给 nil = 还不知道有哪些
+    public var pluginRoster: (@MainActor @Sendable () async -> PluginRosterNote?)?
+
     /// 当前这场对话与它的收件口;一条输入都没收过、也没接回旧对话时为 nil
     public internal(set) var session: SessionLog?
     var inbox: SessionCore.AgentInbox?
@@ -672,10 +675,16 @@ public final class MainAgentRunner {
 
     /// 接上了才挂:没有插件这一路时步边界上不多一个挂钩
     private func mountStepNotes() {
-        events.on("插件") { [weak self] (event: StepBoundary) -> StepDecision in
+        events.on(PluginRosterNote.hook) { [weak self] (event: StepBoundary) -> StepDecision in
             guard !event.last, let notes = await self?.stepNotes else { return .noOpinion }
-            return StepDecision(added: AddedEntries(await notes()))
+            let roster = await self?.rosterEntries() ?? []
+            return StepDecision(added: AddedEntries(roster + (await notes())))
         }
+    }
+
+    private func rosterEntries() async -> [String] {
+        guard let session, let note = await pluginRoster?() else { return [] }
+        return note.addition(to: session).map { [$0] } ?? []
     }
 
     /// 一条用户的话入账了(开头的与步边界上读进的插队都走这里,ADR-0028):记下当前输入、这一轮读了谁的话
