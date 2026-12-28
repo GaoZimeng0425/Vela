@@ -43,7 +43,10 @@ extension RiskyCommand {
         if sendingPrograms.contains(program) { return true }
         switch program {
         // 参数里带变量、命令替换:别处读到的东西能拼进网址带出去
-        case "curl": return segment.substitution || arguments.contains { $0.contains("$") } || curlSends(arguments)
+        case "curl":
+            if segment.substitution || arguments.contains(where: { $0.contains("$") }) { return true }
+            // `-G -d 名=值` 只是拼查询串;`xargs` 还会往后接参数
+            return curlSends(arguments) && !(isPlainQuery(arguments) && !segment.words.contains(where: CommandSegment.isXargs))
         case "wget":
             return segment.substitution || arguments.contains { $0.contains("$") } || changesMethod(arguments, "--method")
                 || arguments.contains { $0.hasPrefix("--post-") || $0.hasPrefix("--body-") }

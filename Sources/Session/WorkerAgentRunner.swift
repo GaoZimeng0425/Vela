@@ -213,7 +213,7 @@ public final class WorkerAgentRunner {
         let opening = task.resumes == nil
             ? [OpeningInput(id: nil, text: Self.render(task))]
             : notices.map { OpeningInput(id: $0.id, text: SessionRequestAssembly.text(of: $0.content)) }
-        // 引用的 skill 这时现读,接在系统提示词后面(ADR-0016 第 3 条)
+        // 引用的 skill 这时现读,接在系统提示词后面(ADR-0016 第 3 条);两段分开记,变了只追加那一段(ADR-0026 第 22 节)
         let skills = profile.skillNames.isEmpty ? "" : await skillText(profile.skillNames)
         let prompt = WorkerPrompts.fitting(profile.systemPrompt, toolNames: tools.specs.map(\.name))
         let approver = approvals.approver(for: task.taskID, onPending: { progress(.approvalPending) },
@@ -225,9 +225,12 @@ public final class WorkerAgentRunner {
         let watching = profile.observesScreen == .never ? nil : desktop.sensors.map { OnDemandSensor(inner: $0, screen: screen) }
         let loop = AgentLoop(
             model: model, tools: chain,
-            sensors: watching, system: prompt + skills, maxSteps: maxSteps, inbox: inbox,
+            sensors: watching,
+            systemParts: [SystemPromptPart(name: AgentLoop.systemPromptPartName, text: prompt),
+                          SystemPromptPart(name: "引用的 skill", text: skills)],
+            maxSteps: maxSteps, inbox: inbox,
             compactor: compactor, modelName: modelName, checkpointPolicy: sessions.checkpointPolicy,
-            images: sessions.images, events: events)
+            images: sessions.images, events: events, persistedText: sessions.redacted)
         let outcome = await withRunScope(observesScreen: profile.observesScreen != .never, backgroundScripts: backgroundScripts) {
             await drive(loop, session, opening: opening, taskID: task.taskID)
         }

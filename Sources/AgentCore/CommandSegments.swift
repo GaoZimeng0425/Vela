@@ -42,6 +42,11 @@ struct CommandSegment {
             || program.range(of: #"^python(\d+(\.\d+)?)?$"#, options: .regularExpression) != nil
     }
 
+    /// `xargs` 的几种写法:带引号、反斜杠、完整路径
+    static func isXargs(_ word: String) -> Bool {
+        name(unquoted(Substring(word))) == "xargs"
+    }
+
     static func isAssignment(_ word: String) -> Bool {
         word.range(of: #"^[A-Za-z_][A-Za-z0-9_]*\+?="#, options: .regularExpression) != nil
     }

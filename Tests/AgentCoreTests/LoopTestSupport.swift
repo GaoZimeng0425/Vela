@@ -304,12 +304,9 @@ func restoredRequests(_ session: SessionLog) throws -> [ModelRequest] {
     let events = session.snapshotEvents()
     var requests: [ModelRequest] = []
     var header: EpochHeader?
-    var system: String?
     var tail: (text: String?, thinking: Bool?)?
     for event in events {
         switch event.data {
-        case .systemMessage(let data):
-            system = SessionRequestAssembly.text(of: data.message.content)
         case .requestHeader(let data):
             header = data.header
         case .plugin(let record) where record.type == VelaRecordType.requestTail.rawValue:
@@ -327,6 +324,8 @@ func restoredRequests(_ session: SessionLog) throws -> [ModelRequest] {
             let config = header?.config
             let controls = RequestControls(maxOutputTokens: config?.maxTokens, thinking: tail?.thinking,
                                            thinkingEffort: config?.reasoningEffort)
+            // 系统提示词是那一刻面上开头那条,不是最后一条 system/message(之后还有追加的更新,ADR-0026 第 22 节)
+            let system = try SessionRequestAssembly.systemPrompt(before: event.seq, in: session, events: events)
             requests.append(ModelRequest(system: system ?? "", items: try SessionRequestAssembly.items(before: event.seq, in: session, events: events),
                                          tools: (header?.tools ?? []).map(SessionRequestAssembly.spec(of:)),
                                          runtimeContext: tail?.text, controls: controls))
