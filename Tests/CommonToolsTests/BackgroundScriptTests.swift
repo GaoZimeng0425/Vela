@@ -34,7 +34,7 @@ struct BackgroundScriptTests {
 
         init(_ reply: BackgroundScriptOutcome) { self.reply = reply }
 
-        func start(_ command: String) async -> String { "job-\(command)" }
+        func start(_ command: String, writeFolders: [String]) async -> String { "job-\(command)" }
         func wait(_ job: String, for timeout: Duration) async -> BackgroundScriptOutcome {
             lock.withLock { asks.append((job, timeout)) }
             return reply
@@ -202,6 +202,6 @@ struct BackgroundScriptTests {
         let spec = WaitScriptTool().spec
         #expect(spec.name == "wait_script" && spec.parameters.map(\.name) == ["job", "timeout_seconds"])
         #expect(!spec.needsFreshObservation && spec.runsConcurrently && WaitScriptTool().interruptible)
-        #expect(RunScriptTool().parameters.map(\.name) == ["description", "command", "timeout_seconds", "background"])
+        #expect(RunScriptTool().parameters.map(\.name) == ["description", "command", "timeout_seconds", "background", "write_folders"])
     }
 }

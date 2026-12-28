@@ -17,11 +17,19 @@ public struct ScriptResult: Sendable, Equatable {
 /// 超时 → 抛 `ProcessRunError.timedOut`(子进程已终止);会话取消 → 抛 `CancellationError`(同样终止)。
 public protocol ScriptRunning: Sendable {
     func run(command: String, timeout: Duration) async throws -> ScriptResult
+    /// `writeFolders`:这条命令另外放开写的目录(经放行的)
+    func run(command: String, writeFolders: [String], timeout: Duration) async throws -> ScriptResult
+}
+
+extension ScriptRunning {
+    /// 不套沙箱的实现用不上这张表:丢掉只会少放开
+    public func run(command: String, writeFolders: [String], timeout: Duration) async throws -> ScriptResult {
+        try await run(command: command, timeout: timeout)
+    }
 }
 
 /// 真实现:用户的登录 shell(`$SHELL -l -c`,拿到 Homebrew 等 PATH),工作目录 = 主目录。
-/// 子进程套 Seatbelt 沙箱(`ScriptSandbox`,ADR-0025 二期·甲):只封敏感路径的写,其余照旧;
-/// 套不上退回不套(经 `announce` 报一次)。前台 run_script、放后台的命令(ScriptJobs)、
+/// 子进程套 Seatbelt 沙箱(`ScriptSandbox`,ADR-0025 第 6 节);套不上不执行(经 `announce` 报一次)。前台 run_script、放后台的命令(ScriptJobs)、
 /// 跑命令的挂钩都从这一个口子起子进程,沙箱只在这里套。
 public struct ShellScriptRunner: ScriptRunning {
     /// 拿不到 `$SHELL` 时用的 shell(macOS 默认)
@@ -38,11 +46,13 @@ public struct ShellScriptRunner: ScriptRunning {
     public init(
         shell: String = ProcessInfo.processInfo.environment["SHELL"] ?? ShellScriptRunner.fallbackShell,
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
-        announce: (@Sendable (String) -> Void)? = nil
+        policy: SandboxPolicy = .agent,
+        announce: (@Sendable (String) -> Void)? = nil,
+        granted: @escaping @Sendable () -> [String] = { [] }
     ) {
         self.shell = shell
         self.home = home
-        self.sandbox = ScriptSandbox(home: home, announce: announce)
+        self.sandbox = ScriptSandbox(home: home, policy: policy, announce: announce, granted: granted)
         self.roster = Self.sharedRoster
     }
 
@@ -64,9 +74,14 @@ public struct ShellScriptRunner: ScriptRunning {
         try await run(command: command, environment: [:], timeout: timeout)
     }
 
+    public func run(command: String, writeFolders: [String], timeout: Duration) async throws -> ScriptResult {
+        try await run(command: command, environment: [:], writeFolders: writeFolders, timeout: timeout)
+    }
+
     /// `environment`:只给这一条命令的环境变量(密钥走这里,不写进命令行)
-    public func run(command: String, environment: [String: String], timeout: Duration) async throws -> ScriptResult {
-        let target = try await sandbox.launch(of: shell, command: command)
+    public func run(command: String, environment: [String: String], writeFolders: [String] = [],
+                    timeout: Duration) async throws -> ScriptResult {
+        let target = try await sandbox.launch(of: shell, command: command, writeFolders: writeFolders)
         let output = try await roster.output(within: timeout) {
             try SystemProcess(
                 executable: target.executable, arguments: target.arguments, currentDirectory: home,
@@ -84,7 +99,7 @@ public struct ShellScriptRunner: ScriptRunning {
 /// 半路停掉用 `StopScriptTool`;后台命令按运行隔离(`BackgroundScripts`),这次运行结束就终止——前台命令的上限不动。
 public struct RunScriptTool: AgentTool {
     public let name = "run_script"
-    public let description = "在用户的 shell 里执行一条命令(工作目录为主目录),回读输出末尾与退出码;命令执行前要用户同意。读不到 Vela 的访问令牌文件;敏感路径(~/.ssh、登录 shell 的启动文件等)只能读不能改。~/.vela 是 Vela 自己的配置,用户要改就直接改,不用绕道终端:接 MCP server 是往 mcp.json 的 servers 里加一项(name,加 command、args、env 或 url、headers;文件权限保持 600),再把名字加进要用它的 agent 的 agents/<名字>.json(主 Agent 是 main.json)的 mcp 数组,存好自动生效,下一件任务能用。要打开应用或网页,把 open 直接写在命令里,写在脚本文件里会被拦。要跑脚本又要 open 结果,分成两次调用(连写会被当成看不清的命令,每次都问)。切分支用 git switch(git checkout 会每次都问)。适合查文件、跑 git / 构建 / 脚本。要跑超过两分钟的命令(统计大目录、构建、下载)用 background 放后台,再用 wait_script 取结果,不用再跑了用 stop_script 停掉。"
+    public let description = "在用户的 shell 里执行一条命令(工作目录为主目录),回读输出末尾与退出码;删除、推送、外传、交给别的程序等要用户同意。命令跑在沙箱里:只写得进临时目录、工具缓存与 ~/.vela,写别处要用 write_folders 申请;读不到 Vela 的访问令牌,~/.ssh、shell 启动文件等申请了也改不了;swift build / swift test 要带 --disable-sandbox。~/.vela 是 Vela 自己的配置,用户要改就直接改,不用绕道终端:接 MCP server 是往 mcp.json 的 servers 里加一项(name,加 command、args、env 或 url、headers;文件权限保持 600),再把名字加进要用它的 agent 的 agents/<名字>.json(主 Agent 是 main.json)的 mcp 数组,存好自动生效,下一件任务能用。要打开应用或网页、用 docker / tmux / hc,直接写在命令里,写在脚本文件里会被拦。切分支用 git switch(git checkout 会每次都问)。适合查文件、跑 git / 构建 / 脚本。要跑超过两分钟的命令(统计大目录、构建、下载)用 background 放后台,再用 wait_script 取结果,不用再跑了用 stop_script 停掉。"
     public let parameters = [
         // 标成必填,模型才每次都写;真漏写了也照常执行(execute 不看它),界面改写命令本身
         ToolParam(type: "string", name: ToolActivity.descriptionKey,
@@ -96,6 +111,8 @@ public struct RunScriptTool: AgentTool {
         ToolParam(type: "number", name: "timeout_seconds", description: "超时秒数,默认 30,最多 120(只管前台;放后台的命令没有上限,写了也不算)", required: false),
         ToolParam(type: "boolean", name: "background",
                   description: "true = 放后台:立刻返回任务号,命令接着跑(活到这次任务结束),之后用 wait_script 按任务号取结果,不用再跑了用 stop_script 停掉。要留一个一直跑的服务(如开发服务器)不要用它,照旧 nohup … &",
+                  required: false),
+        ToolParam(type: "string", name: "write_folders", description: "只在命令被沙箱拦了之后重提时填:要写的目录,每行一个,绝对路径或 ~ 开头;会问用户",
                   required: false),
     ]
     public let interruptible = true
@@ -120,11 +137,12 @@ public struct RunScriptTool: AgentTool {
             return .failure("run_script 缺少命令")
         }
         if ScriptCommand.usesForeground(command), let refusal = await foreground.prepare() { return refusal }
-        if call.bool("background") == true { return await startInBackground(command) }
+        let folders = SandboxFolders().requested(in: call)
+        if call.bool("background") == true { return await startInBackground(command, folders) }
         let requested = call.number("timeout_seconds") ?? Self.defaultTimeoutSeconds
         let seconds = min(max(requested, Self.timeoutRange.lowerBound), Self.timeoutRange.upperBound)
         do {
-            let result = try await runner.run(command: command, timeout: .seconds(seconds))
+            let result = try await runner.run(command: command, writeFolders: folders, timeout: .seconds(seconds))
             // 退出码 + 输出即证据 → confirmed
             return ToolResult(effect: .confirmed, detail: Self.report(exitCode: result.exitCode, output: result.output))
         } catch ProcessRunError.timedOut {
@@ -142,12 +160,12 @@ public struct RunScriptTool: AgentTool {
     }
 
     /// 放后台:交给这次运行的后台命令登记处,立刻返回任务号。这次运行没有登记处的(不包后台命令的运行)放不了
-    private func startInBackground(_ command: String) async -> ToolResult {
+    private func startInBackground(_ command: String, _ folders: [String]) async -> ToolResult {
         guard let scripts = BackgroundScripts.current else {
             // 没投递、可换法(前台跑或拆小)→ rejected
             return ToolResult(effect: .rejected, detail: "这次任务放不了后台命令:改用 timeout_seconds(最多 120 秒),或把命令拆小")
         }
-        let job = await scripts.start(command)
+        let job = await scripts.start(command, writeFolders: folders)
         return ToolResult(effect: .confirmed, detail: "已在后台开始:\(job)。用 wait_script 等它跑完(每次最多等 600 秒,没完再等),"
             + "不用再跑了用 stop_script 停掉;这次任务结束时它会被终止")
     }
@@ -172,7 +190,9 @@ public struct RunScriptTool: AgentTool {
     static func sandboxHintIfLikely(exitCode: Int32, output: String) -> String {
         guard exitCode != 0,
               output.range(of: "operation not permitted", options: .caseInsensitive) != nil else { return "" }
-        return "\n(注:输出里有 operation not permitted,可能是沙箱拦的——敏感路径(~/.ssh、~/.gnupg、~/.aws、钥匙串、LaunchAgents、shell 启动文件、~/.vela 里的 always-allow.json 与 remote-token)只能读不能写;别绕道终端或别的应用去写,如实告诉用户)"
+        return "\n(注:输出里有 operation not permitted,可能是沙箱拦的:圈外的目录默认不许写。确实要写的,把目录写进 write_folders"
+            + "(每行一个,绝对路径或 ~ 开头)、原样重提一次,会问用户;被拒了就停下来说明,别绕道终端或别的应用。"
+            + "~/.ssh、shell 启动文件等申请了也写不进)"
     }
 }
 

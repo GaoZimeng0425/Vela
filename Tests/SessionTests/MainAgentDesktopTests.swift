@@ -32,7 +32,7 @@ struct MainAgentDesktopTests {
         private let lock = NSLock()
         private var count = 0
         var terminated: Int { lock.withLock { count } }
-        func start(_ command: String) async -> String { "job-1" }
+        func start(_ command: String, writeFolders: [String]) async -> String { "job-1" }
         func wait(_ job: String, for timeout: Duration) async -> BackgroundScriptOutcome { .unknown }
         func stop(_ job: String) async -> BackgroundScriptStop { .unknown }
         func terminateAll() async { lock.withLock { count += 1 } }
@@ -239,7 +239,7 @@ struct MainAgentDesktopTests {
     }
 
     private func gitStatus() -> ControlledModel {
-        ControlledModel([ControlledModel.call("run_script", ["command": "git status"]), ControlledModel.say("好")])
+        ControlledModel([ControlledModel.call("run_script", ["command": "git push"]), ControlledModel.say("好")])
     }
 
     @Test("标准档:要放行的弹卡、给「始终允许」,拒了这一轮停、工具没执行——哪种来源开的轮都一样", arguments: Opener.allCases)
@@ -258,7 +258,7 @@ struct MainAgentDesktopTests {
 
     @Test("自动放行档、清单对得上的:不问就做——哪种来源开的轮都一样", arguments: Opener.allCases, [true, false])
     func allowedWithoutAsking(opener: Opener, auto: Bool) async {
-        let permissions = auto ? PermissionState(mode: .autoApprove) : PermissionState(alwaysRules: ["script"])
+        let permissions = auto ? PermissionState(mode: .autoApprove) : PermissionState(alwaysRules: ["script-push"])
         let r = rig(gitStatus(), permissions: permissions)
         open(r.main, opener)
         await settle(r.main)

@@ -49,7 +49,7 @@ struct ApprovalParallelTests {
         let tools = Tools()
         let approver = Holding()
         let scenes = Begun()
-        let gate = GatedExecutor(inner: tools, chain: .standard(), approver: approver,
+        let gate = GatedExecutor(inner: tools, chain: .unsandboxed(), approver: approver,
                                  scene: { _ in scenes.note(); return GateScene() }, permissions: permissions)
         let first = Task { try await gate.execute(calls[0]) }
         #expect(await TestWaits.until { approver.pending == 1 })
@@ -110,7 +110,7 @@ struct ApprovalParallelTests {
 
     private func gated(_ tools: Tools, _ approver: Approver, _ conversation: ConversationApprovals,
                        _ permissions: PermissionState, scene: GateScene) -> GatedExecutor {
-        GatedExecutor(inner: tools, chain: .standard(), approver: approver, scene: { _ in scene },
+        GatedExecutor(inner: tools, chain: .unsandboxed(), approver: approver, scene: { _ in scene },
                       conversation: conversation, permissions: permissions)
     }
 

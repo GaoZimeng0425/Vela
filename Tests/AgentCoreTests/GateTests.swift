@@ -195,7 +195,7 @@ struct GatedExecutorTests {
     func passThrough() async throws {
         let inner = Inner()
         let approver = ScriptedApprover(.allowed)
-        let gated = GatedExecutor(inner: inner, chain: .standard(), approver: approver, scene: { _ in GateScene(bundleID: "com.apple.Safari") })
+        let gated = GatedExecutor(inner: inner, chain: .unsandboxed(), approver: approver, scene: { _ in GateScene(bundleID: "com.apple.Safari") })
         #expect(try await gated.execute(call).ok)
         #expect(inner.count == 1)
         #expect(approver.reasons.isEmpty)
@@ -217,7 +217,7 @@ struct GatedExecutorTests {
     func alwaysRemembersKind() async throws {
         let inner = Inner()
         let approver = ScriptedApprover(.always)
-        let gated = GatedExecutor(inner: inner, chain: .standard(), approver: approver, permissions: PermissionState())
+        let gated = GatedExecutor(inner: inner, chain: .unsandboxed(), approver: approver, permissions: PermissionState())
         _ = try await gated.execute(ToolCall(name: "run_script", args: ["command": "ls"]))
         _ = try await gated.execute(ToolCall(name: "run_script", args: ["command": "pwd"]))
         _ = try await gated.execute(ToolCall(name: "run_script", args: ["command": "rm x"]))
@@ -229,7 +229,7 @@ struct GatedExecutorTests {
     func rejectWithoutAsking() async throws {
         let inner = Inner()
         let approver = ScriptedApprover(.allowed)
-        let gated = GatedExecutor(inner: inner, chain: .standard(), approver: approver)
+        let gated = GatedExecutor(inner: inner, chain: .unsandboxed(), approver: approver)
         let result = try await gated.execute(ToolCall(name: "run_script", args: ["command": ""]))
         #expect(!result.ok)
         #expect(inner.count == 0)
@@ -251,7 +251,7 @@ struct GatedExecutorTests {
         let shared = ConversationApprovals()
         let front = ToolCall(name: "press_key", args: ["key": "tab", "foreground": "true"])
         func executor(_ conversation: ConversationApprovals) -> GatedExecutor {
-            GatedExecutor(inner: inner, chain: .standard(), approver: approver,
+            GatedExecutor(inner: inner, chain: .unsandboxed(), approver: approver,
                           scene: { _ in GateScene(appName: "备忘录", appPID: 1) }, conversation: conversation)
         }
         _ = try await executor(shared).execute(front)
@@ -274,7 +274,7 @@ struct GatedExecutorTests {
     func reportsDecisions() async throws {
         let log = DecisionLog()
         let approver = ScriptedApprover(.always)
-        let gated = GatedExecutor(inner: Inner(), chain: .standard(), approver: approver, permissions: PermissionState(),
+        let gated = GatedExecutor(inner: Inner(), chain: .unsandboxed(), approver: approver, permissions: PermissionState(),
                                   onDecision: { log.add($0) })
         let ls = ToolCall(id: "a", name: "run_script", args: ["command": "ls"])
         _ = try await gated.execute(ls)

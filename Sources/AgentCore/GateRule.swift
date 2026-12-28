@@ -41,9 +41,12 @@ public struct GateAsk: Sendable, Equatable {
     public let recheck: Bool
     /// 这一件用户能单独选权限(`kind.key` 就是选法的键);只有插件动作
     public let userChooses: Bool
+    /// 自动放行档也要问(脚本申请往圈外的目录里写);「始终允许」过的照样过
+    public let askEvenWhenAuto: Bool
 
     public init(ruleID: String, kind: GateClass, always: AlwaysRule? = nil, question: String, detail: String? = nil,
-                refusal: String? = nil, recheck: Bool = false, userChooses: Bool = false) {
+                refusal: String? = nil, recheck: Bool = false, userChooses: Bool = false, askEvenWhenAuto: Bool = false) {
+        self.askEvenWhenAuto = askEvenWhenAuto
         self.ruleID = ruleID
         self.kind = kind
         self.always = always
@@ -57,7 +60,7 @@ public struct GateAsk: Sendable, Equatable {
     /// 用户选了每次都问:去掉「始终」,不记、不共用别的卡的回答
     var askingEveryTime: GateAsk {
         GateAsk(ruleID: ruleID, kind: kind, question: question, detail: detail, refusal: refusal,
-                recheck: recheck, userChooses: userChooses)
+                recheck: recheck, userChooses: userChooses, askEvenWhenAuto: askEvenWhenAuto)
     }
 }
 

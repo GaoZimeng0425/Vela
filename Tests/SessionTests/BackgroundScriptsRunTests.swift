@@ -16,7 +16,7 @@ struct BackgroundScriptsRunTests {
         private var started: [String] = []
         private var terminations = 0
 
-        func start(_ command: String) async -> String {
+        func start(_ command: String, writeFolders: [String]) async -> String {
             lock.withLock { started.append(command) }
             return "job-\(lock.withLock { started.count })"
         }

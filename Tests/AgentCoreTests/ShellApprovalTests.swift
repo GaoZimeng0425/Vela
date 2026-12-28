@@ -4,7 +4,7 @@ import Testing
 /// 往终端与编辑器里打字问不问(ADR-0025 第 9 节第 5 条)
 @Suite("审批:往终端打字", .timeLimit(.minutes(1)))
 struct ShellApprovalTests {
-    private let rule = GateChain(rules: [ScriptRule()])
+    private let rule = GateChain(rules: [ScriptRule(sandboxed: false)])
 
     private func verdict(_ text: String, in bundleID: String) -> Verdict {
         Verdict(rule, ToolCall(name: "type_text", args: ["text": text]), GateScene(bundleID: bundleID))

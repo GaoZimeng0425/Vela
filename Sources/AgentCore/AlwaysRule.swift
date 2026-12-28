@@ -29,7 +29,8 @@ public struct AlwaysRuleLabel: Sendable, Equatable {
 
     /// 带对象的几类:键的前缀 → 种类
     private static let named = [(RunShortcutRule.prefix, "快捷指令"), (MCPToolRule.prefix, "工具"),
-                                (WebFetchRule.prefix, "网页"), (PluginActionRule.prefix, "插件动作")]
+                                (WebFetchRule.prefix, "网页"), (PluginActionRule.prefix, "插件动作"),
+                                (SandboxFolders.writeKeyPrefix, "可写目录")]
     private static let plain: [String: AlwaysRuleLabel] = [
         "script": AlwaysRuleLabel(kind: "命令", target: "普通命令"),
         "script-fetch": AlwaysRuleLabel(kind: "命令", target: "装软件包、跑容器和下载来的代码、改工具设置"),

@@ -92,9 +92,9 @@ public actor GatedExecutor: ToolExecuting {
                     asks.append(item)
                     continue
                 }
-                if settings.mode == .autoApprove {
+                if settings.mode == .autoApprove, !item.askEvenWhenAuto {
                     await report(call, item, outcome: .autoApproved)
-                } else if settings.rules.contains(key) {
+                } else if SandboxFolders.rules(settings.rules, cover: key) {
                     await report(call, ruleID: key, reason: Self.text(item), outcome: .alwaysAllowed)
                 } else {
                     asks.append(item)
@@ -196,7 +196,7 @@ public actor GatedExecutor: ToolExecuting {
                     if ask.userChooses, let choice = settings?.permission(ask.kind.key),
                        choice == .allow || choice == .deny { return true }
                     guard let key = ask.always?.key else { return false }
-                    return settings?.rules.contains(key) == true || conversation.decision(for: ask.kind.key) == true
+                    return settings.map { SandboxFolders.rules($0.rules, cover: key) } == true || conversation.decision(for: ask.kind.key) == true
                 }
             })
     }

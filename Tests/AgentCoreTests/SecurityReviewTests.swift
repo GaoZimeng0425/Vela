@@ -4,7 +4,7 @@ import Testing
 /// 安全复审补的几条(ADR-0025 第 9 节)
 @Suite("审批:安全复审", .timeLimit(.minutes(1)))
 struct SecurityReviewTests {
-    private let chain = GateChain(rules: [ScriptRule()])
+    private let chain = GateChain(rules: [ScriptRule(sandboxed: false)])
 
     private func asks(_ command: String) -> [GateAsk] {
         guard case .items(let items) = chain.judge(ToolCall(name: "run_script", args: ["command": command]), in: GateScene())

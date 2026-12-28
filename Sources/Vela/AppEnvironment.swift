@@ -242,6 +242,15 @@ final class AppEnvironment: ObservableObject {
             DebugLog.write("ScriptSandbox \(text)")
             notice.announce(.error(text, area: .node))
         }
+        // 权限档与「始终允许」清单(ADR-0025):都在启动时读一次,档位接着用上次选的(读盘在主线程上同步做,
+        // 文件很小),有问题就按没有清单处理并提示。清单以后变了由 PermissionOptions 落盘
+        let permissionStore = AlwaysAllowStore(url: VelaHome.url("always-allow.json"))
+        let loadedRules = permissionStore.load()
+        let permissionMode = PermissionModeStore(defaults: .standard)
+        let permissionState = PermissionState(mode: permissionMode.load(), alwaysRules: Set(loadedRules.rules),
+                                              definitions: loadedRules.definitions, choices: loadedRules.choices)
+        // 设置页与审批卡上记下的可写目录,每条命令现读
+        let grantedFolders: @Sendable () -> [String] = { SandboxFolders.granted(in: permissionState.alwaysRules) }
         // 带到前面过的应用(ADR-0015 第 6 条):全机一份,open_app 记、两类 Agent 的门控查
         let shownApp = ShownMark(recentFront: { frontmostTracker.effectiveFrontmost()?.pid })
         // 联网(ADR-0048):搜索与读网页各选一家,每次调用现读设置;没配好的工具不进目录
@@ -253,7 +262,7 @@ final class AppEnvironment: ObservableObject {
             typing: TextInjectorTyping(injector: injector),
             poster: EscapeYieldingPoster { body in await SessionEscape.yieldDuring(body) }, // Agent 按 Esc 时让出打断键
             elements: snapshotter, shortcuts: shortcuts,
-            scripts: SecretScripts(masker: secrets, shell: ShellScriptRunner(announce: scriptSandboxAnnounce)),
+            scripts: SecretScripts(masker: secrets, shell: ShellScriptRunner(announce: scriptSandboxAnnounce, granted: grantedFolders)),
             vision: models.vision, screenshot: { await screenCapturer.screenshot() },
             finder: { await snapshotter.findControls(matching: $0) }, // 票 D1:定向查询
             context: contextState,
@@ -415,13 +424,6 @@ final class AppEnvironment: ObservableObject {
         let approvals = TaskCardApprover(status: statusArbiter.presenter(for: .approval)) // 放行挂任务卡;恰好一件在等时浮窗也出按钮
         // 手机遥控的放行服务(ADR-0036 第 3.5 节):挂出的卡经放行器的 onPending / onSettled 推给各台手机,回答按请求编号、先到者生效
         let phoneApprovals = PhoneApprovalSource.wired(approvals: approvals, ledger: taskBoard)
-        // 权限档与「始终允许」清单(ADR-0025):都在启动时读一次,档位接着用上次选的(读盘在主线程上同步做,
-        // 文件很小),有问题就按没有清单处理并提示。清单以后变了由 PermissionOptions 落盘
-        let permissionStore = AlwaysAllowStore(url: VelaHome.url("always-allow.json"))
-        let loadedRules = permissionStore.load()
-        let permissionMode = PermissionModeStore(defaults: .standard)
-        let permissionState = PermissionState(mode: permissionMode.load(), alwaysRules: Set(loadedRules.rules),
-                                              definitions: loadedRules.definitions, choices: loadedRules.choices)
         permissionMode.follow(permissionState)
         let permissionOptions = PermissionOptions(state: permissionState, store: permissionStore)
         permissionOptions.onProblem = { [chatFeed, statusArbiter] text in
@@ -459,7 +461,7 @@ final class AppEnvironment: ObservableObject {
             })
         // 后台命令(ADR-0039):每件任务、主 Agent 的每一轮各一份登记处,run_script 放后台的命令记在这里,结束时全部终止
         let makeScripts: @Sendable () -> any BackgroundScripting = {
-            ScriptJobs(runner: SecretScripts(masker: secrets, shell: ShellScriptRunner(announce: scriptSandboxAnnounce)))
+            ScriptJobs(runner: SecretScripts(masker: secrets, shell: ShellScriptRunner(announce: scriptSandboxAnnounce, granted: grantedFolders)))
         }
         // 内建的加用户定义的(ADR-0016 第 1 条)。挂了 MCP server 的,工具目录后面接上它的 MCP 工具;
         // 引用了 skill 的,开工时把那几篇拼进系统提示词

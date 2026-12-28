@@ -3,7 +3,17 @@ import Foundation
 /// 跑命令,与往终端里打危险命令。按命令的后果分类(`RiskyCommand`):高危的每次都问,其余按类「始终允许」。
 /// 面板没法完整如实展示的(空 / 超长 / 含不可见字符)、给自己放行的,直接拒
 public struct ScriptRule: GateRule {
-    public init() {}
+    /// run_script 跑在沙箱里:沙箱管得住的几类不问。终端与编辑器里打字不经过沙箱,不受它影响
+    private let sandboxed: Bool
+    private let folders: SandboxFolders
+
+    public init(
+        sandboxed: Bool = ProcessInfo.processInfo.environment["VELA_SCRIPT_SANDBOX"] != "0",
+        folders: SandboxFolders = SandboxFolders()
+    ) {
+        self.sandboxed = sandboxed
+        self.folders = folders
+    }
 
     public func judge(_ call: ToolCall, in scene: GateScene) -> GateJudgement {
         switch call.name {
@@ -19,22 +29,45 @@ public struct ScriptRule: GateRule {
         if let problem = ScriptCommand.undisplayableReason(command) ?? RiskyCommand.rejection(of: command) {
             return .reject(problem)
         }
-        let risks = Self.ordered(RiskyCommand.risks(in: command))
+        var risks = Self.ordered(RiskyCommand.risks(in: command))
+        var writes: [(path: String, everyTime: Bool)] = []
+        if sandboxed {
+            for path in folders.requested(in: call) {
+                switch folders.judge(path) {
+                case .open: continue
+                case .ask(let everyTime): writes.append((path, everyTime))
+                case .reject(let reason): return .reject(reason)
+                }
+            }
+            // 改 Vela 配置、跑脚本与下载来的代码、看不清的,写不出圈;看不清又在指挥别的应用的除外
+            let fenced: Set<CommandRisk> = risks.contains(.ui) ? [.config, .run, .fetch] : [.config, .run, .fetch, .opaque]
+            risks.removeAll(where: fenced.contains)
+        }
+        let handsOff = sandboxed && SandboxHandoff.found(in: command).asks
         // 放后台的(命令活到这次任务结束)在卡上写明:用户看到的就是将要发生的
         let background = call.bool("background") == true ? "(放后台,这次任务结束才终止)" : ""
         let interface = ScriptCommand.usesForeground(command) ? "(会操作界面,必要时先把目标应用切到前台)" : ""
-        let question = "执行命令?\(Self.warning(risks))\(background)\(interface)"
+        let harms = risks.compactMap(Self.harm) + (handsOff ? ["交给别的程序去做,沙箱管不到"] : [])
+        let question = "执行命令?\(Self.warning(harms))\(background)\(interface)"
         var kinds = risks.map(Self.kind)
+        if handsOff { kinds.append(GateClass(key: "script-handoff", scope: "交给别的程序去做的命令")) }
         // 踩中高危的这一条整条都不给「始终允许」
-        let highRisk = risks.contains(where: \.isHighRisk)
-        // 已归类的那几段之外还有别的,连「普通命令」一起问
-        if risks.isEmpty || (!highRisk && RiskyCommand.hasOtherCommands(command)) {
+        let highRisk = handsOff || risks.contains(where: \.isHighRisk)
+        // 没有沙箱时:已归类的那几段之外还有别的,连「普通命令」一起问
+        if !sandboxed, risks.isEmpty || (!highRisk && RiskyCommand.hasOtherCommands(command)) {
             kinds.insert(GateClass(key: "script", scope: "普通命令"), at: 0)
         }
-        return .ask(kinds.map {
+        var asks = kinds.map {
             GateAsk(ruleID: Self.idPrefix + command, kind: $0, always: highRisk ? nil : $0.always,
                     question: question, detail: command)
-        })
+        }
+        asks += writes.map { write in
+            let shown = folders.display(write.path)
+            let kind = GateClass(key: SandboxFolders.writeKeyPrefix + write.path, scope: "往 \(shown) 里写")
+            return GateAsk(ruleID: Self.idPrefix + command, kind: kind, always: write.everyTime ? nil : kind.always,
+                           question: "允许往 \(shown) 里写吗?", detail: command, askEvenWhenAuto: true)
+        }
+        return asks.isEmpty ? .pass : .ask(asks)
     }
 
     /// 规则 id 的前缀,后面是命令原文
@@ -64,7 +97,7 @@ public struct ScriptRule: GateRule {
         guard !risks.isEmpty else { return .pass }
         // 打字是一次打完的,太长不拒:卡上只显示开头
         if ScriptCommand.hasHiddenCharacters(text) { return .reject("要打的字里有不可见或双向控制字符,面板显示会与实际不一致,已拒绝") }
-        let question = "往终端里打这条命令?\(Self.warning(risks))"
+        let question = "往终端里打这条命令?\(Self.warning(risks.compactMap(Self.harm)))"
         let highRisk = risks.contains(where: \.isHighRisk)
         return .ask(risks.map(Self.kind).map {
             GateAsk(ruleID: "terminal-text", kind: $0, always: highRisk ? nil : $0.always, question: question,
@@ -76,8 +109,7 @@ public struct ScriptRule: GateRule {
         CommandRisk.allCases.filter(risks.contains)
     }
 
-    private static func warning(_ risks: [CommandRisk]) -> String {
-        let harms = risks.compactMap(harm)
+    private static func warning(_ harms: [String]) -> String {
         return harms.isEmpty ? "" : "它会\(harms.joined(separator: "、"))"
     }
 
