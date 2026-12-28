@@ -2,6 +2,7 @@ import AgentCore
 import Foundation
 import SessionCore
 import Testing
+import TestTempRoot
 @testable import Session
 
 /// 运行器把落盘用的抹除器交给了循环(ADR-0026 第 22 节):系统提示词里有密钥样的文字时,重启后重写开头,不追加。
@@ -18,7 +19,7 @@ struct MainAgentSystemPromptReloadTests {
 
     @Test("重启接回后接着聊:发出去的系统提示词仍是原文,历史里没有追加的更新")
     func reloadRewritesHead() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("prompt-reload-\(UUID().uuidString)")
+        let root = TestTempRoot.url.appendingPathComponent("prompt-reload-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let first = LedgerScriptedModel([AssistantMessage(text: "好")])
         let sessions = try AgentSessions(root: root, warnings: { _ in }, textRedactor: Self.redact)
