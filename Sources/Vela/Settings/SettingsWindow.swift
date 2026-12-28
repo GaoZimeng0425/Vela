@@ -149,7 +149,7 @@ struct SettingsView: View {
         case .permissions: PermissionsSettingsPage()
         case .alwaysAllow: AlwaysAllowSettingsPage()
         case .models: ModelSettingsPage(model: AppEnvironment.shared.modelSettings)
-        case .web: WebSettingsPage(model: AppEnvironment.shared.webSettings)
+        case .web: WebSettingsPage()
         case .agentConfig: AgentConfigSettingsPage()
         case .plugins:
             PluginsSettingsPage(model: AppEnvironment.shared.pluginSettings,

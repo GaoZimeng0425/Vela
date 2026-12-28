@@ -71,7 +71,7 @@ public struct ToolRegistry: ToolExecuting {
         pointOwnerPID: (@Sendable (CGPoint) -> pid_t?)? = nil,
         windowCovers: (@Sendable (pid_t, CGPoint) -> Bool)? = nil,
         shown: ShownMark = ShownMark(),
-        web: (any WebAccessing)? = nil
+        web: (@Sendable (WebUse) -> (any WebProvider)?)? = nil
     ) {
         // 点击、打字、按键、滚动默认在后台做,明说要前台才经前台守卫切过去;会操作界面的脚本也经它切;
         // look 按它判目标在不在后台;其余工具不挂
@@ -95,7 +95,7 @@ public struct ToolRegistry: ToolExecuting {
             [LookTool(vision: $0, screenshot: screenshot, appScreenshot: appScreenshot, foreground: foreground),
              ReadImageTool(vision: $0)]
         } ?? []
-        let online: [any AgentTool] = web.map { [WebSearchTool(access: $0), WebFetchTool(access: $0)] } ?? []
+        let online: [any AgentTool] = web.map { [WebSearchTool(provider: $0), WebFetchTool(provider: $0)] } ?? []
         self.init(tools: actions + seeing + online)
     }
 

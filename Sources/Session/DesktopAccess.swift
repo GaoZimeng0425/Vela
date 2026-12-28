@@ -232,7 +232,7 @@ func agentExecutorChain(tools: any ToolExecuting, desktop: DesktopAccess, screen
     // 规则链每条执行器链建一份:「这次运行动没动过手」记在前台规则里
     let gated = GatedExecutor(
         inner: tools, chain: .standard(shown: desktop.shown), approver: approver,
-        scene: { call in await gateScene(for: call, desktop: desktop, session: session) },
+        scene: { call in await gateScene(for: call, desktop: desktop) },
         conversation: conversation, permissions: permissions, foreground: screen.foreground,
         onDecision: { GateRecording.append($0, to: session) }) // 门控裁决记进这场会话(ADR-0033 第 11.3 节)
     // 还不知道操作谁的动作在门控前就挡掉:不让用户对着一张说不出应用的卡点放行
@@ -250,14 +250,13 @@ func agentExecutorChain(tools: any ToolExecuting, desktop: DesktopAccess, screen
 }
 
 /// 一次调用的现场。脚本先看(读盘、问 git 要花时间),落点和控件后读,界面信息才是最新的
-private func gateScene(for call: ToolCall, desktop: DesktopAccess, session: SessionLog) async -> GateScene {
+private func gateScene(for call: ToolCall, desktop: DesktopAccess) async -> GateScene {
     var scripts = ScriptInspection.none
     if let target = ScriptRule.inspectable(call, bundleID: await desktop.frontmostBundleID()) {
         scripts = await desktop.inspectScripts(target.text, target.knowsDirectory)
     }
     return GateScene(bundleID: await desktop.frontmostBundleID(), appName: desktop.landingName(),
-                     appPID: desktop.landingPID(), controls: { desktop.landingControls(call) }, scripts: scripts,
-                     seenAddress: { WebAddressLookup.covers($0, in: session.snapshotEvents()) })
+                     appPID: desktop.landingPID(), controls: { desktop.landingControls(call) }, scripts: scripts)
 }
 
 /// 一次运行的任务局部值(两类 Agent 共用)。看屏幕的记自己的动作目标(目标为空时的那次观察、open_app 成功时更新;

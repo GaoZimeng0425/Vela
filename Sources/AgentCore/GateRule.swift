@@ -97,14 +97,9 @@ public struct GateScene: Sendable {
     /// 这条命令要跑的脚本文件里踩中的高危;组现场时读好,规则只拿值
     public let scripts: ScriptInspection
 
-    /// 这个网址在这场会话里出现过没有(读网页的规则读);没接记录的按没出现过
-    public let seenAddress: @Sendable (WebAddress) -> Bool
-
     public init(bundleID: String? = nil, appName: String? = nil, appPID: pid_t? = nil,
-                controls: @escaping @Sendable () -> [GateControl] = { [] }, scripts: ScriptInspection = .none,
-                seenAddress: @escaping @Sendable (WebAddress) -> Bool = { _ in false }) {
+                controls: @escaping @Sendable () -> [GateControl] = { [] }, scripts: ScriptInspection = .none) {
         self.scripts = scripts
-        self.seenAddress = seenAddress
         self.bundleID = bundleID
         self.appName = appName
         self.appPID = appPID

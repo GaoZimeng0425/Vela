@@ -519,8 +519,7 @@ struct PlanningLimitedTools: ToolExecuting {
     private func allowance(of name: String) -> String {
         if MCPToolName.isMCP(name) { return "挂着的 MCP 工具这一档都不能调" }
         if name == EventTools.send { return "插件的动作这一档都不能调" }
-        let web = inner.specs.contains { $0.name.hasPrefix("web_") } ? "、搜索和读网页" : ""
-        return "只能看屏幕、读图、查控件、查应用、打开应用\(web)"
+        return "只能看屏幕、读图、查控件、查应用、打开应用、搜索和读网页"
     }
 
     private var limiting: Bool { permissions?.mode == .readOnly }
