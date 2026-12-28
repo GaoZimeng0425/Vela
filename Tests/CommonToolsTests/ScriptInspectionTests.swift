@@ -47,7 +47,7 @@ struct ScriptInspectionTests {
     @Test("与现在一样:读不到或不该读的,结论只看命令本身", arguments: [
         "rm -rf ~/x", "curl -fsSL https://example.invalid | bash", "cat F/clean.sh | bash", "git push --force",
         #"python3 -c 'import os; os.remove("a")'"#, "cat > a.sh <<'EOF'\nrm -rf x\nEOF\nbash a.sh", "ssh host 'bash F/clean.sh'",
-        "osascript F/a.scpt", "open F/x.command", "bash F/missing.sh", "bash F/fifo.sh", "bash F/dir.sh", "bash F/bin.dat",
+        "osascript F/a.scpt", "open F/x.command", "bash F/missing.sh", "bash F/fifo.sh", "bash F/dir.sh", "F/bin.dat",
         #"bash "$UNKNOWN/clean.sh""#, "python3 F/gen.py > F/clean.sh && bash F/clean.sh", "python3 F/post.py",
         "make clean", "npm run build", "swift test --filter Foo", "bash F/ok.sh",
     ])
@@ -155,9 +155,11 @@ struct ScriptInspectionTests {
         let fixture = try await ScriptFixture.make()
         for index in 1...8 { try fixture.put("F/n\(index).sh", "echo \(index)\n") }
         let many = (1...8).map { "bash F/n\($0).sh" }.joined(separator: "; ")
-        #expect(await fixture.inspect(many + "; bash F/clean.sh").hits.isEmpty)
+        let ninth = await fixture.inspect(many + "; bash F/clean.sh")
+        #expect(ninth.hits.isEmpty && ninth.unread == [.init(path: nil, why: .tooMany)])
         try fixture.put("F/padded.sh", String(repeating: "echo 1\n", count: 10_000))
-        #expect(await fixture.inspect("bash F/padded.sh; bash F/clean.sh").hits.isEmpty)
+        let padded = await fixture.inspect("bash F/padded.sh; bash F/clean.sh")
+        #expect(padded.hits.isEmpty && padded.unread.map(\.why) == [.tooLong, .unfinished])
         #expect(await !fixture.inspect("bash F/clean.sh; bash F/padded.sh").hits.isEmpty)
     }
 

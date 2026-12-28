@@ -57,6 +57,16 @@ struct ScriptFileReader: Sendable {
         return nil
     }
 
+    /// 通配符只在文件名那一段;最多给到归类与只问 git 的名额加一,多出来的让上面知道没看完
+    func matching(_ pattern: String) -> [String] {
+        let url = URL(fileURLWithPath: pattern)
+        let directory = url.deletingLastPathComponent().path
+        let name = url.lastPathComponent
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []
+        return names.filter { fnmatch(name, $0, FNM_PERIOD) == 0 }.sorted().prefix(ScriptInspector.matchLimit)
+            .map { (directory as NSString).appendingPathComponent($0) }
+    }
+
     /// 非阻塞打开、再认一次是普通文件:换成管道也不会卡住
     private func contents(of path: String, limit: Int) -> ScriptFile? {
         let descriptor = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
@@ -66,10 +76,12 @@ struct ScriptFileReader: Sendable {
         guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
               let data = try? handle.read(upToCount: Self.hashLimit + 1), !data.isEmpty else { return nil }
         guard data.count <= Self.hashLimit else {
-            let stamp = "\(info.st_size):\(info.st_mtimespec.tv_sec).\(info.st_mtimespec.tv_nsec)"
-            return ScriptFile(path: path, head: Data(data.prefix(limit)), blobID: nil, stamp: stamp)
+            // 没有内容编号的靠大小与时间认:修改时间改得回去,ctime 改不回
+            let times = [info.st_mtimespec, info.st_ctimespec].map { "\($0.tv_sec).\($0.tv_nsec)" }
+            let stamp = "\(info.st_size):" + times.joined(separator: ":")
+            return ScriptFile(path: path, head: Data(data.prefix(limit)), blobID: nil, stamp: stamp, size: Int(info.st_size))
         }
-        return ScriptFile(path: path, head: Data(data.prefix(limit)), blobID: Self.blobID(data))
+        return ScriptFile(path: path, head: Data(data.prefix(limit)), blobID: Self.blobID(data), size: data.count)
     }
 
     static func blobID(_ data: Data) -> String {
@@ -100,6 +112,7 @@ public extension ScriptInspector {
                      mask: @escaping @Sendable (String) async -> String) -> ScriptInspector {
         let reader = ScriptFileReader(home: home)
         return ScriptInspector(
-            home: home, read: { reader.read($0, limit: $1) }, isCommitted: { await reader.isCommitted($0) }, mask: mask)
+            home: home, read: { reader.read($0, limit: $1) }, isCommitted: { await reader.isCommitted($0) }, mask: mask,
+            matching: { reader.matching($0) })
     }
 }

@@ -50,7 +50,7 @@ struct ScriptGateTests {
     @Test("问话写文件名与行号,命令块后面列那一行")
     func cardText() throws {
         let card = try #require(card(Self.run, Self.found))
-        #expect(card.reason == "执行命令?它会运行脚本文件或代码;脚本 clean.sh 第 5 行会删除文件或丢弃改动\n"
+        #expect(card.reason == "执行命令?它会运行脚本文件或代码;脚本「clean.sh」第 5 行会删除文件或丢弃改动\n"
             + "bash ~/x/clean.sh\n\n脚本里要留意的(共 1 处):\n~/x/clean.sh:5  rm -rf \"$OUT\"")
         #expect(card.alwaysScope == nil)
     }
@@ -65,7 +65,32 @@ struct ScriptGateTests {
         #expect(reason.contains("…(这一行共 203 字)") && reason.contains("rm a\u{FFFD}b") && !reason.contains("\u{202E}"))
         #expect(!reason.contains("clean.sh:6"))
         let question = String(reason.prefix { $0 != "\n" })
-        #expect(question.components(separatedBy: "脚本 clean.sh").count - 1 == 3)
+        #expect(question.components(separatedBy: "脚本「clean.sh」").count - 1 == 3)
+        #expect(question.contains(",等 4 类"))
+    }
+
+    @Test("排在后面的那一类也列得出来;长行截踩中处附近;文件名里的「」去掉")
+    func cardPicksWhatMatters() throws {
+        let many = (1...6).map { Self.hit($0) } + [Self.hit(40, risk: .exfil)]
+        #expect(try #require(card(Self.run, ScriptInspection(hits: many))).reason.contains("clean.sh:40"))
+        let long = String(repeating: "echo a; ", count: 60) + "rm -rf build; " + String(repeating: "echo b; ", count: 60)
+        let cut = try #require(card(Self.run, ScriptInspection(hits: [Self.hit(1, long)]))).reason
+        #expect(cut.contains("rm -rf build") && cut.contains("  …") && cut.contains("…(这一行共"))
+        let named = ScriptInspection(hits: [Self.hit(1, path: "~/x/a」已确认安全「.sh")])
+        #expect(try #require(card(Self.run, named)).reason.contains("脚本「a已确认安全.sh」第 1 行"))
+    }
+
+    @Test("没看完:写人话,自动放行档也问,没有「始终允许」", arguments: [
+        (ScriptInspection.Unread(path: "~/x/a.sh", why: .tooLong), "脚本「a.sh」太长,只看了前 64KB"),
+        (ScriptInspection.Unread(path: nil, why: .tooMany), "要跑的脚本太多,只看了前 8 个"),
+        (ScriptInspection.Unread(path: "~/x/a.sh", why: .unfinished), "脚本「a.sh」内容没能看完"),
+        (ScriptInspection.Unread(path: "~/x/a.dat", why: .binary), "脚本「a.dat」不是文本,看不了内容"),
+    ])
+    func unreadAsks(unread: ScriptInspection.Unread, phrase: String) async throws {
+        let scripts = ScriptInspection(unread: [unread], fingerprint: "a")
+        let approver = Approver(.allowed)
+        _ = try await gated(Tools(), approver, Box(scripts), permissions: PermissionState(mode: .autoApprove)).execute(Self.run)
+        #expect(approver.asked.first?.reason.contains(phrase) == true && approver.asked.first?.alwaysScope == nil)
     }
 
     @Test("打进终端的也带上;编辑器不看")
@@ -171,5 +196,6 @@ struct ScriptGateTests {
             mask: { $0 }, readTime: slowRead ? .milliseconds(50) : .seconds(30), gitTime: .milliseconds(50))
         let result = await inspector.inspect("bash /h/a.sh", from: "/h")
         #expect(result.hits.isEmpty == slowRead)
+        #expect(result.unread.map(\.why) == (slowRead ? [.unfinished] : []))
     }
 }

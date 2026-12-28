@@ -31,10 +31,43 @@ enum ScriptContents {
         }
     }
 
+    /// 一份文件看下来的结果
+    struct Reading {
+        let findings: [Finding]
+        /// 有没看到的部分:超长的行没看全,或到了时限
+        let incomplete: Bool
+    }
+
+    /// 归类途中要看的:到点没有、有没有看不全的行
+    final class Progress {
+        private let expired: () -> Bool
+        private(set) var stopped = false
+        var clipped = false
+
+        init(_ expired: @escaping () -> Bool) { self.expired = expired }
+
+        /// 到过一次就一直算到了
+        func isOver() -> Bool {
+            if !stopped { stopped = expired() }
+            return stopped
+        }
+    }
+
     static func findings(in text: String, _ language: Language) -> [Finding] {
-        let lines = text.components(separatedBy: "\n")
-        guard language == .shell else { return code(lines, from: 1, language) }
-        let found = shell(lines, from: 1)
+        read(text, language).findings
+    }
+
+    /// 到了时限不留半截结果:两次停在不同的地方,会被当成文件变了
+    static func read(_ text: String, _ language: Language, expired: @escaping () -> Bool = { false }) -> Reading {
+        let progress = Progress(expired)
+        let found = findings(text.components(separatedBy: "\n"), language, progress)
+        if progress.isOver() { return Reading(findings: [], incomplete: true) }
+        return Reading(findings: found, incomplete: progress.clipped)
+    }
+
+    private static func findings(_ lines: [String], _ language: Language, _ progress: Progress) -> [Finding] {
+        guard language == .shell else { return code(lines, from: 1, language, progress) }
+        let found = shell(lines, from: 1, progress)
         // 先下载、隔几行再跑:一行一行看不出来
         let plain = lines.filter { !isComment($0, "#") }.joined(separator: "\n")
         guard !found.contains(where: { $0.risk == .opaque }), RiskyCommand.runsDownload(CommandSegments.split(plain)),
@@ -47,20 +80,21 @@ enum ScriptContents {
     /// 逻辑行最多接几行(续行、没合上的引号):一个写错的引号不许把后面全吞掉
     private static let joinLimit = 60
     /// 一条逻辑行最多看这么多字:超长的单行(内嵌的 base64)归类要好几秒
-    private static let unitLimit = 8192
+    static let unitLimit = 8192
 
-    private static func shell(_ lines: [String], from first: Int) -> [Finding] {
+    static func shell(_ lines: [String], from first: Int, _ progress: Progress) -> [Finding] {
         var found: [Finding] = []
         // 同样的行只归类一次
         var known: [String: Set<CommandRisk>] = [:]
         func highRisks(_ line: String) -> Set<CommandRisk> {
             if let risks = known[line] { return risks }
+            if line.count > unitLimit { progress.clipped = true }
             let risks = Self.highRisks(String(line.prefix(unitLimit)))
             known[line] = risks
             return risks
         }
         var index = 0
-        while index < lines.count {
+        while index < lines.count, !progress.isOver() {
             let start = index
             if isComment(lines[index], "#") { index += 1; continue }
             var unit = lines[index]
@@ -90,8 +124,8 @@ enum ScriptContents {
             for body in bodies {
                 switch feeds(unit) {
                 case .printed: break
-                case .code(let language): found += code(Array(body.lines), from: first + body.from, language)
-                case .commands: found += shell(Array(body.lines), from: first + body.from)
+                case .code(let language): found += code(Array(body.lines), from: first + body.from, language, progress)
+                case .commands: found += shell(Array(body.lines), from: first + body.from, progress)
                 }
             }
         }
@@ -140,65 +174,11 @@ enum ScriptContents {
         }
     }
 
-    // MARK: 代码
-
-    private static let sql = #"\b(drop\s+(table|database)|delete\s+from|truncate\s+table)\b"#
-    private static let calls = #"os\.(remove|unlink|rmdir|removedirs)|shutil\.rmtree|\bfs(\.promises)?\.(rm|unlink)|\b(rm|unlink|rmdir)Sync"#
-        + #"|\.unlink\(|File\.delete|FileUtils\.rm|\brimraf\b|\bsend2trash\b|\bremoveItem\(|(?<![.\w$]|def |function |func )(rm|unlink|rmdir)\s*\("#
-    static let spawns = #"subprocess|os\.(system|popen|exec|spawn)|child_process|\b(system|spawn|spawnSync|execSync|execFile|execFileSync|Popen)\b"#
-    private static let evals = #"(?<![.\w$])eval\s*\("#
-    private static let positional = "CGEvent|pyautogui"
-
-    private static func code(_ lines: [String], from first: Int, _ language: Language) -> [Finding] {
-        let comment = language == .node ? "//" : "#"
-        let all = lines.map { isComment($0, comment) ? "" : $0 }
-        let starts = matches(all.joined(separator: "\n"), spawns)
-        var found: [Finding] = []
-        // 同样的字符串只归类一次:密集起子进程的长文件不然要好几秒
-        var known: [String: Set<CommandRisk>] = [:]
-        func spawnedOnce(_ command: String) -> Set<CommandRisk> {
-            if let risks = known[command] { return risks }
-            let risks = spawned(command)
-            known[command] = risks
-            return risks
-        }
-        for (offset, line) in all.enumerated() where !line.trimmingCharacters(in: .whitespaces).isEmpty {
-            var risks: Set<CommandRisk> = []
-            if matches(line, sql, .caseInsensitive) || matches(line, calls) { risks.insert(.delete) }
-            if matches(line, evals) || matches(line, positional) { risks.insert(.opaque) }
-            let strings = literals(line)
-            if strings.contains(where: { $0.split(separator: " ").contains { RiskyCommand.namesCredentials(String($0)) } }) { risks.insert(.exfil) }
-            if starts, !strings.isEmpty {
-                // ["git", "push", "--force"] 连起来是一条命令;单个字符串自己可能就是一条
-                for command in Set([strings.joined(separator: " ")] + strings) { risks.formUnion(spawnedOnce(command)) }
-            }
-            found += risks.map { Finding(line: first + offset, risk: $0, text: line) }
-        }
-        return found
-    }
-
-    /// 字符串里写着的命令:第一个词得是个认得的程序,不然只是一句话
-    private static func spawned(_ command: String) -> Set<CommandRisk> {
-        let program = CommandSegment.words(of: command).first.map(CommandSegment.name) ?? ""
-        guard programs.contains(program) else { return [] }
-        return highRisks(command)
-    }
-
-    private static let programs: Set<String> = [
-        "rm", "rmdir", "unlink", "shred", "dd", "sudo", "doas", "su", "diskutil", "shutdown", "reboot", "launchctl", "defaults", "crontab",
-        "git", "gh", "curl", "wget", "scp", "sftp", "rsync", "ssh", "nc", "security", "npm", "pnpm", "yarn", "docker", "kubectl", "aws",
-        "gsutil", "rclone", "terraform", "vercel", "wrangler", "osascript", "tmux", "find", "trash", "sh", "bash", "zsh", "/bin/sh", "env", "xattr", "chmod",
-    ]
-
-    private static func literals(_ line: String) -> [String] {
-        line.matches(of: #/"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`([^`]*)`/#).map { String($0.output.1 ?? $0.output.2 ?? $0.output.3 ?? "") }
-    }
-
-    private static func isComment(_ line: String, _ mark: String) -> Bool {
+    static func isComment(_ line: String, _ mark: String) -> Bool {
         line.drop { $0 == " " || $0 == "\t" }.hasPrefix(mark)
     }
 
-    private static func matches(_ text: String, _ pattern: String, _ options: String.CompareOptions = []) -> Bool {
+    static func matches(_ text: String, _ pattern: String, _ options: String.CompareOptions = []) -> Bool {
         text.range(of: pattern, options: options.union(.regularExpression)) != nil
     }
 }

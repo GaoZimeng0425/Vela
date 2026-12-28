@@ -21,11 +21,11 @@ public struct ScriptRule: GateRule {
         }
         let own = RiskyCommand.risks(in: command)
         // 脚本文件里踩中的并进来:只多不少
-        let risks = Self.ordered(own.union(scripts.hits.map(\.risk)))
+        let risks = Self.ordered(own.union(Self.risks(scripts)))
         // 放后台的(命令活到这次任务结束)在卡上写明:用户看到的就是将要发生的
         let background = call.bool("background") == true ? "(放后台,这次任务结束才终止)" : ""
         let interface = ScriptCommand.usesForeground(command) ? "(会操作界面,必要时先把目标应用切到前台)" : ""
-        let warnings = [Self.warning(Self.ordered(own))].filter { !$0.isEmpty } + Self.phrases(scripts.hits)
+        let warnings = [Self.warning(Self.ordered(own))].filter { !$0.isEmpty } + Self.phrases(scripts)
         let question = "执行命令?\(warnings.joined(separator: ";"))\(background)\(interface)"
         var kinds = risks.map(Self.kind)
         // 踩中高危的这一条整条都不给「始终允许」
@@ -63,11 +63,11 @@ public struct ScriptRule: GateRule {
     }
 
     private func ask(typing text: String, risks own: Set<CommandRisk>, scripts: ScriptInspection = .none) -> GateJudgement {
-        let risks = Self.ordered(own.union(scripts.hits.map(\.risk)))
+        let risks = Self.ordered(own.union(Self.risks(scripts)))
         guard !risks.isEmpty else { return .pass }
         // 打字是一次打完的,太长不拒:卡上只显示开头
         if ScriptCommand.hasHiddenCharacters(text) { return .reject("要打的字里有不可见或双向控制字符,面板显示会与实际不一致,已拒绝") }
-        let warnings = [Self.warning(Self.ordered(own))].filter { !$0.isEmpty } + Self.phrases(scripts.hits)
+        let warnings = [Self.warning(Self.ordered(own))].filter { !$0.isEmpty } + Self.phrases(scripts)
         let question = "往终端里打这条命令?\(warnings.joined(separator: ";"))"
         let highRisk = risks.contains(where: \.isHighRisk)
         return .ask(risks.map(Self.kind).map {

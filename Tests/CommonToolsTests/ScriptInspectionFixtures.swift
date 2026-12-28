@@ -107,7 +107,8 @@ struct ScriptFixture {
                    mask: @escaping @Sendable (String) async -> String = { $0 }) -> ScriptInspector {
         let reader = reader ?? ScriptFileReader(home: home)
         return ScriptInspector(home: home, read: { reader.read($0, limit: $1) }, isCommitted: { await reader.isCommitted($0) },
-                               mask: mask, readTime: .seconds(30), gitTime: .seconds(30))
+                               mask: mask, matching: { reader.matching($0) }, readTime: .seconds(30), gitTime: .seconds(30),
+                               classifyTime: .seconds(30))
     }
 
     /// 样例里的 F/、R/ 换成真目录
