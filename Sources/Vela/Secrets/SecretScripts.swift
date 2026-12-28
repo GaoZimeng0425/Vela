@@ -7,23 +7,28 @@ import SecretVault
 /// 输出也在这里换:工具只留输出的末尾,截完再认,私钥块的 BEGIN 行、令牌的前缀就没了。
 struct SecretScripts: ScriptRunning {
     let masker: SecretMasker
-    /// 真的去跑:命令、额外的环境变量、时限
-    let run: @Sendable (_ command: String, _ environment: [String: String], _ timeout: Duration) async throws -> ScriptResult
+    /// 真的去跑:命令、额外的环境变量、放开写的目录、时限
+    typealias Run = @Sendable (_ command: String, _ environment: [String: String], _ writeFolders: [String],
+                               _ timeout: Duration) async throws -> ScriptResult
+    let run: Run
 
     init(masker: SecretMasker, shell: ShellScriptRunner) {
-        self.init(masker: masker) { try await shell.run(command: $0, environment: $1, timeout: $2) }
+        self.init(masker: masker) { try await shell.run(command: $0, environment: $1, writeFolders: $2, timeout: $3) }
     }
 
-    init(masker: SecretMasker,
-         run: @escaping @Sendable (_ command: String, _ environment: [String: String], _ timeout: Duration) async throws -> ScriptResult) {
+    init(masker: SecretMasker, run: @escaping Run) {
         self.masker = masker
         self.run = run
     }
 
     func run(command: String, timeout: Duration) async throws -> ScriptResult {
+        try await run(command: command, writeFolders: [], timeout: timeout)
+    }
+
+    func run(command: String, writeFolders: [String], timeout: Duration) async throws -> ScriptResult {
         let refs = SecretRef.all(in: command)
         var environment = await namedVariables(in: command)
-        guard !refs.isEmpty else { return await masked(try await run(command, environment, timeout)) }
+        guard !refs.isEmpty else { return await masked(try await run(command, environment, writeFolders, timeout)) }
         let rewritten = try ShellSecretRewriter.rewrite(command)
         switch await masker.values(of: refs) {
         case .missing(let gone): throw SecretGone(refs: gone)
@@ -32,7 +37,7 @@ struct SecretScripts: ScriptRunning {
                 throw ShellSecretRewriter.Refused(ref: risky, reason: .parsedAgain)
             }
             for (ref, value) in values { environment[ShellSecretRewriter.variable(for: ref)] = value }
-            return await masked(try await run(rewritten, environment, timeout))
+            return await masked(try await run(rewritten, environment, writeFolders, timeout))
         }
     }
 

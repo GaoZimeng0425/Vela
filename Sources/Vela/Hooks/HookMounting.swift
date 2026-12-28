@@ -36,7 +36,7 @@ final class HookMounting: @unchecked Sendable {
 
     /// userID:hooks.json 的属主必须是它(测试可注入别的 uid 模拟「不是自己的文件」)
     init(configURL: URL, client: MCPClient, mcpConfig: @escaping @Sendable () -> MCPConfig,
-         announce: @escaping @Sendable (String) -> Void, runner: any ScriptRunning = ShellScriptRunner(),
+         announce: @escaping @Sendable (String) -> Void, runner: any ScriptRunning = ShellScriptRunner(policy: .userCommands),
          userID: uid_t = getuid()) {
         loader = HookConfigLoader(url: configURL, userID: userID)
         self.client = client

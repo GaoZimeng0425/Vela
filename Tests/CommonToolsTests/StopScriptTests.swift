@@ -31,7 +31,7 @@ struct StopScriptTests {
     /// 停一条按预设回的假登记处(只为把时长写成定值)
     struct Preset: BackgroundScripting {
         let reply: BackgroundScriptStop
-        func start(_ command: String) async -> String { "job-1" }
+        func start(_ command: String, writeFolders: [String]) async -> String { "job-1" }
         func wait(_ job: String, for timeout: Duration) async -> BackgroundScriptOutcome { .unknown }
         func stop(_ job: String) async -> BackgroundScriptStop { reply }
         func terminateAll() async {}

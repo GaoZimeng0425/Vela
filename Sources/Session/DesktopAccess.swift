@@ -31,8 +31,6 @@ public struct DesktopAccess: Sendable {
     public var shown: ShownMark
     /// 这次调用会按到的控件(高危规则认;在落点解析绑定的那次调用里读)
     public var landingControls: @Sendable (ToolCall) -> [GateControl]
-    /// 跑脚本文件前看内容(命令, 知不知道在哪个目录);组装根给,不接 = 不看
-    public var inspectScripts: @Sendable (String, Bool) async -> ScriptInspection
     /// 前台开始用、用完了(告诉用户)
     public var onForeground: @Sendable (ForegroundEvent) -> Void
     /// 落点解析:包在门控外,门控与前台守卫读同一个结果
@@ -52,9 +50,7 @@ public struct DesktopAccess: Sendable {
                 occupancy: ScreenOccupancy = ScreenOccupancy(),
                 landingPID: @escaping @Sendable () -> pid_t? = { nil }, shown: ShownMark = ShownMark(),
                 landingControls: @escaping @Sendable (ToolCall) -> [GateControl] = { _ in [] },
-                onForeground: @escaping @Sendable (ForegroundEvent) -> Void = { _ in },
-                inspectScripts: @escaping @Sendable (String, Bool) async -> ScriptInspection = { _, _ in .none }) {
-        self.inspectScripts = inspectScripts
+                onForeground: @escaping @Sendable (ForegroundEvent) -> Void = { _ in }) {
         self.landingControls = landingControls
         self.onForeground = onForeground
         self.landingPID = landingPID
@@ -232,7 +228,10 @@ func agentExecutorChain(tools: any ToolExecuting, desktop: DesktopAccess, screen
     // 规则链每条执行器链建一份:「这次运行动没动过手」记在前台规则里
     let gated = GatedExecutor(
         inner: tools, chain: .standard(shown: desktop.shown), approver: approver,
-        scene: { call in await gateScene(for: call, desktop: desktop) },
+        scene: { call in
+            GateScene(bundleID: await desktop.frontmostBundleID(), appName: desktop.landingName(),
+                      appPID: desktop.landingPID(), controls: { desktop.landingControls(call) })
+        },
         conversation: conversation, permissions: permissions, foreground: screen.foreground,
         onDecision: { GateRecording.append($0, to: session) }) // 门控裁决记进这场会话(ADR-0033 第 11.3 节)
     // 还不知道操作谁的动作在门控前就挡掉:不让用户对着一张说不出应用的卡点放行
@@ -247,16 +246,6 @@ func agentExecutorChain(tools: any ToolExecuting, desktop: DesktopAccess, screen
         catalog: PlanningLimitedTools(inner: KnownTools(inner: tools), permissions: permissions),
         chain: PlanningLimitedTools(inner: StreakBudgetExecutor(inner: claiming, budgets: ["look": 2]),
                                     permissions: permissions))
-}
-
-/// 一次调用的现场。脚本先看(读盘、问 git 要花时间),落点和控件后读,界面信息才是最新的
-private func gateScene(for call: ToolCall, desktop: DesktopAccess) async -> GateScene {
-    var scripts = ScriptInspection.none
-    if let target = ScriptRule.inspectable(call, bundleID: await desktop.frontmostBundleID()) {
-        scripts = await desktop.inspectScripts(target.text, target.knowsDirectory)
-    }
-    return GateScene(bundleID: await desktop.frontmostBundleID(), appName: desktop.landingName(),
-                     appPID: desktop.landingPID(), controls: { desktop.landingControls(call) }, scripts: scripts)
 }
 
 /// 一次运行的任务局部值(两类 Agent 共用)。看屏幕的记自己的动作目标(目标为空时的那次观察、open_app 成功时更新;

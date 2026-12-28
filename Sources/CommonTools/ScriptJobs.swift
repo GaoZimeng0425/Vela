@@ -33,7 +33,7 @@ public actor ScriptJobs: BackgroundScripting {
         self.runner = runner
     }
 
-    public func start(_ command: String) async -> String {
+    public func start(_ command: String, writeFolders: [String]) async -> String {
         let id = "job-\(next)"
         next += 1
         let runner = runner
@@ -41,7 +41,7 @@ public actor ScriptJobs: BackgroundScripting {
         // 只有 stop(_:) 与 terminateAll() 取消这个任务(取消传进 runner → 终止整个进程组)
         jobs[id] = Job(startedAt: .now, ending: Task.detached(priority: .utility) {
             do {
-                let result = try await runner.run(command: command, timeout: ScriptJobs.lifetime)
+                let result = try await runner.run(command: command, writeFolders: writeFolders, timeout: ScriptJobs.lifetime)
                 return .finished(exitCode: result.exitCode, output: result.output)
             } catch is CancellationError {
                 return .cancelled

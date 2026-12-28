@@ -242,6 +242,15 @@ final class AppEnvironment: ObservableObject {
             DebugLog.write("ScriptSandbox \(text)")
             notice.announce(.error(text, area: .node))
         }
+        // 权限档与「始终允许」清单(ADR-0025):都在启动时读一次,档位接着用上次选的(读盘在主线程上同步做,
+        // 文件很小),有问题就按没有清单处理并提示。清单以后变了由 PermissionOptions 落盘
+        let permissionStore = AlwaysAllowStore(url: VelaHome.url("always-allow.json"))
+        let loadedRules = permissionStore.load()
+        let permissionMode = PermissionModeStore(defaults: .standard)
+        let permissionState = PermissionState(mode: permissionMode.load(), alwaysRules: Set(loadedRules.rules),
+                                              definitions: loadedRules.definitions, choices: loadedRules.choices)
+        // 设置页与审批卡上记下的可写目录,每条命令现读
+        let grantedFolders: @Sendable () -> [String] = { SandboxFolders.granted(in: permissionState.alwaysRules) }
         // 带到前面过的应用(ADR-0015 第 6 条):全机一份,open_app 记、两类 Agent 的门控查
         let shownApp = ShownMark(recentFront: { frontmostTracker.effectiveFrontmost()?.pid })
         // 工具注册表(九个动作工具 + wait_script、stop_script + look);打字走 TextInjector 三级回落
@@ -249,7 +258,7 @@ final class AppEnvironment: ObservableObject {
             typing: TextInjectorTyping(injector: injector),
             poster: EscapeYieldingPoster { body in await SessionEscape.yieldDuring(body) }, // Agent 按 Esc 时让出打断键
             elements: snapshotter, shortcuts: shortcuts,
-            scripts: SecretScripts(masker: secrets, shell: ShellScriptRunner(announce: scriptSandboxAnnounce)),
+            scripts: SecretScripts(masker: secrets, shell: ShellScriptRunner(announce: scriptSandboxAnnounce, granted: grantedFolders)),
             vision: models.vision, screenshot: { await screenCapturer.screenshot() },
             finder: { await snapshotter.findControls(matching: $0) }, // 票 D1:定向查询
             context: contextState,
@@ -411,13 +420,6 @@ final class AppEnvironment: ObservableObject {
         let approvals = TaskCardApprover(status: statusArbiter.presenter(for: .approval)) // 放行挂任务卡;恰好一件在等时浮窗也出按钮
         // 手机遥控的放行服务(ADR-0036 第 3.5 节):挂出的卡经放行器的 onPending / onSettled 推给各台手机,回答按请求编号、先到者生效
         let phoneApprovals = PhoneApprovalSource.wired(approvals: approvals, ledger: taskBoard)
-        // 权限档与「始终允许」清单(ADR-0025):都在启动时读一次,档位接着用上次选的(读盘在主线程上同步做,
-        // 文件很小),有问题就按没有清单处理并提示。清单以后变了由 PermissionOptions 落盘
-        let permissionStore = AlwaysAllowStore(url: VelaHome.url("always-allow.json"))
-        let loadedRules = permissionStore.load()
-        let permissionMode = PermissionModeStore(defaults: .standard)
-        let permissionState = PermissionState(mode: permissionMode.load(), alwaysRules: Set(loadedRules.rules),
-                                              definitions: loadedRules.definitions, choices: loadedRules.choices)
         permissionMode.follow(permissionState)
         let permissionOptions = PermissionOptions(state: permissionState, store: permissionStore)
         permissionOptions.onProblem = { [chatFeed, statusArbiter] text in
@@ -437,8 +439,6 @@ final class AppEnvironment: ObservableObject {
             inner: ScreenSensor(snapshot: { await snapshotter.capture() },
                                 screenshot: { [pointingScreenshots] in await pointingScreenshots.take() }),
             masker: secrets) // 入账之前就换,会话记录里也没有真值
-        // 跑脚本文件前先看内容(ADR-0025 第 9 节);那一行上卡前把密钥换成引用
-        let scriptInspector = ScriptInspector.live { await secrets.mask($0, bulk: true) }
         // 用电脑的那一套:主 Agent 与干活 Agent 同一份接线(ADR-0037)。屏幕占用登记全机只有这一个
         let desktop = DesktopAccess(
             sensors: workerSensors, context: contextState,
@@ -454,11 +454,10 @@ final class AppEnvironment: ObservableObject {
             landingControls: { actionTarget.controls(for: $0, elements: snapshotter) },
             onForeground: { event in // 前台开始用、用完了告诉用户
                 Task { @MainActor in ForegroundNotice.report(event, status: statusArbiter, feed: chatFeed) }
-            },
-            inspectScripts: { await scriptInspector.inspect($0, from: $1 ? scriptInspector.home : nil) })
+            })
         // 后台命令(ADR-0039):每件任务、主 Agent 的每一轮各一份登记处,run_script 放后台的命令记在这里,结束时全部终止
         let makeScripts: @Sendable () -> any BackgroundScripting = {
-            ScriptJobs(runner: SecretScripts(masker: secrets, shell: ShellScriptRunner(announce: scriptSandboxAnnounce)))
+            ScriptJobs(runner: SecretScripts(masker: secrets, shell: ShellScriptRunner(announce: scriptSandboxAnnounce, granted: grantedFolders)))
         }
         // 内建的加用户定义的(ADR-0016 第 1 条)。挂了 MCP server 的,工具目录后面接上它的 MCP 工具;
         // 引用了 skill 的,开工时把那几篇拼进系统提示词
@@ -482,8 +481,7 @@ final class AppEnvironment: ObservableObject {
                 mountHooks: { events in await hooks.mount(events) },
                 backgroundScripts: makeScripts,
                 drivesScreen: desktop.drivesScreen, landingPID: desktop.landingPID, shown: desktop.shown,
-                landingControls: desktop.landingControls, onForeground: desktop.onForeground,
-                inspectScripts: desktop.inspectScripts)
+                landingControls: desktop.landingControls, onForeground: desktop.onForeground)
         }
         let workers = workerProfiles.map(makeWorker)
         // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)

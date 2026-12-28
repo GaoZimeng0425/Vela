@@ -66,15 +66,15 @@ struct TaskStepEndToEndTests {
 
     @Test("一步开始卡上就有这一行(进行中),走完同一行改状态、行数不变;写的是命令或描述,没有「退出码 0」;审批看到的是真实命令")
     func stepsAppearWhenTheyStart() async throws {
-        let curl = "curl -sI https://example.test"
+        let curl = "curl -sI https://example.test; git push"
         let world = try await world(
-            [call("c1", "ls ~/Desktop"), call("c2", curl, "看看网站通不通"), call("c3", "ls /nope"), WorkerAgentPoolTests.say("看完了")],
+            [call("c1", "ls ~/Desktop; git push"), call("c2", curl, "看看网站通不通"), call("c3", "ls /nope; git push"), WorkerAgentPoolTests.say("看完了")],
             ["c1": .success("退出码 0\n截图.png"), "c2": .success("退出码 0\nHTTP/2 200"), "c3": .success("退出码 1\nls: /nope: No such file")])
 
-        #expect(try await approve(world, step: 1).contains("ls ~/Desktop"))
+        #expect(try await approve(world, step: 1).contains("ls ~/Desktop; git push"))
         try await world.rig.until { world.steps.count == 2 }
         #expect(world.steps.map(\.state) == [.ok, .running])
-        #expect(world.steps.map(\.line) == ["终端 ls ~/Desktop", "终端 看看网站通不通"])
+        #expect(world.steps.map(\.line) == ["终端 ls ~/Desktop; git push", "终端 看看网站通不通"])
         #expect(TaskFeedBridge.entry(try #require(world.card)).currentStep?.line == "终端 看看网站通不通")
         // 描述只是模型的说法,审批问的仍是完整的真实命令
         let asked = try await approve(world, step: 2)
@@ -87,7 +87,7 @@ struct TaskStepEndToEndTests {
         #expect(world.steps.allSatisfy { !$0.line.contains("退出码 0") })
         // 手机上同一份
         let phone = PhoneTaskSource.contractCard(try #require(world.card)).steps
-        #expect(phone.map(\.action) == ["终端", "终端", "终端"] && phone.map(\.detail) == ["ls ~/Desktop", "看看网站通不通", "ls /nope"])
+        #expect(phone.map(\.action) == ["终端", "终端", "终端"] && phone.map(\.detail) == ["ls ~/Desktop; git push", "看看网站通不通", "ls /nope; git push"])
         // 点开先看到真实命令,再看到输出
         let journalID = try #require(world.card?.journalID)
         let full = await world.sessions.taskStepResult(sessionID: journalID, callID: "c2")
@@ -102,11 +102,11 @@ struct TaskStepEndToEndTests {
     @Test("旧任务(进度事件里没有说明):每一步从会话记录里补出脚本,没跑的、没找到的也分得出;密钥抹掉、跨在截断处也不漏;手机上同一份。反复要只读一次,不在主线程读")
     func oldTaskShowsItsScripts() async throws {
         let secret = "Hunter22abc"
-        let straddling = String(repeating: "x", count: ToolActivity.detailLimit - 16) + " password=\(secret)"
+        let straddling = String(repeating: "x", count: ToolActivity.detailLimit - 16) + " password=\(secret); git push"
         let world = try await world(
-            [call("c1", "ls ~/Desktop"), call("c2", straddling), call("c3", "rg 没有这个词 ~/Notes"), WorkerAgentPoolTests.say("好了")],
+            [call("c1", "ls ~/Desktop; git push"), call("c2", straddling), call("c3", "rg 没有这个词 ~/Notes"), WorkerAgentPoolTests.say("好了")],
             ["c1": .success("退出码 0\n截图.png"), "c2": .success("退出码 0\n(无输出)"), "c3": .success("退出码 1\n(无输出)")])
-        for step in 1...3 { _ = try await approve(world, step: step) }
+        for step in 1...2 { _ = try await approve(world, step: step) }
         try await world.rig.until { world.card?.column == .completed }
         let journalID = try #require(world.card?.journalID)
 
@@ -140,7 +140,7 @@ struct TaskStepEndToEndTests {
         try await signal.until { feed.tasks["old"]?.steps.first?.detail != nil }
 
         let steps = try #require(feed.tasks["old"]?.steps)
-        #expect(steps[0].detail == "ls ~/Desktop" && steps[2].detail == "rg 没有这个词 ~/Notes")
+        #expect(steps[0].detail == "ls ~/Desktop; git push" && steps[2].detail == "rg 没有这个词 ~/Notes")
         #expect(steps.map { ActivityText(step: $0).phase } == [.done, .done, .noMatch])
         #expect(steps[1].detail?.count == ToolActivity.detailLimit && steps[1].detail?.hasPrefix("xxx") == true)
         let phone = PhoneTaskSource.contractCard(card, fills: backfill.fills(for: card))
@@ -156,9 +156,9 @@ struct TaskStepEndToEndTests {
     func secretsNeverLeaveTheRunner() async throws {
         let secret = "Hunter22abc"
         // 正好跨在 200 字截断处的密钥:先截后抹会漏出半截
-        let straddling = String(repeating: "x", count: ToolActivity.detailLimit - 16) + " password=\(secret)"
+        let straddling = String(repeating: "x", count: ToolActivity.detailLimit - 16) + " password=\(secret); git push"
         let world = try await world(
-            [call("c1", "curl -u me -d password=\(secret) https://example.test"), call("c2", "true", "登录,password=\(secret)"),
+            [call("c1", "curl -u me -d password=\(secret) https://example.test"), call("c2", "true; git push", "登录,password=\(secret)"),
              call("c3", straddling), WorkerAgentPoolTests.say("好了")],
             ["c1": .success("退出码 0\npassword=\(secret)"), "c2": .failure("password=\(secret) 不对"), "c3": .success("退出码 0\n(无输出)")])
         for step in 1...3 { _ = try await approve(world, step: step) }

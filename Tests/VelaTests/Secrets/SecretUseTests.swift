@@ -94,7 +94,7 @@ struct SecretUseTests {
     func realShells(shell: String) async throws {
         let (masker, ref) = try await masker()
         for command in Self.commands {
-            let scripts = SecretScripts(masker: masker) { command, environment, timeout in
+            let scripts = SecretScripts(masker: masker) { command, environment, _, timeout in
                 #expect(!command.contains(Self.secret))
                 let process = try SystemProcess(executable: shell, arguments: ["-c", command], environment: environment, mergeOutput: true)
                 let output = try await process.output(within: timeout)
@@ -116,7 +116,7 @@ struct SecretUseTests {
     @Test("带引号的 heredoc 里换不了:不执行,告诉模型改读环境变量")
     func quotedHeredoc() async throws {
         let (masker, ref) = try await masker()
-        let scripts = SecretScripts(masker: masker) { _, _, _ in Issue.record("不该执行"); return ScriptResult(exitCode: 0, output: "") }
+        let scripts = SecretScripts(masker: masker) { _, _, _, _ in Issue.record("不该执行"); return ScriptResult(exitCode: 0, output: "") }
         let result = await RunScriptTool(runner: scripts).execute(ToolCall(name: "run_script", args: ["command": "python3 - <<'PY'\nk='\(ref.text)'\nPY"]))
         #expect(!result.ok)
         #expect(result.detail.contains("os.environ") && result.detail.contains("VELA_SECRET_1"))
@@ -171,7 +171,7 @@ struct SecretUseTests {
 
     @Test("只是提到变量名、金库里没有:照常跑")
     func mentionsVariable() async throws {
-        let scripts = SecretScripts(masker: SecretMasker(vault: InMemoryVault())) { command, environment, _ in
+        let scripts = SecretScripts(masker: SecretMasker(vault: InMemoryVault())) { command, environment, _, _ in
             #expect(environment.isEmpty)
             return ScriptResult(exitCode: 0, output: command)
         }
@@ -184,7 +184,7 @@ struct SecretUseTests {
         let pem = (["-----BEGIN OPENSSH PRIVATE KEY-----"] + lines + ["-----END OPENSSH PRIVATE KEY-----"]).joined(separator: "\n")
         let token = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv"
         for output in [pem, token + String(repeating: "。", count: 1_976)] {
-            let scripts = SecretScripts(masker: SecretMasker(vault: InMemoryVault())) { _, _, _ in ScriptResult(exitCode: 0, output: output) }
+            let scripts = SecretScripts(masker: SecretMasker(vault: InMemoryVault())) { _, _, _, _ in ScriptResult(exitCode: 0, output: output) }
             let detail = await RunScriptTool(runner: scripts).execute(ToolCall(name: "run_script", args: ["command": "cat x"])).detail
             #expect(!detail.contains("aB3dE5gH") && !detail.contains("MnOpQrStUv"))
             let jobs = ScriptJobs(runner: scripts)
@@ -195,7 +195,7 @@ struct SecretUseTests {
 
     @Test("命令里的密钥不在了:不执行")
     func scriptMissing() async throws {
-        let scripts = SecretScripts(masker: SecretMasker(vault: InMemoryVault())) { _, _, _ in
+        let scripts = SecretScripts(masker: SecretMasker(vault: InMemoryVault())) { _, _, _, _ in
             Issue.record("不该执行"); return ScriptResult(exitCode: 0, output: "")
         }
         await #expect(throws: SecretGone(refs: [SecretRef(id: 4)!])) {

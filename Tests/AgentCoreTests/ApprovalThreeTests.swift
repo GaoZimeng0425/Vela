@@ -127,7 +127,7 @@ struct ApprovalThreeTests {
 
     private func gated(_ approver: Approving, _ permissions: PermissionState, scene: GateScene = GateScene(),
                        conversation: ConversationApprovals = ConversationApprovals(), tools: Tools = Tools()) -> GatedExecutor {
-        GatedExecutor(inner: tools, chain: .standard(), approver: approver, scene: { _ in scene },
+        GatedExecutor(inner: tools, chain: .unsandboxed(), approver: approver, scene: { _ in scene },
                       conversation: conversation, permissions: permissions)
     }
 

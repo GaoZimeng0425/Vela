@@ -72,7 +72,7 @@ struct TaskBoardStartupTests {
     }
 
     private static let script = AssistantMessage(
-        text: "", calls: [ToolCall(id: "s", name: "run_script", args: ["command": "git status"])])
+        text: "", calls: [ToolCall(id: "s", name: "run_script", args: ["command": "git push"])])
 
     /// 上一个进程:入口事件叫醒主 Agent,派出一件任务,开工后一直没做完,进程就没了。返回入口事件与那条派活
     private func crashMidTask(_ url: URL, entry: SourceEvent, from source: String) async throws

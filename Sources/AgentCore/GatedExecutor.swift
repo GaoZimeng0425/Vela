@@ -20,8 +20,6 @@ public actor GatedExecutor: ToolExecuting {
 
     public static let changedDefinition = "这个工具在用户回答之前换过了,这一步没有执行。要做就重新调用一次。"
 
-    public static let changedScript = "脚本文件和刚才问的时候不一样了,这一步没有执行。看一眼现在的内容再决定跑不跑。"
-
     public static let deniedBySettings = "用户在设置里不允许这个动作,没有执行。"
 
     public init(
@@ -55,8 +53,6 @@ public actor GatedExecutor: ToolExecuting {
         if let refusal = await inner.refusalBeforeGate(call) { return refusal }
         while true {
             let scene = await scene(call)
-            // 取现场要读盘、问 git,这工夫运行可能被停了
-            try Task.checkCancellation()
             let items: [GateAsk]
             switch chain.judge(call, in: scene) {
             case .reject(let reason):
@@ -96,9 +92,9 @@ public actor GatedExecutor: ToolExecuting {
                     asks.append(item)
                     continue
                 }
-                if settings.mode == .autoApprove {
+                if settings.mode == .autoApprove, !item.askEvenWhenAuto {
                     await report(call, item, outcome: .autoApproved)
-                } else if settings.rules.contains(key) {
+                } else if SandboxFolders.rules(settings.rules, cover: key) {
                     await report(call, ruleID: key, reason: Self.text(item), outcome: .alwaysAllowed)
                 } else {
                     asks.append(item)
@@ -200,7 +196,7 @@ public actor GatedExecutor: ToolExecuting {
                     if ask.userChooses, let choice = settings?.permission(ask.kind.key),
                        choice == .allow || choice == .deny { return true }
                     guard let key = ask.always?.key else { return false }
-                    return settings?.rules.contains(key) == true || conversation.decision(for: ask.kind.key) == true
+                    return settings.map { SandboxFolders.rules($0.rules, cover: key) } == true || conversation.decision(for: ask.kind.key) == true
                 }
             })
     }
@@ -227,7 +223,7 @@ public actor GatedExecutor: ToolExecuting {
             conversation.remember(asks.filter { $0.refusal != nil }.map(\.kind), allowed: true)
         }
         await report(call, asks, card, outcome: .approved, waitMs: waitMs, always: always)
-        return try await recheck(call, all: all)
+        return await recheck(call, asks, all: all)
     }
 
     /// 卡上只问前台时,拒绝回给模型的话
@@ -243,7 +239,7 @@ public actor GatedExecutor: ToolExecuting {
             return try await turnedDown(answer, call, asks, card, waitMs: nil)
         case .allowed, .always, .recheck:
             await report(call, asks, card, outcome: .remembered)
-            return try await recheck(call, all: all)
+            return await recheck(call, asks, all: all)
         }
     }
 
@@ -261,21 +257,15 @@ public actor GatedExecutor: ToolExecuting {
         throw GateDenied(reason: card.reason)
     }
 
-    /// 高危的与读过脚本的,放行后、执行前整条链重判一次:与刚才问的不一样就不执行。只重判这一次,不再弹卡。
-    /// 看整次判出的(`all`)而不只卡上那几件:命令那一类记住了、卡上只问前台时,脚本照样可能被换
-    private func recheck(_ call: ToolCall, all: [GateAsk]) async throws -> Verdict {
-        guard all.contains(where: \.recheck) else { return .run }
-        let current = await scene(call)
-        try Task.checkCancellation()
-        if case .items(let now) = chain.judge(call, in: current) {
-            // 内容编号单独比:那几行没变、别处加了东西的,卡面看不出来
-            if Set(now.map(\.kind)) == Set(all.map(\.kind)), now.map(\.fingerprint) == all.map(\.fingerprint),
-               GateChain.card(now).reason == GateChain.card(all).reason {
+    /// 高危的放行后、执行前整条链重判一次:与刚才问的不一样就不执行。只重判这一次,不再弹卡
+    private func recheck(_ call: ToolCall, _ asks: [GateAsk], all: [GateAsk]) async -> Verdict {
+        guard asks.contains(where: \.recheck) else { return .run }
+        if case .items(let now) = chain.judge(call, in: await scene(call)) {
+            if Set(now.map(\.kind)) == Set(all.map(\.kind)), GateChain.card(now).reason == GateChain.card(all).reason {
                 return .run
             }
         }
-        let script = call.name == "run_script" && all.contains { $0.fingerprint != nil }
-        return .stop(ToolResult(effect: .refused, detail: script ? Self.changedScript : Self.changedSinceAsked))
+        return .stop(ToolResult(effect: .refused, detail: Self.changedSinceAsked))
     }
 
     /// 判出过前台那一件的(不管怎么过的),记一笔用了前台

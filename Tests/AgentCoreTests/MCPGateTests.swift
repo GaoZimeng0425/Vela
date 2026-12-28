@@ -43,7 +43,7 @@ struct MCPGateTests {
     }
 
     private func gated(_ inner: Inner, _ approver: RecordingApprover, permissions: PermissionState? = nil) -> GatedExecutor {
-        GatedExecutor(inner: inner, chain: .standard(), approver: approver,
+        GatedExecutor(inner: inner, chain: .unsandboxed(), approver: approver,
                       permissions: permissions)
     }
 

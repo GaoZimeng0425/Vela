@@ -25,7 +25,7 @@ public enum WriteSandbox {
 
     /// 走到这里的每一级自身,连同路上经过的链接:规则按路径认,上层改个名、链接换个目标,里面就不归规则管了。
     /// 只封自身的改名、删除、替换,里面照常能写
-    private static func steps(to path: String) -> Set<String> {
+    static func steps(to path: String) -> Set<String> {
         var steps: Set<String> = []
         var paths = [path]
         while var current = paths.popLast() {

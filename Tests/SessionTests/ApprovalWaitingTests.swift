@@ -25,9 +25,10 @@ struct ApprovalWaitingTests {
 
     private func gated(_ tools: Tools, _ center: TaskCardApprover, _ taskID: String,
                        _ conversation: ConversationApprovals, _ permissions: PermissionState? = nil) -> GatedExecutor {
-        GatedExecutor(inner: tools, chain: .standard(), approver: center.approver(for: taskID),
-                      scene: { _ in GateScene(appName: "备忘录", appPID: 1) }, conversation: conversation,
-                      permissions: permissions)
+        let rules = GateChain.standard().rules.map { $0 is ScriptRule ? ScriptRule(sandboxed: false) : $0 }
+        return GatedExecutor(inner: tools, chain: GateChain(rules: rules), approver: center.approver(for: taskID),
+                             scene: { _ in GateScene(appName: "备忘录", appPID: 1) }, conversation: conversation,
+                             permissions: permissions)
     }
 
     private func shows(_ center: TaskCardApprover, _ ids: [String]) async -> Bool {

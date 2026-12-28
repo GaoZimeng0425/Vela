@@ -371,7 +371,7 @@ struct WorkerAgentPoolTests {
 
     @Test("任务卡上放行后,卡从「等放行」回到「进行中」;等过时限按拒绝收尾,卡进「失败」")
     func approvalOnCard() async throws {
-        let script = AssistantMessage(text: "", calls: [ToolCall(id: "s", name: "run_script", args: ["command": "ls"])])
+        let script = AssistantMessage(text: "", calls: [ToolCall(id: "s", name: "run_script", args: ["command": "git push"])])
         let model = Model([script, Self.say("列好了")])
         let rig = await makeRig(model)
         await dispatch(rig.hub, "t1")
@@ -392,7 +392,7 @@ struct WorkerAgentPoolTests {
 
     @Test("等放行时被停止:卡进「已停止」(不是放行被拒),也不多发「没送到」")
     func stopWhileAwaitingApproval() async throws {
-        let script = AssistantMessage(text: "", calls: [ToolCall(id: "s", name: "run_script", args: ["command": "ls"])])
+        let script = AssistantMessage(text: "", calls: [ToolCall(id: "s", name: "run_script", args: ["command": "git push"])])
         let rig = await makeRig(Model([script, Self.say("不该到这")]))
         await dispatch(rig.hub, "t1")
         try await rig.until { rig.approvals.pending.map(\.taskID) == ["t1"] }

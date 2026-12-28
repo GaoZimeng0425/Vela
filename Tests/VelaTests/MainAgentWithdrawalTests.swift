@@ -19,7 +19,7 @@ extension MainAgentNodeTests {
     @Test("停在卡上时用户说「别弄了」:同一步里排在后面的派活不执行,看板没有新卡,这一轮继续读到新话")
     func dispatchSkippedAfterWithdrawal() async throws {
         let both = AssistantMessage(text: "", calls: [
-            ToolCall(id: "s", name: "run_script", args: ["command": "git status"]),
+            ToolCall(id: "s", name: "run_script", args: ["command": "git push"]),
             ToolCall(id: "d", name: TaskDispatchReceipt.toolName, args: ["kind": "desktop", "instruction": "整理桌面"]),
         ])
         let mainModel = Model([both, WorkerAgentPoolTests.say("好,不弄了")])

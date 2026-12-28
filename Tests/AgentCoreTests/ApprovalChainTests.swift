@@ -71,7 +71,7 @@ struct ApprovalChainTests {
     private func gated(_ tools: Tools, _ approver: Approver, screen: Screen = Screen("删除"),
                        conversation: ConversationApprovals = ConversationApprovals(),
                        permissions: PermissionState? = nil, foreground: ForegroundUse? = nil) -> GatedExecutor {
-        GatedExecutor(inner: tools, chain: .standard(), approver: approver, scene: scene(screen),
+        GatedExecutor(inner: tools, chain: .unsandboxed(), approver: approver, scene: scene(screen),
                       conversation: conversation, permissions: permissions, foreground: foreground)
     }
 

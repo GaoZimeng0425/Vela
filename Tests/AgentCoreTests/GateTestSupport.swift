@@ -20,9 +20,17 @@ enum Verdict: Equatable {
     }
 }
 
+extension GateChain {
+    /// 标准链,脚本按没有沙箱判(查归类、记账、权限档的测试用)
+    static func unsandboxed() -> GateChain {
+        GateChain(rules: standard().rules.map { $0 is ScriptRule ? ScriptRule(sandboxed: false) : $0 })
+    }
+}
+
 /// 除前台以外的标准链
 struct RuleProbe {
-    let chain = GateChain(rules: GateChain.standard().rules.filter { !($0 is ForegroundRule) })
+    // 这些测试查的是归类与记账:脚本按没有沙箱判;有沙箱时问什么见 SandboxGateTests
+    let chain = GateChain(rules: GateChain.unsandboxed().rules.filter { !($0 is ForegroundRule) })
 
     func verdict(for call: ToolCall, frontmostBundleID: String?) -> Verdict {
         Verdict(chain, call, GateScene(bundleID: frontmostBundleID))

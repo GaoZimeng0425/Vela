@@ -37,15 +37,16 @@ public struct GateAsk: Sendable, Equatable {
     public let detail: String?
     /// 非 nil = 只问一次、拒绝也记住,拒绝时回给模型的话;只有前台给
     public let refusal: String?
-    /// 放行后执行前再裁决一次:高危三类,与读过脚本文件的命令
+    /// 放行后执行前再裁决一次;只有高危三类为 true
     public let recheck: Bool
-    /// 问的时候读到的脚本内容编号,执行前比一遍;没读脚本是 nil
-    public let fingerprint: String?
     /// 这一件用户能单独选权限(`kind.key` 就是选法的键);只有插件动作
     public let userChooses: Bool
+    /// 自动放行档也要问(脚本申请往圈外的目录里写);「始终允许」过的照样过
+    public let askEvenWhenAuto: Bool
 
     public init(ruleID: String, kind: GateClass, always: AlwaysRule? = nil, question: String, detail: String? = nil,
-                refusal: String? = nil, recheck: Bool = false, userChooses: Bool = false, fingerprint: String? = nil) {
+                refusal: String? = nil, recheck: Bool = false, userChooses: Bool = false, askEvenWhenAuto: Bool = false) {
+        self.askEvenWhenAuto = askEvenWhenAuto
         self.ruleID = ruleID
         self.kind = kind
         self.always = always
@@ -54,13 +55,12 @@ public struct GateAsk: Sendable, Equatable {
         self.refusal = refusal
         self.recheck = recheck
         self.userChooses = userChooses
-        self.fingerprint = fingerprint
     }
 
     /// 用户选了每次都问:去掉「始终」,不记、不共用别的卡的回答
     var askingEveryTime: GateAsk {
         GateAsk(ruleID: ruleID, kind: kind, question: question, detail: detail, refusal: refusal,
-                recheck: recheck, userChooses: userChooses, fingerprint: fingerprint)
+                recheck: recheck, userChooses: userChooses, askEvenWhenAuto: askEvenWhenAuto)
     }
 }
 
@@ -94,12 +94,9 @@ public struct GateScene: Sendable {
     public let appPID: pid_t?
     /// 这次调用会按到的控件,由近到远(自己、上一级、上两级)。同步 AX,有预算;只有高危规则读
     public let controls: @Sendable () -> [GateControl]
-    /// 这条命令要跑的脚本文件里踩中的高危;组现场时读好,规则只拿值
-    public let scripts: ScriptInspection
 
     public init(bundleID: String? = nil, appName: String? = nil, appPID: pid_t? = nil,
-                controls: @escaping @Sendable () -> [GateControl] = { [] }, scripts: ScriptInspection = .none) {
-        self.scripts = scripts
+                controls: @escaping @Sendable () -> [GateControl] = { [] }) {
         self.bundleID = bundleID
         self.appName = appName
         self.appPID = appPID

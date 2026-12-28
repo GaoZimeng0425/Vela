@@ -198,7 +198,7 @@ struct WorkerAgentRunnerTests {
     @Test("放行:挂在任务卡上,进出「等放行」各一条进度;放行后接着做")
     func approvalOnCard() async throws {
         let approvals = TaskCardApprover()
-        let model = ControlledModel([ControlledModel.call("run_script", ["command": "ls"], id: "c1"), ControlledModel.say("列好了")])
+        let model = ControlledModel([ControlledModel.call("run_script", ["command": "git push"], id: "c1"), ControlledModel.say("列好了")])
         let log = ProgressLog()
         let worker = runner(model, approvals: approvals)
         let run = Task { await worker.run(task) { log.all.append($0) } }
@@ -206,15 +206,15 @@ struct WorkerAgentRunnerTests {
         answerApproval(approvals, taskID: "t-1", approved: true)
         let result = try #require(await TestWaits.value(run)) // 实现退化、运行不收尾时当场报红,而不是挂死
         #expect(result.outcome == .completed(conclusion: "列好了"))
-        #expect(log.all == [.started(journalID: result.journalID), .stepStarted(tool: "run_script", detail: "ls", callID: "c1"),
+        #expect(log.all == [.started(journalID: result.journalID), .stepStarted(tool: "run_script", detail: "git push", callID: "c1"),
                             .approvalPending, .approvalSettled,
-                            .step(tool: "run_script", note: "run_script 完成", callID: "c1", detail: "ls", ok: true)])
+                            .step(tool: "run_script", note: "run_script 完成", callID: "c1", detail: "git push", ok: true)])
     }
 
     @Test("放行被拒或等过时限:交「放行被拒」的失败")
     func approvalTimeout() async {
         let approvals = TaskCardApprover(timeout: .milliseconds(30))
-        let model = ControlledModel([ControlledModel.call("run_script", ["command": "ls"])])
+        let model = ControlledModel([ControlledModel.call("run_script", ["command": "git push"])])
         let result = await runner(model, approvals: approvals).run(task) { _ in }
         guard case .failed(.approvalDenied, _) = result.outcome else { Issue.record("\(result.outcome)"); return }
         #expect(approvals.pending.isEmpty)
@@ -240,7 +240,7 @@ struct WorkerAgentRunnerTests {
         // 同号任务上一次放行等过时限,记号没被取走
         #expect(await approvals.approver(for: "t-1").approve(reason: "r", alwaysRule: nil) == .expired)
         // 挂在模型那一步上停:不让这次运行走到放行、和 10ms 的放行时限赛跑
-        let model = ControlledModel([ControlledModel.call("run_script", ["command": "ls"])], holding: [1])
+        let model = ControlledModel([ControlledModel.call("run_script", ["command": "git push"])], holding: [1])
         let worker = runner(model, approvals: approvals)
         let run = Task { await worker.run(task) { _ in } }
         await model.waitForRequests(1)
@@ -258,24 +258,24 @@ struct WorkerAgentRunnerTests {
 
     @Test("按对话窗口上的档:自动放行不问;标准档下清单里有的也不问;撤销后照旧问")
     func modesApplyToTasks() async {
-        let permissions = PermissionState(alwaysRules: ["script"])
+        let permissions = PermissionState(alwaysRules: ["script-push"])
         permissions.setMode(.autoApprove)
         let autoLog = ProgressLog()
-        let auto = await runner(script("swift build"), permissions: permissions)
+        let auto = await runner(script("git push"), permissions: permissions)
             .run(task) { autoLog.all.append($0) }
         #expect(auto.outcome == .completed(conclusion: "好了"))
         #expect(!autoLog.all.contains { if case .approvalPending = $0 { true } else { false } })
 
         permissions.setMode(.standard)
         let listedLog = ProgressLog()
-        let listed = await runner(script("brew list"), permissions: permissions)
+        let listed = await runner(script("git push"), permissions: permissions)
             .run(task) { listedLog.all.append($0) }
         #expect(listed.outcome == .completed(conclusion: "好了"))
         #expect(!listedLog.all.contains { if case .approvalPending = $0 { true } else { false } })
 
         permissions.replaceAlwaysRules([])
         let approvals = TaskCardApprover()
-        let worker = runner(script("brew list"), approvals: approvals, permissions: permissions)
+        let worker = runner(script("git push"), approvals: approvals, permissions: permissions)
         let asked = Task { await worker.run(task) { _ in } }
         await TestWaits.first(of: approvals.$pending) { $0.count == 1 }
         answerApproval(approvals, taskID: "t-1", approved: true)
@@ -289,13 +289,13 @@ struct WorkerAgentRunnerTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let permissions = PermissionState()
         let approvals = TaskCardApprover()
-        let model = ControlledModel([ControlledModel.call("run_script", ["command": "git status"], id: "c1"),
-                                     ControlledModel.call("run_script", ["command": "git status -s"], id: "c2"),
+        let model = ControlledModel([ControlledModel.call("run_script", ["command": "git push"], id: "c1"),
+                                     ControlledModel.call("run_script", ["command": "git push origin"], id: "c2"),
                                      ControlledModel.say("好")])
         let worker = runner(model, approvals: approvals, sessions: sessions, permissions: permissions)
         let run = Task { await worker.run(task) { _ in } }
         await TestWaits.first(of: approvals.$pending) { $0.count == 1 }
-        #expect(approvals.pending.first?.alwaysScope == "普通命令")
+        #expect(approvals.pending.first?.alwaysScope == "git push(不含强推、删分支)")
         alwaysAllowApproval(approvals, taskID: "t-1")
         let result = try #require(await TestWaits.value(run)) // 实现退化、运行不收尾时当场报红,而不是挂死
         #expect(result.outcome == .completed(conclusion: "好"))
@@ -304,8 +304,8 @@ struct WorkerAgentRunnerTests {
         let gates = records(events, .gate).compactMap { decoded($0, as: GateDecision.self) }
         #expect(gates.map(\.outcome) == [.approved, .alwaysAllowed])
         #expect(gates.map(\.always) == [true, nil])
-        #expect(gates[1].ruleID == "script")
-        #expect(permissions.alwaysRules == ["script"])
+        #expect(gates[1].ruleID == "script-push")
+        #expect(permissions.alwaysRules == ["script-push"])
     }
 
     @Test("只读规划:目录里只剩只看不动的工具;动手的调用以失败回喂,不到门控、不弹审批")

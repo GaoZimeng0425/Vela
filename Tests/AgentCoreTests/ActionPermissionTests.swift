@@ -25,7 +25,7 @@ struct ActionPermissionTests {
 
     private func gate(_ tools: Tools, _ approver: any Approving, _ state: PermissionState,
                       log: Log? = nil, conversation: ConversationApprovals = ConversationApprovals()) -> GatedExecutor {
-        GatedExecutor(inner: tools, chain: .standard(), approver: approver, conversation: conversation,
+        GatedExecutor(inner: tools, chain: .unsandboxed(), approver: approver, conversation: conversation,
                       permissions: state, onDecision: { log?.add($0) })
     }
 
