@@ -48,7 +48,7 @@ public struct WebAddress: Sendable, Equatable {
         while segments.last?.isEmpty == true { segments.removeLast() }
         if segments.first?.isEmpty == true { segments.removeFirst() }
         let query = parts.percentEncodedQuery.map { upperEscapes(Substring($0)) }.flatMap { $0.isEmpty ? nil : $0 }
-        let port = parts.port.flatMap { $0 == 80 || $0 == 443 ? nil : $0 }
+        let port = parts.port.flatMap { $0 == (scheme == "http" ? 80 : 443) ? nil : $0 }
         let slash = path.hasSuffix("/") ? "/" : ""
         let joined = segments.isEmpty ? slash : "/" + segments.joined(separator: "/") + slash
         let authority = (host.contains(":") ? "[\(host)]" : host) + (port.map { ":\($0)" } ?? "")

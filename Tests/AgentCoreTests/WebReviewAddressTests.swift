@@ -31,6 +31,17 @@ struct WebReviewAddressTests {
         #expect(checked(raw)?.sent == expected)
     }
 
+    @Test("只去掉本协议自己的默认端口", arguments: [
+        ("https://a.com:80/x", "http://a.com/x"), ("http://a.com:443/x", "https://a.com/x"),
+    ])
+    func otherDefaultPort(raw: String, plain: String) throws {
+        let asked = try #require(checked(raw))
+        #expect(asked.sent == raw)
+        var seen = SeenWebAddresses()
+        seen.add(plain)
+        #expect(!seen.covers(asked))
+    }
+
     @Test("本机与内网再补几种写法", arguments: [
         "http://nas.lan/", "http://pi.home./", "http://jira.corp/", "http://db.localdomain/",
         "http://[::ffff:0:127.0.0.1]/", "http://[64:ff9b:1::7f00:1]/",
