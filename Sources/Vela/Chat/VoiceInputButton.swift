@@ -4,7 +4,7 @@ import StatusSurface
 import SwiftUI
 import Transcriber
 
-/// 输入卡片里的语音按钮:麦克风圆钮 → 录音时变成等高、更宽的波形胶囊 → 识别中转圈 → 回到麦克风。
+/// 审批卡卡头上的语音按钮(输入卡片里的是组合按钮,见 ComposerVoiceSendButton):麦克风圆钮 → 录音时变成等高、更宽的波形胶囊 → 识别中转圈 → 回到麦克风。
 struct VoiceInputButton: View {
     @ObservedObject var voice: ChatVoiceInput
     let meter: AudioLevelMeter
@@ -38,14 +38,7 @@ struct VoiceInputButton: View {
                 .padding(.horizontal, 12)
                 .transition(.opacity)
         case .transcribing:
-            if reduceMotion {
-                // 系统开了「减少动态效果」:转圈换成静态的省略号
-                Image(systemName: "ellipsis")
-                    .font(DesignTokens.Typography.iconMd)
-                    .foregroundStyle(SurfaceColors.secondaryTextOnGlass)
-            } else {
-                ProgressView().controlSize(.small)
-            }
+            TranscribingGlyph()
         }
     }
 
@@ -70,16 +63,39 @@ struct VoiceInputButton: View {
     }
 }
 
+/// 压在录音色上的字与图标:两种外观都是白的
+enum VoiceInk {
+    static let onRecording = Color.white
+}
+
+/// 识别中的转圈
+struct TranscribingGlyph: View {
+    // 系统开了「减少动态效果」:转圈换成静态的省略号
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if reduceMotion {
+            Image(systemName: "ellipsis")
+                .font(DesignTokens.Typography.iconMd)
+                .foregroundStyle(SurfaceColors.secondaryTextOnGlass)
+        } else {
+            ProgressView().controlSize(.small)
+        }
+    }
+}
+
 /// 跟着麦克风电平滚动的竖条波形:最新电平从右侧进入。
-private struct LiveWaveform: View {
+struct LiveWaveform: View {
     let meter: AudioLevelMeter
+    /// 画最近的几根
+    var bars = LevelHistory.barCount
     @StateObject private var history = LevelHistory()
 
     var body: some View {
         HStack(alignment: .center, spacing: 2.5) {
-            ForEach(Array(history.levels.enumerated()), id: \.offset) { _, level in
+            ForEach(Array(history.levels.suffix(bars).enumerated()), id: \.offset) { _, level in
                 Capsule()
-                    .fill(Color.white)
+                    .fill(VoiceInk.onRecording)
                     .frame(width: 2.5, height: 3 + CGFloat(level) * 15)
             }
         }

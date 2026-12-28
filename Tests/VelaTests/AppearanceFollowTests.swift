@@ -1,5 +1,6 @@
 import AgentCore
 import AppKit
+import SessionCore
 import SwiftUI
 import Testing
 @testable import Session
@@ -28,9 +29,10 @@ struct AppearanceFollowTests {
 
     @Test("对话窗口:顶栏与消息")
     func chat() async throws {
-        let feed = try ChatWindowFixture.conversation(rounds: 2)
+        let usage = SessionCore.TokenUsage(inputTokens: 24_000, outputTokens: 10) // 顶栏有字要靠它
+        let feed = try ChatWindowFixture.conversation(rounds: 2, usage: usage)
         try await ChatWindowFixture.withWindow(feed: feed, size: NSSize(width: 440, height: 580)) { _, window in
-            try expectFollows(window, in: CGRect(x: 60, y: 14, width: 100, height: 26)) // 标题
+            try expectFollows(window, in: CGRect(x: 60, y: 14, width: 100, height: 26)) // 顶栏的容量条与字
             try expectFollows(window, in: CGRect(x: 80, y: 95, width: 320, height: 34)) // 用户的气泡
             try expectFollows(window, in: CGRect(x: 30, y: 155, width: 320, height: 38)) // 助手的气泡
         }

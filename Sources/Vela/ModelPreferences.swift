@@ -47,8 +47,10 @@ enum ModelPreferences {
     static let effortLevels = ["low", "high", "max"]
 
     /// 思考强度 low | high | max(非法值回落 low)。
-    static var reasoningEffort: String {
-        let value = UserDefaults.standard.string(forKey: effortKey) ?? defaultEffort
+    static var reasoningEffort: String { reasoningEffort(in: .standard) }
+
+    static func reasoningEffort(in defaults: UserDefaults) -> String {
+        let value = defaults.string(forKey: effortKey) ?? defaultEffort
         return effortLevels.contains(value) ? value : defaultEffort
     }
 

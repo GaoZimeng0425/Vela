@@ -31,7 +31,7 @@ herdr-chat-bridge 下文简称 herdr,路径相对它的仓库根;Vela 的路径�
 
 ### 2.2 Vela 的对话窗口有什么
 
-- **消息列表**是 `ChatFeed`(`Sources/Session/ChatFeed.swift`)的 `messages`:行有用户的话(带来源)、主 Agent 回复(markdown)、工具调用、提示行、来源标签行、任务卡占位六种,输入另带「待发送 / 待处理 / 未处理」标记;还有正在流式写的草稿。投影行来自会话日志(`ChatProjection`),但草稿、各种提示行、「待发送」是 `ChatFeed` 自己的本地行(负数编号),标记要合 chat 与 inbox 两个投影再加运行器推来的「没回上」才算得出——只订阅投影会漏。对外是整表替换(`@Published`),没有增量。思考内容不上屏;标题栏的用量字串算好了(`ChatFeed.statusLine`)但窗口没显示。
+- **消息列表**是 `ChatFeed`(`Sources/Session/ChatFeed.swift`)的 `messages`:行有用户的话(带来源)、主 Agent 回复(markdown)、工具调用、提示行、来源标签行、任务卡占位六种,输入另带「待发送 / 待处理 / 未处理」标记;还有正在流式写的草稿。投影行来自会话日志(`ChatProjection`),但草稿、各种提示行、「待发送」是 `ChatFeed` 自己的本地行(负数编号),标记要合 chat 与 inbox 两个投影再加运行器推来的「没回上」才算得出——只订阅投影会漏。对外是整表替换(`@Published`),没有增量。思考内容不上屏;标题栏的用量字串算好了(`ChatFeed.statusLine`)但窗口没显示。(现状,2026-12-28:`statusLine` 已换成 `ChatFeed.contextUsage`,Mac 窗口顶栏显示成容量条;手机端与契约不变。)
 - **按轮分组**在 `Sources/Vela/Chat/ChatTurns.swift`,纯视图逻辑:哪些行露在外面、组头写「已工作 N 秒 / 已处理」、工具按类别合组。
 - **输入**:打字经 `InputEntries.typed` 发 `input.typed` 事件进事件总线,`MainAgentNode` 转成人说的话进插队格。权限档只管当面来的任务,当面与否看根事件是不是 `input.typed` / `input.utterance`(`Sources/Session/WorkerAgentRunner.swift` 的 `TaskOrigin`)。来源只有语音、打字、Webhook、定时、任务结果五种。
   - 修订(2026-12-24,**用户定**):权限档对哪种来源都算,不再认当面与否(`TaskOrigin` 已删,ADR-0025 第 5 节)。

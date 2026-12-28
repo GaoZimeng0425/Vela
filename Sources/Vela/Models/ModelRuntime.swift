@@ -10,6 +10,7 @@ final class ModelRuntime: @unchecked Sendable {
         var vision: (any LanguageModel)?
         var seesImages: Bool
         var decisionModelName: String?
+        var decisionUsesZhipu: Bool
         var contextWindow: Int
         var problems: [String]
     }
@@ -47,6 +48,7 @@ final class ModelRuntime: @unchecked Sendable {
     /// 用户附的图有没有地方看:决策模型自己能看,或另配了看图模型
     var seesImages: Bool { current.seesImages }
     var decisionModelName: String? { current.decisionModelName }
+    var decisionUsesZhipu: Bool { current.decisionUsesZhipu }
     var contextWindow: Int { current.contextWindow }
     var problems: [String] { current.problems }
 
@@ -65,6 +67,7 @@ final class ModelRuntime: @unchecked Sendable {
         let models = plan.models(transport: transport, wrapping: wrapping)
         let decision = config.decision.flatMap(config.entry)?.model
         return State(brain: models.brain, vision: models.vision, seesImages: plan.imageRoute != .none, decisionModelName: decision?.id,
+                     decisionUsesZhipu: config.decisionUsesZhipu,
                      contextWindow: decision?.contextWindow ?? ModelPreferences.defaultContextWindow,
                      problems: plan.problems)
     }

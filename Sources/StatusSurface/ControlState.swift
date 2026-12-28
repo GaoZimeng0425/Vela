@@ -22,15 +22,16 @@ struct ControlStateBody<Label: View>: View {
     var fill: Color?
     var isOn = false
     let isPressed: Bool
+    var shape = AnyShape(Capsule())
     // 现在点没点得了从环境里读:按钮样式的配置里没有这一项
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovering = false
 
     var body: some View {
         label
-            .background(Capsule().fill(fill ?? .clear))
+            .background(shape.fill(fill ?? .clear))
             // 高亮在画的时候才看「现在点没点得了」:指针没挪开,控件从点不了变回能点,高亮自己回来
-            .overlay(Capsule().fill(highlighted ? ControlState.hoverFill : .clear))
+            .overlay(shape.fill(highlighted ? ControlState.hoverFill : .clear))
             .opacity(isPressed ? ControlState.pressedOpacity : 1)
             // 悬停与按下的变化做个短淡入
             .microInteractionAnimation(value: highlighted)
@@ -56,6 +57,19 @@ public struct CapsuleButtonStyle: ButtonStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         ControlStateBody(label: configuration.label, fill: fill, isOn: isOn, isPressed: configuration.isPressed)
+    }
+}
+
+/// 组合按钮里的一格:状态只画在这一格里,外形由外层裁
+public struct SegmentButtonStyle: ButtonStyle {
+    public var fill: Color
+
+    public init(fill: Color) {
+        self.fill = fill
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        ControlStateBody(label: configuration.label, fill: fill, isPressed: configuration.isPressed, shape: AnyShape(Rectangle()))
     }
 }
 

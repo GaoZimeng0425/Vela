@@ -103,17 +103,17 @@ struct ChatWindowLayoutTests {
     func listRunsUnderHeader() async throws {
         let scrolled = try await render(feed: try conversation(messageCount: 30), size: short)
         let atTop = try await render(feed: try conversation(messageCount: 2), size: tall)
-        // 顶栏高 66 点;比上面 60 点
-        #expect(differingPixels(scrolled, atTop, rows: 0..<60) > 0)
+        // 顶栏高 48 点;比上面 42 点
+        #expect(differingPixels(scrolled, atTop, rows: 0..<42) > 0)
     }
 
     @Test("内容不满一屏:第一条从顶栏底下的过渡以下开始,不被变淡、糊开;再往上是空的")
     func shortContentStartsBelowHeader() async throws {
         let brief = try await render(feed: conversation(messageCount: 2), size: tall)
         let empty = try await render(feed: ChatFeed(), size: tall)
-        // 顶栏 66 点,过渡再往下伸 24;第一条的气泡从那儿开始
-        #expect(differingPixels(brief, empty, rows: 0..<88) == 0)
-        #expect(differingPixels(brief, empty, rows: 88..<120) > 0)
+        // 顶栏 48 点,过渡再往下伸 24;第一条的气泡从那儿开始
+        #expect(differingPixels(brief, empty, rows: 0..<70) == 0)
+        #expect(differingPixels(brief, empty, rows: 70..<102) > 0)
     }
 
     @Test("自动滚到底:最后一条停在输入卡片上方,卡片底下没有消息")

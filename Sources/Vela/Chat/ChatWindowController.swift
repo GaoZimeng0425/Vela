@@ -35,12 +35,15 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     let pin: ChatPinModel
     /// 输入框的「/ 与 $ 命令弹窗」:置顶在这里接,其余命令由组装根经 `commands` 接
     let composerMenu: ComposerMenuModel
+    /// 输入卡片底排的模型与思考强度;nil = 不出
+    private let modelInfo: ComposerModelInfo?
     /// 各轮计时的共享对象(ADR-0036):窗口与远程适配器读同一份;没接(测试)就自己造一份不看着列表的
     let clocks: TurnClockMonitor
 
     init(feed: ChatFeed, voice: ChatVoiceInput, clocks: TurnClockMonitor? = nil, permissions: PermissionOptions? = nil,
          taskActions: ChatTaskActions = .inert, pinDefaults: UserDefaults = .standard,
          commands: ComposerCommandActions = .inert, store: AttachmentStore = .standard,
+         modelInfo: ComposerModelInfo? = nil,
          attachmentImage: @escaping (String, String) -> URL? = { _, _ in nil },
          onSend: @escaping (String, [InputAttachment]) -> Void) {
         self.attachmentImage = attachmentImage
@@ -49,6 +52,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         self.voice = voice
         self.clocks = clocks ?? TurnClockMonitor()
         self.permissions = permissions
+        self.modelInfo = modelInfo
         self.taskActions = taskActions
         self.pin = ChatPinModel(defaults: pinDefaults) // 自己造:一个开关只归这一扇窗口
         self.onSend = onSend
@@ -178,7 +182,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         let content = ChatView(feed: feed, input: input, pin: pin, voice: voice, onSend: onSend,
-                               taskActions: taskActions, permissions: permissions, composerMenu: composerMenu, clocks: clocks,
+                               taskActions: taskActions, permissions: permissions, composerMenu: composerMenu, modelInfo: modelInfo, clocks: clocks,
                                attachmentImage: attachmentImage, gallery: gallery)
         let host = ChatHostingView(rootView: CardWindowRoot(in: window, minSize: NSSize(width: 360, height: 392)) { content })
         host.drop = AttachmentDrop(input: input)
@@ -259,6 +263,8 @@ final class ChatPinModel: ObservableObject {
 enum CardWindowKeys {
     /// 标题行的内容从这里往右排:关闭键的右沿(19 + 14)再空 12
     static let contentLeading: CGFloat = 45
+    /// 关闭键的竖向中线离窗口顶多远(19 + 14 的一半):对话窗口的顶栏按它对齐
+    static let keyCenterY: CGFloat = 26
 
     static func install(in window: NSWindow) {
         let bar = NSToolbar()

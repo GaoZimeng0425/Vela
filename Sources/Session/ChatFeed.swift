@@ -90,8 +90,8 @@ public final class ChatFeed: ObservableObject {
     /// 任务卡的数据,按任务号(看板转交来的最新状态)
     @Published public internal(set) var tasks: [String: TaskEntry] = [:]
 
-    /// 主 Agent 最近一次请求的输入用量(ADR-0026 第 3 节):标题栏那截「上下文 … · 缓存命中 …」的数据。
-    /// 每收到一条带用量的模型回复刷新;nil = 没有数据,那一截不显示(刚启动、旧账没有用量)
+    /// 主 Agent 最近一次请求的输入用量(ADR-0026 第 3 节):顶栏容量条(contextUsage)的数据。
+    /// 每收到一条带用量的模型回复刷新;nil = 没有数据,那一列不显示(刚启动、旧账没有用量)
     @Published public private(set) var latestReplyUsage: AgentCore.TokenUsage?
 
     /// 模型的上下文窗口(分母):从设置读,组装根接进来(Session 不依赖 Vela 的设置)
@@ -314,19 +314,15 @@ public final class ChatFeed: ObservableObject {
         try? refresh()
     }
 
-    /// 标题栏的状态行(ADR-0026 第 3 节):「在线 · 上下文 24K/1M · 缓存命中 88%」。
-    /// 上下文 = 主 Agent 最近一次请求的输入(含命中缓存的部分);缓存命中 = 输入里命中缓存的占比;
-    /// 没有数据的那一截不显示。窗口值经初始化参数接进来
-    public var statusLine: String {
-        var parts = [isRunning ? "正在处理…" : "在线"]
-        if let usage = latestReplyUsage {
-            parts.append("上下文 \(TokenCount.short(usage.input))/\(TokenCount.short(contextWindow))")
+    /// 顶栏容量条的数据;没有带用量的回复时是 nil,那一列不显示
+    public var contextUsage: ContextUsage? {
+        latestReplyUsage.map { usage in
+            var percent: Int?
             if let cached = usage.cachedInput, usage.input > 0 {
-                let percent = Int((Double(cached) / Double(usage.input) * 100).rounded())
-                parts.append("缓存命中 \(percent)%")
+                percent = Int((Double(cached) / Double(usage.input) * 100).rounded())
             }
+            return ContextUsage(used: usage.input, window: contextWindow, cachedPercent: percent)
         }
-        return parts.joined(separator: " · ")
     }
 
     /// 丢掉还没等到回复入账的草稿:那一半不入账(吐字后断流、重试或出错收尾,ADR-0026 4.1),不留成一条像是说完了的话。

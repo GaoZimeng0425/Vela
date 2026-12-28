@@ -524,25 +524,56 @@ struct LoopWiringTests {
 
     // MARK: - W5:标题栏用量
 
-    @Test("状态行:没有数据只有「在线」;带用量出「上下文 …/… · 缓存命中 …」;运行中前后段照旧")
-    func statusLineComposes() async throws {
+    private func usage(_ used: Int, window: Int = 1_000_000, cachedPercent: Int? = nil) -> ContextUsage {
+        ContextUsage(used: used, window: window, cachedPercent: cachedPercent)
+    }
+
+    @Test("容量条的数:没有数据是 nil;带用量出占用与缓存命中;运行中前后照旧")
+    func contextUsageComposes() async throws {
         var script = try ChatScript()
         let feed = ChatFeed(contextWindow: 1_000_000)
         try feed.follow(script.session, chat: script.chatHandle, inbox: script.inboxHandle, registry: script.registry)
-        #expect(feed.statusLine == "在线")
+        #expect(feed.contextUsage == nil)
         feed.turnBegan()
-        #expect(feed.statusLine == "正在处理…")
+        #expect(feed.contextUsage == nil)
         feed.endTurn(.done, reason: nil)
-        #expect(feed.statusLine == "在线")
+        #expect(feed.contextUsage == nil)
         try script.reply(AssistantMessage(text: "好"), usage: TokenUsage(input: 24_000, output: 500, cachedInput: 21_120, total: 24_500))
-        #expect(await feedSettled { feed.statusLine == "在线 · 上下文 24K/1M · 缓存命中 88%" })
-        // 没报缓存:那一截不显示
+        #expect(await feedSettled { feed.contextUsage == usage(24_000, cachedPercent: 88) })
+        feed.turnBegan()
+        #expect(feed.contextUsage == usage(24_000, cachedPercent: 88))
+        feed.endTurn(.done, reason: nil)
+        // 没报缓存:没有百分数
         try script.reply(AssistantMessage(text: "又好"), usage: TokenUsage(input: 2_000, output: 100, total: 2_100))
-        #expect(await feedSettled { feed.statusLine == "在线 · 上下文 2K/1M" })
+        #expect(await feedSettled { feed.contextUsage == usage(2_000) })
+        // 报了 0 就是 0
+        try script.reply(AssistantMessage(text: "还好"), usage: TokenUsage(input: 3_000, output: 100, cachedInput: 0, total: 3_100))
+        #expect(await feedSettled { feed.contextUsage == usage(3_000, cachedPercent: 0) })
     }
 
-    @Test("标题栏取最近一条带用量的回复(投影折出来的):没有数据的旧账不显示;重新开始清掉")
-    func statusLineSeedsFromProjection() async throws {
+    @Test("占用比例夹在 0…1;窗口改了跟着变;分母、分子是 0 不除零")
+    func contextUsageFraction() async throws {
+        var script = try ChatScript()
+        let feed = ChatFeed(contextWindow: 1_000_000)
+        try feed.follow(script.session, chat: script.chatHandle, inbox: script.inboxHandle, registry: script.registry)
+        try script.reply(AssistantMessage(text: "好"), usage: TokenUsage(input: 24_000, output: 1, total: 24_001))
+        #expect(await feedSettled { feed.contextUsage?.fraction == 0.024 })
+        feed.setContextWindow(48_000)
+        #expect(feed.contextUsage == usage(24_000, window: 48_000))
+        #expect(feed.contextUsage?.fraction == 0.5)
+        feed.setContextWindow(8_000) // 占用超过窗口:条满,数字照实
+        #expect(feed.contextUsage?.fraction == 1)
+        #expect(feed.contextUsage?.used == 24_000)
+        #expect(usage(10, window: 0).fraction == 1)
+        #expect(usage(-1).fraction == 0)
+        try script.reply(AssistantMessage(text: "空"), usage: TokenUsage(input: 0, output: 1, cachedInput: 0, total: 1))
+        #expect(await feedSettled { feed.contextUsage?.used == 0 })
+        #expect(feed.contextUsage?.fraction == 0)
+        #expect(feed.contextUsage?.cachedPercent == nil)
+    }
+
+    @Test("取最近一条带用量的回复(投影折出来的):没有数据的旧账不显示;重新开始清掉")
+    func contextUsageSeedsFromProjection() async throws {
         var script = try ChatScript()
         try script.say("用户说:「早」")
         try script.reply(AssistantMessage(text: "早"), usage: TokenUsage(input: 900, output: 50, cachedInput: 400, total: 950))
@@ -550,16 +581,16 @@ struct LoopWiringTests {
         try script.reply(AssistantMessage(text: "好"), usage: TokenUsage(input: 1_200, output: 100, cachedInput: 600, total: 1_300))
         let feed = ChatFeed(contextWindow: 1_000_000)
         try feed.follow(script.session, chat: script.chatHandle, inbox: script.inboxHandle, registry: script.registry)
-        #expect(feed.statusLine == "在线 · 上下文 1.2K/1M · 缓存命中 50%")
+        #expect(feed.contextUsage == usage(1_200, cachedPercent: 50))
         // 没有一条带用量的回复:不显示
         var bare = try ChatScript()
         try bare.say("用户说:「早」")
         try bare.reply(AssistantMessage(text: "早"))
         let blank = ChatFeed()
         try blank.follow(bare.session, chat: bare.chatHandle, inbox: bare.inboxHandle, registry: bare.registry)
-        #expect(blank.statusLine == "在线")
+        #expect(blank.contextUsage == nil)
         feed.startOver()
-        #expect(feed.statusLine == "在线")
+        #expect(feed.contextUsage == nil)
     }
 
     @Test("读走之后还能标「未处理」:同一 id 回头标得上(一轮没回上的路)")
