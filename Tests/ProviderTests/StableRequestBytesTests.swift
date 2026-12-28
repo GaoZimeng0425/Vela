@@ -3,8 +3,8 @@ import Foundation
 import Testing
 @testable import Provider
 
-/// 前缀缓存只认逐字相同的开头,工具声明又在提示词最前面:请求体的键序一变,整段对话都要从头算
-/// (2026-12-28 查出:没固定键序时 641 次回复的输入几乎全没命中)。
+/// 前缀缓存只认逐字相同的开头,请求体的键序一变就可能从工具声明那里断开(ADR-0026 第 21 节;
+/// 真实接口上的命中率没验过,这里只盯我们写出去的字节)。
 @Suite("请求体的字节稳定", .timeLimit(.minutes(1)))
 struct StableRequestBytesTests {
     private static let tools: [ToolSpec] = (0..<12).map { index in
