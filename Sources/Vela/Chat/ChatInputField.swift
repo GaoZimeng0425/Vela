@@ -49,6 +49,8 @@ final class ChatInputModel: ObservableObject {
     var armTool: (PointingTool) -> Void = { _ in }
     /// 卸下(窗口控制器接)
     var unloadTool: () -> Void = {}
+    /// 交出草稿批(发送时视图在清号之前调;窗口控制器接,ADR-0049)
+    var handOverBatch: () -> Void = {}
 
     var isPointingArmed: Bool { armedTool != nil }
 

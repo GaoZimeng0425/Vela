@@ -78,6 +78,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         input.nextPointingOwner = nextOwner // 第一次为草稿装填时领(ADR-0049)
         input.armTool = { [weak self] tool in self?.armDraft(tool) }
         input.unloadTool = { [weak self] in _ = self?.pointing?.unloadIfLoaded() }
+        input.handOverBatch = { [weak self] in self?.handOverDraftPointing() }
         pointing?.onArmedChanged = { [weak self] owner, tool in self?.armedChanged(owner: owner, tool: tool) }
         wireViewer()
     }
@@ -191,11 +192,12 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     /// 装填态变了:草稿批装填着 → 按钮正选中、对话窗口临时提到覆盖窗之上(覆盖窗是浮窗级减一,
     /// 不提的话装填时鼠标事件被覆盖窗接走、这粒按钮点不到);卸下恢复原层级(置顶的回 pinnedLevel,没置顶的回 .normal)。
-    /// 号为 nil 的卸下也认:这一批被收走或作废时号已摘。别的批(按住说话)装填不碰对话窗口
+    /// 号不是自己的(装填态被按住说话那批接走)、或这一批被收走作废(号已摘)时自己装填着 → 都按「自己被卸下」处理:
+    /// 不然对话窗口的 Esc 监视器会去卸按住说话那批的装填。别的批装填、自己本来没装填:不碰对话窗口
     private func armedChanged(owner: UInt64?, tool: PointingTool?) {
         if let owner, owner == input.pointingOwner {
             input.armedTool = tool
-        } else if owner == nil, tool == nil, input.armedTool != nil {
+        } else if input.armedTool != nil {
             input.armedTool = nil
         } else {
             return
@@ -221,6 +223,23 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         } else {
             armKeys.remove()
         }
+    }
+
+    /// 发送经这里把草稿批交给控制器收尾(视图在 `clearPointing()` 清号**之前**调,ADR-0049):
+    /// 有指向块按「交出」收(`handOverNow`:卸装填、收覆盖窗、清记号、截图槽落定、钉移交);
+    /// 只有号没有块按「作废」收(`cancelNow`:批、代号、钉、覆盖窗都不留到重启)。
+    /// 两条路都把层级与 Esc 监视器放回没装填的样子——控制器回的 `onArmedChanged` 在号还在时已处理一遍,
+    /// 这里兜底的是「有批没装填」的情况(收批不触发装填态上报)
+    func handOverDraftPointing() {
+        if let owner = input.pointingOwner {
+            if input.pointed.isEmpty {
+                pointing?.cancelNow(owner: owner)
+            } else {
+                pointing?.handOverNow(owner: owner)
+            }
+        }
+        applyArmingLevel()
+        syncArmKeys()
     }
 
     /// 作废草稿批(「重新开始对话」的两条路都汇到这里):放钉、清块、号置空。
@@ -276,6 +295,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     private func applyPin(_ pinned: Bool) {
         guard let window else { return } // 还没建窗:建窗时按当前开关设一次
+        guard !input.isPointingArmed else { return } // 装填中保持浮窗级(在覆盖窗之上,「指点」按钮点得到);卸下时 applyArmingLevel 再按开关落
         let level = pinned ? Self.pinnedLevel : .normal
         // 设置窗口先跟过去、自己后改:后改的在前,刚点了置顶按钮的对话窗口不会被它盖住
         if window.isVisible { SettingsWindow.follow(level) }

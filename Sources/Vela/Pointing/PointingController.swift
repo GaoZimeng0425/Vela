@@ -107,6 +107,12 @@ final class PointingController: PointingCollecting {
     }
 
     func cancel(owner: UInt64) async {
+        cancelNow(owner: owner)
+    }
+
+    /// 同步的作废(ADR-0049):`cancel` 没有真正的挂起点,抽出来给同步的发送链用
+    /// (领了号没有指向块就发送时,批不留到重启)
+    func cancelNow(owner: UInt64) {
         guard var batch = batches[owner], batch.collecting else { return }
         if target == owner {
             target = nil
@@ -127,6 +133,26 @@ final class PointingController: PointingCollecting {
 
     func settle(owner: UInt64, handedOver: Bool) async {
         settleNow(owner: owner, handedOver: handedOver)
+    }
+
+    /// 同步的交出收尾(ADR-0049):对话窗口发送时调。做 `finish` 里「装填归这一批就卸」的那一段
+    /// (target 清、loader.reset、作废在飞的那一笔、卸装填、停工具键),再 `settleNow(handedOver: true)`
+    /// (截图槽落定、钉移交),最后清这一批的记号、没有别的批开着就整体收。
+    /// 发送**不等**在飞的那一笔查找(语音那路会等):发送那一刻正在认的元素不随这条消息走
+    /// (记进 ADR-0049 的「没做的」);它的结果到了也不再收(账已随批摘走)
+    func handOverNow(owner: UInt64) {
+        guard batches[owner] != nil else { return } // cancel 过的、没开过的:无事
+        if target == owner {
+            target = nil
+            loader.reset()
+            surface.cancelGesture() // 先作废在飞的那一笔,再卸装填
+            surface.setLoaded(nil)
+            keys.setActive(false)
+            onArmedChanged?(nil, nil) // 装填态跟着这一批交出
+        }
+        settleNow(owner: owner, handedOver: true)
+        surface.end(owner: owner) // 只清这一批的记号与笔迹
+        if openOwners.isEmpty { surface.endAll() }
     }
 
     /// 同步的交出口(ADR-0049):打字那路的发送链是同步的,「hold → 交出 → 事件进 hub」的次序不能靠 Task 的调度顺序,

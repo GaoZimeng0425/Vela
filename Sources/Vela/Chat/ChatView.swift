@@ -418,6 +418,7 @@ struct ComposerCard<V: VoiceInputSource>: View {
         guard approvals?.pending.isEmpty != false else { return }
         let attachments = input.attachments.map(\.attachment)
         let pointing = input.pointingBatch
+        input.handOverBatch() // 发送经窗口控制器把草稿批交给控制器收尾(卸装填、收覆盖窗、清记号;要在清号之前,ADR-0049)
         input.draft = ""
         input.attachments = []
         input.clearPointing() // 发出即清,不退回(与附件同口径,ADR-0049)
