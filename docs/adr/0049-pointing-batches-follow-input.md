@@ -129,5 +129,5 @@ DSH(DeepSeek Harness)没有「指向屏幕元素」这个概念,但入口与草�
 - 按辅助功能节点挑的选择器、选 app 级别:另做(圈选从此只取图,「指到具体元素」等它)。
 - 主 Agent 收到「没认出元素」的指向仍不会自动观察屏幕(现在有图跟着,多数情况用不着)。
 - x 的小浮窗不随换屏重摆(屏上记号本来也不重摆)。
-- 主 Agent 侧一次只收 10 个附件(`MainAgentPort.attachments(in:)` 的 `attachmentLimit`):指向的图并在这条消息附件的后面,与用户选的文件凑满 10 个同发时,排在后面的指向图会被截掉(「不占上限」只是不往用户那份里数,总截断还是同一个数)。
-- 记号 x 的小窗不在 `ClickThroughWindows` 的登记表里(那里只登记覆盖窗):干活 Agent 的坐标点击恰好落在 x 上,会被当成点到了 Vela 自己的窗口(小、常显期短,概率低)。
+- 主 Agent 侧一次只收 10 个附件(`MainAgentPort.attachments(in:)` 的 `attachmentLimit`):指向的图并在这条消息附件的后面,与用户选的文件凑满 10 个同发时,排在后面的指向图会被截掉(「不占上限」只是不往用户那份里数,总截断还是同一个数)。**2026-12-30 已做(084388e8)**:接收侧把用户附件与指向的图**分开计数**——用户附件仍最多 10 件,指向的图按 `pointingImageLimit`(10)另算;辨认用结构化记号(`InputAttachment.origin = "pointing"`,事件体带 `origin` 字段,旧记录没有字段照用户附件算),带图张数与总字节仍受 `ImageBudget` 的约束(超出照旧写「一次最多带 N 张画面」)。
+- 记号 x 的小窗不在 `ClickThroughWindows` 的登记表里(那里只登记覆盖窗):干活 Agent 的坐标点击恰好落在 x 上,会被当成点到了 Vela 自己的窗口(小、常显期短,概率低)。**2026-12-30 已做(084388e8)**:核过后果,该登记——坐标点击是定向投递(`CGEvent.postToPid`,不经屏幕 hit-test),小窗本身拦不着模拟点击,登记只影响属主查询(`CoordinateOwnership.ownerPID`,全仓唯一认 `selfWindowBlocks` 的消费方):不登记时恰好落在那粒 18 点小钮上的查询把它当成「自家窗口挡着」回 nil、退回前台目标,点到别的应用头上去。登记在 `PointingOverlay.registerClickThrough`(层与 x 小窗一起算),小窗建、撤、批收尾、开新批各重登记一次。
