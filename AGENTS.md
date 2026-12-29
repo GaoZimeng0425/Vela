@@ -35,6 +35,7 @@ macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(22
 - 重活(`swift build` / `swift test`、gradle、`git feat-test`、`git feat-done`)全机排队,一次跑一个:在 Claude Code 里照常敲就行,看现状用 `git queue`;外面别再套 `timeout`(时限由排队脚本管),别写 `/usr/bin/swift`、`/usr/bin/timeout` 这种绝对路径,也别用 `xcrun swift`、登录 shell(`zsh -l`)(都会绕过排队);ZCode 里直接敲 `swift` 时前面加 `git queue`。
 - 开工前用 Ruflo 的 `memory_search` 查记忆,有非显而易见的结论用 `memory_store` 写回(namespace `patterns`)。
 - Claude Code 和 ZCode 都在主检出启动。
+- 签名和密钥检查来自各 Mac 项目共用的 `.kit/`(源头在 `macos-playbook/kit`,用它的 `kit.sh sync` 更新,不在本仓手改);不自己调 `codesign`,不换证书。
 - 只做被要求的事;不主动新建文档;单个文件尽量不超过 500 行;不提交密钥和 `.env`;提交信息不加 `Co-Authored-By`。
 
 ## 协作偏好(跨流程保留)
