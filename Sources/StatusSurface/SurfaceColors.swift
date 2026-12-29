@@ -47,6 +47,8 @@ public enum SurfaceColors {
                                               darkContrast: DesignTokens.Colors.Mac.amberDarkContrast)
     /// 录音中的语音按钮的底;压在它上面的声纹条两种外观都是白的
     public static let recording = DesignTokens.Colors.recording
+    /// 录音时输入卡片底上的那片光的颜色(Mac,DESIGN.md「录音时的光」):亮的琥珀,两种外观同一个值,同淡底的取法
+    public static let recordingGlow = DesignTokens.Colors.amber
 
     // MARK: 淡底:同一个颜色降不透明度
 

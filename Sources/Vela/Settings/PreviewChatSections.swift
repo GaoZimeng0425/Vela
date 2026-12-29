@@ -43,8 +43,14 @@ struct PreviewChatSections: View {
         PreviewSection(title: "审批卡", caption: "有事要你点头时盖住输入框,一次一张,答完收走", ground: .window) {
             PreviewApprovalCover(samples: samples)
         }
-        PreviewSection(title: "输入框", caption: "回车发送;左边是语音输入与权限档", ground: .window) {
-            composer(isCovered: false)
+        PreviewSection(title: "输入框", caption: "回车发送;点话筒开始录音,卡片底上亮起一片光", ground: .window) {
+            VStack(spacing: DesignTokens.Spacing.md) {
+                composer(isCovered: false)
+                ComposerCard(input: samples.recordingInput, voice: samples.recordingVoice, permissions: samples.permissions,
+                             permissionMenuOpen: .constant(false), isRunning: false, isCovered: false,
+                             voiceLevel: { PreviewSamples.speakingLevel(at: .now) }) { _, _ in }
+                    .disabled(true) // 样例整张停用:点了没有真实效果
+            }
         }
         PreviewSection(title: "命令弹窗", caption: "在输入框里打 / 或 $ 时弹出,边打边筛", ground: .window) {
             ComposerMenuList(model: samples.commandMenu)

@@ -2,16 +2,19 @@ import AgentCore
 import Session
 import StatusSurface
 import SwiftUI
+import Transcriber
 
 /// 审批卡挂到对话窗口内容上的全部接线(ADR-0021 第 13 条):有审批在等时盖住输入卡片,答完收走。
 /// 位置复用输入卡片报上来的那一份(ComposerCardAnchorKey),同两种下拉单;它盖在下拉单之上。
 /// ChatView 只留一处 `.modifier(ApprovalCoverHookup(...))`,另把输入卡片自己藏起来、给列表末尾留出卡高出来的那一截(见 ChatView.inputCard、coverOverhang)
-struct ApprovalCoverHookup: ViewModifier {
+struct ApprovalCoverHookup<V: VoiceInputSource>: ViewModifier {
     let approvals: TaskCardApprover?
     /// 各件任务的卡:卡上写清是哪一件在问
     let tasks: [String: ChatFeed.TaskEntry]
-    /// 正在录音时来审批,录音胶囊跟着输入卡片隐去了:卡上接着出一粒
-    let voice: ChatVoiceInput
+    /// 正在录音时来审批,录音那粒停止按钮跟着输入卡片隐去了:卡上接着出一粒
+    let voice: V
+    /// 麦克风电平(默认真麦克风),给卡底上的那片光
+    var voiceLevel: () -> Float = { AudioLevelMeter.microphone.level }
     /// 卡比输入卡片高出多少,收走就是 0:列表末尾照它留空
     @Binding var overhang: CGFloat
     /// 审批来了:从输入卡片弹出的下拉单先收起
@@ -23,7 +26,7 @@ struct ApprovalCoverHookup: ViewModifier {
                 if let approvals, let card, let current = waiting.first {
                     ApprovalCoverLayer(card: card, overhang: $overhang) {
                         ApprovalCover(current: current, othersWaiting: approvals.waitingCount - 1, asker: asker(of: current),
-                                      voice: voice, approvals: approvals)
+                                      voice: voice, voiceLevel: voiceLevel, approvals: approvals)
                             .id(current.requestID) // 换了一张就是一张新卡:滚动位置、「先不接点击」都从头来
                     }
                     .onAppear(perform: closePopups)
@@ -87,11 +90,13 @@ private struct ApprovalCoverLayer<Cover: View>: View {
 
 /// 一张审批卡:谁在问、还有几件在等,往下是与状态浮窗、任务面板同一套零件(GateCardParts,小一号)。
 /// 卡高到顶时只有命令块缩短、在块里滚(见 GateReasonText);谁在问、范围说明与按钮总看得全
-private struct ApprovalCover: View {
+private struct ApprovalCover<V: VoiceInputSource>: View {
     let current: TaskCardApprover.Pending
     let othersWaiting: Int
     let asker: String
-    @ObservedObject var voice: ChatVoiceInput
+    @ObservedObject var voice: V
+    /// 麦克风电平(默认真麦克风),给卡底上的那片光
+    var voiceLevel: () -> Float = { AudioLevelMeter.microphone.level }
     let approvals: TaskCardApprover
 
     var body: some View {
@@ -108,6 +113,11 @@ private struct ApprovalCover: View {
         .padding(.horizontal, ChatStyle.composerInset)
         .padding(.top, ChatStyle.composerTopInset)
         .padding(.bottom, ChatStyle.composerBottomInset)
+        // 录音时的光(DESIGN.md「录音时的光」):审批卡盖着输入卡片时,由它亮
+        .background {
+            if voice.phase == .recording { RecordingGlow(level: voiceLevel).transition(.opacity) }
+        }
+        .stateChangeAnimation(value: voice.phase == .recording)
     }
 
     /// 比问的话小一号、同为一级色:主次靠字号分(见 ComposerPopup.detailColor)
@@ -127,7 +137,7 @@ private struct ApprovalCover: View {
                     .fixedSize()
             }
             // 放卡头不放按钮那一排:最窄的窗口里那一排放不下它;录完撤掉时卡从上面变矮,按钮不挪位
-            if voice.phase != .idle { VoiceInputButton(voice: voice, meter: .microphone) }
+            if voice.phase != .idle { VoiceInputButton(voice: voice) }
         }
     }
 }
