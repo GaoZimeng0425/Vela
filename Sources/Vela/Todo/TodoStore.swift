@@ -120,17 +120,11 @@ final class TodoFileStore: TodoStoring, @unchecked Sendable {
         }
     }
 
-    /// 整份覆盖写:新建 0600,已有的一写完再收紧到 0600(盖写不改权限)
+    /// 整份覆盖写,照 `RegularFile` 原子写:同目录临时文件创建即 0600 → fsync → 改名覆盖 → fsync 目录——
+    /// 写到一半进程被杀也不留半截文件;替换出来的就是 0600(临时文件按 0600 建的),原来权限宽也一并收紧
     private static func write(_ book: TodoBook, to url: URL) throws {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        let data = try encoder.encode(book)
-        let manager = FileManager.default
-        try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
-                                    attributes: [.posixPermissions: 0o700])
-        guard manager.createFile(atPath: url.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        try? manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        try RegularFile.write(try encoder.encode(book), to: url, mode: 0o600)
     }
 }

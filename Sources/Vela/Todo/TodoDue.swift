@@ -53,10 +53,12 @@ enum TodoDue {
         return isoDate(compact, calendar: calendar)
     }
 
-    /// 「3天后」「3 天后」→ 3;别的为 nil(0 天后也算,就是今天)
+    /// 「3天后」「3 天后」→ 3;带符号的「-3天后」「+3天后」、全角数字为 nil(0 天后也算,就是今天)
     private static func afterDays(_ text: String) -> Int? {
         guard text.hasSuffix("天后") else { return nil }
-        return Int(text.dropLast(2))
+        let digits = text.dropLast(2)
+        guard !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        return Int(digits)
     }
 
     /// 「周三」「星期三」「礼拜三」「下周三」→ 周几与是不是下周
@@ -75,15 +77,15 @@ enum TodoDue {
         return nil
     }
 
-    /// 周几落到哪天:「周三」是今天或之后第一个周三(说当天就算当天);「下周三」是下个日历周里的周三
+    /// 周几落到哪天:「周三」是今天或之后第一个周三(说当天就算当天);「下周三」固定按周一为一周的第一天算——
+    /// 下个周一,再数到目标周几(周日说「下周三」是 +3 天,不随日历的周起点漂)
     private static func weekdayDate(_ target: Int, nextWeek: Bool, now: Date, calendar: Calendar) -> Date? {
         let today = calendar.startOfDay(for: now)
         if nextWeek {
-            // 当前周起点 + 7 天 = 下个周起点,再数到目标周几
-            guard let weekStart = calendar.dateInterval(of: .weekOfYear, for: today)?.start,
-                  let nextWeekStart = calendar.date(byAdding: .day, value: 7, to: weekStart) else { return nil }
-            let offset = (target - calendar.firstWeekday + 7) % 7
-            return calendar.date(byAdding: .day, value: offset, to: nextWeekStart)
+            // 下个周一(weekday = 2;今天就是周一则 +7),再往目标周几数
+            let toMonday = (2 - calendar.component(.weekday, from: today) + 7) % 7
+            guard let monday = calendar.date(byAdding: .day, value: toMonday == 0 ? 7 : toMonday, to: today) else { return nil }
+            return calendar.date(byAdding: .day, value: (target - 2 + 7) % 7, to: monday)
         }
         let offset = (target - calendar.component(.weekday, from: today) + 7) % 7
         return calendar.date(byAdding: .day, value: offset, to: today)

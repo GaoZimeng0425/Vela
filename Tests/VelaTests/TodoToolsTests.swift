@@ -190,7 +190,7 @@ struct TodoToolsTests {
         #expect(await empty.render() == "")
     }
 
-    @Test("请求尾部最多 10 行")
+    @Test("请求尾部最多 10 行;同一天到期的按编号排,顺序稳定")
     func tailLimit() async {
         let store = InMemoryTodoStore()
         let today = calendar.date(from: DateComponents(year: 2026, month: 12, day: 29))!
@@ -203,7 +203,9 @@ struct TodoToolsTests {
         let tail = TodoTailContext(store: store, now: { self.now }, calendar: calendar)
         let lines = await tail.render().components(separatedBy: "\n")
         #expect(lines.count == 12) // 首尾两行 + 10 条
-        #expect(lines[1].hasPrefix("t1 "))
-        #expect(lines[10].hasPrefix("t10 "))
+        // 14 条同一天到期:留下编号最小的 10 条,且按编号排(排序不平局决胜的话顺序不定)
+        for (index, line) in lines.dropFirst().dropLast().enumerated() {
+            #expect(line == "t\(index + 1) 第\(index + 1)件 今天")
+        }
     }
 }

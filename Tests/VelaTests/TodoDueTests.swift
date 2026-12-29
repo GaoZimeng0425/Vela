@@ -39,9 +39,29 @@ struct TodoDueTests {
         #expect(parse("周三 18:30") == TodoDue.Parsed(date: day(2026, 12, 30, hour: 18, minute: 30), hasTime: true))
     }
 
-    @Test("「下周五」:落进下个日历周(跨年)")
+    @Test("「下周五」:固定按周一为一周的第一天,落进下个周(跨年)")
     func nextWeek() {
         #expect(parse("下周五") == TodoDue.Parsed(date: day(2027, 1, 8), hasTime: false))
+    }
+
+    @Test("「下周X」不随日历的周起点漂:周日说「下周三」是 +3 天")
+    func nextWeekFromSunday() {
+        // 2027-01-03 是周日;周日起算会漂成 +10 天
+        let sunday = calendar.date(from: DateComponents(year: 2027, month: 1, day: 3, hour: 10))!
+        #expect(TodoDue.parse("下周三", now: sunday, calendar: calendar) == TodoDue.Parsed(date: day(2027, 1, 6), hasTime: false))
+    }
+
+    @Test("周一说「下周一」是 +7 天")
+    func nextMondayFromMonday() {
+        let monday = calendar.date(from: DateComponents(year: 2027, month: 1, day: 4, hour: 10))!
+        #expect(TodoDue.parse("下周一", now: monday, calendar: calendar) == TodoDue.Parsed(date: day(2027, 1, 11), hasTime: false))
+    }
+
+    @Test("「N天后」只认非负整数:「-3天后」「+3天后」不认,原样回给模型")
+    func afterDaysRejectsSigns() {
+        #expect(parse("-3天后") == nil)
+        #expect(parse("+3天后") == nil)
+        #expect(parse("0天后") == TodoDue.Parsed(date: day(2026, 12, 29), hasTime: false))
     }
 
     @Test("「3 天后」:跨到下一年")

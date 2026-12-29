@@ -95,6 +95,18 @@ struct TodoStoreTests {
         try? FileManager.default.removeItem(at: url)
     }
 
+    @Test("原来权限宽的文件,写一次收紧到 0600(原子替换出来就是 0600)")
+    func tightensLoosePermissions() throws {
+        let url = TestTempRoot.url.appendingPathComponent("todos-\(UUID().uuidString).json")
+        try Data("[]".utf8).write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+        let store = TodoFileStore(url: url)
+        _ = try store.modify { $0.items.append(item(1)) }
+        let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+        #expect(mode == 0o600)
+        try? FileManager.default.removeItem(at: url)
+    }
+
     @Test("落盘前抹密钥:标题里像密钥的串,文件里是占位符")
     func redactsSecretsBeforeWrite() throws {
         let url = TestTempRoot.url.appendingPathComponent("todos-\(UUID().uuidString).json")

@@ -311,7 +311,11 @@ struct TodoTailContext: RuntimeContextProviding {
                 switch (TodoTools.overdue(a, now: time, calendar: calendar), TodoTools.overdue(b, now: time, calendar: calendar)) {
                 case (true, false): return true
                 case (false, true): return false
-                default: return (a.due ?? .distantFuture) < (b.due ?? .distantFuture)
+                default:
+                    switch (a.due ?? .distantFuture, b.due ?? .distantFuture) {
+                    case let (aDue, bDue) where aDue != bDue: return aDue < bDue
+                    default: return a.id < b.id // 同一天到期按编号,顺序稳定
+                    }
                 }
             }
         guard !picked.isEmpty else { return "" }
