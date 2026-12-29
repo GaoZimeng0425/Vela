@@ -1,16 +1,19 @@
 import AppKit
+import StatusSurface
 import SwiftUI
 import Testing
 import TestWaits
 @testable import Vela
 
-/// 录音时的光(DESIGN.md「录音时的光」):电平的平滑、几何的不变量、离屏出图的暖与净、只在屏上读电平。
-/// 几何直接算 GlowField;「光不淹到字」两道都守:几何那条不变量(55% 高以上不透明度小于 0.04)与像素
+/// 录音时的光(DESIGN.md「录音时的光」):电平的平滑、几何的不变量、看得出在动、离屏出图的五色与净、只在屏上读电平。
+/// 几何直接算 GlowField;「光不淹到字」两道都守:几何那条不变量(字的区域说满了也染不深)与像素
 @MainActor
 @Suite("RecordingGlow 录音时的光", .serialized, .windowTurn, .timeLimit(.minutes(3)))
 struct RecordingGlowTests {
     /// 真窗宽下输入卡片的尺寸
     private static let cardSize = CGSize(width: 520, height: 92)
+    /// 每秒 30 帧看 12 秒:比最长的一轮游动还长,每团至少摆完一个来回
+    private static let moments = (0..<360).map { Date(timeIntervalSinceReferenceDate: 1_000 + Double($0) / 30) }
 
     // MARK: - 电平
 
@@ -44,56 +47,85 @@ struct RecordingGlowTests {
 
     // MARK: - 几何
 
-    @Test("几何:最亮时 55% 高及以上没有光;没人说话时卡底正中留得住基础的一层")
-    func glowStaysInTheLowerHalfAndRestsAtTheBottom() {
+    /// 一点上的不透明度;`x`、`height` 是宽、高的比例(高度从卡底往上算)
+    private func opacity(x: Float, height: Float, date: Date, energy: Float, additive: Bool) -> Float {
         let size = Self.cardSize
-        // 时间铺满最长的一轮游动(17 秒),电平从静到满
-        let dates = (0..<40).map { Date(timeIntervalSinceReferenceDate: 1_000 + Double($0) * 0.53) }
-        var brightest: (alpha: Float, point: CGPoint, date: Date, energy: Float)?
-        for date in dates {
+        let point = CGPoint(x: CGFloat(x) * size.width, y: CGFloat(1 - height) * size.height)
+        return GlowField.opacity(at: point, size: size, date: date, energy: energy, additive: additive)
+    }
+
+    /// 卡底一带(离卡底 0.2H)最亮处的普通混合不透明度
+    private func bandPeak(at date: Date, energy: Float) -> Float {
+        (0...100).map { opacity(x: Float($0) / 100, height: 0.2, date: date, energy: energy, additive: false) }.max()!
+    }
+
+    @Test("几何:字的区域说满了也染不深;没人说话时卡底一带留得住一层,说满了更亮")
+    func glowKeepsTheTextClearAndRestsAtTheBottom() {
+        var restingText: Float = 0 // 字的区域(0.65–0.85H,输入框那一行)最浓的一下:没人说话时、说满了时。发亮混合是最坏的情况
+        var speakingText: Float = 0
+        var faintestBand = Float.infinity // 没人说话时卡底一带最淡的一下;说满了比它提亮最少多少
+        var smallestRise = Float.infinity
+        for date in Self.moments {
+            let resting = bandPeak(at: date, energy: 0)
+            faintestBand = min(faintestBand, resting)
+            smallestRise = min(smallestRise, bandPeak(at: date, energy: 1) - resting)
             for energy in [Float(0), 0.25, 0.6, 1] {
                 let blobs = GlowField.blobs(at: date, energy: energy)
-                #expect(blobs.count == 4, "\(blobs.count)")
+                #expect(blobs.count == SurfaceColors.recordingGlow.count, "\(blobs.count)")
                 for blob in blobs {
-                    #expect(blob.opacity >= 0 && blob.opacity <= GlowField.peakOpacity, "\(blob)")
-                    let center = CGFloat(blob.x) * size.width
-                    #expect(center >= 0 && center <= size.width, "\(blob)")
+                    #expect(SurfaceColors.recordingGlow.indices.contains(blob.ink), "\(blob)")
+                    #expect(blob.opacity >= 0 && blob.opacity <= GlowField.strongest, "\(blob)")
+                    #expect(blob.rx > 0 && blob.ry > 0, "\(blob)")
+                    // 团心一直在卡内
+                    #expect((0...1).contains(blob.x), "\(blob)")
                 }
-                for fraction in stride(from: Float(0.55), through: 1, by: 0.05) {
-                    for x in stride(from: 0.0, through: size.width, by: 4) {
-                        let point = CGPoint(x: x, y: (1 - CGFloat(fraction)) * size.height)
-                        let alpha = GlowField.opacity(at: point, size: size, date: date, energy: energy)
-                        if brightest == nil || alpha > brightest!.alpha { brightest = (alpha, point, date, energy) }
+                for height in stride(from: Float(0.65), through: 0.85, by: 0.04) {
+                    for x in stride(from: 0.0, through: 1, by: 0.02) {
+                        let alpha = opacity(x: Float(x), height: height, date: date, energy: energy, additive: true)
+                        if energy == 0 { restingText = max(restingText, alpha) }
+                        if energy == 1 { speakingText = max(speakingText, alpha) }
                     }
                 }
             }
         }
-        // 光升到卡片一半就没了:55% 高及以上的任何一点,叠出来的不透明度在最亮时也小于 0.04
-        #expect(brightest!.alpha < 0.04, "\(brightest!)")
-        // 没人说话:卡底正中一带(0.04H 高)叠出来的不小于 0.12
-        var faintest: Float = .infinity
-        for date in dates {
-            for fraction: Float in [0.44, 0.48, 0.50, 0.52, 0.56] {
-                let point = CGPoint(x: CGFloat(fraction) * size.width, y: 0.96 * size.height)
-                faintest = min(faintest, GlowField.opacity(at: point, size: size, date: date, energy: 0))
+        // 字的那一行:没人说话时几乎不沾(12 秒里最浓的一下约 0.11),说满了也染不到六成(约 0.48)
+        #expect(restingText < 0.15, "\(restingText)")
+        #expect(speakingText < 0.6, "\(speakingText)")
+        // 没人说话时卡底一带最亮处留得住五分之一上下(12 秒里最淡的一下约 0.25);说满了至少提亮 0.2
+        #expect(faintestBand >= 0.2, "\(faintestBand)")
+        #expect(smallestRise >= 0.2, "\(smallestRise)")
+    }
+
+    @Test("看得出在动:每团一轮不超过 8 秒就左右摆一个来回,摆出去不少于卡片宽的一成")
+    func glowVisiblyWanders() {
+        for ink in SurfaceColors.recordingGlow.indices {
+            let xs = Self.moments.map { GlowField.blobs(at: $0, energy: 0)[ink].x }
+            let travel = xs.max()! - xs.min()!
+            #expect(travel >= 0.12, "第 \(ink) 团左右只摆了 \(travel)")
+            // 相邻两个最左点之间的时间就是一轮
+            let turns = (1..<(xs.count - 1)).filter { xs[$0 - 1] > xs[$0] && xs[$0] <= xs[$0 + 1] }
+            #expect(!turns.isEmpty, "第 \(ink) 团 12 秒里没有摆完一个来回")
+            for pair in zip(turns, turns.dropFirst()) {
+                let period = Double(pair.1 - pair.0) / 30
+                #expect(period <= 8, "第 \(ink) 团一轮 \(period) 秒")
             }
         }
-        #expect(faintest >= 0.12, "\(faintest)")
     }
 
     // MARK: - 像素
 
-    /// 离屏出图:光垫在一块已知的平色底上(深色、浅色各一种玻璃的近似),没有光的那张作底。
+    /// 离屏出图:光垫在一块已知的平色底上(深色、浅色各一种玻璃的近似),外观也照着给,没有光的那张作底。
     /// 用 ImageRenderer,画的是屏上那张画布(RecordingGlowCanvas)本身;不带 glassEffect,它离屏画不出
-    private func render(_ energy: Float?, ground: CGFloat) throws -> NSBitmapImageRep {
+    private func render(_ energy: Float?, scheme: ColorScheme) throws -> NSBitmapImageRep {
         let size = Self.cardSize
         let view = ZStack {
-            Rectangle().fill(Color(white: ground))
+            Rectangle().fill(Color(white: scheme == .dark ? 0.16 : 0.86))
             if let energy {
                 RecordingGlowCanvas(time: GlowField.restingMoment, energy: energy).frame(width: size.width, height: size.height)
             }
         }
         .frame(width: size.width, height: size.height)
+        .environment(\.colorScheme, scheme)
         let renderer = ImageRenderer(content: view)
         renderer.scale = 1
         let image = try #require(renderer.nsImage)
@@ -108,32 +140,50 @@ struct RecordingGlowTests {
         return (Double(r) * 255, Double(g) * 255, Double(b) * 255)
     }
 
-    @Test("像素:卡底正中变暖,说满了更暖;字那一行(上面 45% 高)不被染到")
-    func glowWarmAtTheBottomAndClearAtTheText() throws {
-        // 琥珀压在深、浅两种底上都要看得出,又不漫到字上
-        for ground in [0.16, 0.86] {
-            let plain = try render(nil, ground: ground)
-            let resting = try render(0, ground: ground)
-            let speaking = try render(1, ground: ground)
-            // 卡底正中(离卡底 0.04H):基础比没有光暖 12,说满了比基础再暖 10
-            let bottom = CGPoint(x: Self.cardSize.width / 2, y: 0.96 * Self.cardSize.height)
-            func warmth(_ rep: NSBitmapImageRep) throws -> Double {
-                let channels = try channels(rep, at: bottom)
-                return channels.r - channels.b
+    /// 一个颜色方向的色相(0–360 度):三个通道的差也行,一起加减不变色相;三个一样就没有色相(−1)
+    private func hue(_ r: Double, _ g: Double, _ b: Double) -> Double {
+        let top = max(r, g, b), bottom = min(r, g, b), span = top - bottom
+        guard span > 0 else { return -1 }
+        var degrees = top == r ? 60 * ((g - b) / span).truncatingRemainder(dividingBy: 6)
+            : top == g ? 60 * ((b - r) / span + 2) : 60 * ((r - g) / span + 4)
+        if degrees < 0 { degrees += 360 }
+        return degrees
+    }
+
+    @Test("像素:卡底一带五团各是各的颜色,说满了更浓;字那一行(上面 35% 高)染得浅")
+    func glowShowsFiveColorsAndStaysLightAtTheText() throws {
+        let size = Self.cardSize
+        for scheme in [ColorScheme.dark, .light] {
+            let plain = try render(nil, scheme: scheme)
+            let resting = try render(0, scheme: scheme)
+            let speaking = try render(1, scheme: scheme)
+            func gap(_ from: NSBitmapImageRep, _ to: NSBitmapImageRep, _ point: CGPoint) throws -> Double {
+                let before = try channels(from, at: point), after = try channels(to, at: point)
+                let dr = after.r - before.r, dg = after.g - before.g, db = after.b - before.b
+                return (dr * dr + dg * dg + db * db).squareRoot()
             }
-            let plainWarm = try warmth(plain), restWarm = try warmth(resting), peakWarm = try warmth(speaking)
-            #expect(restWarm - plainWarm >= 12, "\(restWarm) − \(plainWarm)")
-            #expect(peakWarm - restWarm >= 10, "\(peakWarm) − \(restWarm)")
-            // 上面 45% 高的那一带:说满了时平均每个通道与没有光时相差不超过 6
+            // 每团的中心上:与没有光时的差指着它那种颜色的方向,深浅两种外观都看得出;说满了更浓
+            for blob in GlowField.blobs(at: GlowField.restingMoment, energy: 0) {
+                let point = CGPoint(x: CGFloat(blob.x) * size.width, y: (1 - CGFloat(blob.y)) * size.height)
+                let base = try channels(plain, at: point), lit = try channels(resting, at: point)
+                let ink = try #require(NSColor(SurfaceColors.recordingGlow[blob.ink]).usingColorSpace(.sRGB))
+                let inkHue = hue(Double(ink.redComponent) * 255, Double(ink.greenComponent) * 255, Double(ink.blueComponent) * 255)
+                let litHue = hue(lit.r - base.r, lit.g - base.g, lit.b - base.b)
+                var apart = abs(litHue - inkHue)
+                if apart > 180 { apart = 360 - apart }
+                #expect(apart <= 40, "第 \(blob.ink) 团 \(scheme == .dark ? "深色" : "浅色"):墨 \(inkHue)°,画出来 \(litHue)°")
+                let rest = try gap(plain, resting, point), peak = try gap(plain, speaking, point)
+                #expect(rest >= 8, "第 \(blob.ink) 团没人说话时只差 \(rest)")
+                #expect(peak >= rest + 6, "第 \(blob.ink) 团说满了 \(peak),没人说话时 \(rest)")
+            }
+            // 上面 35% 高那一带:说满了时平均每个通道与没有光时相差不超过一成半(约 38)
             func band(_ rep: NSBitmapImageRep) throws -> (r: Double, g: Double, b: Double) {
                 var sums = (r: 0.0, g: 0.0, b: 0.0)
                 var count = 0.0
-                for y in stride(from: 0.0, to: 0.45 * Self.cardSize.height, by: 2) {
-                    for x in stride(from: 0.0, to: Self.cardSize.width, by: 8) {
+                for y in stride(from: 0.0, to: 0.35 * size.height, by: 2) {
+                    for x in stride(from: 0.0, to: size.width, by: 8) {
                         let channels = try channels(rep, at: CGPoint(x: x, y: y))
-                        sums.r += channels.r
-                        sums.g += channels.g
-                        sums.b += channels.b
+                        sums = (sums.r + channels.r, sums.g + channels.g, sums.b + channels.b)
                         count += 1
                     }
                 }
@@ -141,7 +191,7 @@ struct RecordingGlowTests {
             }
             let quiet = try band(plain), lit = try band(speaking)
             let drift = max(abs(lit.r - quiet.r), abs(lit.g - quiet.g), abs(lit.b - quiet.b))
-            #expect(drift <= 6, "\(quiet) → \(lit)")
+            #expect(drift <= 38, "\(scheme == .dark ? "深色" : "浅色") \(quiet) → \(lit)")
         }
     }
 
@@ -176,6 +226,6 @@ struct RecordingGlowTests {
         window.orderBack(nil)
         defer { window.close() }
         window.isSeen = true
-        #expect(await TestWaits.untilOnMain(within: .seconds(2)) { reads >= 5 }, "0.5 秒只读了 \(reads) 次")
+        #expect(await TestWaits.untilOnMain(within: .seconds(2)) { reads >= 5 }, "2 秒只读了 \(reads) 次")
     }
 }

@@ -5,6 +5,8 @@ import SwiftUI
 
 /// 一团光在卡片上的位置与浓淡:全是卡片宽高的比例(y 从卡底往上,原点在左下角),画的时候才乘上实际尺寸
 struct GlowBlob {
+    /// 用第几种颜色(`SurfaceColors.recordingGlow` 的下标,从左到右)
+    let ink: Int
     /// 横中心(宽的比例)
     let x: Float
     /// 纵中心(从卡底往上的高的比例)
@@ -16,66 +18,100 @@ struct GlowBlob {
 }
 
 /// 录音时的光的几何与叠加(纯算法,测试直接算它,不看像素;画法见 RecordingGlow):
-/// 三团随时间左右游动、随音量变亮变高,另有一团更宽更淡的铺在卡底;一点上叠出来的不透明度按透明合成。
-/// 必须成立的不变量(测试守着):光升到卡底以上 55% 高就没了;没人说话时卡底正中留得住一层基础亮度
+/// 五团不同颜色的光从左到右排开,各自左右游动、上下浮动、半径一涨一缩、明暗一喘一喘;整片随音量亮起来、升上去。
+/// 必须成立的不变量(测试守着):字的区域(上面 35% 高)说满了也染不深;没人说话时卡底一带留得住一层基础亮度;
+/// 每团左右一轮不超过 8 秒、摆出去不少于卡片宽的一成——再慢再小就看不出在动(2026-12-29 第一版就是这样被打回的)
 enum GlowField {
-    // 参数都写在这一处,上屏后再调(2026-12-28 定的初始值)。
-    /// 基础不透明度:没人说话时也留着的一层;最亮:说满了的时候
-    static let baseOpacity: Float = 0.24
-    static let peakOpacity: Float = 0.55
-    /// 三团:横中心、左右游动的幅度(宽的比例)、一轮的秒数、错开的相位(一轮十几秒、互不同步)
-    private static let drifts: [(x: Float, sway: Float, period: TimeInterval, phase: Float)] = [
-        (0.22, 0.05, 11, 0.0),
-        (0.52, 0.06, 17, 2.1),
-        (0.80, 0.04, 9, 4.2),
+    // 参数都写在这一处,上屏后再调(2026-12-29 照参考图定的第二版)。
+    /// 没人说话时每团的不透明度;说满了的时候
+    static let baseOpacity: Float = 0.22
+    static let peakOpacity: Float = 0.46
+    /// 明暗一喘一喘的幅度:在上面两个值上下各差这么多
+    static let pulse: Float = 0.16
+    /// 团中心的静止高度(高的比例,在下排按钮那一带),说满了升这么多
+    private static let restHeight: Float = 0.22
+    private static let lift: Float = 0.06
+    /// 半径:横是宽的比例,竖是高的比例;说满了竖的再涨四分之一
+    private static let radiusX: Float = 0.20
+    private static let radiusY: Float = 0.46
+
+    /// 一团光怎么游
+    private struct Drift {
+        /// 横中心(宽的比例)
+        let x: Float
+        /// 左右游动、上下浮动的幅度(各是宽、高的比例)
+        let sway: Float, bob: Float
+        /// 半径一涨一缩的幅度(比例)
+        let breath: Float
+        /// 左右一轮的秒数、错开的相位
+        let period: TimeInterval, phase: Float
+    }
+
+    /// 五团,从左到右。上下、呼吸、明暗各按左右那一轮乘一个不长整的数,五团又各错开相位,谁也不同步
+    private static let drifts = [
+        Drift(x: 0.17, sway: 0.09, bob: 0.07, breath: 0.20, period: 6.1, phase: 0.0),
+        Drift(x: 0.36, sway: 0.08, bob: 0.10, breath: 0.24, period: 4.7, phase: 1.7),
+        Drift(x: 0.53, sway: 0.10, bob: 0.06, breath: 0.18, period: 7.3, phase: 3.4),
+        Drift(x: 0.70, sway: 0.08, bob: 0.09, breath: 0.22, period: 5.3, phase: 4.9),
+        Drift(x: 0.86, sway: 0.09, bob: 0.08, breath: 0.20, period: 6.7, phase: 2.6),
     ]
-    /// 横半径的缓慢呼吸:幅度(±8%)与一轮的秒数
-    private static let breathAmplitude: Float = 0.08
-    private static let breathPeriod: TimeInterval = 13
+
     /// 静止的那张画布用的时刻:游动停在同一处,重画也不挪
     static let restingMoment = Date(timeIntervalSinceReferenceDate: 0)
 
-    /// 此刻的每一团:三团游动的,加一团铺满下沿的(中心在卡底正中,更宽、淡一半)
+    /// 此刻的每一团
     static func blobs(at date: Date, energy: Float) -> [GlowBlob] {
         let time = date.timeIntervalSinceReferenceDate
+        let energy = min(max(energy, 0), 1)
         // 亮度随音量从基础提到最亮
         let strength = baseOpacity + (peakOpacity - baseOpacity) * energy
-        var blobs: [GlowBlob] = []
-        for (index, drift) in drifts.enumerated() {
-            let sway = drift.sway * Float(sin(2 * .pi * time / drift.period + Double(drift.phase)))
-            let breath = breathAmplitude * Float(sin(2 * .pi * time / breathPeriod + Double(index)))
-            let blob = GlowBlob(
+        return drifts.enumerated().map { index, drift in
+            func wave(_ period: TimeInterval, _ phase: Float) -> Float {
+                Float(sin(2 * .pi * time / period + Double(phase)))
+            }
+            let sway = drift.sway * wave(drift.period, drift.phase)
+            let bob = drift.bob * wave(drift.period * 0.71, drift.phase + 1.1)
+            let breath = drift.breath * wave(drift.period * 1.43, drift.phase + 2.3)
+            let flicker = pulse * wave(drift.period * 0.59, drift.phase + 3.7)
+            return GlowBlob(
+                ink: index,
                 x: drift.x + sway,
-                y: 0.08 - 0.10 * energy,
-                rx: 0.30 * (1 + breath),
-                ry: 0.55 * (1 + 0.35 * energy),
-                opacity: strength)
-            blobs.append(blob)
+                y: restHeight + bob + lift * energy,
+                rx: radiusX * (1 + breath),
+                ry: radiusY * (1 + 0.5 * breath) * (1 + 0.25 * energy),
+                opacity: strength * (1 + flicker))
         }
-        blobs.append(GlowBlob(x: 0.5, y: 0, rx: 0.60, ry: 0.35, opacity: baseOpacity * 0.5))
-        return blobs
     }
 
-    /// 一点上的琥珀不透明度:每团按椭圆距离走 falloff 的折线,全部按透明合成。`point` 是 Canvas 的坐标(y 向下)
-    static func opacity(at point: CGPoint, size: CGSize, date: Date, energy: Float) -> Float {
+    /// 一点上叠出来的不透明度:每团按椭圆距离走 falloff。`point` 是 Canvas 的坐标(y 向下)。
+    /// 普通混合按透明合成(1 − Π(1−α));深色下发亮混合,各团是加在一起的,和就是它(封顶 1)
+    static func opacity(at point: CGPoint, size: CGSize, date: Date, energy: Float, additive: Bool) -> Float {
         let x = Float(point.x / size.width)
         let y = Float(1 - point.y / size.height)
         var kept: Float = 1
+        var summed: Float = 0
         for blob in blobs(at: date, energy: energy) {
             let dx = (x - blob.x) / blob.rx
             let dy = (y - blob.y) / blob.ry
             let alpha = blob.opacity * falloff((dx * dx + dy * dy).squareRoot())
             kept *= 1 - alpha
+            summed += alpha
         }
-        return 1 - kept
+        return additive ? min(summed, 1) : 1 - kept
     }
 
-    /// 浓淡沿半径的折线:中心最实,0.45 处剩四成,0.70 处只剩零头,到边上没有——
-    /// 0.7 以后掉得快,光才升到一半就断得干净。画的时候就是同一串梯度停靠点,画出来与算出来严格一致
-    static let falloff: [(d: Float, f: Float)] = [(0, 1), (0.45, 0.40), (0.70, 0.04), (1, 0)]
+    /// 最浓的时刻每团能到的不透明度(说满了、又正喘在最亮处)
+    static var strongest: Float { peakOpacity * (1 + pulse) }
+
+    /// 浓淡沿半径的曲线 (1 − d²)²:中心平、边上软,到边上正好没了。每 0.125 取一点,点与点之间走直线——
+    /// 画的时候就是这几枚梯度停靠点,算出来的与画出来的是同一串数
+    static let falloff: [(d: Float, f: Float)] = (0...8).map { step in
+        let d = Float(step) / 8
+        return (d, (1 - d * d) * (1 - d * d))
+    }
 
     static func falloff(_ d: Float) -> Float {
-        guard d < falloff[falloff.count - 1].d else { return 0 }
+        guard d >= 0, d < falloff[falloff.count - 1].d else { return d < 0 ? 1 : 0 }
         var lower = falloff[0]
         for knot in falloff.dropFirst() {
             guard d > knot.d else {
@@ -88,14 +124,17 @@ enum GlowField {
     }
 
     /// 画进 Canvas:每团一枚拉成椭圆的径向渐变——先把坐标平移到团的中心、横竖各缩放一道,再画一个单位圆,
-    /// 圆上的梯度停靠点就是 falloff 的折线
-    static func paint(into context: inout GraphicsContext, size: CGSize, date: Date, energy: Float, ink: Color) {
+    /// 圆上的梯度停靠点就是 falloff 的那些点。深色下发亮混合,几团叠到哪里就亮到哪里,像光;浅色下普通混合
+    static func paint(into context: inout GraphicsContext, size: CGSize, date: Date, energy: Float, inks: [Color], additive: Bool) {
+        context.blendMode = additive ? .plusLighter : .normal
         for blob in blobs(at: date, energy: energy) {
+            guard inks.indices.contains(blob.ink) else { continue }
             let center = CGPoint(x: CGFloat(blob.x) * size.width, y: (1 - CGFloat(blob.y)) * size.height)
             var holder = context
             holder.translateBy(x: center.x, y: center.y)
             holder.scaleBy(x: CGFloat(blob.rx) * size.width, y: CGFloat(blob.ry) * size.height)
             // 停靠点 = 衰减 × 这团此刻的亮度,与 opacity(at:) 算的是同一串数
+            let ink = inks[blob.ink]
             let stops = falloff.map {
                 Gradient.Stop(color: ink.opacity(Double($0.f * blob.opacity)), location: CGFloat($0.d))
             }
@@ -107,8 +146,8 @@ enum GlowField {
 
 // MARK: - 视图
 
-/// 录音时的光(DESIGN.md「录音时的光」):录音中输入卡片的底上亮起一片琥珀,从卡的下沿往上散开,
-/// 升到一半就没了;三团慢慢左右游动,整片随音量明暗,没人说话时也留一层基础亮度。几何与画法见 GlowField。
+/// 录音时的光(DESIGN.md「录音时的光」):录音中输入卡片的底上亮起一片五色的光,集中在卡的下沿一带、
+/// 铺开到大半张卡,最亮处在下面那一排按钮底下;五团各游各的,整片随音量亮起来、升上去。几何与画法见 GlowField。
 /// 画布一直在视图树里,每拍只换「画哪一刻、多亮」(节拍由 OnScreenBeat 报,窗口看不见就停);
 /// 系统开了「减少动态效果」就不走循环,只留一张静止的画布,只有基础亮度——光表示的是状态,不是装饰。
 /// 裁进输入卡片的圆角,读屏不念
@@ -147,9 +186,12 @@ struct RecordingGlowCanvas: View {
     var time: Date
     var energy: Float
 
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         Canvas { context, size in
-            GlowField.paint(into: &context, size: size, date: time, energy: energy, ink: SurfaceColors.recordingGlow)
+            GlowField.paint(into: &context, size: size, date: time, energy: energy,
+                            inks: SurfaceColors.recordingGlow, additive: colorScheme == .dark)
         }
     }
 }
