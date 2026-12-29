@@ -16,8 +16,6 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     let input: ChatInputModel
     /// 收指向的那一路(ADR-0049):草稿批走它开批、装填、订阅落定;nil = 没接(测试、界面预览),按钮只出不下
     private let pointing: PointingController?
-    /// 草稿装填期的 Esc:卸下并吞掉;装填期间让出会话期的 Esc(严格配对)
-    private let armKeys = ArmEscapeKeys()
     /// 选文件面板开着时让出全局的 Esc(不让的话面板收不到,按下去反而打断了 Agent)
     var yieldEscape: (Bool) -> Void = { $0 ? SessionEscape.beginYield() : SessionEscape.endYield() }
     /// 让用户选文件,回话带选中的几个,nil = 取消。测试一律换掉:NSOpenPanel 一建出来就连系统的面板服务,
@@ -76,16 +74,12 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         }
         input.pickFiles = { [weak self] in self?.pickAttachments() }
         input.nextPointingOwner = nextOwner // 第一次为草稿装填时领(ADR-0049)
-        input.armTool = { [weak self] tool in self?.armDraft(tool) }
-        input.unloadTool = { [weak self] in _ = self?.pointing?.unloadIfLoaded() }
+        input.startPointing = { [weak self] in self?.enterPointing() }
         input.handOverBatch = { [weak self] in self?.handOverDraftPointing() }
-        // 指向块的 x:控制器同一拍把这一处也撤掉(账、屏上记号、浮条「已选」行),不然成了幽灵项(ADR-0049 真机反馈)
+        // 指向块的 x:控制器同一拍把这一处也撤掉(账、屏上记号),不然成了幽灵项(ADR-0049)
         input.discardPointing = { [weak self] ordinal in self?.discardDraftPointing(ordinal) }
-        // 控制器撤了一处(浮条「已选」行的 x,或指向块的 x 撤成):草稿把对应的块去掉
-        pointing?.onPointedRemoved = { [weak self] removedOwner, order in
-            guard let self, removedOwner == self.input.pointingOwner else { return } // 别的批的不收
-            self.input.removePointedByOrdinal(order)
-        }
+        // 胶囊的关闭钮:结束这次指点,回到对话窗口(ADR-0049 第二轮真机反馈)
+        pointing?.onCapsuleClose = { [weak self] in self?.closePointingCapsule() }
         pointing?.onArmedChanged = { [weak self] owner, tool in self?.armedChanged(owner: owner, tool: tool) }
         wireViewer()
     }
@@ -140,7 +134,17 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     var isVisible: Bool { window?.isVisible ?? false }
 
-    /// 热键:开着且在最前 → 收起;否则打开并聚焦输入框。
+    /// 对话窗口的指点胶囊开着(窗口为此收起;ADR-0049 第二轮真机反馈):
+    /// Esc 的占用跟着它走(开着就占,关了就放),组装根经 `AgentCommands.extraEscClaim` 读它
+    private(set) var isPointingCapsuleOpen = false
+    /// 胶囊开与关各叫一声(组装根接 `AgentCommands.refreshEscape`,重算 Esc 占不占)
+    var onCapsuleChanged: (@MainActor () -> Void)?
+    /// 胶囊的摆法(组装根接到 `PointingSurface.layoutCapsule`):窗口收起前所在屏的可用区域
+    var capsulePlacer: (@MainActor (_ visible: NSRect) -> Void)?
+    /// 胶囊离屏底的距离:与状态浮窗同一个档(`PanelKit` 的 bottomMargin 默认值)
+    static let capsuleBottomMargin: CGFloat = 48
+
+    /// 热键:开着且在最前 → 收起;否则打开并聚焦输入框。胶囊开着(窗口为它收着)→ 先结束这次指点,窗口照常出现
     func toggle() {
         if let window, window.isVisible, window.isKeyWindow {
             window.close()
@@ -150,6 +154,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     }
 
     func show() {
+        if isPointingCapsuleOpen { closeCapsuleOnly() } // 被别的方式叫回来:胶囊收、装填卸,窗口照常出现
         let window = makeWindow()
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
@@ -181,16 +186,17 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     // MARK: - 指点(ADR-0049)
 
-    /// 选中一件工具:第一次为草稿装填才开批——领号、开批(工具栏浮出、工具键不启用)、订阅落定(只收这一批的号);
-    /// 之后装填态已归这一批,直接同步换装,不再 begin(同号重开批账,先前钉住的会被提前退掉)。
-    /// 装填态被按住说话那路接走过,再选时 begin 只接手装填态(同号幂等),批里攒的指向不动。
-    /// 全程同步(开批的身子没有挂起点,照 cancelNow 的先例抽了 beginNow):begin 完才 arm,
-    /// 连点两件工具时后点的必然后到、覆盖先点的。录音中入口照常可用
-    private func armDraft(_ tool: PointingTool) {
+    /// 底排「指点」一键进入(ADR-0049 第二轮真机反馈):窗口收起(对象不销毁,草稿与录音都留着),
+    /// 桌面浮出工具胶囊(窗口收起前所在屏的底部中央),用户在胶囊上挑工具。
+    /// 第一次为草稿装填才开批(领号、开批不带工具键、订阅落定只收这一批的号);
+    /// 批已开的(关过胶囊再进)begin 同号幂等,批账与指向块不动。全程同步。录音中入口照常可用
+    func enterPointing() {
         guard let pointing else { return }
         input.beginPointingBatchIfNeeded()
         guard let owner = input.pointingOwner else { return }
-        reportToolbarLayout() // 工具栏浮在输入卡片旁:位置先报去(挪窗、改尺寸时也报)
+        reportCapsuleLayout() // 窗口还在屏上,屏取得准;先报摆法再收窗
+        isPointingCapsuleOpen = true
+        window?.orderOut(nil)
         if !pointing.holdsArming(owner) {
             pointing.beginNow(.draft(owner: owner))
             pointing.onPointed = { [weak self] pointedOwner, order, pointedInput in
@@ -198,62 +204,42 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
                 self?.input.addPointed(pointedInput, ordinal: order)
             }
         }
-        pointing.arm(tool)
+        onCapsuleChanged?() // Esc 的占用跟着变
     }
 
-    /// 装填态变了:草稿批装填着 → 按钮正选中、对话窗口临时提到覆盖窗之上(覆盖窗是浮窗级减一,
-    /// 不提的话装填时鼠标事件被覆盖窗接走、这粒按钮点不到);卸下恢复原层级(置顶的回 pinnedLevel,没置顶的回 .normal)。
-    /// 号不是自己的(装填态被按住说话那批接走)、或这一批被收走作废(号已摘)时自己装填着 → 都按「自己被卸下」处理:
-    /// 不然对话窗口的 Esc 监视器会去卸按住说话那批的装填。别的批装填、自己本来没装填:不碰对话窗口
+    /// 关胶囊(胶囊的关闭钮、Esc、或窗口被别的方式叫回来):卸装填、胶囊收起、窗口原位原样回来;
+    /// 批与指向块留着(已指的排在输入框上方),再点「指点」进到同一批
+    func closePointingCapsule() {
+        guard isPointingCapsuleOpen else { return }
+        closeCapsuleOnly()
+        show()
+    }
+
+    /// 只收胶囊与装填,不动窗口(show / closePointingCapsule 各自接窗口那半)
+    private func closeCapsuleOnly() {
+        isPointingCapsuleOpen = false
+        pointing?.endArming()
+        onCapsuleChanged?()
+    }
+
+    /// 装填态变了:草稿批装填着什么工具,记在草稿上(窗口藏在胶囊后面,界面上没有要跟着变的)
     private func armedChanged(owner: UInt64?, tool: PointingTool?) {
         if let owner, owner == input.pointingOwner {
             input.armedTool = tool
         } else if input.armedTool != nil {
             input.armedTool = nil
-        } else {
-            return
-        }
-        applyArmingLevel()
-        syncArmKeys()
-    }
-
-    /// 装填着提到 `.floating`(在覆盖窗之上),卸下走现有的 `applyPin` 恢复
-    private func applyArmingLevel() {
-        guard let window else { return }
-        if input.isPointingArmed {
-            window.level = .floating
-            pointing?.raiseToolbar() // 提层后再把工具栏置前一次:同一层里后置前者在上面,浮条才点得到
-        } else {
-            applyPin(pin.isPinned)
         }
     }
 
-    // MARK: 工具栏的位置(ADR-0049 真机反馈)
-
-    /// 工具栏的第二个位置源(组装根接到 `PointingSurface`,锚是对话窗口):
-    /// 报输入卡片所在的这扇窗的屏幕矩形与所在屏的可用区域
-    var toolbarLayoutReporter: (@MainActor (_ card: NSRect, _ visible: NSRect) -> Void)?
-
-    /// 工具栏浮在输入卡片旁:开批、挪窗、改尺寸时报一次。窗没建、屏定不下来时不报
-    private func reportToolbarLayout() {
+    /// 胶囊的摆法:窗口收起前所在屏的底部中央,离屏底与状态浮窗同距。窗口没建、屏定不下来时不报
+    private func reportCapsuleLayout() {
         guard let window, let visible = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame else { return }
-        toolbarLayoutReporter?(window.frame, visible)
-    }
-
-    /// 草稿装填期 Esc 的接管与还回:只在「窗口是当前键盘窗口、且装填着」时挂;卸下或失去键盘就还(严格配对、只还一次)
-    private func syncArmKeys() {
-        if input.isPointingArmed, window?.isKeyWindow == true {
-            armKeys.install { [weak self] in _ = self?.pointing?.unloadIfLoaded() }
-        } else {
-            armKeys.remove()
-        }
+        capsulePlacer?(visible)
     }
 
     /// 发送经这里把草稿批交给控制器收尾(视图在 `clearPointing()` 清号**之前**调,ADR-0049):
-    /// 有指向块按「交出」收(`handOverNow`:卸装填、收覆盖窗、清记号、截图槽落定、钉移交);
-    /// 只有号没有块按「作废」收(`cancelNow`:批、代号、钉、覆盖窗都不留到重启)。
-    /// 两条路都把层级与 Esc 监视器放回没装填的样子——控制器回的 `onArmedChanged` 在号还在时已处理一遍,
-    /// 这里兜底的是「有批没装填」的情况(收批不触发装填态上报)
+    /// 有指向块按「交出」收(`handOverNow`:卸装填、收胶囊与覆盖窗、清记号、截图槽落定、钉移交);
+    /// 只有号没有块按「作废」收(`cancelNow`:批、代号、钉、覆盖窗都不留到重启)
     func handOverDraftPointing() {
         if let owner = input.pointingOwner {
             if input.pointed.isEmpty {
@@ -262,12 +248,10 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
                 pointing?.handOverNow(owner: owner)
             }
         }
-        applyArmingLevel()
-        syncArmKeys()
     }
 
-    /// 指向块的 x(ADR-0049 真机反馈):控制器把这一处撤掉(块已在 `removePointed` 里去掉,
-    /// 序号是去块之前取好的);撤成才回 `onPointedRemoved`,那时块已不在,无重复
+    /// 指向块的 x(ADR-0049):控制器把这一处撤掉(块已在 `removePointed` 里去掉,
+    /// 序号是去块之前取好的),屏上的记号与笔迹跟着清
     private func discardDraftPointing(_ ordinal: Int) {
         guard let pointing, let owner = input.pointingOwner else { return }
         _ = pointing.remove(ordinal, owner: owner)
@@ -279,8 +263,6 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         guard let owner = input.pointingOwner else { return }
         await pointing?.cancel(owner: owner)
         input.clearPointing()
-        applyArmingLevel() // cancel 里装填态已随批收走,层级在这里兜底恢复
-        syncArmKeys()
     }
 
     /// 建窗并记住(已经建过就返回那一扇)。内部可见是给测试:不调 show() 窗口不上屏,查得到层级与桌面规则。
@@ -326,7 +308,6 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     private func applyPin(_ pinned: Bool) {
         guard let window else { return } // 还没建窗:建窗时按当前开关设一次
-        guard !input.isPointingArmed else { return } // 装填中保持浮窗级(在覆盖窗之上,「指点」按钮点得到);卸下时 applyArmingLevel 再按开关落
         let level = pinned ? Self.pinnedLevel : .normal
         // 设置窗口先跟过去、自己后改:后改的在前,刚点了置顶按钮的对话窗口不会被它盖住
         if window.isVisible { SettingsWindow.follow(level) }
@@ -336,24 +317,13 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     private static let autosaveName = "VelaChatWindow"
 
-    /// 切去别的应用或窗口:大图让着的全局 Esc 先还回去,在别处按得动打断;草稿装填期的 Esc 同理还回(装填保持)
+    /// 切去别的应用或窗口:大图让着的全局 Esc 先还回去,在别处按得动打断
     func windowDidResignKey(_ notification: Notification) {
         viewer.releaseEscape()
-        armKeys.remove()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
         viewer.holdEscape()
-        syncArmKeys() // 装填保持着:回来是 key 再接管 Esc
-    }
-
-    /// 挪窗、改尺寸:工具栏跟着输入卡片走(ADR-0049 真机反馈)
-    func windowDidMove(_ notification: Notification) {
-        reportToolbarLayout()
-    }
-
-    func windowDidResize(_ notification: Notification) {
-        reportToolbarLayout()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -364,33 +334,6 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         voice.discard() // 录音中关窗 = 作废,别让麦克风在看不见的地方开着
         SettingsWindow.follow(.normal) // 置顶的走了,设置窗口不再浮在别的应用上面
         AppWindows.restoreAccessoryIfNoWindows()
-    }
-}
-
-/// 草稿装填期的 Esc(ADR-0049,仿 SelectorMenuKeys):本地 .keyDown 监视器,Esc → 卸下并吞掉。
-/// 装填期间让出会话期的 Esc——它是全局热键,会先把 Esc 截走,本地监视器收不到;
-/// install / remove 严格配对(remove 有监视器才还,只还一次)。装填不去抢别的软件的 Esc
-/// (`AgentCommands.claimsEscape` 不动):别的应用是 key 时这里根本没挂
-@MainActor
-final class ArmEscapeKeys {
-    private var monitor: Any?
-
-    func install(_ handle: @escaping @MainActor () -> Void) {
-        remove()
-        SessionEscape.beginYield()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard event.keyCode == 53 else { return event } // 53 = Esc
-            MainActor.assumeIsolated { handle() }
-            return nil // 卸下的那一下不再往下发
-        }
-    }
-
-    func remove() {
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            SessionEscape.endYield()
-        }
-        monitor = nil
     }
 }
 

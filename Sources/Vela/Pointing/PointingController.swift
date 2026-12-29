@@ -62,10 +62,7 @@ final class PointingController: PointingCollecting {
         surface.onGestureBegan = { [weak self] in self?.gestureBegan() }
         surface.onGesture = { [weak self] in self?.gestureDone($0) }
         surface.onToolbarTap = { [weak self] in self?.toolbarTapped($0) }
-        surface.onSelectionRemove = { [weak self] ordinal in
-            guard let self, let owner = target else { return }
-            remove(ordinal, owner: owner) // 工具栏「已选」行的 x:撤装填态那一批的这一处
-        }
+        surface.onCapsuleClose = { [weak self] in self?.onCapsuleClose?() } // 对话窗口那路转回去关胶囊、收窗
         keys.onDown = { [weak self] in self?.keyDown($0) }
         keys.onUp = { [weak self] in self?.keyUp($0) }
     }
@@ -98,7 +95,6 @@ final class PointingController: PointingCollecting {
             screenshots?.clear() // 上一批的图没人取(没引发观察):清掉,不带进这一批
             surface.begin(options)
         }
-        publishSelections(of: options.owner) // 「已选」行换成这一批的
         keys.setActive(options.enablesToolKeys)
     }
 
@@ -296,17 +292,28 @@ final class PointingController: PointingCollecting {
         batches[owner] = batch
         surface.show(marker: PointingMarker(owner: owner, ordinal: order, gesture: gesture, target: resolved.target))
         onPointed?(owner, order, input)
-        publishSelections(of: owner)
     }
 
-    // MARK: - 已选(ADR-0049 真机反馈:每一处指向都能单独取消)
+    // MARK: - 胶囊与撤一处
 
-    /// 每一处指向撤掉后报一次(对话窗口那路订阅它,把对应的指向块从草稿里去掉;按住说话那路没有草稿,不订阅)。
-    /// 撤的入口两处:工具栏「已选」行的 x、输入卡片指向块的 x(汇到 `remove`,撤成才报)
-    var onPointedRemoved: (@MainActor (_ owner: UInt64, _ order: Int) -> Void)?
+    /// 点了胶囊的关闭钮(只有对话窗口那路的胶囊有;组装方接到 `ChatWindowController.closePointingCapsule`)
+    var onCapsuleClose: (@MainActor () -> Void)?
 
-    /// 撤掉这一批里的一处:从账里去掉、清它的记号与笔迹。钉不单独解(到这件事做完一起放,ADR-0049 的口径);
-    /// 在途的那一笔也认(撤了之后落定不收)。撤成了返回 true
+    /// 对话窗口那路把胶囊收掉(ADR-0049 第二轮真机反馈:关胶囊、或窗口被别的方式叫回来):
+    /// 卸装填、收胶囊;批与指向块、屏上的记号都留着(跟着批走,发送或作废才清)。
+    /// 再点「指点」进到同一批(begin 同号幂等)。按住说话那路不用它(批收走时自然收胶囊)
+    func endArming() {
+        guard target != nil else { return } // 没开批、或已卸:无事
+        target = nil
+        loader.reset()
+        surface.cancelGesture() // 先作废在飞的那一笔,再卸装填
+        surface.setLoaded(nil)
+        surface.endToolbar()
+        onArmedChanged?(nil, nil)
+    }
+
+    /// 撤掉这一批里的一处(输入卡片指向块的 x):从账里去掉、清它的记号与笔迹。
+    /// 钉不单独解(到这件事做完一起放,ADR-0049 的口径);在途的那一笔也认(撤了之后落定不收)。撤成了返回 true
     @discardableResult
     func remove(_ ordinal: Int, owner: UInt64) -> Bool {
         guard var batch = batches[owner], batch.collecting else { return false }
@@ -316,22 +323,7 @@ final class PointingController: PointingCollecting {
         batch.removed.insert(ordinal) // 在途的那一笔落定后也不再收
         batches[owner] = batch
         surface.remove(ordinal)
-        publishSelections(of: owner)
-        onPointedRemoved?(owner, ordinal)
         return true
-    }
-
-    /// 工具栏「已选」行换成这一批攒下的指向(装填态归谁就报谁;按序号先后)
-    private func publishSelections(of owner: UInt64) {
-        let items = (batches[owner]?.inputs ?? []).sorted { $0.order < $1.order }
-            .map { PointingSelectionItem(ordinal: $0.order, summary: PointingChip.summary(of: $0.input)) }
-        surface.showSelected(items)
-    }
-
-    /// 工具栏再置前一次(ADR-0049 真机反馈):对话窗口装填中临时提到浮窗级,同一层里后置前者在上面,
-    /// 提层之后要把工具栏再带上,浮条上的按钮才点得到
-    func raiseToolbar() {
-        surface.raiseToolbar()
     }
 
     // MARK: - 落定上报
@@ -340,7 +332,7 @@ final class PointingController: PointingCollecting {
     /// 按住说话那路不订阅,继续用 `finish(owner:)` 的返回值
     var onPointed: (@MainActor (_ owner: UInt64, _ order: Int, _ input: PointingInput) -> Void)?
 
-    /// 装填态变化:装填归哪一批、装填着什么工具(nil = 没装填)。对话窗口靠它刷新按钮的「正选中着」与临时层级;
+    /// 装填态变化:装填归哪一批、装填着什么工具(nil = 没装填)。对话窗口那路拿它在草稿上记装填的批与工具;
     /// 按住说话那路的工具键装填也会触发,所以要带 owner(ADR-0049)
     var onArmedChanged: (@MainActor (_ owner: UInt64?, _ tool: PointingTool?) -> Void)?
 }

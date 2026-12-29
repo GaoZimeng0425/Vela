@@ -207,48 +207,28 @@ struct PointingToolbarTests {
         #expect(taps.value == [.pin, .lasso])
     }
 
-    @Test("「已选」行:内容进模型;浮出着按新内容重新量尺寸(窗随内容长);没浮出只记内容")
-    func selectionsUpdateAndResizeVisiblePanel() {
-        let (toolbar, panels) = makeToolbar(size: size)
-        let items = [PointingSelectionItem(ordinal: 1, summary: "button「删除」"),
-                     PointingSelectionItem(ordinal: 2, summary: "截图 30×40")]
-        toolbar.showSelected(items) // 没浮出:只记内容
-        #expect(toolbar.model.selections == items)
-        #expect(panels.value.isEmpty)
+    @Test("底部中央的摆法(对话窗口那路的胶囊):纯函数摆到屏底中央、离屏底同距;place 浮出前只记账,浮出用它")
+    func bottomCenterPlacement() {
+        let frame = PointingToolbar.frame(bottomCenterIn: visible, margin: 48, size: size)
+        #expect(frame == NSRect(x: visible.midX - size.width / 2, y: visible.minY + 48, width: size.width, height: size.height))
 
-        toolbar.layout(beside: NSRect(x: 100, y: 300, width: 400, height: 100), in: visible)
-        toolbar.begin(keyLabels: [:])
-        let bigger = CGSize(width: 220, height: 120)
-        panels.value[0].contentSize = bigger // 假面板按新内容自报尺寸
-        toolbar.showSelected(items)
-        #expect(panels.value[0].frames.last?.size == bigger) // 浮出着:按新内容挪位、量尺寸
+        let (toolbar, panels) = makeToolbar(size: size)
+        toolbar.layout(bottomCenterIn: visible, margin: 48)
+        #expect(panels.value.isEmpty) // 没浮出:不建面板
+        toolbar.begin(keyLabels: [:], mode: .chat)
+        #expect(panels.value[0].isVisible)
+        #expect(panels.value[0].frames.last == frame) // 浮在屏底中央
+        #expect(toolbar.model.mode == .chat)
     }
 
-    @Test("「已选」行的 x:模型转给 onRemove")
-    func removeRelayForwardsToOnRemove() {
+    @Test("关闭钮只在对话窗口那路的胶囊上;点了转给 onClose")
+    func closeButtonOnlyOnChatCapsule() {
         let (toolbar, _) = makeToolbar(size: size)
-        let removes = Box<[Int]>([])
-        toolbar.onRemove = { removes.value.append($0) }
-
-        toolbar.model.onRemove?(3)
-        #expect(removes.value == [3])
-    }
-
-    @Test("refront:浮出着才置前;没浮出、收起了都不动")
-    func refrontOnlyOrdersVisiblePanel() {
-        let (toolbar, panels) = makeToolbar(size: size)
-        toolbar.refront()
-        #expect(panels.value.isEmpty) // 没浮出:面板都不建
-
-        toolbar.layout(beside: NSRect(x: 100, y: 300, width: 400, height: 100), in: visible)
-        toolbar.begin(keyLabels: [:])
-        #expect(panels.value[0].showCount == 1)
-        toolbar.refront()
-        #expect(panels.value[0].showCount == 2) // 浮出着:再置前一次(对话窗口提层后要压得住它)
-
-        toolbar.end()
-        toolbar.refront()
-        #expect(panels.value[0].showCount == 2) // 收起了:不动
+        let closes = Box<Int>(0)
+        toolbar.onClose = { closes.value += 1 }
+        toolbar.model.onClose?()
+        #expect(closes.value == 1) // 模型转给 toolbar 的出口
+        // 按钮的显隐在视图里,真窗口的读屏对拍在 Panel 套件(capuleCloseButtonReadsLabel)
     }
 }
 
@@ -322,6 +302,35 @@ struct PointingToolbarPanelTests {
         #expect(panel.contentSize == hosting.fittingSize)
         #expect(panel.contentSize.width > 0)
     }
+
+    @Test("关闭钮只在对话窗口那路的胶囊上(第 4 粒),读屏念「结束指点,回到对话窗口」")
+    func capsuleCloseButtonReadsLabel() async throws {
+        /// 读出整条按钮的无障碍标签(按排版先后)
+        func labels(of mode: PointingToolbarModel.Mode) -> [String] {
+            let model = PointingToolbarModel()
+            model.mode = mode
+            let hosting = PointingToolbarHostingView(rootView: PointingToolbarView(model: model))
+            hosting.layoutSubtreeIfNeeded()
+            var found: [String] = []
+            func walk(_ element: Any) {
+                guard let element = element as? NSObject else { return }
+                func read(_ key: String, _ getter: String) -> Any? { element.responds(to: NSSelectorFromString(getter)) ? element.value(forKey: key) : nil }
+                if read("accessibilityRole", "accessibilityRole") as? String == NSAccessibility.Role.button.rawValue {
+                    found.append(read("accessibilityLabel", "accessibilityLabel") as? String ?? "")
+                }
+                (read("accessibilityChildren", "accessibilityChildren") as? [Any])?.forEach(walk)
+            }
+            walk(hosting)
+            return found
+        }
+        // 读屏的树里除按钮还夹着别的元素:断言抓本质——关闭钮只有对话窗口那路有、念那句
+        await ChatWindowApprovalProbe.reading {
+            let chat = labels(of: .chat)
+            #expect(chat.contains("结束指点,回到对话窗口"), "\(chat)")
+            let voice = labels(of: .voice)
+            #expect(!voice.contains("结束指点,回到对话窗口"), "\(voice)")
+        }
+    }
 }
 
 // MARK: - 工具栏跟装填态的锚(PointingSurface 真实现,ADR-0049 真机反馈)
@@ -339,20 +348,20 @@ struct PointingSurfaceAnchorTests {
     }
 
     /// 真实现 + 假面板的工具栏:锚逻辑是生产代码,只有窗是假的
-    private func makeSurface() -> (PointingSurface, Panels) {
+    private func makeSurface() -> (PointingSurface, PointingToolbar, Panels) {
         let panels = Panels()
         let toolbar = PointingToolbar(makePanel: { _ in
             let fake = FakeToolbarPanel(contentSize: self.size)
             panels.list.append(fake)
             return fake
         })
-        return (PointingSurface(keyLabels: { [:] }, makeToolbar: { toolbar }), panels)
+        return (PointingSurface(keyLabels: { [:] }, makeToolbar: { toolbar }), toolbar, panels)
     }
 
-    @Test("两个位置源各记各的:对话窗口报位置不把状态浮窗旁的工具栏拉走;换主后切到对话窗口旁")
+    @Test("两个摆法源各记各的:对话窗口报的摆法不把状态浮窗旁的工具栏拉走;换主后切过去")
     func toolbarFollowsArmingAnchor() {
-        let (surface, panels) = makeSurface()
-        // 对话窗口先报位置(批还没开):只记账,面板不建
+        let (surface, _, panels) = makeSurface()
+        // 对话窗口先报摆法(批还没开):只记账,面板不建
         surface.layout(beside: chatCard, in: visible, from: .chatWindow)
         #expect(panels.list.isEmpty)
         // 对话窗口那路开批:浮出在对话窗口旁
@@ -363,31 +372,42 @@ struct PointingSurfaceAnchorTests {
         // 状态浮窗报位置:工具栏不归它,只记账、不动
         surface.layout(beside: panelCard, in: visible, from: .statusPanel)
         #expect(panel.frames.count == 1)
-        // 对话窗口挪了:归它,跟着挪
-        let chatMoved = NSRect(x: 600, y: 60, width: 440, height: 580)
-        surface.layout(beside: chatMoved, in: visible, from: .chatWindow)
-        #expect(panel.frames.count == 2)
-        #expect(panel.frames[1] == PointingToolbar.frame(beside: chatMoved, in: visible, size: size))
         // 按住说话开批接手装填态:工具栏切回状态浮窗旁
         surface.begin(.voice(owner: 2))
         #expect(panel.frames.last == PointingToolbar.frame(beside: panelCard, in: visible, size: size))
         // 对话窗口那路夺回(同号接手装填态):又切回对话窗口旁
         surface.retakeArm(.draft(owner: 1))
-        #expect(panel.frames.last == PointingToolbar.frame(beside: chatMoved, in: visible, size: size))
+        #expect(panel.frames.last == PointingToolbar.frame(beside: chatCard, in: visible, size: size))
     }
 
-    @Test("「已选」行与置前经 Surface 转给工具栏")
-    func selectionsAndRaiseRelayToToolbar() {
-        let (surface, panels) = makeSurface()
-        surface.layout(beside: NSRect(x: 200, y: 60, width: 440, height: 580), in: visible, from: .chatWindow)
+    @Test("胶囊的摆法:窗口原屏底部中央,离屏底与状态浮窗同距;状态浮窗那路报位置不拉走它")
+    func capsulePlacementBottomCenter() {
+        let (surface, _, panels) = makeSurface()
+        // 对话窗口那路报屏(收窗之前):记的是底部中央的摆法
+        surface.layoutCapsule(bottomCenterIn: visible, margin: 48)
         surface.begin(.draft(owner: 1))
         let panel = panels.list[0]
-        surface.showSelected([PointingSelectionItem(ordinal: 1, summary: "button「删除」")])
-        #expect(panel.frames.count == 2) // 浮出着换内容:重新量尺寸、挪位
-        surface.raiseToolbar()
-        #expect(panel.showCount >= 2) // 置前转发
-        surface.endToolbar()
-        surface.showSelected([]) // 收起了:只记内容,不建面板不挪位
-        #expect(panel.frames.count == 2)
+        #expect(panel.frames.last == PointingToolbar.frame(bottomCenterIn: visible, margin: 48, size: size))
+        // 状态浮窗那路报位置:不归它,胶囊不动
+        surface.layout(beside: panelCard, in: visible, from: .statusPanel)
+        #expect(panel.frames.count == 1)
+        // 按住说话开批接手装填态:工具栏切回状态浮窗旁;再夺回又回屏底中央
+        surface.begin(.voice(owner: 2))
+        #expect(panel.frames.last == PointingToolbar.frame(beside: panelCard, in: visible, size: size))
+        surface.retakeArm(.draft(owner: 1))
+        #expect(panel.frames.last == PointingToolbar.frame(bottomCenterIn: visible, margin: 48, size: size))
+    }
+
+    @Test("胶囊的关闭钮经 Surface 转出来")
+    func capsuleCloseRelay() {
+        let (surface, toolbar, panels) = makeSurface()
+        surface.layoutCapsule(bottomCenterIn: visible, margin: 48)
+        surface.begin(.draft(owner: 1))
+        #expect(panels.list[0].isVisible)
+        var closed = 0
+        surface.onCapsuleClose = { closed += 1 }
+        // 视图里关闭钮的 action 就是这一下(模型中继到 toolbar 再到 Surface)
+        toolbar.model.onClose?()
+        #expect(closed == 1)
     }
 }

@@ -170,6 +170,32 @@ struct AgentCommandsTests {
         await rig.main.settle()
     }
 
+    @Test("对话窗口的指点胶囊开着:Esc 被它接管——占用为真、按了不打断;关掉后 Esc 照常打断")
+    func capsuleOpenInterceptsEscape() async throws {
+        final class Capsule { var open = false }
+        let capsule = Capsule()
+        let mainModel = Model([WorkerAgentPoolTests.say("好")], holding: [1])
+        let rig = await makeRig(main: mainModel)
+        rig.commands.extraEscClaim = { capsule.open }
+        rig.commands.escapeIntercept = { capsule.open }
+        // 开着:占用为真(没有会话活动也占;AppEnvironment 把它接在胶囊上)
+        capsule.open = true
+        rig.commands.refreshEscape()
+        try await rig.until { rig.escape.log == [true] }
+        // 主 Agent 跑着,那一按不打断
+        rig.entries.sendTyped("做着")
+        try await rig.until { mainModel.requests.count == 1 }
+        rig.commands.interruptAll()
+        #expect(rig.main.isRunning)
+        // 关掉:那一按照常打断,占用跟着会话收走
+        capsule.open = false
+        rig.commands.interruptAll()
+        try await rig.until { !rig.main.isRunning }
+        try await rig.until { rig.escape.log.last == false }
+        mainModel.release(1)
+        await rig.main.settle()
+    }
+
     @Test("主 Agent 在跑时重新开始:不做,浮窗提示先停下来")
     func startOverBusy() async throws {
         let mainModel = Model([WorkerAgentPoolTests.say("好")], holding: [1])

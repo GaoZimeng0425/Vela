@@ -365,10 +365,9 @@ struct ComposerCard<V: VoiceInputSource>: View {
                 }
             HStack(spacing: DesignTokens.Spacing.sm) {
                 AttachmentButton { input.pickFiles() }
-                // 「指点」(ADR-0049):没装填点它开下拉单,装填中点它卸下。录音中不禁用
-                PointingButton(armed: input.armedTool) {
-                    if input.isPointingArmed { input.unloadTool() } else { openSelector = .pointing }
-                }
+                // 「指点」(ADR-0049 第二轮真机反馈):点一下进入——窗口收起,桌面浮出工具胶囊。
+                // 录音中不禁用
+                PointingButton { input.startPointing() }
                 // 剩下的宽归这两粒,放不下各自少写一点;模型先让
                 HStack(spacing: DesignTokens.Spacing.sm) {
                     if let permissions {
