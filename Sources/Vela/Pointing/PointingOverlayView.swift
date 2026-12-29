@@ -317,8 +317,9 @@ final class PointingOverlayView: NSView {
         }
     }
 
-    /// 记号胶囊:序号(lead、中等字重、白)+ 认出元素时的「角色「标签」」(caption、白 70%、截 24 字)。
-    /// 角色归一走 `AXSnapshot.Element.shortRole`,标签已被清洗成单行、≤60 字符(PointResolver 的规则)
+    /// 记号胶囊:序号(lead、中等字重、白)+ 认出元素时的人读详情(caption、白 70%)。
+    /// 口径走 `AXSnapshot.Element.displayText`(应用级「应用「名」」、窗口级「窗口「标题」」、
+    /// 其余 shortRole「标签」,ADR-0050);标签先截 24 字再包引号,收尾的「」不丢
     private func drawMarker(_ marker: PointingMarker, at anchor: NSPoint) {
         let text = Self.markerText(for: marker)
         let textSize = text.size()
@@ -336,8 +337,8 @@ final class PointingOverlayView: NSView {
     }
 
     /// 记号里写的那段字(尺寸与摆小窗都要用它,与 `drawMarker` 同一泉源)。
-    /// 详情的口径走 `displayText`(应用级「应用「名」」、窗口级「窗口「标题」」,ADR-0050),
-    /// 整体截 40 字防胶囊过宽(原来只截标签 24 字)
+    /// 详情的口径走 `displayText`(应用级「应用「名」」、窗口级「窗口「标题」」,ADR-0050);
+    /// 标签与应用名先截 24 字再进 displayText 包引号,引号收尾不丢、胶囊也不至于过宽
     static func markerText(for marker: PointingMarker) -> NSAttributedString {
         let numberFont = NSFont.systemFont(ofSize: DesignTokens.Typography.leadSize, weight: .medium)
         let detailFont = NSFont.systemFont(ofSize: DesignTokens.Typography.captionSize)
@@ -345,7 +346,11 @@ final class PointingOverlayView: NSView {
             string: "\(marker.ordinal)",
             attributes: [.font: numberFont, .foregroundColor: NSColor.white])
         if let target = marker.target {
-            let detail = String(" \(AXSnapshot.Element.displayText(role: target.role, label: target.label, appName: target.appName))".prefix(40))
+            let name = AXSnapshot.Element.displayText(
+                role: target.role,
+                label: String(target.label.prefix(24)),
+                appName: String(target.appName.prefix(24)))
+            let detail = " \(name)"
             text.append(NSAttributedString(string: detail, attributes: [
                 .font: detailFont,
                 .foregroundColor: NSColor.white.withAlphaComponent(InkAlpha.markerLabel),

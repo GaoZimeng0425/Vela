@@ -104,4 +104,24 @@ struct ScreenSensorTests {
         let plain = ScreenSensor.render(AXSnapshot(appName: "网页", elements: [element("e1", "AXButton", "发送")]))
         #expect(!plain.contains("[可press]"))
     }
+
+    @Test("钉住的应用/窗口级(ADR-0050 选择器):元素表写应用「名」/窗口「标题」,与「用户指了」同一句,不落成 other「…」")
+    func renderPinnedAppAndWindowLevels() {
+        let snapshot = AXSnapshot(
+            appName: "Safari",
+            elements: [
+                AXSnapshot.Element(ref: "e1", role: "AXApplication", label: "Safari", value: "",
+                                   frame: CGRect(x: 0, y: 0, width: 800, height: 600), focused: false,
+                                   isTextInput: false),
+                AXSnapshot.Element(ref: "e2", role: "AXWindow", label: "起始页", value: "",
+                                   frame: CGRect(x: 0, y: 0, width: 800, height: 600), focused: false,
+                                   isTextInput: false),
+                element("e3", "AXButton", "登录"),
+            ])
+        let text = ScreenSensor.render(snapshot)
+        #expect(text.contains("[e1] 应用「Safari」"))
+        #expect(text.contains("[e2] 窗口「起始页」"))
+        #expect(!text.contains("other「Safari」") && !text.contains("window「起始页」"))
+        #expect(text.contains("[e3] button「登录」")) // 普通元素行不受影响
+    }
 }
