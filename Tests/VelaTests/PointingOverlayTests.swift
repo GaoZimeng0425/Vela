@@ -77,6 +77,17 @@ struct PointingOverlayTests {
             makeCloseWindow: { (closeRecorder ?? fallback).make($0) })
     }
 
+    // MARK: - 真窗属性
+
+    @Test("真覆盖窗开 acceptsMouseMovedEvents(NSWindow 默认不分发 mouseMoved,不开悬停收不到任何移动;ADR-0050)")
+    func realWindowAcceptsMouseMoved() {
+        let window = PointingOverlay.makeWindow(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+        let panel = window as? NSPanel
+        #expect(panel?.acceptsMouseMovedEvents == true)
+        #expect(panel?.canBecomeKey == false) // 不夺键盘焦点的老规矩不破
+        window.orderOut() // 从没 show 过,orderOut 只是兜底;isReleasedWhenClosed = false,对象留着随测试结束释放
+    }
+
     // MARK: - 坐标
 
     @Test("坐标换算:AppKit 底左原点 ↔ 屏幕点左上原点;副屏负 y、主屏高度非整数")

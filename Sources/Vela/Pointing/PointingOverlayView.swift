@@ -335,15 +335,17 @@ final class PointingOverlayView: NSView {
         text.draw(in: NSRect(x: rect.minX + padding, y: rect.minY + padding, width: textSize.width, height: textSize.height))
     }
 
-    /// 记号里写的那段字(尺寸与摆小窗都要用它,与 `drawMarker` 同一泉源)
-    private static func markerText(for marker: PointingMarker) -> NSAttributedString {
+    /// 记号里写的那段字(尺寸与摆小窗都要用它,与 `drawMarker` 同一泉源)。
+    /// 详情的口径走 `displayText`(应用级「应用「名」」、窗口级「窗口「标题」」,ADR-0050),
+    /// 整体截 40 字防胶囊过宽(原来只截标签 24 字)
+    static func markerText(for marker: PointingMarker) -> NSAttributedString {
         let numberFont = NSFont.systemFont(ofSize: DesignTokens.Typography.leadSize, weight: .medium)
         let detailFont = NSFont.systemFont(ofSize: DesignTokens.Typography.captionSize)
         let text = NSMutableAttributedString(
             string: "\(marker.ordinal)",
             attributes: [.font: numberFont, .foregroundColor: NSColor.white])
         if let target = marker.target {
-            let detail = " \(AXSnapshot.Element.shortRole(target.role))「\(target.label.prefix(24))」"
+            let detail = String(" \(AXSnapshot.Element.displayText(role: target.role, label: target.label, appName: target.appName))".prefix(40))
             text.append(NSAttributedString(string: detail, attributes: [
                 .font: detailFont,
                 .foregroundColor: NSColor.white.withAlphaComponent(InkAlpha.markerLabel),

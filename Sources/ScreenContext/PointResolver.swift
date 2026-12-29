@@ -167,9 +167,13 @@ enum PointResolver {
 
     // MARK: 取节点链(ADR-0050 选择器)
 
+    /// 父链的硬上限:畸形树(父链成环)到顶就整链作废,不在预算里空转几百次 IPC、攒大数组。
+    /// 正常应用父链到窗口/应用根只有几级;网页深嵌套超了 32 级按读不到兜底(不滚动轮就没有链)
+    static let maxChainDepth = 32
+
     /// 命中节点起沿父链读到应用根,最深在前;每级读角色、标题、位置大小。
     /// 默认层级 = `control(from:)` 的爬级规则会选的那级,在链上找下标(行为与原图钉一致);
-    /// 爬不出控件(命中窗口/应用本体)或超预算 → nil,调用方不高亮、按没认出兜底。
+    /// 爬不出控件(命中窗口/应用本体)、父链超过硬上限或超预算 → nil,调用方不高亮、按没认出兜底。
     /// 泛型于树读取器 → 单测用假树(同 `control`);`frame`/`title`/`appRoot`/`same` 是
     /// 平台侧的读取口(位置大小、窗口标题、应用根、节点同一性),真实现走 AX,测试给假值
     static func chain<R: PointTreeReading>(
@@ -185,10 +189,14 @@ enum PointResolver {
         // 父链走到头(应用根没有父);中途断了(超预算、父属性读不到)由下面的应用根兜底补上
         var nodes: [R.Node] = [hit]
         var current = hit
-        while !shouldStop(), let up = reader.parent(current) {
+        var depth = 1 // 命中节点算一级
+        while !shouldStop(), depth < Self.maxChainDepth, let up = reader.parent(current) {
             nodes.append(up)
             current = up
+            depth += 1
         }
+        // 停下来时还没到根(父链断了另说,由应用根兜底):成环或超深的畸形树,整链作废
+        if depth >= Self.maxChainDepth, reader.parent(current) != nil { return nil }
         if let root = appRoot(), !nodes.contains(where: { same($0, root) }) { nodes.append(root) }
         var frames: [CGRect] = []
         var roles: [String] = []

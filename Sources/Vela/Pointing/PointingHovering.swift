@@ -24,13 +24,9 @@ enum PointingHovering {
     static func card(for chain: ProbedChain, level: Int) -> Card {
         let level = chain.frames.indices.contains(level) ? level : 0
         let role = chain.roles[level]
-        let title: String
+        // 与记号胶囊、钉住的 summary 同一个口径(AXSnapshot.Element.displayText)
+        let title = AXSnapshot.Element.displayText(role: role, label: chain.labels[level], appName: chain.appName)
         let shortRole = AXSnapshot.Element.shortRole(role)
-        switch role {
-        case "AXApplication": title = "应用「\(chain.appName)」"
-        case "AXWindow": title = "窗口「\(chain.labels[level])」"
-        default: title = "\(shortRole)「\(chain.labels[level])」"
-        }
         var breadcrumb = ""
         if role != "AXApplication" {
             // 从外到内:离根最近的两位祖先 + 选中的自己(祖先不足就写几级算几级),各写角色;

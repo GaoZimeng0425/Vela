@@ -441,7 +441,8 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         let brief = PinnedEntry(
             handle: AXElementHandle(
                 element: element, pid: pid,
-                summary: "\(AXSnapshot.Element.shortRole(role))「\(label)」",
+                // 与悬停卡、记号胶囊同一个口径:应用级「应用「名」」、窗口级「窗口「标题」」,不落成 other「…」(ADR-0050)
+                summary: AXSnapshot.Element.displayText(role: role, label: label, appName: appName),
                 isTextInput: SnapshotBuilder.textInputRoles.contains(role),
                 role: role, label: label),
             role: role, label: label)

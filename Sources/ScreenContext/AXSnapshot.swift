@@ -98,6 +98,17 @@ public struct AXSnapshot: Sendable, Equatable {
             let name = bare.lowercased()
             return knownRoles.contains(name) ? name : "other"
         }
+
+        /// 给人读的一句话:应用级写「应用「名」」、窗口级写「窗口「标题」」,其余写 `shortRole`「标签」。
+        /// 悬停卡、屏上记号胶囊与钉住的 summary(进 `<vela:ctx>` 的 refs 清单)同一个口径,
+        /// 应用/窗口两级的角色不在 `shortRole` 词表里,特写不落成 "other"(ADR-0050)
+        public static func displayText(role: String, label: String, appName: String) -> String {
+            switch role {
+            case "AXApplication": return "应用「\(appName)」"
+            case "AXWindow": return "窗口「\(label)」"
+            default: return "\(shortRole(role))「\(label)」"
+            }
+        }
     }
 
     public let appName: String

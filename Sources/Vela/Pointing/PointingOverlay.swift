@@ -322,6 +322,9 @@ final class PointingOverlay {
         panel.hasShadow = false // 全透明层:留着阴影会把整块屏圈出一圈矩形边
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        // NSWindow 默认不分发 mouseMoved:跟踪区开着 .mouseMoved 也收不到(Loupe 同一处显式打开)。
+        // 没装填时窗口本来 ignoresMouseEvents,不会因此多收事件;装填着本来就全接管
+        panel.acceptsMouseMovedEvents = true
         panel.ignoresMouseEvents = true
         return panel
     }

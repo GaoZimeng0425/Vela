@@ -40,6 +40,20 @@ struct PointingHoveringTests {
         #expect(PointingHovering.Card.hint == "滚轮 换层级")
     }
 
+    @Test("记号胶囊的口径(ADR-0050):应用级写应用「名」、窗口级写窗口「标题」,与悬停卡同一个泉源,不落成 other「…」")
+    func markerTextMatchesLevels() {
+        func marker(_ target: PointedElement) -> String {
+            PointingOverlayView.markerText(for: PointingMarker(
+                owner: 1, ordinal: 3, gesture: .select(point: .zero, level: nil), target: target)).string
+        }
+        #expect(marker(PointedElement(ref: "e1", role: "AXApplication", label: "", appName: "Safari"))
+            == "3 应用「Safari」")
+        #expect(marker(PointedElement(ref: "e2", role: "AXWindow", label: "起始页", appName: "Safari"))
+            .contains("窗口「起始页」"))
+        #expect(marker(PointedElement(ref: "e3", role: "AXButton", label: "登录", appName: "Safari"))
+            .contains("button「登录」"))
+    }
+
     @Test("卡的位置:放高亮框上方居中,顶上放不下放下方,水平夹进屏内")
     func cardPlacement() {
         let bounds = NSRect(x: 0, y: 0, width: 800, height: 600)

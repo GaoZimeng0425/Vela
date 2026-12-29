@@ -83,12 +83,13 @@ struct PointingTests {
         private(set) var reads: [String] = []
         init(_ nodes: [String: (info: PointNodeInfo, parent: String?)]) { self.nodes = nodes }
         private(set) var roleReads = 0
+        private(set) var parentReads = 0
         /// 读满这么多次后让 shouldStop 生效(模拟慢应用耗尽预算)
         var budget = Int.max
         var exhausted: Bool { roleReads + reads.count >= budget }
         func role(_ node: String) -> String? { roleReads += 1; return nodes[node]?.info.role }
         func info(_ node: String) -> PointNodeInfo? { reads.append(node); return nodes[node]?.info }
-        func parent(_ node: String) -> String? { nodes[node]?.parent }
+        func parent(_ node: String) -> String? { parentReads += 1; return nodes[node]?.parent }
     }
 
     private func node(_ role: String, _ label: String = "", pressable: Bool = false) -> PointNodeInfo {
@@ -250,6 +251,32 @@ struct PointingTests {
         #expect(found == nil)
     }
 
+    @Test("父链成环的畸形树:到硬上限整链作废,不空转(parent 只读上限次数上下)")
+    func chainOnParentCycleReturnsNil() {
+        // a → b → c → a:父链成环,永远走不到根
+        let tree = FakeTree([
+            "a": (node("AXGroup"), "b"),
+            "b": (node("AXGroup"), "c"),
+            "c": (node("AXGroup"), "a"),
+        ])
+        let found = PointResolver.chain(
+            from: "a", appName: "x", windowFrame: nil,
+            reader: tree,
+            frame: { _ in CGRect(x: 0, y: 0, width: 10, height: 10) },
+            title: { _, _ in "" }, appRoot: { nil }, same: { $0 == $1 })
+        #expect(found == nil)
+        // 上限 32 + 到顶检查 1 次;余量给 control 自己的爬级(输入框搜索 6 + 升控件 2)
+        #expect(tree.parentReads
+            <= PointResolver.maxChainDepth + 1 + PointResolver.inputSearchDepth + PointResolver.maxClimb + 1)
+    }
+
+    @Test("钉住与记号的人读口径(ADR-0050):应用级写应用「名」、窗口级写窗口「标题」,不落成 other「…」")
+    func displayTextMatchesLevels() {
+        #expect(AXSnapshot.Element.displayText(role: "AXApplication", label: "", appName: "Safari") == "应用「Safari」")
+        #expect(AXSnapshot.Element.displayText(role: "AXWindow", label: "起始页", appName: "Safari") == "窗口「起始页」")
+        #expect(AXSnapshot.Element.displayText(role: "AXButton", label: "登录", appName: "Safari") == "button「登录」")
+    }
+
     // MARK: - 钉任意层级(ADR-0050;真 AX 的查链测不动,这里走批号守卫与表)
 
     @Test("钉任意层级:批号守卫照旧(没登记的批钉不了);应用根钉成 AXApplication + 应用名;退批摘表")
@@ -265,6 +292,7 @@ struct PointingTests {
                                                   generation: 7, until: deadline))
         #expect(pinned.role == "AXApplication" && pinned.label == "Safari" && pinned.appName == "Safari")
         #expect(snapshotter.element(for: pinned.ref)?.role == "AXApplication") // 立即可用,不等下一次快照
+        #expect(snapshotter.element(for: pinned.ref)?.summary == "应用「Safari」") // refs 清单的口径,不落成 other「Safari」
         snapshotter.releasePointing(7)
         #expect(snapshotter.element(for: pinned.ref) == nil) // 退批摘表
     }
