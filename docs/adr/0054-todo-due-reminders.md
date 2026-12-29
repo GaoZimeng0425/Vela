@@ -40,4 +40,11 @@
 
 ## 实施记录
 
-(合并后补)
+2026-12-30 合并进 develop(功能提交 `7f514ccd`,分支 `feature/todo-reminders`)。牵连到的测试 49 条全绿(`swift test --filter "TodoReminderTests|TodoStoreTests|TodoToolsTests|ScrollFadeScanTests|DesignLiteralScanTests|BuiltinSkillTests"`,其中新写的 11 条);两处变异验证(做完的也排、推迟改成两小时)各有测试变红,已还原。独立评审结论「没有必须修」,留下六条建议,合并后再说:
+
+1. 设置页的问题提示只在页面出现与开关失败时刷新:用户去系统设置把通知开回来,页脚与「打开系统设置的通知页」按钮不会自己恢复,要重开页面(`Sources/Vela/Settings/GeneralSettingsPage.swift:39`)。修法:窗口回到前台时再查一次。
+2. 系统的授权弹窗悬着时再拨开关,两次「开」并发,后完成的可能把默认值与开关显示掰成两样(下次进页面自愈;评审员标为推断,要真机授权弹窗配合才能复现)。修法:协调器里把开关的几次调用排成一队。
+3. 通知上的按钮点在已经不在、已完成、没到期的条目上时,仍整份写一次盘并触发一次重排(`TodoReminderCoordinator.handle`)。修法:改之前先读,没变化就不写。
+4. 「没改成」提示的标识 `todo-failed` 落在 `todo-` 前缀里:赶上一次重排会被一起撤掉(窗口极小),也与「`todo-<编号>` 只指待办」混线;另外 `itemID(from:)` 会把 `todo-+5` 解析成 5(现有代码产不出这种标识)。修法:失败提示换一个前缀;解析后校验只剩数字。
+5. `SystemReminderCenter.post` 用 `try?` 吞错:提示弹不出去时没有记录。修法:失败时写一行日志。
+6. 测试两处空档:没有用别的前缀验证 `replace` / `withdraw` 不动别人的通知(假中心实现了过滤但没有断言);委托的动作分发(点通知本体与点按钮)没有测试——`UNNotificationResponse` 造不出真的实例,要做只能把分发抽成能测的纯函数。
