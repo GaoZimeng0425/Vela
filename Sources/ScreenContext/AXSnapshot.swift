@@ -99,6 +99,27 @@ public struct AXSnapshot: Sendable, Equatable {
             return knownRoles.contains(name) ? name : "other"
         }
 
+        /// 给人读的中文角色名(悬停卡的面包屑等界面文案用):与 `displayText` 一样服务界面,
+        /// 模型读的仍是 `shortRole` 的英文短名,普通元素行 `[eN] button「登录」` 照旧英文不动。
+        /// 归一与 `shortRole` 同一泉源(各种输入框统一「输入框」、词表外一律「其他」),应用级特写「应用」
+        public static func chineseRole(_ role: String) -> String {
+            if role == "AXApplication" { return "应用" }
+            return chineseNames[shortRole(role)] ?? "其他"
+        }
+
+        /// `shortRole` 的英文短名 → 中文;只上界面文案,不在模型路径上
+        private static let chineseNames: [String: String] = [
+            "window": "窗口", "sheet": "表单", "drawer": "抽屉", "popover": "弹出窗口",
+            "toolbar": "工具栏", "group": "分组", "button": "按钮", "checkbox": "复选框",
+            "radiobutton": "单选按钮", "popupbutton": "弹出按钮", "menubutton": "菜单按钮",
+            "link": "链接", "menuitem": "菜单项", "menubaritem": "菜单栏项", "menubar": "菜单栏",
+            "menu": "菜单", "slider": "滑块", "disclosuretriangle": "展开三角", "incrementor": "步进器",
+            "tab": "标签页", "tabgroup": "标签页组", "textfield": "输入框", "image": "图片",
+            "statictext": "文字", "heading": "标题", "cell": "单元格", "row": "行", "column": "列",
+            "table": "表格", "outline": "大纲", "list": "列表", "scrollarea": "滚动区",
+            "webarea": "网页区", "splitgroup": "分栏", "growarea": "缩放角",
+        ]
+
         /// 给人读的一句话:应用级写「应用「名」」、窗口级写「窗口「标题」」,其余写 `shortRole`「标签」。
         /// `shortRole` 的词表里应用级落成 "other"、窗口级落成英文 "window",这里特写成中文口径。
         /// 用这一句的五处:悬停卡、屏上记号胶囊、钉住的 summary(click / type_text 的回执与

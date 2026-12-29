@@ -305,6 +305,19 @@ struct PointingTests {
         #expect(AXSnapshot.Element.displayText(role: "AXButton", label: "登录", appName: "Safari") == "button「登录」")
     }
 
+    @Test("面包屑的中文角色名(给人读的;模型读的 shortRole 照旧英文):应用级「应用」、输入框各角色统一「输入框」、词表外「其他」")
+    func chineseRoleNames() {
+        #expect(AXSnapshot.Element.chineseRole("AXApplication") == "应用")
+        #expect(AXSnapshot.Element.chineseRole("AXWindow") == "窗口")
+        #expect(AXSnapshot.Element.chineseRole("AXButton") == "按钮")
+        #expect(AXSnapshot.Element.chineseRole("AXCheckBox") == "复选框")
+        #expect(AXSnapshot.Element.chineseRole("AXTextField") == "输入框")
+        #expect(AXSnapshot.Element.chineseRole("AXTextArea") == "输入框") // 输入框各角色与 shortRole 同一归一
+        #expect(AXSnapshot.Element.chineseRole("AXMenuBar") == "菜单栏")
+        #expect(AXSnapshot.Element.chineseRole("AXWikiEntry") == "其他") // 词表外的自定义角色不漏原文
+        #expect(AXSnapshot.Element.shortRole("AXButton") == "button") // 英文短名不动
+    }
+
     // MARK: - 钉任意层级(ADR-0050;真 AX 的查链测不动,这里走批号守卫与表)
 
     @Test("钉任意层级:批号守卫照旧(没登记的批钉不了);应用根钉成 AXApplication + 应用名;退批摘表")

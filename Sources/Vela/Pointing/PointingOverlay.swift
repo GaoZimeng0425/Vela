@@ -114,6 +114,7 @@ final class PointingOverlay {
         let removed = markers.values.filter { $0.owner == owner }.map(\.ordinal)
         markers = markers.filter { $0.value.owner != owner }
         for ordinal in removed { closeWindows.removeValue(forKey: ordinal)?.orderOut() }
+        if !removed.isEmpty { registerClickThrough() } // 收掉的小窗出名单(名单只记现在屏上的)
         for layer in layers {
             layer.view.drop(owner: owner)
             layer.view.replaceMarkers(markers)
@@ -157,6 +158,7 @@ final class PointingOverlay {
     func remove(_ ordinal: Int) {
         guard let marker = markers.removeValue(forKey: ordinal) else { return }
         closeWindows.removeValue(forKey: ordinal)?.orderOut()
+        registerClickThrough() // 收掉的小窗出名单(名单只记现在屏上的)
         for layer in layers {
             layer.view.drop(gesture: marker.gesture)
             layer.view.replaceMarkers(markers)
@@ -263,6 +265,7 @@ final class PointingOverlay {
             closeWindows[marker.ordinal] = window
         }
         window.show() // 同层级里后置前的在上:小窗压住覆盖窗(胶囊在浮窗级,更高)
+        registerClickThrough() // 新小窗进「对点击不存在」的名单(坐标点击的属主查询要越过它)
     }
 
     /// 覆盖窗每次置前之后,屏上的 x 小窗再置前一次,不然会被刚置前的覆盖窗压住
@@ -278,11 +281,15 @@ final class PointingOverlay {
         ClickThroughWindows.replace(with: [])
     }
 
-    /// 现在屏上的层登记成「对点击不存在」:干活 Agent 查「这个点上盖着谁家的窗口」时越过它们,
-    /// 收音期间在跑的后台任务的坐标点击才不会丢了目标。装填着也照旧登记——它只在人正指点的片刻
-    /// 接管鼠标,平时全穿透(窗口号 0 = 假窗没有号,不登记)
+    /// 现在屏上的层与记号 x 小窗登记成「对点击不存在」:干活 Agent 查「这个点上盖着谁家的窗口」时越过它们,
+    /// 收音期间在跑的后台任务的坐标点击才不会丢了目标。x 小窗要接真人的点击,但坐标点击是定向投递
+    /// (`CGEvent.postToPid`,不经屏幕 hit-test),小窗拦不着;不登记的话,恰好落在这粒 18 点小钮上的
+    /// 属主查询会把它当成「Vela 自己的窗口挡着」,属主判成 nil、退回前台目标,点到别的应用头上去。
+    /// 装填着也照旧登记——覆盖窗只在人正指点的片刻接管鼠标,平时全穿透
+    /// (窗口号 0 = 假窗没有号,不登记)
     private func registerClickThrough() {
-        ClickThroughWindows.replace(with: Set(layers.map(\.window.overlayWindowID).filter { $0 != 0 }))
+        let ids = layers.map(\.window.overlayWindowID) + closeWindows.values.map(\.overlayWindowID)
+        ClickThroughWindows.replace(with: Set(ids.filter { $0 != 0 }))
     }
 
     /// 装填与手势一起定穿透:没装填全穿透;装填了都不穿透;手势进行中只有它所在的屏不穿透,
