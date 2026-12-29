@@ -129,6 +129,8 @@ final class AppEnvironment: ObservableObject {
     let pluginSettings: PluginSettingsModel
     /// 设置「模型」页的数据(ADR-0041)
     let modelSettings: ModelSettingsModel
+    /// 待办到点提醒(ADR-0054):开关在「通用」页;通知上的按钮直接改待办账
+    let todoReminders: TodoReminderCoordinator
     /// 对话窗口(菜单栏项与全局热键开关)
     lazy var chatWindow: ChatWindowController = {
         let controller = ChatWindowController(
@@ -529,6 +531,10 @@ final class AppEnvironment: ObservableObject {
         let scheduleTools = ScheduleTools(handle: { mainTools.currentHandle }, snapshot: { triggers.scheduleSnapshot() })
         // 待办工具只给主 Agent(ADR-0052):读写 ~/.vela/todos.json;记、改、删要这一轮有用户的话
         let todoStore = TodoFileStore(url: VelaHome.url("todos.json"))
+        // 到点提醒(ADR-0054):账每写一次盘,系统通知就整批重排一遍(去抖在协调器里)
+        let todoReminders = TodoReminderCoordinator(store: todoStore, center: SystemReminderCenter(), defaults: .standard)
+        todoStore.onCommit = { _ in Task { @MainActor in todoReminders.bookChanged() } }
+        self.todoReminders = todoReminders
         let todoTools = TodoTools(store: todoStore, userInputs: { mainTools.userInputs() })
         let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools, schedule: scheduleTools, todo: todoTools)
         let plugins = PluginMounting.live(hub: eventHub, secrets: secrets, keychain: configSecrets,

@@ -79,6 +79,8 @@ final class TodoFileStore: TodoStoring, @unchecked Sendable {
     private let lock = NSLock()
     private var cache: TodoBook
     private let redact: @Sendable (String) -> String
+    /// 写盘成功后叫一次,带着改后的整份(在锁外;ADR-0054):到点提醒靠它知道账变了。写不了盘时不叫
+    var onCommit: (@Sendable (TodoBook) -> Void)?
 
     init(url: URL, redact: @escaping @Sendable (String) -> String = SecretRedactor.redact) {
         self.url = url
@@ -92,7 +94,7 @@ final class TodoFileStore: TodoStoring, @unchecked Sendable {
     }
 
     func modify(_ change: @Sendable (inout TodoBook) -> Void) throws -> TodoBook {
-        try lock.withLock {
+        let committed = try lock.withLock {
             var draft = cache
             change(&draft)
             draft.items = draft.items.map { item in
@@ -105,6 +107,8 @@ final class TodoFileStore: TodoStoring, @unchecked Sendable {
             cache = draft
             return draft
         }
+        onCommit?(committed)
+        return committed
     }
 
     /// 读盘:还没有就是空账;读不出先把原文件挪到一边,返回空账(挪不动才原样空账,第一次写会盖掉——记进「没做的」)
