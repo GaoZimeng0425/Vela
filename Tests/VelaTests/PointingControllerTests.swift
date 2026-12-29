@@ -18,6 +18,7 @@ struct PointingControllerTests {
         var onGestureBegan: (@MainActor () -> Void)?
         var onToolbarTap: (@MainActor (PointingTool) -> Void)?
         var onCapsuleClose: (@MainActor () -> Void)?
+        var onMarkerRemove: (@MainActor (_ owner: UInt64, _ ordinal: Int) -> Void)?
         var log: [String] = []
         var markers: [PointingMarker] = []
 
@@ -80,15 +81,6 @@ struct PointingControllerTests {
         private(set) var resolved = 0
 
         func noteResolved() { resolved += 1 }
-    }
-
-    /// 测试侧引用盒子(闭包要往里写,得有引用语义);@Sendable 闭包也够得着,所以是 actor
-    actor Counter {
-        private var nth = 0
-        func nextJPEG() -> Data {
-            nth += 1
-            return Data([UInt8(nth)])
-        }
     }
 
     /// 假取图路记下的范围(前到后)
@@ -624,9 +616,10 @@ struct PointingControllerTests {
     func multipleScreenshotsHandOverLast() async {
         let surface = Surface()
         let shots = PointingScreenshots()
-        let counter = Counter() // 假取图路:第几张给第几号图
-        let controller = make(surface, screenshots: shots) { _ in
-            ResolvedPointing(target: nil, point: .zero, region: self.region, imageJPEG: await counter.nextJPEG())
+        // 假取图路:第一笔给 1 号图、第二笔给 2 号图(按手势给,不按完成序——两笔在途的查找完成顺序不定)
+        let controller = make(surface, screenshots: shots) { gesture in
+            ResolvedPointing(target: nil, point: .zero, region: self.region,
+                             imageJPEG: gesture == .screenshot(self.region) ? Data([1]) : Data([2]))
         }
         await controller.begin(.voice(owner: 1))
         surface.onToolbarTap?(.screenshot)
@@ -686,6 +679,39 @@ struct PointingControllerTests {
         #expect(shots.take() == nil)
     }
 
+    @Test("打字那路交出(handOverNow / sendPointing)不进单格槽:图已随消息当附件;语音那路的 settle 照旧交(ADR-0049 第三轮)")
+    func handOverDoesNotPublishSettleDoes() async {
+        let surface = Surface()
+        let shots = PointingScreenshots()
+        let controller = make(surface, screenshots: shots) { gesture in
+            ResolvedPointing(target: nil, point: gesture.anchor, region: self.region, imageJPEG: self.jpeg)
+        }
+        // 打字那路:装图钉截一张,发送交出——槽是空的
+        await controller.begin(.draft(owner: 1))
+        surface.onToolbarTap?(.screenshot)
+        surface.onGestureBegan?()
+        surface.onGesture?(.screenshot(region))
+        _ = await controller.finish(owner: 1)
+        controller.handOverNow(owner: 1)
+        #expect(shots.take() == nil)
+        // 同样走 settleNow 的 AppEnvironment.sendPointing(打字那路):一样不进槽
+        await controller.begin(.draft(owner: 2))
+        surface.onToolbarTap?(.screenshot)
+        surface.onGestureBegan?()
+        surface.onGesture?(.screenshot(region))
+        _ = await controller.finish(owner: 2)
+        controller.settleNow(owner: 2, handedOver: true)
+        #expect(shots.take() == nil)
+        // 语音那路:settle(handedOver: true) 照旧把最后一张交进槽
+        await controller.begin(.voice(owner: 3))
+        surface.onToolbarTap?(.screenshot)
+        surface.onGestureBegan?()
+        surface.onGesture?(.screenshot(region))
+        _ = await controller.finish(owner: 3)
+        await controller.settle(owner: 3, handedOver: true)
+        #expect(shots.take() == jpeg)
+    }
+
     @Test("截图没截出来(范围定下了、图没截到):输入带范围不带图,消息写得明白")
     func screenshotWithoutImage() async {
         let surface = Surface()
@@ -741,5 +767,64 @@ struct PointingControllerTests {
             .screenshotWindow(CGPoint(x: 100, y: 100)), windowBounds: { _ in nil },
             displayFrame: { _ in nil }, capture: capture)
         #expect(nothing.region == nil && nothing.imageJPEG == nil && nothing.point == CGPoint(x: 100, y: 100))
+    }
+
+    // MARK: - 圈选只取图(ADR-0049 第三轮真机反馈)
+
+    @Test("圈选取图:外接矩形走了 capture,region 与那张图都带上;落点是环的重心,不认元素")
+    func resolveLassoCropCaptures() async {
+        let loop = [CGPoint(x: 0, y: 0), CGPoint(x: 300, y: 0), CGPoint(x: 300, y: 200), CGPoint(x: 0, y: 200)]
+        let seen = RectLog()
+        let cropped = await PointingResolving.resolveLassoCrop(loop, capture: { rect in
+            await seen.record(rect)
+            return self.jpeg
+        })
+        #expect(await seen.last == CGRect(x: 0, y: 0, width: 300, height: 200)) // 外接矩形原样
+        #expect(cropped.target == nil && cropped.region == CGRect(x: 0, y: 0, width: 300, height: 200))
+        #expect(cropped.imageJPEG == jpeg)
+        #expect(cropped.point == CGPoint(x: 150, y: 100)) // 环的重心
+        // 太小的圈:撑到 64 点见方再截(重心是环各点的平均)
+        let tiny = [CGPoint(x: 100, y: 100), CGPoint(x: 110, y: 100), CGPoint(x: 110, y: 110), CGPoint(x: 100, y: 110)]
+        let grown = await PointingResolving.resolveLassoCrop(tiny, capture: { _ in self.jpeg })
+        #expect(grown.region == CGRect(x: 105 - 32, y: 105 - 32, width: 64, height: 64))
+        #expect(grown.point == CGPoint(x: 105, y: 105))
+    }
+
+    @Test("圈选截不出图(capture 返回 nil):带范围不带图,不崩;空笔画只有重心")
+    func resolveLassoCropWithoutImage() async {
+        let loop = [CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 0), CGPoint(x: 100, y: 100), CGPoint(x: 0, y: 100)]
+        let failed = await PointingResolving.resolveLassoCrop(loop, capture: { _ in nil })
+        #expect(failed.target == nil && failed.region == CGRect(x: 0, y: 0, width: 100, height: 100))
+        #expect(failed.imageJPEG == nil && failed.point == CGPoint(x: 50, y: 50))
+        let empty = await PointingResolving.resolveLassoCrop([], capture: { _ in self.jpeg })
+        #expect(empty.region == nil && empty.imageJPEG == nil)
+    }
+
+    @Test("圈选这一批不登记代号(只取图不查元素);图钉照旧登记;记号的 x 点了撤这一处并报给订阅方")
+    func lassoBatchSkipsPinsAndMarkerRemoveWiresThrough() async {
+        let surface = Surface()
+        let probes = Probes()
+        let controller = make(surface, Keys(), probes: probes)
+        var removed: (owner: UInt64, ordinal: Int)?
+        controller.onPointedRemoved = { owner, order in removed = (owner, order) }
+        await controller.begin(.draft(owner: 1))
+        surface.onToolbarTap?(.lasso)
+        surface.onGestureBegan?()
+        surface.onGesture?(.lasso(loop))
+        let inputs = await controller.finish(owner: 1)
+        #expect(inputs.count == 1 && inputs.first?.target == nil)
+        #expect(probes.begun.isEmpty) // 圈选不查元素:不占号
+        await controller.settle(owner: 1, handedOver: true)
+        #expect(probes.dropped == [1])
+        // 记号的 x:控制器撤这一处,撤成后报订阅方(对话窗口去块)
+        await controller.begin(.draft(owner: 2))
+        surface.onToolbarTap?(.pin)
+        surface.onGestureBegan?()
+        surface.onGesture?(.pin(at))
+        await TestWaits.untilOnMain { surface.markers.count == 2 }
+        surface.onMarkerRemove?(2, 2) // 序号跨批单调:这一批这一处是第 2 号
+        await TestWaits.untilOnMain { removed?.owner == 2 && removed?.ordinal == 2 }
+        #expect(surface.markers.isEmpty && surface.log.contains("remove(2)"))
+        await controller.cancel(owner: 2)
     }
 }

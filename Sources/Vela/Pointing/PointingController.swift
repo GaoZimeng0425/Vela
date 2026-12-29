@@ -3,13 +3,14 @@ import Foundation
 import ScreenContext
 import Session
 
-/// 一个手势查出来的结果:认出的元素(没认出是 nil)与代表这一处指点的屏幕点;截图手势带取到的范围与那张图
+/// 一个手势查出来的结果:认出的元素(没认出是 nil;圈选不再认元素,恒为 nil)与代表这一处指点的屏幕点;
+/// 截图与圈选带取到的范围与那张图(ADR-0049 第三轮真机反馈)
 struct ResolvedPointing: Equatable, Sendable {
     var target: PointedElement?
     var point: CGPoint
-    /// 截图:取到的屏幕范围(屏幕点;nil = 范围没定下来)
+    /// 截图、圈选:取到的屏幕范围(屏幕点;nil = 范围没定下来)
     var region: CGRect?
-    /// 截图:截出的区域图(nil = 没截到)
+    /// 截图、圈选:截出的区域图(nil = 没截到)
     var imageJPEG: Data?
 }
 
@@ -63,6 +64,11 @@ final class PointingController: PointingCollecting {
         surface.onGesture = { [weak self] in self?.gestureDone($0) }
         surface.onToolbarTap = { [weak self] in self?.toolbarTapped($0) }
         surface.onCapsuleClose = { [weak self] in self?.onCapsuleClose?() } // 对话窗口那路转回去关胶囊、收窗
+        // 记号右上角的 x(ADR-0049 第三轮真机反馈):撤成后报给订阅方(对话窗口把对应的指向块去掉,两路都有)
+        surface.onMarkerRemove = { [weak self] owner, ordinal in
+            guard let self, self.remove(ordinal, owner: owner) else { return }
+            self.onPointedRemoved?(owner, ordinal)
+        }
         keys.onDown = { [weak self] in self?.keyDown($0) }
         keys.onUp = { [weak self] in self?.keyUp($0) }
     }
@@ -156,7 +162,10 @@ final class PointingController: PointingCollecting {
     }
 
     func settle(owner: UInt64, handedOver: Bool) async {
-        settleNow(owner: owner, handedOver: handedOver)
+        // 语音那路的截图槽在这里落定(打字那路 handOverNow 交出,不再往单格槽放——ADR-0049 第三轮真机反馈):
+        // 图必须是手势那一刻的屏幕,交出去等这一批跟着话交出去
+        let jpeg = settleNow(owner: owner, handedOver: handedOver)
+        if handedOver, let jpeg { screenshots?.publish(jpeg) }
     }
 
     /// 同步的交出收尾(ADR-0049):对话窗口发送时调。做 `finish` 里「装填归这一批就卸」的那一段
@@ -181,27 +190,29 @@ final class PointingController: PointingCollecting {
     }
 
     /// 同步的交出口(ADR-0049):打字那路的发送链是同步的,「hold → 交出 → 事件进 hub」的次序不能靠 Task 的调度顺序,
-    /// 交出(截图槽落定、钉的归属移交或放掉)在这里一步做完;语音那路的 `settle` 也走它
-    func settleNow(owner: UInt64, handedOver: Bool) {
-        guard let batch = batches.removeValue(forKey: owner) else { return } // cancel 过的、没开过的:不动
-        if handedOver {
-            // 截的区域图这时候才交给传感器(ADR-0019 P3):图必须是手势那一刻的屏幕,所以取图在手势那步做,
-            // 交出去等这一批跟着话交出去。观察只带得下一张,交最后截的一张,其余的坐标都在「用户指了」里
-            if let jpeg = batch.inputs.sorted(by: { $0.order < $1.order }).compactMap(\.input.imageJPEG).last {
-                screenshots?.publish(jpeg)
-            }
-            // 移交要账里真有指向:指了又被浮条的 x 撤光的批账空(ownsPins 还挂着),正文里没有「用户指了」,
-            // 没人会按 ref 认领这些钉——只看 ownsPins 的话钉与批号没人放,活到重启(评审第三轮)。账空按退号走,
-            // 与 `handOverNow` / `cancelNow` 的空账语义对齐
-            if batch.ownsPins, !batch.inputs.isEmpty {
-                // 有指点的批:钉住的元素归组装层管,按批移交,放不放由 PointingPins 按归属定,这里不碰
-                // (代号还活到 PointingPins 放它,在途没有——finish 已等完)
-            } else {
-                resolver.drop(owner) // 没指过、只截了图、或指了又全部撤光:这一批不再需要钉,当场退号
-            }
-        } else {
+    /// 交出(钉的归属移交或放掉)在这里一步做完;语音那路的 `settle` 也走它。
+    /// 返回这一批最后截的那张图(语音那路据此放进单格槽;打字那路图已随消息当附件,不再用单格槽——ADR-0049 第三轮)
+    @discardableResult
+    func settleNow(owner: UInt64, handedOver: Bool) -> Data? {
+        guard let batch = batches.removeValue(forKey: owner) else { return nil } // cancel 过的、没开过的:不动
+        guard handedOver else {
             resolver.drop(owner) // 没交出去:当场放掉,不留到下一批
+            return nil
         }
+        // 截的区域图交给语音那路的传感器(ADR-0019 P3):图必须是手势那一刻的屏幕,所以取图在手势那步做,
+        // 交出去等这一批跟着话交出去。观察只带得下一张,交最后截的一张,其余的坐标都在「用户指了」里。
+        // 打字那路不再走这里(图随消息当附件发出);publish 由语音那路的调用方做
+        let jpeg = batch.inputs.sorted(by: { $0.order < $1.order }).compactMap(\.input.imageJPEG).last
+        // 移交要账里真有指向:指了又被浮条的 x 撤光的批账空(ownsPins 还挂着),正文里没有「用户指了」,
+        // 没人会按 ref 认领这些钉——只看 ownsPins 的话钉与批号没人放,活到重启(评审第三轮)。账空按退号走,
+        // 与 `handOverNow` / `cancelNow` 的空账语义对齐
+        if batch.ownsPins, !batch.inputs.isEmpty {
+            // 有指点的批:钉住的元素归组装层管,按批移交,放不放由 PointingPins 按归属定,这里不碰
+            // (代号还活到 PointingPins 放它,在途没有——finish 已等完)
+        } else {
+            resolver.drop(owner) // 没指过、只截了图、或指了又全部撤光:这一批不再需要钉,当场退号
+        }
+        return jpeg
     }
 
     // MARK: - Esc
@@ -270,10 +281,10 @@ final class PointingController: PointingCollecting {
         let order = ordinal
         surface.show(marker: PointingMarker(owner: owner, ordinal: order, gesture: gesture, target: nil))
         let resolver = self.resolver
-        if !batch.ownsPins, gesture.tool != .screenshot {
+        if !batch.ownsPins, gesture.tool == .pin {
             batch.ownsPins = true
             resolver.begin(owner) // 第一处要查元素的指点之前才登记代号(原来 prepare 的时机):
-            // 没指过的批、只截了图的批都不占号——代号只有查找落表守卫用,截图不查元素
+            // 只有图钉查元素;圈选(只取图)、截图、没指过的批都不占号——代号只有查找落表守卫用
         }
         batch.pending.append((order, Task {
             let resolved = await resolver.resolve(gesture, owner) // generation 传的就是这批的 owner
@@ -332,6 +343,10 @@ final class PointingController: PointingCollecting {
     /// 按住说话那路不订阅,继续用 `finish(owner:)` 的返回值
     var onPointed: (@MainActor (_ owner: UInt64, _ order: Int, _ input: PointingInput) -> Void)?
 
+    /// 屏上记号的 x 点了、这一处撤成之后报(ADR-0049 第三轮真机反馈):对话窗口那路订阅它,
+    /// 把对应的指向块从草稿里去掉(按住说话那路没有指向块,不订阅);序号就是屏上记号的那个数
+    var onPointedRemoved: (@MainActor (_ owner: UInt64, _ order: Int) -> Void)?
+
     /// 装填态变化:装填归哪一批、装填着什么工具(nil = 没装填)。对话窗口那路拿它在草稿上记装填的批与工具;
     /// 按住说话那路的工具键装填也会触发,所以要带 owner(ADR-0049)
     var onArmedChanged: (@MainActor (_ owner: UInt64?, _ tool: PointingTool?) -> Void)?
@@ -354,26 +369,43 @@ extension PointingController.Resolver {
                         windowBounds: { LivePointHitTest.topmostForeignWindowBounds(at: $0) },
                         displayFrame: { DisplayFrames.frame(containing: $0) },
                         capture: captureRegion)
-                case .pin, .lasso:
+                case .lasso(let loop):
+                    // 圈选只取图、不认元素(2026-12-29 用户定):外接矩形走截图同一条取图路
+                    return await PointingResolving.resolveLassoCrop(loop, capture: captureRegion)
+                case .pin:
+                    // 只有图钉查元素(同步 AX IPC 由它自己挪到后台线程)
                     return await Task.detached { PointingResolving.resolve(gesture, generation: generation, with: snapshotter) }.value
                 }
             })
     }
 }
 
-/// 手势 → 元素(ADR-0019 第 1、4 条):图钉查那一点,落点就是它;圈选环内采样投票,落点是胜出元素那几票的重心、
-/// 没认出是环的重心。两种都只钉认出的那个;没认出的按坐标兜底。截图不查元素,走 `resolveScreenshot` 取图
+/// 手势 → 元素与图(ADR-0019 第 1、4 条):图钉查那一点,落点就是它,钉认出的那个,没认出按坐标兜底;
+/// 圈选只取图(ADR-0049 第三轮真机反馈,元素交给之后的选择器),截图取图不查元素
 enum PointingResolving {
     static func resolve(_ gesture: PointingGesture, generation: UInt64, with snapshotter: AXSnapshotter) -> ResolvedPointing {
         switch gesture {
         case .pin(let point):
             return ResolvedPointing(target: snapshotter.resolvePoint(point, generation: generation), point: point)
-        case .lasso(let loop):
-            let found = snapshotter.resolveLasso(loop, generation: generation)
-            return ResolvedPointing(target: found.winner, point: found.anchor)
-        case .screenshot, .screenshotWindow:
-            return ResolvedPointing(target: nil, point: gesture.anchor) // `.live` 已把截图分流,这里到不了
+        case .lasso, .screenshot, .screenshotWindow:
+            return ResolvedPointing(target: nil, point: gesture.anchor) // 圈选走 `resolveLassoCrop`、截图走 `resolveScreenshot`;这里到不了
         }
+    }
+
+    /// 圈选 → 取图(ADR-0049 第三轮真机反馈):环外接矩形(太小的撑到 64×64 点)走截图同一条取图路,
+    /// 环的重心是落点;不查元素。截不出图如实返回(只有范围与坐标),不报错
+    static func resolveLassoCrop(
+        _ loop: [CGPoint],
+        capture: @Sendable (_ rect: CGRect) async -> Data?
+    ) async -> ResolvedPointing {
+        let point = LassoSampling.centroid(of: loop) ?? .zero
+        guard let rect = LassoSampling.cropRect(of: loop) else {
+            return ResolvedPointing(target: nil, point: point) // 空笔画:只有重心
+        }
+        guard let jpeg = await capture(rect) else {
+            return ResolvedPointing(target: nil, point: point, region: rect) // 范围定下了、图没截出来
+        }
+        return ResolvedPointing(target: nil, point: point, region: rect, imageJPEG: jpeg)
     }
 
     /// 截图手势 → 取图(ADR-0019 决策 4,= 用户主动的 look):拖矩形取那一块;单击取点下窗口的整窗,

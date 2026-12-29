@@ -367,7 +367,7 @@ struct ChatWindowComposerRowTests {
         surface.onToolbarTap?(tool)
     }
 
-    @Test("装填中发送:关胶囊回来再发,装填卸下、覆盖窗收走、记号清掉;这一批按交出收(截图槽落定)")
+    @Test("装填中发送:关胶囊回来再发,装填卸下、覆盖窗收走、记号清掉;这一批按交出收(图随消息当附件,不进单格槽)")
     func sendHandsOverArmedBatch() async throws {
         let surface = PointingControllerTests.Surface()
         let shots = PointingScreenshots()
@@ -397,7 +397,7 @@ struct ChatWindowComposerRowTests {
             #expect(await probe.settles { input.armedTool == .pin })
             gesture(surface, .pin(CGPoint(x: 15, y: 25)))
             #expect(await probe.settles { input.pointed.count == 1 && probe.item("第 1 处指向:button「删除」") != nil })
-            // 换截图装填(胶囊上再点一件;可连用、不自动卸),截一张带图的:交出时截图槽落定,证 settleNow 跑过
+            // 换截图装填(胶囊上再点一件;可连用、不自动卸),截一张带图的:交出后单格槽该是空的(图已随消息当附件)
             armOnCapsule(surface, .screenshot)
             #expect(await probe.settles { input.armedTool == .screenshot })
             gesture(surface, .screenshot(CGRect(x: 0, y: 0, width: 30, height: 40)))
@@ -415,7 +415,7 @@ struct ChatWindowComposerRowTests {
             })
             #expect(surface.log.contains("loaded=0") && surface.log.contains("end(7)") && surface.log.contains("endAll"),
                     "\(surface.log.joined())") // 卸装填、记号清掉、覆盖窗整体收走
-            #expect(shots.take() == jpeg) // settleNow 在事件交出前把截图槽落定
+            #expect(shots.take() == nil) // 打字那路不再进单格槽:图随消息当附件发出(ADR-0049 第三轮真机反馈)
             #expect(dropped.isEmpty) // 换装填不重开批账:图钉那处的钉跟着批移交,归 PointingPins 持有(handoverBeforeSend 盯)
             #expect(SessionEscape.yieldCount == yieldAtArm) // 让出计数无残留
         }
@@ -582,6 +582,24 @@ struct ChatWindowComposerRowTests {
             #expect(dropped == [7]) // cancelNow:钉当场退、代号作废
             #expect(surface.log.contains("loaded=0") && surface.log.contains("end(7)") && surface.log.contains("endAll"),
                     "\(surface.log.joined())") // 装填卸下、记号清掉、覆盖窗整体收走
+        }
+    }
+
+    @Test("屏上记号的 x:控制器撤这一处,对话窗口里对应的指向块跟着没了(ADR-0049 第三轮真机反馈)")
+    func markerRemoveDropsDraftChip() async throws {
+        let surface = PointingControllerTests.Surface()
+        let pointing = fakePointing(surface)
+        try await ChatWindowApprovalProbe.run(pointing: pointing, nextOwner: { 7 }) { probe in
+            let input = probe.controller.input
+            try await probe.clickWhenReady("指点")
+            #expect(await probe.settles { !probe.window.isVisible })
+            armOnCapsule(surface, .pin)
+            gesture(surface, .pin(CGPoint(x: 15, y: 25)))
+            #expect(await probe.settles { input.pointed.count == 1 && input.pointed[0].ordinal == 1 })
+            // 屏上记号的 x(覆盖窗报来,带归属与序号):控制器账与记号清,指向块同走
+            surface.onMarkerRemove?(7, 1)
+            #expect(await probe.settles { input.pointed.isEmpty && probe.item("第 1 处指向") == nil })
+            #expect(surface.markers.isEmpty && surface.log.contains("remove(1)"))
         }
     }
 }

@@ -593,8 +593,12 @@ final class AppEnvironment: ObservableObject {
             surface: pointingSurface, keys: pointingKeys,
             resolver: .live(snapshotter: snapshotter,
                             drop: { snapshotter.releasePointing($0) }, // 没交出去的批:按归属当场放,代号作废
-                            // 截图工具的取图(ADR-0019 P3):look 同一条截图路,从整幅里裁出用户框的范围
-                            captureRegion: { [screenCapturer] rect in await screenCapturer.screenshot(in: rect) }),
+                            // 截图与圈选的取图(ADR-0019 P3、ADR-0049 第三轮真机反馈):look 同一条截图路,
+                            // 从整幅里裁出范围;长边压到 1600 像素以内再交出去(两条取图路都过压缩)
+                            captureRegion: { [screenCapturer] rect in
+                                guard let jpeg = await screenCapturer.screenshot(in: rect) else { return nil }
+                                return PointingImage.compressedJPEG(jpeg)
+                            }),
             screenshots: pointingScreenshots)
         self.pointing = pointing
         let capture = UtteranceCapture(
@@ -767,8 +771,8 @@ final class AppEnvironment: ObservableObject {
     @MainActor static func sendPointing(_ pointed: DraftPointingBatch, transcript: String,
                                         pins: PointingPins, pointing: PointingController) -> String {
         pins.hold(owner: pointed.owner, pointedCount: pointed.inputs.count)
-        pointing.settleNow(owner: pointed.owner, handedOver: true)
-        return PointingMessage.render(transcript: transcript, pointed: pointed.inputs)
+        pointing.settleNow(owner: pointed.owner, handedOver: true) // 打字那路不进单格槽:图已随消息当附件(ADR-0049 第三轮)
+        return PointingMessage.render(transcript: transcript, pointed: pointed.inputs, imageNames: pointed.imageNames)
     }
 
     /// Esc / 点按热键(ADR-0024 4.4 第 6、7 条):收音中的会话作废,主 Agent 停当前这一轮;不碰任务

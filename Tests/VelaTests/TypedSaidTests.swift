@@ -8,7 +8,7 @@ import TestWaits
 @testable import Vela
 
 /// 打字入口带指向(ADR-0049):事件体带 `said`、「用户说」+「用户指了」;列表里仍显示原话;
-/// 手机来路不带。交出次序:hold → 同步交出(截图槽落定)→ 才发
+/// 手机来路不带。交出次序:hold → 同步交出 → 才发(图随消息当附件,不走单格槽——ADR-0049 第三轮真机反馈)
 @MainActor
 @Suite("打字带指向", .timeLimit(.minutes(1)))
 struct TypedSaidTests {
@@ -80,6 +80,7 @@ struct TypedSaidTests {
         var onGestureBegan: (@MainActor () -> Void)?
         var onToolbarTap: (@MainActor (PointingTool) -> Void)?
         var onCapsuleClose: (@MainActor () -> Void)?
+        var onMarkerRemove: (@MainActor (_ owner: UInt64, _ ordinal: Int) -> Void)?
         func begin(_ options: PointingBatchOptions) {}
         func retakeArm(_ options: PointingBatchOptions) {}
         func end(owner: UInt64) {}
@@ -98,7 +99,7 @@ struct TypedSaidTests {
         func setActive(_ active: Bool) {}
     }
 
-    @Test("调用序:hold → 这一批交出(截图槽已落定)→ 正文给出;发送链同步不等调度")
+    @Test("调用序:hold → 这一批交出 → 正文给出;发送链同步不等调度,交出不进单格槽")
     func handoverBeforeSend() async throws {
         let shots = PointingScreenshots()
         let surface = Surface()
@@ -121,9 +122,10 @@ struct TypedSaidTests {
         let pins = PointingPins(release: { released.append($0) })
         let batch = DraftPointingBatch(owner: 3, inputs: [try #require(pointed)])
         let said = AppEnvironment.sendPointing(batch, transcript: "看这块", pins: pins, pointing: controller)
-        // sendPointing 返回即三步都做完:正文带「用户指了」,截图槽已落定,这一批已按归属钉住(全收尾才放)
+        // sendPointing 返回即三步都做完:正文带「用户指了」,这一批已按归属钉住(全收尾才放);
+        // 打字那路的图随消息当附件,不再进单格槽(ADR-0049 第三轮真机反馈)
         #expect(said.contains("用户指了") && said.contains("640×400"))
-        #expect(shots.take() == jpeg)
+        #expect(shots.take() == nil)
         #expect(released.isEmpty)
         pins.releaseIfSettled(mainRunning: false, tasksInFlight: false, entriesDrained: true)
         #expect(released == [3])
