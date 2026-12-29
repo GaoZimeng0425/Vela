@@ -95,15 +95,33 @@ struct TodoStoreTests {
         try? FileManager.default.removeItem(at: url)
     }
 
-    @Test("原来权限宽的文件,写一次收紧到 0600(原子替换出来就是 0600)")
+    @Test("原来权限宽的文件,写一次收紧到 0600;账读得进,不会被当坏文件挪走重建")
     func tightensLoosePermissions() throws {
         let url = TestTempRoot.url.appendingPathComponent("todos-\(UUID().uuidString).json")
-        try Data("[]".utf8).write(to: url, options: .atomic)
+        // 预建合法的空账(权限宽):load 读得进,之后的写是对这份文件的真替换——
+        // 若预建的内容读不进,会被挪去 broken-* 再新建,新文件本来就 0600,旧实现回归时照样绿
+        try Data(#"{"version":1,"items":[],"deleted":[],"nextID":1}"#.utf8).write(to: url, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
         let store = TodoFileStore(url: url)
         _ = try store.modify { $0.items.append(item(1)) }
         let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
         #expect(mode == 0o600)
+        #expect(store.read().items.map(\.id) == [1])
+        let aside = url.deletingPathExtension().lastPathComponent + ".broken"
+        let leftovers = (try? FileManager.default.contentsOfDirectory(atPath: TestTempRoot.url.path))?
+            .filter { $0.hasPrefix(aside) } ?? []
+        #expect(leftovers.isEmpty)
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    @Test("建 store 时清掉上次写一半留下的临时文件")
+    func clearsLeftoverTempFiles() throws {
+        let url = TestTempRoot.url.appendingPathComponent("todos-\(UUID().uuidString).json")
+        let leftover = url.deletingLastPathComponent()
+            .appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+        try Data("半截".utf8).write(to: leftover, options: .atomic)
+        _ = TodoFileStore(url: url)
+        #expect(!FileManager.default.fileExists(atPath: leftover.path))
         try? FileManager.default.removeItem(at: url)
     }
 

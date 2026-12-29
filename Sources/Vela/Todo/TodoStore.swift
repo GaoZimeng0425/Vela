@@ -83,6 +83,7 @@ final class TodoFileStore: TodoStoring, @unchecked Sendable {
     init(url: URL, redact: @escaping @Sendable (String) -> String = SecretRedactor.redact) {
         self.url = url
         self.redact = redact
+        RegularFile.removeLeftovers(of: url) // 上次写一半崩在改名前留下的临时文件(照 HookMounting / MCPMounting 的惯例)
         cache = Self.load(url: url)
     }
 
