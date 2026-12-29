@@ -14,6 +14,7 @@ import pathlib
 import re
 import sys
 import urllib.request
+from urllib.parse import urlparse
 
 # (符号名, 字重, 用它的图标档)
 ICONS = [
@@ -61,9 +62,23 @@ OUT = (
 )
 
 
+CDN = "https://cdn.jsdelivr.net/npm/@material-symbols/svg-%d/rounded/%s.svg"
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None                            # 不跟重定向:只认上面写死的这一家(它对这些地址直接回 200)
+
+
 def fetch(symbol: str, weight: int) -> str:
-    url = f"https://cdn.jsdelivr.net/npm/@material-symbols/svg-{weight}/rounded/{symbol}.svg"
-    with urllib.request.urlopen(url, timeout=30) as response:
+    # 名字与字重都是上面 ICONS 里写的:先核一遍再拼地址,地址里带不进别的东西;下载前再核一次协议与域名,只向这一家发
+    if not re.fullmatch(r"[a-z0-9_]+", symbol) or weight not in {w for _, w, _ in ICONS}:
+        sys.exit(f"不认这个图标:{symbol} {weight}")
+    url = CDN % (weight, symbol)
+    parts = urlparse(url)
+    if parts.scheme != "https" or parts.hostname != "cdn.jsdelivr.net":
+        sys.exit(f"不认这个地址:{url}")
+    with urllib.request.build_opener(NoRedirect).open(url, timeout=30) as response:
         return response.read().decode("utf-8")
 
 

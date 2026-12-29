@@ -68,10 +68,14 @@ struct PermissionViewsTests {
         // 选择器开着、发送按钮点不了时也是这个高
         let select = size(PermissionOptionsMenu(options: options, isOpen: .constant(false))).height
         let selectOpen = size(PermissionOptionsMenu(options: options, isOpen: .constant(true))).height
-        let mic = size(VoiceInputButton(voice: voice, meter: .microphone)).height
-        let send = size(ComposerVoiceSendButton(voice: voice, meter: .microphone, canSend: true, sendHint: "发送") {}).height
-        let sendDisabled = size(ComposerVoiceSendButton(voice: voice, meter: .microphone, canSend: false, sendHint: "发送") {}).height
-        for height in [select, selectOpen, mic, send, sendDisabled] {
+        let mic = size(VoiceInputButton(voice: voice)).height
+        let send = size(ComposerVoiceSendButton(voice: voice, canSend: true, sendHint: "发送") {}).height
+        let sendDisabled = size(ComposerVoiceSendButton(voice: voice, canSend: false, sendHint: "发送") {}).height
+        // 录音中:组合按钮换成整粒的停止按钮,审批卡上是圆的一粒,高都不变(DESIGN.md「录音时的光」)
+        let recording = SampleVoiceInput(phase: .recording)
+        let micRecording = size(VoiceInputButton(voice: recording)).height
+        let sendRecording = size(ComposerVoiceSendButton(voice: recording, canSend: true, sendHint: "发送") {}).height
+        for height in [select, selectOpen, mic, micRecording, send, sendDisabled, sendRecording] {
             #expect(height == ChatStyle.controlHeight, "\(height)")
         }
     }

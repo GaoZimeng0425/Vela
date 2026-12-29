@@ -345,7 +345,7 @@ struct ChatView: View {
     // MARK: - 输入卡片
 
     /// 有审批在等时审批卡盖在它上面:它自己隐去(玻璃是半透明的,不隐去两张卡的字会搅在一起),不销毁——
-    /// 草稿、光标、录音都留着(正在录音时审批卡上另出一粒录音胶囊)
+    /// 草稿、光标、录音都留着(正在录音时审批卡上另出一粒停止按钮,卡底亮着同一片光)
     private var inputCard: some View {
         WaitingApprovals(approvals: taskActions.approvals) { waiting in
             inputCard(isCovered: !waiting.isEmpty)
@@ -360,9 +360,9 @@ struct ChatView: View {
 }
 
 /// 输入卡片:输入框,底下一排语音输入、权限档、发送。对话窗口与设置里的「界面预览」画的是同一张
-struct ComposerCard: View {
+struct ComposerCard<V: VoiceInputSource>: View {
     @ObservedObject var input: ChatInputModel
-    let voice: ChatVoiceInput
+    @ObservedObject var voice: V
     let permissions: PermissionOptions?
     var composerMenu: ComposerMenuModel?
     var modelInfo: ComposerModelInfo?
@@ -372,6 +372,8 @@ struct ComposerCard: View {
     let isRunning: Bool
     /// 审批卡盖着
     let isCovered: Bool
+    /// 麦克风电平(默认真麦克风),给卡底上的那片光
+    var voiceLevel: () -> Float = { AudioLevelMeter.microphone.level }
     let onSend: (String, [InputAttachment]) -> Void
     @State private var inputHeight: CGFloat = 26
     /// 输入法正在组字:草稿还是空的,但屏上已经有字了
@@ -401,7 +403,7 @@ struct ComposerCard: View {
                     if let modelInfo { ComposerModelLabel(info: modelInfo) } else { Color.clear.frame(height: 0) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                ComposerVoiceSendButton(voice: voice, meter: .microphone, canSend: canSend,
+                ComposerVoiceSendButton(voice: voice, canSend: canSend,
                                         sendHint: isRunning ? "发送后插进当前这一轮,下一步就处理" : "发送(回车)", send: send)
             }
             .modifier(ClickGrace(id: isCovered, settled: true)) // 刚揭开时:「允许」上连点的第二下别落到「发送」上
@@ -409,6 +411,12 @@ struct ComposerCard: View {
         .padding(.horizontal, ChatStyle.composerInset)
         .padding(.top, ChatStyle.composerTopInset)
         .padding(.bottom, ChatStyle.composerBottomInset)
+        // 录音时的光(DESIGN.md「录音时的光」):亮在卡的底上、玻璃之上、内容之下,铺满整张卡连内边距一起;
+        // 盖着审批卡时这张不亮,由审批卡亮
+        .background {
+            if isGlowing { RecordingGlow(level: voiceLevel).transition(.opacity) }
+        }
+        .stateChangeAnimation(value: isGlowing)
         // 第 2 层(浮在玻璃上的层):系统玻璃,底下压着滚过的消息
         .modifier(RaisedGlassCard())
         .opacity(isCovered ? 0 : 1)
@@ -420,6 +428,9 @@ struct ComposerCard: View {
         // 卡片连四周的空当一起接住点击与拖动(理由同顶栏)
         .contentShape(Rectangle())
     }
+
+    /// 录音中且没被审批卡盖着:光亮在输入卡片的底上;盖着时由审批卡亮
+    private var isGlowing: Bool { voice.phase == .recording && !isCovered }
 
     private var canSend: Bool {
         let hasText = !input.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

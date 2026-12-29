@@ -23,6 +23,9 @@ final class PreviewSamples: ObservableObject {
     let approvals = TaskCardApprover(timeout: .seconds(86_400 * 365)) // 样例不过期
     let input = ChatInputModel()
     let voice: ChatVoiceInput
+    /// 「录音中」的样例:自己的草稿,语音源直接摆在录音中(不占真麦克风、不留挂着的任务)
+    let recordingInput = ChatInputModel()
+    let recordingVoice = SampleVoiceInput(phase: .recording)
     /// 不落盘
     let permissions = PermissionOptions(state: PermissionState())
     let commandMenu: ComposerMenuModel
@@ -36,7 +39,19 @@ final class PreviewSamples: ObservableObject {
                                onText: { _ in }, onError: { _ in })
         commandMenu = Self.makeCommandMenu()
         input.draft = "把昨天那份周报的要点整理出来,发到群里之前先给我看一眼"
+        recordingInput.draft = "把昨天那份周报的要点整理出来"
         pointing.loaded = .pin
+    }
+
+    /// 合成的麦克风电平,给「录音中」的样例:按当前时间算,像说话一样一阵一阵,两阵之间回到 0;
+    /// 确定性,同一时刻读几次都一样
+    nonisolated static func speakingLevel(at date: Date) -> Float {
+        let period = 3.0, burst = 1.3
+        let phase = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period)
+        guard phase < burst else { return 0 }
+        let ramp = Float(min(phase / 0.08, 1)) // 出声起头很快到满
+        let wobble = 0.55 + 0.45 * sin(2 * .pi * phase * 4.3) // 一阵里再起伏几次
+        return ramp * Float(wobble)
     }
 
     /// 在放行中心挂两件(同一件任务的,一前一后),一直挂到这一页没了
@@ -133,6 +148,18 @@ final class PreviewSamples: ObservableObject {
 /// 什么都不做的会话:样例的语音按钮不接真的收音
 private final class IdleMode: SessionMode {
     func run(until release: ReleaseSignal) async {}
+}
+
+/// 预览专用的语音输入:直接摆在给定的相位,点了不动(界面预览的「录音中」样例用)
+@MainActor
+final class SampleVoiceInput: VoiceInputSource {
+    @Published private(set) var phase: ChatVoiceInput.Phase
+
+    init(phase: ChatVoiceInput.Phase) {
+        self.phase = phase
+    }
+
+    func toggle() {}
 }
 
 /// 读得到、写不进的设置:样例里就算有哪个开关真被拨动了,也不改用户的设置

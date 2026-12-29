@@ -7,18 +7,33 @@ import SwiftUI
 struct OnScreenTimeline<Content: View>: View {
     let interval: TimeInterval
     @ViewBuilder let content: (Date) -> Content
-    @State private var isOnScreen = false
     @State private var beat = Date()
 
     var body: some View {
         content(beat)
+            .modifier(OnScreenBeat(interval: interval, isActive: true) { beat = $0 })
+    }
+}
+
+/// 循环节拍的另一副样子:不替视图画内容,只每隔 `interval` 把现在的时间报给 `onBeat`,给要自己存每拍的值的视图用
+/// (录音时的光要把电平平滑了再画,见 RecordingGlow)。什么时候停、醒来对齐哪一拍,都与 OnScreenTimeline 同一份
+struct OnScreenBeat: ViewModifier {
+    let interval: TimeInterval
+    /// 为假时不跑:窗口还在屏上、这一处却不用动了,也不占 CPU
+    let isActive: Bool
+    let onBeat: @MainActor (Date) -> Void
+    @State private var isOnScreen = false
+
+    func body(content: Content) -> some View {
+        content
             .background(WindowVisibilityReader { isOnScreen = $0 }.accessibilityHidden(true))
-            .task(id: isOnScreen) {
-                // 由谁停:窗口看不见(id 变了)、视图撤下,这个任务就被取消
-                while isOnScreen, !Task.isCancelled {
-                    beat = Date()
+            .task(id: isActive && isOnScreen) {
+                // 由谁停:窗口看不见、不用再动(id 变了)、视图撤下,这个任务就被取消
+                while isActive, isOnScreen, !Task.isCancelled {
+                    let now = Date()
+                    onBeat(now)
                     // 醒在间隔的整数倍上:几处动画同一拍,停过再走也不错相位
-                    let late = beat.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: interval)
+                    let late = now.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: interval)
                     try? await Task.sleep(for: .seconds(interval - late))
                 }
             }

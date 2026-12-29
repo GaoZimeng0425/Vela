@@ -23,7 +23,6 @@ struct DesignLiteralScanTests {
     /// 固定色与固定外观的例外:哪个文件、哪条规则、为什么
     private static let exemptions: [(file: String, rule: String, why: String)] = [
         ("Sources/StatusSurface/SurfaceColors.swift", "固定色", "令牌在这里对到两种外观,别处都从它取"),
-        ("Sources/Vela/Chat/VoiceInputButton.swift", "固定色", "声纹条压在录音色上,两种外观都是白的"),
         ("Sources/Vela/Settings/PreviewSettingsPage.swift", "固定外观", "界面预览页首可以把样例换成浅色或深色看"),
         ("Sources/Vela/ImageViewer/ImageViewerCenter.swift", "固定外观", "大图层固定深色:黑底在两种外观下都一样,上面的字要用深色下的那套"),
     ]

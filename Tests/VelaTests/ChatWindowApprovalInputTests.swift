@@ -168,7 +168,7 @@ struct ChatWindowApprovalInputTests {
         }
     }
 
-    @Test("正在录音时来审批:卡上看得到同一粒录音胶囊,点一下停下来识别,审批照旧等着;没在录音时卡上没有")
+    @Test("正在录音时来审批:卡上看得到停止按钮、点一下停下来识别,审批照旧等着;没在录音时卡上没有")
     func recordingStopsFromTheCover() async throws {
         try await runWithVoice { probe, voice in
             await probe.ask("t1")
@@ -181,7 +181,7 @@ struct ChatWindowApprovalInputTests {
             await probe.ask("t2")
             await probe.settles { probe.cover != nil && probe.item("停止录音并识别") != nil }
             let stop = try #require(probe.item("停止录音并识别"))
-            #expect(try #require(probe.cover).contains(stop.frame) && stop.frame.width == VoiceInputButton.recordingWidth)
+            #expect(try #require(probe.cover).contains(stop.frame) && stop.frame.width == ChatStyle.controlHeight) // 那粒现在是圆的
             probe.click(stop)
             await probe.settles { probe.controller.input.draft == "打开日历" && voice.phase == .idle }
             #expect(probe.approvals.pending.map(\.taskID) == ["t2"] && probe.cover != nil)
