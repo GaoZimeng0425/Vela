@@ -79,12 +79,17 @@ struct TypedSaidTests {
         var onGesture: (@MainActor (PointingGesture) -> Void)?
         var onGestureBegan: (@MainActor () -> Void)?
         var onToolbarTap: (@MainActor (PointingTool) -> Void)?
+        var onSelectionRemove: (@MainActor (Int) -> Void)?
         func begin(_ options: PointingBatchOptions) {}
+        func retakeArm(_ options: PointingBatchOptions) {}
         func end(owner: UInt64) {}
         func endToolbar() {}
         func endAll() {}
         func setLoaded(_ tool: PointingTool?) {}
         func show(marker: PointingMarker) {}
+        func remove(_ ordinal: Int) {}
+        func showSelected(_ items: [PointingSelectionItem]) {}
+        func raiseToolbar() {}
         func cancelGesture() {}
     }
 
@@ -106,8 +111,8 @@ struct TypedSaidTests {
             resolve: { _, _ in ResolvedPointing(target: nil, point: .zero, region: region, imageJPEG: jpeg) }),
         screenshots: shots)
         var pointed: PointingInput?
-        controller.onPointed = { _, input in pointed = input }
-        await controller.begin(.init(owner: 3, chrome: false))
+        controller.onPointed = { _, _, input in pointed = input }
+        await controller.begin(.draft(owner: 3))
         controller.arm(.screenshot) // 没装填按下不算手势:先装上
         surface.onGestureBegan?() // 先记「正在做」,手势才被收
         surface.onGesture?(.screenshot(region)) // 一笔截图:查找立即落定(假 resolve)

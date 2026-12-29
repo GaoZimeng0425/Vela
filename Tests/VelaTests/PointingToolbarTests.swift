@@ -10,7 +10,8 @@ import TestWaits
 /// 假面板:记录摆位与呈现,不碰真窗口
 @MainActor
 final class FakeToolbarPanel: ToolbarPaneling {
-    let contentSize: CGSize
+    /// 内容尺寸可变:「已选」行变多、窗随内容长要用
+    var contentSize: CGSize
     var isVisible = false
     private(set) var frames: [NSRect] = []
     private(set) var showCount = 0
@@ -205,6 +206,50 @@ struct PointingToolbarTests {
         toolbar.model.onTap?(.lasso)
         #expect(taps.value == [.pin, .lasso])
     }
+
+    @Test("「已选」行:内容进模型;浮出着按新内容重新量尺寸(窗随内容长);没浮出只记内容")
+    func selectionsUpdateAndResizeVisiblePanel() {
+        let (toolbar, panels) = makeToolbar(size: size)
+        let items = [PointingSelectionItem(ordinal: 1, summary: "button「删除」"),
+                     PointingSelectionItem(ordinal: 2, summary: "截图 30×40")]
+        toolbar.showSelected(items) // 没浮出:只记内容
+        #expect(toolbar.model.selections == items)
+        #expect(panels.value.isEmpty)
+
+        toolbar.layout(beside: NSRect(x: 100, y: 300, width: 400, height: 100), in: visible)
+        toolbar.begin(keyLabels: [:])
+        let bigger = CGSize(width: 220, height: 120)
+        panels.value[0].contentSize = bigger // 假面板按新内容自报尺寸
+        toolbar.showSelected(items)
+        #expect(panels.value[0].frames.last?.size == bigger) // 浮出着:按新内容挪位、量尺寸
+    }
+
+    @Test("「已选」行的 x:模型转给 onRemove")
+    func removeRelayForwardsToOnRemove() {
+        let (toolbar, _) = makeToolbar(size: size)
+        let removes = Box<[Int]>([])
+        toolbar.onRemove = { removes.value.append($0) }
+
+        toolbar.model.onRemove?(3)
+        #expect(removes.value == [3])
+    }
+
+    @Test("refront:浮出着才置前;没浮出、收起了都不动")
+    func refrontOnlyOrdersVisiblePanel() {
+        let (toolbar, panels) = makeToolbar(size: size)
+        toolbar.refront()
+        #expect(panels.value.isEmpty) // 没浮出:面板都不建
+
+        toolbar.layout(beside: NSRect(x: 100, y: 300, width: 400, height: 100), in: visible)
+        toolbar.begin(keyLabels: [:])
+        #expect(panels.value[0].showCount == 1)
+        toolbar.refront()
+        #expect(panels.value[0].showCount == 2) // 浮出着:再置前一次(对话窗口提层后要压得住它)
+
+        toolbar.end()
+        toolbar.refront()
+        #expect(panels.value[0].showCount == 2) // 收起了:不动
+    }
 }
 
 // MARK: - 真面板的配置(建出来断言,不上屏)
@@ -276,5 +321,73 @@ struct PointingToolbarPanelTests {
         let panel = RealToolbarPanel(panel: PointingToolbar.makeRealPanel(contentView: hosting), hosting: hosting)
         #expect(panel.contentSize == hosting.fittingSize)
         #expect(panel.contentSize.width > 0)
+    }
+}
+
+// MARK: - 工具栏跟装填态的锚(PointingSurface 真实现,ADR-0049 真机反馈)
+
+@Suite("PointingSurfaceAnchor", .timeLimit(.minutes(1)))
+@MainActor
+struct PointingSurfaceAnchorTests {
+    private let size = CGSize(width: 120, height: 44)
+    private let panelCard = NSRect(x: 40, y: 500, width: 300, height: 120)
+    private let chatCard = NSRect(x: 200, y: 60, width: 440, height: 580)
+    private let visible = NSRect(x: 0, y: 0, width: 1512, height: 982)
+
+    private final class Panels {
+        var list: [FakeToolbarPanel] = []
+    }
+
+    /// 真实现 + 假面板的工具栏:锚逻辑是生产代码,只有窗是假的
+    private func makeSurface() -> (PointingSurface, Panels) {
+        let panels = Panels()
+        let toolbar = PointingToolbar(makePanel: { _ in
+            let fake = FakeToolbarPanel(contentSize: self.size)
+            panels.list.append(fake)
+            return fake
+        })
+        return (PointingSurface(keyLabels: { [:] }, makeToolbar: { toolbar }), panels)
+    }
+
+    @Test("两个位置源各记各的:对话窗口报位置不把状态浮窗旁的工具栏拉走;换主后切到对话窗口旁")
+    func toolbarFollowsArmingAnchor() {
+        let (surface, panels) = makeSurface()
+        // 对话窗口先报位置(批还没开):只记账,面板不建
+        surface.layout(beside: chatCard, in: visible, from: .chatWindow)
+        #expect(panels.list.isEmpty)
+        // 对话窗口那路开批:浮出在对话窗口旁
+        surface.begin(.draft(owner: 1))
+        let panel = panels.list[0]
+        #expect(panel.isVisible)
+        #expect(panel.frames.last == PointingToolbar.frame(beside: chatCard, in: visible, size: size))
+        // 状态浮窗报位置:工具栏不归它,只记账、不动
+        surface.layout(beside: panelCard, in: visible, from: .statusPanel)
+        #expect(panel.frames.count == 1)
+        // 对话窗口挪了:归它,跟着挪
+        let chatMoved = NSRect(x: 600, y: 60, width: 440, height: 580)
+        surface.layout(beside: chatMoved, in: visible, from: .chatWindow)
+        #expect(panel.frames.count == 2)
+        #expect(panel.frames[1] == PointingToolbar.frame(beside: chatMoved, in: visible, size: size))
+        // 按住说话开批接手装填态:工具栏切回状态浮窗旁
+        surface.begin(.voice(owner: 2))
+        #expect(panel.frames.last == PointingToolbar.frame(beside: panelCard, in: visible, size: size))
+        // 对话窗口那路夺回(同号接手装填态):又切回对话窗口旁
+        surface.retakeArm(.draft(owner: 1))
+        #expect(panel.frames.last == PointingToolbar.frame(beside: chatMoved, in: visible, size: size))
+    }
+
+    @Test("「已选」行与置前经 Surface 转给工具栏")
+    func selectionsAndRaiseRelayToToolbar() {
+        let (surface, panels) = makeSurface()
+        surface.layout(beside: NSRect(x: 200, y: 60, width: 440, height: 580), in: visible, from: .chatWindow)
+        surface.begin(.draft(owner: 1))
+        let panel = panels.list[0]
+        surface.showSelected([PointingSelectionItem(ordinal: 1, summary: "button「删除」")])
+        #expect(panel.frames.count == 2) // 浮出着换内容:重新量尺寸、挪位
+        surface.raiseToolbar()
+        #expect(panel.showCount >= 2) // 置前转发
+        surface.endToolbar()
+        surface.showSelected([]) // 收起了:只记内容,不建面板不挪位
+        #expect(panel.frames.count == 2)
     }
 }

@@ -17,6 +17,8 @@ import SwiftUI
 final class PointingToolbar {
     /// 点了工具栏上的一个工具(装填、换工具、卸下由控制器决定)
     var onTap: (@MainActor (PointingTool) -> Void)?
+    /// 点了「已选」行一处指向的 x(控制器撤那一处)
+    var onRemove: (@MainActor (Int) -> Void)?
 
     /// 界面状态(工具键的图例文字、装填态):面板懒创建后常驻复用(状态浮窗同款,不开新窗),
     /// 这些变化只改模型,SwiftUI 靠观察自己刷新
@@ -43,9 +45,10 @@ final class PointingToolbar {
         relayTap()
     }
 
-    /// 按钮的点击经模型转到这里;模型先于面板存在,接线只做一次
+    /// 按钮与「已选」行的点击经模型转到这里;模型先于面板存在,接线只做一次
     private func relayTap() {
         model.onTap = { [weak self] tool in self?.onTap?(tool) }
+        model.onRemove = { [weak self] ordinal in self?.onRemove?(ordinal) }
     }
 
     /// 浮出。`keyLabels`:每个工具的工具键显示文字(如「⌥1」),印在悬停提示里。
@@ -64,9 +67,24 @@ final class PointingToolbar {
         panel?.orderOut()
     }
 
+    /// 再置前一次(ADR-0049 真机反馈):对话窗口装填中临时提到浮窗级,同一层里后置前者在上面,
+    /// 提层之后要把工具栏再带上,浮条上的按钮才点得到;没浮出时不动
+    func refront() {
+        guard isBegun, panel?.isVisible == true else { return }
+        panel?.orderFrontRegardless()
+    }
+
     /// 装填变了:那个工具亮着;nil = 都不亮
     func setLoaded(_ tool: PointingTool?) {
         model.loaded = tool
+    }
+
+    /// 「已选」行换成这一批攒下的指向(ADR-0049 真机反馈);浮出着就按新内容重新量尺寸、挪位
+    /// (窗随内容长,多了几行不截掉)
+    func showSelected(_ items: [PointingSelectionItem]) {
+        model.selections = items
+        guard isBegun, panel?.isVisible == true else { return }
+        floatOut(ensurePanel())
     }
 
     /// 摆到状态浮窗的玻璃卡旁边。没浮出时只记下位置,浮出时用它(收音开始时浮窗已经摆好了)
@@ -194,8 +212,12 @@ final class PointingToolbarModel {
     var keyLabels: [PointingTool: String] = [:]
     /// 装填着的工具;nil = 都不亮
     var loaded: PointingTool?
+    /// 这一批已指的各处(ADR-0049 真机反馈):「已选」行按它画,序号与屏上记号一致
+    var selections: [PointingSelectionItem] = []
     /// 点了按钮的出口(PointingToolbar 转发给自己的 onTap)
     var onTap: (@MainActor (PointingTool) -> Void)?
+    /// 点了「已选」行一处指向的 x(PointingToolbar 转发给自己的 onRemove)
+    var onRemove: (@MainActor (Int) -> Void)?
 }
 
 /// 工具栏的样子(DESIGN.md):两个胶囊按钮横排在一小块玻璃上——数字用 lead 档,
@@ -205,15 +227,62 @@ struct PointingToolbarView: View {
     let model: PointingToolbarModel
 
     var body: some View {
-        HStack(spacing: DesignTokens.Spacing.xs) {
-            ForEach(PointingTool.allCases, id: \.self) { tool in
-                button(for: tool)
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+            HStack(spacing: DesignTokens.Spacing.xs) {
+                ForEach(PointingTool.allCases, id: \.self) { tool in
+                    button(for: tool)
+                }
             }
+            selectionRow
         }
         .padding(DesignTokens.Spacing.xs)
         // 浮在桌面上的小卡:第 1 层玻璃面,圆角 xl;投影由窗口的系统投影画,卡自己不画
         .modifier(GlassCard(radius: DesignTokens.Radius.xl, castsShadow: false))
     }
+
+    /// 「已选」行(ADR-0049 真机反馈):这一批已指的每一处一条小胶囊,带 x 可单独取消;
+    /// 最多显 4 处,再多写「还有 N 处」(不可点;输入卡片的指向块能取消任意一处)
+    @ViewBuilder
+    private var selectionRow: some View {
+        if !model.selections.isEmpty {
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+                ForEach(model.selections.prefix(Self.maxShown), id: \.ordinal) { item in
+                    HStack(spacing: DesignTokens.Spacing.xs) {
+                        Text("\(item.ordinal)")
+                            .font(DesignTokens.Typography.lead)
+                            .foregroundStyle(SurfaceColors.secondaryText)
+                        Text(item.summary)
+                            .font(DesignTokens.Typography.caption)
+                            .foregroundStyle(SurfaceColors.secondaryText)
+                            .lineLimit(1)
+                        Button {
+                            model.onRemove?(item.ordinal)
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(DesignTokens.Typography.iconSm)
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(SurfaceColors.text, SurfaceColors.Glass.opaque)
+                                .frame(width: Self.removeHit, height: Self.removeHit)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(CapsuleButtonStyle())
+                        .help("撤掉这一处,它不随消息发出")
+                        .accessibilityLabel("移除第 \(item.ordinal) 处指向")
+                    }
+                }
+                if model.selections.count > Self.maxShown {
+                    Text("还有 \(model.selections.count - Self.maxShown) 处")
+                        .font(DesignTokens.Typography.caption)
+                        .foregroundStyle(SurfaceColors.secondaryText)
+                }
+            }
+        }
+    }
+
+    /// 「已选」行最多显几处(再多收进「还有 N 处」;输入卡片的指向块能取消任意一处)
+    private static let maxShown = 4
+    /// 已选行 x 的点击区(与块的移除键同一个尺寸)
+    private static let removeHit: CGFloat = 20
 
     private func button(for tool: PointingTool) -> some View {
         let loaded = model.loaded == tool
@@ -243,13 +312,14 @@ struct PointingToolbarView: View {
         .accessibilityAddTraits(loaded ? .isSelected : [])
     }
 
-    /// 悬停提示写清按了会怎样,带上工具键(DESIGN.md「Voice & Content Strategy」:动词短语、半角标点)
+    /// 悬停提示写清按了会怎样,带上工具键(DESIGN.md「Voice & Content Strategy」:动词短语、半角标点)。
+    /// 装填做完手势不自动卸(2026-12-29 用户定):三件工具都写到「再点一下卸下」
     private func help(for tool: PointingTool) -> String {
         let title = tool.rawValue + (model.keyLabels[tool].map { "(\($0))" } ?? "")
         switch tool {
         case .pin: return "\(title):点一个元素,可以连点几个;再点一下卸下"
-        case .lasso: return "\(title):围着它画一圈,画完自动卸下"
-        case .screenshot: return "\(title):拖一个框截那一块,点一下截整个窗口;截一张自动卸下"
+        case .lasso: return "\(title):围着它画一圈,可以连画几个;再点一下卸下"
+        case .screenshot: return "\(title):拖一个框截那一块,点一下截整个窗口,可以连截几张;再点一下卸下"
         }
     }
 }

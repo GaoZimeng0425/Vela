@@ -49,7 +49,7 @@ struct UtteranceCaptureTests {
 
         func cancel(owner: UInt64) async { log.append("cancel(\(owner))") }
         func settle(owner: UInt64, handedOver: Bool) async { log.append("settle(\(owner),\(handedOver))") }
-        var onPointed: (@MainActor (_ owner: UInt64, _ input: PointingInput) -> Void)?
+        var onPointed: (@MainActor (_ owner: UInt64, _ order: Int, _ input: PointingInput) -> Void)?
     }
 
     /// 发号闭包的替身:从 1 起单调发

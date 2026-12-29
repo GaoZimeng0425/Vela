@@ -51,6 +51,8 @@ final class ChatInputModel: ObservableObject {
     var unloadTool: () -> Void = {}
     /// 交出草稿批(发送时视图在清号之前调;窗口控制器接,ADR-0049)
     var handOverBatch: () -> Void = {}
+    /// 撤掉一块指向时把控制器里那一处也撤掉(窗口控制器接,传的是屏上记号的序号;ADR-0049 真机反馈;没接就只去块)
+    var discardPointing: (Int) -> Void = { _ in }
 
     var isPointingArmed: Bool { armedTool != nil }
 
@@ -60,15 +62,25 @@ final class ChatInputModel: ObservableObject {
         pointingOwner = nextPointingOwner()
     }
 
-    /// 一处指向落定,挂进草稿(只收订阅方按批号滤过的)
-    func addPointed(_ input: PointingInput) {
-        pointed.append(DraftPointing(input: input))
+    /// 一处指向落定,挂进草稿(只收订阅方按批号滤过的);`ordinal` 是屏上记号的序号,
+    /// 块与浮条「已选」行、记号靠它对上,单独取消双向走它(ADR-0049 真机反馈)
+    func addPointed(_ input: PointingInput, ordinal: Int) {
+        pointed.append(DraftPointing(input: input, ordinal: ordinal))
         ScreenReader.announce("已添加第 \(pointed.count) 处指向", priority: .medium)
         if input.imageJPEG != nil { loadPointingThumbnail(of: input) }
     }
 
     func removePointed(_ id: UUID) {
         guard let index = pointed.firstIndex(where: { $0.id == id }) else { return }
+        let ordinal = pointed[index].ordinal // 块去掉之前取好:控制器按序号撤这一处
+        pointed.remove(at: index)
+        ScreenReader.announce("已移除第 \(index + 1) 处指向", priority: .medium)
+        discardPointing(ordinal) // 控制器同一拍把这一处也撤掉(账、屏上记号、浮条「已选」行);回话时块已不在,无重复
+    }
+
+    /// 控制器撤了一处(浮条「已选」行的 x,或指向块的 x 经控制器撤成):草稿把对应的块去掉
+    func removePointedByOrdinal(_ ordinal: Int) {
+        guard let index = pointed.firstIndex(where: { $0.ordinal == ordinal }) else { return }
         pointed.remove(at: index)
         ScreenReader.announce("已移除第 \(index + 1) 处指向", priority: .medium)
     }

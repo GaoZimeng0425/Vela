@@ -79,6 +79,13 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         input.armTool = { [weak self] tool in self?.armDraft(tool) }
         input.unloadTool = { [weak self] in _ = self?.pointing?.unloadIfLoaded() }
         input.handOverBatch = { [weak self] in self?.handOverDraftPointing() }
+        // 指向块的 x:控制器同一拍把这一处也撤掉(账、屏上记号、浮条「已选」行),不然成了幽灵项(ADR-0049 真机反馈)
+        input.discardPointing = { [weak self] ordinal in self?.discardDraftPointing(ordinal) }
+        // 控制器撤了一处(浮条「已选」行的 x,或指向块的 x 撤成):草稿把对应的块去掉
+        pointing?.onPointedRemoved = { [weak self] removedOwner, order in
+            guard let self, removedOwner == self.input.pointingOwner else { return } // 别的批的不收
+            self.input.removePointedByOrdinal(order)
+        }
         pointing?.onArmedChanged = { [weak self] owner, tool in self?.armedChanged(owner: owner, tool: tool) }
         wireViewer()
     }
@@ -174,7 +181,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     // MARK: - 指点(ADR-0049)
 
-    /// 选中一件工具:第一次为草稿装填才开批——领号、开批(不带工具栏与工具键)、订阅落定(只收这一批的号);
+    /// 选中一件工具:第一次为草稿装填才开批——领号、开批(工具栏浮出、工具键不启用)、订阅落定(只收这一批的号);
     /// 之后装填态已归这一批,直接同步换装,不再 begin(同号重开批账,先前钉住的会被提前退掉)。
     /// 装填态被按住说话那路接走过,再选时 begin 只接手装填态(同号幂等),批里攒的指向不动。
     /// 全程同步(开批的身子没有挂起点,照 cancelNow 的先例抽了 beginNow):begin 完才 arm,
@@ -183,11 +190,12 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         guard let pointing else { return }
         input.beginPointingBatchIfNeeded()
         guard let owner = input.pointingOwner else { return }
+        reportToolbarLayout() // 工具栏浮在输入卡片旁:位置先报去(挪窗、改尺寸时也报)
         if !pointing.holdsArming(owner) {
-            pointing.beginNow(.init(owner: owner, chrome: false))
-            pointing.onPointed = { [weak self] pointedOwner, pointedInput in
+            pointing.beginNow(.draft(owner: owner))
+            pointing.onPointed = { [weak self] pointedOwner, order, pointedInput in
                 guard pointedOwner == owner else { return } // 别的批(按住说话)落定的不收
-                self?.input.addPointed(pointedInput)
+                self?.input.addPointed(pointedInput, ordinal: order)
             }
         }
         pointing.arm(tool)
@@ -214,9 +222,22 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         guard let window else { return }
         if input.isPointingArmed {
             window.level = .floating
+            pointing?.raiseToolbar() // 提层后再把工具栏置前一次:同一层里后置前者在上面,浮条才点得到
         } else {
             applyPin(pin.isPinned)
         }
+    }
+
+    // MARK: 工具栏的位置(ADR-0049 真机反馈)
+
+    /// 工具栏的第二个位置源(组装根接到 `PointingSurface`,锚是对话窗口):
+    /// 报输入卡片所在的这扇窗的屏幕矩形与所在屏的可用区域
+    var toolbarLayoutReporter: (@MainActor (_ card: NSRect, _ visible: NSRect) -> Void)?
+
+    /// 工具栏浮在输入卡片旁:开批、挪窗、改尺寸时报一次。窗没建、屏定不下来时不报
+    private func reportToolbarLayout() {
+        guard let window, let visible = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame else { return }
+        toolbarLayoutReporter?(window.frame, visible)
     }
 
     /// 草稿装填期 Esc 的接管与还回:只在「窗口是当前键盘窗口、且装填着」时挂;卸下或失去键盘就还(严格配对、只还一次)
@@ -243,6 +264,13 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         }
         applyArmingLevel()
         syncArmKeys()
+    }
+
+    /// 指向块的 x(ADR-0049 真机反馈):控制器把这一处撤掉(块已在 `removePointed` 里去掉,
+    /// 序号是去块之前取好的);撤成才回 `onPointedRemoved`,那时块已不在,无重复
+    private func discardDraftPointing(_ ordinal: Int) {
+        guard let pointing, let owner = input.pointingOwner else { return }
+        _ = pointing.remove(ordinal, owner: owner)
     }
 
     /// 作废草稿批(「重新开始对话」的两条路都汇到这里):放钉、清块、号置空。
@@ -317,6 +345,15 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     func windowDidBecomeKey(_ notification: Notification) {
         viewer.holdEscape()
         syncArmKeys() // 装填保持着:回来是 key 再接管 Esc
+    }
+
+    /// 挪窗、改尺寸:工具栏跟着输入卡片走(ADR-0049 真机反馈)
+    func windowDidMove(_ notification: Notification) {
+        reportToolbarLayout()
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        reportToolbarLayout()
     }
 
     func windowWillClose(_ notification: Notification) {

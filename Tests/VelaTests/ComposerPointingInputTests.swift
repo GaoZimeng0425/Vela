@@ -36,8 +36,8 @@ struct ComposerPointingInputTests {
         try await withProbe { probe, input, _ in
             let file = TestTempRoot.url.appendingPathComponent("周报.txt")
             input.attachments = [ComposerAttachment(attachment: .init(path: file.path, name: "周报.txt", kind: .file), origin: file.path)]
-            input.addPointed(删除)
-            input.addPointed(截图)
+            input.addPointed(删除, ordinal: 1)
+            input.addPointed(截图, ordinal: 2)
             await probe.settles {
                 probe.item("第 1 处指向:button「删除」") != nil && probe.item("第 2 处指向:截图 640×400") != nil
             }
@@ -57,7 +57,8 @@ struct ComposerPointingInputTests {
         try await withProbe { probe, input, _ in
             let jpeg = try AttachmentSandbox.image()
             input.addPointed(PointingInput(tool: .screenshot, point: .zero, target: nil,
-                                           region: CGRect(x: 0, y: 0, width: 640, height: 400), imageJPEG: jpeg))
+                                           region: CGRect(x: 0, y: 0, width: 640, height: 400), imageJPEG: jpeg),
+                             ordinal: 1)
             await probe.settles { input.pointed.first?.thumbnail != nil }
             #expect(probe.item("第 1 处指向:截图 640×400") != nil)
         }
@@ -67,7 +68,7 @@ struct ComposerPointingInputTests {
     func canSendAndClear() async throws {
         try await withProbe { probe, input, sent in
             input.beginPointingBatchIfNeeded() // 领号(发号器在 withProbe 注入成 7)
-            input.addPointed(删除)
+            input.addPointed(删除, ordinal: 1)
             await probe.settles { probe.item("第 1 处指向:button「删除」") != nil && probe.item("发送")?.isEnabled == false }
             let view = try #require(probe.inputView)
             probe.window.makeFirstResponder(view)
@@ -92,11 +93,11 @@ struct ComposerPointingInputTests {
         input.beginPointingBatchIfNeeded() // 已有号不重领
         #expect(calls == 1 && input.pointingOwner == 9)
         #expect(input.pointingBatch == nil) // 有号没指向:还不是一批
-        input.addPointed(删除)
+        input.addPointed(删除, ordinal: 1)
         #expect(input.pointingBatch == DraftPointingBatch(owner: 9, inputs: [删除]))
         input.removePointed(input.pointed[0].id)
         #expect(input.pointingBatch == nil)
-        input.addPointed(截图)
+        input.addPointed(截图, ordinal: 2)
         input.clearPointing()
         #expect(input.pointingOwner == nil && input.pointed.isEmpty && !input.isPointingArmed)
     }

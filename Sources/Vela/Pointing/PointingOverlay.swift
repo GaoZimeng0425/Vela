@@ -125,6 +125,16 @@ final class PointingOverlay {
         for layer in layers { layer.view.replaceMarkers(markers) }
     }
 
+    /// 撤掉这个序号的记号与它的笔迹(「已选」行的 x,ADR-0049 真机反馈);
+    /// 钉住的元素不在这里放(到这件事做完一起放,口径在控制器)
+    func remove(_ ordinal: Int) {
+        guard let marker = markers.removeValue(forKey: ordinal) else { return }
+        for layer in layers {
+            layer.view.drop(gesture: marker.gesture)
+            layer.view.replaceMarkers(markers)
+        }
+    }
+
     /// 作废正在做的手势:之后的松开鼠标不算数,进行中的笔迹清掉;穿透按当前装填恢复
     func cancelGesture() {
         for layer in layers { layer.view.cancelStroke() }

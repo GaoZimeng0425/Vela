@@ -101,6 +101,8 @@ final class AppEnvironment: ObservableObject {
     let capture: UtteranceCapture
     /// 收音期间的指点(ADR-0019 P2):工具栏、覆盖窗、工具键的调度
     let pointing: PointingController
+    /// 指点的那面(覆盖窗 + 工具栏):存住它,对话窗口那路的工具栏位置才接得进来(ADR-0049 真机反馈)
+    private let pointingSurface: PointingSurface
     /// 停止、重新开始、发文字,以及 Esc 什么时候占着
     let commands: AgentCommands
     /// 状态浮窗按来源排先后:放行 > 收音 > 主 Agent > 空闲
@@ -128,14 +130,21 @@ final class AppEnvironment: ObservableObject {
     /// 设置「模型」页的数据(ADR-0041)
     let modelSettings: ModelSettingsModel
     /// 对话窗口(菜单栏项与全局热键开关)
-    lazy var chatWindow: ChatWindowController = ChatWindowController(
-        feed: chatFeed, voice: chatVoice, clocks: turnClocks, permissions: permissionOptions, taskActions: agents.taskActions,
-        commands: composerCommands, modelInfo: composerModel,
-        attachmentImage: { [sessions] name, session in sessions.imageURL(name: name, session: session) },
-        pointing: pointing, // 草稿批走同一路收指向(ADR-0049):不带工具栏与工具键
-        nextOwner: { [weak self] in self?.agents.pins.nextOwner() ?? 0 }) { [weak self] text, attachments, pointed in
-            self?.sendTyped(text, attachments: attachments, pointed: pointed)
+    lazy var chatWindow: ChatWindowController = {
+        let controller = ChatWindowController(
+            feed: chatFeed, voice: chatVoice, clocks: turnClocks, permissions: permissionOptions, taskActions: agents.taskActions,
+            commands: composerCommands, modelInfo: composerModel,
+            attachmentImage: { [sessions] name, session in sessions.imageURL(name: name, session: session) },
+            pointing: pointing, // 草稿批走同一路收指向(ADR-0049):工具栏浮出、工具键不启用
+            nextOwner: { [weak self] in self?.agents.pins.nextOwner() ?? 0 }) { [weak self] text, attachments, pointed in
+                self?.sendTyped(text, attachments: attachments, pointed: pointed)
+            }
+        // 工具栏的第二个位置源(ADR-0049 真机反馈):对话窗口报输入卡片旁,接到同一个 PointingSurface
+        controller.toolbarLayoutReporter = { [pointingSurface] card, visible in
+            pointingSurface.layout(beside: card, in: visible, from: .chatWindow)
         }
+        return controller
+    }()
 
     /// 输入卡片底排的模型与思考强度:设置页存下后跟着换,在底排选了也存进同一处
     private let composerModel = ComposerModelInfo()
@@ -566,11 +575,15 @@ final class AppEnvironment: ObservableObject {
         }
         // 收音期间的指点(ADR-0019 P2):工具栏浮在状态浮窗旁(浮窗的玻璃卡摆定了就通知它挪),覆盖窗收手势,
         // 工具键按住装填。每一场收音领一个新批号,这一批的指点钉住的元素:话交出去了按归属归 PointingPins 管,
-        // 没交出去由控制器按批当场放掉
+        // 没交出去由控制器按批当场放掉。对话窗口那路的批也浮工具栏(ADR-0049 真机反馈),
+        // 两个位置源各报各的,工具栏跟「装填态归哪一批」的那一方
         let pointingKeys = PointingKeySource()
         pointingKeys.install()
         let pointingSurface = PointingSurface(keyLabels: { pointingKeys.keyLabels })
-        livePanel?.onCardLayout = { [pointingSurface] card, visible in pointingSurface.layout(beside: card, in: visible) }
+        self.pointingSurface = pointingSurface
+        livePanel?.onCardLayout = { [pointingSurface] card, visible in
+            pointingSurface.layout(beside: card, in: visible, from: .statusPanel)
+        }
         let pointing = PointingController(
             surface: pointingSurface, keys: pointingKeys,
             resolver: .live(snapshotter: snapshotter,

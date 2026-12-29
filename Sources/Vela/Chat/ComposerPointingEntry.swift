@@ -8,6 +8,8 @@ import SwiftUI
 struct DraftPointing: Identifiable {
     let id = UUID()
     let input: PointingInput
+    /// 屏上记号的序号:块与浮条「已选」行、记号靠它对上,单独取消双向走它(ADR-0049 真机反馈)
+    let ordinal: Int
     /// 截图指向的缩略图,后台解好再填上
     var thumbnail: NSImage?
 }
@@ -125,7 +127,8 @@ struct PointingChip: View {
             .help("随这条消息一起发给 Vela")
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("第 \(order) 处指向:\(Self.summary(of: item.input))")
-            .modifier(ChipRemoveKey(help: "随这条消息一起发给 Vela", label: "移除第 \(order) 处指向", action: remove))
+            // 块本身的提示是「随这条消息一起发给 Vela」;x 键写它自己的后果
+            .modifier(ChipRemoveKey(help: "移除后这一处不随消息发出", label: "移除第 \(order) 处指向", action: remove))
     }
 
     @ViewBuilder

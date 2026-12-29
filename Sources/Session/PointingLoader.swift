@@ -61,14 +61,12 @@ public struct PointingLoader: Equatable, Sendable {
         return true
     }
 
-    /// 手势做完,`tool` 是开始时装填着的那个。圈选画完一圈、截图截完一张就卸(两路都卸,键还按着也算卸了:
-    /// 要再做一处得再按一次);图钉留着——工具栏点的、按住工具键的都能连点几个,前者再点一下卸,后者松键卸
+    /// 手势做完,`tool` 是开始时装填着的那个。装填保持(2026-12-29 用户定「使用一次工具不消失,可以连续使用」,
+    /// 两路统一):图钉、圈选、截图做完都留着,直到用户自己卸——工具栏再点一下、Esc、发送、收音结束;
+    /// 按住工具键的那一路松键即卸,不受这里影响。原先圈选、截图做完自动卸(ADR-0019 的历史实施记录里记着)
     public mutating func gestureEnded(with tool: PointingTool) {
         guard gesturing else { return }
         gesturing = false
-        guard tool == .lasso || tool == .screenshot else { return }
-        sticky = nil
-        held.removeAll { $0 == tool }
     }
 
     /// 手势作废(Esc、会话结束):什么都不卸,装填照旧,由调用方接着处理

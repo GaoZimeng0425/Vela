@@ -305,8 +305,9 @@ struct ChatWindowComposerRowTests {
             #expect(await probe.settles { rows.allSatisfy { probe.item($0) != nil } }, "\(probe.items.map(\.text))")
             try await probe.clickWhenReady("图钉, 点一下,知道要指的是哪个控件时用")
             #expect(await probe.settles { probe.controller.input.armedTool == .pin && probe.controller.input.pointingOwner == 7 })
-            #expect(surface.log.contains("begin(7,chrome=false)"), "\(surface.log.joined())") // 对话窗口那路不带工具栏
+            #expect(surface.log.contains("begin(7,toolbar=on,keys=off)"), "\(surface.log.joined())") // 对话窗口那路:工具栏浮出、工具键不上
             #expect(probe.window.level == .floating) // 装填时临时提到覆盖窗之上
+            #expect(surface.log.contains("raiseToolbar")) // 提层之后工具栏再置前一次,浮条才压得住窗口
             try await probe.clickWhenReady("指点") // 装填中再点 = 卸下
             #expect(await probe.settles { probe.controller.input.armedTool == nil && probe.window.level == .normal })
             #expect(dropped.isEmpty) // 卸下不放钉:钉到这件事做完
@@ -328,7 +329,8 @@ struct ChatWindowComposerRowTests {
             try await probe.clickWhenReady("圈选, 围着它画一圈,说不清是哪个控件时用")
             #expect(await probe.settles { controller.input.armedTool == .lasso })
             controller.input.addPointed(PointingInput(tool: .pin, point: .zero,
-                                                      target: PointedElement(ref: "e1", role: "AXButton", label: "删除", appName: "备忘录")))
+                                                      target: PointedElement(ref: "e1", role: "AXButton", label: "删除", appName: "备忘录")),
+                                        ordinal: 1)
             await probe.settles { probe.item("第 1 处指向:button「删除」") != nil }
             // 「重新开始对话」两条路(菜单与 /new)汇到 AppEnvironment.startOverAgent,开头作废草稿批(接线见该函数)
             await controller.discardDraftPointing()
@@ -430,7 +432,7 @@ struct ChatWindowComposerRowTests {
             try await probe.clickWhenReady("指点") // 开下拉
             try await probe.clickWhenReady("截图, 拖个框或点一下窗口,想让 Vela 看这块画面时用")
             #expect(await probe.settles { input.armedTool == .screenshot })
-            #expect(surface.log.filter { $0.hasPrefix("begin(") } == ["begin(7,chrome=false)"]) // 换工具没再 begin
+            #expect(surface.log.filter { $0.hasPrefix("begin(") } == ["begin(7,toolbar=on,keys=off)"]) // 换工具没再 begin
             gesture(surface, .screenshot(CGRect(x: 0, y: 0, width: 30, height: 40)))
             #expect(await probe.settles { input.pointed.count == 2 && probe.item("第 2 处指向:截图 30×40") != nil })
             // 发送:正文「用户指了」两处、图钉那处在前;先前钉的没在发送这一刻被退掉
@@ -453,6 +455,35 @@ struct ChatWindowComposerRowTests {
             #expect(surface.log.contains("loaded=0") && surface.log.contains("end(7)") && surface.log.contains("endAll"),
                     "\(surface.log.joined())") // 发送后卸装填、记号清掉、覆盖窗整体收走
             #expect(surface.markers.isEmpty)
+        }
+    }
+
+    @Test("单独取消双向通:浮条已选行的 x 撤掉指向块;指向块的 x 撤掉控制器那一处(记号与已选行跟着走)")
+    func selectionRemovalSyncsBothWays() async throws {
+        let surface = PointingControllerTests.Surface()
+        var dropped: [UInt64] = []
+        let pointing = fakePointing(surface, drop: { dropped.append($0) })
+        try await ChatWindowApprovalProbe.run(pointing: pointing, nextOwner: { 7 }) { probe in
+            let input = probe.controller.input
+            // 图钉钉一处:块上草稿、号 7、序号 1(屏上记号的那个数);「已选」行跟着报
+            try await probe.clickWhenReady("指点")
+            try await probe.clickWhenReady("图钉, 点一下,知道要指的是哪个控件时用")
+            #expect(await probe.settles { input.armedTool == .pin })
+            gesture(surface, .pin(CGPoint(x: 15, y: 25)))
+            #expect(await probe.settles { input.pointed.count == 1 && input.pointed[0].ordinal == 1 })
+            #expect(surface.selections.last?.map(\.ordinal) == [1])
+            // 浮条「已选」行的 x:控制器撤这一处,指向块跟着消失
+            surface.onSelectionRemove?(1)
+            #expect(await probe.settles { input.pointed.isEmpty && probe.item("第 1 处指向") == nil })
+            #expect(surface.markers.isEmpty && surface.selections.last?.isEmpty == true)
+            // 指向块的 x:控制器同一拍撤掉那一处,记号与「已选」行同走
+            gesture(surface, .pin(CGPoint(x: 30, y: 40))) // 第二处,序号 2
+            #expect(await probe.settles { input.pointed.count == 1 && input.pointed[0].ordinal == 2 })
+            input.removePointed(input.pointed[0].id)
+            #expect(await probe.settles {
+                input.pointed.isEmpty && surface.markers.isEmpty && surface.selections.last?.isEmpty == true
+            })
+            #expect(dropped.isEmpty) // 撤不单独解钉:到这件事做完一起放
         }
     }
 
