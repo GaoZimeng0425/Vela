@@ -24,10 +24,12 @@ struct MemoryHistoryToolsTests {
         HistorySearch(url: temp("idx-\(UUID().uuidString).sqlite"), store: store, sessions: sessions)
     }
 
+    /// `now` 默认现取(与线上 `MemoryAccess.now` 同一个默认)。冻在造工具那一刻的话,之后才写的笔记、会话一旦跨过一秒,
+    /// 时刻就晚于「现在」,按词搜的时间范围把它们筛掉(笔记日期落盘截到整秒,只有同一秒内才碰巧过)
     private func makeTools(_ board: TaskLedger = TaskLedger(), store: MemoryStore, sessions: AgentSessions? = nil,
-                           now: Date = Date(), history: HistorySearch? = nil) -> MainAgentTools {
+                           now: @escaping @Sendable () -> Date = Date.init, history: HistorySearch? = nil) -> MainAgentTools {
         MainAgentTools(kinds: [(id: "desktop", summary: "操作电脑")], board: board, port: nil,
-                       memory: MemoryAccess(store: store, sessions: sessions, history: history, now: { now }))
+                       memory: MemoryAccess(store: store, sessions: sessions, history: history, now: now))
     }
 
     private func run(_ tools: MainAgentTools, _ name: String, _ args: [String: String]) async throws -> ToolResult {
@@ -208,7 +210,8 @@ struct MemoryHistoryToolsTests {
         try store.saveNote(MemoryNote(text: "把周报发给老王,抄送我", ledgerSeq: 2, inputID: "event:2", savedAt: Date()))
         let notes = try await search(tools, ["query": "周报", "kind": "note"])
         let noteLines = notes.split(separator: "\n").map(String.init)
-        #expect(noteLines.count == 2)
+        // 条数不对就停在这里:接着硬取第 2 行会把整个测试进程带崩,后面的套件全没了
+        try #require(noteLines.count == 2)
         #expect(noteLines[0].hasPrefix("记忆 · n-") && noteLines[0].contains("笔记:") && noteLines[0].contains("周报发给老王"))
         #expect(noteLines[1].hasPrefix("按编号取正文"))
         #expect(try await run(tools, MainAgentTools.searchToolName, ["query": "周报", "kind": "xx"]).ok == false)
@@ -231,13 +234,13 @@ struct MemoryHistoryToolsTests {
                                           outcome: .completed, endedAt: day(3)))
         try store.archiveTask(TaskArchive(taskID: "t-ancient", kind: "files", instruction: "清理很久以前的",
                                           outcome: .completed, endedAt: day(60)))
-        let tools = makeTools(store: store, now: now)
+        let tools = makeTools(store: store, now: { now })
         let list = try await search(tools, ["from": MainAgentTools.day(day(70)), "to": MainAgentTools.day(day(1))])
         #expect(list.contains("记忆候选(") && list.contains("记忆 · t-scan ") && list.contains("记忆 · t-ancient "))
         #expect(try await run(tools, MainAgentTools.searchToolName, ["from": "2026-13-01"]).ok == false)
         #expect(try await run(tools, MainAgentTools.searchToolName, ["from": "2026-12-14", "to": "2026-12-01"]).ok == false)
         #expect(try await run(tools, MainAgentTools.searchToolName, ["kind": "note"]).ok == false)
-        #expect(try await search(makeTools(store: MemoryStore(directory: temp("empty")), now: now),
+        #expect(try await search(makeTools(store: MemoryStore(directory: temp("empty")), now: { now }),
                                  ["from": MainAgentTools.day(day(3))]).hasPrefix("查无"))
     }
 
@@ -285,8 +288,8 @@ struct MemoryHistoryToolsTests {
         // 取料探针:活会话的料在、已是占位符
         let probed = await sessions.searchableEntries(of: "20261229-110000-bbbbbb")
         #expect(probed?.contains(where: { $0.text.contains("记住这段") && !$0.text.contains("Hunter22abc") }) == true)
-        // to 显式给今天:活会话的事件时刻晚于 makeTools 固化的 now(线上 now 每次现取,不会有这条缝)
-        let found = try await search(tools, ["query": "记住这段", "to": MainAgentTools.day(Date())])
+        // 「现在」现取(与线上一样):活会话的事件时刻早于搜索时的现在,不用另给时间范围
+        let found = try await search(tools, ["query": "记住这段"])
         #expect(found.contains("原文 · ") && found.contains("记住这段") && !found.contains("Hunter22abc"))
         let indexURL = try #require(history.indexURL)
         var data = try Data(contentsOf: indexURL)
