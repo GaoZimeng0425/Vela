@@ -1,4 +1,5 @@
 import AppKit
+import Session
 import StatusSurface
 import SwiftUI
 
@@ -33,6 +34,66 @@ final class ChatInputModel: ObservableObject {
     var canAccept: () -> Bool = { true }
     /// 打开选文件的面板(窗口控制器接)
     var pickFiles: () -> Void = {}
+
+    // MARK: 指向(对话窗口的入口,ADR-0049)
+
+    /// 攒下的指向(指向块;显示序号按数组下标 + 1)
+    @Published private(set) var pointed: [DraftPointing] = []
+    /// 这一批的号:第一次为草稿装填时领(`nextPointingOwner`),不是第一处指向落定时
+    @Published private(set) var pointingOwner: UInt64?
+    /// 装填着的工具;nil = 没装填(`PointingController.onArmedChanged` 驱动,窗口控制器落在这里)
+    @Published var armedTool: PointingTool?
+    /// 领批号(组装根接 `PointingPins.nextOwner()`;测试换掉)
+    var nextPointingOwner: () -> UInt64 = { 0 }
+    /// 选中一件工具(窗口控制器接:开批、订阅、装填;视图不直接碰 `PointingController`)
+    var armTool: (PointingTool) -> Void = { _ in }
+    /// 卸下(窗口控制器接)
+    var unloadTool: () -> Void = {}
+
+    var isPointingArmed: Bool { armedTool != nil }
+
+    /// 还没有这一批的号时领一个:第一次为草稿装填时领
+    func beginPointingBatchIfNeeded() {
+        guard pointingOwner == nil else { return }
+        pointingOwner = nextPointingOwner()
+    }
+
+    /// 一处指向落定,挂进草稿(只收订阅方按批号滤过的)
+    func addPointed(_ input: PointingInput) {
+        pointed.append(DraftPointing(input: input))
+        ScreenReader.announce("已添加第 \(pointed.count) 处指向", priority: .medium)
+        if input.imageJPEG != nil { loadPointingThumbnail(of: input) }
+    }
+
+    func removePointed(_ id: UUID) {
+        guard let index = pointed.firstIndex(where: { $0.id == id }) else { return }
+        pointed.remove(at: index)
+        ScreenReader.announce("已移除第 \(index + 1) 处指向", priority: .medium)
+    }
+
+    /// 随这条输入一起交出的一批(号 + 全部指向);没有指向返回 nil
+    var pointingBatch: DraftPointingBatch? {
+        guard let pointingOwner, !pointed.isEmpty else { return nil }
+        return DraftPointingBatch(owner: pointingOwner, inputs: pointed.map(\.input))
+    }
+
+    /// 发送即清(与附件同口径):块清空、号置空;「重新开始对话」的作废也用它收尾
+    func clearPointing() {
+        pointed = []
+        pointingOwner = nil
+        armedTool = nil
+    }
+
+    /// 截图指向的缩略图(后台解,别卡主线程;同附件的做法)
+    private func loadPointingThumbnail(of input: PointingInput) {
+        let id = pointed.last?.id
+        Task { [weak self] in
+            guard let jpeg = input.imageJPEG,
+                  let image = await Task.detached(operation: { NSImage(data: jpeg) }).value else { return }
+            guard let self, let index = pointed.firstIndex(where: { $0.id == id }) else { return }
+            pointed[index].thumbnail = image
+        }
+    }
 
     init(store: AttachmentStore = .standard) {
         self.store = store

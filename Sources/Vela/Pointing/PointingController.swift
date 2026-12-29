@@ -73,6 +73,7 @@ final class PointingController: PointingCollecting {
     func begin(_ options: PointingBatchOptions) async {
         target = options.owner
         loader.reset() // 接手装填态:上一批装着的工具不带过来
+        onArmedChanged?(options.owner, nil) // 装填态跟着换主:对话框那路靠它把按钮退回未装填
         batches[options.owner] = Batch()
         screenshots?.clear() // 上一批的图没人取(没引发观察):清掉,不带进这一批
         surface.begin(options)
@@ -89,6 +90,7 @@ final class PointingController: PointingCollecting {
             surface.setLoaded(nil)
             surface.endToolbar()
             keys.setActive(false)
+            onArmedChanged?(nil, nil) // 装填态跟着这一批收走
         }
         // 在途的查找各带预算;等它们落定,这一批的指点才齐(收集还开着,落定的照收)
         let waiting = batch.pending
@@ -113,6 +115,7 @@ final class PointingController: PointingCollecting {
             surface.setLoaded(nil)
             surface.endToolbar()
             keys.setActive(false)
+            onArmedChanged?(nil, nil) // 装填态跟着这一批作废
         }
         batch.collecting = false
         batch.pending = [] // 在途的查找结果到了也不再收(账已摘走)
@@ -123,6 +126,12 @@ final class PointingController: PointingCollecting {
     }
 
     func settle(owner: UInt64, handedOver: Bool) async {
+        settleNow(owner: owner, handedOver: handedOver)
+    }
+
+    /// 同步的交出口(ADR-0049):打字那路的发送链是同步的,「hold → 交出 → 事件进 hub」的次序不能靠 Task 的调度顺序,
+    /// 交出(截图槽落定、钉的归属移交或放掉)在这里一步做完;语音那路的 `settle` 也走它
+    func settleNow(owner: UInt64, handedOver: Bool) {
         guard let batch = batches.removeValue(forKey: owner) else { return } // cancel 过的、没开过的:不动
         if handedOver {
             // 截的区域图这时候才交给传感器(ADR-0019 P3):图必须是手势那一刻的屏幕,所以取图在手势那步做,
@@ -154,7 +163,15 @@ final class PointingController: PointingCollecting {
         return true
     }
 
-    // MARK: - 装填的两路
+    // MARK: - 装填的三路(工具栏、工具键、对话窗口的入口)
+
+    /// 装填一件工具(ADR-0049):对话窗口那路的入口。装填、换工具、卸下由装填状态机决定,与工具栏点按同一路;
+    /// 开批(`begin`)之后才有效。圈选画完一圈、截图截完一张自动卸下,`onArmedChanged` 跟着报
+    func arm(_ tool: PointingTool) {
+        guard target != nil else { return }
+        loader.toolbarTapped(tool)
+        apply()
+    }
 
     private func toolbarTapped(_ tool: PointingTool) {
         guard target != nil else { return }
@@ -176,6 +193,7 @@ final class PointingController: PointingCollecting {
 
     private func apply() {
         surface.setLoaded(loader.loaded?.tool)
+        onArmedChanged?(target, loader.loaded?.tool)
     }
 
     // MARK: - 手势
@@ -226,6 +244,10 @@ final class PointingController: PointingCollecting {
     /// 每一处指向的查找落定后报一次(对话窗口那路订阅它,把认出的元素即时挂进正在组织的输入);
     /// 按住说话那路不订阅,继续用 `finish(owner:)` 的返回值
     var onPointed: (@MainActor (_ owner: UInt64, _ input: PointingInput) -> Void)?
+
+    /// 装填态变化:装填归哪一批、装填着什么工具(nil = 没装填)。对话窗口靠它刷新按钮的「正选中着」与临时层级;
+    /// 按住说话那路的工具键装填也会触发,所以要带 owner(ADR-0049)
+    var onArmedChanged: (@MainActor (_ owner: UInt64?, _ tool: PointingTool?) -> Void)?
 }
 
 extension PointingController.Resolver {

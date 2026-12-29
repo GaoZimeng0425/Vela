@@ -18,7 +18,7 @@ struct ComposerAttachmentAssemblyTests {
     @Test("还在等附件:回车与发送键都发不出去,草稿和附件都在")
     func pendingBlocksSend() async throws {
         let sent = Sent()
-        try await ChatWindowApprovalProbe.run(onSend: { text, _ in sent.all.append(text) }) { probe in
+        try await ChatWindowApprovalProbe.run(onSend: { text, _, _ in sent.all.append(text) }) { probe in
             let input = probe.controller.input
             await probe.settles { probe.inputView != nil }
             let view = try #require(probe.inputView)

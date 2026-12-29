@@ -183,7 +183,7 @@ struct ImageViewerWindowTests {
             let controller = ChatWindowController(feed: feed, voice: ChatWindowFixture.makeVoice(),
                                                   pinDefaults: UserDefaults(suiteName: suite)!,
                                                   store: ChatWindowFixture.sandboxStore(),
-                                                  attachmentImage: { _, _ in stored }, onSend: { _, _ in })
+                                                  attachmentImage: { _, _ in stored }, onSend: { _, _, _ in })
             var revealed: [URL] = []
             controller.gallery.show = { revealed.append($0) }
             controller.viewer.reducesMotion = { true }

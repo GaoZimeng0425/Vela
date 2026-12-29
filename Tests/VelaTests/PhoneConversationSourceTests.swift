@@ -396,10 +396,10 @@ struct PhoneConversationSourceTests {
     @Test("对话窗口接的是注入的共享计时对象(窗口与适配器同一份)")
     func windowSharesClocks() {
         let monitor = TurnClockMonitor()
-        let controller = ChatWindowController(feed: ChatFeed(), voice: makeVoice(), clocks: monitor) { _, _ in }
+        let controller = ChatWindowController(feed: ChatFeed(), voice: makeVoice(), clocks: monitor) { _, _, _ in }
         #expect(controller.clocks === monitor)
         // 没接(测试构造)自己造一份,不看着列表
-        let plain = ChatWindowController(feed: ChatFeed(), voice: makeVoice()) { _, _ in }
+        let plain = ChatWindowController(feed: ChatFeed(), voice: makeVoice()) { _, _, _ in }
         #expect(plain.clocks !== monitor)
     }
 

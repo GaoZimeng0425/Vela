@@ -111,7 +111,7 @@ struct AttachmentSendTests {
         entries.open()
         let store = box.store
         rig.port.attachmentsRoot = store.root
-        try await ChatWindowApprovalProbe.run(feed: rig.feed, onSend: { text, attachments in
+        try await ChatWindowApprovalProbe.run(feed: rig.feed, onSend: { text, attachments, _ in
             entries.sendTyped(text, attachments: attachments, store: store, altered: { redact($0) != $0 })
         }, { probe in
             await probe.settles { probe.inputView != nil }

@@ -9,11 +9,15 @@ import SwiftUI
 @MainActor
 final class ChatWindowController: NSObject, NSWindowDelegate {
     private let feed: ChatFeed
-    private let onSend: (String, [InputAttachment]) -> Void
+    private let onSend: (String, [InputAttachment], DraftPointingBatch?) -> Void
     private let voice: ChatVoiceInput
     private var window: NSWindow?
     /// 草稿(发送失败时还回输入框)
     let input: ChatInputModel
+    /// 收指向的那一路(ADR-0049):草稿批走它开批、装填、订阅落定;nil = 没接(测试、界面预览),按钮只出不下
+    private let pointing: PointingController?
+    /// 草稿装填期的 Esc:卸下并吞掉;装填期间让出会话期的 Esc(严格配对)
+    private let armKeys = ArmEscapeKeys()
     /// 选文件面板开着时让出全局的 Esc(不让的话面板收不到,按下去反而打断了 Agent)
     var yieldEscape: (Bool) -> Void = { $0 ? SessionEscape.beginYield() : SessionEscape.endYield() }
     /// 让用户选文件,回话带选中的几个,nil = 取消。测试一律换掉:NSOpenPanel 一建出来就连系统的面板服务,
@@ -45,7 +49,8 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
          commands: ComposerCommandActions = .inert, store: AttachmentStore = .standard,
          modelInfo: ComposerModelInfo? = nil,
          attachmentImage: @escaping (String, String) -> URL? = { _, _ in nil },
-         onSend: @escaping (String, [InputAttachment]) -> Void) {
+         pointing: PointingController? = nil, nextOwner: @escaping @MainActor () -> UInt64 = { 0 },
+         onSend: @escaping (String, [InputAttachment], DraftPointingBatch?) -> Void) {
         self.attachmentImage = attachmentImage
         self.feed = feed
         self.input = ChatInputModel(store: store)
@@ -54,6 +59,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         self.permissions = permissions
         self.modelInfo = modelInfo
         self.taskActions = taskActions
+        self.pointing = pointing
         self.pin = ChatPinModel(defaults: pinDefaults) // 自己造:一个开关只归这一扇窗口
         self.onSend = onSend
         self.composerMenu = ComposerMenuModel(actions: commands)
@@ -69,6 +75,10 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
             approvals?.pending.isEmpty != false && viewer?.isPresented != true
         }
         input.pickFiles = { [weak self] in self?.pickAttachments() }
+        input.nextPointingOwner = nextOwner // 第一次为草稿装填时领(ADR-0049)
+        input.armTool = { [weak self] tool in self?.armDraft(tool) }
+        input.unloadTool = { [weak self] in _ = self?.pointing?.unloadIfLoaded() }
+        pointing?.onArmedChanged = { [weak self] owner, tool in self?.armedChanged(owner: owner, tool: tool) }
         wireViewer()
     }
 
@@ -161,6 +171,68 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         focusInput()
     }
 
+    // MARK: - 指点(ADR-0049)
+
+    /// 选中一件工具:草稿批还没开就开——领号、开批(不带工具栏与工具键)、订阅落定(只收这一批的号),再装填。
+    /// 录音中入口照常可用:开批会把按住说话那路的装填态接过来(同一时刻至多一个)
+    private func armDraft(_ tool: PointingTool) {
+        guard let pointing else { return }
+        input.beginPointingBatchIfNeeded()
+        guard let owner = input.pointingOwner else { return }
+        Task { @MainActor [weak self, pointing] in
+            await pointing.begin(.init(owner: owner, chrome: false))
+            pointing.onPointed = { [weak self] pointedOwner, pointedInput in
+                guard pointedOwner == owner else { return } // 别的批(按住说话)落定的不收
+                self?.input.addPointed(pointedInput)
+            }
+            pointing.arm(tool)
+        }
+    }
+
+    /// 装填态变了:草稿批装填着 → 按钮正选中、对话窗口临时提到覆盖窗之上(覆盖窗是浮窗级减一,
+    /// 不提的话装填时鼠标事件被覆盖窗接走、这粒按钮点不到);卸下恢复原层级(置顶的回 pinnedLevel,没置顶的回 .normal)。
+    /// 号为 nil 的卸下也认:这一批被收走或作废时号已摘。别的批(按住说话)装填不碰对话窗口
+    private func armedChanged(owner: UInt64?, tool: PointingTool?) {
+        if let owner, owner == input.pointingOwner {
+            input.armedTool = tool
+        } else if owner == nil, tool == nil, input.armedTool != nil {
+            input.armedTool = nil
+        } else {
+            return
+        }
+        applyArmingLevel()
+        syncArmKeys()
+    }
+
+    /// 装填着提到 `.floating`(在覆盖窗之上),卸下走现有的 `applyPin` 恢复
+    private func applyArmingLevel() {
+        guard let window else { return }
+        if input.isPointingArmed {
+            window.level = .floating
+        } else {
+            applyPin(pin.isPinned)
+        }
+    }
+
+    /// 草稿装填期 Esc 的接管与还回:只在「窗口是当前键盘窗口、且装填着」时挂;卸下或失去键盘就还(严格配对、只还一次)
+    private func syncArmKeys() {
+        if input.isPointingArmed, window?.isKeyWindow == true {
+            armKeys.install { [weak self] in _ = self?.pointing?.unloadIfLoaded() }
+        } else {
+            armKeys.remove()
+        }
+    }
+
+    /// 作废草稿批(「重新开始对话」的两条路都汇到这里):放钉、清块、号置空。
+    /// 关窗不清(草稿本就不存盘,重启自然丢)
+    func discardDraftPointing() async {
+        guard let owner = input.pointingOwner else { return }
+        await pointing?.cancel(owner: owner)
+        input.clearPointing()
+        applyArmingLevel() // cancel 里装填态已随批收走,层级在这里兜底恢复
+        syncArmKeys()
+    }
+
     /// 建窗并记住(已经建过就返回那一扇)。内部可见是给测试:不调 show() 窗口不上屏,查得到层级与桌面规则。
     func makeWindow() -> NSWindow {
         if let existing = window { return existing }
@@ -213,13 +285,15 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     private static let autosaveName = "VelaChatWindow"
 
-    /// 切去别的应用或窗口:大图让着的全局 Esc 先还回去,在别处按得动打断
+    /// 切去别的应用或窗口:大图让着的全局 Esc 先还回去,在别处按得动打断;草稿装填期的 Esc 同理还回(装填保持)
     func windowDidResignKey(_ notification: Notification) {
         viewer.releaseEscape()
+        armKeys.remove()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
         viewer.holdEscape()
+        syncArmKeys() // 装填保持着:回来是 key 再接管 Esc
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -230,6 +304,33 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         voice.discard() // 录音中关窗 = 作废,别让麦克风在看不见的地方开着
         SettingsWindow.follow(.normal) // 置顶的走了,设置窗口不再浮在别的应用上面
         AppWindows.restoreAccessoryIfNoWindows()
+    }
+}
+
+/// 草稿装填期的 Esc(ADR-0049,仿 SelectorMenuKeys):本地 .keyDown 监视器,Esc → 卸下并吞掉。
+/// 装填期间让出会话期的 Esc——它是全局热键,会先把 Esc 截走,本地监视器收不到;
+/// install / remove 严格配对(remove 有监视器才还,只还一次)。装填不去抢别的软件的 Esc
+/// (`AgentCommands.claimsEscape` 不动):别的应用是 key 时这里根本没挂
+@MainActor
+final class ArmEscapeKeys {
+    private var monitor: Any?
+
+    func install(_ handle: @escaping @MainActor () -> Void) {
+        remove()
+        SessionEscape.beginYield()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.keyCode == 53 else { return event } // 53 = Esc
+            MainActor.assumeIsolated { handle() }
+            return nil // 卸下的那一下不再往下发
+        }
+    }
+
+    func remove() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            SessionEscape.endYield()
+        }
+        monitor = nil
     }
 }
 

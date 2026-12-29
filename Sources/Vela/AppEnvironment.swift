@@ -131,8 +131,10 @@ final class AppEnvironment: ObservableObject {
     lazy var chatWindow: ChatWindowController = ChatWindowController(
         feed: chatFeed, voice: chatVoice, clocks: turnClocks, permissions: permissionOptions, taskActions: agents.taskActions,
         commands: composerCommands, modelInfo: composerModel,
-        attachmentImage: { [sessions] name, session in sessions.imageURL(name: name, session: session) }) { [weak self] text, attachments in
-            self?.sendTyped(text, attachments: attachments)
+        attachmentImage: { [sessions] name, session in sessions.imageURL(name: name, session: session) },
+        pointing: pointing, // 草稿批走同一路收指向(ADR-0049):不带工具栏与工具键
+        nextOwner: { [weak self] in self?.agents.pins.nextOwner() ?? 0 }) { [weak self] text, attachments, pointed in
+            self?.sendTyped(text, attachments: attachments, pointed: pointed)
         }
 
     /// 输入卡片底排的模型与思考强度:设置页存下后跟着换,在底排选了也存进同一处
@@ -731,9 +733,23 @@ final class AppEnvironment: ObservableObject {
 
     // MARK: - 对话窗口
 
-    /// 对话窗口发来的文字(见 `InputEntries.sendTyped`)
-    func sendTyped(_ text: String, attachments: [InputAttachment] = []) {
-        agents.entries.sendTyped(text, attachments: attachments, altered: pathAltered)
+    /// 对话窗口发来的文字(见 `InputEntries.sendTyped`);带指向时正文写「用户指了」(ADR-0049)
+    func sendTyped(_ text: String, attachments: [InputAttachment] = [], pointed: DraftPointingBatch? = nil) {
+        var said: String?
+        if let pointed, !pointed.inputs.isEmpty {
+            said = Self.sendPointing(pointed, transcript: text, pins: agents.pins, pointing: pointing)
+        }
+        agents.entries.sendTyped(text, attachments: attachments, said: said, altered: pathAltered)
+    }
+
+    /// 打字那路带指向的交出次序(ADR-0049):先钉住这一批,再**同步**交出——`settle` 是 async 而发送链是同步的,
+    /// 「hold → 交出 → 事件进 hub」不能靠 Task 的调度顺序;截图槽在交出这一步落定,最后给正文。
+    /// 单独成一个函数:调用序有测试盯着
+    @MainActor static func sendPointing(_ pointed: DraftPointingBatch, transcript: String,
+                                        pins: PointingPins, pointing: PointingController) -> String {
+        pins.hold(owner: pointed.owner, pointedCount: pointed.inputs.count)
+        pointing.settleNow(owner: pointed.owner, handedOver: true)
+        return PointingMessage.render(transcript: transcript, pointed: pointed.inputs)
     }
 
     /// Esc / 点按热键(ADR-0024 4.4 第 6、7 条):收音中的会话作废,主 Agent 停当前这一轮;不碰任务
@@ -741,9 +757,13 @@ final class AppEnvironment: ObservableObject {
         commands.interruptAll()
     }
 
-    /// 菜单「重新开始对话」(ADR-0024 4.3 第 7 条)
+    /// 菜单「重新开始对话」(ADR-0024 4.3 第 7 条);对话窗口的 /new 经 ComposerCommandActions 汇到同一路。
+    /// 草稿批跟着作废:放钉、清块、号置空(ADR-0049)
     func startOverAgent() {
-        Task { @MainActor [commands] in await commands.startOver() }
+        Task { @MainActor [commands, chatWindow] in
+            await chatWindow.discardDraftPointing()
+            await commands.startOver()
+        }
     }
 
     // MARK: - 热键

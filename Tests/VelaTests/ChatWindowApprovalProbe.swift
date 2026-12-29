@@ -43,8 +43,9 @@ final class ChatWindowApprovalProbe {
     /// 开一扇窗,用完把还挂着的放行都停掉
     static func run(feed: ChatFeed = ChatFeed(), size: NSSize = NSSize(width: 440, height: 580), timeout: Duration = .seconds(1_800),
                     voice: ChatVoiceInput? = nil, modelInfo: ComposerModelInfo? = nil,
-                    onSend: @escaping (String, [InputAttachment]) -> Void = { _, _ in },
+                    onSend: @escaping (String, [InputAttachment], DraftPointingBatch?) -> Void = { _, _, _ in },
                     stepDetail: @escaping @Sendable (String, String) async -> TaskStepRecord? = { _, _ in nil },
+                    pointing: PointingController? = nil, nextOwner: @escaping @MainActor () -> UInt64 = { 0 },
                     _ body: @MainActor (ChatWindowApprovalProbe) async throws -> Void) async throws {
         openCount += 1
         defer { openCount -= 1 }
@@ -52,7 +53,8 @@ final class ChatWindowApprovalProbe {
         let permissions = PermissionOptions(state: PermissionState())
         let actions = ChatTaskActions(approvals: approvals, stop: nil, stepDetail: stepDetail)
         try await ChatWindowFixture.withWindow(feed: feed, size: size, permissions: permissions, voice: voice,
-                                               taskActions: actions, modelInfo: modelInfo, onSend: onSend) { controller, window in
+                                               taskActions: actions, modelInfo: modelInfo, onSend: onSend,
+                                               store: ChatWindowFixture.sandboxStore(), pointing: pointing, nextOwner: nextOwner) { controller, window in
             // 没排进屏幕的窗口不把鼠标事件交给 SwiftUI 的按钮:全透明地排在最后面,用户看不见、也点不到
             window.alphaValue = 0
             window.ignoresMouseEvents = true

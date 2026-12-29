@@ -48,7 +48,7 @@ struct PreviewChatSections: View {
                 composer(isCovered: false)
                 ComposerCard(input: samples.recordingInput, voice: samples.recordingVoice, permissions: samples.permissions,
                              modelInfo: samples.modelInfo, openSelector: .constant(nil), isRunning: false, isCovered: false,
-                             voiceLevel: { PreviewSamples.speakingLevel(at: .now) }) { _, _ in }
+                             voiceLevel: { PreviewSamples.speakingLevel(at: .now) }) { _, _, _ in }
                     .disabled(true) // 样例整张停用:点了没有真实效果
             }
         }
@@ -88,7 +88,7 @@ private struct PreviewComposer: View {
 
     var body: some View {
         ComposerCard(input: samples.input, voice: samples.voice, permissions: samples.permissions, modelInfo: samples.modelInfo,
-                     openSelector: .constant(nil), isRunning: false, isCovered: isCovered) { _, _ in }
+                     openSelector: .constant(nil), isRunning: false, isCovered: isCovered) { _, _, _ in }
             .disabled(true)
     }
 }

@@ -81,7 +81,8 @@ public struct ScreenSensor: Sensing {
     }
 
     /// 屏幕内容清洗:换行折成空格,「」换成『』(无法闭合我们的引号)。
-    static func clean(_ text: String) -> String {
+    /// 公开给界面层用:指向块上的标签与角色是同一份清洗结果(ADR-0049)
+    public static func clean(_ text: String) -> String {
         String(text.map { character -> Character in
             if character.isNewline { return " " }
             if character == "「" { return "『" }

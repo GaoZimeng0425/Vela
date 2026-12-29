@@ -15,7 +15,7 @@ struct ChatView: View {
     /// 置顶开关(ADR-0021 第 7 条):右上角的置顶按钮显示并切换,层级由窗口控制器落
     @ObservedObject var pin: ChatPinModel
     let voice: ChatVoiceInput
-    let onSend: (String, [InputAttachment]) -> Void
+    let onSend: (String, [InputAttachment], DraftPointingBatch?) -> Void
     /// 审批卡上的放行、任务卡上的停止与读步骤全文(组装根接线;默认不出按钮)
     var taskActions: ChatTaskActions = .inert
     /// 输入框下方的权限档菜单(ADR-0025;组装根接线,不给就不出)
@@ -56,7 +56,7 @@ struct ChatView: View {
                 .overlayPreferenceValue(ComposerCardAnchorKey.self) { latestLayer($0, proxy: proxy) }
         }
         .environment(\.attachmentGallery, gallery)
-        .modifier(ComposerSelectorHookup(menu: $selectorMenu, permissions: permissions, modelInfo: modelInfo))
+        .modifier(ComposerSelectorHookup(menu: $selectorMenu, permissions: permissions, modelInfo: modelInfo, input: input))
         .modifier(ComposerMenuHookup(model: composerMenu, permissionMenuOpen: permissions.map { _ in $selectorMenu.open.isOpen(.permission) }))
         .modifier(ApprovalCoverHookup(approvals: taskActions.approvals, tasks: feed.tasks, voice: voice, overhang: $coverOverhang) {
             composerMenu?.close()
@@ -342,14 +342,14 @@ struct ComposerCard<V: VoiceInputSource>: View {
     let isCovered: Bool
     /// 麦克风电平(默认真麦克风),给卡底上的那片光
     var voiceLevel: () -> Float = { AudioLevelMeter.microphone.level }
-    let onSend: (String, [InputAttachment]) -> Void
+    let onSend: (String, [InputAttachment], DraftPointingBatch?) -> Void
     @State private var inputHeight: CGFloat = 26
     /// 输入法正在组字:草稿还是空的,但屏上已经有字了
     @State private var isComposing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if !input.attachments.isEmpty || input.showsReceiving { ComposerAttachmentStrip(input: input) }
+            if !input.pointed.isEmpty || !input.attachments.isEmpty || input.showsReceiving { ComposerAttachmentStrip(input: input) }
             ChatInputField(text: $input.draft, focusToken: input.focusToken, onSubmit: send, height: $inputHeight, menu: composerMenu,
                            isCovered: isCovered, attachmentInput: input, isComposing: $isComposing)
                 .frame(height: inputHeight)
@@ -365,6 +365,10 @@ struct ComposerCard<V: VoiceInputSource>: View {
                 }
             HStack(spacing: DesignTokens.Spacing.sm) {
                 AttachmentButton { input.pickFiles() }
+                // 「指点」(ADR-0049):没装填点它开下拉单,装填中点它卸下。录音中不禁用
+                PointingButton(armed: input.armedTool) {
+                    if input.isPointingArmed { input.unloadTool() } else { openSelector = .pointing }
+                }
                 // 剩下的宽归这两粒,放不下各自少写一点;模型先让
                 HStack(spacing: DesignTokens.Spacing.sm) {
                     if let permissions {
@@ -413,9 +417,11 @@ struct ComposerCard<V: VoiceInputSource>: View {
         // 有审批在等就不发。输入框盖着时本来收不到回车,这里管的是审批刚来、界面还没换过来的那一拍
         guard approvals?.pending.isEmpty != false else { return }
         let attachments = input.attachments.map(\.attachment)
+        let pointing = input.pointingBatch
         input.draft = ""
         input.attachments = []
-        onSend(text, attachments)
+        input.clearPointing() // 发出即清,不退回(与附件同口径,ADR-0049)
+        onSend(text, attachments, pointing)
     }
 }
 
