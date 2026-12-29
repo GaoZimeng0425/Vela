@@ -120,6 +120,16 @@ struct ModelSettingsModelTests {
         #expect(keychain.accounts.count == 1)
     }
 
+    @Test("换决策模型:存下返回真;存不下返回假、说得出原因,不换上")
+    func setDecisionReportsFailure() throws {
+        let settings = model()
+        try settings.save(Fixtures.zhipu, key: "")
+        #expect(settings.setDecision(ModelRef(provider: "z", model: "text")))
+        temp.defaults.set("{坏的", forKey: ModelConfigStore.key)
+        #expect(!settings.setDecision(ModelRef(provider: "z", model: "flash")))
+        #expect(settings.config.decision?.model == "text" && settings.problem != nil)
+    }
+
     @Test("另存读坏的内容时同时存一份空配置,下次启动不再从旧键搬")
     func discardBroken() {
         temp.defaults.set("glm-old", forKey: ModelPreferences.brainKey)

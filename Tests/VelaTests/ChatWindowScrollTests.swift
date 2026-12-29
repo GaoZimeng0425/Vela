@@ -15,7 +15,7 @@ import TestWaits
 struct ChatWindowScrollTests {
     private let size = NSSize(width: 440, height: 580)
 
-    /// 顶栏与它底下的过渡占 0–88,可视范围从那儿开始;出图从 90 行起比
+    /// 比画面时跳过窗口顶上的这一截(顶栏)
     private let belowHeader: CGFloat = 72
     /// 窗高 580 时输入卡片占 476–568
     private let composerTop: CGFloat = 476

@@ -40,10 +40,12 @@ final class ModelSettingsModel {
         adopt(ModelConfig(), notice: nil)
     }
 
-    func setDecision(_ ref: ModelRef) {
+    /// 返回存没存下;没存下的原因在 `problem`
+    @discardableResult
+    func setDecision(_ ref: ModelRef) -> Bool {
         var next = config
         next.decision = ref
-        commit(next)
+        return commit(next)
     }
 
     func setVision(_ choice: VisionChoice) {

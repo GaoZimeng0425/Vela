@@ -66,17 +66,17 @@ struct ChatWindowSnapshotTests {
         try await stage(behind: behind, name: "latest", size: Self.normal, draft: Self.draft, dark: dark) { _, _ in }
     }
 
-    /// 顶栏的容量条与底排:平时有字、平时没字、录音中,深浅两种外观;另加最窄 360 的一张
-    enum ComposerScene: String, CaseIterable { case typed, blank, recording }
+    /// 顶栏的容量条与底排:平时有字、平时没字、录音中、模型的下拉单,深浅两种外观;另加最窄与宽的各一张
+    enum ComposerScene: String, CaseIterable { case typed, blank, recording, menu }
 
     @Test("顶栏与底排留影", arguments: ComposerScene.allCases, [true, false])
     func shootComposer(scene: ComposerScene, dark: Bool) async throws {
         try await composerShot(scene, dark: dark, size: Self.normal, name: scene.rawValue)
     }
 
-    @Test("最窄宽度留影")
-    func shootComposerNarrow() async throws {
-        try await composerShot(.typed, dark: true, size: NSSize(width: 360, height: 580), name: "narrow")
+    @Test("最窄与宽的窗口留影", arguments: [360, 756] as [CGFloat])
+    func shootComposerWidths(width: CGFloat) async throws {
+        try await composerShot(.typed, dark: true, size: NSSize(width: width, height: 580), name: "\(Int(width))")
     }
 
     private func composerShot(_ scene: ComposerScene, dark: Bool, size: NSSize, name: String) async throws {
@@ -84,11 +84,18 @@ struct ChatWindowSnapshotTests {
         let used = scene == .blank ? 24_000 : 200_000
         let usage = SessionCore.TokenUsage(inputTokens: used, outputTokens: 500, cacheReadTokens: used * 22 / 25)
         let info = ComposerModelInfo()
-        info.update(model: "glm-5.3-flash", usesZhipu: true)
+        info.update(ChatWindowComposerRowTests.config)
         let voice = ChatWindowFixture.makeVoice()
         try await stage(behind: dark ? "black" : "white", name: "composer-\(name)", size: size,
-                        draft: scene == .blank ? "" : Self.draft, voice: voice, dark: dark, usage: usage, modelInfo: info) { _, _ in
-            if scene == .recording { voice.toggle() }
+                        draft: scene == .blank ? "" : Self.draft, voice: voice, dark: dark, usage: usage, modelInfo: info) { _, window in
+            switch scene {
+            case .typed, .blank: break
+            case .recording: voice.toggle()
+            case .menu:
+                try await ChatWindowApprovalProbe.reading {
+                    ChatWindowApprovalProbe.click(try #require(ChatWindowApprovalProbe.items(in: window).first { $0.text == "模型" }), in: window)
+                }
+            }
         }
         if voice.phase == .recording { voice.toggle() }
     }

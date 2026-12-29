@@ -15,6 +15,8 @@ final class ChatWindowApprovalProbe {
         let text: String
         let frame: CGRect
         let isEnabled: Bool
+        /// 读屏念的值(选择器当前选的是什么);没有就是 nil
+        var value: String?
     }
 
     /// 等一件事最多多久:别的窗口测试同时在跑、机器又忙时,主线程要排十来秒的队(同 ComposerCommandWiringTests)
@@ -115,7 +117,7 @@ final class ChatWindowApprovalProbe {
             let texts = ["accessibilityLabel", "accessibilityValue", "accessibilityTitle"].map { read($0) as? String }
             if let text = texts.compactMap(\.self).first(where: { !$0.isEmpty }) {
                 let enabled = element.responds(to: NSSelectorFromString("isAccessibilityEnabled")) ? element.value(forKey: "accessibilityEnabled") : nil
-                found.append(Item(text: text, frame: frame, isEnabled: enabled as? Bool ?? false))
+                found.append(Item(text: text, frame: frame, isEnabled: enabled as? Bool ?? false, value: texts[1]))
             }
             (read("accessibilityChildren") as? [Any])?.forEach { walk($0, depth: depth + 1) }
         }

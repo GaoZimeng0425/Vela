@@ -1,11 +1,10 @@
 import AgentCore
-import HotkeyCenter
 import StatusSurface
 import SwiftUI
 
 /// 对话窗口输入框下方的权限档菜单(ADR-0025):一粒胶囊显示当前档,点开是自绘的下拉单(PermissionMenuList)。
 /// 不用系统菜单:它会把后面卡片的颜色透上来;自绘的底与输入卡片同一张玻璃(RaisedGlassCard),样子照 ZCode 的模式菜单。
-/// 下拉单与「点别处收起」画在对话窗口内容那一层、按输入卡片的位置摆(见 ChatView.permissionMenuLayer),这里只管胶囊。
+/// 下拉单与「点别处收起」画在对话窗口内容那一层、按输入卡片的位置摆(见 ComposerSelectorHookup),这里只管胶囊。
 /// 哪种来源起头的任务都按这一档。选了就存下(PermissionModeStore),重启后仍是这一档。
 struct PermissionOptionsMenu: View {
     @ObservedObject var options: PermissionOptions
@@ -13,26 +12,10 @@ struct PermissionOptionsMenu: View {
     @Binding var isOpen: Bool
 
     var body: some View {
-        // 与同一排的语音按钮、发送按钮等高(DESIGN.md「浮层」):它是个下拉选择器,不是徽标
-        Button { isOpen.toggle() } label: {
-            HStack(spacing: DesignTokens.Spacing.xs) {
-                Image(systemName: Self.symbol(for: options.mode)).foregroundStyle(Self.tint(for: options.mode))
-                Text(options.mode.title)
-                // 箭头前多让一档,与档名分开
-                Image(systemName: "chevron.down").font(DesignTokens.Typography.iconXs)
-                    .padding(.leading, DesignTokens.Spacing.xs)
-            }
-            .font(DesignTokens.Typography.label)
-            .foregroundStyle(SurfaceColors.text)
-            .padding(.horizontal, DesignTokens.Spacing.md)
-            .frame(height: ChatStyle.controlHeight)
-            // 点击区就是这 30pt 高的整条,不收成胶囊:选择器点四个角也该开
-        }
-        // 下拉单开着时胶囊保持悬停的样子(isOn)
-        .buttonStyle(CapsuleButtonStyle(fill: SurfaceColors.fillHover, isOn: isOpen))
-        .help("权限档:\(options.mode.title)——\(options.mode.detail)")
-        .accessibilityLabel("权限档")
-        .accessibilityValue(options.mode.title)
+        SelectorButton(symbol: Self.symbol(for: options.mode), tint: Self.tint(for: options.mode), title: options.mode.title, isOpen: $isOpen)
+            .help("权限档:\(options.mode.title)——\(options.mode.detail)")
+            .accessibilityLabel("权限档")
+            .accessibilityValue(options.mode.title)
     }
 
     /// 图标的颜色:标准档不抢眼(说明文字的灰),放宽与收紧都用颜色提醒现在不是标准档。字三档都是主色:当前是哪一档要一眼看清
@@ -60,101 +43,27 @@ struct PermissionMenuList: View {
     @ObservedObject var options: PermissionOptions
     @Binding var highlighted: Int
     var maxHeight = ComposerPopup.maxHeight
-    let pick: (PermissionMode) -> Void
+    /// 选中第几档(按 PermissionMode.allCases 的次序)
+    let pick: (Int) -> Void
     @State private var pointed = PointedRow<Int>()
 
     var body: some View {
         ComposerPopupShell(selection: highlighted, maxHeight: maxHeight, pointed: pointed) {
             ForEach(Array(PermissionMode.allCases.enumerated()), id: \.offset) { index, mode in
-                Button { pick(mode) } label: {
-                    HStack(alignment: .top, spacing: ComposerPopup.rowSpacing) {
-                        Image(systemName: PermissionOptionsMenu.symbol(for: mode))
-                            .font(DesignTokens.Typography.iconMd)
-                            .frame(width: 18, height: 18)
-                            .padding(.top, 1)
-                            .foregroundStyle(.primary)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(mode.title).font(DesignTokens.Typography.body).foregroundStyle(.primary).lineLimit(1)
-                            Text(mode.detail).font(DesignTokens.Typography.caption).foregroundStyle(ComposerPopup.detailColor).lineLimit(2)
-                        }
-                        Spacer(minLength: 0)
-                        // 对勾的位置给每一行都留着(没选中的那行是透明的),三行的文字起止对齐
-                        Image(systemName: "checkmark")
-                            .font(DesignTokens.Typography.iconSm)
-                            .foregroundStyle(SurfaceColors.secondaryTextOnGlass)
-                            .opacity(mode == options.mode ? 1 : 0)
+                SelectorMenuRow(index: index, isCurrent: mode == options.mode, highlighted: $highlighted, pointed: pointed, alignment: .top) {
+                    pick(index)
+                } label: {
+                    Image(systemName: PermissionOptionsMenu.symbol(for: mode))
+                        .font(DesignTokens.Typography.iconMd)
+                        .frame(width: 18, height: 18)
+                        .padding(.top, 1)
+                        .foregroundStyle(.primary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(mode.title).font(DesignTokens.Typography.body).foregroundStyle(.primary).lineLimit(1)
+                        Text(mode.detail).font(DesignTokens.Typography.caption).foregroundStyle(ComposerPopup.detailColor).lineLimit(2)
                     }
-                    .composerPopupRow()
                 }
-                .buttonStyle(.plain)
-                .background(MenuRowHighlight(isOn: highlighted == index))
-                .onHover { over in
-                    guard over else { return }
-                    pointed.id = index
-                    highlighted = index
-                }
-                .id(index)
-                .scrollFadeTarget(index)
             }
         }
-    }
-}
-
-/// 下拉单开着时接管几个键(照 ZCode 的下拉单):Esc 收起、上下键移动高亮、回车选中。
-/// 装的是本应用的事件监视器,不动输入框的焦点;别的键照常放行。
-/// 开着期间让出会话期的 Esc 打断键:它是全局热键,会先把 Esc 截走——菜单收不到,想收菜单的那一下还会打断运行
-@MainActor
-final class PermissionMenuKeys {
-    enum Action { case close, down, up, confirm }
-    private var monitor: Any?
-
-    /// 这个按键对应哪个动作;不是下拉单管的键返回 nil
-    nonisolated static func action(for event: NSEvent) -> Action? {
-        switch event.keyCode {
-        case 53: .close // Esc
-        case 125: .down
-        case 126: .up
-        case 36, 76: .confirm // 回车、小键盘回车
-        default: nil
-        }
-    }
-
-    func install(_ handle: @escaping @MainActor (Action) -> Void) {
-        remove()
-        SessionEscape.beginYield()
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard let action = Self.action(for: event) else { return event }
-            MainActor.assumeIsolated { handle(action) }
-            return nil // 接管的键不再往下发
-        }
-    }
-
-    func remove() {
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-            SessionEscape.endYield()
-        }
-        monitor = nil
-    }
-}
-
-/// 下拉单的开合与键盘高亮(照 ZCode 的下拉单)。按键动作都从 apply 进,逻辑可以单独测
-struct PermissionMenuState {
-    var isOpen = false
-    /// 高亮在第几档(按 PermissionMode.allCases 的次序)
-    var highlighted = 0
-
-    /// 一个按键动作。回车选中高亮的那一档并收起,返回选中的档;其余动作只动开合或高亮,返回 nil
-    mutating func apply(_ action: PermissionMenuKeys.Action) -> PermissionMode? {
-        let count = PermissionMode.allCases.count
-        switch action {
-        case .close: isOpen = false
-        case .down: highlighted = (highlighted + 1) % count
-        case .up: highlighted = (highlighted + count - 1) % count
-        case .confirm:
-            isOpen = false
-            return PermissionMode.allCases[highlighted]
-        }
-        return nil
     }
 }
