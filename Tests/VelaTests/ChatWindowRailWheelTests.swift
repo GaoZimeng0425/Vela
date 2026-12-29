@@ -92,10 +92,10 @@ struct ChatWindowRailWheelTests {
             #expect(clock.isStopped)
             let stopped = list.contentView.bounds.minY
             try await Task.sleep(for: .milliseconds(500))
-            // 机器忙时行还在排,系统按新行高把偏移挪几点,不算还在走;真往目标(第 1 句)去是几千点
+            // 机器忙时行还在排,系统会把偏移挪几点,不算还在走;真往目标(第 1 句)去还有大半屏
             let now = list.contentView.bounds.minY
             #expect(clock.isStopped)
-            #expect(abs(now - stopped) < list.contentView.bounds.height / 2, "\(stopped) → \(now)")
+            #expect(abs(now - stopped) < 50, "\(stopped) → \(now)")
             probe.scroll(list, to: .maxY)
             try await Task.sleep(for: .milliseconds(400))
             let height = try #require(list.documentView).frame.height
