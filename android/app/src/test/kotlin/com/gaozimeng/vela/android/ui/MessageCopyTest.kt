@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import com.gaozimeng.vela.android.chat.ConversationState
 import com.gaozimeng.vela.android.chat.FeedItem
+import com.gaozimeng.vela.android.chat.PendingSend
 import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.net.VersionInfo
 import com.gaozimeng.vela.android.ui.theme.VelaTheme
@@ -23,7 +24,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** 消息下面的「复制」:点按钮拿到整条文字;草稿不给复制;接进对话页后进剪贴板、报一声「已复制」 */
+/** 消息下面的「复制」:点按钮拿到整条文字;草稿不给复制;还没送到的没有;接进对话页后进剪贴板、报一声「已复制」 */
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30], qualifiers = "w432dp-h936dp-port-xhdpi")
@@ -98,5 +99,21 @@ class MessageCopyTest {
         val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
         assertEquals("这一句回答", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
         compose.onNodeWithTag("toast").assertExists()
+    }
+
+    /** 还没送到的那句:上面没人接复制,不出「复制」——出了就是点了没反应的哑按钮 */
+    @Test
+    fun aPendingMessageHasNoCopyButton() {
+        compose.setContent {
+            VelaTheme {
+                FeedItemView(
+                    item = FeedItem.Pending(PendingSend("req-1", "还没送到的话")),
+                    onToggle = {},
+                    onResumeFollow = {},
+                    onDismissNotice = {},
+                )
+            }
+        }
+        compose.onNodeWithTag("feed-copy").assertDoesNotExist()
     }
 }

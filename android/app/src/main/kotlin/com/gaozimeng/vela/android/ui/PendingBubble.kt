@@ -51,6 +51,8 @@ internal fun PendingBubble(
             sourceLabel = null,
             markLabel = null,
             attachments = { if (send.attachments.isNotEmpty()) PendingAttachments(send.attachments) },
+            // 还没送到的没法复制(上面没人接):不摆「复制」
+            copy = null,
         )
         Row(
             horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp),

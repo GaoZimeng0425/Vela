@@ -239,6 +239,11 @@ internal fun UserBubble(
     attachments: @Composable () -> Unit = {},
     /** 点「复制」交给上面的话 */
     onCopy: (String) -> Unit = {},
+    /**
+     * 「复制」按钮要复制的全文;上面没人接的(还没送到的那句)传 null:不出按钮,免得点了没反应。
+     * 不传照默认——有话就能复制
+     */
+    copy: String? = text.takeIf { it.isNotBlank() },
 ) {
     val footnote = footnoteLine(markLabel, sourceLabel, time)
     Row(modifier.fillMaxWidth()) {
@@ -263,8 +268,8 @@ internal fun UserBubble(
                     }
                 }
                 // 只附了文件没打字的不出「复制」;这行(标记·来源·时间加「复制」)跟着有话才摆
-                if (footnote.isNotEmpty() || text.isNotBlank()) {
-                    Footnote(text = footnote, copy = text.takeIf { it.isNotBlank() }, onCopy = onCopy)
+                if (footnote.isNotEmpty() || copy != null) {
+                    Footnote(text = footnote, copy = copy, onCopy = onCopy)
                 }
             }
         }
