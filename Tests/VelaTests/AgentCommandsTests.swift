@@ -1,4 +1,5 @@
 import AppKit
+import ScreenContext
 import StatusSurface
 import SwiftUI
 import Testing
@@ -380,5 +381,29 @@ struct AgentCommandsTests {
         #expect(released == [first, second, third])
         pins.releaseIfSettled(mainRunning: false, tasksInFlight: false, entriesDrained: true)
         #expect(released == [first, second, third]) // 放过就不再放
+    }
+
+    @Test("钉住的一批记下所指的应用(ADR-0051):第一个带 ref 的查到才记;没 ref、查不到不记;放掉清空;新的一批换新的")
+    func pointingPinsRecordPointedApp() {
+        let notes = FrontmostApp(pid: 55, localizedName: "备忘录")
+        let slack = FrontmostApp(pid: 66, localizedName: "Slack")
+        let box = PointedAppBox()
+        let pins = PointingPins(release: { _ in }, appOfRef: { $0 == "e1" ? notes : ($0 == "e2" ? slack : nil) }, pointedApp: box)
+        #expect(box.value == nil)
+        pins.hold(owner: pins.nextOwner(), pointedCount: 2, refs: []) // 这一批没认出元素:不记
+        #expect(box.value == nil)
+        pins.hold(owner: pins.nextOwner(), pointedCount: 1, refs: ["e9"]) // ref 查不到属主:不记
+        #expect(box.value == nil)
+        pins.hold(owner: pins.nextOwner(), pointedCount: 2, refs: ["e1", "e2"]) // 取第一个带 ref 的
+        #expect(box.value == notes)
+        pins.releaseIfSettled(mainRunning: false, tasksInFlight: false, entriesDrained: true)
+        #expect(box.value == nil) // 放掉清空
+        pins.hold(owner: pins.nextOwner(), pointedCount: 1, refs: ["e2"])
+        #expect(box.value == slack) // 换新的一批换新的
+        // 与组装根同一接法:ActionTarget 在没有任务目标时经盒子读到所指的应用(running 注假表,不看真机进程)
+        let target = ActionTarget(recent: { FrontmostApp(pid: 77, localizedName: "日历") },
+                                  running: { $0 == notes.pid ? notes : ($0 == slack.pid ? slack : nil) },
+                                  pointed: { box.value })
+        #expect(target.resolve().app == slack)
     }
 }

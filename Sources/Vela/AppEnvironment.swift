@@ -229,8 +229,10 @@ final class AppEnvironment: ObservableObject {
         self.frontmostTracker = frontmostTracker
         let screenCapturer = ScreenCaptureKitCapturer(frontmost: frontmostTracker.effectiveFrontmost)
         // 动作目标(ADR-0021 第 4 条 2026-12-14 改正):观察、find_control、确认门控、前台守卫、状态块里的前台
-        // 都经这一个解析——任务有目标就以它为准(不管 Vela 在不在前台),否则 Vela 以外最近在前台的应用
-        let actionTarget = ActionTarget(recent: frontmostTracker.effectiveFrontmost)
+        // 都经这一个解析——任务有目标就以它为准(不管 Vela 在不在前台),否则用户指的这批的应用(ADR-0051,
+        // PointingPins 钉一批时写),最后才是 Vela 以外最近在前台的应用
+        let pointedApp = PointedAppBox()
+        let actionTarget = ActionTarget(recent: frontmostTracker.effectiveFrontmost, pointed: { pointedApp.value })
         let snapshotter = AXSnapshotter(frontmost: frontmostTracker.effectiveFrontmost, target: actionTarget)
         self.snapshotter = snapshotter
         // 模型(ADR-0011 方案 B):决策 = 文本模型看 AX 观察;视觉 = look 工具按需看截图。
@@ -522,7 +524,10 @@ final class AppEnvironment: ObservableObject {
         self.triggerSettings = TriggerSettingsModel.live(triggers: triggers) // 接在启动那一次 report 之前
         // 定时工具只给主 Agent(ADR-0046):建与改经 EventHub 交给定时节点
         let scheduleTools = ScheduleTools(handle: { mainTools.currentHandle }, snapshot: { triggers.scheduleSnapshot() })
-        let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools, schedule: scheduleTools)
+        // 待办工具只给主 Agent(ADR-0052):读写 ~/.vela/todos.json;记、改、删要这一轮有用户的话
+        let todoStore = TodoFileStore(url: VelaHome.url("todos.json"))
+        let todoTools = TodoTools(store: todoStore, userInputs: { mainTools.userInputs() })
+        let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools, schedule: scheduleTools, todo: todoTools)
         let plugins = PluginMounting.live(hub: eventHub, secrets: secrets, keychain: configSecrets,
                                           permissions: permissionState) { [chatFeed] text in
             Task { @MainActor in chatFeed.addNotice(text) }
@@ -541,8 +546,9 @@ final class AppEnvironment: ObservableObject {
             tts: AVSpeechSynthesizerAdapter(),
             sessions: sessions, // 会话核心;重启后从这里接回上一场对话(ADR-0033 第 11.6 节)
             modelName: models.decisionModelName, feed: chatFeed,
-            context: PermissionAwareContext( // 请求尾部现画在途任务(4.3 第 6 条);不是标准档时再带一句权限档(ADR-0025)
-                base: InFlightTasksContext(board: taskBoard), permissions: permissionState),
+            context: PermissionAwareContext( // 请求尾部现画在途任务(4.3 第 6 条)与今天的待办(ADR-0052);不是标准档时再带一句权限档(ADR-0025)
+                base: JoinedRuntimeContext(parts: [InFlightTasksContext(board: taskBoard), TodoTailContext(store: todoStore)]),
+                permissions: permissionState),
             memoryCatalog: MemoryCatalogContext(store: memory), skillCatalog: mainTools.skills, // 记忆目录(4.9 第 10 条)、skill 目录(ADR-0030)
             compactor: models.runtime.compactor(for: .main),
             // 配置里整篇引用的 skill 开头现读,接在系统提示词后面(ADR-0016 第 3 条)
@@ -570,6 +576,12 @@ final class AppEnvironment: ObservableObject {
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
             approvals: approvals, sessions: sessions, mcp: mcp, plugins: plugins, upgrade: upgrade,
             releasePointing: { snapshotter.releasePointing($0) }, // 按批放:全收尾时 PointingPins 把已交出的批逐个放掉
+            pointedApp: pointedApp,
+            // 所指的应用(ADR-0051):按 ref 查元素属主的进程,还在运行才有
+            appOfRef: { ref in
+                guard let pid = snapshotter.element(for: ref)?.ownerPID else { return nil }
+                return FrontmostApp.live(pid: pid)
+            },
             clearScreenshots: { [pointingScreenshots] in pointingScreenshots.clear() }, archiver: memoryArchiver,
             power: PowerAssertionKeeper(asserting: IOKitPowerAssertion())))
         self.agents = agents
@@ -593,8 +605,12 @@ final class AppEnvironment: ObservableObject {
             surface: pointingSurface, keys: pointingKeys,
             resolver: .live(snapshotter: snapshotter,
                             drop: { snapshotter.releasePointing($0) }, // 没交出去的批:按归属当场放,代号作废
-                            // 截图工具的取图(ADR-0019 P3):look 同一条截图路,从整幅里裁出用户框的范围
-                            captureRegion: { [screenCapturer] rect in await screenCapturer.screenshot(in: rect) }),
+                            // 截图与圈选的取图(ADR-0019 P3、ADR-0049 第三轮真机反馈):look 同一条截图路,
+                            // 从整幅里裁出范围;长边压到 1600 像素以内再交出去(两条取图路都过压缩)
+                            captureRegion: { [screenCapturer] rect in
+                                guard let jpeg = await screenCapturer.screenshot(in: rect) else { return nil }
+                                return PointingImage.compressedJPEG(jpeg)
+                            }),
             screenshots: pointingScreenshots)
         self.pointing = pointing
         let capture = UtteranceCapture(
@@ -761,14 +777,23 @@ final class AppEnvironment: ObservableObject {
         agents.entries.sendTyped(text, attachments: attachments, said: said, altered: pathAltered)
     }
 
-    /// 打字那路带指向的交出次序(ADR-0049):先钉住这一批,再**同步**交出——`settle` 是 async 而发送链是同步的,
-    /// 「hold → 交出 → 事件进 hub」不能靠 Task 的调度顺序;截图槽在交出这一步落定,最后给正文。
+    /// 打字那路带指向的交出次序(ADR-0049):先钉住这一批(记下所指的应用,ADR-0051),再**同步**交出——
+    /// `settle` 是 async 而发送链是同步的,「hold → 交出 → 事件进 hub」不能靠 Task 的调度顺序;
+    /// 图随消息当附件(ADR-0049 第三轮):全存成了附件就不进单格槽;有图没存成附件的(存盘失败、
+    /// 或发送时后台存盘还没落定)把最后一张退回单格槽,正文那句「随下一次屏幕观察给出」才不失实。
     /// 单独成一个函数:调用序有测试盯着
     @MainActor static func sendPointing(_ pointed: DraftPointingBatch, transcript: String,
                                         pins: PointingPins, pointing: PointingController) -> String {
-        pins.hold(owner: pointed.owner, pointedCount: pointed.inputs.count)
-        pointing.settleNow(owner: pointed.owner, handedOver: true)
-        return PointingMessage.render(transcript: transcript, pointed: pointed.inputs)
+        pins.hold(owner: pointed.owner, pointedCount: pointed.inputs.count,
+                  refs: pointed.inputs.compactMap { $0.target?.ref })
+        pointing.settleNow(owner: pointed.owner, handedOver: true) // 交出收尾:钉移交、批账摘走
+        var fallbackJPEG: Data?
+        for (index, input) in pointed.inputs.enumerated() where input.imageJPEG != nil {
+            let name = pointed.imageNames.indices.contains(index) ? pointed.imageNames[index] : ""
+            if name.isEmpty { fallbackJPEG = input.imageJPEG } // 没存成附件的最后一张(settleNow 的返回值不分存没存成,这里自己算)
+        }
+        if let fallbackJPEG { pointing.publishScreenshot(fallbackJPEG) }
+        return PointingMessage.render(transcript: transcript, pointed: pointed.inputs, imageNames: pointed.imageNames)
     }
 
     /// Esc / 点按热键(ADR-0024 4.4 第 6、7 条):收音中的会话作废,主 Agent 停当前这一轮;不碰任务
