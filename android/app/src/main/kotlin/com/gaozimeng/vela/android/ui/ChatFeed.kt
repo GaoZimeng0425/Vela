@@ -19,9 +19,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,6 +44,7 @@ import com.gaozimeng.vela.android.ui.markdown.MarkdownText
 import com.gaozimeng.vela.android.ui.markdown.stableDraft
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.Hairline
+import com.gaozimeng.vela.android.ui.theme.PRESSED_ALPHA
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
 import com.gaozimeng.vela.android.ui.theme.iconSize
@@ -76,9 +79,11 @@ fun FeedItemView(
     taskKinship: (TaskCard) -> TaskKinship = { TaskKinship.None },
     onResend: (String) -> Unit = {},
     onDiscard: (String) -> Unit = {},
+    /** 点消息下面那枚「复制」:整条消息的文字交给上面(对话页写进剪贴板、报一声「已复制」) */
+    onCopy: (String) -> Unit = {},
 ) {
     when (item) {
-        is FeedItem.RowItem -> RowView(item.row, modifier, continuing, now, taskCard, onOpenTask, taskKinship)
+        is FeedItem.RowItem -> RowView(item.row, modifier, continuing, now, taskCard, onOpenTask, taskKinship, onCopy = onCopy)
 
         is FeedItem.TurnHeader -> TurnHeaderView(item, onToggle, modifier)
 
@@ -86,7 +91,8 @@ fun FeedItemView(
 
         // 正在流式写的草稿:与写完之后同一个气泡,写完换成真行时字不挪位
         is FeedItem.Draft ->
-            ReplyBubble(text = stableDraft(item.text), selectable = false, footnote = if (item.timed) "" else null, modifier = modifier)
+            // 还在写不给复制(与「还在写的不给选」一致):按钮摆着但禁用,写完当场能用
+            ReplyBubble(text = stableDraft(item.text), selectable = false, footnote = if (item.timed) "" else null, copy = null, modifier = modifier)
 
         // 进行中:点它滚回底,与「滚回底部恢复跟随」同一件事
         FeedItem.Running ->
@@ -130,6 +136,7 @@ private fun RowView(
     taskCard: (String) -> TaskCard? = { null },
     onOpenTask: (String) -> Unit = {},
     taskKinship: (TaskCard) -> TaskKinship = { TaskKinship.None },
+    onCopy: (String) -> Unit = {},
 ) {
     when (row.kindCase) {
         Row.KindCase.USER ->
@@ -148,11 +155,19 @@ private fun RowView(
                 time = timeOf(row),
                 modifier = modifier.padding(top = gapAbove(continuing), bottom = DesignTokens.Spacing.xs.dp),
                 selectable = true,
+                onCopy = onCopy,
             )
 
         // 回复占满宽度:手机本来就窄,再空出一截,一行放不下几个字
         Row.KindCase.ASSISTANT ->
-            ReplyBubble(text = row.assistant.markdown, selectable = true, footnote = timeOf(row), modifier = modifier)
+            ReplyBubble(
+                text = row.assistant.markdown,
+                selectable = true,
+                footnote = timeOf(row),
+                copy = row.assistant.markdown,
+                onCopy = onCopy,
+                modifier = modifier,
+            )
 
         Row.KindCase.TOOL -> ToolRowView(row, modifier)
 
@@ -222,6 +237,8 @@ internal fun UserBubble(
     time: String? = null,
     /** 气泡上方那一叠附件;没带的什么都不画 */
     attachments: @Composable () -> Unit = {},
+    /** 点「复制」交给上面的话 */
+    onCopy: (String) -> Unit = {},
 ) {
     val footnote = footnoteLine(markLabel, sourceLabel, time)
     Row(modifier.fillMaxWidth()) {
@@ -245,7 +262,10 @@ internal fun UserBubble(
                         Selectable(selectable) { Text(text = text, style = VelaType.body, color = VelaColors.primary) }
                     }
                 }
-                if (footnote.isNotEmpty()) Footnote(footnote)
+                // 只附了文件没打字的不出「复制」;这行(标记·来源·时间加「复制」)跟着有话才摆
+                if (footnote.isNotEmpty() || text.isNotBlank()) {
+                    Footnote(text = footnote, copy = text.takeIf { it.isNotBlank() }, onCopy = onCopy)
+                }
             }
         }
     }
@@ -258,6 +278,9 @@ private fun ReplyBubble(
     selectable: Boolean,
     footnote: String?,
     modifier: Modifier = Modifier,
+    /** 「复制」按钮要复制的全文;还在写(草稿)时给 null:按钮摆着但禁用、变淡,写完当场能用 */
+    copy: String? = null,
+    onCopy: (String) -> Unit = {},
 ) {
     // 有时间的回复与时间念成一项;没有的不并,长回复里的段落照旧一段段念
     val merged = if (footnote.isNullOrEmpty()) Modifier else Modifier.semantics(mergeDescendants = true) {}
@@ -268,15 +291,46 @@ private fun ReplyBubble(
         Bubble(fill = VelaColors.fill, modifier = Modifier.fillMaxWidth()) {
             Selectable(selectable) { MarkdownText(text = text) }
         }
-        // 空串:还在写,先把这一行占着
-        if (footnote != null) Footnote(footnote)
+        // 脚注行(时间加「复制」)永远摆着:写着的草稿与写完的真行一样高,草稿换成真行那一刻字不挪位
+        Footnote(text = footnote.orEmpty(), copy = copy, onCopy = onCopy)
     }
 }
 
-/** 气泡下面那一行小字(DESIGN.md `components.input-mark`) */
+/**
+ * 消息的操作行(DESIGN.md `components.input-mark`):左边写时间,右边一枚「复制」。
+ * 行高照按钮的 48dp 触控区(DESIGN.md「Mobile (Android)」的「触控」),整行高度恒定、不参与任何动效:
+ * 流式回复一段段长高时它不动,不添乱。
+ */
 @Composable
-private fun Footnote(text: String) {
-    Text(text = text, style = VelaType.caption, color = VelaColors.textSecondary)
+private fun Footnote(
+    text: String,
+    /** 点「复制」交给上面的那段话;还在写(草稿)时是 null:按钮禁用、变淡,点了没反应 */
+    copy: String?,
+    onCopy: (String) -> Unit,
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (text.isNotEmpty()) Text(text = text, style = VelaType.caption, color = VelaColors.textSecondary)
+        PressTarget(
+            onClick = { copy?.let(onCopy) },
+            enabled = copy != null,
+            // 禁用的照圆按钮的惯例整枚变淡(ComposerCircleButton)
+            modifier =
+            Modifier
+                .alpha(if (copy != null) 1f else PRESSED_ALPHA / 2)
+                .testTag("feed-copy"),
+            onClickLabel = "复制这条消息",
+        ) {
+            Icon(
+                imageVector = MaterialSymbols.ContentCopy,
+                contentDescription = "复制",
+                tint = VelaColors.textSecondary,
+                modifier = Modifier.size(iconSize(DesignTokens.Typography.iconSm)),
+            )
+        }
+    }
 }
 
 /** 标记、来源、时间这几样接成一行,用「·」隔开,没有的不占位 */

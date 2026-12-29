@@ -54,6 +54,8 @@ ICONS = [
     ("draft", 500, "icon-md"),
     # 对话里的附件:文件用上面的 description,文件夹另有一个(Mac 用系统的文件图标)
     ("folder", 500, "icon-md"),
+    # 消息下面那行工具的「复制」(脚注行是小字区,跟着 icon-sm 档)
+    ("content_copy", 600, "icon-sm"),
 ]
 
 OUT = (

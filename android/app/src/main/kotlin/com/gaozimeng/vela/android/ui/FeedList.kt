@@ -69,6 +69,8 @@ internal fun FeedList(
     onDismissNotice: () -> Unit,
     onResend: (String) -> Unit,
     onDiscard: (String) -> Unit,
+    /** 点消息下面那枚「复制」:整条消息的文字交给上面(对话页写进剪贴板、报一声「已复制」) */
+    onCopy: (String) -> Unit = {},
     modifier: Modifier = Modifier,
     now: Long = System.currentTimeMillis(),
     taskCard: (String) -> TaskCard? = { null },
@@ -127,6 +129,7 @@ internal fun FeedList(
                     onDismissNotice = onDismissNotice,
                     onResend = onResend,
                     onDiscard = onDiscard,
+                    onCopy = onCopy,
                     now = now,
                     taskCard = taskCard,
                     onOpenTask = onOpenTask,
