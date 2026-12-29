@@ -148,6 +148,21 @@ public final class MemoryStore: @unchecked Sendable {
         locked { loadEntries() }
     }
 
+    /// 每个记忆文件里的条目(全文检索索引用,ADR-0053:对账按文件记账,变了重建那一个文件)。
+    /// 一个文件一条:任务档案按月一个文件、里面多条;检查点与笔记一条一个文件
+    public func entriesByFile() -> [(url: URL, kind: MemoryKind, entries: [MemoryEntry])] {
+        locked {
+            var files: [(url: URL, kind: MemoryKind, entries: [MemoryEntry])] = []
+            for (folder, kind) in [(tasksDirectory, MemoryKind.taskArchive), (checkpointsDirectory, MemoryKind.checkpointArchive),
+                                   (notesDirectory, MemoryKind.note)] {
+                for url in markdownFiles(in: folder) {
+                    files.append((url, kind, entries(of: url, kind: kind).map(\.entry)))
+                }
+            }
+            return files
+        }
+    }
+
     /// 按编号取一条
     public func entry(id: String) -> MemoryEntry? {
         entries().first { $0.id == id }

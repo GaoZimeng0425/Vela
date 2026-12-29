@@ -272,6 +272,25 @@ extension AgentSessions {
         return hits
     }
 
+    /// 一场会话里可搜的条目(全文检索索引用,ADR-0053):逐条给「用户的话 / 回复正文 / 工具名:结果」,
+    /// 带账序号与时刻(与 `search` 同一套取料,只取不比);`skippingTools` 这些工具的结果不算(翻记录自己的结果,
+    /// 免得越翻越多)。读不出一场为 nil。大文件逐条取料,不整读成一段。
+    /// 每条先过 `redacted(_:)` 再出:活着的会话 `events(of:)` 回的是内存原文(抹除只在落盘那一处),
+    /// 盘上的料已抹过、这里是恒等——内存原文因此不会跟着取料出去
+    public func searchableEntries(of sessionID: String, skippingTools: Set<String> = []) async -> [(seq: Int, at: Date, text: String)]? {
+        guard Self.isWellFormedID(sessionID), persistence != nil,
+              let snapshot = await listed().first(where: { $0.header.id == sessionID }),
+              let events = try? await events(of: snapshot.header.id) else { return nil }
+        var names: [String: String] = [:]
+        var entries: [(seq: Int, at: Date, text: String)] = []
+        for event in events {
+            if case .assistantMessage(let data) = event.data { Self.noteToolNames(in: data.message.content, into: &names) }
+            guard let text = Self.searchableText(of: event, names: names, skippingTools: skippingTools) else { continue }
+            entries.append((event.seq.value, Date(timeIntervalSince1970: Double(event.time) / 1000), redacted(text)))
+        }
+        return entries
+    }
+
     /// 一条消息事件的文字:用户的话与进过收件口的事件、挂钩追加的话、回复正文、「工具名:结果」;观察(带 runtime-context
     /// 来源的)、替换进来的条目(压缩的检查点)与 `skipping` 里的工具结果不算
     static func searchableText(of event: SessionEvent, names: [String: String], skippingTools: Set<String>) -> String? {

@@ -10,15 +10,9 @@ struct MemoryAccess: Sendable {
     let store: MemoryStore
     /// 干活 Agent 的会话(按任务号给原文);nil = 只给记忆
     let sessions: AgentSessions?
+    /// 翻记录的全文检索(ADR-0053):对账 + 查询都走它;nil = 没接(按词搜答没接上)
+    let history: HistorySearch?
     var now: @Sendable () -> Date = Date.init
-}
-
-/// 跨线程的一次性停止标记(翻记录查账:这一轮被停止就不再往下读)
-final class StopFlag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var raised = false
-    var isSet: Bool { lock.withLock { raised } }
-    func set() { lock.withLock { raised = true } }
 }
 
 /// 翻记录的三种问法与记下来(ADR-0024 4.9 第 2、3 条)。每行结果标明是「原文」(账上、看板上、会话记录里还在的)
@@ -31,13 +25,14 @@ extension MainAgentTools {
 
     // MARK: - 翻记录
 
-    /// 按参数分三种问法:task_id、entry、query / from / to(只能选一种)。读记忆与会话记录都在后台做,不卡主线程
+    /// 按参数分三种问法:task_id、entry、query / kind / from / to(只能选一种)。读记忆与会话记录都在后台做,不卡主线程
     func searchHistory(_ args: JSONValue) async -> ToolResult {
         let taskID = Self.text(args, "task_id"), entry = Self.text(args, "entry")
         let query = Self.text(args, "query"), from = Self.text(args, "from"), to = Self.text(args, "to")
-        let ranged = query != nil || from != nil || to != nil
+        let kind = Self.text(args, "kind")
+        let ranged = query != nil || from != nil || to != nil || kind != nil
         guard [taskID != nil, entry != nil, ranged].filter({ $0 }).count == 1 else {
-            return .failure("参数冲突:按任务号只填 task_id;按编号只填 entry;按关键词与时间范围填 query、from、to(可只填其中几个)")
+            return .failure("参数冲突:按任务号只填 task_id;按编号只填 entry;按词与时间范围填 query、kind、from、to(可只填其中几个)")
         }
         let memory = self.memory
         if let taskID {
@@ -51,7 +46,7 @@ extension MainAgentTools {
             let lines = await Task.detached { await Self.entry(entry, card: card, memory: memory) }.value
             return .success(Self.bounded(lines, limit: Self.entryTotalLimit))
         }
-        return await candidates(query: query, from: from, to: to)
+        return await candidates(query: query, from: from, to: to, kind: kind)
     }
 
     /// 按任务号:在跑的给看板上的状态;已结束的,会话记录还在给原文,已清给记忆里的档案;都没有答查无。
@@ -98,37 +93,47 @@ extension MainAgentTools {
         return ["记忆 · \(found.kind.label) \(found.id)(\(day(found.date))):"] + body
     }
 
-    /// 按关键词与时间范围:时间范围内每条记忆一行(字面对得上的在前,各自新到旧,截到上限),
-    /// 带关键词时再附上主 Agent 会话日志里同一时间范围字面对得上的原文行(当前这场与「重新开始」搁下的旧对话)
-    func candidates(query: String?, from: String?, to: String?) async -> ToolResult {
+    /// 按词与时间范围。给了 query:走全文检索(ADR-0053,先对账再查),记忆与原文一起按相关度排,
+    /// 每条带命中处前后的摘要;只给时间范围:每条记忆一行按新到旧列清单,能按编号取到正文
+    /// (原文没有编号可取,只在按词搜时列)。
+    func candidates(query: String?, from: String?, to: String?, kind: String?) async -> ToolResult {
         let range: DateInterval
         switch Self.range(from: from, to: to, now: memory?.now() ?? Date()) {
         case .success(let value): range = value
         case .failure(let message): return .failure(message.text)
         }
-        let memory = self.memory
-        let list = await Task.detached { memory?.store.candidates(matching: query, in: range) }.value
-        var ledgerHits: [String] = []
-        var incomplete = false
-        if let query { (ledgerHits, incomplete) = await ledgerSearch(query, range) }
-        let partial = incomplete ? "\n部分记录读不出,结果可能不全" : ""
         let days = "\(Self.day(range.start)) 至 \(Self.day(range.end))"
-        guard !(list?.entries.isEmpty ?? true) || !ledgerHits.isEmpty else {
-            return .success("查无:\(days) 的记忆里" + (query.map { "、会话日志里的原文里都没有「\($0)」" } ?? "什么都没有") + partial)
-        }
-        var lines: [String] = []
-        if let list, !list.entries.isEmpty {
-            lines.append("记忆候选(\(days),共 \(list.totalInRange) 条" + (query == nil ? "" : ",字面对得上 \(list.matchedCount) 条")
-                + (list.isTruncated ? ",只列前 \(list.entries.count) 条;对不上的太多就缩小时间范围" : "") + "):")
+        guard let query else {
+            if let kind { return .failure("kind 只在按词搜(query)时有意义;要只搜一类,连 query 一起给") }
+            let memory = self.memory
+            let list = await Task.detached { memory?.store.candidates(matching: nil, in: range) }.value
+            guard let list, !list.entries.isEmpty else {
+                return .success("查无:\(days) 的记忆里什么都没有")
+            }
+            var lines = ["记忆候选(\(days),共 \(list.totalInRange) 条"
+                + (list.isTruncated ? ",只列前 \(list.entries.count) 条;太多就缩小时间范围" : "") + "):"]
             lines += list.entries.map { "记忆 · " + MemoryCatalog.row($0) }
             lines.append("按编号取正文:search_history 只填 entry")
+            return .success(Self.bounded(lines, limit: Self.searchTotalLimit))
         }
-        if !ledgerHits.isEmpty {
-            lines += ["会话日志里字面对得上的原文(同一时间范围,含「重新开始」前的旧对话;只看用户的话、回复与工具结果):"]
-                + ledgerHits.map { "原文 · " + $0 }
+        if let kind, SearchKind.all.contains(kind) == false {
+            return .failure("kind 只认 \(SearchKind.all.joined(separator: " / "))")
         }
-        // 不全的提示接在截长之后,截不掉
-        return .success(Self.bounded(lines, limit: Self.searchTotalLimit) + partial)
+        guard let history = memory?.history else { return .failure("全文索引没接上,按词搜不了;不带 query 按时间范围列清单,或按编号取") }
+        let hits = await Task.detached { await history.search(query, kind: kind, in: range) }.value
+        guard !hits.isEmpty else { return .success("查无:\(days) 的记忆与原文里都没有「\(query)」") }
+        let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        var lines = hits.map { hit -> String in
+            let snippet = SearchIndex.snippet(terms: terms, in: hit.raw)
+            if let label = HistorySearch.label(ofKind: hit.kind) {
+                return "记忆 · \(hit.sourceID) \(Self.day(hit.day)) \(label):\(snippet)"
+            }
+            return "原文 · \(Self.day(hit.day)) \(snippet)"
+        }
+        if hits.contains(where: { HistorySearch.label(ofKind: $0.kind) != nil }) {
+            lines.append("按编号取正文:search_history 只填 entry")
+        }
+        return .success(Self.bounded(lines, limit: Self.searchTotalLimit))
     }
 
     /// 时间范围:yyyy-MM-dd(本地时间),to 含当天;不填 from 就从 to 往前 30 天,不填 to 就到现在

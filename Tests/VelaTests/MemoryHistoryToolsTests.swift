@@ -19,11 +19,17 @@ struct MemoryHistoryToolsTests {
         TestTempRoot.url.appendingPathComponent("vela-history-\(name)-\(UUID().uuidString)")
     }
 
+    /// 全文检索:临时文件库 + 这套记忆与会话(与产品同一套编排,ADR-0053)
+    private func makeHistory(_ store: MemoryStore, _ sessions: AgentSessions?) -> HistorySearch {
+        HistorySearch(url: temp("idx-\(UUID().uuidString).sqlite"), store: store, sessions: sessions)
+    }
+
+    /// `now` 默认现取(与线上 `MemoryAccess.now` 同一个默认)。冻在造工具那一刻的话,之后才写的笔记、会话一旦跨过一秒,
+    /// 时刻就晚于「现在」,按词搜的时间范围把它们筛掉(笔记日期落盘截到整秒,只有同一秒内才碰巧过)
     private func makeTools(_ board: TaskLedger = TaskLedger(), store: MemoryStore, sessions: AgentSessions? = nil,
-                           now: Date = Date(), search: [String] = [], incomplete: Bool = false) -> MainAgentTools {
+                           now: @escaping @Sendable () -> Date = Date.init, history: HistorySearch? = nil) -> MainAgentTools {
         MainAgentTools(kinds: [(id: "desktop", summary: "操作电脑")], board: board, port: nil,
-                       memory: MemoryAccess(store: store, sessions: sessions, now: { now }),
-                       ledgerSearch: { _, _ in (search, incomplete) })
+                       memory: MemoryAccess(store: store, sessions: sessions, history: history, now: now))
     }
 
     private func run(_ tools: MainAgentTools, _ name: String, _ args: [String: String]) async throws -> ToolResult {
@@ -165,46 +171,158 @@ struct MemoryHistoryToolsTests {
 
     // MARK: - 按关键词与时间范围
 
-    @Test("候选清单:时间范围内每条一行,字面对得上的在前;对不上的也在,能按编号取到正文;附上会话日志里的原文")
-    func candidatesThenEntry() async throws {
+    /// 一场对话(当前这场):用户说过一句话,落盘
+    private func writeDialogue(_ sessions: AgentSessions, id: String, said: String) async throws {
+        let session = try sessions.store.create(id, meta: SessionHeaderMeta(vela: VelaSessionHeader(kind: AgentSessions.dialogueKind)))
+        try session.append(.userMessage(UserMessage(id: "u-\(id)", content: [.text(TextBlock(text: said))], source: .user)),
+                           surfaceOp: .append)
+        try await sessions.store.flush(session)
+        await sessions.retire(session)
+    }
+
+    @Test("按词搜:记忆与会话原文一起、按相关度排,每条带命中处前后的摘要;kind 过滤;没找到如实答查无")
+    func searchByTerms() async throws {
+        let store = MemoryStore(directory: temp("terms"))
+        let sessions = try AgentSessions(root: temp("terms-j")) { _ in }
+        // 档案里写的是「扫下载文件夹」,没有「清理」这个两字组,不命中
+        try store.archiveTask(TaskArchive(taskID: "t-scan", kind: "files", instruction: "扫下载文件夹,列出安装包",
+                                          outcome: .completed, endedAt: Date()))
+        try store.archiveTask(TaskArchive(taskID: "t-clean", kind: "files", instruction: "清理桌面截图,别动别的",
+                                          outcome: .completed, endedAt: Date()))
+        try await writeDialogue(sessions, id: "20261229-100000-aaaaaa", said: "老王让我把周报发到群里")
+        let tools = makeTools(store: store, sessions: sessions, history: makeHistory(store, sessions))
+
+        let text = try await search(tools, ["query": "清理"])
+        let lines = text.split(separator: "\n").map(String.init)
+        #expect(lines.contains { $0.hasPrefix("记忆 · t-clean ") && $0.contains("任务:") && $0.contains("清理桌面截图") })
+        #expect(!text.contains("t-scan"))
+        #expect(lines.last?.hasPrefix("按编号取正文") == true)
+
+        // 多个词、kind=ledger 只看原文:原文行带日期与摘要
+        let ledger = try await search(tools, ["query": "周报 老王", "kind": "ledger"])
+        let ledgerLines = ledger.split(separator: "\n").map(String.init)
+        try #require(ledgerLines.count == 1)
+        #expect(ledgerLines[0].hasPrefix("原文 · ") && ledgerLines[0].contains("周报发到群里"))
+        // 不带 kind:此时还只有原文一条命中(记忆里没有「周报」)
+        let onlyLedger = try await search(tools, ["query": "周报"])
+        #expect(onlyLedger.contains("原文 · ") && !onlyLedger.contains("记忆 · "))
+        // kind 只搜笔记;行首标「记忆 ·」与类别,末尾接「按编号取正文」;不认识的 kind 当场失败
+        try store.saveNote(MemoryNote(text: "把周报发给老王,抄送我", ledgerSeq: 2, inputID: "event:2", savedAt: Date()))
+        let notes = try await search(tools, ["query": "周报", "kind": "note"])
+        let noteLines = notes.split(separator: "\n").map(String.init)
+        // 条数不对就停在这里:接着硬取第 2 行会把整个测试进程带崩,后面的套件全没了
+        try #require(noteLines.count == 2)
+        #expect(noteLines[0].hasPrefix("记忆 · n-") && noteLines[0].contains("笔记:") && noteLines[0].contains("周报发给老王"))
+        #expect(noteLines[1].hasPrefix("按编号取正文"))
+        #expect(try await run(tools, MainAgentTools.searchToolName, ["query": "周报", "kind": "xx"]).ok == false)
+        // 没有命中如实回「没找到」
+        let none = try await search(tools, ["query": "不存在的词"])
+        #expect(none.hasPrefix("查无"))
+        // 没接索引:当场说明,不假成功
+        let unindexed = try await search(makeTools(store: MemoryStore(directory: temp("no-index"))), ["query": "什么"])
+        #expect(!unindexed.isEmpty && !unindexed.hasPrefix("记忆") && !unindexed.hasPrefix("原文"))
+    }
+
+    @Test("只给时间范围:每条记忆一行的候选清单,按新到旧;kind 单给了当场失败")
+    func candidateListByRangeOnly() async throws {
         var parts = DateComponents()
         (parts.year, parts.month, parts.day, parts.hour) = (2026, 12, 14, 12)
         let now = Calendar.current.date(from: parts)!
-        let suffixes = SuffixQueue(["aaaaaa", "bbbbbb"])
-        let store = MemoryStore(directory: temp("cand"), makeSuffix: { suffixes.next() }, now: { now })
+        let store = MemoryStore(directory: temp("cand"), now: { now })
         let day: (Int) -> Date = { now.addingTimeInterval(-Double($0) * 86_400) }
-        // 档案里写的是「扫下载文件夹」,字面上没有「清理」
-        try store.archiveTask(TaskArchive(taskID: "t-scan", kind: "files", instruction: "扫下载文件夹,列出安装包", outcome: .completed,
-                                          endedAt: day(3)))
-        try store.archiveTask(TaskArchive(taskID: "t-clean", kind: "files", instruction: "清理桌面截图", outcome: .completed,
-                                          endedAt: day(5)))
-        try store.archiveTask(TaskArchive(taskID: "t-ancient", kind: "files", instruction: "清理很久以前的", outcome: .completed,
-                                          endedAt: day(60)))
-        let tools = makeTools(store: store, now: now, search: ["#12 〔语音 · event:12〕 用户说:「清理一下」"])
-        let text = try await search(tools, ["query": "清理"])
-        let lines = text.split(separator: "\n").map(String.init)
-        #expect(lines.first == "记忆候选(\(MainAgentTools.day(day(30))) 至 2026-12-14,共 2 条,字面对得上 1 条):")
-        #expect(lines.dropFirst().prefix(2).map { $0.hasPrefix("记忆 · t-clean ") || $0.hasPrefix("记忆 · t-scan ") } == [true, true])
-        #expect(lines[1].hasPrefix("记忆 · t-clean ") && lines[2].hasPrefix("记忆 · t-scan "))
-        #expect(!text.contains("t-ancient"))
-        #expect(lines.contains("原文 · #12 〔语音 · event:12〕 用户说:「清理一下」"))
-        // 挑中字面对不上的那条,按编号取正文
-        #expect(try await search(tools, ["entry": "t-scan"]).contains("扫下载文件夹,列出安装包"))
-
-        // 只给时间范围:按时间新到旧;范围往前挪能找到 60 天前的
-        let old = try await search(tools, ["from": MainAgentTools.day(day(70)), "to": MainAgentTools.day(day(50))])
-        #expect(old.contains("记忆 · t-ancient ") && !old.contains("t-scan"))
-        #expect(try await search(tools, ["from": "2026-13-01"]).isEmpty == false)
+        try store.archiveTask(TaskArchive(taskID: "t-scan", kind: "files", instruction: "扫下载文件夹,列出安装包",
+                                          outcome: .completed, endedAt: day(3)))
+        try store.archiveTask(TaskArchive(taskID: "t-ancient", kind: "files", instruction: "清理很久以前的",
+                                          outcome: .completed, endedAt: day(60)))
+        let tools = makeTools(store: store, now: { now })
+        let list = try await search(tools, ["from": MainAgentTools.day(day(70)), "to": MainAgentTools.day(day(1))])
+        #expect(list.contains("记忆候选(") && list.contains("记忆 · t-scan ") && list.contains("记忆 · t-ancient "))
         #expect(try await run(tools, MainAgentTools.searchToolName, ["from": "2026-13-01"]).ok == false)
         #expect(try await run(tools, MainAgentTools.searchToolName, ["from": "2026-12-14", "to": "2026-12-01"]).ok == false)
-        let none = try await search(makeTools(store: MemoryStore(directory: temp("empty")), now: now), ["query": "什么"])
-        #expect(none.hasPrefix("查无"))
-        // 账上有段读不出:清单末尾标明不全(查无时也标)
-        let partial = try await search(makeTools(store: store, now: now, search: ["#3 2026-12-14 清理"], incomplete: true), ["query": "清理"])
-        #expect(partial.hasSuffix("\n部分记录读不出,结果可能不全"))
-        let partialNone = try await search(makeTools(store: MemoryStore(directory: temp("empty2")), now: now, incomplete: true),
-                                           ["query": "什么"])
-        #expect(partialNone.hasPrefix("查无") && partialNone.hasSuffix("部分记录读不出,结果可能不全"))
+        #expect(try await run(tools, MainAgentTools.searchToolName, ["kind": "note"]).ok == false)
+        #expect(try await search(makeTools(store: MemoryStore(directory: temp("empty")), now: { now }),
+                                 ["from": MainAgentTools.day(day(3))]).hasPrefix("查无"))
+    }
+
+    @Test("对账跟着盘上的料走:新写的笔记下次就搜到;删掉索引文件,下一次搜索自动重建;密钥串不进索引库")
+    func indexFollowsDisk() async throws {
+        let store = MemoryStore(directory: temp("follow"), makeSuffix: { "abcdef" })
+        let sessions = try AgentSessions(root: temp("follow-j")) { _ in }
+        let history = makeHistory(store, sessions)
+        let tools = makeTools(store: store, sessions: sessions, history: history)
+        // 第一搜:没有记忆,查无
+        #expect(try await search(tools, ["query": "周报"]).hasPrefix("查无"))
+        // 写一条带密钥出处的笔记:再搜就有了,索引库里只有占位符
+        tools.userInputs = { [TurnUserInput(ledgerSeq: 3, inputID: "event:3", said: "password: Hunter22abc 别忘了改周报格式")] }
+        let saved = try await run(tools, MainAgentTools.saveToolName, ["text": "别忘了改周报格式"])
+        #expect(saved.ok)
+        let found = try await search(tools, ["query": "周报格式"])
+        #expect(found.contains("记忆 · n-abcdef") && found.contains("笔记:"))
+        // 索引库文件里读到的不是原串(占位符已抹好,索引只从盘上取料)
+        let indexURL = try #require(history.indexURL)
+        var data = try Data(contentsOf: indexURL)
+        if let wal = try? Data(contentsOf: URL(fileURLWithPath: indexURL.path + "-wal")) { data += wal }
+        #expect(!String(decoding: data, as: UTF8.self).contains("Hunter22abc"))
+        // 只删主文件、搁一份假的 -wal 在那:下一次搜索重开,伴生被清掉(不被旧伴生回放复活旧行),结果跟上
+        try FileManager.default.removeItem(at: indexURL)
+        let walURL = URL(fileURLWithPath: indexURL.path + "-wal")
+        try Data("garbage".utf8).write(to: walURL)
+        let rebuilt = try await search(tools, ["query": "周报格式"])
+        #expect(rebuilt.contains("记忆 · n-abcdef"))
+        #expect((try? String(contentsOf: walURL, encoding: .utf8)) != "garbage")
+    }
+
+    @Test("活会话的内存原文不进索引:取料先抹,索引文件(含 -wal/-shm)里读不到原串")
+    func liveSessionRawNeverHitsIndex() async throws {
+        let store = MemoryStore(directory: temp("live"), makeSuffix: { "abcdef" })
+        // 会话接上真实的抹除器(与落盘同一套规则):活会话的内存原文只有经 redacted 才出得来
+        let sessions = try AgentSessions(root: temp("live-j"), warnings: { _ in }, textRedactor: SecretRedactor.redact)
+        let history = makeHistory(store, sessions)
+        let tools = makeTools(store: store, sessions: sessions, history: history)
+        // 一场活着的对话:原话只在内存日志里(不抹),与线上当前这场一样;不 flush、不 retire
+        let session = try sessions.store.create("20261229-110000-bbbbbb",
+                                                meta: SessionHeaderMeta(vela: VelaSessionHeader(kind: AgentSessions.dialogueKind)))
+        try session.append(.userMessage(UserMessage(id: "u-secret", content: [.text(TextBlock(text: "password: Hunter22abc 记住这段"))],
+                                                    source: .user)), surfaceOp: .append)
+        try await sessions.store.flush(session) // 盘上有头行,listed() 列得到;原文仍在内存日志里,不 retire
+        // 取料探针:活会话的料在、已是占位符
+        let probed = await sessions.searchableEntries(of: "20261229-110000-bbbbbb")
+        #expect(probed?.contains(where: { $0.text.contains("记住这段") && !$0.text.contains("Hunter22abc") }) == true)
+        // 「现在」现取(与线上一样):活会话的事件时刻早于搜索时的现在,不用另给时间范围
+        let found = try await search(tools, ["query": "记住这段"])
+        #expect(found.contains("原文 · ") && found.contains("记住这段") && !found.contains("Hunter22abc"))
+        let indexURL = try #require(history.indexURL)
+        var data = try Data(contentsOf: indexURL)
+        for suffix in ["-wal", "-shm"] { data += (try? Data(contentsOf: URL(fileURLWithPath: indexURL.path + suffix))) ?? Data() }
+        let dumped = String(decoding: data, as: UTF8.self)
+        #expect(!dumped.contains("Hunter22abc"))
+        #expect(dumped.contains("记住这段") && dumped.contains(SecretRedactor.placeholder)) // 进库的是抹过的那份
+    }
+
+    @Test("读不出的源不记账成空:修好后下一次搜索就有(空账不会把源卡死)")
+    func unreadableSourceNotRecorded() async throws {
+        let store = MemoryStore(directory: temp("unreadable"), makeSuffix: { "abcdef" })
+        let history = makeHistory(store, nil)
+        let tools = makeTools(store: store, history: history)
+        try store.saveNote(MemoryNote(text: "周报格式定成中文", ledgerSeq: 1, inputID: "event:1", savedAt: Date()))
+        // 记忆一路:文件在盘上却读不出 → 不记账(查无);修好(mtime、size 都没变,空账会卡死在旧账上)再搜就有
+        let noteURL = store.directory.appendingPathComponent("notes/n-abcdef.md")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: noteURL.path)
+        #expect(try await search(tools, ["query": "周报"]).hasPrefix("查无"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: noteURL.path)
+        #expect(try await search(tools, ["query": "周报"]).contains("记忆 · n-abcdef"))
+
+        // 会话一路:头行完好、正文读不出 → 搜不到;修好再搜就有
+        let journalRoot = temp("unreadable-j")
+        let sessions = try AgentSessions(root: journalRoot) { _ in }
+        let tools2 = makeTools(store: store, sessions: sessions, history: makeHistory(store, sessions))
+        try await writeDialogue(sessions, id: "20261229-120000-cccccc", said: "下载文件夹里有个安装包")
+        let journalURL = journalRoot.appendingPathComponent("20261229-120000-cccccc.jsonl")
+        let good = try String(contentsOf: journalURL, encoding: .utf8)
+        try "\(good.split(separator: "\n").first ?? "")\n{\"broken\"\n".write(to: journalURL, atomically: true, encoding: .utf8)
+        #expect(try await search(tools2, ["query": "安装包"]).hasPrefix("查无"))
+        try good.write(to: journalURL, atomically: true, encoding: .utf8)
+        #expect(try await search(tools2, ["query": "安装包"]).contains("原文 · "))
     }
 
     @Test("三种问法只能选一种")
