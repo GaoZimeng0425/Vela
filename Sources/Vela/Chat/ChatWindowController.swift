@@ -215,6 +215,14 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         show()
     }
 
+    /// 全局 Esc 问进来的一下(组装根经 `AgentCommands.escapeIntercept` 接;带副作用,别处别调):
+    /// 胶囊开着 → 关胶囊回到对话窗口,返回 true(这一按已被接管,不再打断);没开 → 返回 false,什么都不动
+    func escapePressed() -> Bool {
+        guard isPointingCapsuleOpen else { return false }
+        closePointingCapsule()
+        return true
+    }
+
     /// 只收胶囊与装填,不动窗口(show / closePointingCapsule 各自接窗口那半)
     private func closeCapsuleOnly() {
         isPointingCapsuleOpen = false
@@ -222,12 +230,19 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         onCapsuleChanged?()
     }
 
-    /// 装填态变了:草稿批装填着什么工具,记在草稿上(窗口藏在胶囊后面,界面上没有要跟着变的)
+    /// 装填态变了:草稿批装填着什么工具,记在草稿上(窗口藏在胶囊后面,界面上没有要跟着变的)。
+    /// 按住说话那路开批(beginNow 开头必报 `(owner, nil)`,没装填工具也报)且胶囊开着 → 胶囊结束:
+    /// 只清标志、叫一声 Esc 重算——不卸它刚接手的装填、不收它的小条,也不把窗口弹回前台
+    /// (录音里不抢用户正指的东西);窗口保持收起,用对话窗口热键或菜单栏叫回
     private func armedChanged(owner: UInt64?, tool: PointingTool?) {
         if let owner, owner == input.pointingOwner {
             input.armedTool = tool
         } else if input.armedTool != nil {
             input.armedTool = nil
+        }
+        if let owner, owner != input.pointingOwner, isPointingCapsuleOpen {
+            isPointingCapsuleOpen = false
+            onCapsuleChanged?()
         }
     }
 
@@ -258,8 +273,10 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     }
 
     /// 作废草稿批(「重新开始对话」的两条路都汇到这里):放钉、清块、号置空。
+    /// 胶囊开着先关掉(批都没了,「为胶囊收窗」一起结束,窗口跟着回来)。
     /// 关窗不清(草稿本就不存盘,重启自然丢)
     func discardDraftPointing() async {
+        if isPointingCapsuleOpen { closePointingCapsule() }
         guard let owner = input.pointingOwner else { return }
         await pointing?.cancel(owner: owner)
         input.clearPointing()

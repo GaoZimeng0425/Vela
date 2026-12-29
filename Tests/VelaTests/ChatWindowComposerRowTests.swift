@@ -350,6 +350,7 @@ struct ChatWindowComposerRowTests {
             await controller.discardDraftPointing()
             #expect(await probe.settles {
                 controller.input.pointed.isEmpty && controller.input.pointingOwner == nil && controller.input.armedTool == nil
+                    && !controller.isPointingCapsuleOpen && probe.window.isVisible // 胶囊与「为胶囊收窗」一起结束,窗口跟着回来
             })
             #expect(dropped == [7]) // cancel 按归属当场放钉
         }
@@ -502,6 +503,60 @@ struct ChatWindowComposerRowTests {
             #expect(await probe.settles { input.pointed.isEmpty && probe.item("第 1 处指向") == nil })
             #expect(surface.markers.isEmpty)
             #expect(dropped.isEmpty) // 撤不单独解钉:到这件事做完一起放
+        }
+    }
+
+    @Test("Esc 那一路:胶囊开着按一下 = 关胶囊回窗口(批与指向块留着);没开时不算接管,窗口与批不动")
+    func escapeClosesCapsule() async throws {
+        let surface = PointingControllerTests.Surface()
+        var dropped: [UInt64] = []
+        let pointing = fakePointing(surface, drop: { dropped.append($0) })
+        try await ChatWindowApprovalProbe.run(pointing: pointing, nextOwner: { 7 }) { probe in
+            let controller = probe.controller
+            let input = controller.input
+            // 没开时:不算接管,窗口与批都不动
+            #expect(!controller.escapePressed())
+            #expect(probe.window.isVisible && input.pointingOwner == nil)
+            // 进入指点,装图钉,指一处;Esc 一下 = 关胶囊回窗口,批与指向块留着
+            try await probe.clickWhenReady("指点")
+            #expect(await probe.settles { !probe.window.isVisible && controller.isPointingCapsuleOpen })
+            armOnCapsule(surface, .pin)
+            #expect(await probe.settles { input.armedTool == .pin })
+            gesture(surface, .pin(CGPoint(x: 15, y: 25)))
+            #expect(await probe.settles { input.pointed.count == 1 })
+            #expect(controller.escapePressed())
+            #expect(await probe.settles {
+                probe.window.isVisible && !controller.isPointingCapsuleOpen
+                    && input.armedTool == nil && input.pointed.count == 1 && input.pointingOwner == 7
+            })
+            #expect(dropped.isEmpty) // 关胶囊不放钉:批还开着,钉到这件事做完才放
+        }
+    }
+
+    @Test("两批交错:按住说话开批接走胶囊(标志清、它的装填与小条不碰、窗口仍藏着);叫回窗口也不收它的小条")
+    func voiceTakeoverClosesCapsule() async throws {
+        let surface = PointingControllerTests.Surface()
+        var dropped: [UInt64] = []
+        let pointing = fakePointing(surface, drop: { dropped.append($0) })
+        try await ChatWindowApprovalProbe.run(pointing: pointing, nextOwner: { 7 }) { probe in
+            let controller = probe.controller
+            let input = controller.input
+            try await probe.clickWhenReady("指点")
+            #expect(await probe.settles { !probe.window.isVisible && controller.isPointingCapsuleOpen })
+            armOnCapsule(surface, .lasso)
+            #expect(await probe.settles { input.armedTool == .lasso })
+            // 按住说话开批(owner 8):接走装填态与小条;胶囊标志清、草稿的装填记录清,窗口仍藏着,
+            // 按住说话的小条不收(日志里没有 toolbar.off)
+            await pointing.beginNow(.init(owner: 8, showsToolbar: true, enablesToolKeys: true))
+            #expect(await probe.settles {
+                !controller.isPointingCapsuleOpen && input.armedTool == nil && !probe.window.isVisible
+            })
+            #expect(!surface.log.contains("toolbar.off"), "\(surface.log.joined())")
+            // 叫回窗口:胶囊本来已结束,不会再碰按住说话的小条
+            controller.show()
+            #expect(await probe.settles { probe.window.isVisible && input.pointingOwner == 7 })
+            #expect(!surface.log.contains("toolbar.off"), "\(surface.log.joined())")
+            #expect(dropped.isEmpty)
         }
     }
 

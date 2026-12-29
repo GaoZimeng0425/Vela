@@ -170,29 +170,35 @@ struct AgentCommandsTests {
         await rig.main.settle()
     }
 
-    @Test("对话窗口的指点胶囊开着:Esc 被它接管——占用为真、按了不打断;关掉后 Esc 照常打断")
+    @Test("对话窗口的指点胶囊开着:全局 Esc 被接管(不打断);同一状态点停止照常打断;关掉后 Esc 照常打断")
     func capsuleOpenInterceptsEscape() async throws {
-        final class Capsule { var open = false }
-        let capsule = Capsule()
-        let mainModel = Model([WorkerAgentPoolTests.say("好")], holding: [1])
+        // 两段各持一个请求(不 hold 的跑得太快,断言前就自己结束了)
+        let mainModel = Model([WorkerAgentPoolTests.say("好"), WorkerAgentPoolTests.say("又好")], holding: [1, 2])
         let rig = await makeRig(main: mainModel)
-        rig.commands.extraEscClaim = { capsule.open }
-        rig.commands.escapeIntercept = { capsule.open }
-        // 开着:占用为真(没有会话活动也占;AppEnvironment 把它接在胶囊上)
-        capsule.open = true
+        rig.commands.extraEscClaim = { true }
+        rig.commands.escapeIntercept = { true }
+        // 胶囊开着:占用为真(没有会话活动也占;AppEnvironment 把 extraEscClaim 接在胶囊上)
         rig.commands.refreshEscape()
         try await rig.until { rig.escape.log == [true] }
-        // 主 Agent 跑着,那一按不打断
+        // 主 Agent 跑着,全局 Esc 那一按被接管(关胶囊,不打断)
         rig.entries.sendTyped("做着")
         try await rig.until { mainModel.requests.count == 1 }
-        rig.commands.interruptAll()
+        rig.commands.escapePressed(unloadArmed: { false })
         #expect(rig.main.isRunning)
-        // 关掉:那一按照常打断,占用跟着会话收走
-        capsule.open = false
+        // 同一状态点停止(状态浮窗钮、手机 Stop、Agent 键点按这一路):照常打断——点按 = 停,不被劫持成关胶囊
         rig.commands.interruptAll()
         try await rig.until { !rig.main.isRunning }
-        try await rig.until { rig.escape.log.last == false }
         mainModel.release(1)
+        await rig.main.settle()
+        // 关掉胶囊:全局 Esc 不再被接管,照常打断(占用跟着会话收走)
+        rig.commands.extraEscClaim = { false }
+        rig.commands.escapeIntercept = { false }
+        rig.entries.sendTyped("再做一件")
+        try await rig.until { mainModel.requests.count == 2 }
+        rig.commands.escapePressed(unloadArmed: { false })
+        try await rig.until { !rig.main.isRunning }
+        try await rig.until { rig.escape.log.last == false }
+        mainModel.release(2)
         await rig.main.settle()
     }
 

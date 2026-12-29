@@ -18,8 +18,10 @@ final class AgentCommands {
     /// 额外的占用条件(组装根接:对话窗口的指点胶囊开着,ADR-0049 第二轮真机反馈);
     /// 开关各叫一声 `refreshEscape`(胶囊那头经 `onCapsuleChanged` 来)
     var extraEscClaim: (@MainActor () -> Bool)?
-    /// Esc 按下的额外拦截(组装根接,与上面的条件同源):返回 true = 这一按已经被接管
-    /// (对话窗口的胶囊开着 → 关胶囊回到对话窗口),不打断
+    /// Esc 按下的接管(组装根接,与上面的条件同源):返回 true = 这一按已经被接管
+    /// (对话窗口的胶囊开着 → 关胶囊回到对话窗口),不再往下走。
+    /// 只有全局 Esc 这一条路问它(带副作用:关胶囊、回窗口);停止钮、手机 Stop、Agent 键点按
+    /// 走 `interruptAll`,不经这里——点按 = 停,用户要的是停 Agent,不能被劫持成关胶囊
     var escapeIntercept: (@MainActor () -> Bool)?
 
     init(coordinator: SessionCoordinator, main: MainAgentRunner, status: any StatusPresenting,
@@ -47,7 +49,6 @@ final class AgentCommands {
     /// 兜底:过了 `stuckTimeout` 同一场收音还没收尾,或主 Agent 停了之后同一次运行还在跑(某步不响应取消),
     /// 先释放 Esc,不让它在全系统失灵
     func interruptAll() {
-        if escapeIntercept?() == true { return } // 对话窗口的胶囊开着:那一按 = 关胶囊(组装根那头接的),不打断
         let sessionsAtInterrupt = coordinator.sessionCount
         let runsAtInterrupt = main.startedRunCount
         let compactingAtInterrupt = main.isCompacting
@@ -60,6 +61,15 @@ final class AgentCommands {
             let mainStuck = (main.isRunning && main.startedRunCount == runsAtInterrupt) || (compactingAtInterrupt && main.isCompacting)
             if coordinator.isStuck(since: sessionsAtInterrupt) || mainStuck { setEscape(false) }
         }
+    }
+
+    /// 全局 Esc 按下走这里(只有这一条路;停止钮、手机 Stop、Agent 键点按照常 `interruptAll`,不经这里):
+    /// 胶囊开着 → 已被接管(`escapeIntercept` 关胶囊回窗口),不打断;装填着指点工具 → 先卸下、不打断
+    /// (ADR-0019「Esc → 卸下」);都不占 → 打断(ADR-0024 4.4)
+    func escapePressed(unloadArmed: @MainActor () -> Bool) {
+        guard escapeIntercept?() != true else { return }
+        guard unloadArmed() != true else { return }
+        interruptAll()
     }
 
     /// 菜单「重新开始对话」(4.3 第 7 条):主 Agent 的账归档、另起一本;在跑时不做,提示先停止
