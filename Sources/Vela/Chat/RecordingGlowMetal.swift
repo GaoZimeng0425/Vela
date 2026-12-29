@@ -1,5 +1,6 @@
 import AppKit
 import Metal
+import os
 import QuartzCore
 import StatusSurface
 import SwiftUI
@@ -126,24 +127,37 @@ final class GlowMetalState: @unchecked Sendable {
         return SIMD4(Float(space.redComponent), Float(space.greenComponent), Float(space.blueComponent), 1)
     }
 
+    /// 编不出来时在这里留一笔:那片光是整个不画,界面上别处看不出来,不留日志就是无声消失
+    private static let logger = Logger(subsystem: "com.gaozimeng.vela", category: "RecordingGlow")
+
     /// 编不了(这台机器没有 Metal、或源码有错)就是 nil:那片光不画,别处照常
     init?() {
-        guard let device = MTLCreateSystemDefaultDevice(),
-              let queue = device.makeCommandQueue(),
-              let library = try? device.makeLibrary(source: GlowShader.source, options: nil),
-              let vertex = library.makeFunction(name: "recordingGlowVertex"),
-              let fragment = library.makeFunction(name: "recordingGlowFragment") else { return nil }
+        do {
+            let parts = try Self.compile()
+            device = parts.device
+            queue = parts.queue
+            pipeline = parts.pipeline
+        } catch {
+            Self.logger.error("录音时的光编不出来,这片光不画:\(String(describing: error), privacy: .public)")
+            return nil
+        }
+    }
+
+    private static func compile() throws -> (device: any MTLDevice, queue: any MTLCommandQueue, pipeline: any MTLRenderPipelineState) {
+        guard let device = MTLCreateSystemDefaultDevice() else { throw GlowShaderError.noDevice }
+        guard let queue = device.makeCommandQueue() else { throw GlowShaderError.noQueue }
+        let library = try device.makeLibrary(source: GlowShader.source, options: nil)
+        guard let vertex = library.makeFunction(name: "recordingGlowVertex") else { throw GlowShaderError.noFunction("recordingGlowVertex") }
+        guard let fragment = library.makeFunction(name: "recordingGlowFragment") else { throw GlowShaderError.noFunction("recordingGlowFragment") }
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.label = "RecordingGlow"
         descriptor.vertexFunction = vertex
         descriptor.fragmentFunction = fragment
         // 不开混合:这一层只有这一笔,片的颜色原样写进图层
-        descriptor.colorAttachments[0].pixelFormat = Self.pixelFormat
+        descriptor.colorAttachments[0].pixelFormat = pixelFormat
         descriptor.colorAttachments[0].isBlendingEnabled = false
-        guard let pipeline = try? device.makeRenderPipelineState(descriptor: descriptor) else { return nil }
-        self.device = device
-        self.queue = queue
-        self.pipeline = pipeline
+        let pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        return (device, queue, pipeline)
     }
 
     /// 按这份渲染描述画这一帧:先清成全透明(上一帧不剩),再画。返回编好、还没交的命令缓冲,什么时候交由调用的人定
@@ -161,6 +175,11 @@ final class GlowMetalState: @unchecked Sendable {
         encoder.endEncoding()
         return buffer
     }
+}
+
+private enum GlowShaderError: Error {
+    case noDevice, noQueue
+    case noFunction(String)
 }
 
 /// 着色器全应用只编一次:第一次有人要用时在后台编,要的人等着
@@ -220,10 +239,12 @@ final class GlowLayerView: NSView {
         resizeDrawable()
     }
 
-    /// 画布跟着视图的实际像素走(乘上屏幕的缩放)
+    /// 画布跟着视图的实际像素走(乘上屏幕的缩放)。尺寸一变旧画面就作废,要补画一帧——
+    /// 开着「减少动态效果」时节拍器是停的,不补的话拖动窗口后这一层就空着
     private func resizeDrawable() {
         let scale = window?.backingScaleFactor ?? 2
         (layer as? CAMetalLayer)?.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        needsDisplay = true
     }
 
     override func updateLayer() {
