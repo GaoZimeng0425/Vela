@@ -50,3 +50,9 @@
 ## 估算
 
 产品代码约 60 行(`PointingPins` 记应用约 15、`ActionTarget` 多一级约 10、`ScreenSession` 叫醒约 10、运行器接线约 10、提示词 2 句、组装根 1 处),测试约 80 行。
+
+## 实施记录(2026-12-29,评审修正)
+
+- 别人正占着屏幕时,叫醒只置标记、不清全机一份的状态块、也不采(采回来的是它正在操作的画面,还会摘掉它这轮的元素,`observing` 照 `.everyStep` 的口径看占用);屏幕空出来后,第一次真采观察(`OnDemandSensor.observe` → `ScreenSession.freshenIfOwed`)或第一次动屏幕(`use()`)之前补清一次,两处谁先到谁清、只清一次。
+- 语音路的 `said` 只在带指向时写进事件体(`InputEntries.utterance`):普通语音从此不带 `said`,「said 在不在 = 带没带指向」两条入口才一致;旧格式回放(普通语音也带 `said`)会把这批输入误当带指向、多叫醒一次观察,无害。
+- 叫醒的两个时机:开轮(`runTurn` 看这一批 `turnOpeners`),与轮中读到带指向的插队话(`inputRecorded` 当场再叫一次;对开轮已叫醒的只是空操作)。

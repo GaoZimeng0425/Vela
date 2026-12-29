@@ -105,8 +105,8 @@ final class ScreenSession {
     var observing: Bool {
         switch observation {
         case .never: false
-        case .onDemand: used || requested
-        // 别人占着屏幕时不采:采回来的是它正在操作的画面
+        // 别人占着屏幕时不采:采回来的是它正在操作的画面,还会摘掉它这轮的元素(ref 表是全机一份的)
+        case .onDemand: (used || requested) && (occupancy.holder.map { $0.id == holder.id } ?? true)
         case .everyStep: occupancy.holder.map { $0.id == holder.id } ?? true
         }
     }
@@ -129,16 +129,32 @@ final class ScreenSession {
         guard !used else { return nil }
         used = true
         // 按需看屏幕的:任务态从第一次用到屏幕起算(这之后才轮到它,不会清掉别人正在用的)
-        if observation == .onDemand || owesFreshState { await context?.beginNewConversation() }
+        if observation == .onDemand || owesFreshState {
+            owesFreshState = false // 这条路清过了,`freshenIfOwed` 不再清
+            await context?.beginNewConversation()
+        }
         return nil
     }
 
     /// 这一批输入带着指向(ADR-0051):叫醒按需观察——每步都采、第一条请求就带着「用户指了」的元素清单,
     /// **不占屏幕**(不抢干活 Agent 的屏幕,真正动手时照旧走 `use()`)。任务态从现在起算,与第一次用到屏幕同款;
-    /// 只对按需看的起作用,已用过或已叫醒过的不重清
+    /// 只对按需看的起作用,已用过或已叫醒过的不重清。别人正占着屏幕时不清全机一份的状态块、也不采,
+    /// 欠下来,屏幕空出来之后第一次真采(`freshenIfOwed`)或第一次动屏幕(`use`)前补清
     func requestObservation() async {
         guard observation == .onDemand, !used, !requested else { return }
         requested = true
+        if occupancy.holder.map({ $0.id == holder.id }) ?? true {
+            await context?.beginNewConversation()
+        } else {
+            owesFreshState = true
+        }
+    }
+
+    /// 欠着的任务态(开工或叫醒时别人正占着屏幕):轮到自己真采观察前补一次清,只补一次
+    func freshenIfOwed() async {
+        guard owesFreshState else { return }
+        owesFreshState = false
+        guard !used else { return } // 动过屏幕的已经清过
         await context?.beginNewConversation()
     }
 
@@ -163,7 +179,11 @@ struct OnDemandSensor: Sensing {
     let screen: ScreenSession
 
     func isDue() async -> Bool { await screen.observing }
-    func observe() async -> Observation { await inner.observe() }
+    func observe() async -> Observation {
+        // 叫醒(或开工)时欠下的任务态,第一次真采之前补清
+        await screen.freshenIfOwed()
+        return await inner.observe()
+    }
 }
 
 /// 状态块跟着屏幕观察走:这一步不看屏幕就不带

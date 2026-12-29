@@ -381,4 +381,59 @@ struct MainAgentDesktopTests {
         await everyStep.requestObservation()
         #expect(await everyStepSensor.isDue()) // 本来就看,不多采也不占
     }
+
+    @Test("别人占着屏时叫醒:不清共用的状态块、不采;空出来才出列,第一次真采之前补清一次(不多清)")
+    func requestObservationWaitsForHolder() async {
+        let occupancy = ScreenOccupancy()
+        let context = ContextState()
+        await context.note(target: "干活 Agent 的应用")
+        let screen = ScreenSession(holder: .init(id: "main", label: ForegroundEvent.mainAgent), occupancy: occupancy,
+                                   observation: .onDemand, context: context)
+        let sensor = OnDemandSensor(inner: CountingSensor(), screen: screen)
+        _ = occupancy.claim(.init(id: "t-1", label: "任务 t-1"))
+        await screen.requestObservation()
+        #expect(await !sensor.isDue()) // 别人占着:不采
+        #expect(await context.render().contains("干活 Agent 的应用")) // 也不清它正在用的状态块
+        occupancy.release(id: "t-1")
+        #expect(await sensor.isDue()) // 空出来就出列
+        await sensor.observe() // 第一次真采之前把欠的态补清
+        #expect(await !context.render().contains("干活 Agent 的应用"))
+        await context.note(target: "刚看到的")
+        await sensor.observe()
+        #expect(await context.render().contains("刚看到的")) // 欠条已放下,不再清
+    }
+
+    @Test("叫醒时欠下的态,第一次动屏幕(use)清掉,freshenIfOwed 不再清")
+    func useClearsOwedStateOnce() async {
+        let occupancy = ScreenOccupancy()
+        let context = ContextState()
+        await context.note(target: "干活 Agent 的应用")
+        let screen = ScreenSession(holder: .init(id: "main", label: ForegroundEvent.mainAgent), occupancy: occupancy,
+                                   observation: .onDemand, context: context)
+        let sensor = OnDemandSensor(inner: CountingSensor(), screen: screen)
+        _ = occupancy.claim(.init(id: "t-1", label: "任务 t-1"))
+        await screen.requestObservation()
+        occupancy.release(id: "t-1")
+        #expect(await sensor.isDue())
+        #expect(await screen.use() == nil) // 第一次动屏幕:占上并清态
+        #expect(await !context.render().contains("干活 Agent 的应用"))
+        await context.note(target: "刚看到的")
+        await sensor.observe()
+        #expect(await context.render().contains("刚看到的")) // use 已清过,不再清
+    }
+
+    @Test("轮中插进带指向的话:下一步请求前就叫醒观察")
+    func pointedSteerWakesObservation() async {
+        let model = ControlledModel([ControlledModel.call("list_apps"), ControlledModel.say("好了")], holding: [1])
+        let r = rig(model)
+        r.main.receive(typed(1))
+        await model.waitForRequests(1)
+        #expect(r.sensor.observed == 0) // 开轮那批不带指向:第一问前没采
+        r.main.receive(pointed(2)) // 轮中插队:带指向的人话进插队格
+        model.release(1)
+        await settle(r.main)
+        #expect(r.sensor.observed == 1)
+        #expect(observations(model.requests[0]) == 0)
+        #expect(observations(model.requests[1]) == 1) // 步边界读到它,下一问就带上观察
+    }
 }

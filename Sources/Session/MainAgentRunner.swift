@@ -697,7 +697,7 @@ public final class MainAgentRunner {
 
     /// 一条用户的话入账了(开头的与步边界上读进的插队都走这里,ADR-0028):记下当前输入、这一轮读了谁的话
     /// (记笔记时据此核对照抄、定出处,ADR-0024 4.9 第 2 条)。序号与 id 都认循环报的,运行器不自己数
-    private func inputRecorded(_ event: InputDidArrive) {
+    private func inputRecorded(_ event: InputDidArrive) async {
         guard let id = event.id else { return }
         if !turnInputIDs.contains(id) { turnInputIDs.append(id) }
         let input = turnOpeners[id] ?? queued.removeValue(forKey: id)
@@ -709,6 +709,9 @@ public final class MainAgentRunner {
         if input?.source.isPerson == true { turnAnswersPerson = true }
         // 派活、捎话用当前输入的产出句柄:系统插话没有句柄,沿用这一轮原来的
         if !id.hasPrefix(MainAgentInput.systemNoticeIDPrefix) { currentInputID = id }
+        // 轮中插进来的话带着指向(ADR-0051):当场叫醒——开轮那批不带、这一批带时补上;
+        // 开头那批的叫醒已在 runTurn 做过,这里对它只是空操作
+        if input?.pointed == true { await turnScreen?.requestObservation() }
         waitingPersonInputIDs.remove(id)
         refreshAnsweringPerson()
     }
