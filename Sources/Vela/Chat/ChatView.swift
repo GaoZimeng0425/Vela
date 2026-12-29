@@ -45,10 +45,8 @@ struct ChatView: View {
     /// 审批卡比输入卡片高出多少(没有审批就是 0):列表末尾多留这么多空,最末一条才滚得到卡的上方。
     /// 留在内容里、不算进底部的安全区:窗口最小时顶栏加上它比窗口还高,输入卡片会被挤下去,卡跟着错位
     @State var coverOverhang: CGFloat = 0
-    /// 权限档的下拉单:开没开、键盘高亮在第几档。下拉单与「点别处收起」画在这一层(见 permissionMenuLayer):
-    /// 点窗口里任何别处都要收起;它按输入卡片的位置摆,胶囊只管开合
-    @State private var permissionMenu = PermissionMenuState()
-    @State private var permissionMenuKeys = PermissionMenuKeys()
+    /// 底排的下拉单(权限档、模型):开着哪一张、键盘高亮在第几行。单子本身挂在这一层(见 ComposerSelectorHookup)
+    @State private var selectorMenu = SelectorMenuState()
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -58,11 +56,11 @@ struct ChatView: View {
                 .overlayPreferenceValue(ComposerCardAnchorKey.self) { latestLayer($0, proxy: proxy) }
         }
         .environment(\.attachmentGallery, gallery)
-        .overlayPreferenceValue(ComposerCardAnchorKey.self) { permissionMenuLayer($0) }
-        .modifier(ComposerMenuHookup(model: composerMenu, permissionMenuOpen: permissions.map { _ in $permissionMenu.isOpen }))
+        .modifier(ComposerSelectorHookup(menu: $selectorMenu, permissions: permissions, modelInfo: modelInfo))
+        .modifier(ComposerMenuHookup(model: composerMenu, permissionMenuOpen: permissions.map { _ in $selectorMenu.open.isOpen(.permission) }))
         .modifier(ApprovalCoverHookup(approvals: taskActions.approvals, tasks: feed.tasks, voice: voice, overhang: $coverOverhang) {
             composerMenu?.close()
-            permissionMenu.isOpen = false
+            selectorMenu.open = nil
         })
         .overlay {
             if input.isDropTargeted { DropHint().transition(.opacity) }
@@ -75,21 +73,6 @@ struct ChatView: View {
         .frame(minWidth: 360, minHeight: 360)
         .ignoresSafeArea() // 内容铺进隐藏的标题栏区域,卡片顶边贴窗口顶边
         // 计时归共享对象(TurnClockMonitor)管:它订阅列表自己 track,这里只读;窗口不开也照常量
-        .onChange(of: permissionMenu.isOpen) { _, open in
-            if open {
-                permissionMenu.highlighted = PermissionMode.allCases.firstIndex(of: permissions?.mode ?? .standard) ?? 0
-                permissionMenuKeys.install { action in
-                    if let mode = permissionMenu.apply(action) { permissions?.select(mode) }
-                }
-            } else {
-                permissionMenuKeys.remove()
-            }
-        }
-        .onDisappear { permissionMenuKeys.remove() }
-        // 窗口不再是 key(切去了别的应用或别的窗口):下拉单收起
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
-            permissionMenu.isOpen = false
-        }
     }
 
     // MARK: - 顶部身份栏
@@ -316,22 +299,6 @@ struct ChatView: View {
         openTools = openTools.symmetricDifference([id])
     }
 
-    /// 权限档的下拉单:盖在整个窗口内容之上,摆法同命令弹窗(ComposerPopupLayer);底下垫一层透明的,接住「点别处」
-    @ViewBuilder
-    private func permissionMenuLayer(_ card: Anchor<CGRect>?) -> some View {
-        if permissionMenu.isOpen, let permissions, let card {
-            ComposerPopupLayer(card: card, maxWidth: Self.permissionMenuWidth, onTapOutside: { permissionMenu.isOpen = false }) { maxHeight in
-                PermissionMenuList(options: permissions, highlighted: $permissionMenu.highlighted, maxHeight: maxHeight) { mode in
-                    permissions.select(mode)
-                    permissionMenu.isOpen = false
-                }
-            }
-        }
-    }
-
-    /// 下拉单的宽度。ZCode 的是 256,它的说明短;这里的档位说明长一些,加宽到两句说明各占一行
-    private static let permissionMenuWidth: CGFloat = 296
-
     /// 图标按钮(置顶)的点击区(DESIGN.md「图标按钮」:28pt)
     private static let iconButtonHit: CGFloat = 28
 
@@ -354,19 +321,20 @@ struct ChatView: View {
 
     private func inputCard(isCovered: Bool) -> some View {
         ComposerCard(input: input, voice: voice, permissions: permissions, composerMenu: composerMenu, modelInfo: modelInfo,
-                     permissionMenuOpen: $permissionMenu.isOpen, approvals: taskActions.approvals,
+                     openSelector: $selectorMenu.open, approvals: taskActions.approvals,
                      isRunning: feed.isRunning, isCovered: isCovered, onSend: onSend)
     }
 }
 
-/// 输入卡片:输入框,底下一排语音输入、权限档、发送。对话窗口与设置里的「界面预览」画的是同一张
+/// 输入卡片:输入框,底下一排附件、权限档、模型与强度、话筒与发送。对话窗口与设置里的「界面预览」画的是同一张
 struct ComposerCard<V: VoiceInputSource>: View {
     @ObservedObject var input: ChatInputModel
     @ObservedObject var voice: V
     let permissions: PermissionOptions?
     var composerMenu: ComposerMenuModel?
     var modelInfo: ComposerModelInfo?
-    @Binding var permissionMenuOpen: Bool
+    /// 底排开着哪一张下拉单
+    @Binding var openSelector: ComposerSelector?
     var approvals: TaskCardApprover?
     /// 这一轮还在跑(发送按钮的悬停提示不一样)
     let isRunning: Bool
@@ -397,10 +365,12 @@ struct ComposerCard<V: VoiceInputSource>: View {
                 }
             HStack(spacing: DesignTokens.Spacing.sm) {
                 AttachmentButton { input.pickFiles() }
-                if let permissions { PermissionOptionsMenu(options: permissions, isOpen: $permissionMenuOpen).fixedSize() }
-                // 中间这一段最先让位:模型那行字放不下就截断,别的控件不被挤窄
-                Group {
-                    if let modelInfo { ComposerModelLabel(info: modelInfo) } else { Color.clear.frame(height: 0) }
+                // 剩下的宽归这两粒,放不下各自少写一点;模型先让
+                HStack(spacing: DesignTokens.Spacing.sm) {
+                    if let permissions {
+                        PermissionOptionsMenu(options: permissions, isOpen: $openSelector.isOpen(.permission)).layoutPriority(1)
+                    }
+                    if let modelInfo { ComposerModelSelector(info: modelInfo, isOpen: $openSelector.isOpen(.model)) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 ComposerVoiceSendButton(voice: voice, canSend: canSend,
@@ -422,7 +392,7 @@ struct ComposerCard<V: VoiceInputSource>: View {
         .opacity(isCovered ? 0 : 1)
         .allowsHitTesting(!isCovered)
         .accessibilityHidden(isCovered)
-        .anchorPreference(key: ComposerCardAnchorKey.self, value: .bounds) { $0 } // 命令弹窗、权限档下拉单与审批卡按它定位
+        .anchorPreference(key: ComposerCardAnchorKey.self, value: .bounds) { $0 } // 命令弹窗、底排的下拉单与审批卡按它定位
         .padding(.horizontal, ChatStyle.composerMargin)
         .padding(.bottom, ChatStyle.composerMargin)
         // 卡片连四周的空当一起接住点击与拖动(理由同顶栏)

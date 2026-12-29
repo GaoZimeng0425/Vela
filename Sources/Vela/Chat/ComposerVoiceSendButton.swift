@@ -5,8 +5,8 @@ import SwiftUI
 /// 整粒的宽:左格话筒、1pt 分隔线、右格发送。住在文件私有的枚举里:泛型类型不能有 static 存储属性
 private enum ComposerSendMetrics {
     static let micWidth = ChatStyle.controlHeight
-    /// 只放一个箭头,不带字:默认窗宽下给模型名留出整行的位置
-    static let sendWidth: CGFloat = 40
+    /// 放得下「发送 ↵」
+    static let sendWidth: CGFloat = 72
     static let dividerWidth: CGFloat = 1
     static let width = micWidth + dividerWidth + sendWidth
 }
@@ -21,7 +21,13 @@ struct ComposerVoiceSendButton<V: VoiceInputSource>: View {
     let sendHint: String
     let send: () -> Void
 
+    private enum Cell { case mic, stop }
+
     private var isIdle: Bool { voice.phase == .idle }
+
+    @FocusState private var focus: Cell?
+    /// 这次录音是键盘在话筒上按出来的:话筒换成停止时焦点跟过去,再按一下就停
+    @State private var startedFromKeyboard = false
 
     /// 录过音了:之后再换回两格,发送先不接点击
     @State private var hasBeenBusy = false
@@ -37,22 +43,32 @@ struct ComposerVoiceSendButton<V: VoiceInputSource>: View {
         .frame(width: ComposerSendMetrics.width, height: ChatStyle.controlHeight)
         .microInteractionAnimation(value: voice.phase)
         .onChange(of: isIdle) { if !isIdle { hasBeenBusy = true } }
+        .onChange(of: voice.phase) {
+            if voice.phase == .recording, startedFromKeyboard { focus = .stop }
+            startedFromKeyboard = false
+        }
     }
 
     private var cells: some View {
         HStack(spacing: 0) {
-            Button(action: voice.toggle) {
+            Button {
+                startedFromKeyboard = focus == .mic
+                voice.toggle()
+            } label: {
                 micGlyph.frame(width: ComposerSendMetrics.micWidth, height: ChatStyle.controlHeight).contentShape(Rectangle())
             }
             .buttonStyle(SegmentButtonStyle(fill: SurfaceColors.fillHover))
+            .focused($focus, equals: .mic)
             .help("语音输入")
             .accessibilityLabel("语音输入")
             Rectangle().fill(SurfaceColors.edge).frame(width: ComposerSendMetrics.dividerWidth, height: ChatStyle.controlHeight)
             Button(action: send) {
-                Image(systemName: "arrow.up")
-                    .font(DesignTokens.Typography.iconMd)
-                    .foregroundStyle(canSend ? SurfaceColors.text : SurfaceColors.disabledText)
-                    .frame(width: ComposerSendMetrics.sendWidth, height: ChatStyle.controlHeight).contentShape(Rectangle())
+                HStack(spacing: 5) {
+                    Text("发送").font(DesignTokens.Typography.bodyStrong)
+                    Image(systemName: "return").font(DesignTokens.Typography.iconXs)
+                }
+                .foregroundStyle(canSend ? SurfaceColors.text : SurfaceColors.disabledText)
+                .frame(width: ComposerSendMetrics.sendWidth, height: ChatStyle.controlHeight).contentShape(Rectangle())
             }
             .buttonStyle(SegmentButtonStyle(fill: canSend ? SurfaceColors.fillEmphasis : SurfaceColors.fillHover))
             .disabled(!canSend)
@@ -74,6 +90,7 @@ struct ComposerVoiceSendButton<V: VoiceInputSource>: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(CapsuleButtonStyle(fill: SurfaceColors.fillActive))
+        .focused($focus, equals: .stop)
         .help("停止录音并识别")
         .accessibilityLabel("停止录音并识别")
     }
@@ -96,7 +113,7 @@ struct ComposerVoiceSendButton<V: VoiceInputSource>: View {
 
     private var micGlyph: some View {
         Image(systemName: "mic.fill")
-            .font(DesignTokens.Typography.iconMd)
+            .font(DesignTokens.Typography.iconSm)
             .foregroundStyle(SurfaceColors.secondaryTextOnGlass)
     }
 }

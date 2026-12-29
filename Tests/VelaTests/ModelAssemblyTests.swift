@@ -42,14 +42,14 @@ struct ModelAssemblyTests {
         let brain = assembly.brain
         let tools = assembly.gated(FixedTools())
         let settings = assembly.settings(announce: { _ in }, changed: {
-            windows.add("\($0.contextWindow) \($0.decisionModelName ?? "") \($0.decisionUsesZhipu)")
+            windows.add("\($0.contextWindow) \($0.decisionModelName ?? "") \($0.config.decision?.provider ?? "")")
         })
         #expect(tools.specs.map(\.name) == ["click"])
         settings.setDecision(ModelRef(provider: "z", model: "text"))
         settings.setVision(Fixtures.eyes)
         _ = try await brain.complete(request)
         #expect(wire.drain().map(\.model) == ["text"])
-        #expect(windows.all == ["200000 text true", "200000 text true"])
+        #expect(windows.all == ["200000 text z", "200000 text z"])
         #expect(tools.specs.map(\.name) == ["click", "look"])
         #expect(wrapped.all.count >= 3)
     }

@@ -13,12 +13,7 @@ struct ComposerMenuList: View {
         let selectedID = state.selected?.id
         ComposerPopupShell(selection: selectedID, maxHeight: maxHeight, pointed: pointed) {
             ForEach(state.sections, id: \.kind) { section in
-                Text(section.title)
-                    .font(DesignTokens.Typography.caption)
-                    .foregroundStyle(ComposerPopup.detailColor)
-                    .padding(.horizontal, ComposerPopup.rowSideInset)
-                    .padding(.top, 6)
-                    .padding(.bottom, 2)
+                ComposerPopupTitle(section.title)
                 if let hint = section.hint {
                     Text(hint)
                         .font(DesignTokens.Typography.caption)

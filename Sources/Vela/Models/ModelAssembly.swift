@@ -35,7 +35,6 @@ struct ModelAssembly {
     var brain: any LanguageModel { runtime.brain }
     var vision: any LanguageModel { runtime.vision }
     var decisionModelName: String? { runtime.decisionModelName }
-    var decisionUsesZhipu: Bool { runtime.decisionUsesZhipu }
     var contextWindow: Int { runtime.contextWindow }
     var problems: [String] { [configProblem].compactMap { $0 } + runtime.problems }
 

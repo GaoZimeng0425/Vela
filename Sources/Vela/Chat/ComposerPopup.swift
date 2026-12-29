@@ -1,7 +1,7 @@
 import StatusSurface
 import SwiftUI
 
-/// 从输入卡片弹出的下拉单(命令弹窗含旧对话列表、权限档下拉单)共用的尺寸:外壳、位置、行都从这里取,两种弹窗只差内容
+/// 从输入卡片弹出的下拉单(命令弹窗含旧对话列表、权限档与模型的下拉单)共用的尺寸:外壳、位置、行都从这里取,只差内容
 enum ComposerPopup {
     /// 外壳到行的内缩
     static let inset = DesignTokens.Spacing.sm
@@ -42,6 +42,7 @@ struct ComposerPopupShell<Selection: Hashable, Rows: View>: View {
             }
             .scrollIndicators(.automatic)
             .scrollFade()
+            .onAppear { if let selection { proxy.scrollTo(ScrollFadeTarget(selection)) } } // 单子长时,打开就看得到当前那一行
             .onChange(of: selection) { _, id in
                 let byPointer = pointed.id == id
                 pointed.id = nil
@@ -62,6 +63,22 @@ struct ComposerPopupShell<Selection: Hashable, Rows: View>: View {
 @MainActor
 final class PointedRow<ID: Hashable> {
     var id: ID?
+}
+
+/// 弹窗里一段的小标题
+struct ComposerPopupTitle: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(DesignTokens.Typography.caption)
+            .foregroundStyle(ComposerPopup.detailColor)
+            .padding(.horizontal, ComposerPopup.rowSideInset)
+            .padding(.top, 6)
+            .padding(.bottom, 2)
+    }
 }
 
 /// 弹窗里一行的高亮底(悬停与上下键共用同一行)

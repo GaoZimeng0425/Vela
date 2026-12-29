@@ -1,5 +1,6 @@
 import AgentCore
 import AppKit
+import Provider
 import Session
 import SessionCore
 import StatusSurface
@@ -28,6 +29,14 @@ final class PreviewSamples: ObservableObject {
     let recordingVoice = SampleVoiceInput(phase: .recording)
     /// 不落盘
     let permissions = PermissionOptions(state: PermissionState())
+    let modelInfo = ComposerModelInfo(defaults: ReadOnlyDefaults.shared)
+    /// 底排的模型:一个智谱的,写得出思考强度
+    static let models = ModelConfig(providers: [
+        ModelProvider(id: "preview", name: "智谱", address: ModelEndpoint.defaultText, models: [
+            ModelEntry(id: ModelPreferences.defaultBrain, seesImages: true, contextWindow: ModelPreferences.defaultContextWindow,
+                       maxOutputTokens: ModelPreferences.defaultMaxOutputTokens),
+        ]),
+    ], decision: ModelRef(provider: "preview", model: ModelPreferences.defaultBrain))
     let commandMenu: ComposerMenuModel
     let pointing = PointingToolbarModel()
 
@@ -38,6 +47,7 @@ final class PreviewSamples: ObservableObject {
         voice = ChatVoiceInput(transcriber: NoopTranscriber(), coordinator: SessionCoordinator(dictation: IdleMode(), agent: IdleMode()),
                                onText: { _ in }, onError: { _ in })
         commandMenu = Self.makeCommandMenu()
+        modelInfo.update(Self.models)
         input.draft = "把昨天那份周报的要点整理出来,发到群里之前先给我看一眼"
         recordingInput.draft = "把昨天那份周报的要点整理出来"
         pointing.loaded = .pin

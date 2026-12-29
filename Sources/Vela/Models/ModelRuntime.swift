@@ -6,11 +6,11 @@ import SessionCore
 /// 现在在用的模型(ADR-0041):对外是两个固定的转发对象,设置改了换掉里面的客户端,下一次请求就用新的
 final class ModelRuntime: @unchecked Sendable {
     private struct State {
+        var config: ModelConfig
         var brain: any LanguageModel
         var vision: (any LanguageModel)?
         var seesImages: Bool
         var decisionModelName: String?
-        var decisionUsesZhipu: Bool
         var contextWindow: Int
         var problems: [String]
     }
@@ -47,8 +47,9 @@ final class ModelRuntime: @unchecked Sendable {
     var hasVision: Bool { current.vision != nil }
     /// 用户附的图有没有地方看:决策模型自己能看,或另配了看图模型
     var seesImages: Bool { current.seesImages }
+    /// 换上的那份设置
+    var config: ModelConfig { current.config }
     var decisionModelName: String? { current.decisionModelName }
-    var decisionUsesZhipu: Bool { current.decisionUsesZhipu }
     var contextWindow: Int { current.contextWindow }
     var problems: [String] { current.problems }
 
@@ -66,8 +67,8 @@ final class ModelRuntime: @unchecked Sendable {
         (stored + plan.keys).filter { !$0.isEmpty }.forEach(watch)
         let models = plan.models(transport: transport, wrapping: wrapping)
         let decision = config.decision.flatMap(config.entry)?.model
-        return State(brain: models.brain, vision: models.vision, seesImages: plan.imageRoute != .none, decisionModelName: decision?.id,
-                     decisionUsesZhipu: config.decisionUsesZhipu,
+        return State(config: config, brain: models.brain, vision: models.vision, seesImages: plan.imageRoute != .none,
+                     decisionModelName: decision?.id,
                      contextWindow: decision?.contextWindow ?? ModelPreferences.defaultContextWindow,
                      problems: plan.problems)
     }

@@ -135,7 +135,7 @@ final class AppEnvironment: ObservableObject {
             self?.sendTyped(text, attachments: attachments)
         }
 
-    /// 输入卡片底排的模型与思考强度;设置页存下后跟着换
+    /// 输入卡片底排的模型与思考强度:设置页存下后跟着换,在底排选了也存进同一处
     private let composerModel = ComposerModelInfo()
 
     /// 任务面板(菜单栏开关、换样式):干活 Agent 的任务卡单独放一处,能拖、能置顶、能关
@@ -542,9 +542,14 @@ final class AppEnvironment: ObservableObject {
         modelSettings = models.settings(announce: { notice.announce(.error($0, area: .node)) },
                                         changed: { [weak chatFeed, composerModel] runtime in
                                             chatFeed?.setContextWindow(runtime.contextWindow)
-                                            composerModel.update(model: runtime.decisionModelName, usesZhipu: runtime.decisionUsesZhipu)
+                                            composerModel.update(runtime.config)
                                         })
-        composerModel.update(model: models.decisionModelName, usesZhipu: models.decisionUsesZhipu)
+        composerModel.update(models.runtime.config)
+        composerModel.pickModel = { [modelSettings] ref in
+            guard !modelSettings.setDecision(ref) else { return }
+            notice.announce(.error(modelSettings.problem ?? "模型没换成,设置没存下", area: .node))
+        }
+        composerModel.openSettings = { Self.settingsOpener.open(at: .models) }
         let agents = AgentAssembly(.init(
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
             approvals: approvals, sessions: sessions, mcp: mcp, plugins: plugins, upgrade: upgrade,
