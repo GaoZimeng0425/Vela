@@ -43,7 +43,10 @@ struct ComposerVoiceSendButton<V: VoiceInputSource>: View {
         .frame(width: ComposerSendMetrics.width, height: ChatStyle.controlHeight)
         .microInteractionAnimation(value: voice.phase)
         .onChange(of: isIdle) { if !isIdle { hasBeenBusy = true } }
-        .onChange(of: voice.phase) { if voice.phase == .recording, startedFromKeyboard { focus = .stop } }
+        .onChange(of: voice.phase) {
+            if voice.phase == .recording, startedFromKeyboard { focus = .stop }
+            startedFromKeyboard = false
+        }
     }
 
     private var cells: some View {
