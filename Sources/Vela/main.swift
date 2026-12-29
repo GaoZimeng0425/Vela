@@ -61,6 +61,12 @@ private struct MenuBarStatusIcon: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotkeyTask: Task<Void, Never>?
 
+    /// 启动完成之前就把通知的委托设好(ADR-0054):人点了通知上的按钮、系统把 Vela 拉起来时才接得到
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        guard !CommandLine.arguments.contains("--selftest") else { return }
+        ReminderDelivery.install()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         if CommandLine.arguments.contains("--selftest") {
             let args = CommandLine.arguments
@@ -81,6 +87,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         runAgentDemoIfRequested()
         // 任务面板:上次开着就照样开。等应用启动完再建窗(场景装配阶段屏幕信息可能还没有;自检不开)
         AppEnvironment.shared.taskPanel.apply()
+        // 到点提醒(ADR-0054):开关开着就按当前的账排一遍系统通知;没开只把上次排着的撤掉
+        Task { await AppEnvironment.shared.todoReminders.reschedule() }
     }
 
     /// 退出前等记忆的后台写(检查点存档、任务档案)做完,最多 2 秒(ADR-0024 4.9 第 9 条:没写完的由清理前对账补)
