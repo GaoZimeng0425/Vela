@@ -56,7 +56,7 @@ struct PowerAssertionTests {
         let main = MainAgentRunner(profile: .main, model: model, tools: tools, status: AgentAssemblyTests.Panel(),
                                    sessions: sessions, feed: feed, context: InFlightTasksContext(board: board))
         let agents = AgentAssembly(.init(hub: hub, board: board, feed: feed, main: main, tools: tools, workers: [],
-                                         approvals: TaskCardApprover(), sessions: sessions, releasePointing: {},
+                                         approvals: TaskCardApprover(), sessions: sessions, releasePointing: { _ in },
                                          power: PowerAssertionKeeper(asserting: assertion)))
         await agents.start(after: Task { await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in }) })
         return Rig(board: board, main: main, agents: agents, signal: signal)

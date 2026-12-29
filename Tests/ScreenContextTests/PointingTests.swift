@@ -1,3 +1,4 @@
+@preconcurrency import ApplicationServices
 import CoreGraphics
 import Testing
 @testable import ScreenContext
@@ -24,6 +25,54 @@ struct PointingTests {
         #expect(allocator.refs(for: []) == [])
         allocator.unpinAll()
         #expect(allocator.refs(for: ["z"]) == ["e2"])
+    }
+
+    @Test("unpin(of:):单个解钉,别的钉住的不动;旧号照样不复活")
+    func unpinSingleKeepsOthersPinned() {
+        var allocator = RefAllocator<String>()
+        #expect(allocator.pin("a") == "e1")
+        #expect(allocator.pin("b") == "e2")
+        allocator.unpin(of: "a")
+        #expect(allocator.refs(for: ["b"]) == ["e2"]) // b 还钉着
+        allocator.unpin(of: "b")
+        #expect(allocator.refs(for: ["a"]) == ["e3"]) // e1 不复活:计数器单调
+    }
+
+    // MARK: - 钉住表(双归属)
+
+    /// 句柄替身:表只按 ref 与归属记账,元素本体对它不透明
+    private func brief(_ id: String) -> PinnedEntry {
+        PinnedEntry(handle: AXElementHandle(element: AXUIElementCreateSystemWide(), pid: 1, summary: id, isTextInput: false),
+                    role: "AXButton", label: id)
+    }
+
+    @Test("钉住表双归属:两批钉同一个 ref,放掉一批另一批仍在表;最后一批走了才整条摘出")
+    func pinTableSharesRefAcrossOwners() {
+        var table = PointingPinTable()
+        table.pin(ref: "e1", owner: 1, brief: brief("删除"))
+        table.pin(ref: "e1", owner: 2, brief: brief("删除")) // 同一个元素再钉:添归属
+        table.pin(ref: "e2", owner: 2, brief: brief("发送"))
+        #expect(Set(table.entries.keys) == ["e1", "e2"])
+        #expect(table.entries["e1"]?.owners == [1, 2])
+
+        var dropped = table.release(1)
+        #expect(dropped.isEmpty) // e1 还被批 2 钉着
+        #expect(Set(table.entries.keys) == ["e1", "e2"])
+
+        dropped = table.release(2)
+        #expect(dropped.map(\.ref).sorted() == ["e1", "e2"]) // 两批都走了:整条摘出
+        #expect(table.isEmpty)
+    }
+
+    @Test("钉住表:放掉没钉过的批是无害的空放;放一批不动别的批钉的别的 ref")
+    func pinTableReleaseIsolation() {
+        var table = PointingPinTable()
+        table.pin(ref: "e1", owner: 1, brief: brief("甲"))
+        table.pin(ref: "e2", owner: 2, brief: brief("乙"))
+        let dropped = table.release(3) // 没钉过的批
+        #expect(dropped.isEmpty && Set(table.entries.keys) == ["e1", "e2"])
+        #expect(table.release(1).map(\.ref) == ["e1"]) // 只摘自己的
+        #expect(Set(table.entries.keys) == ["e2"])
     }
 
     // MARK: - 升到控件
@@ -158,5 +207,43 @@ struct PointingTests {
             #expect(PointNodeInfo.labelAttributes(forRole: role).contains("AXValue"), "\(role)")
         }
         #expect(PointNodeInfo.labelAttributes(forRole: "AXWindow").isEmpty)
+    }
+
+    // MARK: - 批号生命周期(AXSnapshotter;真 AX 的查找测不动,这里只走登记、退号与搜索句柄的清理)
+
+    /// 假快照器:树读取注入(一个可命中的按钮),焦点窗口注入(不真发 AX)
+    private func snapshotter() -> AXSnapshotter {
+        AXSnapshotter(
+            reader: { _ in (AXNodeInfo(role: "AXButton", title: "删除", frame: CGRect(x: 0, y: 0, width: 20, height: 20)), []) },
+            focusedWindow: { _ in AXUIElementCreateApplication(9_999) })
+    }
+
+    @Test("批号生命周期:开批登记、退一批只退那批;退干净之后才轮到搜索句柄的清理")
+    func pointingBatchLifecycle() {
+        let snapshotter = self.snapshotter()
+        snapshotter.beginPointingBatch(1)
+        snapshotter.beginPointingBatch(2)
+        #expect(snapshotter.livePointingBatches == [1, 2])
+        snapshotter.releasePointing(2)
+        #expect(snapshotter.livePointingBatches == [1]) // 只退那一批
+        snapshotter.releasePointing(1)
+        #expect(snapshotter.livePointingBatches.isEmpty)
+    }
+
+    @Test("全部收尾后搜索句柄照旧被清:还有批开着就不清(号不堵清理,失效的号不再存在)")
+    func searchedHandlesClearedWhenAllBatchesRetired() throws {
+        let snapshotter = self.snapshotter()
+        let search = snapshotter.findControls(matching: "删除", pid: 9_999, budget: .seconds(1))
+        let ref = try #require(search.elements.first?.ref) // 假树命中一个可交互元素
+        #expect(snapshotter.element(for: ref) != nil) // 搜索句柄进表保活
+        // 还有一批开着:钉表虽空,清理不动
+        snapshotter.beginPointingBatch(1)
+        snapshotter.releasePointing(2) // 退另一批(没登记过的,无害)
+        #expect(snapshotter.livePointingBatches == [1])
+        #expect(snapshotter.element(for: ref) != nil)
+        // 全收尾:钉表空 + 没有开着的批,搜索句柄一并清(旧全放的清场语义)
+        snapshotter.releasePointing(1)
+        #expect(snapshotter.livePointingBatches.isEmpty)
+        #expect(snapshotter.element(for: ref) == nil)
     }
 }

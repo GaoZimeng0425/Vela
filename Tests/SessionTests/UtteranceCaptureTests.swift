@@ -10,6 +10,7 @@ import Transcriber
 
 /// 语音入口的前一段(ADR-0024 4.4 第 10 条):按住只管收音识别,说出的话交出去这一场就结束。
 /// 原话与录音记进一句一场的会话(`vela/utterance`,ADR-0033 第 11.3 节),先交出再落盘。
+/// 指点跟着「这条正在组织的输入」走:每场收音领一个新的批号,批随话移交或作废。
 @MainActor
 @Suite("UtteranceCapture", .timeLimit(.minutes(1)))
 struct UtteranceCaptureTests {
@@ -35,25 +36,44 @@ struct UtteranceCaptureTests {
         func endAndFinalize() async throws -> FinalTranscript { throw CancellationError() }
     }
 
-    /// 代替覆盖窗与工具栏(ADR-0019 P2):记下开、收、作废的先后,收的时候交出事先备好的指点
+    /// 代替覆盖窗与工具栏(ADR-0019 P2):记下各批的开、收、作废、移交,收的时候交出事先备好的指点
     final class Pointing: PointingCollecting {
         var log: [String] = []
         var points: [PointingInput] = []
 
-        func begin() async { log.append("begin") }
-        func finish() async -> [PointingInput] {
-            log.append("finish")
+        func begin(_ options: PointingBatchOptions) async { log.append("begin(\(options.owner))") }
+        func finish(owner: UInt64) async -> [PointingInput] {
+            log.append("finish(\(owner))")
             return points
         }
 
-        func cancel() async { log.append("cancel") }
-        func settle(handedOver: Bool) async { log.append("settle(\(handedOver))") }
+        func cancel(owner: UInt64) async { log.append("cancel(\(owner))") }
+        func settle(owner: UInt64, handedOver: Bool) async { log.append("settle(\(owner),\(handedOver))") }
+        var onPointed: (@MainActor (_ owner: UInt64, _ input: PointingInput) -> Void)?
+    }
+
+    /// 发号闭包的替身:从 1 起单调发
+    private func issuer() -> @MainActor @Sendable () -> UInt64 {
+        let box = CounterBox()
+        return { box.next() }
+    }
+
+    /// 计数器(闭包要往里写,得有引用语义;闭包在主线程上跑,主线程类就够)
+    @MainActor
+    private final class CounterBox {
+        private var issued: UInt64 = 0
+        func next() -> UInt64 {
+            issued &+= 1
+            return issued
+        }
     }
 
     private func capture(_ text: String, selection: String = "", sink: Sink, panel: Panel = Panel(),
-                         sessions: AgentSessions? = nil, pointing: Pointing? = nil) -> UtteranceCapture {
+                         sessions: AgentSessions? = nil, pointing: Pointing? = nil,
+                         nextOwner: @escaping @MainActor () -> UInt64 = { 0 }) -> UtteranceCapture {
         UtteranceCapture(transcriber: Transcriber(text: text), status: panel, sessions: sessions,
-                         selectedText: { selection }, pointing: pointing, onUtterance: { sink.captured.append($0) })
+                         selectedText: { selection }, nextOwner: nextOwner, pointing: pointing,
+                         onUtterance: { sink.captured.append($0) })
     }
 
     @Test("松键交出这句话:原话、入账写法(用户说 + 选中的文字)、选区;浮窗常驻原话")
@@ -65,7 +85,7 @@ struct UtteranceCaptureTests {
         release.fire()
         await mode.run(until: release)
         #expect(sink.captured == [CapturedUtterance(
-            transcript: "改正式些", said: "用户说:「改正式些」", selection: "随便写的", pointedCount: 0)])
+            transcript: "改正式些", said: "用户说:「改正式些」", selection: "随便写的", pointedCount: 0, pointedOwner: 0)])
         #expect(panel.heard == ["改正式些"])
     }
 
@@ -161,7 +181,7 @@ struct UtteranceCaptureTests {
         #expect(sink.captured.isEmpty)
     }
 
-    @Test("指点(ADR-0019 P2):收音开始就开、松手才收,这一场攒下的指点随这句话一起交出去,按先后")
+    @Test("指点(ADR-0019 P2):每场收音领一个新的批号,收音开始就开批、松手才收,攒下的指点随这句话一起交出去,按先后")
     func collectsPointing() async {
         let sink = Sink()
         let pointing = Pointing()
@@ -169,13 +189,28 @@ struct UtteranceCaptureTests {
             PointingInput(tool: .pin, point: CGPoint(x: 10, y: 20), target: PointedElement(ref: "e3", role: "AXButton", label: "删除", appName: "备忘录")),
             PointingInput(tool: .lasso, point: CGPoint(x: 40, y: 60), target: nil),
         ]
+        let issue = issuer()
         let release = ReleaseSignal()
         release.fire()
-        await capture("把这个删掉", sink: sink, pointing: pointing).run(until: release)
-        #expect(pointing.log == ["begin", "finish", "settle(true)"])
+        await capture("把这个删掉", sink: sink, pointing: pointing, nextOwner: issue).run(until: release)
+        #expect(pointing.log == ["begin(1)", "finish(1)", "settle(1,true)"])
         let captured = sink.captured.first
         #expect(captured?.pointedCount == 2)
+        #expect(captured?.pointedOwner == 1) // 这句话的指点属于批 1,交出去按批移交
         #expect(captured?.said == PointingMessage.render(transcript: "把这个删掉", pointed: pointing.points))
+    }
+
+    @Test("两场收音领到不同的批号:第二场不会动第一场交出去的钉")
+    func eachUtteranceGetsFreshOwner() async {
+        let sink = Sink()
+        let pointing = Pointing()
+        let issue = issuer()
+        let release = ReleaseSignal()
+        release.fire()
+        await capture("第一句", sink: sink, pointing: pointing, nextOwner: issue).run(until: release)
+        await capture("第二句", sink: sink, pointing: pointing, nextOwner: issue).run(until: release)
+        #expect(pointing.log == ["begin(1)", "finish(1)", "settle(1,true)", "begin(2)", "finish(2)", "settle(2,true)"])
+        #expect(sink.captured.map(\.pointedOwner) == [1, 2])
     }
 
     @Test("作废的那一场:指点跟着作废,不收")
@@ -185,7 +220,7 @@ struct UtteranceCaptureTests {
         let release = ReleaseSignal()
         release.abandon()
         await capture("不要了", sink: Sink(), pointing: pointing).run(until: release)
-        #expect(pointing.log == ["begin", "cancel", "settle(false)"]) // 作废时放掉钉住的元素;之后的「没交出去」再放一次无事发生
+        #expect(pointing.log == ["begin(0)", "cancel(0)", "settle(0,false)"]) // 作废时放掉钉住的元素;之后的「没交出去」再放一次无事发生
     }
 
     @Test("收下了指点却没交出去(没听到内容、转写失败):钉住的元素放掉")
@@ -194,12 +229,12 @@ struct UtteranceCaptureTests {
         let release = ReleaseSignal()
         release.fire()
         await capture("  ", sink: Sink(), pointing: pointing).run(until: release)
-        #expect(pointing.log == ["begin", "finish", "settle(false)"])
+        #expect(pointing.log == ["begin(0)", "finish(0)", "settle(0,false)"])
 
         let failing = UtteranceCapture(transcriber: Failing(), status: Panel(), pointing: pointing,
                                        onUtterance: { _ in Issue.record("转写失败居然交了") })
         await failing.run(until: release)
-        #expect(pointing.log == ["begin", "finish", "settle(false)", "begin", "finish", "settle(false)"])
+        #expect(pointing.log == ["begin(0)", "finish(0)", "settle(0,false)", "begin(0)", "finish(0)", "settle(0,false)"])
     }
 }
 

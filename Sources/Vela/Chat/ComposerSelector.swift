@@ -1,9 +1,9 @@
 import StatusSurface
 import SwiftUI
 
-/// 输入卡片底排能点开下拉单的两个选择器;同一时刻只开一个
+/// 输入卡片底排能点开下拉单的选择器;同一时刻只开一个
 enum ComposerSelector {
-    case permission, model
+    case permission, model, pointing
 }
 
 extension Binding where Value == ComposerSelector? {

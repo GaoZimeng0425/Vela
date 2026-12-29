@@ -77,8 +77,9 @@ public struct PointingInput: Sendable, Equatable {
 /// 文本层不写坐标,只写 ref + 角色 + 标签,查不到元素时才附坐标。第一版话级对齐(整句配全部指点)。
 /// 标签是屏幕上的文字:走 `ScreenSensor.clean` 同款清洗,无法闭合引号、另起一行冒充结构。
 /// 截图(ADR-0019 决策 4)是例外:图不进文本,写范围与尺寸,末尾补一句图怎么给。
-enum PointingMessage {
-    static func render(transcript: String, pointed: [PointingInput]) -> String {
+public enum PointingMessage {
+    /// 「用户说」+「用户指了」(ADR-0019 第 5 条):公开给应用层——打字那路带指向的正文也用它写(ADR-0049)
+    public static func render(transcript: String, pointed: [PointingInput]) -> String {
         let said = "用户说:「\(transcript)」"
         guard !pointed.isEmpty else { return said }
         let lines = pointed.map { input -> String in

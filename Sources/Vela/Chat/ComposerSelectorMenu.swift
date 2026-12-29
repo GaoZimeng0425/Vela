@@ -1,6 +1,7 @@
 import AgentCore
 import AppKit
 import HotkeyCenter
+import Session
 import StatusSurface
 import SwiftUI
 
@@ -68,6 +69,8 @@ struct ComposerSelectorHookup: ViewModifier {
     @Binding var menu: SelectorMenuState
     let permissions: PermissionOptions?
     let modelInfo: ComposerModelInfo?
+    /// 草稿(指点按钮装填态与选中动作经它注入的闭包出去;ADR-0049)
+    var input: ChatInputModel?
     @State private var keys = SelectorMenuKeys()
 
     /// ZCode 的是 256,它的说明短;这里的档位说明长一些,加宽到两句说明各占一行
@@ -101,6 +104,10 @@ struct ComposerSelectorHookup: ViewModifier {
                     if let modelInfo {
                         ModelMenuList(info: modelInfo, highlighted: $menu.highlighted, maxHeight: maxHeight) { choose($0, in: open) }
                     }
+                case .pointing:
+                    if let input {
+                        PointingMenuList(armed: input.armedTool, highlighted: $menu.highlighted, maxHeight: maxHeight) { choose($0, in: open) }
+                    }
                 }
             }
         }
@@ -116,6 +123,7 @@ struct ComposerSelectorHookup: ViewModifier {
         switch selector {
         case .permission: PermissionMode.allCases.count
         case .model: modelInfo?.rows.count ?? 0
+        case .pointing: PointingTool.allCases.count
         }
     }
 
@@ -123,6 +131,7 @@ struct ComposerSelectorHookup: ViewModifier {
         switch selector {
         case .permission: PermissionMode.allCases.firstIndex(of: permissions?.mode ?? .standard) ?? 0
         case .model: modelInfo.flatMap { info in info.rows.firstIndex(where: info.isCurrent) } ?? 0
+        case .pointing: input?.armedTool.flatMap { PointingTool.allCases.firstIndex(of: $0) } ?? 0
         }
     }
 
@@ -130,6 +139,7 @@ struct ComposerSelectorHookup: ViewModifier {
         switch selector {
         case .permission: permissions?.select(PermissionMode.allCases[row])
         case .model: if let modelInfo { modelInfo.pick(modelInfo.rows[row]) }
+        case .pointing: input?.armTool(PointingTool.allCases[row]) // 再选装填着的那件 = 卸下(状态机在同一路)
         }
     }
 }

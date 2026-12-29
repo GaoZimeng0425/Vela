@@ -16,7 +16,7 @@ struct ChatWindowVoiceTests {
         var window: ChatWindowController?
         let voice = ChatVoiceInput(transcriber: AgentAssemblyTests.Transcriber("打开日历"), coordinator: coordinator,
                                    onText: { window?.insertDictation($0) }, onError: { feed.addNotice($0) })
-        let controller = ChatWindowController(feed: feed, voice: voice) { text, _ in sent.append(text) }
+        let controller = ChatWindowController(feed: feed, voice: voice) { text, _, _ in sent.append(text) }
         window = controller
         controller.input.draft = "帮我"
         let focus = controller.input.focusToken

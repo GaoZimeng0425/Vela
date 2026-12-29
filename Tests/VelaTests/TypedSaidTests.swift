@@ -1,0 +1,128 @@
+import CoreGraphics
+import EventCore
+import Foundation
+import ScreenContext
+import Testing
+import TestWaits
+@testable import Session
+@testable import Vela
+
+/// 打字入口带指向(ADR-0049):事件体带 `said`、「用户说」+「用户指了」;列表里仍显示原话;
+/// 手机来路不带。交出次序:hold → 同步交出(截图槽落定)→ 才发
+@MainActor
+@Suite("打字带指向", .timeLimit(.minutes(1)))
+struct TypedSaidTests {
+    private let 指了 = [PointingInput(tool: .pin, point: CGPoint(x: 10, y: 20),
+                                    target: PointedElement(ref: "e1", role: "AXButton", label: "删除", appName: "备忘录"))]
+
+    @Test("带 said 的事件体含 said;攒着没发的那行只显示原话")
+    func saidGoesIntoBody() async throws {
+        let store = EventStore.inMemory()
+        let hub = EventHub(store: store, routes: BuiltinRoutes.table)
+        let entries = InputEntries(hub: hub)
+        entries.open()
+        let said = PointingMessage.render(transcript: "把这个删了", pointed: 指了)
+        entries.typed("把这个删了", said: said)
+        #expect(await TestWaits.untilOnMain { (try? store.events(ofType: "input.typed").events.count) == 1 })
+        let event = try #require(store.events(ofType: "input.typed").events.first)
+        let fields = MainAgentPort.fields(event.body)
+        #expect(fields["said"] == said)
+        #expect(fields["said"]?.contains("用户指了") == true)
+        #expect(fields["said"]?.contains("[e1]") == true)
+        // 列表里是原话,不是渲染后的正文:入口那行带的是 text 字段
+        let heldFeed = ChatFeed()
+        let held = InputEntries(hub: EventHub(store: .inMemory(), routes: BuiltinRoutes.table), feed: heldFeed)
+        held.typed("把这个删了", said: said) // 没开:先攒着,「待发送」行显示原话
+        #expect(heldFeed.messages.map(\.kind) == [.user("把这个删了", .text)])
+    }
+
+    @Test("不带 said 只有原话;手机来路不带 said")
+    func noSaidByDefault() async throws {
+        let store = EventStore.inMemory()
+        let hub = EventHub(store: store, routes: BuiltinRoutes.table)
+        let entries = InputEntries(hub: hub)
+        entries.open()
+        entries.typed("窗口打的一句")
+        entries.typed("手机说的一句", via: InputEntries.phoneVia)
+        #expect(await TestWaits.untilOnMain { (try? store.events(ofType: "input.typed").events.count) == 2 })
+        let stored = try #require(store.events(ofType: "input.typed").events)
+        for event in stored {
+            #expect(MainAgentPort.fields(event.body)["said"] == nil)
+        }
+    }
+
+    @Test(".person 正文含「用户指了」,列表显示(display)仍是原话;不带 said 只有「用户说」")
+    func personCarriesSaid() {
+        let said = PointingMessage.render(transcript: "把这个删了", pointed: 指了)
+        let with = MainAgentInput.person(id: "e1", source: .text, transcript: "把这个删了", said: said)
+        #expect(with.text.contains("用户指了"))
+        #expect(with.text.contains("用户说:「把这个删了」"))
+        #expect(with.display == "把这个删了")
+        let without = MainAgentInput.person(id: "e2", source: .text, transcript: "把这个删了")
+        #expect(without.text.contains("用户说:「把这个删了」"))
+        #expect(!without.text.contains("用户指了"))
+        #expect(without.display == "把这个删了")
+    }
+
+    @Test("上屏与回读只显示原话:打字来源的正文带「用户指了」段时取原话逻辑切得掉")
+    func feedSaidRoundtrip() throws {
+        let said = PointingMessage.render(transcript: "打开日历", pointed: 指了)
+        #expect(ChatFeed.said(in: said) == "打开日历")
+        #expect(ChatFeed.said(in: "用户说:「就这一句」") == "就这一句")
+        #expect(ChatFeed.said(in: "不是那个格式") == nil)
+    }
+
+    // MARK: 交出次序
+
+    /// 代替覆盖窗与工具栏(照 PointingControllerTests 的假件)
+    private final class Surface: PointingSurfacing {
+        var onGesture: (@MainActor (PointingGesture) -> Void)?
+        var onGestureBegan: (@MainActor () -> Void)?
+        var onToolbarTap: (@MainActor (PointingTool) -> Void)?
+        func begin(_ options: PointingBatchOptions) {}
+        func end(owner: UInt64) {}
+        func endToolbar() {}
+        func endAll() {}
+        func setLoaded(_ tool: PointingTool?) {}
+        func show(marker: PointingMarker) {}
+        func cancelGesture() {}
+    }
+
+    private final class Keys: PointingKeySourcing {
+        var onDown: (@MainActor (PointingTool) -> Void)?
+        var onUp: (@MainActor (PointingTool) -> Void)?
+        func install() {}
+        func setActive(_ active: Bool) {}
+    }
+
+    @Test("调用序:hold → 这一批交出(截图槽已落定)→ 正文给出;发送链同步不等调度")
+    func handoverBeforeSend() async throws {
+        let shots = PointingScreenshots()
+        let surface = Surface()
+        let jpeg = Data([1, 2, 3])
+        let region = CGRect(x: 0, y: 0, width: 640, height: 400)
+        let controller = PointingController(surface: surface, keys: Keys(), resolver: .init(
+            begin: { _ in }, drop: { _ in },
+            resolve: { _, _ in ResolvedPointing(target: nil, point: .zero, region: region, imageJPEG: jpeg) }),
+        screenshots: shots)
+        var pointed: PointingInput?
+        controller.onPointed = { _, input in pointed = input }
+        await controller.begin(.init(owner: 3, chrome: false))
+        controller.arm(.screenshot) // 没装填按下不算手势:先装上
+        surface.onGestureBegan?() // 先记「正在做」,手势才被收
+        surface.onGesture?(.screenshot(region)) // 一笔截图:查找立即落定(假 resolve)
+        #expect(await TestWaits.untilOnMain { pointed != nil })
+        // 交出之前槽是空的:图必须等这一批跟着话交出去
+        #expect(shots.take() == nil)
+        var released: [UInt64] = []
+        let pins = PointingPins(release: { released.append($0) })
+        let batch = DraftPointingBatch(owner: 3, inputs: [try #require(pointed)])
+        let said = AppEnvironment.sendPointing(batch, transcript: "看这块", pins: pins, pointing: controller)
+        // sendPointing 返回即三步都做完:正文带「用户指了」,截图槽已落定,这一批已按归属钉住(全收尾才放)
+        #expect(said.contains("用户指了") && said.contains("640×400"))
+        #expect(shots.take() == jpeg)
+        #expect(released.isEmpty)
+        pins.releaseIfSettled(mainRunning: false, tasksInFlight: false, entriesDrained: true)
+        #expect(released == [3])
+    }
+}

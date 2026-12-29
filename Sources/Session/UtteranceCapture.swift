@@ -19,13 +19,17 @@ public struct CapturedUtterance: Sendable, Equatable {
     public let omittedSelectionLength: Int
     /// 这句话带了几处指点(组装根据此决定指点钉住多久)
     public let pointedCount: Int
+    /// 这句话的指点属于哪一批:钉住的元素按批移交、按批放(ADR-0019;nil = 这句没走指点批)
+    public let pointedOwner: UInt64?
 
-    public init(transcript: String, said: String, selection: String, omittedSelectionLength: Int = 0, pointedCount: Int) {
+    public init(transcript: String, said: String, selection: String, omittedSelectionLength: Int = 0,
+                pointedCount: Int, pointedOwner: UInt64? = nil) {
         self.transcript = transcript
         self.said = said
         self.selection = selection
         self.omittedSelectionLength = omittedSelectionLength
         self.pointedCount = pointedCount
+        self.pointedOwner = pointedOwner
     }
 }
 
@@ -44,12 +48,16 @@ public final class UtteranceCapture: SessionMode {
     /// 会话核心(原话与录音记进会话记录;nil = 不记)
     private let sessions: AgentSessions?
     private let selectedText: @Sendable () async -> String
+    /// 每场收音领一个新批号(组装根接 `PointingPins.nextOwner()`):指点跟着「这条正在组织的输入」走,
+    /// 第二场不会放掉第一场交出去的钉
+    private let nextOwner: @MainActor () -> UInt64
     /// 收音期间的指点(ADR-0019 P2;nil = 这一段没有指点,比如测试)
     private let pointing: (any PointingCollecting)?
     private let onUtterance: @MainActor (CapturedUtterance) -> Void
 
     public init(transcriber: any Transcribing, status: any StatusPresenting, sound: any FeedbackSounding = NoopSoundFeedback(),
                 sessions: AgentSessions? = nil, selectedText: @escaping @Sendable () async -> String = { "" },
+                nextOwner: @escaping @MainActor () -> UInt64 = { 0 },
                 pointing: (any PointingCollecting)? = nil,
                 onUtterance: @escaping @MainActor (CapturedUtterance) -> Void) {
         self.transcriber = transcriber
@@ -57,6 +65,7 @@ public final class UtteranceCapture: SessionMode {
         self.sound = sound
         self.sessions = sessions
         self.selectedText = selectedText
+        self.nextOwner = nextOwner
         self.pointing = pointing
         self.onUtterance = onUtterance
     }
@@ -77,14 +86,16 @@ public final class UtteranceCapture: SessionMode {
         let partials = Task { [status] in
             for await partial in stream where !partial.text.isEmpty { status.show(.dictating(partial: partial.text)) }
         }
-        // 收音开始才开指点(浮窗这时已选好屏,工具栏跟得上它);这一场攒下的指点随这句话一起交出去
-        await pointing?.begin()
+        // 每场收音领一个新的批号,收音开始才开批(浮窗这时已选好屏,工具栏跟得上它);
+        // 这一场攒下的指点随这句话一起交出去
+        let owner = nextOwner()
+        await pointing?.begin(.init(owner: owner, chrome: true))
         await release.wait()
         let released = ContinuousClock.now
         // 作废的那一场(Esc / 点按 / 被抢占):指点只卸不收
         let abandoned = Task.isCancelled || release.isAbandoned
-        let finishing = abandoned ? nil : pointing.map { collector in Task { await collector.finish() } }
-        if abandoned { await pointing?.cancel() }
+        let finishing = abandoned ? nil : pointing.map { collector in Task { await collector.finish(owner: owner) } }
+        if abandoned { await pointing?.cancel(owner: owner) }
         let final: FinalTranscript
         do {
             final = try await transcriber.endAndFinalize() // 取消也要关麦,释放给下一个会话
@@ -92,7 +103,7 @@ public final class UtteranceCapture: SessionMode {
         } catch {
             partials.cancel()
             _ = await finishing?.value
-            await pointing?.settle(handedOver: false)
+            await settle(owner: owner, handedOver: false)
             status.show(.error("收音失败:\(error.localizedDescription)"))
             sound.playError()
             return
@@ -101,44 +112,50 @@ public final class UtteranceCapture: SessionMode {
         let finalizeMs = released.duration(to: .now).milliseconds
         // 先交出这句话再写盘:写记录慢不拖住主 Agent 读到它
         if !Task.isCancelled, !release.isAbandoned {
-            await hand(over: final.text, pointed: await finishing?.value ?? [])
+            await hand(over: final.text, pointed: await finishing?.value ?? [], pointedOwner: owner)
         } else {
             // 松手之后才被打断的:指点收完了,只是这句不交——钉住的元素放掉
             _ = await finishing?.value
-            await pointing?.settle(handedOver: false)
+            await settle(owner: owner, handedOver: false)
             status.show(.idle)
         }
         await record(final, holdMs: holdMs, finalizeMs: finalizeMs)
     }
 
-    /// 跳过收音直接交一句话(VELA_AGENT_DEMO 调试入口;可带指点)
-    public func submit(transcript: String, pointed: [PointingInput] = []) async {
-        await hand(over: transcript, pointed: pointed)
+    /// 跳过收音直接交一句话(VELA_AGENT_DEMO 调试入口;可带指点,带时要说明指点属于哪一批)
+    public func submit(transcript: String, pointed: [PointingInput] = [], pointedOwner: UInt64? = nil) async {
+        await hand(over: transcript, pointed: pointed, pointedOwner: pointedOwner)
     }
 
-    private func hand(over transcript: String, pointed: [PointingInput]) async {
+    private func hand(over transcript: String, pointed: [PointingInput], pointedOwner: UInt64?) async {
         let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
             status.show(.speaking(text: "(没听到内容)"))
             sound.playError()
             status.show(.idle)
-            await pointing?.settle(handedOver: false) // 指了却没说出话:钉住的元素放掉
+            await settle(owner: pointedOwner, handedOver: false) // 指了却没说出话:钉住的元素放掉
             return
         }
         let selection = await selectedText()
         // 取选区要等一会儿:这期间被打断(Esc / 点按)就不交
         guard !Task.isCancelled else {
             status.show(.idle)
-            await pointing?.settle(handedOver: false)
+            await settle(owner: pointedOwner, handedOver: false)
             return
         }
         let fits = selection.count <= Self.selectionLimit
         status.showHeard(text) // 松手后原话常驻浮窗顶部
         onUtterance(CapturedUtterance(transcript: text, said: PointingMessage.render(transcript: text, pointed: pointed),
                                       selection: fits ? selection : "", omittedSelectionLength: fits ? 0 : selection.count,
-                                      pointedCount: pointed.count))
-        await pointing?.settle(handedOver: true)
+                                      pointedCount: pointed.count, pointedOwner: pointedOwner))
+        await settle(owner: pointedOwner, handedOver: true)
         status.show(.idle) // 收音这一路说完了:浮窗交回主 Agent(它在跑就接着显示它的)
+    }
+
+    /// 没走指点批的话(nil)没什么可移交或放掉的
+    private func settle(owner: UInt64?, handedOver: Bool) async {
+        guard let owner else { return }
+        await pointing?.settle(owner: owner, handedOver: handedOver)
     }
 
     /// 原话与录音记进会话记录(一句话一场会话;不是主 Agent 的对话)。载荷的形状与转换器给旧数据写的一致

@@ -109,6 +109,10 @@ public enum SessionEscape {
         apply()
     }
 
+    /// 让出计数(测试与核对用:>0 = 会话期 Esc 正让给某个浮层)
+    @MainActor
+    public static var yieldCount: Int { gate.yielded }
+
     @MainActor
     private static func apply() {
         if gate.enabled {

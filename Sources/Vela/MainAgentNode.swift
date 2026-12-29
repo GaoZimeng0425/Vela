@@ -144,8 +144,9 @@ final class MainAgentPort {
             if fresh, !listed.isEmpty { runner.beginPreparing(id: id, text: text, source: source, attachments: listed) }
             let attachments = await Self.prepared(listed, converting: fresh, deadline: imageDeadline, linkRoot: attachmentsRoot,
                                                   load: loadImage)
-            return .person(id: id, source: source, transcript: text, skillNote: await skillNote(for: text),
-                           attachments: attachments)
+            // `said` 是带指点的正文(ADR-0049);没有就照「用户说」单独成篇,列表里两路都显示原话
+            return .person(id: id, source: source, transcript: text, said: body["said"],
+                           skillNote: await skillNote(for: text), attachments: attachments)
         case "task.completed", "task.failed", "task.undelivered":
             // 写了收件任务的是干活 Agent 派的活,不归主 Agent(ADR-0044)
             guard ResultAddress(event.body) == nil,

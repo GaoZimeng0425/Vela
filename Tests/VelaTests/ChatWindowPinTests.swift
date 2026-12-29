@@ -27,7 +27,7 @@ struct ChatWindowPinTests {
     /// 按设置里记的开关建一个窗口(不上屏)
     private func makeWindow(defaults: UserDefaults) -> (controller: ChatWindowController, window: NSWindow) {
         let controller = ChatWindowController(feed: ChatFeed(), voice: makeVoice(),
-                                              pinDefaults: defaults) { _, _ in }
+                                              pinDefaults: defaults) { _, _, _ in }
         return (controller, controller.makeWindow())
     }
 
@@ -66,6 +66,13 @@ struct ChatWindowPinTests {
         #expect(pinned < NSWindow.Level.floating.rawValue)
     }
 
+    @Test("置顶的对话窗口降一级:浮窗级减二,低于指点覆盖窗(浮窗级减一)——覆盖着指下层元素时点得到")
+    func pinnedLevelSitsBelowPointingOverlay() {
+        let pinned = ChatWindowController.pinnedLevel.rawValue
+        #expect(pinned == NSWindow.Level.floating.rawValue - 2)
+        #expect(pinned < NSWindow.Level.floating.rawValue - 1) // 指点覆盖窗的层级(PointingOverlay.makeWindow)
+    }
+
     @Test("点置顶按钮:已经在用的窗口当场换层级,再点收回")
     func togglingRetargetsExistingWindow() throws {
         try withDefaults { defaults in
@@ -83,7 +90,7 @@ struct ChatWindowPinTests {
     func togglingBeforeWindowExists() throws {
         try withDefaults { defaults in
             let controller = ChatWindowController(feed: ChatFeed(), voice: makeVoice(),
-                                                  pinDefaults: defaults) { _, _ in }
+                                                  pinDefaults: defaults) { _, _, _ in }
             controller.pin.toggle()
             #expect(controller.makeWindow().level == ChatWindowController.pinnedLevel)
         }
@@ -93,7 +100,7 @@ struct ChatWindowPinTests {
     func makeWindowIsIdempotent() throws {
         try withDefaults { defaults in
             let controller = ChatWindowController(feed: ChatFeed(), voice: makeVoice(),
-                                                  pinDefaults: defaults) { _, _ in }
+                                                  pinDefaults: defaults) { _, _, _ in }
             let first = controller.makeWindow()
             let second = controller.makeWindow()
             #expect(first === second)
@@ -118,7 +125,7 @@ struct ChatWindowPinTests {
         try withDefaults { defaults in
             let pin = ChatPinModel(defaults: defaults)
             let view = ChatView(feed: ChatFeed(), input: ChatInputModel(), pin: pin, voice: makeVoice(),
-                                onSend: { _, _ in })
+                                onSend: { _, _, _ in })
             let plain = size(view, width: 440).height
             pin.toggle()
             let pinned = size(view, width: 440).height

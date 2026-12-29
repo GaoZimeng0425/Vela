@@ -164,6 +164,11 @@ public struct RefAllocator<Key: Hashable> {
         return ref
     }
 
+    /// 解除一个元素的钉住(钉它的那批收尾了):不在屏上的从此查不到;编号照旧不复用
+    public mutating func unpin(of key: Key) {
+        pinned.removeValue(forKey: key)
+    }
+
     /// 会话结束:解除全部钉住(不在屏上的从此查不到;编号照旧不复用)。
     public mutating func unpinAll() {
         pinned = [:]

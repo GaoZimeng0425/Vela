@@ -68,10 +68,12 @@ final class InputEntries {
 
     /// 对话窗口打的字 → input.typed;`via` 是发话方自报的来路(ADR-0036 第 3.4 节):`phone` = 手机来的。
     /// 它只决定来源标签与「待发送」行的来源显示,不参与信任与路由判断(来源章照旧是打字入口,
-    /// hub 按章认它是用户的话;ADR-0023 第 7、8 条)。不带 `via` 的(窗口自己发的)行为不变
-    func typed(_ text: String, via: String? = nil, attachments: [InputAttachment] = []) {
+    /// hub 按章认它是用户的话;ADR-0023 第 7、8 条)。不带 `via` 的(窗口自己发的)行为不变。
+    /// `said` 是带指点的正文(ADR-0049:「用户说」+「用户指了」);有才写进事件体,列表里仍显示原话
+    func typed(_ text: String, via: String? = nil, attachments: [InputAttachment] = [], said: String? = nil) {
         var body: [String: JSON] = ["text": .string(text)]
         if let via { body["via"] = .string(via) }
+        if let said { body["said"] = .string(said) }
         if !attachments.isEmpty {
             body["attachments"] = .array(attachments.map {
                 .object(["path": .string($0.path), "name": .string($0.name), "kind": .string($0.kind.rawValue)])
@@ -90,13 +92,13 @@ final class InputEntries {
     ///
     /// 附件发出前把路径换干净(`AttachmentStore.cleanedForSending`)。就在这里同步做:只有路径像密钥的那一件要建
     /// 一个目录和一条链接,放到后台反而要另外保住前后两句的次序
-    func sendTyped(_ text: String, via: String? = nil, attachments: [InputAttachment] = [], store: AttachmentStore = .standard,
-                   altered: (String) -> Bool = { _ in false }) {
+    func sendTyped(_ text: String, via: String? = nil, attachments: [InputAttachment] = [], said: String? = nil,
+                   store: AttachmentStore = .standard, altered: (String) -> Bool = { _ in false }) {
         let ready = store.cleanedForSending(attachments, altered: altered)
         ready.notices.forEach { feed?.addNotice($0) }
         // 只带了附件、又一件都没能带上:没有话可发
         if ready.attachments.isEmpty, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
-        typed(text, via: via, attachments: ready.attachments)
+        typed(text, via: via, attachments: ready.attachments, said: said)
     }
 
     func open() {

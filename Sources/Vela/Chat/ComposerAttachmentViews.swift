@@ -10,6 +10,12 @@ struct ComposerAttachmentStrip: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 HStack(spacing: DesignTokens.Spacing.sm) {
+                    // 指向块排在附件块前面,各自内部按加入先后(ADR-0049)
+                    ForEach(input.pointed) { item in
+                        PointingChip(item: item, order: input.pointed.firstIndex(where: { $0.id == item.id }).map { $0 + 1 } ?? 1) {
+                            input.removePointed(item.id)
+                        }.id(item.id)
+                    }
                     ForEach(Array(input.attachments.enumerated()), id: \.element.id) { order, item in
                         AttachmentChip(item: item, order: order) { input.removeAttachment(item.id) }.id(item.id)
                     }
@@ -22,6 +28,7 @@ struct ComposerAttachmentStrip: View {
             .scrollIndicators(.automatic)
             .fixedSize(horizontal: false, vertical: true)
             // 新加的排在末尾,可能在看得见的范围之外:滚过去
+            .onChange(of: input.pointed.last?.id) { reveal(proxy) }
             .onChange(of: input.attachments.last?.id) { reveal(proxy) }
             .onChange(of: input.showsReceiving) { reveal(proxy) }
             .onAppear { reveal(proxy) }
@@ -35,6 +42,8 @@ struct ComposerAttachmentStrip: View {
         DispatchQueue.main.async {
             if input.showsReceiving {
                 proxy.scrollTo(Self.receivingID, anchor: .trailing)
+            } else if let last = input.pointed.last?.id {
+                proxy.scrollTo(last, anchor: .trailing)
             } else if let last = input.attachments.last?.id {
                 proxy.scrollTo(last, anchor: .trailing)
             }
@@ -120,8 +129,8 @@ private struct ReceivingChip: View {
     }
 }
 
-/// 附件块与占位块共用的底
-private struct ChipFrame: ViewModifier {
+/// 附件块、占位块与指向块共用的底(指向块也用,ADR-0049)
+struct ChipFrame: ViewModifier {
     static let side: CGFloat = 52
 
     func body(content: Content) -> some View {
@@ -134,8 +143,8 @@ private struct ChipFrame: ViewModifier {
     }
 }
 
-/// 骑在右上角的移除键
-private struct ChipRemoveKey: ViewModifier {
+/// 骑在右上角的移除键(附件块与指向块共用;点击区 20pt)
+struct ChipRemoveKey: ViewModifier {
     let help: String
     let label: String
     let action: () -> Void

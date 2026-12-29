@@ -44,18 +44,21 @@ enum ChatWindowFixture {
         return feed
     }
 
-    /// 按真实配置建一扇窗(不上屏),交给 `body` 用,用完关掉、清掉它留下的设置
+    /// 按真实配置建一扇窗(不上屏),交给 `body` 用,用完关掉、清掉它留下的设置。
+    /// `pointing` / `nextOwner`:要测指点的入口时给(ADR-0049)
     static func withWindow<Result>(feed: ChatFeed, size: NSSize, permissions: PermissionOptions? = nil,
                                    voice: ChatVoiceInput? = nil, taskActions: ChatTaskActions = .inert,
                                    modelInfo: ComposerModelInfo? = nil,
-                                   onSend: @escaping (String, [InputAttachment]) -> Void = { _, _ in },
+                                   onSend: @escaping (String, [InputAttachment], DraftPointingBatch?) -> Void = { _, _, _ in },
                                    store: AttachmentStore = sandboxStore(),
+                                   pointing: PointingController? = nil, nextOwner: @escaping @MainActor () -> UInt64 = { 0 },
                                    _ body: @MainActor (ChatWindowController, NSWindow) async throws -> Result) async rethrows -> Result {
         _ = NSApplication.shared
         let suite = "vela.tests.chatWindow.\(UUID().uuidString)"
         defer { UserDefaults().removePersistentDomain(forName: suite) }
         let controller = ChatWindowController(feed: feed, voice: voice ?? makeVoice(), permissions: permissions, taskActions: taskActions,
-                                              pinDefaults: UserDefaults(suiteName: suite)!, store: store, modelInfo: modelInfo, onSend: onSend)
+                                              pinDefaults: UserDefaults(suiteName: suite)!, store: store, modelInfo: modelInfo,
+                                              pointing: pointing, nextOwner: nextOwner, onSend: onSend)
         controller.chooseFiles = { _, done in
             Issue.record("测试里不开系统的选文件面板:要点附件按钮的用例自己换掉 chooseFiles")
             done(nil)

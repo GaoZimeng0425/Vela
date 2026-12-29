@@ -6,12 +6,13 @@ import Testing
 import TestWaits
 @testable import Vela
 
-/// 收音期间的指点(ADR-0019 P2)的调度:开、收、作废;手势 → 查 → 记号;钉住的元素归谁放。
-/// 覆盖窗、工具栏与工具键用假件
+/// 一批待发的指向(ADR-0019 P2)的调度:开批、交出、作废、移交;两批交错;手势 → 查 → 记号;
+/// 钉住的元素按归属放。覆盖窗、工具栏与工具键用假件
 @MainActor
 @Suite("PointingController", .timeLimit(.minutes(1)))
 struct PointingControllerTests {
-    /// 代替覆盖窗与工具栏
+    /// 代替覆盖窗与工具栏。真覆盖窗的语义这里照做:begin 清屏上的全部记号与笔迹,
+    /// end(owner:) 只清那一批的,endAll 全清
     final class Surface: PointingSurfacing {
         var onGesture: (@MainActor (PointingGesture) -> Void)?
         var onGestureBegan: (@MainActor () -> Void)?
@@ -19,13 +20,36 @@ struct PointingControllerTests {
         var log: [String] = []
         var markers: [PointingMarker] = []
 
-        func begin() { log.append("begin") }
-        func end() { log.append("end") }
+        func begin(_ options: PointingBatchOptions) {
+            log.append("begin(\(options.owner),chrome=\(options.chrome))")
+            // 真工具栏同款:chrome 才浮,接手的那批不要 chrome 时把上一批的工具栏收起来
+            log.append(options.chrome ? "toolbar.on" : "toolbar.off")
+            markers = [] // 现有 begin 语义:开新批清屏上的记号
+        }
+
+        func end(owner: UInt64) {
+            log.append("end(\(owner))")
+            markers.removeAll { $0.owner == owner } // 真覆盖窗同款:只清这一批的
+        }
+
+        func endToolbar() { log.append("toolbar.off") }
+
+        func endAll() {
+            log.append("endAll")
+            markers = []
+        }
+
         func setLoaded(_ tool: PointingTool?) { log.append("loaded=\(tool?.number ?? 0)") } // 0 = 没装填
-        func show(marker: PointingMarker) { markers.append(marker) }
+        func show(marker: PointingMarker) {
+            markers.append(marker)
+            markerLog.append(marker)
+        }
+
         func cancelGesture() { log.append("cancelGesture") }
 
         var loadedLog: [String] { log.filter { $0.hasPrefix("loaded=") } }
+        /// show 过的全部(按先后):屏上的会被 end(owner:) 清走,历史留着对拍
+        var markerLog: [PointingMarker] = []
     }
 
     final class Keys: PointingKeySourcing {
@@ -37,11 +61,11 @@ struct PointingControllerTests {
         func setActive(_ active: Bool) { log.append(active ? "keys.on" : "keys.off") }
     }
 
-    /// 组装根那头的计数:放掉上一句几次、放掉这一场几次、查找回来了几次
+    /// 组装根那头的计数:开批登记了几次代号、按归属放掉了几批、查找回来了几次
     @MainActor
     final class Probes {
-        var prepared = 0
-        var discarded = 0
+        var begun: [UInt64] = []
+        var dropped: [UInt64] = []
         private(set) var resolved = 0
 
         func noteResolved() { resolved += 1 }
@@ -104,12 +128,12 @@ struct PointingControllerTests {
                       resolve: @escaping @Sendable (PointingGesture) async -> ResolvedPointing = { await Self.resolved($0) })
         -> PointingController {
         PointingController(surface: surface, keys: keys, resolver: .init(
-            prepare: {
-                probes.prepared += 1
-                return 7
-            },
-            discard: { probes.discarded += 1 },
-            resolve: { gesture, _ in await resolve(gesture) }),
+            begin: { probes.begun.append($0) },
+            drop: { probes.dropped.append($0) },
+            resolve: { gesture, _ in
+                await probes.noteResolved()
+                return await resolve(gesture)
+            }),
         screenshots: screenshots)
     }
 
@@ -122,55 +146,222 @@ struct PointingControllerTests {
         }
     }
 
-    @Test("收音开始:浮出、工具键启用,没装填。结束:卸下、作废手势、收起、停用;没指点就交空的")
+    @Test("开批:浮出(chrome 才有工具栏)、工具键跟 chrome 走,没装填。交出:卸下、作废手势、收起、停用;没指点就交空的")
     func beginAndFinish() async {
         let surface = Surface()
         let keys = Keys()
-        let controller = make(surface, keys)
-        await controller.begin()
-        #expect(surface.log == ["begin"] && keys.log == ["keys.on"])
-        let inputs = await controller.finish()
+        let probes = Probes()
+        let controller = make(surface, keys, probes: probes)
+        await controller.begin(.init(owner: 1, chrome: true))
+        #expect(surface.log == ["begin(1,chrome=true)", "toolbar.on"] && keys.log == ["keys.on"])
+        #expect(probes.begun.isEmpty) // 开批不登记代号:第一处指点之前才登记
+        let inputs = await controller.finish(owner: 1)
         #expect(inputs.isEmpty)
-        #expect(surface.log == ["begin", "cancelGesture", "loaded=0", "end"]) // 先作废手势,再卸装填
+        #expect(probes.begun.isEmpty) // 没指过的批,收走也不占号
+        #expect(surface.log == ["begin(1,chrome=true)", "toolbar.on", "cancelGesture", "loaded=0", "toolbar.off", "end(1)", "endAll"])
         #expect(keys.log == ["keys.on", "keys.off"])
-        // 没开的时候收、作废:什么都不做
+        // 没开过的批收、作废:什么都不做
         let idle = Surface()
         let idleKeys = Keys()
         let idleController = make(idle, idleKeys)
-        #expect(await idleController.finish().isEmpty)
-        await idleController.cancel()
+        #expect(await idleController.finish(owner: 9).isEmpty)
+        await idleController.cancel(owner: 9)
+        await idleController.settle(owner: 9, handedOver: false)
         #expect(idle.log.isEmpty && idleKeys.log.isEmpty)
     }
 
-    @Test("手势做完一个查一个,按先后交出去;一场只在第一处之前放掉上一句、取一次代号;交出去后钉住的元素归组装层")
+    @Test("批号跟着指点走:没指过的批不登记、交出去当场退号;指过的批第一处指点之前登记、交出去后号留给组装层放")
+    func batchNumbersFollowPointing() async {
+        let probes = Probes()
+        let controller = make(Surface(), Keys(), probes: probes)
+        await controller.begin(.init(owner: 1, chrome: true))
+        _ = await controller.finish(owner: 1)
+        await controller.settle(owner: 1, handedOver: true)
+        #expect(probes.begun.isEmpty && probes.dropped == [1]) // 没指过:不登记,交出时退号(空放)
+
+        let pointed = Probes()
+        let surface = Surface()
+        let second = make(surface, Keys(), probes: pointed)
+        await second.begin(.init(owner: 2, chrome: false))
+        surface.onToolbarTap?(.pin)
+        surface.onGestureBegan?()
+        surface.onGesture?(.pin(at))
+        await TestWaits.untilOnMain { pointed.begun == [2] } // 第一处指点之前登记
+        let inputs = await second.finish(owner: 2)
+        #expect(inputs.count == 1)
+        await second.settle(owner: 2, handedOver: true)
+        #expect(pointed.dropped.isEmpty) // 交出去了:号仍有效,归 PointingPins 全收尾时退
+
+        let shotsOnly = Probes() // 只截了图的批:不查元素,同样不登记
+        let shotSurface = Surface()
+        let third = make(shotSurface, Keys(), probes: shotsOnly)
+        await third.begin(.init(owner: 3, chrome: false))
+        shotSurface.onToolbarTap?(.screenshot)
+        shotSurface.onGestureBegan?()
+        shotSurface.onGesture?(.screenshot(region))
+        let shotInputs = await third.finish(owner: 3)
+        #expect(shotInputs.count == 1)
+        await third.settle(owner: 3, handedOver: true)
+        #expect(shotsOnly.begun.isEmpty && shotsOnly.dropped == [3]) // 只截图:不登记,交出时退号
+    }
+
+    @Test("对话窗口那路(chrome:false):不浮工具栏、工具键不上;交出时也不碰工具栏与工具键")
+    func chromelessBegin() async {
+        let surface = Surface()
+        let keys = Keys()
+        let controller = make(surface, keys)
+        await controller.begin(.init(owner: 2, chrome: false))
+        #expect(surface.log == ["begin(2,chrome=false)", "toolbar.off"]) // 覆盖窗照建,工具栏不浮
+        #expect(keys.log == ["keys.off"]) // 工具键不上
+        let inputs = await controller.finish(owner: 2)
+        #expect(inputs.isEmpty)
+        #expect(surface.log == ["begin(2,chrome=false)", "toolbar.off", "cancelGesture", "loaded=0", "toolbar.off", "end(2)", "endAll"])
+        #expect(keys.log == ["keys.off", "keys.off"]) // 本来就没上,交出再多关一次也无害
+    }
+
+    @Test("手势做完一个查一个,按先后交出去;代号在第一处指点之前登记一次;交出去后钉住的元素归组装层;落定一处报一次")
     func collectsInOrder() async {
         let surface = Surface()
         let keys = Keys()
         let probes = Probes()
         let controller = make(surface, keys, probes: probes)
-        await controller.begin()
+        var reported: [UInt64] = []
+        controller.onPointed = { owner, _ in reported.append(owner) }
+        await controller.begin(.init(owner: 1, chrome: true))
         keys.onDown?(.pin)
         surface.onGestureBegan?()
         surface.onGesture?(.pin(at))
-        await TestWaits.untilOnMain { surface.markers.count == 2 } // 第一处认出来了:记号换上带元素的
+        await TestWaits.untilOnMain { reported.count == 1 } // 第一处落定:报一次
         keys.onUp?(.pin)
         surface.onToolbarTap?(.lasso)
         surface.onGestureBegan?()
         surface.onGesture?(.lasso(loop))
-        let inputs = await controller.finish()
+        let inputs = await controller.finish(owner: 1)
         #expect(inputs == [PointingInput(tool: .pin, point: at, target: delete),
                            PointingInput(tool: .lasso, point: CGPoint(x: 20, y: 20), target: nil)])
-        #expect(probes.prepared == 1 && probes.discarded == 0)
-        // 记号:做完先放一个没认出的,认出后换上
-        #expect(surface.markers.map(\.ordinal) == [1, 1, 2, 2])
-        #expect(surface.markers.map { $0.target != nil } == [false, true, false, false])
+        #expect(reported == [1, 1]) // 两处落定,都报给这一批的归属
+        #expect(probes.begun == [1] && probes.dropped.isEmpty)
+        // 记号(show 过的历史):做完先放一个没认出的,认出后换上;都带归属
+        #expect(surface.markerLog.map(\.ordinal) == [1, 1, 2, 2])
+        #expect(surface.markerLog.map(\.owner) == [1, 1, 1, 1])
+        #expect(surface.markerLog.map { $0.target != nil } == [false, true, false, false])
         // 按住工具键 → 图钉做完还装填着 → 松键卸下 → 工具栏点圈选 → 画完自动卸下 → 结束
         #expect(surface.loadedLog == ["loaded=1", "loaded=1", "loaded=0", "loaded=2", "loaded=0", "loaded=0"])
-        await controller.settle(handedOver: true)
-        #expect(probes.discarded == 0)
+        await controller.settle(owner: 1, handedOver: true)
+        #expect(probes.dropped.isEmpty) // 交出去了:钉归组装层,控制器不碰
     }
 
-    @Test("没装填时按下不算手势:当场作废;收音外的点击、按键、手势都不理")
+    @Test("两批交错:后开的批接手装填态;先开的 finish 只收自己的——另一批的装填与记号留着,工具栏与工具键关掉")
+    func twoBatchesInterleave() async {
+        let surface = Surface()
+        let keys = Keys()
+        let probes = Probes()
+        let controller = make(surface, keys, probes: probes)
+        // 收音批 1(chrome)进行中,指向一处
+        await controller.begin(.init(owner: 1, chrome: true))
+        surface.onToolbarTap?(.pin)
+        surface.onGestureBegan?()
+        surface.onGesture?(.pin(at))
+        await TestWaits.untilOnMain { surface.markers.count == 2 }
+        // 对话窗口那路(批 2,chrome:false)接手装填态:工具键关、工具栏收、屏上的记号照现有规则清掉
+        await controller.begin(.init(owner: 2, chrome: false))
+        #expect(keys.log == ["keys.on", "keys.off"])
+        #expect(surface.log.suffix(2) == ["begin(2,chrome=false)", "toolbar.off"]) // 批 2 开出:工具栏收起
+        #expect(surface.markers.isEmpty)
+        surface.onGestureBegan?()
+        surface.onGesture?(.lasso(loop)) // 没装填:不算手势
+        #expect(surface.markers.isEmpty)
+        keys.onDown?(.pin)
+        #expect(surface.loadedLog.last == "loaded=1") // 装填态归批 2
+        surface.onGestureBegan?()
+        surface.onGesture?(.pin(CGPoint(x: 1, y: 2)))
+        await TestWaits.untilOnMain { surface.markers.count == 2 }
+        // 收音批收:只收自己的
+        let first = await controller.finish(owner: 1)
+        #expect(first.count == 1 && first.first?.tool == .pin)
+        #expect(probes.dropped.isEmpty) // 交出去了,钉还挂着
+        #expect(surface.markers.count == 2) // 批 2 的记号留着(批 1 的清了)
+        #expect(surface.markers.allSatisfy { $0.owner == 2 })
+        #expect(surface.loadedLog.last == "loaded=1") // 不卸批 2 的装填
+        #expect(keys.log == ["keys.on", "keys.off"]) // 工具键关掉(begin(2) 关的;finish(1) 不碰装填态归别批的工具键)
+        #expect(!surface.log.contains("endAll")) // 批 2 还开着:覆盖窗不收
+        // 批 2 收:全收走
+        let second = await controller.finish(owner: 2)
+        #expect(second.count == 1 && second.first?.tool == .pin)
+        #expect(surface.markers.isEmpty && surface.log.contains("endAll"))
+        #expect(surface.loadedLog.last == "loaded=0")
+    }
+
+    @Test("cancel 只作废这一批:在飞的查找作废、钉按归属放、记号清掉;别的批的钉与查找都不动")
+    func cancelIsolated() async {
+        let gate = Gate()
+        let surface = Surface()
+        let keys = Keys()
+        let probes = Probes()
+        let controller = make(surface, keys, probes: probes) { _ in
+            await gate.wait()
+            return ResolvedPointing(target: nil, point: .zero)
+        }
+        // 批 1 指向一处,查找停在闸门上
+        await controller.begin(.init(owner: 1, chrome: true))
+        surface.onToolbarTap?(.pin)
+        surface.onGestureBegan?()
+        surface.onGesture?(.pin(at))
+        await gate.waitUntilWaiting()
+        // 批 2 接手装填态后作废:批 1 的钉与在飞查找不动,批 2 的当场放
+        await controller.begin(.init(owner: 2, chrome: false))
+        keys.onDown?(.pin) // 批 2 装填(装填态归它)
+        #expect(surface.loadedLog.last == "loaded=1")
+        await controller.cancel(owner: 2)
+        #expect(probes.dropped == [2]) // 只放批 2 的
+        #expect(surface.markers.isEmpty) // 批 2 没留下记号
+        #expect(surface.loadedLog.last == "loaded=0") // 装填态归批 2:作废时卸下
+        // 批 1 的查找落定:照收、照放记号(批 1 还开着,作废的批不报也不收的守卫碰不到它)
+        var reported: [UInt64] = []
+        controller.onPointed = { owner, _ in reported.append(owner) }
+        await gate.open()
+        await TestWaits.untilOnMain { reported == [1] }
+        #expect(surface.markers.count == 1 && surface.markers.first?.owner == 1)
+        // 批 1 正常交出,移交(settle 交出去不再放)
+        let inputs = await controller.finish(owner: 1)
+        #expect(inputs.count == 1)
+        #expect(probes.dropped == [2])
+        await controller.settle(owner: 1, handedOver: false) // 这句没交出去:批 1 的钉放掉
+        #expect(probes.dropped == [2, 1])
+        await controller.settle(owner: 1, handedOver: false) // 已经放过了:不再放
+        #expect(probes.dropped == [2, 1])
+    }
+
+    @Test("onPointed:查找落定后按归属报一次;作废的批不报")
+    func onPointedReportsResolvedOnly() async {
+        let gate = Gate()
+        let surface = Surface()
+        let controller = make(surface) { _ in
+            await gate.wait()
+            return ResolvedPointing(target: nil, point: .zero)
+        }
+        var reported: [(owner: UInt64, tool: PointingTool)] = []
+        controller.onPointed = { owner, input in reported.append((owner, input.tool)) }
+        await controller.begin(.init(owner: 3, chrome: false))
+        surface.onToolbarTap?(.pin)
+        surface.onGestureBegan?()
+        surface.onGesture?(.pin(at))
+        #expect(reported.isEmpty) // 还没落定
+        await gate.open()
+        await TestWaits.untilOnMain { reported.count == 1 }
+        #expect(reported.first?.owner == 3 && reported.first?.tool == .pin)
+        await controller.cancel(owner: 3)
+        #expect(reported.count == 1) // 作废之后不再追加
+        await controller.begin(.init(owner: 4, chrome: false))
+        surface.onToolbarTap?(.pin) // 装填(批 4 的装填态)
+        surface.onGestureBegan?()
+        surface.onGesture?(.pin(CGPoint(x: 5, y: 6))) // 批 4 落定报批 4
+        await TestWaits.untilOnMain { reported.count == 2 }
+        #expect(reported.last?.owner == 4)
+        _ = await controller.finish(owner: 4)
+    }
+
+    @Test("没装填时按下不算手势:当场作废;没开批时的点击、按键、手势都不理")
     func ignoresWhenUnloadedOrIdle() async {
         let surface = Surface()
         let keys = Keys()
@@ -181,27 +372,27 @@ struct PointingControllerTests {
         surface.onGesture?(.pin(at))
         #expect(surface.log == ["cancelGesture"] && surface.markers.isEmpty && keys.log.isEmpty)
 
-        await controller.begin()
+        await controller.begin(.init(owner: 1, chrome: true))
         surface.log = []
-        surface.onGestureBegan?() // 收音中,但没装填
+        surface.onGestureBegan?() // 开着批,但没装填
         #expect(surface.log == ["cancelGesture"])
         surface.onGesture?(.pin(at)) // 没开始过的手势
         #expect(surface.markers.isEmpty)
-        _ = await controller.finish()
+        _ = await controller.finish(owner: 1)
     }
 
     @Test("Esc:装填着就先卸下、算处理过;没装填不算,照旧是停")
     func escapeUnloadsFirst() async {
         let surface = Surface()
         let controller = make(surface)
-        await controller.begin()
+        await controller.begin(.init(owner: 1, chrome: true))
         #expect(!controller.unloadIfLoaded())
         surface.onToolbarTap?(.lasso)
         #expect(controller.unloadIfLoaded())
         #expect(surface.loadedLog == ["loaded=2", "loaded=0"])
         #expect(!controller.unloadIfLoaded())
-        _ = await controller.finish()
-        #expect(!controller.unloadIfLoaded()) // 收音外
+        _ = await controller.finish(owner: 1)
+        #expect(!controller.unloadIfLoaded()) // 收走后
     }
 
     @Test("按住工具键画圈、画到一半松了键:不作废这一笔,它照做完交上去;做完才卸")
@@ -209,76 +400,33 @@ struct PointingControllerTests {
         let surface = Surface()
         let keys = Keys()
         let controller = make(surface, keys)
-        await controller.begin()
+        await controller.begin(.init(owner: 1, chrome: true))
         keys.onDown?(.lasso)
         surface.onGestureBegan?()
         keys.onUp?(.lasso) // 画到一半
-        #expect(surface.log == ["begin", "loaded=2", "loaded=0"])
+        #expect(surface.log == ["begin(1,chrome=true)", "toolbar.on", "loaded=2", "loaded=0"])
         surface.onGesture?(.lasso(loop))
-        #expect(await controller.finish() == [PointingInput(tool: .lasso, point: CGPoint(x: 20, y: 20), target: nil)])
+        #expect(await controller.finish(owner: 1) == [PointingInput(tool: .lasso, point: CGPoint(x: 20, y: 20), target: nil)])
     }
 
-    @Test("会话结束时工具键还按着:归零、不带到下一场;下一场里它才松开也不算数")
-    func heldKeyDoesNotLeakIntoNextSession() async {
+    @Test("后开的批接手装填态:上一批装着的工具不带过来;上一批里还按着的工具键才松开也不算数")
+    func heldKeyDoesNotLeakIntoNextBatch() async {
         let surface = Surface()
         let keys = Keys()
         let controller = make(surface, keys)
-        await controller.begin()
+        await controller.begin(.init(owner: 1, chrome: true))
         keys.onDown?(.pin)
         #expect(surface.loadedLog == ["loaded=1"])
-        _ = await controller.finish()
-        await controller.begin()
+        _ = await controller.finish(owner: 1)
+        await controller.begin(.init(owner: 2, chrome: false))
         keys.onUp?(.pin)
         #expect(surface.loadedLog == ["loaded=1", "loaded=0", "loaded=0"])
         keys.onDown?(.lasso)
         #expect(surface.loadedLog.last == "loaded=2")
-        _ = await controller.finish()
+        _ = await controller.finish(owner: 2)
     }
 
-    @Test("作废的那一场:不交,钉住的元素当场放掉;晚到的查找结果不收")
-    func cancelledDropsPins() async {
-        let gate = Gate()
-        let surface = Surface()
-        let probes = Probes()
-        let controller = make(surface, probes: probes) { _ in
-            await gate.wait()
-            await probes.noteResolved()
-            return ResolvedPointing(target: nil, point: .zero)
-        }
-        await controller.begin()
-        surface.onToolbarTap?(.pin)
-        surface.onGestureBegan?()
-        surface.onGesture?(.pin(at))
-        await controller.cancel()
-        #expect(probes.discarded == 1 && surface.markers.count == 1)
-        await gate.open()
-        await TestWaits.untilOnMain { probes.resolved >= 1 }
-        for _ in 0..<20 { await Task.yield() } // 查找回来之后控制器那一拍
-        #expect(surface.markers.count == 1)
-    }
-
-    @Test("收下了指点却没交出去(没听到内容):钉住的元素放掉,一场只放一次;没指过的什么都不用放")
-    func notHandedOverDropsPins() async {
-        let surface = Surface()
-        let probes = Probes()
-        let controller = make(surface, probes: probes)
-        await controller.begin()
-        surface.onToolbarTap?(.pin)
-        surface.onGestureBegan?()
-        surface.onGesture?(.pin(at))
-        _ = await controller.finish()
-        await controller.settle(handedOver: false)
-        #expect(probes.discarded == 1)
-        await controller.settle(handedOver: false)
-        #expect(probes.discarded == 1)
-
-        await controller.begin()
-        _ = await controller.finish()
-        await controller.settle(handedOver: false)
-        #expect(probes.discarded == 1)
-    }
-
-    @Test("结束时要等在途的查找:指了就松手,这一处也交得上")
+    @Test("交出的批收走时要等在途的查找:指了就交,这一处也交得上;开过的批收走了覆盖窗才收")
     func finishWaitsForInFlight() async {
         let gate = Gate()
         let surface = Surface()
@@ -286,16 +434,16 @@ struct PointingControllerTests {
             await gate.wait()
             return await Self.resolved(gesture)
         }
-        await controller.begin()
+        await controller.begin(.init(owner: 1, chrome: true))
         surface.onToolbarTap?(.pin)
         surface.onGestureBegan?()
         surface.onGesture?(.pin(at))
-        let finishing = Task { await controller.finish() }
+        let finishing = Task { await controller.finish(owner: 1) }
         await gate.waitUntilWaiting()
         await gate.open()
         let inputs = await TestWaits.value(finishing) // 不等在途的、或等不完:当场报红,不挂死
         #expect(inputs == [PointingInput(tool: .pin, point: at, target: delete)])
-        #expect(surface.log.last == "end")
+        #expect(surface.log.last == "endAll") // 最后一批收走:覆盖窗收
     }
 
     // MARK: - 截图(ADR-0019 P3)
@@ -310,21 +458,21 @@ struct PointingControllerTests {
         let controller = make(surface, screenshots: shots) { gesture in
             ResolvedPointing(target: nil, point: gesture.anchor, region: self.region, imageJPEG: self.jpeg)
         }
-        await controller.begin()
+        await controller.begin(.init(owner: 1, chrome: true))
         surface.onToolbarTap?(.screenshot)
         surface.onGestureBegan?()
         surface.onGesture?(.screenshot(region))
         #expect(shots.take() == nil) // 还没交出去:传感器取不到
-        let inputs = await controller.finish()
+        let inputs = await controller.finish(owner: 1)
         #expect(inputs == [PointingInput(tool: .screenshot, point: CGPoint(x: 400, y: 350),
                                          target: nil, region: region, imageJPEG: jpeg)])
         #expect(shots.take() == nil) // finish 不交,settle 才交
-        await controller.settle(handedOver: true)
+        await controller.settle(owner: 1, handedOver: true)
         #expect(shots.take() == jpeg)
         #expect(shots.take() == nil)
     }
 
-    @Test("一场截了几张:交最后截的一张")
+    @Test("一批截了几张:交最后截的一张")
     func multipleScreenshotsHandOverLast() async {
         let surface = Surface()
         let shots = PointingScreenshots()
@@ -332,62 +480,62 @@ struct PointingControllerTests {
         let controller = make(surface, screenshots: shots) { _ in
             ResolvedPointing(target: nil, point: .zero, region: self.region, imageJPEG: await counter.nextJPEG())
         }
-        await controller.begin()
+        await controller.begin(.init(owner: 1, chrome: true))
         surface.onToolbarTap?(.screenshot)
         surface.onGestureBegan?()
         surface.onGesture?(.screenshot(region))
         surface.onToolbarTap?(.screenshot) // 截一张自动卸:再截要再装填
         surface.onGestureBegan?()
         surface.onGesture?(.screenshot(CGRect(x: 0, y: 0, width: 10, height: 10)))
-        let inputs = await controller.finish()
+        let inputs = await controller.finish(owner: 1)
         var images: [Data] = []
         for input in inputs { if let jpeg = input.imageJPEG { images.append(jpeg) } }
         #expect(images == [Data([1]), Data([2])])
-        await controller.settle(handedOver: true)
+        await controller.settle(owner: 1, handedOver: true)
         #expect(shots.take() == Data([2])) // 只带得下一张:最后截的
         #expect(shots.take() == nil)
     }
 
-    @Test("交出去了没人取(这句话没引发任何观察):下一场收音开始时槽清空,图不留给不相干的任务")
+    @Test("交出去了没人取(这句话没引发任何观察):下一批开始时槽清空,图不留给不相干的任务")
     func beginClearsStaleScreenshot() async {
         let surface = Surface()
         let shots = PointingScreenshots()
         let controller = make(surface, screenshots: shots) { _ in
             ResolvedPointing(target: nil, point: .zero, region: self.region, imageJPEG: self.jpeg)
         }
-        await controller.begin()
+        await controller.begin(.init(owner: 1, chrome: true))
         surface.onToolbarTap?(.screenshot)
         surface.onGestureBegan?()
         surface.onGesture?(.screenshot(region))
-        _ = await controller.finish()
-        await controller.settle(handedOver: true)
-        #expect(shots.take() != nil) // 这一场正常交付
+        _ = await controller.finish(owner: 1)
+        await controller.settle(owner: 1, handedOver: true)
+        #expect(shots.take() != nil) // 这一批正常交付
         // 没人取(主 Agent 纯文本回复、没派活):图停在槽里
         shots.publish(jpeg)
-        await controller.begin() // 下一场收音开始
+        await controller.begin(.init(owner: 2, chrome: false)) // 下一批开始
         #expect(shots.take() == nil)
     }
 
-    @Test("截图这一场没交出去(没听到内容、作废):不 publish,传感器取不到")
+    @Test("截图这一批没交出去(没听到内容、作废):不 publish,传感器取不到")
     func screenshotNotHandedOverStaysUnpublished() async {
         let surface = Surface()
         let shots = PointingScreenshots()
         let controller = make(surface, screenshots: shots) { _ in
             ResolvedPointing(target: nil, point: .zero, region: self.region, imageJPEG: self.jpeg)
         }
-        await controller.begin()
+        await controller.begin(.init(owner: 1, chrome: true))
         surface.onToolbarTap?(.screenshot)
         surface.onGestureBegan?()
         surface.onGesture?(.screenshot(region))
-        _ = await controller.finish()
-        await controller.settle(handedOver: false)
+        _ = await controller.finish(owner: 1)
+        await controller.settle(owner: 1, handedOver: false)
         #expect(shots.take() == nil)
 
-        // 作废的一场:同样不交
-        await controller.begin()
+        // 作废的一批:同样不交
+        await controller.begin(.init(owner: 2, chrome: false))
         surface.onGestureBegan?()
         surface.onGesture?(.screenshot(region))
-        await controller.cancel()
+        await controller.cancel(owner: 2)
         #expect(shots.take() == nil)
     }
 
@@ -398,14 +546,14 @@ struct PointingControllerTests {
         let controller = make(surface, screenshots: shots) { _ in
             ResolvedPointing(target: nil, point: CGPoint(x: 400, y: 350), region: self.region, imageJPEG: nil)
         }
-        await controller.begin()
+        await controller.begin(.init(owner: 1, chrome: true))
         surface.onToolbarTap?(.screenshot)
         surface.onGestureBegan?()
         surface.onGesture?(.screenshot(region))
-        let inputs = await controller.finish()
+        let inputs = await controller.finish(owner: 1)
         #expect(inputs == [PointingInput(tool: .screenshot, point: CGPoint(x: 400, y: 350),
                                          target: nil, region: region, imageJPEG: nil)])
-        await controller.settle(handedOver: true)
+        await controller.settle(owner: 1, handedOver: true)
         #expect(shots.take() == nil) // 没截到:没有图可交
     }
 

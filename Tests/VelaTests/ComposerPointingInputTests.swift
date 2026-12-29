@@ -1,0 +1,103 @@
+import AppKit
+import ScreenContext
+import Session
+import SwiftUI
+import Testing
+import TestTempRoot
+import TestWaits
+@testable import Vela
+
+/// 指向块与草稿批(ADR-0049):排在附件块前面、移除、截图缩略图、canSend 不因指向变亮、发送即清
+@MainActor
+@Suite("指向块与草稿批", .serialized, .windowTurn, .timeLimit(.minutes(3)))
+struct ComposerPointingInputTests {
+    private final class Sent {
+        var all: [(String, [InputAttachment], DraftPointingBatch?)] = []
+    }
+
+    /// 一扇接着草稿的窗;批号发号器注入成从 7 起
+    private func withProbe(_ body: @MainActor (ChatWindowApprovalProbe, ChatInputModel, Sent) async throws -> Void) async throws {
+        let sent = Sent()
+        try await ChatWindowApprovalProbe.run(onSend: { sent.all.append(($0, $1, $2)) },
+                                              nextOwner: { 7 }) { probe in
+            await probe.settles { probe.inputView != nil }
+            try await body(probe, probe.controller.input, sent)
+        }
+    }
+
+    /// 指一份认得出的元素;截图的那份带范围与图(测试侧的假图,不碰用户环境)
+    private let 删除 = PointingInput(tool: .pin, point: CGPoint(x: 10, y: 20),
+                                   target: PointedElement(ref: "e1", role: "AXButton", label: "删除", appName: "备忘录"))
+    private let 截图 = PointingInput(tool: .screenshot, point: CGPoint(x: 640, y: 400), target: nil,
+                                   region: CGRect(x: 0, y: 0, width: 640, height: 400), imageJPEG: nil)
+
+    @Test("指向块在附件块前面;移除一块后面的序号顶上来")
+    func orderAndRemove() async throws {
+        try await withProbe { probe, input, _ in
+            let file = TestTempRoot.url.appendingPathComponent("周报.txt")
+            input.attachments = [ComposerAttachment(attachment: .init(path: file.path, name: "周报.txt", kind: .file), origin: file.path)]
+            input.addPointed(删除)
+            input.addPointed(截图)
+            await probe.settles {
+                probe.item("第 1 处指向:button「删除」") != nil && probe.item("第 2 处指向:截图 640×400") != nil
+            }
+            // 排在附件块前面:指向块的移除键(块的右上角)在附件的移除键左边
+            let first = try #require(probe.item("移除第 1 处指向"))
+            let attachment = try #require(probe.item("移除 周报.txt"))
+            #expect(first.frame.maxX <= attachment.frame.minX)
+            try await probe.clickWhenReady("移除第 1 处指向")
+            await probe.settles {
+                input.pointed.count == 1 && probe.item("第 1 处指向:截图 640×400") != nil && probe.item("第 2 处指向") == nil
+            }
+        }
+    }
+
+    @Test("截图指向出缩略图(图解出来之前先占住那一块)")
+    func screenshotThumbnail() async throws {
+        try await withProbe { probe, input, _ in
+            let jpeg = try AttachmentSandbox.image()
+            input.addPointed(PointingInput(tool: .screenshot, point: .zero, target: nil,
+                                           region: CGRect(x: 0, y: 0, width: 640, height: 400), imageJPEG: jpeg))
+            await probe.settles { input.pointed.first?.thumbnail != nil }
+            #expect(probe.item("第 1 处指向:截图 640×400") != nil)
+        }
+    }
+
+    @Test("canSend 不因指向变亮:只有指向没有字发不了;有字有指向能发,发出即清(与附件同口径)")
+    func canSendAndClear() async throws {
+        try await withProbe { probe, input, sent in
+            input.beginPointingBatchIfNeeded() // 领号(发号器在 withProbe 注入成 7)
+            input.addPointed(删除)
+            await probe.settles { probe.item("第 1 处指向:button「删除」") != nil && probe.item("发送")?.isEnabled == false }
+            let view = try #require(probe.inputView)
+            probe.window.makeFirstResponder(view)
+            view.insertText("把这个删了", replacementRange: NSRange(location: NSNotFound, length: 0))
+            await probe.settles { probe.item("发送")?.isEnabled == true }
+            view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            await probe.settles { input.pointed.isEmpty && input.pointingOwner == nil && input.armedTool == nil }
+            #expect(sent.all.count == 1)
+            #expect(sent.all.first?.0 == "把这个删了")
+            #expect(sent.all.first?.2?.owner == 7)
+            #expect(sent.all.first?.2?.inputs == [删除])
+        }
+    }
+
+    @Test("模型方法:号在第一次为草稿装填时领;没指向取不出批;清空归零")
+    func batchAccessor() {
+        var calls = 0
+        let input = ChatInputModel(store: ChatWindowFixture.sandboxStore())
+        input.nextPointingOwner = { calls += 1; return 9 }
+        #expect(input.pointingBatch == nil)
+        input.beginPointingBatchIfNeeded()
+        input.beginPointingBatchIfNeeded() // 已有号不重领
+        #expect(calls == 1 && input.pointingOwner == 9)
+        #expect(input.pointingBatch == nil) // 有号没指向:还不是一批
+        input.addPointed(删除)
+        #expect(input.pointingBatch == DraftPointingBatch(owner: 9, inputs: [删除]))
+        input.removePointed(input.pointed[0].id)
+        #expect(input.pointingBatch == nil)
+        input.addPointed(截图)
+        input.clearPointing()
+        #expect(input.pointingOwner == nil && input.pointed.isEmpty && !input.isPointingArmed)
+    }
+}

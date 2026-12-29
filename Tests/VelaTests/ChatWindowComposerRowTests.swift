@@ -1,6 +1,8 @@
 import AgentCore
 import AppKit
+import HotkeyCenter
 import Provider
+import ScreenContext
 import SwiftUI
 import Testing
 @testable import Session
@@ -57,7 +59,7 @@ struct ChatWindowComposerRowTests {
         let voice = ChatVoiceInput(transcriber: AgentAssemblyTests.Transcriber("打开日历"), coordinator: coordinator,
                                    onText: { holder.controller?.insertDictation($0) }, onError: { _ in })
         try await ChatWindowApprovalProbe.run(size: NSSize(width: width, height: 580), voice: voice, modelInfo: info,
-                                              onSend: { text, _ in sent.texts.append(text) }) { probe in
+                                              onSend: { text, _, _ in sent.texts.append(text) }) { probe in
             holder.controller = probe.controller
             #expect(await probe.settles { probe.item("语音输入") != nil && probe.item("发送") != nil })
             try await body(Row(probe: probe, voice: voice, info: info, defaults: defaults, sent: sent))
@@ -103,12 +105,13 @@ struct ChatWindowComposerRowTests {
     }
 
     @Test("放得下就写全,放不下依次省强度、模型收成图标、权限档也收成图标", arguments: [
-        (756, PermissionMode.autoApprove, "max", Fit.full),
-        (440, .standard, "low", .full),
-        (440, .standard, "max", .noEffort),
-        (440, .autoApprove, "low", .noEffort),
-        (360, .standard, "low", .modelIcon),
-        (360, .autoApprove, "low", .icons),
+        // 底排多了 30pt 的「指点」按钮(ADR-0049):同一档的窗宽整体让出 38
+        (794, PermissionMode.autoApprove, "max", Fit.full),
+        (478, .standard, "low", .full),
+        (478, .standard, "max", .noEffort),
+        (478, .autoApprove, "low", .noEffort),
+        (398, .standard, "low", .modelIcon),
+        (398, .autoApprove, "low", .icons),
     ] as [(CGFloat, PermissionMode, String, Fit)])
     func fits(width: CGFloat, mode: PermissionMode, effort: String, fit: Fit) async throws {
         try await withRow(width: width) { row in
@@ -128,7 +131,7 @@ struct ChatWindowComposerRowTests {
             let probe = row.probe
             #expect(await probe.settles { shows(.full, row) })
             let send = try #require(probe.item("发送")).frame.width
-            for (width, fit) in [(CGFloat(360), Fit.modelIcon), (700, .full)] {
+            for (width, fit) in [(CGFloat(400), Fit.modelIcon), (700, .full)] {
                 probe.window.setContentSize(NSSize(width: width, height: 580))
                 #expect(await probe.settles { shows(fit, row) })
                 #expect(try #require(probe.item("发送")).frame.width == send)
@@ -269,6 +272,161 @@ struct ChatWindowComposerRowTests {
             #expect(await probe.settles { row.voice.phase == .recording })
             row.voice.toggle()
             #expect(await probe.settles { row.voice.phase == .idle })
+        }
+    }
+
+    // MARK: 指点(ADR-0049)
+
+    /// 假的收指向那路:覆盖窗与工具栏的语义不重要,这里只看开批、装填、放钉;真控制器接进发送链的用例给 `screenshots`
+    private func fakePointing(_ surface: PointingControllerTests.Surface = PointingControllerTests.Surface(),
+                              drop: @escaping @MainActor (UInt64) -> Void = { _ in },
+                              screenshots: PointingScreenshots? = nil) -> PointingController {
+        PointingController(surface: surface, keys: PointingControllerTests.Keys(), resolver: .init(
+            begin: { _ in }, drop: drop,
+            resolve: { gesture, _ in
+                ResolvedPointing(target: PointedElement(ref: "e1", role: "AXButton", label: "删除", appName: "备忘录"), point: gesture.anchor)
+            }),
+        screenshots: screenshots)
+    }
+
+    @Test("「指点」按钮与下拉:三行各带说明;选中一件装填(批开了、窗口临时提到浮窗级),再点卸下(层级恢复);审批卡盖住时随卡片隐去")
+    func pointingEntry() async throws {
+        let surface = PointingControllerTests.Surface()
+        var dropped: [UInt64] = []
+        let pointing = fakePointing(surface, drop: { dropped.append($0) })
+        try await ChatWindowApprovalProbe.run(pointing: pointing, nextOwner: { 7 }) { probe in
+            await probe.settles { probe.item("指点") != nil }
+            #expect(probe.controller.input.pointingOwner == nil) // 号在第一次为草稿装填时领,不是开窗时
+            try await probe.clickWhenReady("指点")
+            // 下拉三行,每行 = 工具图标 + 名称 + 一句说明
+            // 行的读屏标签是「名称, 说明」连在一起
+            let rows = ["图钉, 点一下,知道要指的是哪个控件时用", "圈选, 围着它画一圈,说不清是哪个控件时用",
+                        "截图, 拖个框或点一下窗口,想让 Vela 看这块画面时用"]
+            #expect(await probe.settles { rows.allSatisfy { probe.item($0) != nil } }, "\(probe.items.map(\.text))")
+            try await probe.clickWhenReady("图钉, 点一下,知道要指的是哪个控件时用")
+            #expect(await probe.settles { probe.controller.input.armedTool == .pin && probe.controller.input.pointingOwner == 7 })
+            #expect(surface.log.contains("begin(7,chrome=false)"), "\(surface.log.joined())") // 对话窗口那路不带工具栏
+            #expect(probe.window.level == .floating) // 装填时临时提到覆盖窗之上
+            try await probe.clickWhenReady("指点") // 装填中再点 = 卸下
+            #expect(await probe.settles { probe.controller.input.armedTool == nil && probe.window.level == .normal })
+            #expect(dropped.isEmpty) // 卸下不放钉:钉到这件事做完
+            // 审批卡盖住输入卡片:按钮随卡片一起隐去
+            _ = await probe.ask("t-point")
+            #expect(await probe.settles { probe.item("指点") == nil })
+        }
+    }
+
+    @Test("「重新开始对话」作废草稿批:放钉、清块、号置空、层级恢复(置顶的回 pinnedLevel)")
+    func startOverCancelsDraftBatch() async throws {
+        var dropped: [UInt64] = []
+        let pointing = fakePointing(drop: { dropped.append($0) })
+        try await ChatWindowApprovalProbe.run(pointing: pointing, nextOwner: { 7 }) { probe in
+            let controller = probe.controller
+            controller.pin.toggle()
+            #expect(await probe.settles { probe.window.level == ChatWindowController.pinnedLevel })
+            try await probe.clickWhenReady("指点")
+            try await probe.clickWhenReady("圈选, 围着它画一圈,说不清是哪个控件时用")
+            #expect(await probe.settles { controller.input.armedTool == .lasso })
+            controller.input.addPointed(PointingInput(tool: .pin, point: .zero,
+                                                      target: PointedElement(ref: "e1", role: "AXButton", label: "删除", appName: "备忘录")))
+            await probe.settles { probe.item("第 1 处指向:button「删除」") != nil }
+            // 「重新开始对话」两条路(菜单与 /new)汇到 AppEnvironment.startOverAgent,开头作废草稿批(接线见该函数)
+            await controller.discardDraftPointing()
+            #expect(await probe.settles {
+                controller.input.pointed.isEmpty && controller.input.pointingOwner == nil
+                    && controller.input.armedTool == nil && probe.window.level == ChatWindowController.pinnedLevel
+            })
+            #expect(dropped == [7]) // cancel 按归属当场放钉
+        }
+    }
+
+    /// 手势做一笔(假 resolve 立即落定):图钉认出元素,截图带范围与那张图
+    private func gesture(_ surface: PointingControllerTests.Surface, _ gesture: PointingGesture) {
+        surface.onGestureBegan?() // 先记「正在做」,手势才被收
+        surface.onGesture?(gesture)
+    }
+
+    @Test("装填中发送:装填卸下、覆盖窗收走、记号清掉、层级回原样、Esc 让出还回;这一批按交出收(截图槽落定)")
+    func sendHandsOverArmedBatch() async throws {
+        let surface = PointingControllerTests.Surface()
+        let shots = PointingScreenshots()
+        let jpeg = Data([9, 8, 7])
+        var dropped: [UInt64] = []
+        // 自己造控制器:假 resolve 里截图带那张图(交出时截图槽落定,证 settleNow 跑过)
+        let controller = PointingController(surface: surface, keys: PointingControllerTests.Keys(), resolver: .init(
+            begin: { _ in }, drop: { dropped.append($0) },
+            resolve: { gesture, _ in
+                switch gesture {
+                case .screenshot:
+                    return ResolvedPointing(target: nil, point: gesture.anchor,
+                                            region: CGRect(x: 0, y: 0, width: 30, height: 40), imageJPEG: jpeg)
+                default:
+                    return ResolvedPointing(target: PointedElement(ref: "e1", role: "AXButton", label: "删除", appName: "备忘录"),
+                                            point: gesture.anchor)
+                }
+            }),
+        screenshots: shots)
+        try await ChatWindowApprovalProbe.run(pointing: controller, nextOwner: { 7 }) { probe in
+            let input = probe.controller.input
+            let yieldAtArm = SessionEscape.yieldCount // 探针的窗口不是 key,监视器多半没挂:只断言「发送后没有多出来的让出」
+            try await probe.clickWhenReady("指点")
+            try await probe.clickWhenReady("图钉, 点一下,知道要指的是哪个控件时用")
+            #expect(await probe.settles { input.armedTool == .pin && probe.window.level == .floating })
+            gesture(surface, .pin(CGPoint(x: 15, y: 25)))
+            #expect(await probe.settles { input.pointed.count == 1 && probe.item("第 1 处指向:button「删除」") != nil })
+            // 换截图装填,截一张带图的:交出时截图槽落定,证 settleNow 跑过(换工具走同一条 armTool 路)
+            input.armTool(.screenshot)
+            #expect(await probe.settles { input.armedTool == .screenshot })
+            gesture(surface, .screenshot(CGRect(x: 0, y: 0, width: 30, height: 40)))
+            #expect(await probe.settles { input.pointed.count == 2 })
+            // 草稿打字,发送
+            let view = try #require(probe.inputView)
+            probe.window.makeFirstResponder(view)
+            view.insertText("看这块", replacementRange: NSRange(location: NSNotFound, length: 0))
+            try await probe.clickWhenReady("发送")
+            #expect(await probe.settles {
+                input.armedTool == nil && input.pointingOwner == nil && input.pointed.isEmpty
+                    && probe.window.level == .normal
+            })
+            #expect(surface.log.contains("loaded=0") && surface.log.contains("end(7)") && surface.log.contains("endAll"),
+                    "\(surface.log.joined())") // 卸装填、记号清掉、覆盖窗整体收走
+            #expect(shots.take() == jpeg) // settleNow 在事件交出前把截图槽落定
+            #expect(dropped == [7]) // 换装填的 begin 把批账重开:截图-only 的批按设计退号;移交与否归 PointingPins(handoverBeforeSend 盯)
+            #expect(SessionEscape.yieldCount == yieldAtArm) // Esc 让出没有残留(装填期那次配了 endYield)
+        }
+    }
+
+    @Test("草稿装填期的 Esc 让出严格配对:挂上 +1,摘下还回")
+    func armEscapeKeysYieldPairs() {
+        let before = SessionEscape.yieldCount
+        let keys = ArmEscapeKeys()
+        keys.install {}
+        #expect(SessionEscape.yieldCount == before + 1)
+        keys.remove()
+        #expect(SessionEscape.yieldCount == before)
+        keys.remove() // 再摘一次:不重复还(严格配对、只还一次)
+        #expect(SessionEscape.yieldCount == before)
+    }
+
+    @Test("有号无块发送:这一批作废(钉当场退、覆盖窗收走),不留到重启")
+    func sendCancelsBatchWithoutPointings() async throws {
+        let surface = PointingControllerTests.Surface()
+        var dropped: [UInt64] = []
+        let pointing = fakePointing(surface, drop: { dropped.append($0) })
+        try await ChatWindowApprovalProbe.run(pointing: pointing, nextOwner: { 7 }) { probe in
+            let input = probe.controller.input
+            // 批在选中一件工具时开(领号与开批同一拍):装填着图钉,一处没指就发送
+            try await probe.clickWhenReady("指点")
+            try await probe.clickWhenReady("图钉, 点一下,知道要指的是哪个控件时用")
+            #expect(await probe.settles { input.armedTool == .pin && input.pointingOwner == 7 })
+            let view = try #require(probe.inputView)
+            probe.window.makeFirstResponder(view)
+            view.insertText("就一句话", replacementRange: NSRange(location: NSNotFound, length: 0))
+            try await probe.clickWhenReady("发送")
+            #expect(await probe.settles { input.pointingOwner == nil && input.armedTool == nil && probe.window.level == .normal })
+            #expect(dropped == [7]) // cancelNow:钉当场退、代号作废
+            #expect(surface.log.contains("loaded=0") && surface.log.contains("end(7)") && surface.log.contains("endAll"),
+                    "\(surface.log.joined())") // 装填卸下、记号清掉、覆盖窗整体收走
         }
     }
 }

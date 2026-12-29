@@ -161,7 +161,7 @@ struct ComposerAttachmentInputTests {
         }
     }
 
-    private final class Sent { var all: [(String, [InputAttachment])] = [] }
+    private final class Sent { var all: [(String, [InputAttachment], DraftPointingBatch?)] = [] }
 
     @Test("只有附件没字也能发;发出后清空。打的是命令时附件留着")
     func send() async throws {
@@ -169,7 +169,7 @@ struct ComposerAttachmentInputTests {
         defer { sandbox.clear() }
         let file = try sandbox.file("周报.txt")
         let sent = Sent()
-        try await ChatWindowApprovalProbe.run(onSend: { sent.all.append(($0, $1)) }) { probe in
+        try await ChatWindowApprovalProbe.run(onSend: { sent.all.append(($0, $1, $2)) }) { probe in
             let input = probe.controller.input
             await probe.settles { probe.inputView != nil }
             let view = try #require(probe.inputView)
