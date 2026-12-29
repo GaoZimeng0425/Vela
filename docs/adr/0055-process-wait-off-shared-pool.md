@@ -70,3 +70,19 @@
 | `Sources/MCPServer/LoginShellPath.swift` | 0(不动) |
 
 测试约 210 行:`Tests/ProcessRunnerTests/SystemProcessTests.swift` 四条子进程回归约 +150;`Tests/CommonToolsTests/` 帮手用例约 +60;`Tests/VelaTests/AttachmentInterruptTests.swift` 不动。
+
+## 实施记录
+
+2026-12-30 落地(分支 `feature/process-wait-off-pool`)。先红后绿:验收 1 的用例在产品代码未动时跑到 5 秒上限报红,原文「Expectation failed: await TestWaits.until(within: .seconds(5), every: .milliseconds(50)) { ran.withLock { $0 } }——全局队列上的排活没跑到:等待把池占满了」(SystemProcessTests.swift:153);改实现后同一条 2.2 秒跑完。验收 4 改前同样红(补杀计时排在池上发不出,不理 TERM 的进程 10 秒上限内不消失)。`git feat-test` 牵连到 548 条测试、11 个模块,全部通过(ProcessRunnerTests 21、CommonToolsTests 108、VelaTests 292 含附件备料的既有用例)。
+
+与方案的出入(五处,口径没动):
+
+1. **SystemProcess 的状态机收进一个私有的 `Shared` 类**(Mutex + ExitMark):Synchronization 的 Mutex 不可复制,不能当参数递给退出通知与读源收摊的回调;包成类正好让回调只攥它、不攥 self,顺带把「self 没了也照立退出记号」做实——名册里的 ProcessGroup 还要靠它认进程号重用,`ProcessRoster.swift` 里那条注释原样成立。
+2. **读源骨架抽成基类 `PipeReader`**(fcntl 置非阻塞、挂一条自己的串行队列、读到 EOF 或读不出取消源收摊,读错误分支共用),`PipeLines` 变成按行读的子类,新增 `PipeTail` 只留尾部字节:没有复制第二份读源状态机。行数比方案估的 +30 多(+59),多的是基类化挪动的行,不是第二份实现。
+3. **验收 4 的被杀对象包了一层不理 TERM 的 shell**(`trap '' TERM; sleep 600`):方案写「对一条 /bin/sleep 调 terminate()」,但 sleep 对 TERM 认账,TERM 就能杀掉它,补杀计时发不发得出去测不出来;包一层才真正走到宽限后的 SIGKILL,池满时改前这条也红。
+4. **`ReadImageTool` 的 init 加了带默认值的 `loadLimit` 参数**(默认 30 秒):方案定的「到点报读得太久」要有用例走到,30 秒在测试里等不起,得可注入;默认值保持原行为。
+5. **`MainAgentNode+Attachments.swift` 净 +5 行**(方案估 -15):拆掉的自起线程 + AsyncStream + 计时器约 14 行,换进来的逐件剩余时限与取消路由约 19 行;行为一条没动,`AttachmentInterruptTests`、`AttachmentReviewTests` 的既有用例原样绿。
+
+另有一条测试方法的发现:**占满 libdispatch 池的用例,要先等占稳再排块**。验收 1 初跑没有红——70 个等待还没真挂上、池还没占住,排在全局队列的 `.userInitiated` 块凭优先级先抢到线程就跑了;挂上等待后先等 2 秒(与 `imageLoadSurvivesExhaustedGlobalPool` 的占法同理)才红得出来。
+
+行数实况:产品代码净 +179(方案估约 +140):SystemProcess.swift 117→185、PipeLines.swift 90→149、OwnThread.swift 新 36、ReadImageTool.swift 129→140、MainAgentNode+Attachments.swift 96→101、LoginShellPath.swift 不动;测试净 +155:SystemProcessTests.swift 128→224、OwnThreadTests.swift 新 44、ReadImageToolTests.swift 117→132。

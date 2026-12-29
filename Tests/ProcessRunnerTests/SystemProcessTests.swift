@@ -1,10 +1,12 @@
 import Foundation
+import Synchronization
 import Testing
 import TestTempRoot
 import TestWaits
 @testable import ProcessRunner
 
-/// 真子进程(/bin/echo、/bin/sh、/bin/sleep):输出读回、超时后子进程确实被杀。几百毫秒内跑完。
+/// 真子进程(/bin/echo、/bin/sh、/bin/sleep):输出读回、超时后子进程确实被杀。几百毫秒内跑完;
+/// 占满全局线程池的回归用例(等待不排池、补杀不排池,ADR-0055)要几秒。
 /// 「被杀」等内核的进程退出通知(kqueue NOTE_EXIT),不按时长睡;返回快慢是墙钟比较,只在 VELA_PERF_TESTS=1 时查
 @Suite(.timeLimit(.minutes(1)))
 struct SystemProcessTests {
@@ -124,5 +126,99 @@ struct SystemProcessTests {
         #expect(throws: ProcessRunError.self) {
             _ = try SystemProcess(executable: "/nonexistent/tool", arguments: [])
         }
+    }
+
+    // MARK: - 等待与读管道不占共享线程池、补杀计时不排池(ADR-0055 验收 1–4)
+
+    /// 占满全局池的占法(照 AttachmentInterruptTests 的写法):信号量挂住 64 个 utility 块,测试收尾放行
+    private static func exhaustGlobalPool() -> DispatchSemaphore {
+        let gate = DispatchSemaphore(value: 0)
+        for _ in 0..<64 { DispatchQueue.global(qos: .utility).async { gate.wait() } }
+        return gate
+    }
+
+    /// 验收 1(回归核心,改前必红):70 个不合并输出的 /bin/sleep 全部挂上 waitForExit
+    /// (过去的实现每个占两条池线程,70×2 > 64 的池上限),排在全局队列上的 .userInitiated 块几秒内要跑到。
+    /// 收尾整组终止、kqueue 等退出,一个不留
+    @Test("等待子进程不占共享池:70 个全部挂上等,排池的活照样跑到")
+    func waitingLeavesGlobalPoolFree() async throws {
+        let processes = try (0..<70).map { _ in
+            try SystemProcess(executable: "/bin/sleep", arguments: ["600"], killGrace: .milliseconds(200))
+        }
+        for process in processes { _ = Task { await process.waitForExit() } }
+        // 等等待真挂上、池线程真被占住再排块(全量并行、机器吃紧时起得慢):否则 userInitiated 凭优先级先抢到线程,占满就测不出来
+        try await Task.sleep(for: .seconds(2))
+        let ran = Mutex(false)
+        DispatchQueue.global(qos: .userInitiated).async { ran.withLock { $0 = true } }
+        #expect(await TestWaits.until(within: .seconds(5), every: .milliseconds(50)) { ran.withLock { $0 } },
+                "全局队列上的排活没跑到:等待把池占满了")
+        // 收尾:整组终止(sleep 对 TERM 认账),kqueue 等全部退出
+        processes.forEach { $0.terminate() }
+        for process in processes { await Self.waitForExit(process.processIdentifier) }
+    }
+
+    /// 验收 2:同一个子进程并发三个 waitForExit,三处拿到同一份退出码与输出;退出之后再等也立刻拿到。
+    /// 过去的实现两个等待者并发会把两路输出读岔
+    @Test("多个等待者:并发三处等,同一份结果;退出之后再等立刻拿到")
+    func multipleWaitersShareOneResult() async throws {
+        let process = try SystemProcess(
+            executable: "/bin/sh", arguments: ["-c", "sleep 0.3; echo 一; echo 二 >&2; exit 7"])
+        let expected = ProcessOutput(exitCode: 7, stdout: "一\n", stderr: "二\n")
+        let waits = (0..<3).map { _ in Task { await process.waitForExit() } }
+        let first = await TestWaits.value(waits[0], within: .seconds(5))
+        let second = await TestWaits.value(waits[1], within: .seconds(5))
+        let third = await TestWaits.value(waits[2], within: .seconds(5))
+        #expect(first == expected)
+        #expect(second == expected)
+        #expect(third == expected)
+        // 退出之后再等:立刻拿到同一份
+        let late = await TestWaits.bounded(within: .seconds(5)) { await process.waitForExit() }
+        #expect(late == expected)
+    }
+
+    /// 验收 3:子孙攥着写端不放时,组长退出了等待也不回(退出 + 两路都到 EOF 才算完);
+    /// 整组终止(TERM 不理、宽限后 SIGKILL)后等待收场,不留进程
+    @Test("子孙攥着写端:退出没到头不算完,整组终止后才收场")
+    func grandchildrenHoldingPipesKeepWaiting() async throws {
+        // 子孙进程号经命名管道交回:读到它时 sleep 已起来、握住了两路的写端(照 killsWholeGroupAfterGrace 的写法)
+        let fifo = TestTempRoot.url.appendingPathComponent("vela-fifo-\(UUID().uuidString)").path
+        #expect(mkfifo(fifo, 0o600) == 0)
+        defer { unlink(fifo) }
+        let process = try SystemProcess(
+            executable: "/bin/sh", arguments: ["-c", "trap '' TERM; sleep 600 & echo $! > '\(fifo)'; exit 0"],
+            killGrace: .milliseconds(300))
+        let group = process.processIdentifier
+        let line = try #require(await Self.readLine(fromFIFO: fifo))
+        let child = try #require(pid_t(line))
+        let finished = Mutex(false)
+        let wait = Task {
+            let output = await process.waitForExit()
+            finished.withLock { $0 = true }
+            return output
+        }
+        // 组长秒退,子孙攥着写端:上限内不回。不用 TestWaits:不回是预期,到点记失败就错了,这里用有界的睡
+        try await Task.sleep(for: .seconds(1))
+        #expect(!finished.withLock { $0 }, "子孙攥着写端时 waitForExit 提前回来了")
+        // 整组终止:组长不在了,TERM 发给组里不理它的子孙,宽限后 SIGKILL;写端关上,等待收场
+        process.terminate()
+        let output = try #require(await TestWaits.value(wait, within: .seconds(5)))
+        #expect(output == ProcessOutput(exitCode: 0, stdout: "", stderr: ""))
+        await Self.waitForExit(group)
+        await Self.waitForExit(child)
+    }
+
+    /// 验收 4:池被占满(带上限的占法,到点放行)时 terminate 的补杀计时仍发出——不理 TERM 的进程在宽限后消失。
+    /// 过去补杀排在共享池的 asyncAfter 上,池满时发不出
+    @Test("池被占满时补杀仍发出:不理 TERM 的进程宽限后消失")
+    func killGraceFiresWithPoolExhausted() async throws {
+        let gate = Self.exhaustGlobalPool()
+        defer { for _ in 0..<64 { gate.signal() } }
+        try await Task.sleep(for: .seconds(1)) // 等它们各自进入等待(全量并行、机器吃紧时线程起得慢)
+        // 包在一层不理 TERM 的 shell 里:补杀不发它就一直在,光是 TERM 杀不死它,这才有区分度
+        let process = try SystemProcess(
+            executable: "/bin/sh", arguments: ["-c", "trap '' TERM; sleep 600"], killGrace: .milliseconds(300))
+        let pid = process.processIdentifier
+        process.terminate()
+        await Self.waitForExit(pid, within: .seconds(10))
     }
 }
