@@ -26,6 +26,11 @@ public struct FrontmostApp: Sendable, Equatable {
     static let liveSource: @Sendable () -> FrontmostApp? = {
         NSWorkspace.shared.frontmostApplication.map(FrontmostApp.init)
     }
+
+    /// 按 pid 查还在运行的应用(已退出 = nil):组装根按元素属主查「所指的应用」用(ADR-0051)
+    public static func live(pid: pid_t) -> FrontmostApp? {
+        NSRunningApplication(processIdentifier: pid).flatMap { $0.isTerminated ? nil : FrontmostApp($0) }
+    }
 }
 
 /// 最近一个非自身前台应用的存储:MainActor 观察者写、任意线程读(工单 22)。

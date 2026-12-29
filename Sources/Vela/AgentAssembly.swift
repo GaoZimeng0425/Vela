@@ -3,6 +3,8 @@ import EventCore
 import Foundation
 import MCPServer
 import Memory
+import os
+import ScreenContext
 import Session
 import TaskBoard
 
@@ -67,6 +69,10 @@ final class AgentAssembly {
         var upgrade: Task<[String], Never>?
         /// 放掉某一批指点钉住的元素(按归属;ADR-0019)
         let releasePointing: @MainActor (UInt64) -> Void
+        /// 这一批指向的应用(ADR-0051):`PointingPins` 钉一批时写,组装根把它接到 `ActionTarget` 上读
+        var pointedApp: PointedAppBox = PointedAppBox()
+        /// 按 ref 查所指元素属主的应用(查不到 = nil;组装根从 ref 表接)
+        var appOfRef: @MainActor (String) -> FrontmostApp? = { _ in nil }
         /// 指点截图的槽(ADR-0019 P3):全部收尾时清一次——这句话没引发任何观察的话,图不留给以后不相干的任务。
         /// nil = 没接(测试)
         var clearScreenshots: (@MainActor () -> Void)?
@@ -96,7 +102,7 @@ final class AgentAssembly {
         bridge = TaskFeedBridge(feed: parts.feed, backfill: backfill)
         entries = InputEntries(hub: parts.hub, feed: parts.feed)
         entries.expireHeld(after: parts.startupTimeout)
-        pins = PointingPins(release: parts.releasePointing)
+        pins = PointingPins(release: parts.releasePointing, appOfRef: parts.appOfRef, pointedApp: parts.pointedApp)
         // 翻记录查账:后台逐场扫盘上的对话(当前这场与搁下的旧对话,按时间范围);这一轮被停止(Esc)就不再往下读
         tools.ledgerSearch = { [sessions = parts.sessions] query, range in
             let stop = StopFlag()
@@ -137,7 +143,7 @@ final class AgentAssembly {
     /// 说出的一句话:钉住它带的指点(按批归属),交给语音入口
     func utterance(_ captured: CapturedUtterance) {
         if let owner = captured.pointedOwner {
-            pins.hold(owner: owner, pointedCount: captured.pointedCount)
+            pins.hold(owner: owner, pointedCount: captured.pointedCount, refs: captured.pointedRefs)
         }
         entries.utterance(captured)
     }
@@ -301,19 +307,40 @@ final class AgentAssembly {
     }
 }
 
+/// 这一批指向的应用(ADR-0051):`PointingPins` 钉一批时写(MainActor),
+/// `ActionTarget` 每次解析时读(任意线程)——两边不共享隔离域,用带锁的小盒子装
+final class PointedAppBox: @unchecked Sendable {
+    private let lock = OSAllocatedUnfairLock<FrontmostApp?>(initialState: nil)
+
+    var value: FrontmostApp? {
+        get { lock.withLock { $0 } }
+        set { lock.withLock { $0 = newValue } }
+    }
+}
+
 /// 指点钉住的元素(ADR-0019)放多久:拆分后话交出去这一批就结束了,任务还要按 ref 操作那些元素,
 /// 所以钉到下一句带指点的话(新的一句认指点前先放之前已交出的批)或这件事做完
 /// (主 Agent 闲下来、看板上没有在途任务、入口交完)。批号单调发号、绝不复用,
-/// 与查找落表的合法凭证(`AXSnapshotter` 的 liveGenerations)是同一个数
+/// 与查找落表的合法凭证(`AXSnapshotter` 的 liveGenerations)是同一个数。
+/// 钉一批时记下「所指的应用」(ADR-0051):这一批第一个带 ref 的指向按 ref 查属主——
+/// 观察与 `look` 在没有任务目标时先看它,不落到「最近前台的他应用」
 @MainActor
 final class PointingPins {
     private let release: @MainActor (UInt64) -> Void
+    /// 按 ref 查所指元素属主的应用(查不到 = nil;组装根从 ref 表接)
+    private let appOfRef: @MainActor (String) -> FrontmostApp?
+    /// 这一批指向的应用,`ActionTarget` 经它读
+    let pointedApp: PointedAppBox
     /// 已交出、还钉着的批(按归属;新的一句认指点时先放,全收尾时一起放)
     private var heldOwners: Set<UInt64> = []
     private var next: UInt64 = 0
 
-    init(release: @escaping @MainActor (UInt64) -> Void) {
+    init(release: @escaping @MainActor (UInt64) -> Void,
+         appOfRef: @escaping @MainActor (String) -> FrontmostApp? = { _ in nil },
+         pointedApp: PointedAppBox = PointedAppBox()) {
         self.release = release
+        self.appOfRef = appOfRef
+        self.pointedApp = pointedApp
     }
 
     /// 单调发号:每批一个,绝不复用(从 1 起,0 不发)
@@ -322,19 +349,22 @@ final class PointingPins {
         return next
     }
 
-    /// 这句话带了指点:先放之前已交出的批,再钉这一批;count 为 0 不动(既不放旧的、也不钉新的)
-    func hold(owner: UInt64, pointedCount: Int) {
+    /// 这句话带了指点:先放之前已交出的批,再钉这一批;count 为 0 不动(既不放旧的、也不钉新的)。
+    /// `refs` 是这一批指向里带 ref 的那些:取第一个查出所指的应用记下(没有 ref 或查不到就清掉)
+    func hold(owner: UInt64, pointedCount: Int, refs: [String] = []) {
         guard pointedCount > 0 else { return }
         for old in heldOwners { release(old) } // 认新:旧的先放(旧号不复用,不会放到自己头上)
         heldOwners = [owner]
+        pointedApp.value = refs.first.flatMap(appOfRef)
     }
 
     /// 这件事做完了才放:主 Agent 闲着、没有在途任务、入口里也没有还没交给主 Agent 的话(带指点的那句可能还在队尾上)。
-    /// 所有已交出的批一起放
+    /// 所有已交出的批一起放;所指的应用跟着放掉,动作目标回到原样
     func releaseIfSettled(mainRunning: Bool, tasksInFlight: Bool, entriesDrained: Bool) {
         guard !heldOwners.isEmpty, !mainRunning, !tasksInFlight, entriesDrained else { return }
         let owners = heldOwners
         heldOwners = []
+        pointedApp.value = nil
         for owner in owners { release(owner) }
     }
 }
