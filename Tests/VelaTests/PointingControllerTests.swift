@@ -292,6 +292,48 @@ struct PointingControllerTests {
         #expect(surface.loadedLog.last == "loaded=0")
     }
 
+    @Test("同号 begin 幂等:批账(攒下的指向、钉的归属标记、在途的查找)与屏上的记号都不动;别的批号 begin 照旧清屏重开")
+    func beginSameOwnerIsIdempotent() async {
+        let gate = Gate()
+        let surface = Surface()
+        let keys = Keys()
+        let probes = Probes()
+        let controller = make(surface, keys, probes: probes) { gesture in
+            await gate.wait()
+            return await Self.resolved(gesture)
+        }
+        // 批 1:钉一处,查找停在闸门上(在途),记号上了屏,代号登记过
+        await controller.begin(.init(owner: 1, chrome: false))
+        surface.onToolbarTap?(.pin)
+        surface.onGestureBegan?()
+        surface.onGesture?(.pin(at))
+        await gate.waitUntilWaiting()
+        await TestWaits.untilOnMain { surface.markers.count == 1 }
+        #expect(probes.begun == [1])
+        // 同号再 begin(对话窗口换工具、夺回装填态走的路):不开新账、不清记号、不碰在途的查找
+        await controller.begin(.init(owner: 1, chrome: false))
+        #expect(surface.log.filter { $0.hasPrefix("begin(") } == ["begin(1,chrome=false)"]) // 没再走 surface.begin
+        #expect(surface.markers.map(\.owner) == [1]) // 屏上属于它的记号还在
+        #expect(probes.begun == [1]) // 钉的归属标记没重开:代号没再登记
+        // 别的批号:开新批的既有规则不变——surface.begin 清屏,装填态跟着换主
+        await controller.begin(.init(owner: 2, chrome: false))
+        #expect(surface.log.filter { $0.hasPrefix("begin(") } == ["begin(1,chrome=false)", "begin(2,chrome=false)"])
+        #expect(surface.markers.isEmpty) // 开新批清屏上的记号
+        keys.onDown?(.pin)
+        #expect(surface.loadedLog.last == "loaded=1") // 装填态归批 2
+        // 批 1 在途的查找落定:照收进批 1(账没被重开摘走)
+        var reported: [UInt64] = []
+        controller.onPointed = { owner, _ in reported.append(owner) }
+        await gate.open()
+        await TestWaits.untilOnMain { reported == [1] }
+        #expect(surface.markers.map(\.owner) == [1]) // 认出后换上有目标的记号,还带批 1 的归属
+        let inputs = await controller.finish(owner: 1)
+        #expect(inputs.count == 1)
+        await controller.settle(owner: 1, handedOver: true)
+        #expect(probes.dropped.isEmpty) // 同号 begin 没重开批账:钉的归属标记还在,交出去按移交处理,不退号
+        await controller.cancel(owner: 2)
+    }
+
     @Test("cancel 只作废这一批:在飞的查找作废、钉按归属放、记号清掉;别的批的钉与查找都不动")
     func cancelIsolated() async {
         let gate = Gate()

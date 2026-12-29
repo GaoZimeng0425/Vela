@@ -174,20 +174,23 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     // MARK: - 指点(ADR-0049)
 
-    /// 选中一件工具:草稿批还没开就开——领号、开批(不带工具栏与工具键)、订阅落定(只收这一批的号),再装填。
-    /// 录音中入口照常可用:开批会把按住说话那路的装填态接过来(同一时刻至多一个)
+    /// 选中一件工具:第一次为草稿装填才开批——领号、开批(不带工具栏与工具键)、订阅落定(只收这一批的号);
+    /// 之后装填态已归这一批,直接同步换装,不再 begin(同号重开批账,先前钉住的会被提前退掉)。
+    /// 装填态被按住说话那路接走过,再选时 begin 只接手装填态(同号幂等),批里攒的指向不动。
+    /// 全程同步(开批的身子没有挂起点,照 cancelNow 的先例抽了 beginNow):begin 完才 arm,
+    /// 连点两件工具时后点的必然后到、覆盖先点的。录音中入口照常可用
     private func armDraft(_ tool: PointingTool) {
         guard let pointing else { return }
         input.beginPointingBatchIfNeeded()
         guard let owner = input.pointingOwner else { return }
-        Task { @MainActor [weak self, pointing] in
-            await pointing.begin(.init(owner: owner, chrome: false))
+        if !pointing.holdsArming(owner) {
+            pointing.beginNow(.init(owner: owner, chrome: false))
             pointing.onPointed = { [weak self] pointedOwner, pointedInput in
                 guard pointedOwner == owner else { return } // 别的批(按住说话)落定的不收
                 self?.input.addPointed(pointedInput)
             }
-            pointing.arm(tool)
         }
+        pointing.arm(tool)
     }
 
     /// 装填态变了:草稿批装填着 → 按钮正选中、对话窗口临时提到覆盖窗之上(覆盖窗是浮窗级减一,

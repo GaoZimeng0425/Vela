@@ -71,13 +71,32 @@ final class PointingController: PointingCollecting {
     // MARK: - PointingCollecting
 
     func begin(_ options: PointingBatchOptions) async {
+        beginNow(options)
+    }
+
+    /// 同步的开批(ADR-0049):`begin` 的身子本就没有挂起点,照 `cancelNow` / `handOverNow` 的先例抽出来,
+    /// 对话窗口的入口同步用——开批完才装填,连点两件工具时后点的同步调用必然后到、覆盖先点的
+    func beginNow(_ options: PointingBatchOptions) {
         target = options.owner
-        loader.reset() // 接手装填态:上一批装着的工具不带过来
+        loader.reset() // 接手装填态:上一批(或接走过装填的那批)装着的工具不带过来
         onArmedChanged?(options.owner, nil) // 装填态跟着换主:对话框那路靠它把按钮退回未装填
-        batches[options.owner] = Batch()
-        screenshots?.clear() // 上一批的图没人取(没引发观察):清掉,不带进这一批
-        surface.begin(options)
+        if batches[options.owner]?.collecting == true {
+            // 同一批还开着(对话窗口换工具、装填态被按住说话接走后的夺回):批账到这为止——
+            // 攒下的指向、钉的归属标记、在途的查找、屏上属于它的记号都不动;
+            // 也不调 surface.begin(真覆盖窗的 begin 会清屏上全部记号,会把这一批的抹掉)
+            if !options.chrome { surface.endToolbar() } // 接手不要 chrome 的:把上一批浮着的工具栏收起来
+        } else {
+            batches[options.owner] = Batch()
+            screenshots?.clear() // 上一批的图没人取(没引发观察):清掉,不带进这一批
+            surface.begin(options)
+        }
         keys.setActive(options.chrome)
+    }
+
+    /// 装填态正归这一批(target 就是它;卸了装填但批还开着也算):对话窗口换工具据此走「直接换装」,
+    /// 不再 begin(ADR-0049)
+    func holdsArming(_ owner: UInt64) -> Bool {
+        target == owner
     }
 
     func finish(owner: UInt64) async -> [PointingInput] {
