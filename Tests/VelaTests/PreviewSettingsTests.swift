@@ -120,7 +120,7 @@ struct PreviewSettingsTests {
             #expect(samples.permissions.mode == .standard)
             #expect(samples.input.draft == draft)
             #expect(pinToggles == 0)
-            #expect(samples.pointing.loaded == .pin)
+            #expect(samples.pointing.loaded == .selector) // 样例装填的是选择器(2026-12-29 起替换图钉,ADR-0050)
             #expect(samples.commandMenu.state.isOpen)
             #expect(!(window.firstResponder is NSTextView))
         }

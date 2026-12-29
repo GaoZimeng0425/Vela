@@ -133,8 +133,29 @@ struct ActionEffectToolTests {
     }
 
     struct StubElements: ElementResolving {
-        var handle: StubHandle?
+        var handle: (any UIElementHandle)?
         func element(for ref: String) -> (any UIElementHandle)? { handle }
+    }
+
+    /// 应用级的指向(ADR-0050 选择器):ref 表里有,但点了没用
+    private struct AppRefHandle: UIElementHandle {
+        var summary: String { "「Safari」" }
+        var isTextInput: Bool { false }
+        var role: String { "AXApplication" }
+        var label: String { "Safari" }
+        func currentFrame() -> CGRect? { CGRect(x: 0, y: 0, width: 100, height: 100) }
+        func press() -> PressOutcome { .pressed }
+        func focus() -> Bool { false }
+    }
+
+    @Test("应用级的指向不能点(ADR-0050):明确报用 open_app,不退到点屏幕中央")
+    func appRefRefused() async {
+        var elements = StubElements()
+        elements.handle = AppRefHandle()
+        let result = await ClickTool(poster: StubPoster(), elements: elements).execute(
+            ToolCall(name: "click", args: ["ref": "e1"]))
+        #expect(result.effect == .rejected && !result.ok)
+        #expect(result.detail.contains("open_app") && result.detail.contains("应用级"))
     }
 
     @Test("click ref 语义通道:pressed→delivered;uncertain→uncertain 且 ok=true(照旧报成功防误重试)")

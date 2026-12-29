@@ -12,6 +12,8 @@ enum InkAlpha {
     static let markerBorder: CGFloat = 0.2 // 记号胶囊一圈细边(白)
     static let markerLabel: CGFloat = 0.7 // 记号里「角色「标签」」的白
     static let strokeHalo: CGFloat = 0.7 // 笔迹下面那层黑边的浓度(按笔迹自己的浓度等比)
+    static let hoverOutline: CGFloat = 0.9 // 选择器悬停高亮的描边(白,墨色与记号同一套)
+    static let hoverFill: CGFloat = 0.14 // 悬停高亮的淡填充(黑)
 }
 
 /// 覆盖窗的内容视图(每块屏的层装一个):收鼠标手势(图钉 / 圈选)、画进行中的笔画、
@@ -25,6 +27,15 @@ final class PointingOverlayView: NSView {
     var primaryHeight: (() -> CGFloat)?
     /// 这一笔属于哪一批(笔迹归属,批收尾按归属清):由 `PointingOverlay` 接线
     var pointingOwner: (() -> UInt64?)?
+    /// 选择器悬停的读链口(ADR-0050):由 `PointingOverlay` 接线;状态与滚轮在 `PointingHovering.swift` 的扩展
+    var hoverProbe: (@Sendable (CGPoint) -> ProbedChain?)?
+    /// 悬停状态:最新读到的链、链上选中的层级(滚轮换过算数)、在飞读任务的最新点
+    var hoverChain: ProbedChain?
+    var hoverLevel: Int?
+    var hoverPending: CGPoint?
+    var hoverTask: Task<Void, Never>?
+    /// 滚轮的累计位移(触控板分级用,`PointingHovering.level`)
+    var wheelRest: CGFloat = 0
     /// 按下、开始做一个手势(overlay 据此转 `onGestureBegan` 并收紧其他屏)
     var onPressBegan: (() -> Void)?
     /// 手势做完(已按按下那一刻的工具判定过),overlay 恢复穿透并转给 `onGesture`
@@ -35,6 +46,8 @@ final class PointingOverlayView: NSView {
     private var pressTool: PointingTool?
     private var stroke: [CGPoint] = []
     private var cancelled = false
+    /// 有一笔正在按着(悬停节流看它;`PointingHovering.swift` 的扩展用)
+    var isPressing: Bool { pressedAt != nil }
 
     // 屏上留着的东西(带归属,overlay 按批清;记号由 overlay 推整表;进行中的笔画只有自己知道)
     private var finishedLoops: [(owner: UInt64, points: [CGPoint])] = []
@@ -78,18 +91,31 @@ final class PointingOverlayView: NSView {
         defer { discardInFlight() }
         guard !cancelled, let tool = pressTool, let pressedAt else { return } // 作废过的松开不算数
         // 按下点与笔画在 mouseDown / dragged 时已换算成屏幕点,这里只做判定
-        let gesture = PointingOverlay.gesture(tool: tool, pressedAt: pressedAt, stroke: stroke)
+        let gesture = PointingOverlay.gesture(tool: tool, pressedAt: pressedAt, stroke: stroke, hoverLevel: hoverLevel)
         let owner = pointingOwner?() ?? 0
         switch gesture {
         case .lasso(let loop):
             finishedLoops.append((owner, loop)) // 圈的轮廓留到这一批收尾,用户看得到自己圈了什么
         case .screenshot(let frame):
             finishedFrames.append((owner, frame)) // 截过的框留到这一批收尾,用户看得到自己截了哪块
-        case .pin, .screenshotWindow:
+        case .pin, .select, .screenshotWindow:
             break // 没有轮廓可留;记号由记号那步放
         }
         needsDisplay = true
         onGestureDone?(gesture)
+    }
+
+    /// 鼠标移动(跟踪区开着 `.mouseMoved`):选择器悬停用,见 `PointingHovering.swift`
+    override func mouseMoved(with event: NSEvent) {
+        guard let height = primaryHeight?() else { return }
+        hoverMoved(to: PointingOverlay.screenPoint(fromAppKit: appKitPoint(of: event), primaryHeight: height))
+    }
+
+    /// 滚轮:只在装填着选择器时接(覆盖窗装填着本来就接管鼠标;其余工具穿透,应用照常收到滚动)。
+    /// 触控板的惯性(momentumPhase)不计——免得一甩冲到顶(ADR-0050)
+    override func scrollWheel(with event: NSEvent) {
+        guard loadedTool?() == .selector, event.momentumPhase == .none else { return }
+        wheel(levelMovedBy: event.deltaY, precise: event.hasPreciseScrollingDeltas)
     }
 
     /// 作废正在做的手势(overlay 的 `cancelGesture` 走到这):之后的松开忽略,进行中的笔迹清掉
@@ -110,7 +136,7 @@ final class PointingOverlayView: NSView {
         switch gesture {
         case .lasso(let loop): finishedLoops.removeAll { $0.points == loop }
         case .screenshot(let rect): finishedFrames.removeAll { $0.rect == rect }
-        case .pin, .screenshotWindow: break // 没有轮廓可收
+        case .pin, .select, .screenshotWindow: break // 没有轮廓可收
         }
         needsDisplay = true
     }
@@ -155,6 +181,7 @@ final class PointingOverlayView: NSView {
             strokeOutline(stroke, alpha: InkAlpha.inFlightStroke, width: Self.inFlightWidth, closed: false)
         }
         drawMarkers()
+        drawHover()
     }
 
     /// 矩形描边(截图的框):与笔迹同一张方子——白线垫黑边,亮暗桌面都看得见
@@ -197,6 +224,79 @@ final class PointingOverlayView: NSView {
         guard let window, let height = primaryHeight?() else { return point }
         let appKit = PointingOverlay.appKitPoint(fromScreen: point, primaryHeight: height)
         return convert(window.convertFromScreen(NSRect(origin: appKit, size: .zero)).origin, from: nil)
+    }
+
+    /// 屏幕矩形 → 本视图的矩形(两个对角各换一次,方向随副屏位置翻正)
+    private func viewRect(of rect: CGRect) -> NSRect {
+        let topLeft = viewPoint(of: CGPoint(x: rect.minX, y: rect.maxY))
+        let bottomRight = viewPoint(of: CGPoint(x: rect.maxX, y: rect.minY))
+        return NSRect(
+            x: min(topLeft.x, bottomRight.x), y: min(topLeft.y, bottomRight.y),
+            width: abs(bottomRight.x - topLeft.x), height: abs(bottomRight.y - topLeft.y))
+    }
+
+    // MARK: - 选择器的悬停(ADR-0050)
+
+    /// 高亮框的圆角与描边宽
+    private static let hoverRadius: CGFloat = 6
+    private static let hoverWidth: CGFloat = 2
+
+    /// 高亮当前层级节点:圆角描边(白 + 黑垫边,与笔迹同一张方子)+ 淡填充;
+    /// 旁边的卡写「角色「标题」」、面包屑与「滚轮 换层级」(画法复用记号胶囊)
+    private func drawHover() {
+        guard loadedTool?() == .selector, let chain = hoverChain, let level = hoverLevel,
+              chain.frames.indices.contains(level)
+        else { return }
+        let card = PointingHovering.card(for: chain, level: level)
+        let highlight = viewRect(of: card.highlight)
+        guard highlight.width > 0, highlight.height > 0 else { return }
+        let path = NSBezierPath(roundedRect: highlight, xRadius: Self.hoverRadius, yRadius: Self.hoverRadius)
+        NSColor.black.withAlphaComponent(InkAlpha.hoverFill).setFill()
+        path.fill()
+        path.lineWidth = Self.hoverWidth + Self.haloWidth * 2
+        NSColor.black.withAlphaComponent(InkAlpha.hoverOutline * InkAlpha.strokeHalo).setStroke()
+        path.stroke()
+        path.lineWidth = Self.hoverWidth
+        NSColor.white.withAlphaComponent(InkAlpha.hoverOutline).setStroke()
+        path.stroke()
+        drawHoverCard(card, highlight: highlight)
+    }
+
+    /// 悬停的卡:黑底白字胶囊(墨色与记号同一套),放高亮框上方居中、放不下放下方
+    private func drawHoverCard(_ card: PointingHovering.Card, highlight: NSRect) {
+        let titleFont = NSFont.systemFont(ofSize: DesignTokens.Typography.labelSize, weight: .medium)
+        let captionFont = NSFont.systemFont(ofSize: DesignTokens.Typography.captionSize)
+        var lines: [NSAttributedString] = [
+            NSAttributedString(string: card.title,
+                               attributes: [.font: titleFont, .foregroundColor: NSColor.white]),
+        ]
+        if !card.breadcrumb.isEmpty {
+            lines.append(NSAttributedString(string: card.breadcrumb, attributes: [
+                .font: captionFont, .foregroundColor: NSColor.white.withAlphaComponent(InkAlpha.markerLabel),
+            ]))
+        }
+        lines.append(NSAttributedString(string: PointingHovering.Card.hint, attributes: [
+            .font: captionFont, .foregroundColor: NSColor.white.withAlphaComponent(InkAlpha.markerLabel),
+        ]))
+        let padding = DesignTokens.Spacing.xs
+        let gap: CGFloat = 2 // 行距不在令牌里,照附件块 caption 的排法
+        let sized = lines.map { ($0, $0.size()) }
+        let width = sized.map(\.1.width).max() ?? 0
+        let height = sized.map(\.1.height).reduce(0, +) + CGFloat(sized.count - 1) * gap + padding * 2
+        let rect = PointingHovering.cardRect(
+            of: NSSize(width: width + padding * 2, height: height), above: highlight, in: bounds)
+        let capsule = NSBezierPath(
+            roundedRect: rect, xRadius: DesignTokens.Radius.full, yRadius: DesignTokens.Radius.full)
+        NSColor.black.withAlphaComponent(InkAlpha.markerBackdrop).setFill()
+        capsule.fill()
+        NSColor.white.withAlphaComponent(InkAlpha.markerBorder).setStroke()
+        capsule.lineWidth = 1
+        capsule.stroke()
+        var y = rect.maxY - padding - sized[0].1.height
+        for (text, size) in sized {
+            text.draw(at: NSPoint(x: rect.midX - size.width / 2, y: y))
+            y -= size.height + gap
+        }
     }
 
     // MARK: - 记号
@@ -277,8 +377,12 @@ final class PointingOverlayView: NSView {
         super.updateTrackingAreas()
         // 这个视图只装这一块 tracking area,装过一次就不再装
         if trackingAreas.isEmpty {
-            // .activeAlways:窗口不成 key 也要收 cursorUpdate,不能靠 cursorRect
-            addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .cursorUpdate], owner: self))
+            // .activeAlways:窗口不成 key 也要收 cursorUpdate,不能靠 cursorRect;
+            // .mouseMoved:选择器悬停(ADR-0050)靠它跟着指针走
+            addTrackingArea(NSTrackingArea(
+                rect: .zero,
+                options: [.activeAlways, .inVisibleRect, .cursorUpdate, .mouseMoved],
+                owner: self))
         }
     }
 
@@ -290,10 +394,12 @@ final class PointingOverlayView: NSView {
         cursor(for: tool).set()
     }
 
-    /// 图钉用自绘指针(SF Symbol「pin」,热点在针尖),做不出来退回十字;圈选与截图(拖框)十字
+    /// 图钉用自绘指针(SF Symbol「pin」,热点在针尖),做不出来退回十字;选择器手型(跟 Loupe 的
+    /// 「点一下选中」一个意思);圈选与截图(拖框)十字
     private func cursor(for tool: PointingTool) -> NSCursor {
         switch tool {
         case .pin: Self.pinCursor ?? .crosshair
+        case .selector: .pointingHand
         case .lasso, .screenshot: .crosshair
         }
     }

@@ -26,19 +26,23 @@ struct DraftPointingBatch: Equatable {
 
 extension PointingTool {
     /// 工具栏与对话窗口的下拉单共用,图标不漂移。
-    /// 圈选用虚线圆圈,不用 `lasso`:那个符号带个小尾巴,像个聊天气泡(2026-12-20 定)
+    /// 圈选用虚线圆圈,不用 `lasso`:那个符号带个小尾巴,像个聊天气泡(2026-12-20 定)。
+    /// 选择器用「点按的光标」——移到哪高亮到哪、点一下选中
     var icon: String {
         switch self {
         case .pin: "pin"
+        case .selector: "cursorarrow.click.2"
         case .lasso: "circle.dashed"
         case .screenshot: "camera.viewfinder"
         }
     }
 
-    /// 装填着的样子:实心的那一款(截图那个符号没有实心款,用一样宽、还认得出相机的圆形实心款)
+    /// 装填着的样子:实心的那一款(截图那个符号没有实心款,用一样宽、还认得出相机的圆形实心款;
+    /// 光标符号也没有实心款,装填靠底色 fillActive 区分)
     var loadedIcon: String {
         switch self {
         case .pin: "pin.fill"
+        case .selector: "cursorarrow.click.2"
         case .lasso: "circle.dashed.inset.filled"
         case .screenshot: "camera.circle.fill"
         }
@@ -48,6 +52,7 @@ extension PointingTool {
     var entryDetail: String {
         switch self {
         case .pin: "点一下,知道要指的是哪个控件时用"
+        case .selector: "移到哪高亮到哪,点一下选中;滚轮换层级,到顶是整个应用"
         case .lasso: "围着它画一圈,说不清是哪个控件时用"
         case .screenshot: "拖个框或点一下窗口,想让 Vela 看这块画面时用"
         }
@@ -141,11 +146,14 @@ struct PointingChip: View {
         }
     }
 
-    /// 块上写的那一句:角色「标签」(清洗过的);圈选、截图写宽×高(照「用户指了」里的写法;圈选只取图,ADR-0049 第三轮)
+    /// 块上写的那一句:角色「标签」(清洗过的;选择器同图钉,应用级写应用名、窗口级写标题,ADR-0050);
+    /// 圈选、截图写宽×高(照「用户指了」里的写法;圈选只取图,ADR-0049 第三轮)
     static func summary(of input: PointingInput) -> String {
         switch input.tool {
-        case .pin:
+        case .pin, .selector:
             guard let target = input.target else { return "没认出元素" }
+            if target.role == "AXApplication" { return "应用「\(ScreenSensor.clean(target.appName))」" }
+            if target.role == "AXWindow" { return "窗口「\(ScreenSensor.clean(target.label))」" }
             let role = ScreenSensor.clean(AXSnapshot.Element.shortRole(target.role))
             return "\(role)「\(ScreenSensor.clean(target.label))」"
         case .lasso, .screenshot:

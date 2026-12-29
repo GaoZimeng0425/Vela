@@ -64,6 +64,11 @@ public struct ClickTool: AgentTool {
         var owner: pid_t?
         if let ref = nonEmpty(call.string("ref")) {
             guard let handle = elements.element(for: ref) else { return staleRef(ref) }
+            // 应用级的指向(ADR-0050 选择器)= 用户要在这个应用里干活:不能点,也别退到点屏幕中央
+            if handle.role == "AXApplication" {
+                return ToolResult(effect: .rejected,
+                                  detail: "\(ref) 是应用级的指向,不能点;用 open_app 切到那个应用,再在里面找元素")
+            }
             // 语义通道:左键单击优先 AXPress / 聚焦(不动鼠标,不怕坐标偏;不经前台,不切)
             // 要了前台的不走语义通道:要的就是真鼠标
             if button == "left", count == 1, !wantForeground {

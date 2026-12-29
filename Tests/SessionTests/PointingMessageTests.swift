@@ -128,4 +128,38 @@ struct PointingMessageTests {
         let plain = PointingMessage.render(transcript: "x", pointed: [shot])
         #expect(plain.contains("- 截图 @(0,0) 30×40(截图)") && !plain.contains("图:"))
     }
+
+    // MARK: - 选择器(ADR-0050)
+
+    private func selected(_ ref: String, _ role: String, _ label: String, app: String = "Safari") -> PointingInput {
+        PointingInput(tool: .selector, point: CGPoint(x: 10, y: 20),
+                      target: PointedElement(ref: ref, role: role, label: label, appName: app))
+    }
+
+    @Test("选择器:元素级带 ref,与图钉同一格式")
+    func selectorElementLine() {
+        let text = PointingMessage.render(transcript: "点这个", pointed: [selected("e7", "AXButton", "登录")])
+        #expect(text.contains("- [e7] button「登录」(选择器)"))
+    }
+
+    @Test("选择器:应用级写应用「名」,不带 ref;窗口级写窗口「标题」")
+    func selectorAppAndWindowLines() {
+        let text = PointingMessage.render(transcript: "在这个应用里", pointed: [
+            selected("e1", "AXApplication", "Safari", app: "Safari"),
+            selected("e2", "AXWindow", "起始页", app: "Safari"),
+        ])
+        #expect(text.contains("- 应用「Safari」(选择器)"))
+        #expect(text.contains("- 窗口「起始页」(选择器)"))
+        #expect(!text.contains("[e1]") && !text.contains("[e2]"))
+    }
+
+    @Test("选择器:没认出元素才附坐标;旧记录的「图钉」还能解码")
+    func selectorUnresolvedAndLegacyPinDecode() {
+        let text = PointingMessage.render(transcript: "x", pointed: [
+            PointingInput(tool: .selector, point: CGPoint(x: 5, y: 6), target: nil),
+        ])
+        #expect(text.hasSuffix("- 没认出元素 @(5,6)(选择器)"))
+        #expect(PointingTool(rawValue: "图钉") == .pin) // 旧记录的枚举值还在
+        #expect(PointingTool.keyed(1) == .selector) // 工具键 1 归选择器
+    }
 }

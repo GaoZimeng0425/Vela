@@ -188,6 +188,87 @@ struct PointingTests {
         #expect(PointResolver.control(from: "text", reader: tree, shouldStop: { true }) == nil)
     }
 
+    // MARK: - 取节点链(ADR-0050 选择器)
+
+    @Test("链:命中文字沿父链读到应用根,最深在前;各级角色标题(窗口写标题、应用写应用名);默认层级 = 爬级规则会选的那级")
+    func chainWalksToAppRoot() {
+        let tree = FakeTree([
+            "text": (node("AXStaticText", "删除"), "button"),
+            "button": (node("AXButton", "删除"), "group"),
+            "group": (node("AXGroup"), "window"),
+            "window": (node("AXWindow"), "app"),
+            "app": (node("AXApplication"), nil),
+        ])
+        let frames = ["text": CGRect(x: 0, y: 0, width: 8, height: 8),
+                      "button": CGRect(x: 0, y: 0, width: 40, height: 20),
+                      "group": CGRect(x: 0, y: 0, width: 100, height: 100),
+                      "window": CGRect(x: 0, y: 0, width: 500, height: 400)]
+        let found = PointResolver.chain(
+            from: "text", appName: "备忘录", windowFrame: frames["window"],
+            reader: tree,
+            frame: { frames[$0] },
+            title: { _, role in role == "AXWindow" ? "未命名" : "" },
+            appRoot: { nil },
+            same: { $0 == $1 })
+        let chain = found?.chain
+        #expect(chain?.roles == ["AXStaticText", "AXButton", "AXGroup", "AXWindow", "AXApplication"])
+        #expect(chain?.labels == ["删除", "删除", "", "未命名", "备忘录"])
+        #expect(chain?.defaultIndex == 1) // 命中部件升到按钮:不滚轮点一下,钉到的与原图钉相同
+        #expect(chain?.frames[0] == frames["text"] && chain?.frames[1] == frames["button"]
+            && chain?.frames[2] == frames["group"] && chain?.frames[3] == frames["window"]
+            && chain?.frames[4] == CGRect.zero) // 应用根的框读不出,记零框
+        #expect(chain?.windowFrame == frames["window"] && chain?.appName == "备忘录")
+    }
+
+    @Test("链:父链断了由应用根兜底补上;默认层级跟着爬级规则(命中输入框里的文字 → 输入框那级)")
+    func chainFallsBackToAppRootAndInputDefault() {
+        let tree = FakeTree([
+            "draft": (node("AXStaticText", "我正在写的草稿"), "g1"),
+            "g1": (node("AXGroup"), "editor"),
+            "editor": (node("AXTextArea", "消息"), nil), // 父链到这里断了(窗口那级没读到)
+            "app": (node("AXApplication"), nil), // 应用根由 appRoot 兜底补上
+        ])
+        let found = PointResolver.chain(
+            from: "draft", appName: "备忘录", windowFrame: nil,
+            reader: tree,
+            frame: { _ in CGRect(x: 0, y: 0, width: 10, height: 10) },
+            title: { _, _ in "" },
+            appRoot: { "app" },
+            same: { $0 == $1 })
+        #expect(found?.chain.roles == ["AXStaticText", "AXGroup", "AXTextArea", "AXApplication"])
+        #expect(found?.chain.defaultIndex == 2) // 指的是输入框(既有规则),不是文字
+        #expect(found?.chain.labels == ["我正在写的草稿", "", "消息", "备忘录"])
+    }
+
+    @Test("命中窗口本体:整链没有(与原图钉同口径,交给没认出兜底)")
+    func chainOnWindowBody() {
+        let tree = FakeTree(["window": (node("AXWindow"), "app")])
+        let found = PointResolver.chain(
+            from: "window", appName: "x", windowFrame: nil,
+            reader: tree,
+            frame: { _ in nil }, title: { _, _ in "" }, appRoot: { nil }, same: { $0 == $1 })
+        #expect(found == nil)
+    }
+
+    // MARK: - 钉任意层级(ADR-0050;真 AX 的查链测不动,这里走批号守卫与表)
+
+    @Test("钉任意层级:批号守卫照旧(没登记的批钉不了);应用根钉成 AXApplication + 应用名;退批摘表")
+    func pinAnyLevelRespectsGeneration() throws {
+        let snapshotter = self.snapshotter()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        // 没登记批号:钉不了
+        #expect(snapshotter.pin(element: AXUIElementCreateApplication(9_999), pid: 9_999, role: "AXApplication",
+                                label: "Safari", appName: "Safari", generation: 7, until: deadline) == nil)
+        snapshotter.beginPointingBatch(7)
+        let pinned = try #require(snapshotter.pin(element: AXUIElementCreateApplication(9_999), pid: 9_999,
+                                                  role: "AXApplication", label: "Safari", appName: "Safari",
+                                                  generation: 7, until: deadline))
+        #expect(pinned.role == "AXApplication" && pinned.label == "Safari" && pinned.appName == "Safari")
+        #expect(snapshotter.element(for: pinned.ref)?.role == "AXApplication") // 立即可用,不等下一次快照
+        snapshotter.releasePointing(7)
+        #expect(snapshotter.element(for: pinned.ref) == nil) // 退批摘表
+    }
+
     // MARK: - 标签与隐私
 
     @Test("标签:title → description → value → placeholder,折成单行,截 60 字符")

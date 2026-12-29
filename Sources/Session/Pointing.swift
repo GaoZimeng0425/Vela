@@ -2,31 +2,43 @@ import CoreGraphics
 import Foundation
 import ScreenContext
 
-/// 指点工具(ADR-0019 第 4 条:意图由工具声明,不做笔画形状分类)。三件:图钉、圈选、截图。
+/// 指点工具(ADR-0019 第 4 条:意图由工具声明,不做笔画形状分类)。
+/// 2026-12-29 起(ADR-0050)图钉由选择器替换:界面、工具键、按钮清单都只有选择器、圈选、截图三件
+/// (见 `selectable`);`pin` 留着只为能解码旧记录里的「图钉」指向,不再产生。
 /// `number` 是工具栏上印的数字、也是工具键的数字键
 public enum PointingTool: String, CaseIterable, Sendable, Equatable {
     case pin = "图钉"
+    case selector = "选择器"
     case lasso = "圈选"
     case screenshot = "截图"
 
     public var number: Int {
         switch self {
-        case .pin: 1
+        case .pin, .selector: 1
         case .lasso: 2
         case .screenshot: 3
         }
     }
 
-    /// 数字对应的工具;没有是 nil
+    /// 界面上可挑的三件(图钉已被选择器替换):所有 `allCases` 驱动界面的地方都用它
+    public static let selectable: [PointingTool] = [.selector, .lasso, .screenshot]
+
+    /// 数字对应的工具;没有是 nil(只在可挑的三件里找:图钉不再占键)
     public static func keyed(_ number: Int) -> PointingTool? {
-        allCases.first { $0.number == number }
+        selectable.first { $0.number == number }
     }
+
+    /// 这件工具会查元素、钉 ref(选择器与图钉是;圈选、截图只取图)
+    public var pinsElement: Bool { self == .pin || self == .selector }
 }
 
 /// 覆盖窗上做完的一个手势(ADR-0019 P2):装填着什么工具,这一笔就是什么。坐标都是屏幕点(左上原点,与 AX / CGEvent 同系)
 public enum PointingGesture: Sendable, Equatable {
-    /// 单击一处
+    /// 单击一处(图钉,已由选择器替换;留着只为解码旧记录)
     case pin(CGPoint)
+    /// 单击一处(选择器,ADR-0050):钉「点 + 层级」——`level` 是悬停链上的下标(滚轮换过的算数;
+    /// nil = 悬停没读到链,按没认出兜底)
+    case select(point: CGPoint, level: Int?)
     /// 一笔自由笔画,首尾自动闭合
     case lasso([CGPoint])
     /// 拖出的矩形(截图,ADR-0019 决策 4)
@@ -37,15 +49,16 @@ public enum PointingGesture: Sendable, Equatable {
     public var tool: PointingTool {
         switch self {
         case .pin: .pin
+        case .select: .selector
         case .lasso: .lasso
         case .screenshot, .screenshotWindow: .screenshot
         }
     }
 
-    /// 代表这一处指点的那个点:图钉是那一点,圈选是笔画各点的重心,拖的框是它的右下角(记号在框外、不盖住框),点窗口是那一点
+    /// 代表这一处指点的那个点:图钉与选择器是那一点,圈选是笔画各点的重心,拖的框是它的右下角(记号在框外、不盖住框),点窗口是那一点
     public var anchor: CGPoint {
         switch self {
-        case .pin(let point): point
+        case .pin(let point), .select(let point, _): point
         case .lasso(let loop): LassoSampling.centroid(of: loop) ?? .zero
         case .screenshot(let rect): CGPoint(x: rect.maxX, y: rect.maxY)
         case .screenshotWindow(let point): point
@@ -93,6 +106,16 @@ public enum PointingMessage {
                     return "- 没认出元素 @(\(Int(input.point.x.rounded())),\(Int(input.point.y.rounded())))(\(input.tool.rawValue))"
                 }
                 let role = ScreenSensor.clean(AXSnapshot.Element.shortRole(target.role)) // 原生应用可自定义角色串
+                return "- [\(target.ref)] \(role)「\(ScreenSensor.clean(target.label))」(\(input.tool.rawValue))"
+            case .selector:
+                guard let target = input.target else {
+                    return "- 没认出元素 @(\(Int(input.point.x.rounded())),\(Int(input.point.y.rounded())))(\(input.tool.rawValue))"
+                }
+                // 应用级(ADR-0050)= 用户要 Agent 在这个应用里干活,先 open_app 再找;窗口级写标题。
+                // 这两级的行不带 [eN]:ref 在元素表里, click 要用也用不了(工具侧明确报不能点)
+                if target.role == "AXApplication" { return "- 应用「\(ScreenSensor.clean(target.appName))」(\(input.tool.rawValue))" }
+                if target.role == "AXWindow" { return "- 窗口「\(ScreenSensor.clean(target.label))」(\(input.tool.rawValue))" }
+                let role = ScreenSensor.clean(AXSnapshot.Element.shortRole(target.role))
                 return "- [\(target.ref)] \(role)「\(ScreenSensor.clean(target.label))」(\(input.tool.rawValue))"
             case .lasso:
                 return Self.lassoLine(input, imageName: name)

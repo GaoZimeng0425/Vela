@@ -1,5 +1,6 @@
 import AppKit
 import HotkeyCenter
+import ScreenContext
 import Session
 
 /// 覆盖窗 + 工具栏合起来的真实现(ADR-0019 P2):`PointingSurfacing` 的那面。自己不做决定,
@@ -15,6 +16,10 @@ final class PointingSurface: PointingSurfacing {
     var onCapsuleClose: (@MainActor () -> Void)?
     /// 点了某处记号右上角的 x(ADR-0049 第三轮真机反馈):原样报给控制器
     var onMarkerRemove: (@MainActor (_ owner: UInt64, _ ordinal: Int) -> Void)?
+    /// 选择器悬停的读链口(ADR-0050;组装根注入):转给覆盖窗,每层的内容视图拿去在后台线程读
+    var hoverProbe: (@Sendable (CGPoint) -> ProbedChain?)? {
+        didSet { overlay.hoverProbe = hoverProbe }
+    }
 
     private let overlay = PointingOverlay()
     private let toolbar: PointingToolbar
@@ -158,6 +163,6 @@ final class PointingKeySource: PointingKeySourcing {
     }
 
     private static func tool(_ key: PointingToolKey) -> PointingTool {
-        PointingTool.keyed(key.number) ?? .pin
+        PointingTool.keyed(key.number) ?? .selector
     }
 }

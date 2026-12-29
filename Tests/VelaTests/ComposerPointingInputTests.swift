@@ -164,4 +164,15 @@ struct ComposerPointingInputTests {
             (try? FileManager.default.contentsOfDirectory(atPath: store.root.path))?.isEmpty == true
         })
     }
+
+    @Test("指向块摘要(ADR-0050):选择器同图钉写角色「标签」,应用级写应用「名」、窗口级写窗口「标题」")
+    func selectorChipSummary() {
+        func summary(_ ref: String, _ role: String, _ label: String) -> String {
+            PointingChip.summary(of: PointingInput(tool: .selector, point: .zero,
+                                                   target: PointedElement(ref: ref, role: role, label: label, appName: "Safari")))
+        }
+        #expect(summary("e1", "AXButton", "登录") == "button「登录」")
+        #expect(summary("e2", "AXApplication", "Safari") == "应用「Safari」")
+        #expect(summary("e3", "AXWindow", "起始页") == "窗口「起始页」")
+    }
 }

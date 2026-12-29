@@ -232,7 +232,7 @@ struct PointingToolbarView: View {
 
     var body: some View {
         HStack(spacing: DesignTokens.Spacing.xs) {
-            ForEach(PointingTool.allCases, id: \.self) { tool in
+            ForEach(PointingTool.selectable, id: \.self) { tool in
                 button(for: tool)
             }
             if model.mode == .chat {
@@ -299,6 +299,7 @@ struct PointingToolbarView: View {
         }
         switch tool {
         case .pin: return "\(title):点一个元素,可以连点几个;再点一下卸下"
+        case .selector: return "\(title):移到哪高亮到哪,点一下选中;滚轮换层级,到顶是整个应用;再点一下卸下"
         case .lasso: return "\(title):围着它画一圈,可以连画几个;再点一下卸下"
         case .screenshot: return "\(title):拖一个框截那一块,点一下截整个窗口,可以连截几张;再点一下卸下"
         }

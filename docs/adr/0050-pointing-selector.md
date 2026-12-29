@@ -91,3 +91,27 @@
 ## 估算
 
 产品代码约 500 行(取节点链与钉住入口约 100、悬停与滚轮的状态机约 120、覆盖窗高亮与标签约 150、工具枚举与消息渲染约 80、提示词与 `click` 守卫约 30),测试约 250 行。
+
+## 落地记录(2026-12-29)
+
+由 ZCode 按本篇实施,产品代码约 560 行、测试约 210 行,与估算相近。八条决定的落点:
+
+1. **选择器替换图钉**:`PointingTool.selector`(rawValue「选择器」)入枚举,`selectable` = 选择器、圈选、截图,`keyed` 只在 `selectable` 里找(工具键 1 归选择器);`PointingToolKey.pin` 改名 `selector`,热键存储名仍是 `velaPointingPin`(用户录过的组合原样归选择器);`PointingTool.pinsElement` = pin 或 selector(控制器开代号、渲染都认它)。界面上出现「图钉」的只剩旧记录的解码。
+2. **层级**:取链与默认层级在 `PointResolver.chain`(泛型于 `PointTreeReading`,假树可测;`defaultIndex` = `control(from:)` 在链上的下标,行为不变);滚轮换层级在 `PointingHovering.level`(触控板按累计位移每 40 点一级、滚轮行单位一格一级、夹在链内且夹住后余量作废)+ `PointingOverlayView.scrollWheel`(`momentumPhase != .none` 不计);指针挪到别的元素回默认层级(链变了才重置,同一元素上滚轮换过的层级保持)。
+3. **高亮与标签**:画在覆盖窗内容视图上(`PointingOverlayView.drawHover`/`drawHoverCard`),墨色是 `InkAlpha` 新增的 `hoverOutline`/`hoverFill`,卡复用记号胶囊的底与边;卡三行 = 角色「标题」、从外到内最多三级的面包屑(「›」连,写角色)、「滚轮 换层级」;放高亮框上方居中、放不下放下方(`PointingHovering.cardRect`)。应用级的高亮落在指针所在的那扇窗口上(链里带了 `windowFrame`)。
+4. **取节点**:`AXSnapshotter.probeChain`(公开、250ms 预算、超时回 nil;命中窗口/应用本体即原爬级选不出 → 整链 nil,与图钉同口径);节流照 Loupe 在 `PointingHovering` 的视图扩展里——一次只挂一个读任务、读期间的移动只记最新点、回来接着读;读在 `Task.detached` 后台线程。
+5. **钉任意层级**:`AXSnapshotter.pinChainLevel(at:level:generation:)` 按点击那一刻现读的链钉 `level` 那级;私有 `pin` 放宽成 `pin(element:pid:role:label:appName:generation:)`(internal,测试可打),批号守卫照旧。
+6. **应用级的指向**:`PointedElement(role: "AXApplication", label: 应用名)`;`PointingMessage.render` 三种行(`- [eN] 角色「标题」(选择器)` / `- 应用「名」(选择器)` / `- 窗口「标题」(选择器)`,应用与窗口行不带 [eN]);主 Agent 与干活 Agent 的提示词各补一句「先 open_app 切到它再找」;`click(ref:)` 碰到应用级 ref 直接 rejected「用 open_app」,不退坐标点击。
+7. **两路一样**:悬停与滚轮都长在覆盖窗的内容视图上(每块屏一层同一套),读链口由组装根注入(`AppEnvironment` 把 `snapshotter.probeChain` 交给 `PointingSurface.hoverProbe`,再转每层视图);不依赖键盘焦点。
+8. **枚举旧值**:`PointingTool.pin`(rawValue「图钉」)与手势 `.pin(CGPoint)` 留着能解码旧记录;渲染、按钮清单、工具键里都不再出现。
+
+验收对应(①–⑥ 的测试,全部可自动化):① `PointingHoveringTests/cardLines`(角色「标题」与面包屑)+ `hoverThrottlesAndResets`(高亮链与层级跟着读链走);② `PointingHoveringTests/wheelLevels` + `hoverThrottlesAndResets`(滚到应用级、换元素回默认);③ `PointingControllerTests/selectorPinsPointAndLevel`(钉「点 + 层级」)+ `PointingTests/chainWalksToAppRoot`(默认层级 = 原爬级会选的那级);④ `PromptSemanticsTests/appLevelPointingGuidance` + `ActionEffectToolTests/appRefRefused`;⑤ `PointingHoveringTests/visibleTools` + `PointingMessageTests/selectorUnresolvedAndLegacyPinDecode`;⑥ 悬停长在覆盖窗视图上,两路共用(覆盖窗既有行为测试照旧绿)。上屏观感(高亮粗细、卡的密度、手型指针)要用户真机看,没验。
+
+落地时替用户定与没做的(在「没做的」一节之外):
+
+- 点击钉的是**点击那一刻现读**的链上 `level` 那级(不是悬停缓存的那条链):悬停与点击之间界面变了的话,钉的是当下同层级的节点——Loupe 也是现场重找的思路;代价是极端情况下(同一位置元素换了)钉到的与最后高亮的不是同一个,概率与后果都小。
+- 选择器的光标用系统手型(`pointingHand`),不做自绘(图钉那套自绘指针留着没删,旧枚举值仍会走到)。
+- 选择器图标 `cursorarrow.click.2` 没有实心款,装填态靠底色 fillActive 区分(与截图的圆款实心不同,工具栏不变宽)。
+- 窗口级标题在取链时对 `AXWindow` 特例读 `AXTitle`(点 `PointNodeInfo.labelAttributes` 对容器角色不读标题的隐私规则放行,只这一级、只标题):「窗口「标题」」的行要它。
+- 「读期间取消更早的在飞读」没做(在飞的照旧落,不适用就丢弃):节流要的是「别堆任务」,取消省不下多少,反添状态机。
+- 悬停期间指针进菜单栏 / 浮动面板:窗口清单只认普通层级,链读不到 → 不高亮,与图钉同口径(「没做的」第 4 条)。
