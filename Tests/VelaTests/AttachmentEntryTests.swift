@@ -90,6 +90,59 @@ struct AttachmentEntryTests {
         #expect(masked.items == [.userWithImages("password=⟦secret:1⟧", images)])
     }
 
+    /// 手拼一份事件体附件(entry 有没有 origin 按参数给)
+    private func entry(_ path: String, _ name: String, _ kind: String, origin: String? = nil) -> JSON {
+        var object: [String: JSON] = ["path": .string(path), "name": .string(name), "kind": .string(kind)]
+        if let origin { object["origin"] = .string(origin) }
+        return .object(object)
+    }
+
+    @Test("指向的图与用户附件分开计数(ADR-0049 清账):各按各的上限截,指向图不占用户附件的名额;旧记录没有 origin 照用户附件算")
+    func pointingImagesCountedApart() {
+        let user = (1...4).map { InputAttachment(path: "/u/文件\($0).pdf", name: "文件\($0).pdf", kind: .file) }
+        let pointing = (1...MainAgentPort.pointingImageLimit + 2).map {
+            InputAttachment(path: "/p/指点\($0).jpg", name: "指点\($0).jpg", kind: .image, origin: InputAttachment.pointingOrigin)
+        }
+        let body = JSON.object(["attachments": .array(
+            user.map { entry($0.path, $0.name, $0.kind.rawValue) }
+                + pointing.map { entry($0.path, $0.name, $0.kind.rawValue, origin: InputAttachment.pointingOrigin) })])
+        let decoded = MainAgentPort.attachments(in: body)
+        // 4 件用户附件一件不少,指向图取前 10 张:旧口径整串截 10 会把后 4 张指向图截没
+        #expect(decoded == user + pointing.prefix(MainAgentPort.pointingImageLimit))
+        #expect(decoded.map(\.isPointing) == Array(repeating: false, count: user.count)
+            + Array(repeating: true, count: MainAgentPort.pointingImageLimit))
+        // 用户附件自己超了照旧截 10,指向图不顶掉它
+        let manyUser = (1...MainAgentPort.attachmentLimit + 3).map {
+            entry("/u/\($0).pdf", "\($0).pdf", "file")
+        }
+        let withPointing = MainAgentPort.attachments(in: .object(["attachments": .array(
+            manyUser + [entry("/p/指点1.jpg", "指点1.jpg", "image", origin: InputAttachment.pointingOrigin)])]))
+        #expect(withPointing.count == MainAgentPort.attachmentLimit + 1)
+        #expect(withPointing.last?.isPointing == true)
+        // 没有 origin 字段的旧记录:照用户附件算(向后兼容)
+        let legacy = MainAgentPort.attachments(in: .object(["attachments": .array([
+            entry("/p/指点1.jpg", "指点1.jpg", "image"),
+        ])]))
+        #expect(legacy.map(\.isPointing) == [false])
+    }
+
+    @Test("指向的图的 origin 记号落库原样:读回来照旧认得出是指向的图")
+    func pointingOriginSurvivesStore() throws {
+        let store = EventStore.inMemory(textRedactor: SecretRedactor.redact, programFields: TaskRouteRules.programFields)
+        let body = JSON.object([
+            "text": .string("看这块"),
+            "attachments": .array([
+                entry("/u/a.pdf", "a.pdf", "file"),
+                entry("/p/指点1.jpg", "指点1.jpg", "image", origin: InputAttachment.pointingOrigin),
+            ]),
+        ])
+        let stamped = try #require(try store.append(SourceEvent(id: "a1", type: "input.typed", body: body),
+                                                    source: "keyboard", hops: 0, rootSeq: nil, recordedAt: 1, targets: []))
+        let read = try #require(try store.events(in: stamped.seq...stamped.seq).events.first)
+        let decoded = MainAgentPort.attachments(in: read.body)
+        #expect(decoded.map(\.isPointing) == [false, true]) // 用户附件与指向的图,落库后还分得清
+    }
+
     @Test("只有附件没打字:待发送行带附件,提示里不出空引号")
     func attachmentOnly() async {
         let feed = ChatFeed()

@@ -488,7 +488,7 @@ struct PointingOverlayTests {
             == NSRect(x: 100 + 40 - 9, y: 100 + 20 - 9, width: 18, height: 18))
     }
 
-    @Test("x 小窗:show 建、帧骑在胶囊右上角;认出元素后帧跟着挪;remove / end(owner:) / begin 关掉对应的")
+    @Test("x 小窗:show 建、帧骑在胶囊右上角;认出元素后帧跟着挪;remove / end(owner:) / begin 关掉对应的;进出「对点击不存在」的名单")
     func markerCloseWindowLifecycle() throws {
         let recorder = WindowRecorder()
         let closeRecorder = WindowRecorder()
@@ -506,21 +506,30 @@ struct PointingOverlayTests {
         overlay.show(marker: named)
         #expect(closeRecorder.made.count == 1)
         #expect(closeRecorder.made[0].frame == PointingMarkerClose.frame(onCapsule: PointingOverlayView.capsuleRect(for: named, at: anchor)))
-        // 装填变化重排层(覆盖窗再置前):x 小窗跟着再置前,不被压住
+        // 记号 x 小窗与覆盖层一起登记成「对点击不存在」(坐标点击的属主查询要越过它)
+        #expect(ClickThroughWindows.current
+            == Set(recorder.made.map(\.overlayWindowID)).union([closeRecorder.made[0].overlayWindowID]))
+        // 装填变化重排层(覆盖窗再置前):x 小窗跟着再置前,不被压住;名单照旧(层与 x 小窗都在)
         overlay.setLoaded(.pin)
         #expect(closeRecorder.made[0].shown && !closeRecorder.made[0].out)
-        // 撤一处:小窗关掉
+        #expect(ClickThroughWindows.current
+            == Set(recorder.made.map(\.overlayWindowID)).union([closeRecorder.made[0].overlayWindowID]))
+        // 撤一处:小窗关掉,名单收回只剩覆盖层
         overlay.remove(1)
         #expect(overlay.closeWindowFrames.isEmpty && closeRecorder.made[0].out)
-        // 按归属收:只关那一批的(再 show 的序号 1 新建了一扇小窗,序号 2 又一扇)
+        #expect(ClickThroughWindows.current == Set(recorder.made.map(\.overlayWindowID)))
+        // 按归属收:只关那一批的(再 show 的序号 1 新建了一扇小窗,序号 2 又一扇);序号 1 的小窗出名单
         overlay.show(marker: marker)
         overlay.show(marker: PointingMarker(owner: 2, ordinal: 2, gesture: .pin(CGPoint(x: 10, y: 10)), target: nil))
         overlay.end(owner: 1)
         #expect(overlay.closeWindowFrames.count == 1)
         #expect(closeRecorder.made[1].out && !closeRecorder.made[2].out)
-        // 开新批:全关(begin 清屏)
+        #expect(ClickThroughWindows.current
+            == Set(recorder.made.map(\.overlayWindowID)).union([closeRecorder.made[2].overlayWindowID]))
+        // 开新批:全关(begin 清屏),名单只剩重排后还在屏上的那一层(旧层已收走,不在名单)
         overlay.begin(owner: 3)
         #expect(overlay.closeWindowFrames.isEmpty && closeRecorder.made.allSatisfy(\.out))
+        #expect(ClickThroughWindows.current == [recorder.made.last!.overlayWindowID])
         overlay.end()
     }
 

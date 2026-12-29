@@ -26,18 +26,25 @@ struct PointingHoveringTests {
 
     // MARK: - 卡
 
-    @Test("卡:角色「标题」;面包屑从外到内最多三级(「›」连);应用级写应用「名」、没有面包屑、高亮落在那扇窗口上")
+    @Test("卡:角色「标题」;面包屑从外到内最多三级(「›」连,中文角色名);应用级写应用「名」、没有面包屑、高亮落在那扇窗口上")
     func cardLines() {
         let chain = self.chain()
         let element = PointingHovering.card(for: chain, level: 0)
-        #expect(element.title == "button「登录」")
-        #expect(element.breadcrumb == "应用 › window › button")
+        #expect(element.title == "button「登录」") // 第一行标题照 displayText 的口径,普通元素仍是英文短名
+        #expect(element.breadcrumb == "应用 › 窗口 › 按钮")
         let window = PointingHovering.card(for: chain, level: 1)
-        #expect(window.title == "窗口「登录页」" && window.breadcrumb == "应用 › window")
+        #expect(window.title == "窗口「登录页」" && window.breadcrumb == "应用 › 窗口")
         let app = PointingHovering.card(for: chain, level: 2)
         #expect(app.title == "应用「Safari」" && app.breadcrumb.isEmpty)
         #expect(app.highlight == chain.windowFrame) // 应用级:高亮落在指针所在的那扇窗口上
         #expect(PointingHovering.Card.hint == "滚轮 换层级")
+        // 链更深时只取离根最近的两位祖先 + 自己,还是三级
+        let deep = ProbedChain(
+            frames: chain.frames + [CGRect(x: 0, y: 0, width: 30, height: 30)],
+            roles: ["AXButton", "AXGroup", "AXWindow", "AXApplication"],
+            labels: ["登录", "面板", "登录页", "Safari"],
+            defaultIndex: 0, windowFrame: chain.windowFrame, appName: "Safari")
+        #expect(PointingHovering.card(for: deep, level: 0).breadcrumb == "应用 › 窗口 › 按钮")
     }
 
     @Test("记号胶囊的口径(ADR-0050):应用级写应用「名」、窗口级写窗口「标题」,与悬停卡同一个泉源,不落成 other「…」")

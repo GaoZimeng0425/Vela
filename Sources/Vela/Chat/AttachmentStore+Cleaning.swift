@@ -20,7 +20,7 @@ extension AttachmentStore {
         let name = ending.isEmpty || altered("原件链接.\(ending)") ? "原件链接" : "原件链接.\(ending)"
         let link = try makeDirectory().appendingPathComponent(name, isDirectory: false)
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: original)
-        return InputAttachment(path: link.path, name: attachment.name, kind: attachment.kind)
+        return InputAttachment(path: link.path, name: attachment.name, kind: attachment.kind, origin: attachment.origin)
     }
 
     /// 一句话的全部附件换干净。文件夹不带上;链接建不成的照原样交回(话照发)。`notices` 是要告诉用户的话

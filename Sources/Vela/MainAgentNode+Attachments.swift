@@ -16,13 +16,25 @@ extension MainAgentPort {
             guard let path = values["path"], path.hasPrefix("/"), InputAttachment.isAcceptable(path),
                   let name = values["name"], InputAttachment.isAcceptable(name),
                   let kind = values["kind"].flatMap(InputAttachment.Kind.init(rawValue:)) else { return nil }
-            return InputAttachment(path: path, name: name, kind: kind)
+            return InputAttachment(path: path, name: name, kind: kind, origin: values["origin"])
         }
-        // 事件体可能不是对话窗口发的:个数再截一道
-        return Array(entries.prefix(Self.attachmentLimit))
+        // 事件体可能不是对话窗口发的:个数再截一道。用户附件与指向的图(ADR-0049)**分开计数**:
+        // 用户附件仍最多 `attachmentLimit` 件,指向的图按 `pointingImageLimit` 另算(旧记录没有
+        // origin 字段,照用户附件算,行为与从前一致)。带图的张数与总字节不归这里管:读图时仍受
+        // `ImageBudget` 的约束(`SessionRequestAssembly.userImageLimit`,超出写「一次最多带 N 张画面」),
+        // 那句照旧生效
+        var user: [InputAttachment] = []
+        var pointing: [InputAttachment] = []
+        for entry in entries {
+            if entry.isPointing { pointing.append(entry) } else { user.append(entry) }
+        }
+        return Array(user.prefix(Self.attachmentLimit)) + Array(pointing.prefix(Self.pointingImageLimit))
     }
 
     static let attachmentLimit = 10
+    /// 指向的图接收侧上限:屏上一批指向没有别的上限(`PointingLoader` 与批生命周期都不设),
+    /// 这里给个宽裕界;真正管画面张数与总字节的是 `ImageBudget`
+    static let pointingImageLimit = 10
 
     /// 备好一句话的附件:认链接、把图转成 JPEG。`converting` 为假(重投的、上次进程留下的)什么都不读。
     ///
