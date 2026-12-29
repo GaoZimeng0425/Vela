@@ -88,7 +88,7 @@ struct RecordingGlowTests {
                 }
             }
         }
-        // 字的那一行:没人说话时几乎不沾(12 秒里最浓的一下约 0.11),说满了也染不到六成(约 0.48)
+        // 字的那一行:没人说话时几乎不沾(12 秒里最浓的一下约 0.08),说满了也染不到四成(约 0.38)
         #expect(restingText < 0.15, "\(restingText)")
         #expect(speakingText < 0.6, "\(speakingText)")
         // 没人说话时卡底一带最亮处留得住五分之一上下(12 秒里最淡的一下约 0.25);说满了至少提亮 0.2
@@ -96,7 +96,7 @@ struct RecordingGlowTests {
         #expect(smallestRise >= 0.2, "\(smallestRise)")
     }
 
-    @Test("看得出在动:每团一轮不超过 8 秒就左右摆一个来回,摆出去不少于卡片宽的一成")
+    @Test("看得出在动:每团一轮不超过 8 秒就左右摆一个来回,最左到最右摆开不少于卡片宽的一成")
     func glowVisiblyWanders() {
         for ink in SurfaceColors.recordingGlow.indices {
             let xs = Self.moments.map { GlowField.blobs(at: $0, energy: 0)[ink].x }
