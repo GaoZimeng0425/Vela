@@ -1,7 +1,7 @@
 #!/bin/zsh
 # 打包 Vela.app、用稳定身份签名(解决重编译丢 TCC 授权),装到 /Applications 并重启
 # 用法: scripts/build-app.sh [配置]   配置=release(默认)|debug
-# 签名身份:默认用登录钥匙串里有效的「Apple Development」证书(Xcode → Settings → Accounts → 点进 Team →
+# 签名身份:默认用 .kit/sign.sh 里定的那张「Apple Development」证书(Xcode → Settings → Accounts → 点进 Team →
 # Manage Certificates 里建,免费账号也行,约一年到期);可用 VELA_IDENTITY 覆盖。
 # 不用自签证书:签名里没有开发者团队编号,钥匙串只认得某一次构建,每次重装后读密钥都要用户重新输密码(ADR-0013)
 set -euo pipefail
