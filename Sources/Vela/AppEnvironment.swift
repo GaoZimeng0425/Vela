@@ -605,8 +605,12 @@ final class AppEnvironment: ObservableObject {
             surface: pointingSurface, keys: pointingKeys,
             resolver: .live(snapshotter: snapshotter,
                             drop: { snapshotter.releasePointing($0) }, // 没交出去的批:按归属当场放,代号作废
-                            // 截图工具的取图(ADR-0019 P3):look 同一条截图路,从整幅里裁出用户框的范围
-                            captureRegion: { [screenCapturer] rect in await screenCapturer.screenshot(in: rect) }),
+                            // 截图与圈选的取图(ADR-0019 P3、ADR-0049 第三轮真机反馈):look 同一条截图路,
+                            // 从整幅里裁出范围;长边压到 1600 像素以内再交出去(两条取图路都过压缩)
+                            captureRegion: { [screenCapturer] rect in
+                                guard let jpeg = await screenCapturer.screenshot(in: rect) else { return nil }
+                                return PointingImage.compressedJPEG(jpeg)
+                            }),
             screenshots: pointingScreenshots)
         self.pointing = pointing
         let capture = UtteranceCapture(
@@ -775,13 +779,21 @@ final class AppEnvironment: ObservableObject {
 
     /// 打字那路带指向的交出次序(ADR-0049):先钉住这一批(记下所指的应用,ADR-0051),再**同步**交出——
     /// `settle` 是 async 而发送链是同步的,「hold → 交出 → 事件进 hub」不能靠 Task 的调度顺序;
-    /// 截图槽在交出这一步落定,最后给正文。单独成一个函数:调用序有测试盯着
+    /// 图随消息当附件(ADR-0049 第三轮):全存成了附件就不进单格槽;有图没存成附件的(存盘失败、
+    /// 或发送时后台存盘还没落定)把最后一张退回单格槽,正文那句「随下一次屏幕观察给出」才不失实。
+    /// 单独成一个函数:调用序有测试盯着
     @MainActor static func sendPointing(_ pointed: DraftPointingBatch, transcript: String,
                                         pins: PointingPins, pointing: PointingController) -> String {
         pins.hold(owner: pointed.owner, pointedCount: pointed.inputs.count,
                   refs: pointed.inputs.compactMap { $0.target?.ref })
-        pointing.settleNow(owner: pointed.owner, handedOver: true)
-        return PointingMessage.render(transcript: transcript, pointed: pointed.inputs)
+        pointing.settleNow(owner: pointed.owner, handedOver: true) // 交出收尾:钉移交、批账摘走
+        var fallbackJPEG: Data?
+        for (index, input) in pointed.inputs.enumerated() where input.imageJPEG != nil {
+            let name = pointed.imageNames.indices.contains(index) ? pointed.imageNames[index] : ""
+            if name.isEmpty { fallbackJPEG = input.imageJPEG } // 没存成附件的最后一张(settleNow 的返回值不分存没存成,这里自己算)
+        }
+        if let fallbackJPEG { pointing.publishScreenshot(fallbackJPEG) }
+        return PointingMessage.render(transcript: transcript, pointed: pointed.inputs, imageNames: pointed.imageNames)
     }
 
     /// Esc / 点按热键(ADR-0024 4.4 第 6、7 条):收音中的会话作废,主 Agent 停当前这一轮;不碰任务

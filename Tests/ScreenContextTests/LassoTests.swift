@@ -2,82 +2,41 @@ import CoreGraphics
 import Testing
 @testable import ScreenContext
 
-/// 圈选(ADR-0019 第 4 条):环内多点采样、多数投票——不碰 AX 的两段
+/// 圈选(ADR-0019 第 4 条;2026-12-29 第三轮真机反馈起只取图):环的重心与外接矩形——不碰 AX 的纯几何
 @Suite("Lasso", .timeLimit(.minutes(1)))
 struct LassoTests {
     private func square(_ x: CGFloat, _ y: CGFloat, _ side: CGFloat) -> [CGPoint] {
         [CGPoint(x: x, y: y), CGPoint(x: x + side, y: y), CGPoint(x: x + side, y: y + side), CGPoint(x: x, y: y + side)]
     }
 
-    @Test("采样点都在环里:先重心,再是网格上落在环里的,离重心近的在前;不超过上限")
-    func samplesInside() {
-        let loop = square(0, 0, 300)
-        let samples = LassoSampling.points(inside: loop)
-        #expect(samples.count == LassoSampling.defaultLimit)
-        #expect(samples.first == CGPoint(x: 150, y: 150))
-        #expect(samples.allSatisfy { LassoSampling.contains($0, loop: loop) })
-
-        // L 形:切掉的那一角(右下 150×150)里不取点
-        let elle: [CGPoint] = [CGPoint(x: 0, y: 0), CGPoint(x: 150, y: 0), CGPoint(x: 150, y: 150), CGPoint(x: 300, y: 150),
-                               CGPoint(x: 300, y: 300), CGPoint(x: 0, y: 300)]
-        let inside = LassoSampling.points(inside: elle)
-        #expect(!inside.isEmpty)
-        #expect(inside.allSatisfy { LassoSampling.contains($0, loop: elle) })
-        #expect(inside.allSatisfy { !($0.x > 150 && $0.y < 150) })
-
-        #expect(LassoSampling.points(inside: square(0, 0, 300), limit: 3).count == 3)
-    }
-
-    @Test("点在不在环里:一个点的笔画只认那一点附近,两个点的认线段附近;首尾重复的点不算")
-    func contains() {
-        #expect(LassoSampling.contains(CGPoint(x: 10.5, y: 10.2), loop: [CGPoint(x: 10, y: 10)]))
-        #expect(!LassoSampling.contains(CGPoint(x: 12, y: 10), loop: [CGPoint(x: 10, y: 10)]))
-        let line = [CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 0), CGPoint(x: 0, y: 0)]
-        #expect(LassoSampling.contains(CGPoint(x: 50, y: 0.5), loop: line))
-        #expect(!LassoSampling.contains(CGPoint(x: 50, y: 5), loop: line))
-        let loop = square(0, 0, 100) + [CGPoint(x: 0, y: 0)]
-        #expect(LassoSampling.contains(CGPoint(x: 50, y: 50), loop: loop))
-        #expect(!LassoSampling.contains(CGPoint(x: 150, y: 50), loop: loop))
-        #expect(!LassoSampling.contains(CGPoint(x: 5, y: 5), loop: []))
-    }
-
-    @Test("一笔只有一个点、没有点:采样就是它、或什么都没有;重心是各点的平均")
-    func degenerate() {
-        let only = CGPoint(x: 7, y: 9)
-        #expect(LassoSampling.points(inside: [only, only]) == [only])
-        #expect(LassoSampling.points(inside: []).isEmpty)
+    @Test("重心是各点的平均;没有点是 nil")
+    func centroid() {
         #expect(LassoSampling.centroid(of: []) == nil)
         #expect(LassoSampling.centroid(of: square(0, 0, 10)) == CGPoint(x: 5, y: 5))
+        #expect(LassoSampling.centroid(of: [CGPoint(x: 1, y: 2), CGPoint(x: 3, y: 4)]) == CGPoint(x: 2, y: 3))
     }
 
-    @Test("投票:票数最多的要严格多于第二名才算认出;并列、一票都没有算没认出;预算用完就不再查")
-    func voting() {
-        enum Thing: Hashable { case a, b }
-        let a = [CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 0), CGPoint(x: 2, y: 0)]
-        let b = [CGPoint(x: 10, y: 0), CGPoint(x: 11, y: 0)]
-        var table: [CGPoint: Thing] = [:]
-        a.forEach { table[$0] = .a }
-        b.forEach { table[$0] = .b }
-        let miss = CGPoint(x: 99, y: 99) // 什么都查不到的点
+    @Test("外接矩形:各点的包围盒;首尾重复的点不算;没有点是 nil")
+    func boundingRect() {
+        #expect(LassoSampling.boundingRect(of: square(10, 20, 100)) == CGRect(x: 10, y: 20, width: 100, height: 100))
+        // 起收笔落在同一处:重复点不改包围盒
+        #expect(LassoSampling.boundingRect(of: square(10, 20, 100) + [CGPoint(x: 10, y: 20)])
+            == CGRect(x: 10, y: 20, width: 100, height: 100))
+        #expect(LassoSampling.boundingRect(of: []) == nil)
+        #expect(LassoSampling.boundingRect(of: [CGPoint(x: 7, y: 9)]) == CGRect(x: 7, y: 9, width: 0, height: 0))
+    }
 
-        let won = LassoVoting.resolve(samples: a + b + [miss], fallback: .zero, shouldStop: { false }) { table[$0] }
-        #expect(won.winner == .a && won.anchor == CGPoint(x: 1, y: 0))
-        #expect(won.tally == [.init(element: Thing.a, votes: 3), .init(element: Thing.b, votes: 2)])
-
-        let tied = LassoVoting.resolve(samples: [a[0], a[1], b[0], b[1]], fallback: CGPoint(x: 77, y: 77), shouldStop: { false }) { table[$0] }
-        #expect(tied.winner == nil && tied.anchor == CGPoint(x: 77, y: 77) && tied.tally.map(\.votes) == [2, 2])
-
-        let alone = LassoVoting.resolve(samples: b, fallback: .zero, shouldStop: { false }) { table[$0] }
-        #expect(alone.winner == .b && alone.anchor == CGPoint(x: 10.5, y: 0))
-
-        let none = LassoVoting.resolve(samples: [miss], fallback: CGPoint(x: 5, y: 5), shouldStop: { false }) { _ -> Thing? in nil }
-        #expect(none.winner == nil && none.tally.isEmpty && none.anchor == CGPoint(x: 5, y: 5))
-
-        var probed = 0
-        let stopped = LassoVoting.resolve(samples: a, fallback: .zero, shouldStop: { probed >= 2 }) { (_: CGPoint) -> Thing? in
-            probed += 1
-            return .a
-        }
-        #expect(stopped.winner == .a && probed == 2 && stopped.tally.first?.votes == 2)
+    @Test("取图的范围:够大就是外接矩形;太小的圈以重心为中心撑到最小见方")
+    func cropRectMinimumSize() {
+        // 够大:原样
+        #expect(LassoSampling.cropRect(of: square(10, 20, 300)) == CGRect(x: 10, y: 20, width: 300, height: 300))
+        // 宽够、高不够:一样撑(两边都到最小)
+        let small = square(100, 100, 10) // 10×10,重心 (105,105)
+        #expect(LassoSampling.cropRect(of: small) == CGRect(x: 105 - 32, y: 105 - 32, width: 64, height: 64))
+        // 最小尺寸可换
+        #expect(LassoSampling.cropRect(of: small, minimum: 20) == CGRect(x: 105 - 10, y: 105 - 10, width: 20, height: 20))
+        // 已经有最小见方的圈不再撑
+        #expect(LassoSampling.cropRect(of: square(100, 100, 20), minimum: 20) == CGRect(x: 100, y: 100, width: 20, height: 20))
+        #expect(LassoSampling.cropRect(of: [], minimum: 64) == nil)
     }
 }

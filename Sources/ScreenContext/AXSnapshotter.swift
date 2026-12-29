@@ -360,21 +360,7 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         return pin(found, generation: generation, until: deadline)
     }
 
-    /// 圈选(ADR-0019 第 4 条):环内多点采样,各查该点下的控件,多数投票;胜出的那个才钉进 ref 表。
-    /// 同步 AX IPC,须在后台线程调用;票数并列、超出 `budget` 或代号已作废 → `winner` 为 nil(调用方按坐标兜底)。
-    public func resolveLasso(
-        _ loop: [CGPoint], generation: UInt64, budget: Duration = .milliseconds(250)
-    ) -> LassoResolution {
-        let deadline = ContinuousClock.now.advanced(by: budget)
-        let expired = { ContinuousClock.now > deadline }
-        let vote = LassoVoting.resolve(samples: LassoSampling.points(inside: loop),
-                                       fallback: LassoSampling.centroid(of: loop) ?? .zero, shouldStop: expired) {
-            Self.probe($0, expired: expired)
-        }
-        return LassoResolution(winner: vote.winner.flatMap { pin($0, generation: generation, until: deadline) }, anchor: vote.anchor)
-    }
-
-    /// 屏幕点 → 该点下最上层他应用的控件,还没钉(圈选先逐点查,投完票只钉胜出的那个)
+    /// 屏幕点 → 该点下最上层他应用的控件,还没钉(resolvePoint 查到后钉进 ref 表)
     private static func probe(_ point: CGPoint, expired: @escaping () -> Bool) -> ProbedElement? {
         guard let pid = LivePointHitTest.topmostForeignPID(at: point), !expired(),
               let hit = LivePointHitTest.element(at: point, pid: pid),

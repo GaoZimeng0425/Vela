@@ -23,6 +23,8 @@ protocol PointingSurfacing: AnyObject {
     var onToolbarTap: (@MainActor (PointingTool) -> Void)? { get set }
     /// 点了胶囊的关闭钮(对话窗口那路;组装方经控制器转回去关胶囊、收窗)
     var onCapsuleClose: (@MainActor () -> Void)? { get set }
+    /// 点了某处记号右上角的 x(ADR-0049 第三轮真机反馈,两路都有):转给控制器撤这一处
+    var onMarkerRemove: (@MainActor (_ owner: UInt64, _ ordinal: Int) -> Void)? { get set }
     /// 开一批:覆盖窗每块屏一层恒建(照现有规则清屏上的记号与笔迹);选项定工具栏浮不浮、浮在谁旁
     func begin(_ options: PointingBatchOptions)
     /// 同一批接手装填态(ADR-0049):不动覆盖窗(记号与笔迹都是这一批的),只把工具栏挪到这一批的锚旁

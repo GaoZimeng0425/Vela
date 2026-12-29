@@ -415,12 +415,13 @@ struct ComposerCard<V: VoiceInputSource>: View {
         guard canSend else { return }
         // 有审批在等就不发。输入框盖着时本来收不到回车,这里管的是审批刚来、界面还没换过来的那一拍
         guard approvals?.pending.isEmpty != false else { return }
-        let attachments = input.attachments.map(\.attachment)
+        // 指向的图随这条消息当附件发出(ADR-0049 第三轮真机反馈):排在用户选的文件后面,不占附件上限
+        let attachments = input.attachments.map(\.attachment) + input.pointed.compactMap(\.attachment)
         let pointing = input.pointingBatch
         input.handOverBatch() // 发送经窗口控制器把草稿批交给控制器收尾(卸装填、收覆盖窗、清记号;要在清号之前,ADR-0049)
         input.draft = ""
         input.attachments = []
-        input.clearPointing() // 发出即清,不退回(与附件同口径,ADR-0049)
+        input.clearPointing() // 发出即清,不退回(与附件同口径,ADR-0049);存下的附件文件随消息走,这里不删
         onSend(text, attachments, pointing)
     }
 }

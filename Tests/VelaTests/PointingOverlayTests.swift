@@ -1,6 +1,7 @@
 import AppKit
 import ScreenContext
 import Session
+import StatusSurface
 import Testing
 @testable import Vela
 
@@ -26,7 +27,7 @@ struct PointingOverlayTests {
     /// 假覆盖窗:记录调用,不建真窗
     @MainActor
     private final class FakeWindow: OverlayWindowing {
-        let frame: NSRect
+        private(set) var frame: NSRect
         /// 假窗的号:从 1000 起一个一个发,登记表的测试要认它们
         let overlayWindowID: CGWindowID
         var ignoresMouseEvents = true
@@ -40,6 +41,7 @@ struct PointingOverlayTests {
             Self.nextID += 1
         }
 
+        func move(to frame: NSRect) { self.frame = frame }
         func show() { shown = true; out = false }
         func orderOut() { out = true }
     }
@@ -66,10 +68,13 @@ struct PointingOverlayTests {
     private static let primaryFrame = NSRect(x: 0, y: 0, width: 1512, height: 982)
     private static let secondaryFrame = NSRect(x: 1512, y: -300, width: 1920, height: 1080)
 
-    private func makeOverlay(_ screenList: ScreenList, _ recorder: WindowRecorder) -> PointingOverlay {
-        PointingOverlay(
+    private func makeOverlay(_ screenList: ScreenList, _ recorder: WindowRecorder,
+                             closeRecorder: WindowRecorder? = nil) -> PointingOverlay {
+        let fallback = WindowRecorder()
+        return PointingOverlay(
             screens: { screenList.current },
-            makeWindow: { recorder.make($0) })
+            makeWindow: { recorder.make($0) },
+            makeCloseWindow: { (closeRecorder ?? fallback).make($0) })
     }
 
     // MARK: - 坐标
@@ -439,5 +444,113 @@ struct PointingOverlayTests {
             context: nil, eventNumber: 2, clickCount: 1, pressure: 0)))
         #expect(reported == .pin(CGPoint(x: 350, y: 400)))
         #expect(panel.isVisible == false)
+    }
+
+    // MARK: - 记号右上角的 x(ADR-0049 第三轮真机反馈)
+
+    private let 删除 = PointedElement(ref: "e1", role: "AXButton", label: "删除", appName: "备忘录")
+
+    @Test("胶囊矩形(纯函数):三件工具都放在代表点右下方 8pt、不盖住指的东西;认出元素后胶囊变宽")
+    func capsuleRectForTools() {
+        let pin = PointingMarker(owner: 1, ordinal: 1, gesture: .pin(CGPoint(x: 100, y: 200)), target: nil)
+        let lasso = PointingMarker(owner: 1, ordinal: 2,
+                                   gesture: .lasso([CGPoint(x: 0, y: 0), CGPoint(x: 200, y: 0), CGPoint(x: 200, y: 100), CGPoint(x: 0, y: 100)]),
+                                   target: nil) // 圈选只取图,胶囊上只有序号
+        let shot = PointingMarker(owner: 1, ordinal: 3, gesture: .screenshot(CGRect(x: 0, y: 0, width: 200, height: 100)), target: nil)
+        for marker in [pin, lasso, shot] {
+            let anchor = marker.gesture.anchor // 图钉是那一点、圈选是重心 (100,50)、截图是右下角 (200,100)
+            let rect = PointingOverlayView.capsuleRect(for: marker, at: anchor)
+            #expect(rect.minX == anchor.x + DesignTokens.Spacing.sm)
+            #expect(rect.maxY == anchor.y - DesignTokens.Spacing.sm) // 底沿在代表点下方之外,隔 8pt
+            #expect(rect.width > 0 && rect.height > 0)
+        }
+        // 认出元素后加「角色「标签」」:同一锚点胶囊变宽、高不变
+        let named = PointingMarker(owner: 1, ordinal: 1, gesture: .pin(CGPoint(x: 100, y: 200)), target: 删除)
+        let plain = PointingOverlayView.capsuleRect(for: pin, at: NSPoint(x: 100, y: 200))
+        let wide = PointingOverlayView.capsuleRect(for: named, at: NSPoint(x: 100, y: 200))
+        #expect(wide.width > plain.width && wide.height == plain.height)
+    }
+
+    @Test("x 小窗的框(纯函数):居中骑在胶囊矩形的右上角上")
+    func closeFrameRidesTopRight() {
+        #expect(PointingMarkerClose.frame(onCapsule: NSRect(x: 100, y: 100, width: 40, height: 20))
+            == NSRect(x: 100 + 40 - 9, y: 100 + 20 - 9, width: 18, height: 18))
+    }
+
+    @Test("x 小窗:show 建、帧骑在胶囊右上角;认出元素后帧跟着挪;remove / end(owner:) / begin 关掉对应的")
+    func markerCloseWindowLifecycle() throws {
+        let recorder = WindowRecorder()
+        let closeRecorder = WindowRecorder()
+        let overlay = makeOverlay(ScreenList([FakeScreen(Self.primaryFrame)]), recorder, closeRecorder: closeRecorder)
+        overlay.begin(owner: 1)
+        let marker = PointingMarker(owner: 1, ordinal: 1, gesture: .pin(CGPoint(x: 100, y: 200)), target: nil)
+        overlay.show(marker: marker)
+        #expect(overlay.closeWindowFrames.count == 1 && closeRecorder.made.count == 1)
+        // 帧居中骑在胶囊右上角(屏幕点 → AppKit 全局,与覆盖窗画记号同一套换算;主屏整块高 982)
+        let anchor = PointingOverlay.appKitPoint(fromScreen: CGPoint(x: 100, y: 200), primaryHeight: 982)
+        let capsule = PointingOverlayView.capsuleRect(for: marker, at: anchor)
+        #expect(closeRecorder.made[0].frame == PointingMarkerClose.frame(onCapsule: capsule))
+        // 认出元素后胶囊变宽:同一扇小窗挪到新的右上角,不建新窗
+        let named = PointingMarker(owner: 1, ordinal: 1, gesture: .pin(CGPoint(x: 100, y: 200)), target: 删除)
+        overlay.show(marker: named)
+        #expect(closeRecorder.made.count == 1)
+        #expect(closeRecorder.made[0].frame == PointingMarkerClose.frame(onCapsule: PointingOverlayView.capsuleRect(for: named, at: anchor)))
+        // 装填变化重排层(覆盖窗再置前):x 小窗跟着再置前,不被压住
+        overlay.setLoaded(.pin)
+        #expect(closeRecorder.made[0].shown && !closeRecorder.made[0].out)
+        // 撤一处:小窗关掉
+        overlay.remove(1)
+        #expect(overlay.closeWindowFrames.isEmpty && closeRecorder.made[0].out)
+        // 按归属收:只关那一批的(再 show 的序号 1 新建了一扇小窗,序号 2 又一扇)
+        overlay.show(marker: marker)
+        overlay.show(marker: PointingMarker(owner: 2, ordinal: 2, gesture: .pin(CGPoint(x: 10, y: 10)), target: nil))
+        overlay.end(owner: 1)
+        #expect(overlay.closeWindowFrames.count == 1)
+        #expect(closeRecorder.made[1].out && !closeRecorder.made[2].out)
+        // 开新批:全关(begin 清屏)
+        overlay.begin(owner: 3)
+        #expect(overlay.closeWindowFrames.isEmpty && closeRecorder.made.allSatisfy(\.out))
+        overlay.end()
+    }
+
+    @Test("x 钮:钮内松开才报移除,拖出去松开不算;读屏是按钮「移除第 N 处指向」")
+    func markerCloseButtonClick() throws {
+        let button = MarkerCloseButton(frame: NSRect(x: 0, y: 0, width: 18, height: 18))
+        button.label = "移除第 3 处指向"
+        var removed = 0
+        button.onRemove = { removed += 1 }
+        func up(at point: NSPoint, number: Int) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: .leftMouseUp, location: point, modifierFlags: [], timestamp: 0,
+                windowNumber: 0, context: nil, eventNumber: number, clickCount: 1, pressure: 0))
+        }
+        button.mouseDown(with: try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: NSPoint(x: 9, y: 9), modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        button.mouseUp(with: try up(at: NSPoint(x: 9, y: 9), number: 1))
+        #expect(removed == 1) // 圆心:在钮内
+        button.mouseDown(with: try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: NSPoint(x: 9, y: 9), modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 2, clickCount: 1, pressure: 1)))
+        button.mouseUp(with: try up(at: NSPoint(x: 18, y: 18), number: 3))
+        #expect(removed == 1) // 拖出圆外松开:不算
+        #expect(button.isAccessibilityElement() && button.accessibilityLabel() == "移除第 3 处指向")
+        #expect(button.accessibilityRole() == .button)
+    }
+
+    @Test("真 x 小窗:与覆盖窗同款面板,唯一的实质差别是不穿透(要接点击);默认不上屏")
+    func realCloseWindowBasics() throws {
+        _ = NSApplication.shared
+        let button = MarkerCloseButton(frame: .zero)
+        let panel = try #require(PointingMarkerClose.makeWindow(
+            frame: NSRect(x: 0, y: 0, width: 18, height: 18), containing: button) as? NSPanel)
+        #expect(panel.styleMask == [.borderless, .nonactivatingPanel])
+        #expect(panel.canBecomeKey == false && panel.canBecomeMain == false) // 绝不夺键盘焦点
+        #expect(panel.level.rawValue == NSWindow.Level.floating.rawValue - 1) // 与覆盖窗同层,压在它上面靠置前次序
+        #expect(panel.ignoresMouseEvents == false)
+        #expect(panel.isOpaque == false && panel.backgroundColor == .clear && panel.hasShadow == false)
+        #expect(panel.collectionBehavior.contains(.canJoinAllSpaces))
+        #expect(button.frame.size == NSSize(width: 18, height: 18)) // 钮铺满小窗
+        #expect(panel.isVisible == false) // 从不 orderFront:测试不往用户屏上盖窗
     }
 }

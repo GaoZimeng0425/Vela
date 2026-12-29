@@ -10,14 +10,18 @@ struct DraftPointing: Identifiable {
     let input: PointingInput
     /// 屏上记号的序号:块与浮条「已选」行、记号靠它对上,单独取消双向走它(ADR-0049 真机反馈)
     let ordinal: Int
-    /// 截图指向的缩略图,后台解好再填上
+    /// 截图、圈选指向的缩略图,后台解好再填上
     var thumbnail: NSImage?
+    /// 带图的指向存成的附件(ADR-0049 第三轮真机反馈):发送时随这条消息发出;存失败(或还没存好)是 nil
+    var attachment: InputAttachment?
 }
 
-/// 随一条输入一起交出的一批指向(ADR-0049):批号 + 全部指向;没有指向就不交
+/// 随一条输入一起交出的一批指向(ADR-0049):批号 + 全部指向;没有指向就不交。
+/// `imageNames` 与 `inputs` 对齐:带图的存成了附件的名字(「指点N.jpg」),没有的是空串
 struct DraftPointingBatch: Equatable {
     let owner: UInt64
     let inputs: [PointingInput]
+    var imageNames: [String] = []
 }
 
 extension PointingTool {
@@ -137,16 +141,16 @@ struct PointingChip: View {
         }
     }
 
-    /// 块上写的那一句:角色「标签」(清洗过的);截图写宽×高(照「用户指了」里的写法)
+    /// 块上写的那一句:角色「标签」(清洗过的);圈选、截图写宽×高(照「用户指了」里的写法;圈选只取图,ADR-0049 第三轮)
     static func summary(of input: PointingInput) -> String {
         switch input.tool {
-        case .pin, .lasso:
+        case .pin:
             guard let target = input.target else { return "没认出元素" }
             let role = ScreenSensor.clean(AXSnapshot.Element.shortRole(target.role))
             return "\(role)「\(ScreenSensor.clean(target.label))」"
-        case .screenshot:
-            guard let region = input.region else { return "截图" }
-            return "截图 \(Int(region.width.rounded()))×\(Int(region.height.rounded()))"
+        case .lasso, .screenshot:
+            guard let region = input.region else { return input.tool.rawValue }
+            return "\(input.tool.rawValue) \(Int(region.width.rounded()))×\(Int(region.height.rounded()))"
         }
     }
 }
