@@ -289,54 +289,68 @@ struct ChatWindowComposerRowTests {
         screenshots: screenshots)
     }
 
-    @Test("「指点」按钮与下拉:三行各带说明;选中一件装填(批开了、窗口临时提到浮窗级),再点卸下(层级恢复);审批卡盖住时随卡片隐去")
+    @Test("一键进入指点:窗口收起、批开(胶囊那路,工具键不上)、没有下拉;关闭或窗口叫回来都收胶囊,指向块与草稿留着")
     func pointingEntry() async throws {
         let surface = PointingControllerTests.Surface()
         var dropped: [UInt64] = []
         let pointing = fakePointing(surface, drop: { dropped.append($0) })
         try await ChatWindowApprovalProbe.run(pointing: pointing, nextOwner: { 7 }) { probe in
+            let controller = probe.controller
+            let input = controller.input
             await probe.settles { probe.item("指点") != nil }
-            #expect(probe.controller.input.pointingOwner == nil) // 号在第一次为草稿装填时领,不是开窗时
+            #expect(input.pointingOwner == nil) // 号在第一次进入指点时领,不是开窗时
+            // 一键进入:窗口收起,胶囊(对话窗口那路)浮出;下拉没有了
             try await probe.clickWhenReady("指点")
-            // 下拉三行,每行 = 工具图标 + 名称 + 一句说明
-            // 行的读屏标签是「名称, 说明」连在一起
-            let rows = ["图钉, 点一下,知道要指的是哪个控件时用", "圈选, 围着它画一圈,说不清是哪个控件时用",
-                        "截图, 拖个框或点一下窗口,想让 Vela 看这块画面时用"]
-            #expect(await probe.settles { rows.allSatisfy { probe.item($0) != nil } }, "\(probe.items.map(\.text))")
-            try await probe.clickWhenReady("图钉, 点一下,知道要指的是哪个控件时用")
-            #expect(await probe.settles { probe.controller.input.armedTool == .pin && probe.controller.input.pointingOwner == 7 })
-            #expect(surface.log.contains("begin(7,toolbar=on,keys=off)"), "\(surface.log.joined())") // 对话窗口那路:工具栏浮出、工具键不上
-            #expect(probe.window.level == .floating) // 装填时临时提到覆盖窗之上
-            #expect(surface.log.contains("raiseToolbar")) // 提层之后工具栏再置前一次,浮条才压得住窗口
-            try await probe.clickWhenReady("指点") // 装填中再点 = 卸下
-            #expect(await probe.settles { probe.controller.input.armedTool == nil && probe.window.level == .normal })
-            #expect(dropped.isEmpty) // 卸下不放钉:钉到这件事做完
+            #expect(await probe.settles {
+                !probe.window.isVisible && controller.isPointingCapsuleOpen && input.pointingOwner == 7
+            })
+            #expect(surface.log.contains("begin(7,toolbar=on,keys=off)"), "\(surface.log.joined())") // 工具键不上
+            #expect(surface.log.contains("toolbar.on"))
+            // 关胶囊(关闭钮同一路):卸装填、胶囊收起、窗口原位原样回来;批与指向块(还没指就只有号)留着
+            let yieldBefore = SessionEscape.yieldCount // 一键进入不再让出会话期 Esc(本地监视器删了)
+            controller.closePointingCapsule()
+            #expect(await probe.settles {
+                probe.window.isVisible && !controller.isPointingCapsuleOpen && input.pointingOwner == 7
+                    && surface.log.contains("toolbar.off")
+            })
+            #expect(input.armedTool == nil) // 装填卸了
+            #expect(dropped.isEmpty) // 关胶囊不放钉:批还开着,钉到这件事做完才放
+            #expect(SessionEscape.yieldCount == yieldBefore) // 让出计数无残留
+            // 再点「指点」:进到同一批(同号幂等),不重开批账
+            try await probe.clickWhenReady("指点")
+            #expect(await probe.settles { !probe.window.isVisible && controller.isPointingCapsuleOpen })
+            #expect(surface.log.filter { $0.hasPrefix("begin(") } == ["begin(7,toolbar=on,keys=off)"])
+            // 窗口被别的方式叫回来(热键的 show):胶囊自动关,窗口照常出现
+            controller.show()
+            #expect(await probe.settles { probe.window.isVisible && !controller.isPointingCapsuleOpen })
+            #expect(input.armedTool == nil)
             // 审批卡盖住输入卡片:按钮随卡片一起隐去
             _ = await probe.ask("t-point")
             #expect(await probe.settles { probe.item("指点") == nil })
         }
     }
 
-    @Test("「重新开始对话」作废草稿批:放钉、清块、号置空、层级恢复(置顶的回 pinnedLevel)")
+    @Test("「重新开始对话」作废草稿批:放钉、清块、号置空;胶囊与装填先关掉也一样")
     func startOverCancelsDraftBatch() async throws {
+        let surface = PointingControllerTests.Surface()
         var dropped: [UInt64] = []
-        let pointing = fakePointing(drop: { dropped.append($0) })
+        let pointing = fakePointing(surface, drop: { dropped.append($0) })
         try await ChatWindowApprovalProbe.run(pointing: pointing, nextOwner: { 7 }) { probe in
             let controller = probe.controller
             controller.pin.toggle()
             #expect(await probe.settles { probe.window.level == ChatWindowController.pinnedLevel })
+            // 进入指点,在胶囊上挑圈选,补一块指向
             try await probe.clickWhenReady("指点")
-            try await probe.clickWhenReady("圈选, 围着它画一圈,说不清是哪个控件时用")
+            surface.onToolbarTap?(.lasso) // 胶囊上的工具按钮走工具栏同一路
             #expect(await probe.settles { controller.input.armedTool == .lasso })
             controller.input.addPointed(PointingInput(tool: .pin, point: .zero,
                                                       target: PointedElement(ref: "e1", role: "AXButton", label: "删除", appName: "备忘录")),
                                         ordinal: 1)
-            await probe.settles { probe.item("第 1 处指向:button「删除」") != nil }
             // 「重新开始对话」两条路(菜单与 /new)汇到 AppEnvironment.startOverAgent,开头作废草稿批(接线见该函数)
             await controller.discardDraftPointing()
             #expect(await probe.settles {
-                controller.input.pointed.isEmpty && controller.input.pointingOwner == nil
-                    && controller.input.armedTool == nil && probe.window.level == ChatWindowController.pinnedLevel
+                controller.input.pointed.isEmpty && controller.input.pointingOwner == nil && controller.input.armedTool == nil
+                    && !controller.isPointingCapsuleOpen && probe.window.isVisible // 胶囊与「为胶囊收窗」一起结束,窗口跟着回来
             })
             #expect(dropped == [7]) // cancel 按归属当场放钉
         }
@@ -348,7 +362,12 @@ struct ChatWindowComposerRowTests {
         surface.onGesture?(gesture)
     }
 
-    @Test("装填中发送:装填卸下、覆盖窗收走、记号清掉、层级回原样、Esc 让出还回;这一批按交出收(截图槽落定)")
+    /// 一键进入后在胶囊上挑工具(测试侧直接点工具栏那一路)
+    private func armOnCapsule(_ surface: PointingControllerTests.Surface, _ tool: PointingTool) {
+        surface.onToolbarTap?(tool)
+    }
+
+    @Test("装填中发送:关胶囊回来再发,装填卸下、覆盖窗收走、记号清掉;这一批按交出收(截图槽落定)")
     func sendHandsOverArmedBatch() async throws {
         let surface = PointingControllerTests.Surface()
         let shots = PointingScreenshots()
@@ -370,18 +389,22 @@ struct ChatWindowComposerRowTests {
         screenshots: shots)
         try await ChatWindowApprovalProbe.run(pointing: controller, nextOwner: { 7 }) { probe in
             let input = probe.controller.input
-            let yieldAtArm = SessionEscape.yieldCount // 探针的窗口不是 key,监视器多半没挂:只断言「发送后没有多出来的让出」
+            let yieldAtArm = SessionEscape.yieldCount
+            // 进入指点,胶囊上装图钉,指一处
             try await probe.clickWhenReady("指点")
-            try await probe.clickWhenReady("图钉, 点一下,知道要指的是哪个控件时用")
-            #expect(await probe.settles { input.armedTool == .pin && probe.window.level == .floating })
+            #expect(await probe.settles { !probe.window.isVisible })
+            armOnCapsule(surface, .pin)
+            #expect(await probe.settles { input.armedTool == .pin })
             gesture(surface, .pin(CGPoint(x: 15, y: 25)))
             #expect(await probe.settles { input.pointed.count == 1 && probe.item("第 1 处指向:button「删除」") != nil })
-            // 换截图装填,截一张带图的:交出时截图槽落定,证 settleNow 跑过(换工具走同一条 armTool 路)
-            input.armTool(.screenshot)
+            // 换截图装填(胶囊上再点一件;可连用、不自动卸),截一张带图的:交出时截图槽落定,证 settleNow 跑过
+            armOnCapsule(surface, .screenshot)
             #expect(await probe.settles { input.armedTool == .screenshot })
             gesture(surface, .screenshot(CGRect(x: 0, y: 0, width: 30, height: 40)))
             #expect(await probe.settles { input.pointed.count == 2 })
-            // 草稿打字,发送
+            // 关胶囊回窗口,草稿打字,发送
+            probe.controller.closePointingCapsule()
+            #expect(await probe.settles { probe.window.isVisible && probe.item("发送") != nil })
             let view = try #require(probe.inputView)
             probe.window.makeFirstResponder(view)
             view.insertText("看这块", replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -393,12 +416,12 @@ struct ChatWindowComposerRowTests {
             #expect(surface.log.contains("loaded=0") && surface.log.contains("end(7)") && surface.log.contains("endAll"),
                     "\(surface.log.joined())") // 卸装填、记号清掉、覆盖窗整体收走
             #expect(shots.take() == jpeg) // settleNow 在事件交出前把截图槽落定
-            #expect(dropped.isEmpty) // 换装填不再重开批账:图钉那处的钉跟着批移交,归 PointingPins 持有(handoverBeforeSend 盯)
-            #expect(SessionEscape.yieldCount == yieldAtArm) // Esc 让出没有残留(装填期那次配了 endYield)
+            #expect(dropped.isEmpty) // 换装填不重开批账:图钉那处的钉跟着批移交,归 PointingPins 持有(handoverBeforeSend 盯)
+            #expect(SessionEscape.yieldCount == yieldAtArm) // 让出计数无残留
         }
     }
 
-    @Test("同一批里换工具:图钉钉一处,下拉换截图再框一块,发送时两处都在、先前钉的不退、覆盖窗收走")
+    @Test("同一批里换工具:图钉钉一处,胶囊换截图再框一块,发送时两处都在、先前钉的不退、覆盖窗收走")
     func toolSwitchWithinBatchKeepsPins() async throws {
         let surface = PointingControllerTests.Surface()
         var begun: [UInt64] = []
@@ -419,23 +442,23 @@ struct ChatWindowComposerRowTests {
         try await ChatWindowApprovalProbe.run(onSend: { text, _, batch in sent.append((text, batch)) },
                                               pointing: pointing, nextOwner: { 7 }) { probe in
             let input = probe.controller.input
-            // 选图钉:第一次为草稿装填,开批、钉一处认得出的元素
+            // 进入指点,胶囊上装图钉,钉一处认得出的元素
             try await probe.clickWhenReady("指点")
-            try await probe.clickWhenReady("图钉, 点一下,知道要指的是哪个控件时用")
-            #expect(await probe.settles { input.armedTool == .pin && input.pointingOwner == 7 })
+            #expect(await probe.settles { !probe.window.isVisible && input.pointingOwner == 7 })
+            armOnCapsule(surface, .pin)
+            #expect(await probe.settles { input.armedTool == .pin })
             gesture(surface, .pin(CGPoint(x: 15, y: 25)))
             #expect(await probe.settles { input.pointed.count == 1 && probe.item("第 1 处指向:button「删除」") != nil })
             #expect(begun == [7]) // 第一处要查元素的指点之前登记代号
-            // 从下拉换成截图:装填中先点「指点」卸下,再点开下拉选截图;同一批,不重开批账
-            try await probe.clickWhenReady("指点") // 卸下
-            #expect(await probe.settles { input.armedTool == nil })
-            try await probe.clickWhenReady("指点") // 开下拉
-            try await probe.clickWhenReady("截图, 拖个框或点一下窗口,想让 Vela 看这块画面时用")
+            // 胶囊上换截图:同一批,不重开批账(换工具不再 begin)
+            armOnCapsule(surface, .screenshot)
             #expect(await probe.settles { input.armedTool == .screenshot })
-            #expect(surface.log.filter { $0.hasPrefix("begin(") } == ["begin(7,toolbar=on,keys=off)"]) // 换工具没再 begin
+            #expect(surface.log.filter { $0.hasPrefix("begin(") } == ["begin(7,toolbar=on,keys=off)"])
             gesture(surface, .screenshot(CGRect(x: 0, y: 0, width: 30, height: 40)))
             #expect(await probe.settles { input.pointed.count == 2 && probe.item("第 2 处指向:截图 30×40") != nil })
-            // 发送:正文「用户指了」两处、图钉那处在前;先前钉的没在发送这一刻被退掉
+            // 关胶囊回窗口,发送:正文「用户指了」两处、图钉那处在前;先前钉的没在发送这一刻被退掉
+            probe.controller.closePointingCapsule()
+            #expect(await probe.settles { probe.window.isVisible })
             let view = try #require(probe.inputView)
             probe.window.makeFirstResponder(view)
             view.insertText("看这两处", replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -458,45 +481,83 @@ struct ChatWindowComposerRowTests {
         }
     }
 
-    @Test("单独取消双向通:浮条已选行的 x 撤掉指向块;指向块的 x 撤掉控制器那一处(记号与已选行跟着走)")
+    @Test("单独取消在指向块上:块多一块 x 掉,控制器账与屏上记号同走;钉不单独解")
     func selectionRemovalSyncsBothWays() async throws {
         let surface = PointingControllerTests.Surface()
         var dropped: [UInt64] = []
         let pointing = fakePointing(surface, drop: { dropped.append($0) })
         try await ChatWindowApprovalProbe.run(pointing: pointing, nextOwner: { 7 }) { probe in
             let input = probe.controller.input
-            // 图钉钉一处:块上草稿、号 7、序号 1(屏上记号的那个数);「已选」行跟着报
+            // 进入指点,图钉钉一处:块上草稿、号 7、序号 1(屏上记号的那个数)
             try await probe.clickWhenReady("指点")
-            try await probe.clickWhenReady("图钉, 点一下,知道要指的是哪个控件时用")
+            #expect(await probe.settles { !probe.window.isVisible })
+            armOnCapsule(surface, .pin)
             #expect(await probe.settles { input.armedTool == .pin })
             gesture(surface, .pin(CGPoint(x: 15, y: 25)))
             #expect(await probe.settles { input.pointed.count == 1 && input.pointed[0].ordinal == 1 })
-            #expect(surface.selections.last?.map(\.ordinal) == [1])
-            // 浮条「已选」行的 x:控制器撤这一处,指向块跟着消失
-            surface.onSelectionRemove?(1)
-            #expect(await probe.settles { input.pointed.isEmpty && probe.item("第 1 处指向") == nil })
-            #expect(surface.markers.isEmpty && surface.selections.last?.isEmpty == true)
-            // 指向块的 x:控制器同一拍撤掉那一处,记号与「已选」行同走
-            gesture(surface, .pin(CGPoint(x: 30, y: 40))) // 第二处,序号 2
-            #expect(await probe.settles { input.pointed.count == 1 && input.pointed[0].ordinal == 2 })
+            #expect(surface.markers.count == 2) // 没认出的先上屏,认出后换上有目标的
+            // 关胶囊回窗口,点块的 x:控制器同一拍撤掉那一处,屏上记号跟着清
+            probe.controller.closePointingCapsule()
+            #expect(await probe.settles { probe.window.isVisible && probe.item("第 1 处指向:button「删除」") != nil })
             input.removePointed(input.pointed[0].id)
-            #expect(await probe.settles {
-                input.pointed.isEmpty && surface.markers.isEmpty && surface.selections.last?.isEmpty == true
-            })
+            #expect(await probe.settles { input.pointed.isEmpty && probe.item("第 1 处指向") == nil })
+            #expect(surface.markers.isEmpty)
             #expect(dropped.isEmpty) // 撤不单独解钉:到这件事做完一起放
         }
     }
 
-    @Test("草稿装填期的 Esc 让出严格配对:挂上 +1,摘下还回")
-    func armEscapeKeysYieldPairs() {
-        let before = SessionEscape.yieldCount
-        let keys = ArmEscapeKeys()
-        keys.install {}
-        #expect(SessionEscape.yieldCount == before + 1)
-        keys.remove()
-        #expect(SessionEscape.yieldCount == before)
-        keys.remove() // 再摘一次:不重复还(严格配对、只还一次)
-        #expect(SessionEscape.yieldCount == before)
+    @Test("Esc 那一路:胶囊开着按一下 = 关胶囊回窗口(批与指向块留着);没开时不算接管,窗口与批不动")
+    func escapeClosesCapsule() async throws {
+        let surface = PointingControllerTests.Surface()
+        var dropped: [UInt64] = []
+        let pointing = fakePointing(surface, drop: { dropped.append($0) })
+        try await ChatWindowApprovalProbe.run(pointing: pointing, nextOwner: { 7 }) { probe in
+            let controller = probe.controller
+            let input = controller.input
+            // 没开时:不算接管,窗口与批都不动
+            #expect(!controller.escapePressed())
+            #expect(probe.window.isVisible && input.pointingOwner == nil)
+            // 进入指点,装图钉,指一处;Esc 一下 = 关胶囊回窗口,批与指向块留着
+            try await probe.clickWhenReady("指点")
+            #expect(await probe.settles { !probe.window.isVisible && controller.isPointingCapsuleOpen })
+            armOnCapsule(surface, .pin)
+            #expect(await probe.settles { input.armedTool == .pin })
+            gesture(surface, .pin(CGPoint(x: 15, y: 25)))
+            #expect(await probe.settles { input.pointed.count == 1 })
+            #expect(controller.escapePressed())
+            #expect(await probe.settles {
+                probe.window.isVisible && !controller.isPointingCapsuleOpen
+                    && input.armedTool == nil && input.pointed.count == 1 && input.pointingOwner == 7
+            })
+            #expect(dropped.isEmpty) // 关胶囊不放钉:批还开着,钉到这件事做完才放
+        }
+    }
+
+    @Test("两批交错:按住说话开批接走胶囊(标志清、它的装填与小条不碰、窗口仍藏着);叫回窗口也不收它的小条")
+    func voiceTakeoverClosesCapsule() async throws {
+        let surface = PointingControllerTests.Surface()
+        var dropped: [UInt64] = []
+        let pointing = fakePointing(surface, drop: { dropped.append($0) })
+        try await ChatWindowApprovalProbe.run(pointing: pointing, nextOwner: { 7 }) { probe in
+            let controller = probe.controller
+            let input = controller.input
+            try await probe.clickWhenReady("指点")
+            #expect(await probe.settles { !probe.window.isVisible && controller.isPointingCapsuleOpen })
+            armOnCapsule(surface, .lasso)
+            #expect(await probe.settles { input.armedTool == .lasso })
+            // 按住说话开批(owner 8):接走装填态与小条;胶囊标志清、草稿的装填记录清,窗口仍藏着,
+            // 按住说话的小条不收(日志里没有 toolbar.off)
+            await pointing.beginNow(.init(owner: 8, showsToolbar: true, enablesToolKeys: true))
+            #expect(await probe.settles {
+                !controller.isPointingCapsuleOpen && input.armedTool == nil && !probe.window.isVisible
+            })
+            #expect(!surface.log.contains("toolbar.off"), "\(surface.log.joined())")
+            // 叫回窗口:胶囊本来已结束,不会再碰按住说话的小条
+            controller.show()
+            #expect(await probe.settles { probe.window.isVisible && input.pointingOwner == 7 })
+            #expect(!surface.log.contains("toolbar.off"), "\(surface.log.joined())")
+            #expect(dropped.isEmpty)
+        }
     }
 
     @Test("有号无块发送:这一批作废(钉当场退、覆盖窗收走),不留到重启")
@@ -506,10 +567,13 @@ struct ChatWindowComposerRowTests {
         let pointing = fakePointing(surface, drop: { dropped.append($0) })
         try await ChatWindowApprovalProbe.run(pointing: pointing, nextOwner: { 7 }) { probe in
             let input = probe.controller.input
-            // 批在选中一件工具时开(领号与开批同一拍):装填着图钉,一处没指就发送
+            // 批在一键进入时开(领号与开批同一拍):胶囊上装了图钉,一处没指就关胶囊、发送
             try await probe.clickWhenReady("指点")
-            try await probe.clickWhenReady("图钉, 点一下,知道要指的是哪个控件时用")
-            #expect(await probe.settles { input.armedTool == .pin && input.pointingOwner == 7 })
+            #expect(await probe.settles { input.pointingOwner == 7 && !probe.window.isVisible })
+            armOnCapsule(surface, .pin)
+            #expect(await probe.settles { input.armedTool == .pin })
+            probe.controller.closePointingCapsule()
+            #expect(await probe.settles { probe.window.isVisible })
             let view = try #require(probe.inputView)
             probe.window.makeFirstResponder(view)
             view.insertText("就一句话", replacementRange: NSRange(location: NSNotFound, length: 0))

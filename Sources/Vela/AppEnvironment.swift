@@ -135,14 +135,19 @@ final class AppEnvironment: ObservableObject {
             feed: chatFeed, voice: chatVoice, clocks: turnClocks, permissions: permissionOptions, taskActions: agents.taskActions,
             commands: composerCommands, modelInfo: composerModel,
             attachmentImage: { [sessions] name, session in sessions.imageURL(name: name, session: session) },
-            pointing: pointing, // 草稿批走同一路收指向(ADR-0049):工具栏浮出、工具键不启用
+            pointing: pointing, // 草稿批走同一路收指向(ADR-0049):胶囊浮出、工具键不启用
             nextOwner: { [weak self] in self?.agents.pins.nextOwner() ?? 0 }) { [weak self] text, attachments, pointed in
                 self?.sendTyped(text, attachments: attachments, pointed: pointed)
             }
-        // 工具栏的第二个位置源(ADR-0049 真机反馈):对话窗口报输入卡片旁,接到同一个 PointingSurface
-        controller.toolbarLayoutReporter = { [pointingSurface] card, visible in
-            pointingSurface.layout(beside: card, in: visible, from: .chatWindow)
+        // 胶囊的摆法(ADR-0049 第二轮真机反馈):窗口收起前所在屏的底部中央,离屏底与状态浮窗同距
+        controller.capsulePlacer = { [pointingSurface] visible in
+            pointingSurface.layoutCapsule(bottomCenterIn: visible, margin: ChatWindowController.capsuleBottomMargin)
         }
+        // 胶囊开着也占 Esc(那一按 = 关胶囊回到对话窗口,不打断),开与关各叫一声 refreshEscape 重算占用。
+        // escapeIntercept 带副作用(关胶囊、回窗口),只有全局 Esc 问它;停止钮与点按热键走 interruptAll
+        commands.extraEscClaim = { [weak controller] in controller?.isPointingCapsuleOpen ?? false }
+        commands.escapeIntercept = { [weak controller] in controller?.escapePressed() ?? false }
+        controller.onCapsuleChanged = { [weak self] in self?.commands.refreshEscape() }
         return controller
     }()
 
@@ -681,10 +686,11 @@ final class AppEnvironment: ObservableObject {
             await plugins.start()
         }
         // Esc / 点按热键 = 停:收音中的会话关麦作废,主 Agent 停当前这一轮、清空两格;在跑的任务不受影响(4.4 第 7 条)
-        // 装填着指点工具的时候 Esc 先卸下装填、不打断这一句(ADR-0019「Esc → 卸下」);没装填才是停
+        // 只有全局 Esc 走 `escapePressed`:指点胶囊开着那一按已被接管(关胶囊回到对话窗口,不打断),
+        // 装填着指点工具先卸下装填、不打断这一句(ADR-0019「Esc → 卸下」),都没占才是停;
+        // 停止钮、手机 Stop、Agent 键点按照常 `interruptAll`(点按 = 停,不劫持成关胶囊)
         SessionEscape.install { [weak commands, weak pointing] in
-            guard pointing?.unloadIfLoaded() != true else { return }
-            commands?.interruptAll()
+            commands?.escapePressed(unloadArmed: { pointing?.unloadIfLoaded() ?? false })
         }
         // Esc 只在有收音会话、或主 Agent 这一轮在回应用户的话、或手动压缩在进行时占着(转述任务结果等不占)
         coordinator.onActivityChanged = { [weak commands] _ in commands?.refreshEscape() }

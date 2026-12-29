@@ -79,7 +79,7 @@ struct TypedSaidTests {
         var onGesture: (@MainActor (PointingGesture) -> Void)?
         var onGestureBegan: (@MainActor () -> Void)?
         var onToolbarTap: (@MainActor (PointingTool) -> Void)?
-        var onSelectionRemove: (@MainActor (Int) -> Void)?
+        var onCapsuleClose: (@MainActor () -> Void)?
         func begin(_ options: PointingBatchOptions) {}
         func retakeArm(_ options: PointingBatchOptions) {}
         func end(owner: UInt64) {}
@@ -88,8 +88,6 @@ struct TypedSaidTests {
         func setLoaded(_ tool: PointingTool?) {}
         func show(marker: PointingMarker) {}
         func remove(_ ordinal: Int) {}
-        func showSelected(_ items: [PointingSelectionItem]) {}
-        func raiseToolbar() {}
         func cancelGesture() {}
     }
 

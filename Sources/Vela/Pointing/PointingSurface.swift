@@ -4,21 +4,22 @@ import Session
 
 /// 覆盖窗 + 工具栏合起来的真实现(ADR-0019 P2):`PointingSurfacing` 的那面。自己不做决定,
 /// 手势与点击原样报给控制器,装填与记号原样转给覆盖窗和工具栏。
-/// 工具栏的位置两处来报(ADR-0049 真机反馈):状态浮窗与对话窗口各记一份,
-/// 工具栏只认「装填态归哪一批」的那一方的位置(批的锚由开批选项带来)
+/// 工具栏的摆法两处来报(ADR-0049):状态浮窗与对话窗口各记一份,工具栏只认
+/// 「装填态归哪一批」的那一方的摆法(批的锚由开批选项带来);胶囊开着期间不随窗口挪
 @MainActor
 final class PointingSurface: PointingSurfacing {
     var onGesture: (@MainActor (PointingGesture) -> Void)?
     var onGestureBegan: (@MainActor () -> Void)?
     var onToolbarTap: (@MainActor (PointingTool) -> Void)?
-    var onSelectionRemove: (@MainActor (Int) -> Void)?
+    /// 点了胶囊的关闭钮(对话窗口那路;组装方经控制器转回去关胶囊、收窗)
+    var onCapsuleClose: (@MainActor () -> Void)?
 
     private let overlay = PointingOverlay()
     private let toolbar: PointingToolbar
     /// 每个工具的工具键显示文字(如「⌥1」),浮出时取一次印进悬停提示
     private let keyLabels: @MainActor () -> [PointingTool: String]
-    /// 两个锚各自最近一次报来的位置(屏幕坐标与那块屏的可用区域):谁 owns 装填态用谁的
-    private var placements: [PointingToolbarAnchor: (card: NSRect, visible: NSRect)] = [:]
+    /// 两个锚各自最近一次报来的摆法(给窗口尺寸,回窗口的框):谁 owns 装填态用谁的
+    private var placements: [PointingToolbarAnchor: (CGSize) -> NSRect] = [:]
     /// 工具栏此刻跟谁(装填态归哪一批,开批时记下)
     private var anchor: PointingToolbarAnchor = .statusPanel
 
@@ -30,28 +31,43 @@ final class PointingSurface: PointingSurfacing {
         overlay.onGestureBegan = { [weak self] in self?.onGestureBegan?() }
         overlay.onGesture = { [weak self] gesture in self?.onGesture?(gesture) }
         toolbar.onTap = { [weak self] tool in self?.onToolbarTap?(tool) }
-        toolbar.onRemove = { [weak self] ordinal in self?.onSelectionRemove?(ordinal) }
+        toolbar.onClose = { [weak self] in self?.onCapsuleClose?() }
     }
 
-    /// 某一方报来自己的位置:记在那一方名下;工具栏正跟着它才挪(别把别人的拉走)。
-    /// 状态浮窗的玻璃卡摆定了(组装根把 `StatusPanelController.onCardLayout` 接到这里)、
-    /// 对话窗口开批、挪窗、改尺寸(组装根把 `ChatWindowController.reportToolbarLayout` 接到这里)
+    /// 状态浮窗那路报来玻璃卡位置(组装根把 `StatusPanelController.onCardLayout` 接到这里):
+    /// 记在它名下;工具栏正跟着它才挪(别把别人的拉走)
     func layout(beside card: NSRect, in visible: NSRect, from source: PointingToolbarAnchor) {
-        placements[source] = (card, visible)
+        setPlacement(for: source) { size in PointingToolbar.frame(beside: card, in: visible, size: size) }
+    }
+
+    /// 对话窗口那路报来胶囊的摆法(ADR-0049 第二轮真机反馈,组装根把 `ChatWindowController.capsulePlacer`
+    /// 接到这里):窗口收起前所在屏的底部中央,离屏底与状态浮窗同距
+    func layoutCapsule(bottomCenterIn visible: NSRect, margin: CGFloat) {
+        setPlacement(for: .chatWindow) { size in PointingToolbar.frame(bottomCenterIn: visible, margin: margin, size: size) }
+    }
+
+    /// 记下某一方的摆法;工具栏正跟着它才挪
+    private func setPlacement(for source: PointingToolbarAnchor, _ make: @escaping (CGSize) -> NSRect) {
+        placements[source] = make
         guard source == anchor else { return } // 不归它:只记账,不拉走工具栏
-        toolbar.layout(beside: card, in: visible)
+        toolbar.place(make)
+    }
+
+    /// 按锚取路别(胶囊的样子跟批走)
+    private func mode(of anchor: PointingToolbarAnchor) -> PointingToolbarModel.Mode {
+        anchor == .chatWindow ? .chat : .voice
     }
 
     // MARK: - PointingSurfacing
 
     /// 开一批:覆盖窗恒建(照现有规则清屏上的记号与笔迹);工具栏按选项浮出,浮出就摆到这一批的锚旁
-    /// (锚的位置还没报来就先不挪,报来了 `layout` 会挪)
+    /// (锚的摆法还没报来就先不挪,报来了 `setPlacement` 会挪)
     func begin(_ options: PointingBatchOptions) {
         anchor = options.toolbarAnchor
         if options.showsToolbar {
-            toolbar.begin(keyLabels: keyLabels())
+            toolbar.begin(keyLabels: keyLabels(), mode: mode(of: options.toolbarAnchor))
             if let placement = placements[options.toolbarAnchor] {
-                toolbar.layout(beside: placement.card, in: placement.visible)
+                toolbar.place(placement)
             }
         } else {
             toolbar.end()
@@ -59,13 +75,13 @@ final class PointingSurface: PointingSurfacing {
         overlay.begin(owner: options.owner)
     }
 
-    /// 同一批接手装填态(ADR-0049):不动覆盖窗(记号、笔迹都是这一批的),工具栏挪到这一批的锚旁
+    /// 同一批接手装填态(ADR-0049):不动覆盖窗(记号、笔迹都是这一批的),工具栏跟到这一批的锚旁
     func retakeArm(_ options: PointingBatchOptions) {
         anchor = options.toolbarAnchor
         if options.showsToolbar {
-            toolbar.begin(keyLabels: keyLabels())
+            toolbar.begin(keyLabels: keyLabels(), mode: mode(of: options.toolbarAnchor))
             if let placement = placements[options.toolbarAnchor] {
-                toolbar.layout(beside: placement.card, in: placement.visible)
+                toolbar.place(placement)
             }
         } else {
             toolbar.end()
@@ -77,7 +93,7 @@ final class PointingSurface: PointingSurfacing {
         overlay.end(owner: owner)
     }
 
-    /// 收起工具栏(装填态随批收走)
+    /// 收起工具栏(装填态随批收走,或对话窗口那路关了胶囊)
     func endToolbar() {
         toolbar.end()
     }
@@ -99,14 +115,6 @@ final class PointingSurface: PointingSurfacing {
 
     func remove(_ ordinal: Int) {
         overlay.remove(ordinal)
-    }
-
-    func showSelected(_ items: [PointingSelectionItem]) {
-        toolbar.showSelected(items)
-    }
-
-    func raiseToolbar() {
-        toolbar.refront()
     }
 
     func cancelGesture() {

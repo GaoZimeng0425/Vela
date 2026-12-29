@@ -15,6 +15,14 @@ final class AgentCommands {
     private let setEscape: @MainActor (Bool) -> Void
     /// 停止之后等多久还没收尾就先放掉 Esc
     private let stuckTimeout: Duration
+    /// 额外的占用条件(组装根接:对话窗口的指点胶囊开着,ADR-0049 第二轮真机反馈);
+    /// 开关各叫一声 `refreshEscape`(胶囊那头经 `onCapsuleChanged` 来)
+    var extraEscClaim: (@MainActor () -> Bool)?
+    /// Esc 按下的接管(组装根接,与上面的条件同源):返回 true = 这一按已经被接管
+    /// (对话窗口的胶囊开着 → 关胶囊回到对话窗口),不再往下走。
+    /// 只有全局 Esc 这一条路问它(带副作用:关胶囊、回窗口);停止钮、手机 Stop、Agent 键点按
+    /// 走 `interruptAll`,不经这里——点按 = 停,用户要的是停 Agent,不能被劫持成关胶囊
+    var escapeIntercept: (@MainActor () -> Bool)?
 
     init(coordinator: SessionCoordinator, main: MainAgentRunner, status: any StatusPresenting,
          setEscape: @escaping @MainActor (Bool) -> Void, stuckTimeout: Duration = .seconds(2)) {
@@ -27,9 +35,10 @@ final class AgentCommands {
         main.onCompactingChanged = { [weak self] _ in self?.refreshEscape() }
     }
 
-    /// Esc 占着的条件:有收音会话在进行,或主 Agent 这一轮在回应用户的话,或手动压缩在进行(用户在等它,Esc 取消)。
+    /// Esc 占着的条件:有收音会话在进行,或主 Agent 这一轮在回应用户的话,或手动压缩在进行(用户在等它,Esc 取消),
+    /// 或对话窗口的指点胶囊开着(那一按 = 关胶囊回到对话窗口,见 `escapeIntercept`)。
     /// 任务结果、Webhook、定时开的转述轮不占——用户没在等它,Esc 留给前台应用
-    var claimsEscape: Bool { coordinator.isActive || main.isAnsweringPerson || main.isCompacting }
+    var claimsEscape: Bool { coordinator.isActive || main.isAnsweringPerson || main.isCompacting || (extraEscClaim?() ?? false) }
 
     /// 忙闲一变就重算一次 Esc 占不占
     func refreshEscape() {
@@ -52,6 +61,15 @@ final class AgentCommands {
             let mainStuck = (main.isRunning && main.startedRunCount == runsAtInterrupt) || (compactingAtInterrupt && main.isCompacting)
             if coordinator.isStuck(since: sessionsAtInterrupt) || mainStuck { setEscape(false) }
         }
+    }
+
+    /// 全局 Esc 按下走这里(只有这一条路;停止钮、手机 Stop、Agent 键点按照常 `interruptAll`,不经这里):
+    /// 胶囊开着 → 已被接管(`escapeIntercept` 关胶囊回窗口),不打断;装填着指点工具 → 先卸下、不打断
+    /// (ADR-0019「Esc → 卸下」);都不占 → 打断(ADR-0024 4.4)
+    func escapePressed(unloadArmed: @MainActor () -> Bool) {
+        guard escapeIntercept?() != true else { return }
+        guard unloadArmed() != true else { return }
+        interruptAll()
     }
 
     /// 菜单「重新开始对话」(4.3 第 7 条):主 Agent 的账归档、另起一本;在跑时不做,提示先停止

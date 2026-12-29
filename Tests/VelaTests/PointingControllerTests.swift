@@ -17,12 +17,9 @@ struct PointingControllerTests {
         var onGesture: (@MainActor (PointingGesture) -> Void)?
         var onGestureBegan: (@MainActor () -> Void)?
         var onToolbarTap: (@MainActor (PointingTool) -> Void)?
-        var onSelectionRemove: (@MainActor (Int) -> Void)?
+        var onCapsuleClose: (@MainActor () -> Void)?
         var log: [String] = []
         var markers: [PointingMarker] = []
-        /// showSelected 过的整表(按先后):「已选」行的对拍用
-        var selections: [[PointingSelectionItem]] = []
-        private(set) var raiseToolbarCount = 0
 
         func begin(_ options: PointingBatchOptions) {
             log.append("begin(\(options.owner),toolbar=\(options.showsToolbar ? "on" : "off"),keys=\(options.enablesToolKeys ? "on" : "off"))")
@@ -57,15 +54,6 @@ struct PointingControllerTests {
         func remove(_ ordinal: Int) {
             log.append("remove(\(ordinal))")
             markers.removeAll { $0.ordinal == ordinal } // 真覆盖窗同款:记号与它的笔迹一并收
-        }
-
-        func showSelected(_ items: [PointingSelectionItem]) {
-            selections.append(items) // 整表历史留对拍;不进 log(开批、每处落定都会推,塞乱整表断言)
-        }
-
-        func raiseToolbar() {
-            log.append("raiseToolbar")
-            raiseToolbarCount += 1
         }
 
         func cancelGesture() { log.append("cancelGesture") }
@@ -359,26 +347,22 @@ struct PointingControllerTests {
         await controller.cancel(owner: 2)
     }
 
-    @Test("已选行:落定一处整表跟着长;工具栏的 x 撤掉一处,账、记号、整表、回话都走;钉不单独解")
-    func selectionRowTracksAndRemoves() async {
+    @Test("撤一处(指向块的 x 汇进来的):账、记号与笔迹都走;钉不单独解")
+    func removePointingRemovesAccountAndMarker() async {
         let surface = Surface()
         let probes = Probes()
         let controller = make(surface, Keys(), probes: probes)
-        var removed: [UInt64] = []
-        controller.onPointedRemoved = { owner, _ in removed.append(owner) }
         await controller.begin(.draft(owner: 1))
         surface.onToolbarTap?(.pin)
         surface.onGestureBegan?()
         surface.onGesture?(.pin(at))
-        await TestWaits.untilOnMain { surface.selections.last?.map(\.ordinal) == [1] }
-        #expect(surface.selections.last?.first?.summary == "button「删除」") // 摘要与指向块同款
-        // 工具栏「已选」行的 x(经接线进控制器):账、记号、整表、回话都走
-        surface.onSelectionRemove?(1)
+        await TestWaits.untilOnMain { surface.markers.count == 2 } // 没认出的先上屏,认出后换上有目标的
+        // 撤掉这一处:账、记号与笔迹都走;钉不单独解(到这件事做完一起放)
+        #expect(controller.remove(1, owner: 1))
         #expect(surface.markers.isEmpty && surface.log.contains("remove(1)"))
-        #expect(surface.selections.last?.isEmpty == true && removed == [1])
-        #expect(probes.dropped.isEmpty) // 钉不单独解:到这件事做完一起放
+        #expect(probes.dropped.isEmpty)
         _ = await controller.finish(owner: 1)
-        #expect(controller.remove(1, owner: 1) == false) // 收走的批不撤
+        #expect(controller.remove(1, owner: 1) == false) // 收走的批不撤;账已空,交出去是空的
         await controller.settle(owner: 1, handedOver: false) // 没交出去:钉当场放
         #expect(probes.dropped == [1])
     }
@@ -388,18 +372,16 @@ struct PointingControllerTests {
         let surface = Surface()
         let probes = Probes()
         let controller = make(surface, Keys(), probes: probes)
-        var removed: [UInt64] = []
-        controller.onPointedRemoved = { owner, _ in removed.append(owner) }
-        // 收音批装填图钉指一处:代号登记、钉挂着、「已选」行报来
+        // 收音批装填图钉指一处:代号登记、钉挂着
         await controller.begin(.voice(owner: 1))
         surface.onToolbarTap?(.pin)
         surface.onGestureBegan?()
         surface.onGesture?(.pin(at))
-        await TestWaits.untilOnMain { surface.selections.last?.map(\.ordinal) == [1] }
+        await TestWaits.untilOnMain { surface.markers.count == 2 }
         #expect(probes.begun == [1])
-        // 浮条把这一处 x 光:账空、记号清;钉不动(口径:撤不单独解)
-        surface.onSelectionRemove?(1)
-        #expect(surface.markers.isEmpty && surface.selections.last?.isEmpty == true && removed == [1])
+        // 把这一处 x 光:账空、记号清;钉不动(口径:撤不单独解)
+        #expect(controller.remove(1, owner: 1))
+        #expect(surface.markers.isEmpty)
         // 松手交出:finish 返回空,自己不退号(与「指了就交」同一条路);settle 的移交分支不再只看 ownsPins,
         // 账空按退号走——不然钉与批号没有再放的路径,活到重启
         let inputs = await controller.finish(owner: 1)
@@ -408,7 +390,7 @@ struct PointingControllerTests {
         #expect(probes.dropped == [1])
     }
 
-    @Test("已选行撤的是序号:查找在途时撤掉,落定后不收、记号不放")
+    @Test("撤的是序号:查找在途时撤掉,落定后不收、记号不放")
     func selectionRemoveDropsInFlightResult() async {
         @MainActor final class Tally { var resolved = 0 } // 查找放行的探针:等它 +1 再断言,不靠猜时序
         let tally = Tally()
@@ -428,12 +410,34 @@ struct PointingControllerTests {
         await gate.waitUntilWaiting()
         await TestWaits.untilOnMain { surface.markers.count == 1 } // 没认出的先上屏
         // 查找在途时撤掉这一处:落定后不收、记号不放
-        surface.onSelectionRemove?(1)
+        #expect(controller.remove(1, owner: 1))
         await gate.open()
         await TestWaits.untilOnMain { tally.resolved == 1 } // 查找真放行了
         #expect(reported.isEmpty && surface.markers.isEmpty) // 结果丢弃
         _ = await controller.finish(owner: 1)
         #expect(controller.remove(1, owner: 1) == false) // 账里已经没有它了
+    }
+
+    @Test("胶囊关掉(endArming):卸装填、收胶囊;批与屏上的记号留着,再进到同一批不动账")
+    func endArmingKeepsBatchForCapsule() async {
+        let surface = Surface()
+        let probes = Probes()
+        let controller = make(surface, Keys(), probes: probes)
+        await controller.begin(.draft(owner: 1))
+        surface.onToolbarTap?(.pin)
+        surface.onGestureBegan?()
+        surface.onGesture?(.pin(at))
+        await TestWaits.untilOnMain { surface.markers.count == 2 }
+        // 关胶囊:卸装填、收胶囊;批、记号、钉的归属标记都留着(发送或作废才清)
+        controller.endArming()
+        #expect(surface.loadedLog.last == "loaded=0" && surface.log.contains("toolbar.off"))
+        #expect(surface.markers.count == 2 && probes.begun == [1])
+        // 再点「指点」:进到同一批(同号幂等),批账不动、胶囊再浮出
+        await controller.begin(.draft(owner: 1))
+        #expect(surface.log.filter { $0.hasPrefix("begin(") } == ["begin(1,toolbar=on,keys=off)"]) // 没重开批
+        #expect(surface.log.contains("retake(1,toolbar=on,keys=off)"))
+        _ = await controller.finish(owner: 1)
+        #expect(probes.dropped.isEmpty) // 钉随批移交,不退
     }
 
     @Test("cancel 只作废这一批:在飞的查找作废、钉按归属放、记号清掉;别的批的钉与查找都不动")
