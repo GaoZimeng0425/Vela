@@ -138,6 +138,21 @@ public enum DesignTokens {
             /// colors.mac.viewer-scrim · rgba(0, 0, 0, 0.60)
             public static let viewerScrim = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 0.6)
 
+            /// colors.mac.glow-indigo · #6F7CFF
+            public static let glowIndigo = Color(.sRGB, red: 111 / 255, green: 124 / 255, blue: 255 / 255, opacity: 1.0)
+
+            /// colors.mac.glow-teal · #2BD9C8
+            public static let glowTeal = Color(.sRGB, red: 43 / 255, green: 217 / 255, blue: 200 / 255, opacity: 1.0)
+
+            /// colors.mac.glow-sky · #3FA9F5
+            public static let glowSky = Color(.sRGB, red: 63 / 255, green: 169 / 255, blue: 245 / 255, opacity: 1.0)
+
+            /// colors.mac.glow-rose · #FF5E8A
+            public static let glowRose = Color(.sRGB, red: 255 / 255, green: 94 / 255, blue: 138 / 255, opacity: 1.0)
+
+            /// colors.mac.glow-coral · #FF7A4D
+            public static let glowCoral = Color(.sRGB, red: 255 / 255, green: 122 / 255, blue: 77 / 255, opacity: 1.0)
+
         }
     }
 

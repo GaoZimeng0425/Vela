@@ -91,8 +91,9 @@ let package = Package(
         .target(name: "EventCore", dependencies: [.product(name: "GRDB", package: "GRDB.swift")]),
         // 任务看板(ADR-0024 4.6):叶子,只依赖 Foundation;事件以自己的值类型进来,节点适配器在组装根
         .target(name: "TaskBoard"),
-        // 主 Agent 的记忆(ADR-0024 4.9):叶子,只依赖 Foundation;~/.vela/memory/ 下的 Markdown,写入由组装根接线
-        .target(name: "Memory"),
+        // 主 Agent 的记忆(ADR-0024 4.9):~/.vela/memory/ 下的 Markdown,写入由组装根接线;
+        // 翻记录的全文检索索引也在这里(ADR-0053):一张 FTS5 表(GRDB,与事件库同一套)
+        .target(name: "Memory", dependencies: [.product(name: "GRDB", package: "GRDB.swift")]),
         // 密钥金库(ADR-0040):叶子,只依赖 Foundation 与 Security;统一存取密钥,发给模型的文本里只留引用
         .target(name: "SecretVault"),
         // MCP 客户端(ADR-0018、ADR-0022 第 1 条:自带进程与网络两块基座,自成模块):官方 swift-sdk + 自管 server 进程,

@@ -45,7 +45,7 @@ public enum ToolActivity {
         noticeStep: ("捎话", ["notice"]),
         "stop_task": ("停止任务", ["task_id"]),
         waitStep: ("在等", []),
-        "search_history": ("翻记录", ["query", "entry", "task_id", "from"]),
+        "search_history": ("翻记录", ["query", "kind", "entry", "task_id", "from"]),
         "save_note": ("记下", ["text", "delete"]),
         "load_skill": ("读技能", ["name"]),
         EventTools.send: ("发事件", []),
