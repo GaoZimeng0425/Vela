@@ -229,8 +229,10 @@ final class AppEnvironment: ObservableObject {
         self.frontmostTracker = frontmostTracker
         let screenCapturer = ScreenCaptureKitCapturer(frontmost: frontmostTracker.effectiveFrontmost)
         // 动作目标(ADR-0021 第 4 条 2026-12-14 改正):观察、find_control、确认门控、前台守卫、状态块里的前台
-        // 都经这一个解析——任务有目标就以它为准(不管 Vela 在不在前台),否则 Vela 以外最近在前台的应用
-        let actionTarget = ActionTarget(recent: frontmostTracker.effectiveFrontmost)
+        // 都经这一个解析——任务有目标就以它为准(不管 Vela 在不在前台),否则用户指的这批的应用(ADR-0051,
+        // PointingPins 钉一批时写),最后才是 Vela 以外最近在前台的应用
+        let pointedApp = PointedAppBox()
+        let actionTarget = ActionTarget(recent: frontmostTracker.effectiveFrontmost, pointed: { pointedApp.value })
         let snapshotter = AXSnapshotter(frontmost: frontmostTracker.effectiveFrontmost, target: actionTarget)
         self.snapshotter = snapshotter
         // 模型(ADR-0011 方案 B):决策 = 文本模型看 AX 观察;视觉 = look 工具按需看截图。
@@ -570,6 +572,12 @@ final class AppEnvironment: ObservableObject {
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
             approvals: approvals, sessions: sessions, mcp: mcp, plugins: plugins, upgrade: upgrade,
             releasePointing: { snapshotter.releasePointing($0) }, // 按批放:全收尾时 PointingPins 把已交出的批逐个放掉
+            pointedApp: pointedApp,
+            // 所指的应用(ADR-0051):按 ref 查元素属主的进程,还在运行才有
+            appOfRef: { ref in
+                guard let pid = snapshotter.element(for: ref)?.ownerPID else { return nil }
+                return FrontmostApp.live(pid: pid)
+            },
             clearScreenshots: { [pointingScreenshots] in pointingScreenshots.clear() }, archiver: memoryArchiver,
             power: PowerAssertionKeeper(asserting: IOKitPowerAssertion())))
         self.agents = agents
@@ -761,12 +769,13 @@ final class AppEnvironment: ObservableObject {
         agents.entries.sendTyped(text, attachments: attachments, said: said, altered: pathAltered)
     }
 
-    /// 打字那路带指向的交出次序(ADR-0049):先钉住这一批,再**同步**交出——`settle` 是 async 而发送链是同步的,
-    /// 「hold → 交出 → 事件进 hub」不能靠 Task 的调度顺序;截图槽在交出这一步落定,最后给正文。
-    /// 单独成一个函数:调用序有测试盯着
+    /// 打字那路带指向的交出次序(ADR-0049):先钉住这一批(记下所指的应用,ADR-0051),再**同步**交出——
+    /// `settle` 是 async 而发送链是同步的,「hold → 交出 → 事件进 hub」不能靠 Task 的调度顺序;
+    /// 截图槽在交出这一步落定,最后给正文。单独成一个函数:调用序有测试盯着
     @MainActor static func sendPointing(_ pointed: DraftPointingBatch, transcript: String,
                                         pins: PointingPins, pointing: PointingController) -> String {
-        pins.hold(owner: pointed.owner, pointedCount: pointed.inputs.count)
+        pins.hold(owner: pointed.owner, pointedCount: pointed.inputs.count,
+                  refs: pointed.inputs.compactMap { $0.target?.ref })
         pointing.settleNow(owner: pointed.owner, handedOver: true)
         return PointingMessage.render(transcript: transcript, pointed: pointed.inputs)
     }

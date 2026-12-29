@@ -17,21 +17,25 @@ public struct MainAgentInput: Sendable, Equatable {
     public let speaks: Bool
     /// 用户随这句话附上的文件。`text` 里不含列它们的那一段:那要等图存完才写得出
     public let attachments: [PreparedAttachment]
+    /// 这条输入带着「用户指了」(ADR-0051):入口只在带指向时给带指点的写法(`said`),开轮时据此叫醒观察
+    public let pointed: Bool
 
     public init(id: String, text: String, display: String, source: ChatFeed.Source, speaks: Bool,
-                attachments: [PreparedAttachment] = []) {
+                attachments: [PreparedAttachment] = [], pointed: Bool = false) {
         self.id = id
         self.text = text
         self.display = display
         self.source = source
         self.speaks = speaks
         self.attachments = attachments
+        self.pointed = pointed
     }
 
     /// 运行中来时进哪一格(4.4 第 1 条):人说的插队(next-step,下一个步边界读到),其余排队(next-turn,这一轮做完一条开一轮)
     public var target: InboxTarget { source.isPerson ? .nextStep : .nextTurn }
 
-    /// 用户的话(语音、打字或手机):入账写成「用户说」,`said` 是已带指点的写法(语音入口给;没有就只写原话)。
+    /// 用户的话(语音、打字或手机):入账写成「用户说」,`said` 是已带指点的写法(入口只在带指向时给,
+    /// ADR-0051:据此叫醒观察;没有就只写原话)。
     /// 说话时的选区按资料夹在后面(随机界符围栏,原文换行保留);选了却超过上限没带的,只记一句字数。
     /// 语音的回应念出来,打字与手机的只上屏(ADR-0036 第 3.4 节)。
     /// `skillNote`:用户在这句话里用 `$名字` 点名的 skill 那一段(ADR-0030,`skillHeader` 起头),接在「用户说」之后;
@@ -48,7 +52,8 @@ public struct MainAgentInput: Sendable, Equatable {
             body += "\n\(selectionHeader):选中了 \(omittedSelectionLength) 字,超过上限,没带上"
         }
         return MainAgentInput(id: id, text: EventInputLabel.render(source: source, title: id, body: body),
-                              display: transcript, source: source, speaks: source == .voice, attachments: attachments)
+                              display: transcript, source: source, speaks: source == .voice, attachments: attachments,
+                              pointed: said != nil)
     }
 
     /// 附件那一段的开头(消息列表回填时按它切掉,只显示原话)
@@ -547,6 +552,9 @@ public final class MainAgentRunner {
         let parts = await systemPrompt(for: profile, tools: tools)
         let screen = await beginScreen(for: profile)
         defer { endScreen(screen) }
+        // 这一批输入带着指向(ADR-0051):开轮就叫醒按需观察——第一条请求就带着「用户指了」的元素,
+        // 不占屏幕(真正动手时照旧在第一次动屏幕的工具上占)
+        if turnOpeners.values.contains(where: \.pointed) { await screen.requestObservation() }
         let loop = AgentLoop(model: model,
                              tools: executorChain(for: profile, tools: tools, screen: screen, session: session),
                              sensors: sensors(for: profile, screen: screen), systemParts: parts, maxSteps: maxSteps, inbox: inbox,

@@ -83,6 +83,8 @@ final class ScreenSession {
     private let report: @Sendable (ForegroundEvent) -> Void
     /// 这次运行用过屏幕了
     private(set) var used = false
+    /// 这一批输入带着指向、要求看一眼(ADR-0051):没占屏也让按需观察出列
+    private var requested = false
     /// 占用是这次运行占上的(任务池替它占的不算,由任务池放)
     private var acquired = false
     /// 开工时别人占着屏幕、任务态没清成:自己第一次占上时补清
@@ -103,7 +105,7 @@ final class ScreenSession {
     var observing: Bool {
         switch observation {
         case .never: false
-        case .onDemand: used
+        case .onDemand: used || requested
         // 别人占着屏幕时不采:采回来的是它正在操作的画面
         case .everyStep: occupancy.holder.map { $0.id == holder.id } ?? true
         }
@@ -131,6 +133,15 @@ final class ScreenSession {
         return nil
     }
 
+    /// 这一批输入带着指向(ADR-0051):叫醒按需观察——每步都采、第一条请求就带着「用户指了」的元素清单,
+    /// **不占屏幕**(不抢干活 Agent 的屏幕,真正动手时照旧走 `use()`)。任务态从现在起算,与第一次用到屏幕同款;
+    /// 只对按需看的起作用,已用过或已叫醒过的不重清
+    func requestObservation() async {
+        guard observation == .onDemand, !used, !requested else { return }
+        requested = true
+        await context?.beginNewConversation()
+    }
+
     /// 前台用完了就说一声;取走即清,可以多调几次
     func endForeground() {
         guard let ended = foreground.end() else { return }
@@ -139,6 +150,7 @@ final class ScreenSession {
 
     func end() {
         endForeground()
+        requested = false
         guard acquired else { return }
         acquired = false
         occupancy.release(id: holder.id)

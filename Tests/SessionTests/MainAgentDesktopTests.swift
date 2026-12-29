@@ -1,4 +1,5 @@
 import AgentCore
+import CoreGraphics
 import Foundation
 import ScreenContext
 import Speaker
@@ -323,5 +324,61 @@ struct MainAgentDesktopTests {
         #expect(AgentProfile.main.systemPrompt.contains(WorkerPrompts.operating))
         #expect(AgentProfile.desktop.systemPrompt.contains(WorkerPrompts.operating))
         #expect(AgentProfile.main.observesScreen == .onDemand && !AgentProfile.main.usesScreen)
+        // 指了就要能用(ADR-0051):钉住的 ref 直接用、没有指向可依才要求先看
+        #expect(AgentProfile.main.systemPrompt.contains("其中的 [eN] 是用户亲手钉的,就在你的元素表里"))
+        #expect(AgentProfile.main.systemPrompt.contains("没有「用户指了」可依、也还没看到屏幕时"))
+    }
+
+    // MARK: 带指向的输入叫醒观察(ADR-0051)
+
+    private func pointed(_ n: Int) -> MainAgentInput {
+        .person(id: "event:\(n)", source: .text, transcript: "点它", said: PointingMessage.render(transcript: "点它", pointed: [
+            PointingInput(tool: .pin, point: CGPoint(x: 1, y: 2),
+                          target: PointedElement(ref: "e1", role: "AXButton", label: "删除", appName: "备忘录")),
+        ]))
+    }
+
+    @Test("带指向的输入:开轮就叫醒观察,第一条请求就带着;不带指向的照旧不采")
+    func pointedInputWakesObservation() async {
+        let model = ControlledModel([ControlledModel.say("点了"), ControlledModel.say("也点了")])
+        let r = rig(model)
+        r.main.receive(pointed(1))
+        await settle(r.main)
+        #expect(r.sensor.observed == 1)
+        #expect(observations(model.requests[0]) == 1)
+        #expect(r.occupancy.holder == nil) // 叫醒不占屏
+        // end() 清掉:下一批带指向的照样再叫醒;不带指向的(闲聊)仍不采
+        r.main.receive(pointed(2))
+        await settle(r.main)
+        #expect(r.sensor.observed == 2)
+        r.main.receive(typed(3))
+        await settle(r.main)
+        #expect(r.sensor.observed == 2)
+    }
+
+    @Test("叫醒只对按需观察起作用:不占屏;收尾回假;.never、.everyStep 不受影响")
+    func requestObservationWakesOnDemandOnly() async {
+        let occupancy = ScreenOccupancy()
+        let screen = ScreenSession(holder: .init(id: "main", label: ForegroundEvent.mainAgent), occupancy: occupancy,
+                                   observation: .onDemand, context: ContextState())
+        let sensor = OnDemandSensor(inner: CountingSensor(), screen: screen)
+        #expect(await !sensor.isDue())
+        await screen.requestObservation()
+        #expect(await sensor.isDue())
+        #expect(occupancy.holder == nil) // 没占屏
+        screen.end()
+        #expect(await !sensor.isDue())
+
+        let never = ScreenSession(holder: .init(id: "main", label: "主"), occupancy: ScreenOccupancy(),
+                                  observation: .never, context: nil)
+        await never.requestObservation()
+        #expect(await !OnDemandSensor(inner: CountingSensor(), screen: never).isDue())
+
+        let everyStep = ScreenSession(holder: .init(id: "main", label: "主"), occupancy: ScreenOccupancy(),
+                                      observation: .everyStep, context: nil)
+        let everyStepSensor = OnDemandSensor(inner: CountingSensor(), screen: everyStep)
+        #expect(await everyStepSensor.isDue())
+        await everyStep.requestObservation()
+        #expect(await everyStepSensor.isDue()) // 本来就看,不多采也不占
     }
 }
