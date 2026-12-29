@@ -105,6 +105,16 @@ final class PointingOverlayView: NSView {
         needsDisplay = true
     }
 
+    /// 撤掉一处指向(ADR-0049 真机反馈「已选」行的 x):它的轮廓(圈的轨迹、截过的框)一并收走
+    func drop(gesture: PointingGesture) {
+        switch gesture {
+        case .lasso(let loop): finishedLoops.removeAll { $0.points == loop }
+        case .screenshot(let rect): finishedFrames.removeAll { $0.rect == rect }
+        case .pin, .screenshotWindow: break // 没有轮廓可收
+        }
+        needsDisplay = true
+    }
+
     /// 测试与核对用:屏上笔迹的归属(画完的圈与截过的框)
     var inkOwners: [UInt64] { finishedLoops.map(\.owner) + finishedFrames.map(\.owner) }
 

@@ -89,7 +89,7 @@ public final class UtteranceCapture: SessionMode {
         // 每场收音领一个新的批号,收音开始才开批(浮窗这时已选好屏,工具栏跟得上它);
         // 这一场攒下的指点随这句话一起交出去
         let owner = nextOwner()
-        await pointing?.begin(.init(owner: owner, chrome: true))
+        await pointing?.begin(.voice(owner: owner))
         await release.wait()
         let released = ContinuousClock.now
         // 作废的那一场(Esc / 点按 / 被抢占):指点只卸不收

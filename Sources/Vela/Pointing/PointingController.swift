@@ -36,7 +36,10 @@ final class PointingController: PointingCollecting {
         /// 已登记过代号(这一批的第一处指点之前登记;没指过的批不占号)
         var ownsPins = false
         var inputs: [(order: Int, input: PointingInput)] = []
-        var pending: [Task<Void, Never>] = []
+        /// 在途的查找,带它的序号:「已选」行的 x 撤在途的那一笔时认得出
+        var pending: [(order: Int, task: Task<Void, Never>)] = []
+        /// 被撤掉的序号(工具栏「已选」行、指向块的 x):在途的查找落定后不再收
+        var removed: Set<Int> = []
     }
 
     private let surface: any PointingSurfacing
@@ -59,6 +62,10 @@ final class PointingController: PointingCollecting {
         surface.onGestureBegan = { [weak self] in self?.gestureBegan() }
         surface.onGesture = { [weak self] in self?.gestureDone($0) }
         surface.onToolbarTap = { [weak self] in self?.toolbarTapped($0) }
+        surface.onSelectionRemove = { [weak self] ordinal in
+            guard let self, let owner = target else { return }
+            remove(ordinal, owner: owner) // 工具栏「已选」行的 x:撤装填态那一批的这一处
+        }
         keys.onDown = { [weak self] in self?.keyDown($0) }
         keys.onUp = { [weak self] in self?.keyUp($0) }
     }
@@ -71,13 +78,34 @@ final class PointingController: PointingCollecting {
     // MARK: - PointingCollecting
 
     func begin(_ options: PointingBatchOptions) async {
+        beginNow(options)
+    }
+
+    /// 同步的开批(ADR-0049):`begin` 的身子本就没有挂起点,照 `cancelNow` / `handOverNow` 的先例抽出来,
+    /// 对话窗口的入口同步用——开批完才装填,连点两件工具时后点的同步调用必然后到、覆盖先点的
+    func beginNow(_ options: PointingBatchOptions) {
         target = options.owner
-        loader.reset() // 接手装填态:上一批装着的工具不带过来
+        loader.reset() // 接手装填态:上一批(或接走过装填的那批)装着的工具不带过来
         onArmedChanged?(options.owner, nil) // 装填态跟着换主:对话框那路靠它把按钮退回未装填
-        batches[options.owner] = Batch()
-        screenshots?.clear() // 上一批的图没人取(没引发观察):清掉,不带进这一批
-        surface.begin(options)
-        keys.setActive(options.chrome)
+        if batches[options.owner]?.collecting == true {
+            // 同一批还开着(对话窗口换工具、装填态被按住说话接走后的夺回):批账到这为止——
+            // 攒下的指向、钉的归属标记、在途的查找、屏上属于它的记号都不动;
+            // 也不调 surface.begin(真覆盖窗的 begin 会清屏上全部记号,会把这一批的抹掉)。
+            // 工具栏跟着装填态切到这一批的锚旁
+            surface.retakeArm(options)
+        } else {
+            batches[options.owner] = Batch()
+            screenshots?.clear() // 上一批的图没人取(没引发观察):清掉,不带进这一批
+            surface.begin(options)
+        }
+        publishSelections(of: options.owner) // 「已选」行换成这一批的
+        keys.setActive(options.enablesToolKeys)
+    }
+
+    /// 装填态正归这一批(target 就是它;卸了装填但批还开着也算):对话窗口换工具据此走「直接换装」,
+    /// 不再 begin(ADR-0049)
+    func holdsArming(_ owner: UInt64) -> Bool {
+        target == owner
     }
 
     func finish(owner: UInt64) async -> [PointingInput] {
@@ -92,11 +120,11 @@ final class PointingController: PointingCollecting {
             keys.setActive(false)
             onArmedChanged?(nil, nil) // 装填态跟着这一批收走
         }
-        // 在途的查找各带预算;等它们落定,这一批的指点才齐(收集还开着,落定的照收)
+        // 在途的查找各带预算;等它们落定,这一批的指点才齐(收集还开着,落定的照收;撤掉的序号不收)
         let waiting = batch.pending
         batch.pending = []
         batches[owner] = batch
-        for task in waiting { await task.value }
+        for entry in waiting { await entry.task.value }
         batch = batches[owner] ?? batch // 等待期间落定的查找已记进账,重取一遍
         batch.collecting = false
         batches[owner] = batch
@@ -147,7 +175,8 @@ final class PointingController: PointingCollecting {
             loader.reset()
             surface.cancelGesture() // 先作废在飞的那一笔,再卸装填
             surface.setLoaded(nil)
-            keys.setActive(false)
+            surface.endToolbar() // 装填态跟着这一批交出:浮条收起(不收的话挂着已交出批的「已选」残行,按钮全是死的)
+            keys.setActive(false) // 只在装填态归这一批时才走到(录音那路的工具键归录音批,上面守卫挡着)
             onArmedChanged?(nil, nil) // 装填态跟着这一批交出
         }
         settleNow(owner: owner, handedOver: true)
@@ -165,11 +194,14 @@ final class PointingController: PointingCollecting {
             if let jpeg = batch.inputs.sorted(by: { $0.order < $1.order }).compactMap(\.input.imageJPEG).last {
                 screenshots?.publish(jpeg)
             }
-            if batch.ownsPins {
+            // 移交要账里真有指向:指了又被浮条的 x 撤光的批账空(ownsPins 还挂着),正文里没有「用户指了」,
+            // 没人会按 ref 认领这些钉——只看 ownsPins 的话钉与批号没人放,活到重启(评审第三轮)。账空按退号走,
+            // 与 `handOverNow` / `cancelNow` 的空账语义对齐
+            if batch.ownsPins, !batch.inputs.isEmpty {
                 // 有指点的批:钉住的元素归组装层管,按批移交,放不放由 PointingPins 按归属定,这里不碰
                 // (代号还活到 PointingPins 放它,在途没有——finish 已等完)
             } else {
-                resolver.drop(owner) // 没指过(或只截了图):这一批不再需要钉,当场退号
+                resolver.drop(owner) // 没指过、只截了图、或指了又全部撤光:这一批不再需要钉,当场退号
             }
         } else {
             resolver.drop(owner) // 没交出去:当场放掉,不留到下一批
@@ -192,7 +224,7 @@ final class PointingController: PointingCollecting {
     // MARK: - 装填的三路(工具栏、工具键、对话窗口的入口)
 
     /// 装填一件工具(ADR-0049):对话窗口那路的入口。装填、换工具、卸下由装填状态机决定,与工具栏点按同一路;
-    /// 开批(`begin`)之后才有效。圈选画完一圈、截图截完一张自动卸下,`onArmedChanged` 跟着报
+    /// 开批(`begin`)之后才有效。装填做完手势不自动卸(2026-12-29 用户定,可以连续使用),`onArmedChanged` 跟着报
     func arm(_ tool: PointingTool) {
         guard target != nil else { return }
         loader.toolbarTapped(tool)
@@ -247,29 +279,66 @@ final class PointingController: PointingCollecting {
             resolver.begin(owner) // 第一处要查元素的指点之前才登记代号(原来 prepare 的时机):
             // 没指过的批、只截了图的批都不占号——代号只有查找落表守卫用,截图不查元素
         }
-        batch.pending.append(Task {
+        batch.pending.append((order, Task {
             let resolved = await resolver.resolve(gesture, owner) // generation 传的就是这批的 owner
             self.settled(owner, order, gesture, resolved)
-        })
+        }))
         batches[owner] = batch
     }
 
     private func settled(_ owner: UInt64, _ order: Int, _ gesture: PointingGesture, _ resolved: ResolvedPointing) {
-        // 作废的批(账已摘走)、已经收走的批(收集关了):结果到了也不收,记号也不放,也不报
-        guard var batch = batches[owner], batch.collecting else { return }
+        // 作废的批(账已摘走)、已经收走的批(收集关了):结果到了也不收,记号也不放,也不报;
+        // 被撤掉的序号(查找在途时那一处被 x 掉了):同样不收
+        guard var batch = batches[owner], batch.collecting, !batch.removed.contains(order) else { return }
         let input = PointingInput(tool: gesture.tool, point: resolved.point, target: resolved.target,
                                   region: resolved.region, imageJPEG: resolved.imageJPEG)
         batch.inputs.append((order, input))
         batches[owner] = batch
         surface.show(marker: PointingMarker(owner: owner, ordinal: order, gesture: gesture, target: resolved.target))
-        onPointed?(owner, input)
+        onPointed?(owner, order, input)
+        publishSelections(of: owner)
+    }
+
+    // MARK: - 已选(ADR-0049 真机反馈:每一处指向都能单独取消)
+
+    /// 每一处指向撤掉后报一次(对话窗口那路订阅它,把对应的指向块从草稿里去掉;按住说话那路没有草稿,不订阅)。
+    /// 撤的入口两处:工具栏「已选」行的 x、输入卡片指向块的 x(汇到 `remove`,撤成才报)
+    var onPointedRemoved: (@MainActor (_ owner: UInt64, _ order: Int) -> Void)?
+
+    /// 撤掉这一批里的一处:从账里去掉、清它的记号与笔迹。钉不单独解(到这件事做完一起放,ADR-0049 的口径);
+    /// 在途的那一笔也认(撤了之后落定不收)。撤成了返回 true
+    @discardableResult
+    func remove(_ ordinal: Int, owner: UInt64) -> Bool {
+        guard var batch = batches[owner], batch.collecting else { return false }
+        let inAccount = batch.inputs.contains(where: { $0.order == ordinal })
+        guard inAccount || batch.pending.contains(where: { $0.order == ordinal }) else { return false }
+        batch.inputs.removeAll { $0.order == ordinal }
+        batch.removed.insert(ordinal) // 在途的那一笔落定后也不再收
+        batches[owner] = batch
+        surface.remove(ordinal)
+        publishSelections(of: owner)
+        onPointedRemoved?(owner, ordinal)
+        return true
+    }
+
+    /// 工具栏「已选」行换成这一批攒下的指向(装填态归谁就报谁;按序号先后)
+    private func publishSelections(of owner: UInt64) {
+        let items = (batches[owner]?.inputs ?? []).sorted { $0.order < $1.order }
+            .map { PointingSelectionItem(ordinal: $0.order, summary: PointingChip.summary(of: $0.input)) }
+        surface.showSelected(items)
+    }
+
+    /// 工具栏再置前一次(ADR-0049 真机反馈):对话窗口装填中临时提到浮窗级,同一层里后置前者在上面,
+    /// 提层之后要把工具栏再带上,浮条上的按钮才点得到
+    func raiseToolbar() {
+        surface.raiseToolbar()
     }
 
     // MARK: - 落定上报
 
-    /// 每一处指向的查找落定后报一次(对话窗口那路订阅它,把认出的元素即时挂进正在组织的输入);
+    /// 每一处指向的查找落定后报一次,带序号(屏上记号的那个数;对话窗口那路订阅它,把认出的元素即时挂进正在组织的输入);
     /// 按住说话那路不订阅,继续用 `finish(owner:)` 的返回值
-    var onPointed: (@MainActor (_ owner: UInt64, _ input: PointingInput) -> Void)?
+    var onPointed: (@MainActor (_ owner: UInt64, _ order: Int, _ input: PointingInput) -> Void)?
 
     /// 装填态变化:装填归哪一批、装填着什么工具(nil = 没装填)。对话窗口靠它刷新按钮的「正选中着」与临时层级;
     /// 按住说话那路的工具键装填也会触发,所以要带 owner(ADR-0049)

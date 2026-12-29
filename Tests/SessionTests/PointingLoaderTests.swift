@@ -2,7 +2,7 @@ import Testing
 @testable import Session
 
 /// 装填(ADR-0019 第 2、3 条):没装填时鼠标全穿透;工具栏按钮粘住、工具键按住期间;
-/// 手势做完、Esc、会话结束时各自怎么卸。纯状态,不碰窗口
+/// 手势做完不卸(用一次不消失,可以连着用,ADR-0049),Esc、会话结束时各自怎么卸。纯状态,不碰窗口
 @Suite("PointingLoader", .timeLimit(.minutes(1)))
 struct PointingLoaderTests {
     @Test("一开始没装填")
@@ -65,14 +65,14 @@ struct PointingLoaderTests {
         #expect(loader.loaded == PointingLoader.Loaded(tool: .pin, source: .key))
     }
 
-    @Test("圈选画完就卸:按着的工具键也算卸了(键还按着,之后松开无事发生);只卸圈选,同时按着的图钉还在")
-    func lassoUnloadsWhenDone() {
+    @Test("圈选画完不卸(用一次不消失,可以连着用):工具键还按着就还装填着,松手才卸;同时按着的图钉等圈选松开才回来")
+    func lassoStaysLoaded() {
         var loader = PointingLoader()
         loader.keyDown(.lasso)
         let byKey = loader.gestureBegan()
         #expect(byKey)
         loader.gestureEnded(with: .lasso)
-        #expect(loader.loaded == nil)
+        #expect(loader.loaded == PointingLoader.Loaded(tool: .lasso, source: .key) && !loader.gesturing)
         loader.keyUp(.lasso)
         #expect(loader.loaded == nil)
 
@@ -80,24 +80,32 @@ struct PointingLoaderTests {
         let byToolbar = loader.gestureBegan()
         #expect(byToolbar)
         loader.gestureEnded(with: .lasso)
-        #expect(loader.loaded == nil && loader.sticky == nil)
+        #expect(loader.loaded == PointingLoader.Loaded(tool: .lasso, source: .toolbar) && loader.sticky == .lasso)
+        // 紧接着再画一圈:手势开得起来,做完还装填着
+        let again = loader.gestureBegan()
+        #expect(again)
+        loader.gestureEnded(with: .lasso)
+        #expect(loader.loaded == PointingLoader.Loaded(tool: .lasso, source: .toolbar))
 
         loader.keyDown(.pin)
         loader.keyDown(.lasso)
         let besidePin = loader.gestureBegan()
         #expect(besidePin)
         loader.gestureEnded(with: .lasso)
+        // 两个键都还按着:后按的圈选还装填着;松开圈选才回到图钉
+        #expect(loader.loaded == PointingLoader.Loaded(tool: .lasso, source: .key))
+        loader.keyUp(.lasso)
         #expect(loader.loaded == PointingLoader.Loaded(tool: .pin, source: .key))
     }
 
-    @Test("截图截完就卸(与圈选同口径):按着的键也算卸了;只卸截图,同时按着的图钉还在")
-    func screenshotUnloadsWhenDone() {
+    @Test("截图截完不卸(与圈选同口径):工具键还按着就还装填着,松手才卸;同时按着的图钉等截图松开才回来")
+    func screenshotStaysLoaded() {
         var loader = PointingLoader()
         loader.keyDown(.screenshot)
         let byKey = loader.gestureBegan()
         #expect(byKey)
         loader.gestureEnded(with: .screenshot)
-        #expect(loader.loaded == nil)
+        #expect(loader.loaded == PointingLoader.Loaded(tool: .screenshot, source: .key) && !loader.gesturing)
         loader.keyUp(.screenshot)
         #expect(loader.loaded == nil)
 
@@ -105,13 +113,21 @@ struct PointingLoaderTests {
         let byToolbar = loader.gestureBegan()
         #expect(byToolbar)
         loader.gestureEnded(with: .screenshot)
-        #expect(loader.loaded == nil && loader.sticky == nil)
+        #expect(loader.loaded == PointingLoader.Loaded(tool: .screenshot, source: .toolbar) && loader.sticky == .screenshot)
+        // 紧接着再截一张:手势开得起来,做完还装填着
+        let again = loader.gestureBegan()
+        #expect(again)
+        loader.gestureEnded(with: .screenshot)
+        #expect(loader.loaded == PointingLoader.Loaded(tool: .screenshot, source: .toolbar))
 
         loader.keyDown(.pin)
         loader.keyDown(.screenshot)
         let besidePin = loader.gestureBegan()
         #expect(besidePin)
         loader.gestureEnded(with: .screenshot)
+        // 两个键都还按着:后按的截图还装填着;松开截图才回到图钉
+        #expect(loader.loaded == PointingLoader.Loaded(tool: .screenshot, source: .key))
+        loader.keyUp(.screenshot)
         #expect(loader.loaded == PointingLoader.Loaded(tool: .pin, source: .key))
     }
 
