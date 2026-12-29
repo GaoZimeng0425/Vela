@@ -201,7 +201,7 @@ struct MemoryHistoryToolsTests {
         // 多个词、kind=ledger 只看原文:原文行带日期与摘要
         let ledger = try await search(tools, ["query": "周报 老王", "kind": "ledger"])
         let ledgerLines = ledger.split(separator: "\n").map(String.init)
-        #expect(ledgerLines.count == 1)
+        try #require(ledgerLines.count == 1)
         #expect(ledgerLines[0].hasPrefix("原文 · ") && ledgerLines[0].contains("周报发到群里"))
         // 不带 kind:此时还只有原文一条命中(记忆里没有「周报」)
         let onlyLedger = try await search(tools, ["query": "周报"])
