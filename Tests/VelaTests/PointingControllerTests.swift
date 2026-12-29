@@ -383,6 +383,31 @@ struct PointingControllerTests {
         #expect(probes.dropped == [1])
     }
 
+    @Test("撤光之后再交出:账空不算移交,钉与批号当场退(不留到重启)")
+    func emptyAfterRemovalDropsOnHandOver() async {
+        let surface = Surface()
+        let probes = Probes()
+        let controller = make(surface, Keys(), probes: probes)
+        var removed: [UInt64] = []
+        controller.onPointedRemoved = { owner, _ in removed.append(owner) }
+        // 收音批装填图钉指一处:代号登记、钉挂着、「已选」行报来
+        await controller.begin(.voice(owner: 1))
+        surface.onToolbarTap?(.pin)
+        surface.onGestureBegan?()
+        surface.onGesture?(.pin(at))
+        await TestWaits.untilOnMain { surface.selections.last?.map(\.ordinal) == [1] }
+        #expect(probes.begun == [1])
+        // 浮条把这一处 x 光:账空、记号清;钉不动(口径:撤不单独解)
+        surface.onSelectionRemove?(1)
+        #expect(surface.markers.isEmpty && surface.selections.last?.isEmpty == true && removed == [1])
+        // 松手交出:finish 返回空,自己不退号(与「指了就交」同一条路);settle 的移交分支不再只看 ownsPins,
+        // 账空按退号走——不然钉与批号没有再放的路径,活到重启
+        let inputs = await controller.finish(owner: 1)
+        #expect(inputs.isEmpty && probes.dropped.isEmpty)
+        await controller.settle(owner: 1, handedOver: true)
+        #expect(probes.dropped == [1])
+    }
+
     @Test("已选行撤的是序号:查找在途时撤掉,落定后不收、记号不放")
     func selectionRemoveDropsInFlightResult() async {
         @MainActor final class Tally { var resolved = 0 } // 查找放行的探针:等它 +1 再断言,不靠猜时序

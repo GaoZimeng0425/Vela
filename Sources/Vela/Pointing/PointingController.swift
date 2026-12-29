@@ -175,7 +175,8 @@ final class PointingController: PointingCollecting {
             loader.reset()
             surface.cancelGesture() // 先作废在飞的那一笔,再卸装填
             surface.setLoaded(nil)
-            keys.setActive(false)
+            surface.endToolbar() // 装填态跟着这一批交出:浮条收起(不收的话挂着已交出批的「已选」残行,按钮全是死的)
+            keys.setActive(false) // 只在装填态归这一批时才走到(录音那路的工具键归录音批,上面守卫挡着)
             onArmedChanged?(nil, nil) // 装填态跟着这一批交出
         }
         settleNow(owner: owner, handedOver: true)
@@ -193,11 +194,14 @@ final class PointingController: PointingCollecting {
             if let jpeg = batch.inputs.sorted(by: { $0.order < $1.order }).compactMap(\.input.imageJPEG).last {
                 screenshots?.publish(jpeg)
             }
-            if batch.ownsPins {
+            // 移交要账里真有指向:指了又被浮条的 x 撤光的批账空(ownsPins 还挂着),正文里没有「用户指了」,
+            // 没人会按 ref 认领这些钉——只看 ownsPins 的话钉与批号没人放,活到重启(评审第三轮)。账空按退号走,
+            // 与 `handOverNow` / `cancelNow` 的空账语义对齐
+            if batch.ownsPins, !batch.inputs.isEmpty {
                 // 有指点的批:钉住的元素归组装层管,按批移交,放不放由 PointingPins 按归属定,这里不碰
                 // (代号还活到 PointingPins 放它,在途没有——finish 已等完)
             } else {
-                resolver.drop(owner) // 没指过(或只截了图):这一批不再需要钉,当场退号
+                resolver.drop(owner) // 没指过、只截了图、或指了又全部撤光:这一批不再需要钉,当场退号
             }
         } else {
             resolver.drop(owner) // 没交出去:当场放掉,不留到下一批
