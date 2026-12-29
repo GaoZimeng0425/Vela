@@ -133,6 +133,22 @@ struct AttachmentInterruptTests {
         #expect(ready.map(\.isLink) == [true, true])
     }
 
+    @Test("系统共用的后台线程池被占满时读图照常:转码不排那张池子")
+    func imageLoadSurvivesExhaustedGlobalPool() async throws {
+        let box = try AttachmentSandbox(name: "pool-\(UUID().uuidString.prefix(8))")
+        defer { box.clear() }
+        let picture = try box.file("a.png", AttachmentSandbox.image())
+        // 在全局队列上用信号量占住 64 个线程(本机实测池子上限;上限更高的机器上这条照样过,只是不再卡这条路)。
+        // 2026-12-29 全量门禁就是这样红的:几十个子进程同时被等退出把池子占满,读图排不上,落成「读得太久」
+        let gate = DispatchSemaphore(value: 0)
+        for _ in 0..<64 { DispatchQueue.global(qos: .utility).async { gate.wait() } }
+        defer { for _ in 0..<64 { gate.signal() } }
+        try await Task.sleep(for: .seconds(1)) // 等它们各自进入等待(全量并行、机器吃紧时线程起得慢)
+        let attachment = InputAttachment(path: picture.path, name: "a.png", kind: .image)
+        let ready = await MainAgentPort.prepared([attachment], converting: true, deadline: .seconds(3), linkRoot: box.store.root)
+        #expect(ready.first?.jpeg != nil, "池子被占满时读图还是超时:\(ready.first?.problem ?? "没有结果")")
+    }
+
     @Test("应用包与指向文件夹的链接添加时记成文件夹(发送前不再查盘,靠这个种类不建链接)")
     func packagesAreFolders() async throws {
         let box = try AttachmentSandbox(name: "int-\(UUID().uuidString.prefix(8))")

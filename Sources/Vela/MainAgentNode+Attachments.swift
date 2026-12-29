@@ -26,7 +26,7 @@ extension MainAgentPort {
 
     /// 备好一句话的附件:认链接、把图转成 JPEG。`converting` 为假(重投的、上次进程留下的)什么都不读。
     ///
-    /// 读盘放在后台线程上挨个做,不并行:解码时整张进内存,几张大图一起解能占到几个 GB。整句有总时限:掉线的网络盘上
+    /// 读盘放在一条自己的后台线程上挨个做,不并行:解码时整张进内存,几张大图一起解能占到几个 GB。整句有总时限:掉线的网络盘上
     /// 读图可能永远不返回,同步读取又取消不掉,所以到点由等的一方先走,没读完的写明读得太久
     static func prepared(_ attachments: [InputAttachment], converting: Bool, deadline: Duration = .seconds(30),
                          linkRoot: URL = AttachmentStore.standard.root,
@@ -37,7 +37,10 @@ extension MainAgentPort {
             $0.hasPrefix(linkRoot.path + "/") && (try? FileManager.default.destinationOfSymbolicLink(atPath: $0)) != nil
         })
         let (stream, continuation) = AsyncStream.makeStream(of: (Int, PreparedAttachment).self)
-        DispatchQueue.global(qos: .userInitiated).async {
+        // 不排系统共用的后台线程池(DispatchQueue.global):池子有上限(本机实测 64 个线程),别的原地等待把它占满时
+        // (2026-12-29 全量测试里几十个子进程同时被等退出),排在上面的活一直轮不到,读图只能等到时限、落成「读得太久」。
+        // 这里本来就是「可能永远不返回、取消不掉」的同步读盘,占着共享的线程不合算;自己起一条线程,读完为止
+        let reader = Thread {
             var budget = ImageBudget()
             for (index, attachment) in attachments.enumerated() {
                 // 等的一方已经走了:后面的不再读
@@ -45,6 +48,9 @@ extension MainAgentPort {
             }
             continuation.finish()
         }
+        reader.name = "vela.attachment-images"
+        reader.qualityOfService = .userInitiated
+        reader.start()
         let timer = Task {
             try? await Task.sleep(for: deadline)
             continuation.finish()
