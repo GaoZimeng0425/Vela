@@ -156,4 +156,54 @@ struct SearchIndexTests {
         #expect(hits.map(\.raw) == ["占位符 密钥 \(SecretRedactor.placeholder)"])
         #expect(!hits[0].raw.contains("Hunter22abc") && !hits[0].raw.contains(secret))
     }
+
+    @Test("rebuild 给 nil 的源不记账:再对账时重新尝试,旧行沿用")
+    func unreadableSourceNotRecorded() async throws {
+        let url = fileURL("unreadable")
+        let index = try SearchIndex(url: url)
+        // a 读不出(不记账),b 正常;再对账时 a 恢复了(mtime 变)→ 重建出来
+        try await index.reconcile([SearchSource(key: "a", modified: 1, size: 1), SearchSource(key: "b", modified: 1, size: 1)]) { key in
+            key == "a" ? nil : [self.document("乙的周报")]
+        }
+        #expect(try index.search(terms: ["周报"], between: .distantPast, and: .distantFuture).map(\.raw) == ["乙的周报"])
+        try await index.reconcile([SearchSource(key: "a", modified: 2, size: 2), SearchSource(key: "b", modified: 1, size: 1)]) { key in
+            key == "a" ? [self.document("甲的周报")] : [self.document("乙的周报")]
+        }
+        #expect(try index.search(terms: ["周报"], between: .distantPast, and: .distantFuture).count == 2)
+    }
+
+    @Test("对账响应取消:取消就停,下一源不开始,已做完的照常落账")
+    func reconcileStopsWhenCancelled() async throws {
+        let index = try SearchIndex()
+        let counter = Counter()
+        let sources = [SearchSource(key: "a", modified: 1, size: 1), SearchSource(key: "b", modified: 1, size: 1)]
+        let task = Task {
+            try await index.reconcile(sources) { key in
+                counter.hit(key)
+                if key == "a" { try? await Task.sleep(nanoseconds: 50_000_000) } // 给测试一个确定的取消窗口
+                return [self.document("甲的周报")]
+            }
+        }
+        // 等第一源建完(上限 2 秒)再取消:第二源不开始(a 正在处理中的落账可能被取消打断,不再往 b 走)
+        for _ in 0..<200 where counter.count("a") == 0 { try await Task.sleep(nanoseconds: 10_000_000) }
+        task.cancel()
+        _ = try? await task.value
+        #expect(counter.count("a") == 1 && counter.count("b") == 0)
+    }
+
+    @Test("索引库文件 0600:主文件与伴生 -wal/-shm 都收紧(与记忆、会话记录同一口径)")
+    func indexFilesAreOwnerOnly() async throws {
+        let url = fileURL("perms")
+        let index = try SearchIndex(url: url)
+        let permissions: (String) -> Int? = { path in
+            ((try? FileManager.default.attributesOfItem(atPath: path))?[.posixPermissions] as? NSNumber)?.intValue
+        }
+        #expect(permissions(url.path) == 0o600)
+        try await index.reconcile([SearchSource(key: "a", modified: 1, size: 1)]) { (_: String) -> [SearchDocument]? in
+            [self.document("甲的周报")]
+        }
+        for suffix in ["", "-wal", "-shm"] where FileManager.default.fileExists(atPath: url.path + suffix) {
+            #expect(permissions(url.path + suffix) == 0o600)
+        }
+    }
 }

@@ -188,7 +188,7 @@ struct MemoryHistoryToolsTests {
         try store.archiveTask(TaskArchive(taskID: "t-clean", kind: "files", instruction: "清理桌面截图,别动别的",
                                           outcome: .completed, endedAt: Date()))
         try await writeDialogue(sessions, id: "20261229-100000-aaaaaa", said: "老王让我把周报发到群里")
-        let tools = makeTools(store: store, sessions: sessions, history: try makeHistory(store, sessions))
+        let tools = makeTools(store: store, sessions: sessions, history: makeHistory(store, sessions))
 
         let text = try await search(tools, ["query": "清理"])
         let lines = text.split(separator: "\n").map(String.init)
@@ -245,7 +245,7 @@ struct MemoryHistoryToolsTests {
     func indexFollowsDisk() async throws {
         let store = MemoryStore(directory: temp("follow"), makeSuffix: { "abcdef" })
         let sessions = try AgentSessions(root: temp("follow-j")) { _ in }
-        let history = try makeHistory(store, sessions)
+        let history = makeHistory(store, sessions)
         let tools = makeTools(store: store, sessions: sessions, history: history)
         // 第一搜:没有记忆,查无
         #expect(try await search(tools, ["query": "周报"]).hasPrefix("查无"))
@@ -260,10 +260,66 @@ struct MemoryHistoryToolsTests {
         var data = try Data(contentsOf: indexURL)
         if let wal = try? Data(contentsOf: URL(fileURLWithPath: indexURL.path + "-wal")) { data += wal }
         #expect(!String(decoding: data, as: UTF8.self).contains("Hunter22abc"))
-        // 删掉索引文件:下一次搜索自动重建,结果跟上
+        // 只删主文件、搁一份假的 -wal 在那:下一次搜索重开,伴生被清掉(不被旧伴生回放复活旧行),结果跟上
         try FileManager.default.removeItem(at: indexURL)
+        let walURL = URL(fileURLWithPath: indexURL.path + "-wal")
+        try Data("garbage".utf8).write(to: walURL)
         let rebuilt = try await search(tools, ["query": "周报格式"])
         #expect(rebuilt.contains("记忆 · n-abcdef"))
+        #expect((try? String(contentsOf: walURL, encoding: .utf8)) != "garbage")
+    }
+
+    @Test("活会话的内存原文不进索引:取料先抹,索引文件(含 -wal/-shm)里读不到原串")
+    func liveSessionRawNeverHitsIndex() async throws {
+        let store = MemoryStore(directory: temp("live"), makeSuffix: { "abcdef" })
+        // 会话接上真实的抹除器(与落盘同一套规则):活会话的内存原文只有经 redacted 才出得来
+        let sessions = try AgentSessions(root: temp("live-j"), warnings: { _ in }, textRedactor: SecretRedactor.redact)
+        let history = makeHistory(store, sessions)
+        let tools = makeTools(store: store, sessions: sessions, history: history)
+        // 一场活着的对话:原话只在内存日志里(不抹),与线上当前这场一样;不 flush、不 retire
+        let session = try sessions.store.create("20261229-110000-bbbbbb",
+                                                meta: SessionHeaderMeta(vela: VelaSessionHeader(kind: AgentSessions.dialogueKind)))
+        try session.append(.userMessage(UserMessage(id: "u-secret", content: [.text(TextBlock(text: "password: Hunter22abc 记住这段"))],
+                                                    source: .user)), surfaceOp: .append)
+        try await sessions.store.flush(session) // 盘上有头行,listed() 列得到;原文仍在内存日志里,不 retire
+        // 取料探针:活会话的料在、已是占位符
+        let probed = await sessions.searchableEntries(of: "20261229-110000-bbbbbb")
+        #expect(probed?.contains(where: { $0.text.contains("记住这段") && !$0.text.contains("Hunter22abc") }) == true)
+        // to 显式给今天:活会话的事件时刻晚于 makeTools 固化的 now(线上 now 每次现取,不会有这条缝)
+        let found = try await search(tools, ["query": "记住这段", "to": MainAgentTools.day(Date())])
+        #expect(found.contains("原文 · ") && found.contains("记住这段") && !found.contains("Hunter22abc"))
+        let indexURL = try #require(history.indexURL)
+        var data = try Data(contentsOf: indexURL)
+        for suffix in ["-wal", "-shm"] { data += (try? Data(contentsOf: URL(fileURLWithPath: indexURL.path + suffix))) ?? Data() }
+        let dumped = String(decoding: data, as: UTF8.self)
+        #expect(!dumped.contains("Hunter22abc"))
+        #expect(dumped.contains("记住这段") && dumped.contains(SecretRedactor.placeholder)) // 进库的是抹过的那份
+    }
+
+    @Test("读不出的源不记账成空:修好后下一次搜索就有(空账不会把源卡死)")
+    func unreadableSourceNotRecorded() async throws {
+        let store = MemoryStore(directory: temp("unreadable"), makeSuffix: { "abcdef" })
+        let history = makeHistory(store, nil)
+        let tools = makeTools(store: store, history: history)
+        try store.saveNote(MemoryNote(text: "周报格式定成中文", ledgerSeq: 1, inputID: "event:1", savedAt: Date()))
+        // 记忆一路:文件在盘上却读不出 → 不记账(查无);修好(mtime、size 都没变,空账会卡死在旧账上)再搜就有
+        let noteURL = store.directory.appendingPathComponent("notes/n-abcdef.md")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: noteURL.path)
+        #expect(try await search(tools, ["query": "周报"]).hasPrefix("查无"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: noteURL.path)
+        #expect(try await search(tools, ["query": "周报"]).contains("记忆 · n-abcdef"))
+
+        // 会话一路:头行完好、正文读不出 → 搜不到;修好再搜就有
+        let journalRoot = temp("unreadable-j")
+        let sessions = try AgentSessions(root: journalRoot) { _ in }
+        let tools2 = makeTools(store: store, sessions: sessions, history: makeHistory(store, sessions))
+        try await writeDialogue(sessions, id: "20261229-120000-cccccc", said: "下载文件夹里有个安装包")
+        let journalURL = journalRoot.appendingPathComponent("20261229-120000-cccccc.jsonl")
+        let good = try String(contentsOf: journalURL, encoding: .utf8)
+        try "\(good.split(separator: "\n").first ?? "")\n{\"broken\"\n".write(to: journalURL, atomically: true, encoding: .utf8)
+        #expect(try await search(tools2, ["query": "安装包"]).hasPrefix("查无"))
+        try good.write(to: journalURL, atomically: true, encoding: .utf8)
+        #expect(try await search(tools2, ["query": "安装包"]).contains("原文 · "))
     }
 
     @Test("三种问法只能选一种")

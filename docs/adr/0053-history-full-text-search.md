@@ -51,3 +51,12 @@
 ## 估算
 
 产品代码约 400 行(分词 40、索引与对账 150、查询与摘要 80、工具接线 60、提示词与说明 20、`Package.swift` 给所在模块加 GRDB 依赖 1 行),测试约 250 行。
+
+## 实施记录(2026-12-29,一审返工)
+
+- **必须修(泄露)**:对账重建走 `AgentSessions.events(of:)`,活着的会话回内存原文(抹除只在落盘那一处),未抹的原文随 `raw` 写进了 `search.sqlite`。修法:取料出口先抹——`AgentSessions.searchableEntries` 对每条过 `redacted(_:)`(盘上的料已抹,恒等),记忆一路在 `HistorySearch.rebuild` 过 `SecretRedactor.redact`;测试钉住「活会话里带密钥形状的原话,索引文件(含 -wal/-shm)里读不到原串」。
+- 读不出的源不再记成空账:`SearchIndex.reconcile` 的 `rebuild` 给 nil 就不记账、旧行沿用,下次搜索再试(读不出常是暂时的)。
+- 对账逐源之间看 `Task.isCancelled`:取消就停(已做完的源照常落账,下一源不开始),Esc 不再等大账建完。
+- 重开索引库前把 `-wal`/`-shm` 一并删:只删主文件时旧伴生可能被回放,复活已删的行。
+- 库文件与伴生文件收紧 0600(建库前先放 0600 空文件让 SQLite 落到已有文件上,写入后 `tightenPermissions` 再收一遍),与记忆、会话记录同一口径。
+- `CONTEXT.md`「候选清单」词条改成新路的样子:清单只在只给时间范围时给、按新到旧排;带词走全文检索。

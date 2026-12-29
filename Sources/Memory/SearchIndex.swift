@@ -63,12 +63,29 @@ public final class SearchIndex: Sendable {
     public let url: URL?
     private let db: DatabaseQueue
 
-    /// 打开(必要时新建)库文件;目录不存在先建
+    /// 打开(必要时新建)库文件;目录不存在先建。
+    /// 权限先收紧到 0600 再落库:SQLite 新建的库默认 0644,这里先放一个 0600 的空文件让它落到已有文件上;
+    /// 伴生 -wal/-shm 由 SQLite 建,写入后由 `tightenPermissions` 再收一遍(与记忆文件、会话 JSONL 同一口径)
     public init(url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if FileManager.default.fileExists(atPath: url.path) {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        } else {
+            guard FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+        }
         db = try DatabaseQueue(path: url.path)
         self.url = url
         try Self.migrator.migrate(db)
+        Self.tightenPermissions(of: url)
+    }
+
+    /// 主文件与伴生 -wal/-shm 收紧到 0600;不在的跳过
+    static func tightenPermissions(of url: URL) {
+        for suffix in ["", "-wal", "-shm"] where FileManager.default.fileExists(atPath: url.path + suffix) {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path + suffix)
+        }
     }
 
     /// 内存库(测试用)
@@ -100,7 +117,9 @@ public final class SearchIndex: Sendable {
 
     /// 把库对齐到 `sources`:变了的与新增的交给 `rebuild` 现取料重建,消失的删行,其余沿用。
     /// `rebuild` 在事务外跑(读文件、解析会话都可能慢);一份源的行与记账同一次事务写入。
-    /// 料是调用方从盘上取的:记忆与会话记录落盘前都抹过密钥,索引继承的就是占位符。
+    /// `rebuild` 给 nil = 这份源这会儿读不出(常是暂时的):不记账,下次搜索再试,旧的账与行原样沿用。
+    /// 料是调用方给的,抹没抹密钥由调用方负责(与落盘同一套规则,索引只该见到占位符)。
+    /// 逐源之间看一眼取消:取消就停在那里,已做完的源各自落账,下一源不开始。
     /// 返回(重建了哪些源、删了哪些源)。
     @discardableResult
     public func reconcile(_ sources: [SearchSource],
@@ -112,14 +131,19 @@ public final class SearchIndex: Sendable {
         }
         let wanted = Dictionary(sources.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         let removed = recorded.keys.filter { wanted[$0] == nil }.sorted()
-        for key in removed { try await removeSource(key) }
+        for key in removed {
+            if Task.isCancelled { break }
+            try await removeSource(key)
+        }
         var rebuilt: [String] = []
         for source in sources.sorted(by: { $0.key < $1.key }) {
+            if Task.isCancelled { break }
             if let old = recorded[source.key], old.modified == source.modified, old.size == source.size { continue }
-            let documents = (await rebuild(source.key)) ?? []
+            guard let documents = await rebuild(source.key) else { continue }
             try await replace(source: source, documents: documents)
             rebuilt.append(source.key)
         }
+        if let url { Self.tightenPermissions(of: url) }
         return (rebuilt, removed)
     }
 
