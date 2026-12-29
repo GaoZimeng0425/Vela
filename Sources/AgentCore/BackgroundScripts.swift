@@ -12,13 +12,18 @@ import Foundation
 public protocol BackgroundScripting: Sendable {
     /// 起一条后台命令,立刻返回任务号(同一次运行里唯一,wait_script 按它取结果)。
     /// 起不成的(shell 起不来)不在这里报:第一次取结果时才看得到
-    func start(_ command: String) async -> String
+    /// `writeFolders`:这条命令申请并经放行、要在沙箱里放开写的目录
+    func start(_ command: String, writeFolders: [String]) async -> String
     /// 等一条后台命令出结果,最多 `timeout`;到点还没完就回来,命令照跑、不终止
     func wait(_ job: String, for timeout: Duration) async -> BackgroundScriptOutcome
     /// 停掉这次运行起的某一条(连同它起的子进程),别的照跑;已经不在跑的不动,照实说它是怎么收场的。幂等
     func stop(_ job: String) async -> BackgroundScriptStop
     /// 终止这次运行起的、还在跑的后台命令(已结束的不动);幂等
     func terminateAll() async
+}
+
+extension BackgroundScripting {
+    public func start(_ command: String) async -> String { await start(command, writeFolders: []) }
 }
 
 /// 取后台命令结果的情形。

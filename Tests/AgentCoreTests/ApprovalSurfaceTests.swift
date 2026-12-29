@@ -13,7 +13,7 @@ struct ApprovalSurfaceTests {
     private func gated(_ tools: Tools, _ approver: Approver, scene: GateScene? = nil,
                        permissions: PermissionState? = nil) -> GatedExecutor {
         let scene = scene ?? notes
-        return GatedExecutor(inner: tools, chain: .standard(), approver: approver, scene: { _ in scene },
+        return GatedExecutor(inner: tools, chain: .unsandboxed(), approver: approver, scene: { _ in scene },
                              permissions: permissions)
     }
 

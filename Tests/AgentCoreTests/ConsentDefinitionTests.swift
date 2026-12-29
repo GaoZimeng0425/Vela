@@ -59,7 +59,7 @@ struct ConsentDefinitionTests {
     func answerForOldDefinition(_ answer: Approval, _ tool: String) async throws {
         let state = PermissionState(definitions: ["mcp-tool:a/": "1"])
         let inner = Ran()
-        let gate = GatedExecutor(inner: inner, chain: .standard(), approver: SwapsThenAnswers(state: state, answer: answer),
+        let gate = GatedExecutor(inner: inner, chain: .unsandboxed(), approver: SwapsThenAnswers(state: state, answer: answer),
                                  permissions: state)
         let result = try await gate.execute(ToolCall(name: tool, args: [:]))
         #expect(!result.ok && result.detail == GatedExecutor.changedDefinition)

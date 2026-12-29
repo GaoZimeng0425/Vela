@@ -11,12 +11,12 @@ import TestWaits
 struct ApprovalMemoryScopeTests {
     typealias AssistantMessage = AgentCore.AssistantMessage
 
-    private let script = GateClass(key: "script", scope: "普通命令")
+    private let script = GateClass(key: "script-push", scope: "git push(不含强推、删分支)")
 
     private func runner(_ permissions: PermissionState, _ approvals: TaskCardApprover, _ tools: FakeWorkerTools)
         -> WorkerAgentRunner {
         WorkerAgentRunner(profile: .desktop, occupancy: ScreenOccupancy(),
-                          model: ControlledModel([ControlledModel.call("run_script", ["command": "ls"]),
+                          model: ControlledModel([ControlledModel.call("run_script", ["command": "git push"]),
                                                   ControlledModel.say("好")]),
                           tools: tools, sensors: BlankScreenSensor(), approvals: approvals, permissions: permissions,
                           frontmostBundleID: { nil }, landing: { $0 }, modelName: "m")
@@ -79,11 +79,11 @@ struct ApprovalMemoryScopeTests {
         first.remember([script], allowed: true)
         await main.run(typed: "第二句" + long)
         #expect(await main.compact() == .done)
-        #expect(permissions.conversations.current === first && first.decision(for: "script") == true)
+        #expect(permissions.conversations.current === first && first.decision(for: "script-push") == true)
 
         #expect(await main.startOver() == .done)
         await main.run(typed: "新的一场")
         #expect(permissions.conversations.current !== first)
-        #expect(permissions.conversations.current.entries.isEmpty && first.decision(for: "script") == nil)
+        #expect(permissions.conversations.current.entries.isEmpty && first.decision(for: "script-push") == nil)
     }
 }

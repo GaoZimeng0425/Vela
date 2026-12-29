@@ -11,7 +11,7 @@ struct PluginActionGateTests {
     private let keeper = RuleProbe()
 
     private func gate(_ tools: any ToolExecuting, _ approver: Approver, _ permissions: PermissionState) -> GatedExecutor {
-        GatedExecutor(inner: tools, chain: .standard(), approver: approver, permissions: permissions)
+        GatedExecutor(inner: tools, chain: .unsandboxed(), approver: approver, permissions: permissions)
     }
 
     private static func send(_ event: String, _ arguments: JSONValue = .object([:])) -> ToolCall {

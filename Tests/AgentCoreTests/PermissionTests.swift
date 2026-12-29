@@ -113,7 +113,7 @@ struct GatedPermissionsTests {
 
     private func executor(_ inner: Inner, _ approver: Approving, _ permissions: PermissionState?, log: DecisionLog,
                           conversation: ConversationApprovals = ConversationApprovals()) -> GatedExecutor {
-        GatedExecutor(inner: inner, chain: .standard(), approver: approver,
+        GatedExecutor(inner: inner, chain: .unsandboxed(), approver: approver,
                       conversation: conversation, permissions: permissions, onDecision: { log.add($0) })
     }
 

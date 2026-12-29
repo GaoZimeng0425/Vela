@@ -219,7 +219,7 @@ struct RiskTableTests {
 
     private func typed(_ text: String, into bundleID: String) -> [GateAsk] {
         let call = ToolCall(name: "type_text", args: ["text": text])
-        guard case .ask(let asks) = ScriptRule().judge(call, in: GateScene(bundleID: bundleID)) else { return [] }
+        guard case .ask(let asks) = ScriptRule(sandboxed: false).judge(call, in: GateScene(bundleID: bundleID)) else { return [] }
         return asks
     }
 

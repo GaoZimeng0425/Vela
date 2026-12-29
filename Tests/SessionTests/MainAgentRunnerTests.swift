@@ -81,7 +81,7 @@ struct MainAgentRunnerTests {
     func toolLineStaysInThinking() async {
         let model = ControlledModel([ControlledModel.call("click", ["target": "e12"]),
                                      ControlledModel.call("type_text", ["text": String(repeating: "长", count: 300)]),
-                                     ControlledModel.call("run_script", ["command": "ls ~/Desktop", "description": "列出\n桌面"])])
+                                     ControlledModel.call("run_script", ["command": "git push", "description": "列出\n桌面"])])
         let panel = Panel()
         let main = MainAgentRunner(model: model, tools: FakeWorkerTools(), status: panel, tts: Speech(), sessions: AgentSessions(),
                                    modelName: "m", feed: ChatFeed())

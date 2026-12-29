@@ -324,7 +324,7 @@ struct PermissionOptionsTests {
             switch self {
             case .autoApprove: PermissionState(mode: .autoApprove)
             case .standard: PermissionState()
-            case .listed: PermissionState(alwaysRules: ["script"])
+            case .listed: PermissionState(alwaysRules: ["script-push"])
             case .readOnly: PermissionState(mode: .readOnly)
             }
         }
@@ -339,7 +339,7 @@ struct PermissionOptionsTests {
         signal.watch(board)
         await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
 
-        let script = AssistantMessage(text: "", calls: [ToolCall(id: "s", name: "run_script", args: ["command": "git status"])])
+        let script = AssistantMessage(text: "", calls: [ToolCall(id: "s", name: "run_script", args: ["command": "git push"])])
         let model = WorkerAgentPoolTests.Model([script, WorkerAgentPoolTests.say("好了")])
         model.notify(signal)
         let approvals = TaskCardApprover()

@@ -80,10 +80,10 @@ struct ApprovalYieldsTests {
 
     @Test("停在卡上时用户开口:卡撤掉、没执行、不写放行记忆,这一轮接着读到新话;再要做重新弹卡")
     func wordsWithdrawCard() async {
-        let model = ControlledModel([command("git status"), command("git status", id: "c2"), ControlledModel.say("好")])
+        let model = ControlledModel([command("git push"), command("git push", id: "c2"), ControlledModel.say("好")])
         let r = rig(model)
         r.main.receive(typed(1))
-        #expect(await waitForCard(r.approvals, "git status"))
+        #expect(await waitForCard(r.approvals, "git push"))
         let first = r.approvals.pending.first?.requestID
         r.main.receive(typed(2))
         // 同一条命令重新调用:又弹一张新卡(撤下的那次没记成放行过)
@@ -108,7 +108,7 @@ struct ApprovalYieldsTests {
 
     @Test("话先到、调用后到:不弹卡")
     func wordsBeforeCall() async {
-        let model = ControlledModel([command("git status"), ControlledModel.say("好")], holding: [1])
+        let model = ControlledModel([command("git push"), ControlledModel.say("好")], holding: [1])
         let r = rig(model)
         var shown = false
         let watch = r.approvals.$pending.sink { if !$0.isEmpty { shown = true } }
@@ -126,10 +126,10 @@ struct ApprovalYieldsTests {
 
     @Test("事件与系统插话不撤卡;干活 Agent 的卡不受用户说话影响")
     func othersDoNotWithdraw() async {
-        let model = ControlledModel([command("git status"), ControlledModel.say("好")])
+        let model = ControlledModel([command("git push"), ControlledModel.say("好")])
         let r = rig(model)
         r.main.receive(typed(1))
-        #expect(await waitForCard(r.approvals, "git status"))
+        #expect(await waitForCard(r.approvals, "git push"))
         r.main.receive(event(2, .task))
         r.main.receive(event(3, .webhook))
         r.main.receive(event(4, .schedule))
@@ -149,14 +149,14 @@ struct ApprovalYieldsTests {
     func queuedWordsDoNotWithdraw() async {
         // 第 1 轮到步数上限(1 步),这期间到的话挪进排队格、排在事件后面
         let model = ControlledModel([ControlledModel.call("list_apps"), ControlledModel.say("到上限了"),
-                                     command("git status", id: "c2"), ControlledModel.say("好")], holding: [1])
+                                     command("git push", id: "c2"), ControlledModel.say("好")], holding: [1])
         let r = rig(model, maxSteps: 1)
         r.main.receive(typed(1))
         await model.waitForRequests(1)
         r.main.receive(event(2, .task))
         r.main.receive(typed(3))
         model.release(1)
-        #expect(await waitForCard(r.approvals, "git status"))
+        #expect(await waitForCard(r.approvals, "git push"))
         #expect(gateOutcomes(r.main).isEmpty)
         decide(r.approvals, .allowed)
         await settle(r.main)
@@ -165,7 +165,7 @@ struct ApprovalYieldsTests {
 
     @Test("连着几次撤下(每次都有新话):不算连着被拦,这一轮不收口")
     func repeatedWithdrawalsNotStuck() async {
-        let commands = ["git status", "git log", "git diff", "git show"]
+        let commands = ["git push a", "git push b", "git push c", "git push d"]
         let model = ControlledModel(commands.enumerated().map { command($1, id: "c\($0)") } + [ControlledModel.say("好")])
         let r = rig(model)
         r.main.receive(typed(1))
@@ -173,7 +173,7 @@ struct ApprovalYieldsTests {
             #expect(await waitForCard(r.approvals, text))
             r.main.receive(typed(index + 2))
         }
-        #expect(await waitForCard(r.approvals, "git show"))
+        #expect(await waitForCard(r.approvals, "git push d"))
         decide(r.approvals, .allowed)
         await settle(r.main)
         #expect(r.tools.executed == ["run_script"])
@@ -183,11 +183,11 @@ struct ApprovalYieldsTests {
     @Test("前面已经连着两步被拦,第三步撤下:撤下的那步不往上数,这一轮不收口")
     func withdrawalDoesNotFinishBlockedStreak() async {
         let model = ControlledModel([ControlledModel.call("click", id: "c1"), ControlledModel.call("click", id: "c2"),
-                                     command("git status", id: "c3"), ControlledModel.say("好")])
+                                     command("git push", id: "c3"), ControlledModel.say("好")])
         let r = rig(model)
         _ = r.occupancy.claim(.init(id: "t-1", label: "别的任务")) // click 当场被拦
         r.main.receive(typed(1))
-        #expect(await waitForCard(r.approvals, "git status"))
+        #expect(await waitForCard(r.approvals, "git push"))
         r.main.receive(typed(2))
         await settle(r.main)
         #expect(model.requests.count == 4)
@@ -217,7 +217,7 @@ struct ApprovalYieldsTests {
     /// 一条回复里发几个调用:要放行的命令在前,后面是不用放行的
     private func step(_ names: [String], id: String = "s") -> AgentCore.AssistantMessage {
         let calls = names.enumerated().map { index, name in
-            ToolCall(id: "\(id)\(index)", name: name, args: name == "run_script" ? ["command": "git status"] : [:])
+            ToolCall(id: "\(id)\(index)", name: name, args: name == "run_script" ? ["command": "git push"] : [:])
         }
         return AgentCore.AssistantMessage(text: "", calls: calls)
     }
@@ -251,7 +251,7 @@ struct ApprovalYieldsTests {
         let tools = Declared()
         let r = rig(model, executor: tools)
         r.main.receive(typed(1))
-        #expect(await waitForCard(r.approvals, "git status"))
+        #expect(await waitForCard(r.approvals, "git push"))
         r.main.receive(typed(2))
         await settle(r.main)
         #expect(tools.executed == ["list_apps"]) // 只有下一步那一条
@@ -269,7 +269,7 @@ struct ApprovalYieldsTests {
         let tools = Declared()
         let r = rig(model, executor: tools)
         r.main.receive(typed(1))
-        #expect(await waitForCard(r.approvals, "git status"))
+        #expect(await waitForCard(r.approvals, "git push"))
         decide(r.approvals, .allowed)
         await settle(r.main)
         #expect(tools.executed == ["run_script", "dispatch_task", "list_apps"])
@@ -294,12 +294,12 @@ struct ApprovalYieldsTests {
     @Test("拒绝、超时、停止照旧:这一轮停,不当成撤下")
     func otherEndingsUnchanged() async {
         for ending in ["deny", "timeout", "stop"] {
-            let model = ControlledModel([command("git status"), ControlledModel.say("不会到")])
+            let model = ControlledModel([command("git push"), ControlledModel.say("不会到")])
             let approvals = ending == "timeout" ? TaskCardApprover(timeout: .milliseconds(50)) : TaskCardApprover()
             let r = rig(model, approvals: approvals)
             r.main.receive(typed(1))
             if ending != "timeout" {
-                #expect(await waitForCard(r.approvals, "git status"))
+                #expect(await waitForCard(r.approvals, "git push"))
                 if ending == "deny" { decide(r.approvals, .denied) } else { r.main.stop() }
             }
             await settle(r.main)

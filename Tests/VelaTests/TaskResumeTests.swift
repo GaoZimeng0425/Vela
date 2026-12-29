@@ -95,7 +95,7 @@ struct TaskResumeTests {
 
     @Test("放行记忆每轮清空:上一轮放行过的命令,这一轮再跑还要问")
     func approvalsDoNotCarryOver() async throws {
-        let script = AgentCore.AssistantMessage(text: "", calls: [ToolCall(id: "s", name: "run_script", args: ["command": "git status"])])
+        let script = AgentCore.AssistantMessage(text: "", calls: [ToolCall(id: "s", name: "run_script", args: ["command": "git push"])])
         let model = Model([script, say("一"), script, say("二")])
         let rig = await base.makeRig(model, sessions: try persisted())
         await dispatch(rig, "t1")

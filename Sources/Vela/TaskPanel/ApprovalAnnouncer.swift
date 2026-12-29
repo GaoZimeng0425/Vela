@@ -1,4 +1,3 @@
-import AgentCore
 import Combine
 import Session
 import StatusSurface
@@ -23,9 +22,7 @@ final class ApprovalAnnouncer {
     /// 命令只念第一行:整条可能有几十行,念完太久;要看全在卡上看
     private static func text(for request: TaskCardApprover.Pending) -> String {
         let reason = GateReason(request.reason)
-        // 命令块后面接着脚本里踩中的行,不算命令的
-        let all = reason.command?.split(separator: "\n") ?? []
-        let lines = all.prefix { !$0.hasPrefix(ScriptRule.hitsHeader) }
+        let lines = reason.command?.split(separator: "\n") ?? []
         return "待放行:\(reason.question)\(lines.first ?? "")" + (lines.count > 1 ? ",命令共 \(lines.count) 行" : "")
     }
 }

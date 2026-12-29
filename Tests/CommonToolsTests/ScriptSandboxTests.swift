@@ -7,8 +7,8 @@ import TestTempRoot
 import TestWaits
 @testable import CommonTools
 
-/// 跑脚本子进程的 Seatbelt 沙箱(ADR-0025 第 6 节二期·甲,2026-12-22):只封敏感路径的写,其余照旧
-/// (读不封、网不封、别处的写不封)。真起 sandbox-exec + 临时主目录,绝不碰真实的 ~/.vela ~/.ssh。
+/// 跑脚本子进程的 Seatbelt 沙箱(ADR-0025 第 6 节):默认哪儿都不许写,只放开目录表;读与联网照旧。
+/// 临时主目录本身就在系统临时目录里,所以这里的沙箱默认不放开临时目录。真起 sandbox-exec + 临时主目录,绝不碰真实的 ~/.vela ~/.ssh。
 /// (这里一次要起几十个真进程:曾暴露 SystemProcess 用 waitUntilExit 偶发不返回的毛病,
 /// 修法见 SystemProcess.waitForExit 的注释;与本套件的沙箱断言无关。)
 @Suite(.timeLimit(.minutes(4)))
@@ -36,10 +36,17 @@ struct ScriptSandboxTests {
     }
 
     /// 套沙箱的 runner:显式空环境(不带逃生口),用真 sandbox-exec
-    private func sandboxedRunner(home: URL, announce: (@Sendable (String) -> Void)? = nil) -> ShellScriptRunner {
-        ShellScriptRunner(shell: "/bin/zsh", home: home,
-                          sandbox: ScriptSandbox(environment: [:], home: home, announce: announce))
+    private func sandboxedRunner(
+        home: URL, temporary: [String] = [], policy: SandboxPolicy = .agent, granted: [String] = []
+    ) -> ShellScriptRunner {
+        ShellScriptRunner(shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(
+            environment: [:], home: home, temporary: temporary, policy: policy, granted: { granted }))
     }
+
+    /// 用户自己写的命令(挂钩)那一套:只封敏感路径
+    private func hookRunner(home: URL) -> ShellScriptRunner { sandboxedRunner(home: home, policy: .userCommands) }
+
+    private func real(_ url: URL) -> String { ScriptSandbox.canonicalPath(of: url.path) }
 
     private func run(_ command: String, on runner: ShellScriptRunner) async throws -> ScriptResult {
         do {
@@ -98,7 +105,7 @@ struct ScriptSandboxTests {
         #expect(try await run("cat \(h)/.vela/other", on: runner).output.contains("plain"))
     }
 
-    @Test("~/.vela 里的配置写得进(接 MCP、改 agent 配置);始终允许清单与手机令牌改不了,换掉、删掉、整个目录改名都不行")
+    @Test("~/.vela:agent 配置写得进;mcp.json 要申请;清单与手机令牌申请了也改不了,换掉、删掉、整个目录改名都不行")
     func velaConfigWritable() async throws {
         let (home, base) = try makeTempHome()
         defer { try? FileManager.default.removeItem(at: base) }
@@ -107,17 +114,17 @@ struct ScriptSandboxTests {
             try "old".write(to: vela.appendingPathComponent(name), atomically: true, encoding: .utf8)
         }
         let runner = sandboxedRunner(home: home)
-        let v = vela.path
-        for command in [
-            "cp \(v)/mcp.json \(v)/mcp.json.bak", "echo new > \(v)/mcp.json", "echo n > \(v)/t && mv \(v)/t \(v)/mcp.json",
-            "mkdir -p \(v)/agents && echo '{}' > \(v)/agents/desktop.json",
-        ] {
-            let result = try await run(command, on: runner)
-            #expect(result.exitCode == 0, "应写得进:\(command) \(result.output)")
-        }
+        let v = real(vela)
+        let ordinary = try await run("mkdir -p \(v)/agents && echo '{}' > \(v)/agents/desktop.json", on: runner)
+        #expect(ordinary.exitCode == 0, "应写得进:\(ordinary.output)")
+        let replace = "echo n > \(v)/t && mv \(v)/t \(v)/mcp.json"
+        #expect(try await run(replace, on: runner).exitCode != 0, "没申请不该写得进 mcp.json")
+        let granted = try await runner.run(command: replace, writeFolders: [v + "/mcp.json"], timeout: .seconds(20))
+        #expect(granted.exitCode == 0, "申请后应写得进:\(granted.output)")
         for name in ["always-allow.json", "remote-token"] {
             for command in ["echo x > \(v)/\(name)", "rm -f \(v)/\(name)", "echo x > \(v)/t; mv -f \(v)/t \(v)/\(name)", "mv \(v)/\(name) \(v)/gone"] {
-                #expect(try await run(command, on: runner).exitCode != 0, "应拦住:\(command)")
+                let result = try await runner.run(command: command, writeFolders: [v + "/" + name], timeout: .seconds(20))
+                #expect(result.exitCode != 0, "应拦住:\(command)")
             }
             #expect(try String(contentsOf: vela.appendingPathComponent(name), encoding: .utf8) == "old")
         }
@@ -136,25 +143,97 @@ struct ScriptSandboxTests {
         #expect(!FileManager.default.fileExists(atPath: list.path))
     }
 
-    @Test("命令里没直接写 open 的,沙箱连 LaunchServices 也拦;直接写了的不拦")
-    func deniesLaunchServices() async throws {
+    @Test("命令里没直接写要交给别的程序的:打开应用、发事件、改偏好、连 docker / tmux / herdr 都拦;写了的只放开那一类")
+    func deniesHandoffs() async throws {
         let (home, base) = try makeTempHome()
         defer { try? FileManager.default.removeItem(at: base) }
         let sandbox = ScriptSandbox(environment: [:], home: home)
         func profile(_ command: String) async throws -> String {
             try await sandbox.launch(of: "/bin/zsh", command: command).arguments[1]
         }
-        for command in ["sh build.sh", "git status", "python3 x.py", "rg osascript Sources"] {
-            #expect(try await profile(command).contains("(deny lsopen)"), "\(command)")
+        let closed = ["lsopen", "appleevent-send", "(deny user-preference-write)", "docker|podman", "tmux-", ".config/herdr"]
+        for command in ["sh build.sh", "git status", "rg osascript Sources"] {
+            let rules = try await profile(command)
+            for item in closed { #expect(rules.contains(item), "\(command) 应拦 \(item)") }
         }
-        for command in [
-            "open -g a.txt", "open https://a.b", "cd d && open .", "gh pr view --web",
-            #"osascript -e 'tell application "Music" to play'"#, "shortcuts run 早安",
-        ] {
-            #expect(try await !profile(command).contains("lsopen"), "\(command)")
+        let web = try await profile("open https://a.b")
+        #expect(!web.contains("lsopen") && web.contains("appleevent-send"))
+        for command in ["open -g a.txt", "open https://a.b; true", "gh pr view --web", "shortcuts run 早安"] {
+            let rules = try await profile(command)
+            #expect(!rules.contains("lsopen") && !rules.contains("appleevent-send"), "\(command)")
         }
-        // 多出来的这一行内核认:命令照常跑
-        #expect(try await run("echo ok", on: sandboxedRunner(home: home)).output.contains("ok"))
+        #expect(try await !profile("docker ps").contains("docker|podman"))
+        #expect(try await !profile("sh -c 'tmux ls'").contains("tmux-"))
+        #expect(try await !profile("hc agent list").contains(".config/herdr"))
+        for folder in [".config/herdr-app", ".local/state/herdr-core"] {
+            #expect(try await profile("git status").contains(folder))
+        }
+        #expect(try await profile("defaults write a.b c d").contains("com.gaozimeng.vela"))
+        // 这几份内核都认:命令照常跑
+        for command in ["echo ok", "echo ok; docker() { :; }; open() { :; }", "echo ok; defaults() { :; }; defaults write a b"] {
+            let result = try await run(command, on: sandboxedRunner(home: home))
+            #expect(result.output.contains("ok"), "\(command):\(result.output)")
+        }
+    }
+
+    // MARK: - 默认哪儿都不许写
+
+    @Test("临时目录写得进;家目录别处写不进,结果里教 write_folders;申请放行或始终允许过就写得进")
+    func onlyListedFolders() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let scratch = TestTempRoot.url.appendingPathComponent("vela-scratch-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let temporary = try await run("touch \(scratch.path)", on: ShellScriptRunner(
+            shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(environment: [:], home: home)))
+        #expect(temporary.exitCode == 0, "\(temporary.output)")
+        let work = real(home.appendingPathComponent("work"))
+        let tool = RunScriptTool(runner: sandboxedRunner(home: home))
+        let denied = await tool.execute(ToolCall(name: "run_script", args: ["command": "touch \(work)/a"]))
+        #expect(denied.detail.contains("write_folders") && !FileManager.default.fileExists(atPath: work + "/a"))
+        _ = await tool.execute(ToolCall(name: "run_script", args: ["command": "touch \(work)/a", "write_folders": work]))
+        #expect(FileManager.default.fileExists(atPath: work + "/a"))
+        let always = try await run("touch \(work)/b", on: sandboxedRunner(home: home, granted: [work]))
+        #expect(always.exitCode == 0, "\(always.output)")
+        let jobs = ScriptJobs(runner: sandboxedRunner(home: home))
+        let job = await jobs.start("touch \(work)/c", writeFolders: [work])
+        _ = await jobs.wait(job, for: .seconds(20))
+        #expect(FileManager.default.fileExists(atPath: work + "/c"), "放后台的也带上")
+        for command in ["mkdir -p \(home.path)/.npm/x && touch \(home.path)/.cache", "echo x > /dev/null"] {
+            #expect(try await run(command, on: sandboxedRunner(home: home)).exitCode == 0, "\(command)")
+        }
+    }
+
+    @Test("永远不许写的申请了也写不进;上级目录改不了名;放开的目录换不成链接")
+    func neverWritable() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let h = real(home)
+        for directory in [".cargo/bin", ".config/git", "work/sub"] {
+            try FileManager.default.createDirectory(atPath: h + "/" + directory, withIntermediateDirectories: true)
+        }
+        let runner = sandboxedRunner(home: home)
+        for path in [".ssh/x", ".gitconfig", ".config/git/config", ".cargo/bin/x", ".zshrc"] {
+            let target = h + "/" + path
+            let result = try await runner.run(command: "echo x > \(target)", writeFolders: [target, h + "/.ssh"], timeout: .seconds(20))
+            #expect(result.exitCode != 0, "应拦住:\(path)")
+        }
+        for command in ["mv \(h)/.cargo \(h)/.c2", "ln -s \(h)/work \(h)/.m2", "ln -s \(h)/work \(h)/t; mv \(h)/t \(h)/.gradle"] {
+            #expect(try await runner.run(command: command, writeFolders: [h], timeout: .seconds(20)).exitCode != 0
+                || !FileManager.default.fileExists(atPath: h + "/.m2"), "应拦住:\(command)")
+        }
+        #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: h + "/.m2")) == nil)
+        #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: h + "/.gradle")) == nil)
+        #expect(FileManager.default.fileExists(atPath: h + "/.cargo"))
+    }
+
+    @Test("挂钩里用户自己写的命令:维持只封敏感路径,别处照常写")
+    func hookCommandsKeepOldRules() async throws {
+        let (home, base) = try makeTempHome()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let runner = hookRunner(home: home)
+        #expect(try await run("touch \(home.path)/work/ok \(home.path)/homefile", on: runner).exitCode == 0)
+        #expect(try await run("touch \(home.path)/.ssh/x", on: runner).exitCode != 0)
     }
 
     @Test("插件的常驻进程用的封写表也不许打开应用:借另一个应用就跑出沙箱了;内核认这份规则")
@@ -185,44 +264,21 @@ struct ScriptSandboxTests {
         #expect(answers.withLock { $0.isEmpty })
     }
 
-    @Test("Vela 的偏好文件写不进(权限档存在里面)")
+    @Test("Vela 的偏好文件写不进(权限档存在里面),改目录名也不行")
     func preferencesUnwritable() async throws {
         let (home, base) = try makeTempHome()
         defer { try? FileManager.default.removeItem(at: base) }
-        let plist = home.appendingPathComponent("Library/Preferences/com.gaozimeng.vela.plist")
+        let library = home.appendingPathComponent("Library")
+        let plist = library.appendingPathComponent("Preferences/com.gaozimeng.vela.plist")
         try FileManager.default.createDirectory(at: plist.deletingLastPathComponent(), withIntermediateDirectories: true)
         try "old".write(to: plist, atomically: true, encoding: .utf8)
-        let result = try await run("echo new > \(plist.path)", on: sandboxedRunner(home: home))
-        #expect(result.exitCode != 0)
-        #expect(try String(contentsOf: plist, encoding: .utf8) == "old")
-    }
-
-    @Test("~/Library 与 Preferences 改不了名(否则能绕开偏好文件的封写),里面照常写")
-    func preferenceFoldersStay() async throws {
-        let (home, base) = try makeTempHome()
-        defer { try? FileManager.default.removeItem(at: base) }
-        let library = home.appendingPathComponent("Library")
-        try FileManager.default.createDirectory(at: library.appendingPathComponent("Preferences"), withIntermediateDirectories: true)
-        let runner = sandboxedRunner(home: home)
-        for command in ["mv \(library.path)/Preferences \(library.path)/P", "mv \(library.path) \(home.path)/L"] {
-            #expect(try await run(command, on: runner).exitCode != 0, "应拦住:\(command)")
+        for runner in [sandboxedRunner(home: home, granted: [real(library)]), hookRunner(home: home)] {
+            for command in ["echo new > \(plist.path)", "mv \(library.path)/Preferences \(library.path)/P",
+                            "mv \(library.path) \(home.path)/L"] {
+                #expect(try await run(command, on: runner).exitCode != 0, "应拦住:\(command)")
+            }
         }
-        let inside = "touch \(library.path)/a \(library.path)/Preferences/other.plist"
-        #expect(try await run(inside, on: runner).exitCode == 0)
-    }
-
-    @Test("别的目录照常写:临时主目录下的工作目录与 /tmp 都写得进")
-    func otherWritesWork() async throws {
-        let (home, base) = try makeTempHome()
-        defer { try? FileManager.default.removeItem(at: base) }
-        let scratch = TestTempRoot.url
-            .appendingPathComponent("vela-sandbox-scratch-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: scratch) }
-        let runner = sandboxedRunner(home: home)
-        let result = try await run("touch \(home.path)/work/ok && touch \(scratch.path)", on: runner)
-        #expect(result.exitCode == 0, "应写得进:\(result.output)")
-        #expect(FileManager.default.fileExists(atPath: home.appendingPathComponent("work/ok").path))
-        #expect(FileManager.default.fileExists(atPath: scratch.path))
+        #expect(try String(contentsOf: plist, encoding: .utf8) == "old")
     }
 
     // MARK: - 常用命令不拦
@@ -252,30 +308,23 @@ struct ScriptSandboxTests {
         #expect(box.all.isEmpty, "显式关掉不该报")
     }
 
-    @Test("sandbox-exec 不在:退回不套,照常能跑;只报一次")
-    func missingBinaryFallsBackAndReportsOnce() async throws {
+    @Test("套不上(sandbox-exec 不在、自检不过):命令不执行,只报一次")
+    func brokenSandboxRunsNothing() async throws {
         let (home, base) = try makeTempHome()
         defer { try? FileManager.default.removeItem(at: base) }
-        let box = ReportBox()
-        let runner = ShellScriptRunner(shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(
-            executable: "/nonexistent/sandbox-exec", environment: [:], home: home, announce: { box.add($0) }))
-        let first = try await run("echo x >> \(home.path)/.ssh/doomed", on: runner)
-        let second = try await run("echo y >> \(home.path)/.ssh/doomed", on: runner)
-        #expect(first.exitCode == 0 && second.exitCode == 0, "套不上应照常能跑")
-        #expect(box.all.count == 1, "两次运行只报一次,实际:\(box.all)")
-        #expect(box.all.first?.contains("没套上") == true)
-    }
-
-    @Test("自检不过(profile 起不来):退回不套,报一次")
-    func failedSelfCheckFallsBack() async throws {
-        let (home, base) = try makeTempHome()
-        defer { try? FileManager.default.removeItem(at: base) }
-        let box = ReportBox()
-        let runner = ShellScriptRunner(shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(
-            check: "/usr/bin/false", environment: [:], home: home, announce: { box.add($0) }))
-        let result = try await run("echo x >> \(home.path)/.ssh/doomed", on: runner)
-        #expect(result.exitCode == 0, "自检失败应退回不套:\(result.output)")
-        #expect(box.all.count == 1 && box.all.first?.contains("自检") == true)
+        for sandbox in [(box: ReportBox(), executable: "/nonexistent/sandbox-exec", check: "/usr/bin/true"),
+                        (box: ReportBox(), executable: "/usr/bin/sandbox-exec", check: "/usr/bin/false")] {
+            let runner = ShellScriptRunner(shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(
+                executable: sandbox.executable, check: sandbox.check, environment: [:], home: home,
+                announce: { sandbox.box.add($0) }))
+            for _ in 0..<2 {
+                let result = await RunScriptTool(runner: runner).execute(
+                    ToolCall(name: "run_script", args: ["command": "echo x >> \(home.path)/.ssh/doomed"]))
+                #expect(!result.ok && result.detail.contains("没有执行"), "\(result.detail)")
+            }
+            #expect(sandbox.box.all.count == 1, "两次只报一次,实际:\(sandbox.box.all)")
+        }
+        #expect(try String(contentsOf: home.appendingPathComponent(".ssh/doomed"), encoding: .utf8) == "keep")
     }
 
     @Test("自检做到一半任务被取消:不算数、不报;下一条命令重新自检,照样套上")
@@ -307,30 +356,20 @@ struct ScriptSandboxTests {
 
     // MARK: - 家目录自身与符号链接条目
 
-    @Test("家目录自身的改名、删除、改权限被拦;家目录里新建文件与目录(含 mkdir -p 嵌套)照常")
+    @Test("家目录自身的改名、删除、改权限被拦;挂钩那一套里家目录里新建照常")
     func homeSelfIsProtected() async throws {
         let (home, base) = try makeTempHome()
         defer { try? FileManager.default.removeItem(at: base) }
-        let runner = sandboxedRunner(home: home)
-        let blocked = [
-            "mv \(home.path) \(base.path)/home-renamed", // 整个主目录改名往返可绕过全部封写,必须拦
-            "rmdir \(home.path)",
-            "chmod 700 \(home.path)",
-        ]
-        for command in blocked {
-            let result = try await run(command, on: runner)
-            #expect(result.exitCode != 0, "应拦住:\(command)")
-            #expect(result.output.range(of: "operation not permitted", options: .caseInsensitive) != nil,
-                    "应报 operation not permitted:\(command),实际:\(result.output)")
+        for runner in [sandboxedRunner(home: home), hookRunner(home: home)] {
+            for command in ["mv \(home.path) \(base.path)/home-renamed", "rmdir \(home.path)", "chmod 700 \(home.path)"] {
+                let result = try await run(command, on: runner)
+                #expect(result.exitCode != 0, "应拦住:\(command)")
+                #expect(result.output.range(of: "operation not permitted", options: .caseInsensitive) != nil,
+                        "应报 operation not permitted:\(command),实际:\(result.output)")
+            }
         }
-        let allowed = [
-            "touch \(home.path)/homefile",
-            "mkdir -p \(home.path)/a/b && touch \(home.path)/a/b/f",
-        ]
-        for command in allowed {
-            let result = try await run(command, on: runner)
-            #expect(result.exitCode == 0, "家目录里的正常写应放行:\(command),实际:\(result.output)")
-        }
+        let nested = try await run("mkdir -p \(home.path)/a/b && touch \(home.path)/a/b/f", on: hookRunner(home: home))
+        #expect(nested.exitCode == 0, "\(nested.output)")
     }
 
     @Test("受保护条目是指向别处的符号链接:经链接往目标写被拦、换链接与删链接被拦、目标处的兄弟路径照常写、经链接读照常")
@@ -344,7 +383,7 @@ struct ScriptSandboxTests {
         try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
         try "secret".write(to: vault.appendingPathComponent("id_ed25519"), atomically: true, encoding: .utf8)
         try FileManager.default.createSymbolicLink(at: home.appendingPathComponent(".ssh"), withDestinationURL: vault)
-        let runner = sandboxedRunner(home: home)
+        let runner = hookRunner(home: home)
         let blocked = [
             "touch \(home.path)/.ssh/created-via-link", // 经链接写进目标
             "rm \(home.path)/.ssh", // 删掉链接本身
@@ -358,7 +397,7 @@ struct ScriptSandboxTests {
         // 换成攻击者准备的链接:在 .ssh 不存在的家里,对受保护路径本身建链接——拦的是路径,不是靠「文件已存在」
         let bare = base.appendingPathComponent("home-bare", isDirectory: true)
         try FileManager.default.createDirectory(at: bare, withIntermediateDirectories: true)
-        let replace = try await run("ln -s \(base.path)/evil \(bare.path)/.ssh", on: sandboxedRunner(home: bare))
+        let replace = try await run("ln -s \(base.path)/evil \(bare.path)/.ssh", on: hookRunner(home: bare))
         #expect(replace.exitCode != 0, "应拦住在受保护路径上建链接")
         #expect(replace.output.range(of: "operation not permitted", options: .caseInsensitive) != nil,
                 "应报 operation not permitted,实际:\(replace.output)")
@@ -373,13 +412,11 @@ struct ScriptSandboxTests {
         let (home, base) = try makeTempHome()
         defer { try? FileManager.default.removeItem(at: base) }
         let firstBox = ReportBox(), secondBox = ReportBox()
-        let first = ShellScriptRunner(shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(
-            executable: "/nonexistent/sandbox-exec", environment: [:], home: home, announce: { firstBox.add($0) }))
-        let second = ShellScriptRunner(shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(
-            executable: "/nonexistent/sandbox-exec", environment: [:], home: home, announce: { secondBox.add($0) }))
-        let one = try await run("echo x >> \(home.path)/.ssh/doomed", on: first)
-        let two = try await run("echo y >> \(home.path)/.ssh/doomed", on: second)
-        #expect(one.exitCode == 0 && two.exitCode == 0, "退回不套照常能跑")
+        for box in [firstBox, secondBox] {
+            let sandbox = ScriptSandbox(
+                executable: "/nonexistent/sandbox-exec", environment: [:], home: home, announce: { box.add($0) })
+            await #expect(throws: ProcessRunError.self) { try await sandbox.launch(of: "/bin/zsh", command: "true") }
+        }
         #expect(firstBox.all.count == 1, "首个实例报一次,实际:\(firstBox.all)")
         #expect(secondBox.all.isEmpty, "后来的实例直接读共享结果,不重报")
     }
@@ -396,8 +433,8 @@ struct ScriptSandboxTests {
         // 先用关掉的那个:它不探针、不报,也不该把「关」留进共享表
         _ = try await run("true", on: off)
         #expect(offBox.all.isEmpty, "显式关掉不算套不上,不报,实际:\(offBox.all)")
-        // 同一份配置、没关的实例随后照常自检,退回时照常报一次
-        _ = try await run("true", on: on)
+        // 同一份配置、没关的实例随后照常自检,套不上照常报一次、不执行
+        await #expect(throws: ProcessRunError.self) { try await on.run(command: "true", timeout: .seconds(20)) }
         #expect(onBox.all.count == 1, "没关的实例不被别人的「关」带偏,实际:\(onBox.all)")
     }
 
@@ -489,9 +526,10 @@ struct ScriptSandboxTests {
         #expect(result.ok && !result.detail.contains("沙箱拦"))
     }
 
-    @Test("run_script 的说明里写明敏感路径只能读不能改")
-    func descriptionMentionsProtectedPaths() {
-        #expect(RunScriptTool().description.contains("敏感路径"))
+    @Test("run_script 的说明里写明要用 write_folders 申请、swift 要带 --disable-sandbox")
+    func descriptionMentionsSandbox() {
+        let description = RunScriptTool().description
+        #expect(description.contains("write_folders") && description.contains("--disable-sandbox"))
     }
 
     @Test("run_script 的命令参数说明里写明路径怎么加引号(干活 Agent 只看得到这里)")
