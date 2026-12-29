@@ -56,9 +56,11 @@ final class InputEntries {
         drainedHandlers.forEach { $0() }
     }
 
-    /// 按住 Agent 热键说的一句话 → input.utterance(选区单独一个字段)
+    /// 按住 Agent 热键说的一句话 → input.utterance(选区单独一个字段)。
+    /// `said` 只在带指向时写(ADR-0051:主 Agent 据此叫醒观察;不带的与打字那路一样,正文由「用户说」单独成篇)
     func utterance(_ captured: CapturedUtterance) {
-        var body: [String: JSON] = ["transcript": .string(captured.transcript), "said": .string(captured.said)]
+        var body: [String: JSON] = ["transcript": .string(captured.transcript)]
+        if captured.pointedCount > 0 { body["said"] = .string(captured.said) }
         if !captured.selection.isEmpty { body["selection"] = .string(captured.selection) }
         if captured.omittedSelectionLength > 0 { body["selectionOmitted"] = .number(Double(captured.omittedSelectionLength)) }
         send(Outgoing(event: SourceEvent(id: UUID().uuidString, type: "input.utterance",
