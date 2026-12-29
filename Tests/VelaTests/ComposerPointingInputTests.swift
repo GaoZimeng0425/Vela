@@ -150,4 +150,18 @@ struct ComposerPointingInputTests {
             #expect(!FileManager.default.fileExists(atPath: path))
         }
     }
+
+    @Test("存盘还没落定就把块撤掉:存好回来找不到块,那份文件当场删,附件目录里不留孤儿")
+    func storeAfterRemovalDiscardsFile() async throws {
+        let store = ChatWindowFixture.sandboxStore()
+        let input = ChatInputModel(store: store)
+        input.nextPointingOwner = { 7 }
+        input.beginPointingBatchIfNeeded()
+        input.addPointed(try 带图指向(1), ordinal: 1)
+        input.removePointed(input.pointed[0].id) // 同一拍撤块:存盘还在后台跑,存好时块已不在
+        // 存好的那份删掉:根目录还在(存盘建过)但空了;根没建过 = 根本没存成,也是红
+        #expect(await TestWaits.untilOnMain {
+            (try? FileManager.default.contentsOfDirectory(atPath: store.root.path))?.isEmpty == true
+        })
+    }
 }

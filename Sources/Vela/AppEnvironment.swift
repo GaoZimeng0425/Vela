@@ -779,12 +779,20 @@ final class AppEnvironment: ObservableObject {
 
     /// 打字那路带指向的交出次序(ADR-0049):先钉住这一批(记下所指的应用,ADR-0051),再**同步**交出——
     /// `settle` 是 async 而发送链是同步的,「hold → 交出 → 事件进 hub」不能靠 Task 的调度顺序;
-    /// 打字那路不进单格槽(图随消息当附件,ADR-0049 第三轮)。单独成一个函数:调用序有测试盯着
+    /// 图随消息当附件(ADR-0049 第三轮):全存成了附件就不进单格槽;有图没存成附件的(存盘失败、
+    /// 或发送时后台存盘还没落定)把最后一张退回单格槽,正文那句「随下一次屏幕观察给出」才不失实。
+    /// 单独成一个函数:调用序有测试盯着
     @MainActor static func sendPointing(_ pointed: DraftPointingBatch, transcript: String,
                                         pins: PointingPins, pointing: PointingController) -> String {
         pins.hold(owner: pointed.owner, pointedCount: pointed.inputs.count,
                   refs: pointed.inputs.compactMap { $0.target?.ref })
-        pointing.settleNow(owner: pointed.owner, handedOver: true) // 图已随消息当附件,这里不 publish
+        pointing.settleNow(owner: pointed.owner, handedOver: true) // 交出收尾:钉移交、批账摘走
+        var fallbackJPEG: Data?
+        for (index, input) in pointed.inputs.enumerated() where input.imageJPEG != nil {
+            let name = pointed.imageNames.indices.contains(index) ? pointed.imageNames[index] : ""
+            if name.isEmpty { fallbackJPEG = input.imageJPEG } // 没存成附件的最后一张(settleNow 的返回值不分存没存成,这里自己算)
+        }
+        if let fallbackJPEG { pointing.publishScreenshot(fallbackJPEG) }
         return PointingMessage.render(transcript: transcript, pointed: pointed.inputs, imageNames: pointed.imageNames)
     }
 

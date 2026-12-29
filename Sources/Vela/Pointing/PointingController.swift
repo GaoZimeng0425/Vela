@@ -215,6 +215,13 @@ final class PointingController: PointingCollecting {
         return jpeg
     }
 
+    /// 打字那路的退回口(ADR-0049 第三轮评审):这一批里有图却没存成附件时(存盘失败、或发送时后台
+    /// 存盘还没落定),正文照旧写「随下一次屏幕观察给出」,那张图得真的在单格槽里——最后没存成的一张
+    /// 由 `AppEnvironment.sendPointing` 算好交进来;全存成了附件就不调它(图已随消息当附件)
+    func publishScreenshot(_ jpeg: Data) {
+        screenshots?.publish(jpeg)
+    }
+
     // MARK: - Esc
 
     /// Esc:装填着就先卸下、不打断这一句(ADR-0019「手势完成或 Esc → 卸下」;停是再按一次的事)。

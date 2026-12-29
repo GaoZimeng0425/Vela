@@ -128,7 +128,13 @@ final class ChatInputModel: ObservableObject {
             let attachment = await Task.detached(priority: .utility) {
                 AttachmentIntake.preparePointing(jpeg, name: "指点\(ordinal)", avoiding: takenNames, store: store)
             }.value
-            guard let self, let attachment, let index = pointed.firstIndex(where: { $0.id == id }) else { return }
+            guard let attachment else { return } // 没存成:没有文件可清
+            // 存好了块却不在(存盘没落定就撤了块、草稿清了,或草稿整份没了):这份没人用,当场删,
+            // 不留活到保留期的孤儿文件(照 removePointed 删文件的写法;ADR-0049 第三轮评审)
+            guard let self, let index = pointed.firstIndex(where: { $0.id == id }) else {
+                store.discard(URL(fileURLWithPath: attachment.path))
+                return
+            }
             pointed[index].attachment = attachment
         }
     }
