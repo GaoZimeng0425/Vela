@@ -96,8 +96,11 @@ struct ZcodeRufloWiringTests {
         let shared = try Self.hookRows(claude).filter { Self.zcodeEvents.contains($0.event) }
         let claudeRows = shared.filter { Self.isRuflo($0) }
         #expect(!claudeRows.isEmpty)
-        // 过滤没把 Ruflo 的漏掉:被滤掉的只能是排队那条
-        #expect(shared.filter { !Self.isRuflo($0) }.allSatisfy { ($0.hook["command"] as? String ?? "").contains("queue.pl") })
+        // 过滤没把 Ruflo 的漏掉:被滤掉的只能是排队那条和共用护栏
+        #expect(shared.filter { !Self.isRuflo($0) }.allSatisfy { row in
+            let command = row.hook["command"] as? String ?? ""
+            return command.contains("queue.pl") || command.contains(".kit/ai/guard.sh")
+        })
         let expected = try claudeRows.map { try Self.line(($0.event, $0.matcher, try Self.asZcodeHook($0.hook))) }
         let actual = try Self.hookRows(events).map { try Self.line($0) }
         #expect(!actual.isEmpty)
