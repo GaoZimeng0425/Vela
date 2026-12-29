@@ -66,21 +66,37 @@ final class ChatInputModel: ObservableObject {
     func addPointed(_ input: PointingInput, ordinal: Int) {
         pointed.append(DraftPointing(input: input, ordinal: ordinal))
         ScreenReader.announce("已添加第 \(pointed.count) 处指向", priority: .medium)
-        if input.imageJPEG != nil { loadPointingThumbnail(of: input) }
+        if input.imageJPEG != nil {
+            loadPointingThumbnail(of: input)
+            storePointingImage(of: input, ordinal: ordinal) // 图随消息走(ADR-0049 第三轮真机反馈)
+        }
     }
 
     func removePointed(_ id: UUID) {
         guard let index = pointed.firstIndex(where: { $0.id == id }) else { return }
         let ordinal = pointed[index].ordinal // 块去掉之前取好:控制器按序号撤这一处
+        let attachment = pointed[index].attachment
         pointed.remove(at: index)
+        // 指向的图是添加时为它存下的(照附件的口径):没有别的块还用着这份文件就删掉(ADR-0049 第三轮)
+        if let path = attachment?.path, !pointed.contains(where: { $0.attachment?.path == path }) {
+            store.discard(URL(fileURLWithPath: path))
+        }
         ScreenReader.announce("已移除第 \(index + 1) 处指向", priority: .medium)
         discardPointing(ordinal) // 控制器同一拍把这一处也撤掉(账、屏上记号);回话时块已不在,无重复
     }
 
-    /// 随这条输入一起交出的一批(号 + 全部指向);没有指向返回 nil
+    /// 屏上记号的 x 撤掉一处后(控制器经 `onPointedRemoved` 报来),把对应的指向块去掉(ADR-0049 第三轮真机反馈);
+    /// 没有这一序号的块(按住说话那路的记号、已撤过的)无事
+    func removePointedByOrdinal(_ ordinal: Int) {
+        guard let index = pointed.firstIndex(where: { $0.ordinal == ordinal }) else { return }
+        removePointed(pointed[index].id)
+    }
+
+    /// 随这条输入一起交出的一批(号 + 全部指向 + 带图的附件名);没有指向返回 nil
     var pointingBatch: DraftPointingBatch? {
         guard let pointingOwner, !pointed.isEmpty else { return nil }
-        return DraftPointingBatch(owner: pointingOwner, inputs: pointed.map(\.input))
+        return DraftPointingBatch(owner: pointingOwner, inputs: pointed.map(\.input),
+                                  imageNames: pointed.map { $0.attachment?.name ?? "" })
     }
 
     /// 发送即清(与附件同口径):块清空、号置空;「重新开始对话」的作废也用它收尾
@@ -98,6 +114,28 @@ final class ChatInputModel: ObservableObject {
                   let image = await Task.detached(operation: { NSImage(data: jpeg) }).value else { return }
             guard let self, let index = pointed.firstIndex(where: { $0.id == id }) else { return }
             pointed[index].thumbnail = image
+        }
+    }
+
+    /// 指向的图存成附件(ADR-0049 第三轮真机反馈):发送时随这条消息当附件发出(不占用户选文件的附件上限);
+    /// 存失败就不带(attachment 留 nil,不提示、不阻塞)。名字「指点N」,N 是屏上记号的序号
+    private func storePointingImage(of input: PointingInput, ordinal: Int) {
+        guard let jpeg = input.imageJPEG else { return }
+        let id = pointed.last?.id
+        let store = store
+        let takenNames = Set(attachments.map(\.attachment.name))
+        Task { [weak self] in
+            let attachment = await Task.detached(priority: .utility) {
+                AttachmentIntake.preparePointing(jpeg, name: "指点\(ordinal)", avoiding: takenNames, store: store)
+            }.value
+            guard let attachment else { return } // 没存成:没有文件可清
+            // 存好了块却不在(存盘没落定就撤了块、草稿清了,或草稿整份没了):这份没人用,当场删,
+            // 不留活到保留期的孤儿文件(照 removePointed 删文件的写法;ADR-0049 第三轮评审)
+            guard let self, let index = pointed.firstIndex(where: { $0.id == id }) else {
+                store.discard(URL(fileURLWithPath: attachment.path))
+                return
+            }
+            pointed[index].attachment = attachment
         }
     }
 

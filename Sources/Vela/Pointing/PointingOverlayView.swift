@@ -4,8 +4,8 @@ import Session
 import StatusSurface
 
 /// 笔迹与记号画在任意桌面内容上,不是玻璃上的白阶(`DESIGN.md` 的白阶令牌只管玻璃卡上那几层,
-/// 换不到这一层),不透明度就地具名,便于评审对照。
-private enum InkAlpha {
+/// 换不到这一层),不透明度就地具名,便于评审对照。记号的 x 小窗(`PointingMarkerClose.swift`)用同一套墨色
+enum InkAlpha {
     static let inFlightStroke: CGFloat = 0.8 // 进行中的圈选笔画
     static let finishedLoop: CGFloat = 0.35 // 画完的圈,留到这一批收尾
     static let markerBackdrop: CGFloat = 0.65 // 记号胶囊的底(黑)
@@ -220,6 +220,23 @@ final class PointingOverlayView: NSView {
     /// 记号胶囊:序号(lead、中等字重、白)+ 认出元素时的「角色「标签」」(caption、白 70%、截 24 字)。
     /// 角色归一走 `AXSnapshot.Element.shortRole`,标签已被清洗成单行、≤60 字符(PointResolver 的规则)
     private func drawMarker(_ marker: PointingMarker, at anchor: NSPoint) {
+        let text = Self.markerText(for: marker)
+        let textSize = text.size()
+        let rect = Self.capsuleRect(of: textSize, at: anchor)
+        let padding = DesignTokens.Spacing.xs
+        let capsule = NSBezierPath(
+            roundedRect: rect,
+            xRadius: DesignTokens.Radius.full, yRadius: DesignTokens.Radius.full)
+        NSColor.black.withAlphaComponent(InkAlpha.markerBackdrop).setFill()
+        capsule.fill()
+        NSColor.white.withAlphaComponent(InkAlpha.markerBorder).setStroke()
+        capsule.lineWidth = 1
+        capsule.stroke()
+        text.draw(in: NSRect(x: rect.minX + padding, y: rect.minY + padding, width: textSize.width, height: textSize.height))
+    }
+
+    /// 记号里写的那段字(尺寸与摆小窗都要用它,与 `drawMarker` 同一泉源)
+    private static func markerText(for marker: PointingMarker) -> NSAttributedString {
         let numberFont = NSFont.systemFont(ofSize: DesignTokens.Typography.leadSize, weight: .medium)
         let detailFont = NSFont.systemFont(ofSize: DesignTokens.Typography.captionSize)
         let text = NSMutableAttributedString(
@@ -232,22 +249,26 @@ final class PointingOverlayView: NSView {
                 .foregroundColor: NSColor.white.withAlphaComponent(InkAlpha.markerLabel),
             ]))
         }
-        let textSize = text.size()
+        return text
+    }
+
+    // MARK: - 胶囊几何(测试与记号 x 小窗的摆位直接打这些)
+
+    /// 记号胶囊的矩形(输入 anchor 所在的坐标空间,y 向上):序号与详情的宽高加内边距,
+    /// 放在代表点的右下方一点,不盖住指的东西。`drawMarker` 与记号 x 小窗(`PointingMarkerClose.swift`)共用
+    static func capsuleRect(for marker: PointingMarker, at anchor: NSPoint) -> NSRect {
+        capsuleRect(of: markerText(for: marker).size(), at: anchor)
+    }
+
+    /// 同上,字号的宽高由调用方带(画字与小窗摆位各自量一次)
+    static func capsuleRect(of textSize: NSSize, at anchor: NSPoint) -> NSRect {
         let padding = DesignTokens.Spacing.xs
         let size = NSSize(width: textSize.width + padding * 2, height: textSize.height + padding * 2)
-        // 放在代表点的右下方一点,不盖住指的东西(视图坐标 y 向下递减)
-        let origin = NSPoint(
+        return NSRect(
             x: anchor.x + DesignTokens.Spacing.sm,
-            y: anchor.y - DesignTokens.Spacing.sm - size.height)
-        let capsule = NSBezierPath(
-            roundedRect: NSRect(origin: origin, size: size),
-            xRadius: DesignTokens.Radius.full, yRadius: DesignTokens.Radius.full)
-        NSColor.black.withAlphaComponent(InkAlpha.markerBackdrop).setFill()
-        capsule.fill()
-        NSColor.white.withAlphaComponent(InkAlpha.markerBorder).setStroke()
-        capsule.lineWidth = 1
-        capsule.stroke()
-        text.draw(in: NSRect(x: origin.x + padding, y: origin.y + padding, width: textSize.width, height: textSize.height))
+            y: anchor.y - DesignTokens.Spacing.sm - size.height,
+            width: size.width,
+            height: size.height)
     }
 
     // MARK: - 指针

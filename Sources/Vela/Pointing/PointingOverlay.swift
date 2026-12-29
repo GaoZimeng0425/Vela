@@ -3,9 +3,12 @@ import ScreenContext
 import Session
 
 /// 覆盖窗的能力面:`PointingOverlay` 只依赖这个协议,测试注入假窗记录调用(不建真窗盖用户的屏)。
+/// 记号 x 的小窗(`PointingMarkerClose.swift`)走同一个面:照抄建窗参数、不穿透、认出元素后挪框
 @MainActor
 protocol OverlayWindowing: AnyObject {
     var frame: NSRect { get }
+    /// 挪到新框(记号 x 的小窗认出元素后跟着挪;不动画)
+    func move(to frame: NSRect)
     /// 系统窗口号(窗口清单里 `kCGWindowNumber` 的那个数):登记成「对点击不存在」用
     var overlayWindowID: CGWindowID { get }
     var ignoresMouseEvents: Bool { get set }
@@ -26,6 +29,8 @@ final class PointingOverlayPanel: NSPanel {
 extension PointingOverlayPanel: OverlayWindowing {
     var overlayWindowID: CGWindowID { CGWindowID(windowNumber) }
 
+    func move(to frame: NSRect) { setFrame(frame, display: false) }
+
     func show() { orderFrontRegardless() } // 只置前,不 makeKey、不激活 app
 
     func orderOut() { orderOut(nil) } // NSWindow 只有带参的 orderOut(_:);协议收窄为无参
@@ -41,14 +46,20 @@ final class PointingOverlay {
     var onGesture: (@MainActor (PointingGesture) -> Void)?
     /// 按下、开始做一个手势
     var onGestureBegan: (@MainActor () -> Void)?
+    /// 点了某处记号右上角的 x(ADR-0049 第三轮真机反馈):带记号的归属与序号,转给控制器撤这一处
+    var onMarkerRemove: (@MainActor (_ owner: UInt64, _ ordinal: Int) -> Void)?
 
     /// 屏幕清单可注入(测试给假屏;真实现取 `NSScreen.screens`)。`begin` 与每次 `setLoaded` 重新取:
     /// 会话中途插拔显示器,少了的屏收掉窗口,新加的屏补一层
     private let screens: @MainActor () -> [NSScreen]
     private let makeWindow: @MainActor (NSRect) -> any OverlayWindowing
+    /// 记号 x 小窗的建窗工厂(仿覆盖窗的 `makeWindow`:测试换假件,不开真窗)
+    private let makeCloseWindow: @MainActor (NSRect) -> any OverlayWindowing
     private var layers: [Layer] = []
     /// 屏上的记号,按序号放、同序号换掉(记号带归属:批收尾按归属清)
     private var markers: [Int: PointingMarker] = [:]
+    /// 记号 x 的小窗,按序号一本账(记号二次出现挪框、撤一处/批收尾/全收各关掉对应的)
+    private var closeWindows: [Int: any OverlayWindowing] = [:]
     /// 装填着的工具(nil = 全穿透、指针复原)
     private(set) var loadedTool: PointingTool?
     /// 正在收指向的那一批(笔迹归属用):开批时记下,后开的批接手
@@ -60,10 +71,14 @@ final class PointingOverlay {
 
     init(
         screens: @escaping @MainActor () -> [NSScreen] = { NSScreen.screens },
-        makeWindow: @escaping @MainActor (NSRect) -> any OverlayWindowing = { PointingOverlay.makeWindow(frame: $0) }
+        makeWindow: @escaping @MainActor (NSRect) -> any OverlayWindowing = { PointingOverlay.makeWindow(frame: $0) },
+        makeCloseWindow: @escaping @MainActor (NSRect) -> any OverlayWindowing = {
+            PointingMarkerClose.makeWindow(frame: $0, containing: MarkerCloseButton(frame: .zero))
+        }
     ) {
         self.screens = screens
         self.makeWindow = makeWindow
+        self.makeCloseWindow = makeCloseWindow
     }
 
     /// 测试与接线核对现状:现在每层覆盖窗的位置、穿透开关与内容视图。层在屏上 = 在这个清单里
@@ -73,6 +88,9 @@ final class PointingOverlay {
 
     /// 测试用:现在屏上的记号序号
     var markerOrdinals: [Int] { markers.keys.sorted() }
+
+    /// 测试用:现在开着的记号 x 小窗(按序号,值是摆出来的框)
+    var closeWindowFrames: [Int: NSRect] { closeWindows.mapValues(\.frame) }
 
     // MARK: - 批的生命周期
 
@@ -91,7 +109,9 @@ final class PointingOverlay {
     /// 一批收尾:只清它这一批的记号与笔迹(窗留着——别的批可能还在收、屏上可能还有别的批的残留)。
     /// 全收走走 `end()`
     func end(owner: UInt64) {
+        let removed = markers.values.filter { $0.owner == owner }.map(\.ordinal)
         markers = markers.filter { $0.value.owner != owner }
+        for ordinal in removed { closeWindows.removeValue(forKey: ordinal)?.orderOut() }
         for layer in layers {
             layer.view.drop(owner: owner)
             layer.view.replaceMarkers(markers)
@@ -118,17 +138,20 @@ final class PointingOverlay {
         applyGating()
     }
 
-    /// 放上、或换掉这个序号的记号(`target` 先是 nil,认出元素后会被换上有值的)
+    /// 放上、或换掉这个序号的记号(`target` 先是 nil,认出元素后会被换上有值的);
+    /// 顺带摆/挪这一处的 x 小窗(胶囊变宽了小窗跟着挪)
     func show(marker: PointingMarker) {
         markers[marker.ordinal] = marker
         guard active else { return }
         for layer in layers { layer.view.replaceMarkers(markers) }
+        placeCloseWindow(for: marker)
     }
 
-    /// 撤掉这个序号的记号与它的笔迹(「已选」行的 x,ADR-0049 真机反馈);
+    /// 撤掉这个序号的记号与它的笔迹(指向块的 x、记号自己的 x);
     /// 钉住的元素不在这里放(到这件事做完一起放,口径在控制器)
     func remove(_ ordinal: Int) {
         guard let marker = markers.removeValue(forKey: ordinal) else { return }
+        closeWindows.removeValue(forKey: ordinal)?.orderOut()
         for layer in layers {
             layer.view.drop(gesture: marker.gesture)
             layer.view.replaceMarkers(markers)
@@ -187,6 +210,7 @@ final class PointingOverlay {
             layer.window.show()
             layers.append(layer)
         }
+        refrontCloseWindows() // 覆盖窗置前过了:x 小窗再置前一次,别被压住
         registerClickThrough()
     }
 
@@ -208,9 +232,43 @@ final class PointingOverlay {
         return Layer(window: window, view: view)
     }
 
+    // MARK: - 记号 x 的小窗(ADR-0049 第三轮真机反馈)
+
+    /// 摆/挪这一处记号的 x 小窗:胶囊矩形(主显示器高度把屏幕点换回 AppKit 全局,与覆盖窗画记号同一套换算)
+    /// 的右上角居中骑上小窗。记号二次出现(认出元素后胶囊变宽)同窗挪框
+    private func placeCloseWindow(for marker: PointingMarker) {
+        guard let height = Self.primaryHeight(of: screens()) else { return }
+        let anchor = Self.appKitPoint(fromScreen: marker.gesture.anchor, primaryHeight: height)
+        let capsule = PointingOverlayView.capsuleRect(for: marker, at: anchor)
+        let frame = PointingMarkerClose.frame(onCapsule: capsule)
+        let window: any OverlayWindowing
+        if let existing = closeWindows[marker.ordinal] {
+            window = existing
+            window.move(to: frame)
+        } else {
+            window = makeCloseWindow(frame)
+            if let button = window.contentView as? MarkerCloseButton {
+                button.label = "移除第 \(marker.ordinal) 处指向"
+                button.onRemove = { [weak self] in
+                    guard let self, let marker = self.markers[marker.ordinal] else { return } // 已撤的序号不再报
+                    self.onMarkerRemove?(marker.owner, marker.ordinal)
+                }
+            }
+            closeWindows[marker.ordinal] = window
+        }
+        window.show() // 同层级里后置前的在上:小窗压住覆盖窗(胶囊在浮窗级,更高)
+    }
+
+    /// 覆盖窗每次置前之后,屏上的 x 小窗再置前一次,不然会被刚置前的覆盖窗压住
+    private func refrontCloseWindows() {
+        for window in closeWindows.values.sorted(by: { $0.overlayWindowID < $1.overlayWindowID }) { window.show() }
+    }
+
     private func tearAllDown() {
         for layer in layers { layer.window.orderOut() }
         layers = []
+        for window in closeWindows.values { window.orderOut() }
+        closeWindows = [:]
         ClickThroughWindows.replace(with: [])
     }
 

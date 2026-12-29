@@ -8,7 +8,7 @@ import TestWaits
 @testable import Vela
 
 /// 打字入口带指向(ADR-0049):事件体带 `said`、「用户说」+「用户指了」;列表里仍显示原话;
-/// 手机来路不带。交出次序:hold → 同步交出(截图槽落定)→ 才发
+/// 手机来路不带。交出次序:hold → 同步交出 → 才发(图随消息当附件,不走单格槽——ADR-0049 第三轮真机反馈)
 @MainActor
 @Suite("打字带指向", .timeLimit(.minutes(1)))
 struct TypedSaidTests {
@@ -96,10 +96,11 @@ struct TypedSaidTests {
     }
 
     /// 代替覆盖窗与工具栏的空壳(照上面 handoverBeforeSend 的假件)
-    private func makeController() -> PointingController {
+    private func makeController(screenshots: PointingScreenshots? = nil) -> PointingController {
         PointingController(surface: Surface(), keys: Keys(), resolver: .init(
             begin: { _ in }, drop: { _ in },
-            resolve: { _, _ in ResolvedPointing(target: nil, point: .zero, region: nil, imageJPEG: nil) }))
+            resolve: { _, _ in ResolvedPointing(target: nil, point: .zero, region: nil, imageJPEG: nil) }),
+        screenshots: screenshots)
     }
 
     @Test("打字那路钉住时记下所指的应用(ADR-0051):带 ref 的查出来;放掉清空")
@@ -127,6 +128,7 @@ struct TypedSaidTests {
         var onGestureBegan: (@MainActor () -> Void)?
         var onToolbarTap: (@MainActor (PointingTool) -> Void)?
         var onCapsuleClose: (@MainActor () -> Void)?
+        var onMarkerRemove: (@MainActor (_ owner: UInt64, _ ordinal: Int) -> Void)?
         func begin(_ options: PointingBatchOptions) {}
         func retakeArm(_ options: PointingBatchOptions) {}
         func end(owner: UInt64) {}
@@ -145,7 +147,7 @@ struct TypedSaidTests {
         func setActive(_ active: Bool) {}
     }
 
-    @Test("调用序:hold → 这一批交出(截图槽已落定)→ 正文给出;发送链同步不等调度")
+    @Test("调用序:hold → 这一批交出 → 正文给出;发送链同步不等调度,都有附件名时不进单格槽")
     func handoverBeforeSend() async throws {
         let shots = PointingScreenshots()
         let surface = Surface()
@@ -166,12 +168,38 @@ struct TypedSaidTests {
         #expect(shots.take() == nil)
         var released: [UInt64] = []
         let pins = PointingPins(release: { released.append($0) })
-        let batch = DraftPointingBatch(owner: 3, inputs: [try #require(pointed)])
+        let batch = DraftPointingBatch(owner: 3, inputs: [try #require(pointed)], imageNames: ["指点1.jpg"]) // 图存成了附件
         let said = AppEnvironment.sendPointing(batch, transcript: "看这块", pins: pins, pointing: controller)
-        // sendPointing 返回即三步都做完:正文带「用户指了」,截图槽已落定,这一批已按归属钉住(全收尾才放)
+        // sendPointing 返回即三步都做完:正文带「用户指了」,这一批已按归属钉住(全收尾才放);
+        // 全存成了附件:图随消息当附件,行末写名字,不进单格槽(ADR-0049 第三轮真机反馈)
         #expect(said.contains("用户指了") && said.contains("640×400"))
-        #expect(shots.take() == jpeg)
+        #expect(said.contains("图:指点1.jpg"))
+        #expect(shots.take() == nil)
         #expect(released.isEmpty)
+        pins.releaseIfSettled(mainRunning: false, tasksInFlight: false, entriesDrained: true)
+        #expect(released == [3])
+    }
+
+    // MARK: 有图没存成附件的退回单格槽(ADR-0049 第三轮评审)
+
+    @Test("有图、没附件名 → 最后没存成的一张退回单格槽(存盘失败、或发送时后台存盘还没落定,正文那句才不失实)")
+    func unattachedImageFallsBackToSlot() {
+        let shots = PointingScreenshots()
+        let noName = PointingInput(tool: .screenshot, point: .zero, target: nil,
+                                   region: CGRect(x: 0, y: 0, width: 4, height: 4), imageJPEG: Data([1]))
+        let named = PointingInput(tool: .screenshot, point: .zero, target: nil,
+                                  region: CGRect(x: 0, y: 0, width: 8, height: 8), imageJPEG: Data([2]))
+        // 第一张没存成附件、第二张存成了:退回的是第一张(不是这一批最后截的那张——settleNow 的返回值不分存没存成)
+        let batch = DraftPointingBatch(owner: 3, inputs: [noName, named], imageNames: ["", "指点2.jpg"])
+        var released: [UInt64] = []
+        let pins = PointingPins(release: { released.append($0) })
+        let said = AppEnvironment.sendPointing(batch, transcript: "看这两块", pins: pins,
+                                               pointing: makeController(screenshots: shots))
+        #expect(shots.take() == Data([1]))
+        #expect(shots.take() == nil) // 只退最后没存成的一张
+        // 正文照现状:存成了的行末写「图:…」,结尾说明随消息的附图(渲染不随本次改)
+        #expect(said.contains("图:指点2.jpg"))
+        #expect(said.contains("附图是用户指的那一块的画面"))
         pins.releaseIfSettled(mainRunning: false, tasksInFlight: false, entriesDrained: true)
         #expect(released == [3])
     }

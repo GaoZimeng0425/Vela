@@ -78,6 +78,11 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         input.handOverBatch = { [weak self] in self?.handOverDraftPointing() }
         // 指向块的 x:控制器同一拍把这一处也撤掉(账、屏上记号),不然成了幽灵项(ADR-0049)
         input.discardPointing = { [weak self] ordinal in self?.discardDraftPointing(ordinal) }
+        // 屏上记号的 x:控制器撤成后把对应的指向块从草稿里去掉(两路都有;只认草稿批的号,ADR-0049 第三轮真机反馈)
+        pointing?.onPointedRemoved = { [weak self] owner, ordinal in
+            guard let self, owner == self.input.pointingOwner else { return }
+            self.input.removePointedByOrdinal(ordinal)
+        }
         // 胶囊的关闭钮:结束这次指点,回到对话窗口(ADR-0049 第二轮真机反馈)
         pointing?.onCapsuleClose = { [weak self] in self?.closePointingCapsule() }
         pointing?.onArmedChanged = { [weak self] owner, tool in self?.armedChanged(owner: owner, tool: tool) }

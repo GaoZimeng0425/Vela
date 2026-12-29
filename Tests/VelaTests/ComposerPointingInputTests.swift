@@ -94,11 +94,74 @@ struct ComposerPointingInputTests {
         #expect(calls == 1 && input.pointingOwner == 9)
         #expect(input.pointingBatch == nil) // 有号没指向:还不是一批
         input.addPointed(删除, ordinal: 1)
-        #expect(input.pointingBatch == DraftPointingBatch(owner: 9, inputs: [删除]))
+        #expect(input.pointingBatch == DraftPointingBatch(owner: 9, inputs: [删除], imageNames: [""])) // 没图的名字是空串
         input.removePointed(input.pointed[0].id)
         #expect(input.pointingBatch == nil)
         input.addPointed(截图, ordinal: 2)
         input.clearPointing()
         #expect(input.pointingOwner == nil && input.pointed.isEmpty && !input.isPointingArmed)
+    }
+
+    // MARK: 指向的图随消息当附件(ADR-0049 第三轮真机反馈)
+
+    /// 带真 JPEG 的一份指向(附件存盘要有解得开的画面)
+    private func 带图指向(_ ordinal: Int) throws -> PointingInput {
+        PointingInput(tool: .screenshot, point: .zero, target: nil,
+                      region: CGRect(x: 0, y: 0, width: 640, height: 400), imageJPEG: try AttachmentSandbox.image(.jpeg))
+    }
+
+    @Test("带图的指向存成附件「指点N」:存进附件库,pointingBatch 的名字与指向对齐;发送时随附件发出(排在用户选的文件后,不占上限)")
+    func pointingImageBecomesAttachment() async throws {
+        try await withProbe { probe, input, sent in
+            input.beginPointingBatchIfNeeded() // 号 7
+            input.addPointed(try 带图指向(3), ordinal: 3)
+            await probe.settles { input.pointed.first?.attachment != nil }
+            let attachment = try #require(input.pointed.first?.attachment)
+            #expect(attachment.name == "指点3.jpg") // 名字带屏上记号的序号
+            #expect(FileManager.default.fileExists(atPath: attachment.path)) // 存进了附件库(沙盒根,TestTempRoot.url 下)
+            #expect(input.pointingBatch?.imageNames == ["指点3.jpg"])
+            // 发送:排在用户选的文件后面;指向的图不占用户附件的个数上限
+            let file = TestTempRoot.url.appendingPathComponent("周报.txt")
+            input.attachments = [ComposerAttachment(attachment: .init(path: file.path, name: "周报.txt", kind: .file), origin: file.path)]
+            let view = try #require(probe.inputView)
+            probe.window.makeFirstResponder(view)
+            view.insertText("看这块", replacementRange: NSRange(location: NSNotFound, length: 0))
+            view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            await probe.settles { input.pointed.isEmpty && input.pointingOwner == nil }
+            #expect(sent.all.count == 1)
+            let names = sent.all.first?.1.map(\.name) ?? []
+            #expect(names == ["周报.txt", "指点3.jpg"], "\(names)")
+            #expect(sent.all.first?.2?.imageNames == ["指点3.jpg"])
+            // 发出即清:存下的文件随消息走,这里不删(消息里的画面还指着它)
+            #expect(FileManager.default.fileExists(atPath: attachment.path))
+        }
+    }
+
+    @Test("撤掉带图的指向块:存下的那份文件一并删掉(照附件移除的口径)")
+    func removingPointingDiscardsStoredFile() async throws {
+        try await withProbe { probe, input, _ in
+            input.beginPointingBatchIfNeeded()
+            input.addPointed(try 带图指向(1), ordinal: 1)
+            await probe.settles { input.pointed.first?.attachment != nil }
+            let path = try #require(input.pointed.first?.attachment?.path)
+            #expect(FileManager.default.fileExists(atPath: path))
+            input.removePointed(input.pointed[0].id)
+            await probe.settles { input.pointed.isEmpty }
+            #expect(!FileManager.default.fileExists(atPath: path))
+        }
+    }
+
+    @Test("存盘还没落定就把块撤掉:存好回来找不到块,那份文件当场删,附件目录里不留孤儿")
+    func storeAfterRemovalDiscardsFile() async throws {
+        let store = ChatWindowFixture.sandboxStore()
+        let input = ChatInputModel(store: store)
+        input.nextPointingOwner = { 7 }
+        input.beginPointingBatchIfNeeded()
+        input.addPointed(try 带图指向(1), ordinal: 1)
+        input.removePointed(input.pointed[0].id) // 同一拍撤块:存盘还在后台跑,存好时块已不在
+        // 存好的那份删掉:根目录还在(存盘建过)但空了;根没建过 = 根本没存成,也是红
+        #expect(await TestWaits.untilOnMain {
+            (try? FileManager.default.contentsOfDirectory(atPath: store.root.path))?.isEmpty == true
+        })
     }
 }

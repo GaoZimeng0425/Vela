@@ -13,6 +13,8 @@ final class PointingSurface: PointingSurfacing {
     var onToolbarTap: (@MainActor (PointingTool) -> Void)?
     /// 点了胶囊的关闭钮(对话窗口那路;组装方经控制器转回去关胶囊、收窗)
     var onCapsuleClose: (@MainActor () -> Void)?
+    /// 点了某处记号右上角的 x(ADR-0049 第三轮真机反馈):原样报给控制器
+    var onMarkerRemove: (@MainActor (_ owner: UInt64, _ ordinal: Int) -> Void)?
 
     private let overlay = PointingOverlay()
     private let toolbar: PointingToolbar
@@ -30,6 +32,7 @@ final class PointingSurface: PointingSurfacing {
         self.toolbar = makeToolbar()
         overlay.onGestureBegan = { [weak self] in self?.onGestureBegan?() }
         overlay.onGesture = { [weak self] gesture in self?.onGesture?(gesture) }
+        overlay.onMarkerRemove = { [weak self] owner, ordinal in self?.onMarkerRemove?(owner, ordinal) }
         toolbar.onTap = { [weak self] tool in self?.onToolbarTap?(tool) }
         toolbar.onClose = { [weak self] in self?.onCapsuleClose?() }
     }
