@@ -72,6 +72,53 @@ struct TypedSaidTests {
         #expect(ChatFeed.said(in: "不是那个格式") == nil)
     }
 
+    // MARK: 叫醒观察的标记(ADR-0051)
+
+    @Test("语音那路:带指点的事件体才带 said(said 在不在 = 带没带指向);转成输入标出 pointed")
+    func utteranceSaidOnlyWhenPointed() async throws {
+        let store = EventStore.inMemory()
+        let hub = EventHub(store: store, routes: BuiltinRoutes.table)
+        let entries = InputEntries(hub: hub)
+        entries.open()
+        entries.utterance(CapturedUtterance(transcript: "把这个删了", said: PointingMessage.render(transcript: "把这个删了", pointed: 指了),
+                                            selection: "", pointedCount: 1, pointedRefs: ["e1"], pointedOwner: 3))
+        entries.utterance(CapturedUtterance(transcript: "普通一句", said: "用户说:「普通一句」", selection: "", pointedCount: 0))
+        #expect(await TestWaits.untilOnMain { (try? store.events(ofType: "input.utterance").events.count) == 2 })
+        let events = try #require(store.events(ofType: "input.utterance").events)
+        let fields = events.map { MainAgentPort.fields($0.body) }
+        #expect(fields[0]["said"]?.contains("用户指了") == true)
+        #expect(fields[1]["said"] == nil)
+        // 正文照旧:「用户说」单独成篇,没有指向段
+        let plain = MainAgentInput.person(id: "e2", source: .voice, transcript: "普通一句", said: fields[1]["said"])
+        #expect(!plain.pointed && !plain.text.contains("用户指了"))
+        let pointed = MainAgentInput.person(id: "e1", source: .voice, transcript: "把这个删了", said: fields[0]["said"])
+        #expect(pointed.pointed && pointed.text.contains("[e1]"))
+    }
+
+    /// 代替覆盖窗与工具栏的空壳(照上面 handoverBeforeSend 的假件)
+    private func makeController() -> PointingController {
+        PointingController(surface: Surface(), keys: Keys(), resolver: .init(
+            begin: { _ in }, drop: { _ in },
+            resolve: { _, _ in ResolvedPointing(target: nil, point: .zero, region: nil, imageJPEG: nil) }))
+    }
+
+    @Test("打字那路钉住时记下所指的应用(ADR-0051):带 ref 的查出来;放掉清空")
+    func sendPointingRecordsPointedApp() {
+        let notes = FrontmostApp(pid: 55, localizedName: "备忘录", bundleID: "com.apple.Notes")
+        let box = PointedAppBox()
+        var released: [UInt64] = []
+        let pins = PointingPins(release: { released.append($0) }, appOfRef: { $0 == "e1" ? notes : nil }, pointedApp: box)
+        let batch = DraftPointingBatch(owner: 3, inputs: [
+            PointingInput(tool: .pin, point: CGPoint(x: 1, y: 2),
+                          target: PointedElement(ref: "e1", role: "AXButton", label: "删除", appName: "备忘录")),
+            PointingInput(tool: .screenshot, point: .zero, target: nil, region: CGRect(x: 0, y: 0, width: 8, height: 8)),
+        ])
+        _ = AppEnvironment.sendPointing(batch, transcript: "点它", pins: pins, pointing: makeController())
+        #expect(box.value == notes) // 第一个带 ref 的指向
+        pins.releaseIfSettled(mainRunning: false, tasksInFlight: false, entriesDrained: true)
+        #expect(box.value == nil && released == [3])
+    }
+
     // MARK: 交出次序
 
     /// 代替覆盖窗与工具栏(照 PointingControllerTests 的假件)

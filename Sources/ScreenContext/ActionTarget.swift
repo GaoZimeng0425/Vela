@@ -7,7 +7,8 @@ import Foundation
 /// 每次工具调用的「落点应用」(带 ref 按元素属主)由 `LandingExecutor` 只算一次、绑进 `ActionTarget.landing`,
 /// 门控与前台守卫读同一个结果——门控判的就是动作真正落下的应用。
 ///
-/// 顺序:元素属主(带 ref 的动作)→ 这件任务的目标(`TaskTarget`)→ Vela 以外最近在前台的应用。
+/// 顺序:元素属主(带 ref 的动作)→ 这件任务的目标(`TaskTarget`)→ 用户指的这批的应用(ADR-0051,
+/// 组装根接 `PointingPins`)→ Vela 以外最近在前台的应用。
 /// 任务一旦有目标,不管 Vela 在不在前台、用户自己切去了哪个应用,都以它为准;
 /// 只有 open_app,或目标为空时的那次观察,才改目标。
 public struct ActionTarget: Sendable {
@@ -30,17 +31,23 @@ public struct ActionTarget: Sendable {
 
     private let front: @Sendable () -> pid_t?
 
+    /// 用户指的这批的应用(PointingPins 钉一批时记;没有钉着的批 = nil)
+    private let pointed: @Sendable () -> FrontmostApp?
+
     /// - recent: Vela 以外最近在前台的应用(真机是 FrontmostTracker.effectiveFrontmost)
     /// - front: 此刻真正在前台的进程(Vela 也算;默认 NSWorkspace)
     /// - running: 按 pid 查运行中的应用(已退出 = nil;默认 NSRunningApplication)
+    /// - pointed: 用户指的这批的应用(默认没有;组装根接 PointingPins 记下的那一个)
     /// 此刻真正在前台的进程:判坐标点击落给谁时与工具同一个口径
     func frontmostPID() -> pid_t? { front() }
 
     public init(recent: @escaping @Sendable () -> FrontmostApp?,
-                running: (@Sendable (pid_t) -> FrontmostApp?)? = nil, front: (@Sendable () -> pid_t?)? = nil) {
+                running: (@Sendable (pid_t) -> FrontmostApp?)? = nil, front: (@Sendable () -> pid_t?)? = nil,
+                pointed: @escaping @Sendable () -> FrontmostApp? = { nil }) {
         self.recent = recent
         self.running = running ?? Self.liveRunning
         self.front = front ?? { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+        self.pointed = pointed
     }
 
     public func resolve(owner: pid_t? = nil) -> Resolution {
@@ -49,6 +56,10 @@ public struct ActionTarget: Sendable {
         if let task = TaskTarget.current?.app {
             guard let live = running(task.pid) else { return .exited(name: task.name) }
             return .app(FrontmostApp(pid: live.pid, localizedName: live.localizedName ?? task.name, bundleID: live.bundleID))
+        }
+        // 用户指的这批:已退出的当没有,落到最近前台(ADR-0051)
+        if let pointed = pointed(), let live = running(pointed.pid) {
+            return .app(FrontmostApp(pid: live.pid, localizedName: live.localizedName ?? pointed.localizedName, bundleID: live.bundleID))
         }
         return recent().map(Resolution.app) ?? .none
     }
@@ -79,7 +90,7 @@ public struct ActionTarget: Sendable {
     }
 
     @Sendable static func liveRunning(_ pid: pid_t) -> FrontmostApp? {
-        NSRunningApplication(processIdentifier: pid).flatMap { $0.isTerminated ? nil : FrontmostApp($0) }
+        FrontmostApp.live(pid: pid)
     }
 }
 
