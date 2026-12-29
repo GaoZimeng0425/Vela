@@ -145,20 +145,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? await Task.sleep(for: .seconds(1.5)) // 等面板/菜单装配稳
             let env = AppEnvironment.shared
             let snapshotter = env.snapshotter
-            // 先放掉上一句钉住的,再认这一句的指点(钉到下一句带指点的话或这件事做完)
-            env.agents.pins.replaceBeforeNewPointing()
+            // 领一个新批号并开批:查找落表凭它认归属(钉到下一句带指点的话或这件事做完)
+            let owner = env.agents.pins.nextOwner()
+            snapshotter.beginPointingBatch(owner)
             do {
-                let generation = snapshotter.currentPointingGeneration
                 let pointed = await Task.detached { // AX hit-test 是同步 IPC:不上主线程
                     points.map { point in
                         PointingInput(tool: .pin, point: point,
-                                      target: snapshotter.resolvePoint(point, generation: generation))
+                                      target: snapshotter.resolvePoint(point, generation: owner))
                     }
                 }.value
                 for input in pointed {
                     DebugLog.write("demo 指点 \(input.point) → \(input.target.map { "[\($0.ref)] \($0.role)「\($0.label)」@\($0.appName)" } ?? "没认出")")
                 }
-                await env.capture.submit(transcript: transcript, pointed: pointed)
+                await env.capture.submit(transcript: transcript, pointed: pointed, pointedOwner: owner)
             }
         }
     }

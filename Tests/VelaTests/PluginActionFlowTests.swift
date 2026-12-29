@@ -105,7 +105,7 @@ struct PluginActionFlowTests {
                                    sessions: sessions, feed: feed, approvals: approvals, permissions: permissions)
         let agents = AgentAssembly(.init(hub: hub, board: board, feed: feed, main: main, tools: tools, workers: workers,
                                          approvals: approvals, sessions: sessions, plugins: plugins,
-                                         releasePointing: {}))
+                                         releasePointing: { _ in }))
         await agents.start(after: startup)
         await plugins.start()
         #expect(await wait { await plugins.state(of: "box") == .connected(services: 1) })

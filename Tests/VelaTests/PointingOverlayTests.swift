@@ -163,7 +163,7 @@ struct PointingOverlayTests {
         let recorder = WindowRecorder()
         let overlay = makeOverlay(ScreenList([FakeScreen(Self.primaryFrame), FakeScreen(Self.secondaryFrame)]), recorder)
 
-        overlay.begin()
+        overlay.begin(owner: 1)
         #expect(overlay.layerStates.count == 2 && recorder.made.count == 2)
         #expect(overlay.layerStates.allSatisfy { $0.ignoresMouseEvents }) // 全穿透
         #expect(recorder.made.allSatisfy { $0.shown })
@@ -193,7 +193,7 @@ struct PointingOverlayTests {
         overlay.onGestureBegan = { began += 1 }
         overlay.onGesture = { reported.append($0) }
 
-        overlay.begin()
+        overlay.begin(owner: 1)
         overlay.setLoaded(.pin)
         let view = try #require(overlay.layerStates.first { $0.frame == Self.secondaryFrame }?.view)
 
@@ -219,7 +219,7 @@ struct PointingOverlayTests {
         var reported: [PointingGesture] = []
         overlay.onGesture = { reported.append($0) }
 
-        overlay.begin()
+        overlay.begin(owner: 1)
         overlay.setLoaded(.lasso)
         let view = try #require(overlay.layerStates.first { $0.frame == Self.primaryFrame }?.view)
         overlay.pressDidBegin(in: view)
@@ -242,7 +242,7 @@ struct PointingOverlayTests {
         let screenList = ScreenList([primary])
         let overlay = makeOverlay(screenList, recorder)
 
-        overlay.begin()
+        overlay.begin(owner: 1)
         #expect(overlay.layerStates.count == 1)
 
         screenList.current = [primary, secondary]
@@ -263,7 +263,7 @@ struct PointingOverlayTests {
         let recorder = WindowRecorder()
         let overlay = makeOverlay(ScreenList([FakeScreen(Self.primaryFrame), FakeScreen(Self.secondaryFrame)]), recorder)
 
-        overlay.begin()
+        overlay.begin(owner: 1)
         let ids = Set(recorder.made.map(\.overlayWindowID))
         #expect(ids.count == 2 && ClickThroughWindows.current == ids)
 
@@ -280,7 +280,7 @@ struct PointingOverlayTests {
         let recorder = WindowRecorder()
         let overlay = makeOverlay(ScreenList([FakeScreen(Self.primaryFrame)]), recorder)
 
-        overlay.begin()
+        overlay.begin(owner: 1)
         overlay.setLoaded(.pin)
         #expect(overlay.layerStates.count == 1)
         overlay.end()
@@ -288,12 +288,12 @@ struct PointingOverlayTests {
 
         overlay.setLoaded(.lasso)
         #expect(overlay.layerStates.isEmpty && recorder.made.count == 1) // 没建新的
-        overlay.show(marker: PointingMarker(ordinal: 1, gesture: .pin(CGPoint(x: 5, y: 5)), target: nil))
+        overlay.show(marker: PointingMarker(owner: 1, ordinal: 1, gesture: .pin(CGPoint(x: 5, y: 5)), target: nil))
         #expect(overlay.layerStates.isEmpty && recorder.made.count == 1)
         overlay.cancelGesture()
         #expect(overlay.layerStates.isEmpty && recorder.made.count == 1)
 
-        overlay.begin()
+        overlay.begin(owner: 1)
         #expect(overlay.layerStates.count == 1 && recorder.made.count == 2)
         #expect(overlay.markerOrdinals.isEmpty) // 新的一场不带上一场的记号
     }
@@ -303,20 +303,94 @@ struct PointingOverlayTests {
         _ = NSApplication.shared
         let recorder = WindowRecorder()
         let overlay = makeOverlay(ScreenList([]), recorder)
-        overlay.begin()
+        overlay.begin(owner: 1)
         #expect(overlay.layerStates.isEmpty) // 没有屏就没有层,记号照样记账
 
-        overlay.show(marker: PointingMarker(ordinal: 1, gesture: .pin(CGPoint(x: 10, y: 10)), target: nil))
+        overlay.show(marker: PointingMarker(owner: 1, ordinal: 1, gesture: .pin(CGPoint(x: 10, y: 10)), target: nil))
         #expect(overlay.markerOrdinals == [1])
         overlay.show(marker: PointingMarker(
-            ordinal: 1, gesture: .pin(CGPoint(x: 10, y: 10)),
+            owner: 1, ordinal: 1, gesture: .pin(CGPoint(x: 10, y: 10)),
             target: PointedElement(ref: "e1", role: "AXButton", label: "删除", appName: "计算器")))
         #expect(overlay.markerOrdinals == [1]) // 还是只有一处
-        overlay.show(marker: PointingMarker(ordinal: 2, gesture: .lasso([CGPoint(x: 1, y: 1)]), target: nil))
+        overlay.show(marker: PointingMarker(owner: 1, ordinal: 2, gesture: .lasso([CGPoint(x: 1, y: 1)]), target: nil))
         #expect(overlay.markerOrdinals == [1, 2])
 
         overlay.end()
         #expect(overlay.markerOrdinals.isEmpty)
+    }
+
+    // MARK: - 批归属(ADR-0019:记号与笔迹带 owner,批收尾只清自己的)
+
+    @Test("记号带归属:end(owner:) 只清这一批的记号,别的批的留着;全收(end)才清屏")
+    func markersClearedPerOwner() {
+        _ = NSApplication.shared
+        let recorder = WindowRecorder()
+        let overlay = makeOverlay(ScreenList([]), recorder)
+        overlay.begin(owner: 1)
+        overlay.show(marker: PointingMarker(owner: 1, ordinal: 1, gesture: .pin(CGPoint(x: 10, y: 10)), target: nil))
+        overlay.show(marker: PointingMarker(owner: 2, ordinal: 2, gesture: .lasso([CGPoint(x: 1, y: 1)]), target: nil))
+        #expect(overlay.markerOrdinals == [1, 2])
+
+        overlay.end(owner: 1)
+        #expect(overlay.markerOrdinals == [2]) // 批 2 的记号留着
+
+        overlay.end(owner: 2)
+        #expect(overlay.markerOrdinals.isEmpty)
+        overlay.end() // 全收:窗口与记账清空
+        #expect(overlay.markerOrdinals.isEmpty && overlay.layerStates.isEmpty)
+    }
+
+    @Test("笔迹带归属:画完的圈记下当时那一批;end(owner:) 清它的圈,别的批的留着")
+    func inkClearedPerOwner() throws {
+        _ = NSApplication.shared
+        let recorder = WindowRecorder()
+        let overlay = makeOverlay(ScreenList([FakeScreen(Self.primaryFrame)]), recorder)
+        overlay.begin(owner: 7)
+        let view = try #require(overlay.layerStates.first?.view)
+        view.loadedTool = { .lasso }
+        view.primaryHeight = { 1000 }
+        func click(_ point: NSPoint, number: Int) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0,
+                windowNumber: 0, context: nil, eventNumber: number, clickCount: 1, pressure: 1))
+        }
+        // 批 7 画一圈(单点圈也留轮廓)
+        view.mouseDown(with: try click(NSPoint(x: 50, y: 60), number: 1))
+        view.mouseUp(with: try #require(NSEvent.mouseEvent(
+            with: .leftMouseUp, location: NSPoint(x: 50, y: 60), modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 2, clickCount: 1, pressure: 0)))
+        #expect(view.inkOwners == [7]) // 归属记的是开批时的批号
+        // 批 8 接手(begin 换当前批),再画一圈
+        overlay.begin(owner: 8)
+        let nextView = try #require(overlay.layerStates.first?.view)
+        nextView.loadedTool = { .screenshot }
+        nextView.primaryHeight = { 1000 }
+        nextView.mouseDown(with: try click(NSPoint(x: 10, y: 10), number: 3))
+        nextView.mouseDragged(with: try #require(NSEvent.mouseEvent(
+            with: .leftMouseDragged, location: NSPoint(x: 110, y: 110), modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 4, clickCount: 1, pressure: 1))) // 拖出去才算截图的框
+        nextView.mouseUp(with: try #require(NSEvent.mouseEvent(
+            with: .leftMouseUp, location: NSPoint(x: 110, y: 110), modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 5, clickCount: 1, pressure: 0)))
+        #expect(nextView.inkOwners == [8]) // begin 清过上一批的层:只剩这一笔
+        #expect(overlay.markerOrdinals.isEmpty) // 开新批清屏上的记号(现有语义)
+        // 批 8 收:它的笔迹清掉(窗还留着);再开一批批 9 画圈,批 8 的 end 碰不到它
+        overlay.end(owner: 8)
+        #expect(nextView.inkOwners.isEmpty && overlay.layerStates.count == 1)
+        overlay.begin(owner: 9)
+        let last = try #require(overlay.layerStates.first?.view)
+        last.loadedTool = { .lasso }
+        last.primaryHeight = { 1000 }
+        last.mouseDown(with: try click(NSPoint(x: 20, y: 20), number: 5))
+        last.mouseUp(with: try #require(NSEvent.mouseEvent(
+            with: .leftMouseUp, location: NSPoint(x: 20, y: 20), modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 6, clickCount: 1, pressure: 0)))
+        #expect(last.inkOwners == [9])
+        overlay.end(owner: 8) // 别的批收尾:批 9 的圈还在
+        #expect(last.inkOwners == [9])
+        overlay.end(owner: 9)
+        #expect(last.inkOwners.isEmpty)
+        overlay.end()
     }
 
     // MARK: - 真窗参数(建出来不显示,不盖屏)

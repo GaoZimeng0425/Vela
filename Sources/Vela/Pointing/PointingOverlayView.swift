@@ -7,7 +7,7 @@ import StatusSurface
 /// 换不到这一层),不透明度就地具名,便于评审对照。
 private enum InkAlpha {
     static let inFlightStroke: CGFloat = 0.8 // 进行中的圈选笔画
-    static let finishedLoop: CGFloat = 0.35 // 画完的圈,留到会话结束
+    static let finishedLoop: CGFloat = 0.35 // 画完的圈,留到这一批收尾
     static let markerBackdrop: CGFloat = 0.65 // 记号胶囊的底(黑)
     static let markerBorder: CGFloat = 0.2 // 记号胶囊一圈细边(白)
     static let markerLabel: CGFloat = 0.7 // 记号里「角色「标签」」的白
@@ -23,6 +23,8 @@ final class PointingOverlayView: NSView {
     var loadedTool: (() -> PointingTool?)?
     /// 主显示器整块高度:AppKit 坐标 ↔ 屏幕点换算用;由 `PointingOverlay` 接线
     var primaryHeight: (() -> CGFloat)?
+    /// 这一笔属于哪一批(笔迹归属,批收尾按归属清):由 `PointingOverlay` 接线
+    var pointingOwner: (() -> UInt64?)?
     /// 按下、开始做一个手势(overlay 据此转 `onGestureBegan` 并收紧其他屏)
     var onPressBegan: (() -> Void)?
     /// 手势做完(已按按下那一刻的工具判定过),overlay 恢复穿透并转给 `onGesture`
@@ -34,9 +36,9 @@ final class PointingOverlayView: NSView {
     private var stroke: [CGPoint] = []
     private var cancelled = false
 
-    // 屏上留着的东西(overlay 推过来;进行中的笔画只有自己知道)
-    private var finishedLoops: [[CGPoint]] = []
-    private var finishedFrames: [CGRect] = [] // 截图截过的框,留到会话结束
+    // 屏上留着的东西(带归属,overlay 按批清;记号由 overlay 推整表;进行中的笔画只有自己知道)
+    private var finishedLoops: [(owner: UInt64, points: [CGPoint])] = []
+    private var finishedFrames: [(owner: UInt64, rect: CGRect)] = [] // 截图截过的框,留到这一批收尾
     private var markers: [Int: PointingMarker] = [:]
 
     /// 描边宽度:`DESIGN.md` 没有对应的令牌(它只管玻璃卡上的东西),这里照工单定死
@@ -77,11 +79,12 @@ final class PointingOverlayView: NSView {
         guard !cancelled, let tool = pressTool, let pressedAt else { return } // 作废过的松开不算数
         // 按下点与笔画在 mouseDown / dragged 时已换算成屏幕点,这里只做判定
         let gesture = PointingOverlay.gesture(tool: tool, pressedAt: pressedAt, stroke: stroke)
+        let owner = pointingOwner?() ?? 0
         switch gesture {
         case .lasso(let loop):
-            finishedLoops.append(loop) // 圈的轮廓留到会话结束,用户看得到自己圈了什么
+            finishedLoops.append((owner, loop)) // 圈的轮廓留到这一批收尾,用户看得到自己圈了什么
         case .screenshot(let frame):
-            finishedFrames.append(frame) // 截过的框留到会话结束,用户看得到自己截了哪块
+            finishedFrames.append((owner, frame)) // 截过的框留到这一批收尾,用户看得到自己截了哪块
         case .pin, .screenshotWindow:
             break // 没有轮廓可留;记号由记号那步放
         }
@@ -94,6 +97,16 @@ final class PointingOverlayView: NSView {
         cancelled = true
         discardInFlight()
     }
+
+    /// 一批收尾:清它这一批的笔迹(记号由 overlay 推整表带走)
+    func drop(owner: UInt64) {
+        finishedLoops.removeAll { $0.owner == owner }
+        finishedFrames.removeAll { $0.owner == owner }
+        needsDisplay = true
+    }
+
+    /// 测试与核对用:屏上笔迹的归属(画完的圈与截过的框)
+    var inkOwners: [UInt64] { finishedLoops.map(\.owner) + finishedFrames.map(\.owner) }
 
     /// 笔画采样:离上一个点不到 1pt 的点不加——手抖不该把笔画堆成一团
     static func stroke(byAppending point: CGPoint, to stroke: [CGPoint], minDistance: CGFloat = 1) -> [CGPoint] {
@@ -120,10 +133,10 @@ final class PointingOverlayView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         for loop in finishedLoops {
-            strokeOutline(loop, alpha: InkAlpha.finishedLoop, width: Self.finishedWidth, closed: true)
+            strokeOutline(loop.points, alpha: InkAlpha.finishedLoop, width: Self.finishedWidth, closed: true)
         }
         for frame in finishedFrames {
-            rectOutline(frame, alpha: InkAlpha.finishedLoop, width: Self.finishedWidth)
+            rectOutline(frame.rect, alpha: InkAlpha.finishedLoop, width: Self.finishedWidth)
         }
         if pressTool == .screenshot, let start = pressedAt, let last = stroke.last {
             // 截图拖框:画的是按下点到最后一笔的矩形,不是笔迹

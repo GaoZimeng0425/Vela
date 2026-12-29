@@ -57,10 +57,10 @@ struct InputEntriesDrainedTests {
         let log = Log()
         let agents = AgentAssembly(.init(hub: hub, board: board, feed: feed, main: main, tools: tools, workers: [],
                                          approvals: TaskCardApprover(), sessions: AgentSessions(),
-                                         releasePointing: { log.add("放指点") }))
+                                         releasePointing: { _ in log.add("放指点") }))
         agents.entries.onDrained { log.add("后来者") }
-        // 带一处指点的一句话:主 Agent 没接上(不会开跑)、没有在途任务,交完就放
-        agents.utterance(CapturedUtterance(transcript: "这个", said: "这个", selection: "", pointedCount: 1))
+        // 带一处指点的一句话(批 1):主 Agent 没接上(不会开跑)、没有在途任务,交完就放
+        agents.utterance(CapturedUtterance(transcript: "这个", said: "这个", selection: "", pointedCount: 1, pointedOwner: 1))
         agents.entries.open()
         await log.until { log.entries.contains("后来者") }
         #expect(log.entries == ["放指点", "后来者"])

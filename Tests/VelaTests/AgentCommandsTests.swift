@@ -87,7 +87,7 @@ struct AgentCommandsTests {
         let main = MainAgentRunner(model: mainModel, tools: tools, status: panel, feed: feed,
                                    context: context ?? InFlightTasksContext(board: board))
         let agents = AgentAssembly(.init(hub: hub, board: board, feed: feed, main: main, tools: tools, workers: workers,
-                                         approvals: approvals, sessions: AgentSessions(), releasePointing: {}))
+                                         approvals: approvals, sessions: AgentSessions(), releasePointing: { _ in }))
         let coordinator = SessionCoordinator(dictation: AgentAssemblyTests.HoldingDictation(),
                                              agent: AgentAssemblyTests.HoldingDictation())
         let escape = Escape()
@@ -322,24 +322,31 @@ struct AgentCommandsTests {
         #expect(!feed.messages.contains { if case .notice = $0.kind { true } else { false } })
     }
 
-    @Test("指点钉到这件事做完:主 Agent 闲着、没有在途任务、入口也交完了才放")
+    @Test("指点钉按批归属:新的一句带指点先放之前已交出的批;全收尾放剩下的;count 0 不动;发号绝不复用")
     func pointingPins() {
-        var released = 0
-        let pins = PointingPins(release: { released += 1 })
+        var released: [UInt64] = []
+        let pins = PointingPins(release: { released.append($0) })
         pins.releaseIfSettled(mainRunning: false, tasksInFlight: false, entriesDrained: true)
-        #expect(released == 0) // 没钉着
-        pins.hold(2)
+        #expect(released.isEmpty) // 没钉着
+        let first = pins.nextOwner()
+        let second = pins.nextOwner()
+        #expect(first != second) // 单调发号,绝不复用
+        pins.hold(owner: first, pointedCount: 2)
         pins.releaseIfSettled(mainRunning: false, tasksInFlight: false, entriesDrained: false)
         pins.releaseIfSettled(mainRunning: true, tasksInFlight: false, entriesDrained: true)
         pins.releaseIfSettled(mainRunning: false, tasksInFlight: true, entriesDrained: true)
-        #expect(released == 0)
+        #expect(released.isEmpty)
         pins.releaseIfSettled(mainRunning: false, tasksInFlight: false, entriesDrained: true)
-        #expect(released == 1)
-        pins.hold(1)
-        pins.replaceBeforeNewPointing() // 下一句带指点:旧的先放
-        #expect(released == 2)
-        pins.hold(0)
+        #expect(released == [first])
+        pins.hold(owner: second, pointedCount: 1) // 此时没有已交出的旧批:放不掉别的
+        #expect(released == [first])
+        let third = pins.nextOwner()
+        pins.hold(owner: third, pointedCount: 2) // 下一句带指点:第二句已交出的先放
+        #expect(released == [first, second])
+        pins.hold(owner: pins.nextOwner(), pointedCount: 0) // count 0:不动(third 还钉着,也没放别人)
         pins.releaseIfSettled(mainRunning: false, tasksInFlight: false, entriesDrained: true)
-        #expect(released == 2)
+        #expect(released == [first, second, third])
+        pins.releaseIfSettled(mainRunning: false, tasksInFlight: false, entriesDrained: true)
+        #expect(released == [first, second, third]) // 放过就不再放
     }
 }

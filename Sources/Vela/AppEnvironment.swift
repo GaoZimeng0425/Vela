@@ -553,7 +553,7 @@ final class AppEnvironment: ObservableObject {
         let agents = AgentAssembly(.init(
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
             approvals: approvals, sessions: sessions, mcp: mcp, plugins: plugins, upgrade: upgrade,
-            releasePointing: { snapshotter.releasePointing() },
+            releasePointing: { snapshotter.releasePointing($0) }, // 按批放:全收尾时 PointingPins 把已交出的批逐个放掉
             clearScreenshots: { [pointingScreenshots] in pointingScreenshots.clear() }, archiver: memoryArchiver,
             power: PowerAssertionKeeper(asserting: IOKitPowerAssertion())))
         self.agents = agents
@@ -563,7 +563,8 @@ final class AppEnvironment: ObservableObject {
             Task { @MainActor in agents?.noteMCPProblem(problem) }
         }
         // 收音期间的指点(ADR-0019 P2):工具栏浮在状态浮窗旁(浮窗的玻璃卡摆定了就通知它挪),覆盖窗收手势,
-        // 工具键按住装填。这一场的指点钉住的元素:话交出去了归 PointingPins 管,没交出去由控制器当场放掉
+        // 工具键按住装填。每一场收音领一个新批号,这一批的指点钉住的元素:话交出去了按归属归 PointingPins 管,
+        // 没交出去由控制器按批当场放掉
         let pointingKeys = PointingKeySource()
         pointingKeys.install()
         let pointingSurface = PointingSurface(keyLabels: { pointingKeys.keyLabels })
@@ -571,8 +572,7 @@ final class AppEnvironment: ObservableObject {
         let pointing = PointingController(
             surface: pointingSurface, keys: pointingKeys,
             resolver: .live(snapshotter: snapshotter,
-                            releasePrevious: { [agents] in agents.pins.replaceBeforeNewPointing() }, // 上一句钉住的先放,再认这一句的
-                            drop: { snapshotter.releasePointing() },
+                            drop: { snapshotter.releasePointing($0) }, // 没交出去的批:按归属当场放,代号作废
                             // 截图工具的取图(ADR-0019 P3):look 同一条截图路,从整幅里裁出用户框的范围
                             captureRegion: { [screenCapturer] rect in await screenCapturer.screenshot(in: rect) }),
             screenshots: pointingScreenshots)
@@ -580,6 +580,7 @@ final class AppEnvironment: ObservableObject {
         let capture = UtteranceCapture(
             transcriber: transcriber, status: captureStatus, sound: sound, sessions: sessions,
             selectedText: { snapshotter.focusedSelectedText() }, // 选区随这句话带走,改写类的活要用
+            nextOwner: { [agents] in agents.pins.nextOwner() }, // 每场收音领一个新批号:钉住的元素按批记归属
             pointing: pointing,
             onUtterance: { [agents] captured in agents.utterance(captured) })
         self.capture = capture

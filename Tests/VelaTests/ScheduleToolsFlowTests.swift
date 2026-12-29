@@ -80,7 +80,7 @@ struct ScheduleToolsFlowTests {
         let main = MainAgentRunner(profile: profile, model: mainModel, tools: catalog, status: Panel(),
                                    sessions: sessions, feed: feed, approvals: approvals, permissions: permissions)
         let agents = AgentAssembly(.init(hub: hub, board: board, feed: feed, main: main, tools: own, workers: [],
-                                         approvals: approvals, sessions: sessions, releasePointing: {}))
+                                         approvals: approvals, sessions: sessions, releasePointing: { _ in }))
         await agents.start(after: boardStartup)
         sources.start()
         await hub.connect(ScheduleRequestNode(startupBoundary: 0) { await sources.perform($0, redelivered: $1) })

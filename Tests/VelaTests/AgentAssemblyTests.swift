@@ -3,6 +3,7 @@ import MCPServer
 import StatusSurface
 import Testing
 import TestTempRoot
+import TestWaits
 import Transcriber
 @testable import AgentCore
 @testable import EventCore
@@ -61,7 +62,8 @@ struct AgentAssemblyTests {
     private func makeRig(store: EventStore, sessions: AgentSessions = AgentSessions(), main mainModel: Model, worker workerModel: Model,
                          mainProfile: AgentProfile = .main, mcp: MCPMounting? = nil,
                          said: String = "顺便看下天气", selection: String = "", archiver: MemoryArchiver? = nil,
-                         screenshots: PointingScreenshots? = nil) async -> Rig {
+                         screenshots: PointingScreenshots? = nil,
+                         releasePointing: (@MainActor (UInt64) -> Void)? = nil) async -> Rig {
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
         let signal = ChangeSignal()
@@ -83,7 +85,8 @@ struct AgentAssemblyTests {
         let clearScreenshots: (@MainActor () -> Void)?
         if let screenshots { clearScreenshots = { screenshots.clear() } } else { clearScreenshots = nil }
         let agents = AgentAssembly(.init(hub: hub, board: board, feed: feed, main: main, tools: tools, workers: workers,
-                                         approvals: approvals, sessions: sessions, mcp: mcp, releasePointing: {},
+                                         approvals: approvals, sessions: sessions, mcp: mcp,
+                                         releasePointing: releasePointing ?? { _ in },
                                          clearScreenshots: clearScreenshots, archiver: archiver))
         let capture = UtteranceCapture(transcriber: Transcriber(said), status: Panel(), selectedText: { selection },
                                        onUtterance: { agents.utterance($0) })
@@ -349,7 +352,7 @@ struct AgentAssemblyTests {
         let main = MainAgentRunner(model: Model([WorkerAgentPoolTests.say("x")]), tools: tools, status: Panel(), sessions: sessions,
                                    feed: feed)
         let agents = AgentAssembly(.init(hub: hub, board: board, feed: feed, main: main, tools: tools, workers: [],
-                                         approvals: TaskCardApprover(), sessions: sessions, releasePointing: {}))
+                                         approvals: TaskCardApprover(), sessions: sessions, releasePointing: { _ in }))
         agents.entries.typed("启动时说的") // 看板还没启动,入口没开
         await agents.recovered.value
         #expect(main.session != nil)
@@ -370,5 +373,21 @@ struct AgentAssemblyTests {
                                 worker: Model([WorkerAgentPoolTests.say("x")]), screenshots: shots)
         rig.agents.settlePointing() // 主 Agent 闲、看板没有在途任务、入口交完
         #expect(shots.take() == nil)
+    }
+
+    @Test("指点钉按批移交:第二句认新先放第一句已交出的,全收尾剩下的也放;各放一次")
+    func pointingPinsReleasedPerOwner() async throws {
+        var released: [UInt64] = []
+        let rig = await makeRig(store: .inMemory(), main: Model([WorkerAgentPoolTests.say("好"), WorkerAgentPoolTests.say("好")]),
+                                worker: Model([WorkerAgentPoolTests.say("x")]),
+                                releasePointing: { released.append($0) })
+        let first = rig.agents.pins.nextOwner()
+        let second = rig.agents.pins.nextOwner()
+        rig.agents.utterance(CapturedUtterance(transcript: "一", said: "用户说:「一」", selection: "", pointedCount: 2, pointedOwner: first))
+        rig.agents.utterance(CapturedUtterance(transcript: "二", said: "用户说:「二」", selection: "", pointedCount: 1, pointedOwner: second))
+        // 两句都已交出:第一句的钉在第二句认新时先放(或全收尾时一起放),第二句的等全收尾;
+        // 放的时机由入口交完与主 Agent 收尾驱动,实现退化、放不完时到上限报红,不挂死
+        let settled = await TestWaits.untilOnMain { released.count >= 2 }
+        #expect(settled && released == [first, second])
     }
 }

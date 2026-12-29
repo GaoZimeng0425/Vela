@@ -31,9 +31,9 @@ extension PointingOverlayPanel: OverlayWindowing {
     func orderOut() { orderOut(nil) } // NSWindow 只有带参的 orderOut(_:);协议收窄为无参
 }
 
-/// 覆盖窗(ADR-0019 P2 第 2 条):收音期间每块屏一层、完全透明的窗。没装填指点工具时对鼠标
+/// 覆盖窗(ADR-0019 P2 第 2 条):有批在收指向期间每块屏一层、完全透明的窗。没装填指点工具时对鼠标
 /// 全穿透——用户照常滚动、点击、切窗口;装填了才接管鼠标、指针变样(点一下是图钉,画一笔是圈选)。
-/// 会话结束窗口收走。绝不夺取键盘焦点(从不 makeKey)。
+/// 任一批有装填、或屏上还有记号与笔迹时窗留着;全收(`end`)时窗口收走。绝不夺取键盘焦点(从不 makeKey)。
 /// 工具栏与装填状态机(`PointingLoader`)在组合方 `PointingSurface`,这里只管盖层、收手势、画笔迹与记号。
 @MainActor
 final class PointingOverlay {
@@ -47,13 +47,15 @@ final class PointingOverlay {
     private let screens: @MainActor () -> [NSScreen]
     private let makeWindow: @MainActor (NSRect) -> any OverlayWindowing
     private var layers: [Layer] = []
-    /// 屏上的记号,按序号放、同序号换掉
+    /// 屏上的记号,按序号放、同序号换掉(记号带归属:批收尾按归属清)
     private var markers: [Int: PointingMarker] = [:]
     /// 装填着的工具(nil = 全穿透、指针复原)
     private(set) var loadedTool: PointingTool?
+    /// 正在收指向的那一批(笔迹归属用):开批时记下,后开的批接手
+    private(set) var batchOwner: UInt64 = 0
     /// 正在做手势的那层的视图:手势期间只有它所在的屏不穿透(「仅手势所在屏」)
     private weak var gesturingView: PointingOverlayView?
-    /// 会话里才有覆盖窗:`end` 之后 `setLoaded` 不把窗口建回来
+    /// 有批在收指向才有覆盖窗:`endAll` 之后 `setLoaded` 不把窗口建回来
     private var active = false
 
     init(
@@ -72,20 +74,31 @@ final class PointingOverlay {
     /// 测试用:现在屏上的记号序号
     var markerOrdinals: [Int] { markers.keys.sorted() }
 
-    // MARK: - 会话生命周期
+    // MARK: - 批的生命周期
 
-    /// 收音开始:每块屏盖一层,全穿透,什么都不画
-    func begin() {
+    /// 开一批:每块屏盖一层,全穿透,什么都不画;屏上的记号与笔迹照现有规则清掉,新的一批从干净开始
+    func begin(owner: UInt64) {
+        batchOwner = owner
         active = true
         loadedTool = nil
         gesturingView = nil
         markers = [:]
-        tearAllDown() // 上一场的层与笔迹全收:新的一场从干净开始
+        tearAllDown() // 上一批的层与笔迹全收:新的一批从干净开始
         syncLayers()
         applyGating()
     }
 
-    /// 收音结束 / 作废:窗口收走,笔迹与记号清空,装填回到 nil
+    /// 一批收尾:只清它这一批的记号与笔迹(窗留着——别的批可能还在收、屏上可能还有别的批的残留)。
+    /// 全收走走 `end()`
+    func end(owner: UInt64) {
+        markers = markers.filter { $0.value.owner != owner }
+        for layer in layers {
+            layer.view.drop(owner: owner)
+            layer.view.replaceMarkers(markers)
+        }
+    }
+
+    /// 全收(最后一批结束、屏上无残留):窗口收走,笔迹与记号清空,装填回到 nil
     func end() {
         active = false
         loadedTool = nil
@@ -173,6 +186,7 @@ final class PointingOverlay {
         view.autoresizingMask = [.width, .height]
         view.loadedTool = { [weak self] in self?.loadedTool }
         view.primaryHeight = { [weak self] in self?.currentPrimaryHeight() ?? 0 }
+        view.pointingOwner = { [weak self] in self?.batchOwner }
         view.onPressBegan = { [weak self, weak view] in
             if let self, let view { self.pressDidBegin(in: view) }
         }

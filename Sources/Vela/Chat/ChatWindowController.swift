@@ -195,9 +195,10 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         return window
     }
 
-    /// 置顶时窗口所在的层级:比浮窗级低一级——普通窗口全在它下面,状态浮窗(浮窗级)总在它上面。
-    /// 不直接用 .floating:那样两者同级,点一下对话窗口就把它盖到浮窗上头,字幕与放行卡被自己的窗口挡住。
-    static let pinnedLevel = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
+    /// 置顶时窗口所在的层级:比浮窗级低两级——普通窗口全在它下面,覆盖窗(浮窗级减一)与状态浮窗、
+    /// 指点工具栏(浮窗级)总在它上面。不直接用 .floating:那样指点覆盖窗会被自己的对话窗口盖住,
+    /// 装填着指下层元素时点不到;状态浮窗与字幕、放行卡也不能被自己的窗口挡住。
+    static let pinnedLevel = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 2)
     /// 置顶时的桌面规则,与状态浮窗同一套:所有桌面都跟着,全屏应用上也盖得住
     static let pinnedBehavior: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 

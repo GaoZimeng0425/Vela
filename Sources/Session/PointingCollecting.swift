@@ -1,21 +1,40 @@
 import Foundation
 
-/// Agent 收音期间的指点(ADR-0019 P2):收音开始时开、结束时收,给出这句话带的全处指点。
-/// 话级对齐——整句配这一场的全部指点,所以手势做完只攒着,不随做随交。
-/// 这一场的指点钉住的元素,交出去之前归实现管:交出去了由 `settle(handedOver: true)` 移交,没交出去当场放掉。
-/// 实现是应用层(`PointingController`:覆盖窗、工具栏、工具键);收音这一段只认这个协议
+/// 一批待发的指向的选项:谁要收指向谁开批(ADR-0019 的收音那路,与对话窗口那路共用一套)。
+/// `owner` 是这批的归属标识:单调发号、绝不复用,同时是查找落表的合法性凭证(钉住表按它记归属)
+public struct PointingBatchOptions: Sendable {
+    /// 归属标识;同时是查找落表的合法性凭证
+    public let owner: UInt64
+    /// true = 浮工具栏、启用工具键(按住说话那路);false = 都不要(对话窗口那路)
+    public let chrome: Bool
+
+    public init(owner: UInt64, chrome: Bool) {
+        self.owner = owner
+        self.chrome = chrome
+    }
+}
+
+/// 一批待发的指向(ADR-0019):谁要收指向谁开批、交出、作废;手势做完只攒着,不随做随交。
+/// 话级对齐——交出时整批按先后给出。这批钉住的元素,交出去之前归实现管:
+/// 交出去了由 `settle(owner:handedOver: true)` 移交,没交出去当场放掉。
+/// 实现是应用层(`PointingController`:覆盖窗、工具栏、工具键);收指向的那一路只认这个协议
 @MainActor
 public protocol PointingCollecting: AnyObject {
-    /// 收音开始:浮出工具栏,工具键开始响应
-    func begin() async
+    /// 开一批:浮不浮 chrome 看选项;同一时刻至多一个装填态,后开的批接手它
+    func begin(_ options: PointingBatchOptions) async
 
-    /// 收音结束:卸下装填、收起;在途的查找各带预算,等它们做完,交出这句话带的全部指点(按先后)
-    func finish() async -> [PointingInput]
+    /// 交出指定的一批:卸装填(仅当装填态正归这一批)、在途的查找各带预算等它们做完,
+    /// 按先后交出这批攒下的全部指点(按住说话那路用返回值)
+    func finish(owner: UInt64) async -> [PointingInput]
 
-    /// 这一场作废或被抢占:卸下装填、收起,攒下的指点不要了(钉住的元素当场放掉)
-    func cancel() async
+    /// 作废指定的一批:在飞的手势与查找作废、钉住的元素当场放掉、这批的记号清掉;别的批不动
+    func cancel(owner: UInt64) async
 
-    /// `finish` 之后这一场的指点有没有随这句话交出去。交出去了:钉住的元素归组装层管(钉到这件事做完);
-    /// 没交出去(没听到内容、取选区时被打断):钉住的元素当场放掉,不留到下一场
-    func settle(handedOver: Bool) async
+    /// `finish` 之后这一批的指点有没有随话交出去。交出去了:钉住的元素按归属移交(钉到这件事做完);
+    /// 没交出去(没听到内容、取选区时被打断):钉住的元素当场放掉
+    func settle(owner: UInt64, handedOver: Bool) async
+
+    /// 每一处指向的查找落定后报一次(按住说话那路不订阅它,继续用 `finish(owner:)` 的返回值);
+    /// 作废的批、已收走的批不报
+    var onPointed: (@MainActor (_ owner: UInt64, _ input: PointingInput) -> Void)? { get set }
 }

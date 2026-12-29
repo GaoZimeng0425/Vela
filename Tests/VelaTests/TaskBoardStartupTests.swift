@@ -65,7 +65,7 @@ struct TaskBoardStartupTests {
         let main = MainAgentRunner(model: mainModel, tools: tools, status: panel, sessions: sessions, feed: feed,
                                    context: InFlightTasksContext(board: board))
         let agents = AgentAssembly(.init(hub: hub, board: board, feed: feed, main: main, tools: tools, workers: workers,
-                                         approvals: approvals, sessions: sessions, releasePointing: {}))
+                                         approvals: approvals, sessions: sessions, releasePointing: { _ in }))
         await agents.start(after: startup)
         return Process(store: store, hub: hub, board: board, approvals: approvals, main: main, agents: agents, panel: panel,
                        outcome: await startup.value, signal: signal)

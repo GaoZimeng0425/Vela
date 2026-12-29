@@ -29,12 +29,29 @@ final class PointingSurface: PointingSurfacing {
 
     // MARK: - PointingSurfacing
 
-    func begin() {
-        toolbar.begin(keyLabels: keyLabels())
-        overlay.begin()
+    /// 开一批:覆盖窗恒建(照现有规则清屏上的记号与笔迹);chrome 才浮工具栏,
+    /// 接手的那批不要 chrome 时把上一批的工具栏收起来
+    func begin(_ options: PointingBatchOptions) {
+        if options.chrome {
+            toolbar.begin(keyLabels: keyLabels())
+        } else {
+            toolbar.end()
+        }
+        overlay.begin(owner: options.owner)
     }
 
-    func end() {
+    /// 一批收尾:清它这一批的记号与笔迹(窗与工具栏不在这动)
+    func end(owner: UInt64) {
+        overlay.end(owner: owner)
+    }
+
+    /// 收起工具栏(chrome 那路的装填态收尾)
+    func endToolbar() {
+        toolbar.end()
+    }
+
+    /// 全收:覆盖窗收走、工具栏收起
+    func endAll() {
         overlay.end()
         toolbar.end()
     }

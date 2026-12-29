@@ -112,7 +112,7 @@ struct WorkerReloadTests {
                                    context: InFlightTasksContext(board: board))
         let placeholder = Rig(hub: hub, board: board, agents: AgentAssembly(.init(
             hub: hub, board: board, feed: feed, main: main, tools: tools, workers: [], approvals: approvals, sessions: AgentSessions(),
-            releasePointing: {})), approvals: approvals, signal: signal)
+            releasePointing: { _ in })), approvals: approvals, signal: signal)
         placeholder.agents.workers = AgentProfile.builtinWorkers.map { placeholder.runner($0, worker) }
         await placeholder.agents.start(after: startup)
         return placeholder

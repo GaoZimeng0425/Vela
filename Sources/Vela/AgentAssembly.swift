@@ -65,7 +65,8 @@ final class AgentAssembly {
         /// 首次启动把旧记录转成事件日志(ADR-0033 第 6 节):在主 Agent 接回上一场对话之前做完,交回要在对话窗口里
         /// 各占一行的报告(没有旧记录、或转过一次了就是空)。nil = 不转(测试)
         var upgrade: Task<[String], Never>?
-        let releasePointing: @MainActor () -> Void
+        /// 放掉某一批指点钉住的元素(按归属;ADR-0019)
+        let releasePointing: @MainActor (UInt64) -> Void
         /// 指点截图的槽(ADR-0019 P3):全部收尾时清一次——这句话没引发任何观察的话,图不留给以后不相干的任务。
         /// nil = 没接(测试)
         var clearScreenshots: (@MainActor () -> Void)?
@@ -133,9 +134,11 @@ final class AgentAssembly {
         }
     }
 
-    /// 说出的一句话:钉住它带的指点,交给语音入口
+    /// 说出的一句话:钉住它带的指点(按批归属),交给语音入口
     func utterance(_ captured: CapturedUtterance) {
-        pins.hold(captured.pointedCount)
+        if let owner = captured.pointedOwner {
+            pins.hold(owner: owner, pointedCount: captured.pointedCount)
+        }
         entries.utterance(captured)
     }
 
@@ -298,34 +301,41 @@ final class AgentAssembly {
     }
 }
 
-/// 指点钉住的元素(ADR-0019)放多久:拆分后话交出去这一场就结束了,任务还要按 ref 操作那些元素,
-/// 所以钉到下一句带指点的话(先放旧的再认新的)或这件事做完(主 Agent 闲下来、看板上没有在途任务)。
+/// 指点钉住的元素(ADR-0019)放多久:拆分后话交出去这一批就结束了,任务还要按 ref 操作那些元素,
+/// 所以钉到下一句带指点的话(新的一句认指点前先放之前已交出的批)或这件事做完
+/// (主 Agent 闲下来、看板上没有在途任务、入口交完)。批号单调发号、绝不复用,
+/// 与查找落表的合法凭证(`AXSnapshotter` 的 liveGenerations)是同一个数
 @MainActor
 final class PointingPins {
-    private let release: @MainActor () -> Void
-    private var holding = false
+    private let release: @MainActor (UInt64) -> Void
+    /// 已交出、还钉着的批(按归属;新的一句认指点时先放,全收尾时一起放)
+    private var heldOwners: Set<UInt64> = []
+    private var next: UInt64 = 0
 
-    init(release: @escaping @MainActor () -> Void) {
+    init(release: @escaping @MainActor (UInt64) -> Void) {
         self.release = release
     }
 
-    /// 新的一句要认指点之前:旧的先放掉(认新指点会钉上新的)
-    func replaceBeforeNewPointing() {
-        guard holding else { return }
-        holding = false
-        release()
+    /// 单调发号:每批一个,绝不复用(从 1 起,0 不发)
+    func nextOwner() -> UInt64 {
+        next &+= 1
+        return next
     }
 
-    /// 这句话带了指点:钉着
-    func hold(_ pointedCount: Int) {
-        if pointedCount > 0 { holding = true }
+    /// 这句话带了指点:先放之前已交出的批,再钉这一批;count 为 0 不动(既不放旧的、也不钉新的)
+    func hold(owner: UInt64, pointedCount: Int) {
+        guard pointedCount > 0 else { return }
+        for old in heldOwners { release(old) } // 认新:旧的先放(旧号不复用,不会放到自己头上)
+        heldOwners = [owner]
     }
 
-    /// 这件事做完了才放:主 Agent 闲着、没有在途任务、入口里也没有还没交给主 Agent 的话(带指点的那句可能还在队尾上)
+    /// 这件事做完了才放:主 Agent 闲着、没有在途任务、入口里也没有还没交给主 Agent 的话(带指点的那句可能还在队尾上)。
+    /// 所有已交出的批一起放
     func releaseIfSettled(mainRunning: Bool, tasksInFlight: Bool, entriesDrained: Bool) {
-        guard holding, !mainRunning, !tasksInFlight, entriesDrained else { return }
-        holding = false
-        release()
+        guard !heldOwners.isEmpty, !mainRunning, !tasksInFlight, entriesDrained else { return }
+        let owners = heldOwners
+        heldOwners = []
+        for owner in owners { release(owner) }
     }
 }
 

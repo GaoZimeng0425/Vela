@@ -66,6 +66,13 @@ struct ChatWindowPinTests {
         #expect(pinned < NSWindow.Level.floating.rawValue)
     }
 
+    @Test("置顶的对话窗口降一级:浮窗级减二,低于指点覆盖窗(浮窗级减一)——覆盖着指下层元素时点得到")
+    func pinnedLevelSitsBelowPointingOverlay() {
+        let pinned = ChatWindowController.pinnedLevel.rawValue
+        #expect(pinned == NSWindow.Level.floating.rawValue - 2)
+        #expect(pinned < NSWindow.Level.floating.rawValue - 1) // 指点覆盖窗的层级(PointingOverlay.makeWindow)
+    }
+
     @Test("点置顶按钮:已经在用的窗口当场换层级,再点收回")
     func togglingRetargetsExistingWindow() throws {
         try withDefaults { defaults in
