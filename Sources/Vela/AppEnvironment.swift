@@ -522,7 +522,10 @@ final class AppEnvironment: ObservableObject {
         self.triggerSettings = TriggerSettingsModel.live(triggers: triggers) // 接在启动那一次 report 之前
         // 定时工具只给主 Agent(ADR-0046):建与改经 EventHub 交给定时节点
         let scheduleTools = ScheduleTools(handle: { mainTools.currentHandle }, snapshot: { triggers.scheduleSnapshot() })
-        let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools, schedule: scheduleTools)
+        // 待办工具只给主 Agent(ADR-0052):读写 ~/.vela/todos.json;记、改、删要这一轮有用户的话
+        let todoStore = TodoFileStore(url: VelaHome.url("todos.json"))
+        let todoTools = TodoTools(store: todoStore, userInputs: { mainTools.userInputs() })
+        let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools, schedule: scheduleTools, todo: todoTools)
         let plugins = PluginMounting.live(hub: eventHub, secrets: secrets, keychain: configSecrets,
                                           permissions: permissionState) { [chatFeed] text in
             Task { @MainActor in chatFeed.addNotice(text) }
@@ -541,8 +544,9 @@ final class AppEnvironment: ObservableObject {
             tts: AVSpeechSynthesizerAdapter(),
             sessions: sessions, // 会话核心;重启后从这里接回上一场对话(ADR-0033 第 11.6 节)
             modelName: models.decisionModelName, feed: chatFeed,
-            context: PermissionAwareContext( // 请求尾部现画在途任务(4.3 第 6 条);不是标准档时再带一句权限档(ADR-0025)
-                base: InFlightTasksContext(board: taskBoard), permissions: permissionState),
+            context: PermissionAwareContext( // 请求尾部现画在途任务(4.3 第 6 条)与今天的待办(ADR-0052);不是标准档时再带一句权限档(ADR-0025)
+                base: JoinedRuntimeContext(parts: [InFlightTasksContext(board: taskBoard), TodoTailContext(store: todoStore)]),
+                permissions: permissionState),
             memoryCatalog: MemoryCatalogContext(store: memory), skillCatalog: mainTools.skills, // 记忆目录(4.9 第 10 条)、skill 目录(ADR-0030)
             compactor: models.runtime.compactor(for: .main),
             // 配置里整篇引用的 skill 开头现读,接在系统提示词后面(ADR-0016 第 3 条)

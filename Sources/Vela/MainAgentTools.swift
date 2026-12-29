@@ -229,7 +229,8 @@ final class MainAgentTools: ToolExecuting {
                 ToolParam(type: "string", name: "to", description: "截止日期 yyyy-MM-dd(含当天;不填到现在)", required: false),
             ], needsFreshObservation: false),
             ToolSpec(name: saveToolName, description: """
-            记下来:把用户这一轮说的话照抄成一条笔记,长期记住(偏好、长期有效的要求、还没完的事)。\
+            记下来:把用户这一轮说的话照抄成一条笔记,长期记住(偏好与长期有效的要求)。\
+            要办的事(「记一下,明天买牛奶」)不用它,用 todo_add 记成待办。\
             text 必须是用户原话里能独立看懂的一段(至少 4 个字),不改写、不总结、不剪掉否定词;\
             摘的是一段时,程序把那整句原话一并存作出处。\
             用户说「别记这个了」:只填 delete,给笔记编号(记忆目录里 n- 开头的)。
