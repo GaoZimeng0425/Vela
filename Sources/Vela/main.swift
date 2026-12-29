@@ -145,9 +145,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? await Task.sleep(for: .seconds(1.5)) // 等面板/菜单装配稳
             let env = AppEnvironment.shared
             let snapshotter = env.snapshotter
-            // 领一个新批号并开批:查找落表凭它认归属(钉到下一句带指点的话或这件事做完)
+            // 领一个新批号:有假指点才登记代号(查找落表凭它认归属;钉到下一句带指点的话或这件事做完)
             let owner = env.agents.pins.nextOwner()
-            snapshotter.beginPointingBatch(owner)
+            if !points.isEmpty { snapshotter.beginPointingBatch(owner) }
             do {
                 let pointed = await Task.detached { // AX hit-test 是同步 IPC:不上主线程
                     points.map { point in

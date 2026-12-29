@@ -208,4 +208,42 @@ struct PointingTests {
         }
         #expect(PointNodeInfo.labelAttributes(forRole: "AXWindow").isEmpty)
     }
+
+    // MARK: - 批号生命周期(AXSnapshotter;真 AX 的查找测不动,这里只走登记、退号与搜索句柄的清理)
+
+    /// 假快照器:树读取注入(一个可命中的按钮),焦点窗口注入(不真发 AX)
+    private func snapshotter() -> AXSnapshotter {
+        AXSnapshotter(
+            reader: { _ in (AXNodeInfo(role: "AXButton", title: "删除", frame: CGRect(x: 0, y: 0, width: 20, height: 20)), []) },
+            focusedWindow: { _ in AXUIElementCreateApplication(9_999) })
+    }
+
+    @Test("批号生命周期:开批登记、退一批只退那批;退干净之后才轮到搜索句柄的清理")
+    func pointingBatchLifecycle() {
+        let snapshotter = self.snapshotter()
+        snapshotter.beginPointingBatch(1)
+        snapshotter.beginPointingBatch(2)
+        #expect(snapshotter.livePointingBatches == [1, 2])
+        snapshotter.releasePointing(2)
+        #expect(snapshotter.livePointingBatches == [1]) // 只退那一批
+        snapshotter.releasePointing(1)
+        #expect(snapshotter.livePointingBatches.isEmpty)
+    }
+
+    @Test("全部收尾后搜索句柄照旧被清:还有批开着就不清(号不堵清理,失效的号不再存在)")
+    func searchedHandlesClearedWhenAllBatchesRetired() throws {
+        let snapshotter = self.snapshotter()
+        let search = snapshotter.findControls(matching: "删除", pid: 9_999, budget: .seconds(1))
+        let ref = try #require(search.elements.first?.ref) // 假树命中一个可交互元素
+        #expect(snapshotter.element(for: ref) != nil) // 搜索句柄进表保活
+        // 还有一批开着:钉表虽空,清理不动
+        snapshotter.beginPointingBatch(1)
+        snapshotter.releasePointing(2) // 退另一批(没登记过的,无害)
+        #expect(snapshotter.livePointingBatches == [1])
+        #expect(snapshotter.element(for: ref) != nil)
+        // 全收尾:钉表空 + 没有开着的批,搜索句柄一并清(旧全放的清场语义)
+        snapshotter.releasePointing(1)
+        #expect(snapshotter.livePointingBatches.isEmpty)
+        #expect(snapshotter.element(for: ref) == nil)
+    }
 }

@@ -150,11 +150,14 @@ struct PointingControllerTests {
     func beginAndFinish() async {
         let surface = Surface()
         let keys = Keys()
-        let controller = make(surface, keys)
+        let probes = Probes()
+        let controller = make(surface, keys, probes: probes)
         await controller.begin(.init(owner: 1, chrome: true))
         #expect(surface.log == ["begin(1,chrome=true)", "toolbar.on"] && keys.log == ["keys.on"])
+        #expect(probes.begun.isEmpty) // 开批不登记代号:第一处指点之前才登记
         let inputs = await controller.finish(owner: 1)
         #expect(inputs.isEmpty)
+        #expect(probes.begun.isEmpty) // 没指过的批,收走也不占号
         #expect(surface.log == ["begin(1,chrome=true)", "toolbar.on", "cancelGesture", "loaded=0", "toolbar.off", "end(1)", "endAll"])
         #expect(keys.log == ["keys.on", "keys.off"])
         // 没开过的批收、作废:什么都不做
@@ -165,6 +168,41 @@ struct PointingControllerTests {
         await idleController.cancel(owner: 9)
         await idleController.settle(owner: 9, handedOver: false)
         #expect(idle.log.isEmpty && idleKeys.log.isEmpty)
+    }
+
+    @Test("批号跟着指点走:没指过的批不登记、交出去当场退号;指过的批第一处指点之前登记、交出去后号留给组装层放")
+    func batchNumbersFollowPointing() async {
+        let probes = Probes()
+        let controller = make(Surface(), Keys(), probes: probes)
+        await controller.begin(.init(owner: 1, chrome: true))
+        _ = await controller.finish(owner: 1)
+        await controller.settle(owner: 1, handedOver: true)
+        #expect(probes.begun.isEmpty && probes.dropped == [1]) // 没指过:不登记,交出时退号(空放)
+
+        let pointed = Probes()
+        let surface = Surface()
+        let second = make(surface, Keys(), probes: pointed)
+        await second.begin(.init(owner: 2, chrome: false))
+        surface.onToolbarTap?(.pin)
+        surface.onGestureBegan?()
+        surface.onGesture?(.pin(at))
+        await TestWaits.untilOnMain { pointed.begun == [2] } // 第一处指点之前登记
+        let inputs = await second.finish(owner: 2)
+        #expect(inputs.count == 1)
+        await second.settle(owner: 2, handedOver: true)
+        #expect(pointed.dropped.isEmpty) // 交出去了:号仍有效,归 PointingPins 全收尾时退
+
+        let shotsOnly = Probes() // 只截了图的批:不查元素,同样不登记
+        let shotSurface = Surface()
+        let third = make(shotSurface, Keys(), probes: shotsOnly)
+        await third.begin(.init(owner: 3, chrome: false))
+        shotSurface.onToolbarTap?(.screenshot)
+        shotSurface.onGestureBegan?()
+        shotSurface.onGesture?(.screenshot(region))
+        let shotInputs = await third.finish(owner: 3)
+        #expect(shotInputs.count == 1)
+        await third.settle(owner: 3, handedOver: true)
+        #expect(shotsOnly.begun.isEmpty && shotsOnly.dropped == [3]) // 只截图:不登记,交出时退号
     }
 
     @Test("对话窗口那路(chrome:false):不浮工具栏、工具键不上;交出时也不碰工具栏与工具键")
@@ -181,7 +219,7 @@ struct PointingControllerTests {
         #expect(keys.log == ["keys.off", "keys.off"]) // 本来就没上,交出再多关一次也无害
     }
 
-    @Test("手势做完一个查一个,按先后交出去;开批登记一次代号;交出去后钉住的元素归组装层;落定一处报一次")
+    @Test("手势做完一个查一个,按先后交出去;代号在第一处指点之前登记一次;交出去后钉住的元素归组装层;落定一处报一次")
     func collectsInOrder() async {
         let surface = Surface()
         let keys = Keys()

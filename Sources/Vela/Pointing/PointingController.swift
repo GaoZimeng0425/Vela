@@ -33,6 +33,8 @@ final class PointingController: PointingCollecting {
     /// 一批的状态:攒下的指点与在途的查找。收走(`finish`)后还留着——`settle` 交出截图、移交钉的归属要用
     private struct Batch {
         var collecting = true
+        /// 已登记过代号(这一批的第一处指点之前登记;没指过的批不占号)
+        var ownsPins = false
         var inputs: [(order: Int, input: PointingInput)] = []
         var pending: [Task<Void, Never>] = []
     }
@@ -72,7 +74,6 @@ final class PointingController: PointingCollecting {
         target = options.owner
         loader.reset() // 接手装填态:上一批装着的工具不带过来
         batches[options.owner] = Batch()
-        resolver.begin(options.owner) // 开批登记代号:这批的查找落表合法,直到放掉
         screenshots?.clear() // 上一批的图没人取(没引发观察):清掉,不带进这一批
         surface.begin(options)
         keys.setActive(options.chrome)
@@ -129,7 +130,12 @@ final class PointingController: PointingCollecting {
             if let jpeg = batch.inputs.sorted(by: { $0.order < $1.order }).compactMap(\.input.imageJPEG).last {
                 screenshots?.publish(jpeg)
             }
-            // 钉住的元素归组装层管:按批移交,放不放由 PointingPins 按归属定,这里不碰
+            if batch.ownsPins {
+                // 有指点的批:钉住的元素归组装层管,按批移交,放不放由 PointingPins 按归属定,这里不碰
+                // (代号还活到 PointingPins 放它,在途没有——finish 已等完)
+            } else {
+                resolver.drop(owner) // 没指过(或只截了图):这一批不再需要钉,当场退号
+            }
         } else {
             resolver.drop(owner) // 没交出去:当场放掉,不留到下一批
         }
@@ -192,6 +198,11 @@ final class PointingController: PointingCollecting {
         let order = ordinal
         surface.show(marker: PointingMarker(owner: owner, ordinal: order, gesture: gesture, target: nil))
         let resolver = self.resolver
+        if !batch.ownsPins, gesture.tool != .screenshot {
+            batch.ownsPins = true
+            resolver.begin(owner) // 第一处要查元素的指点之前才登记代号(原来 prepare 的时机):
+            // 没指过的批、只截了图的批都不占号——代号只有查找落表守卫用,截图不查元素
+        }
         batch.pending.append(Task {
             let resolved = await resolver.resolve(gesture, owner) // generation 传的就是这批的 owner
             self.settled(owner, order, gesture, resolved)
