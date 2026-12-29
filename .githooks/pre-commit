@@ -86,6 +86,11 @@ if [ "$merging" = 1 ]; then
   esac
 fi
 
+# ── 密钥、证书文件、个人邮箱(各 Mac 项目共用,见 .kit/)──
+if [ "$merging" != 1 ] && [ -f "$here/.kit/secrets.sh" ]; then
+  sh "$here/.kit/secrets.sh" || exit 1
+fi
+
 # ── lint 与格式:只查本次暂存的 Swift、Kotlin;合并提交不查(逻辑见 .githooks/lint.sh)──
 if [ "$merging" != 1 ]; then
   if [ -f "$primary/.githooks/lint.sh" ] && [ -f "$primary/.githooks/limits.sh" ]; then

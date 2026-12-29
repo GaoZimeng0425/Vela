@@ -25,7 +25,7 @@ VELA_ANDROID_TOKENS=android/app/src/main/kotlin/com/gaozimeng/vela/android/ui/th
 #   android/**                 → gradle
 #   proto/**                   → swift + gradle
 #   DESIGN.md(根目录)        → swift(令牌源)
-#   docs/** .claude/** .claude-flow/** .githooks/** research/** spikes/**
+#   docs/** .claude/** .claude-flow/** .githooks/** .kit/** research/** spikes/**
 #   .mcp.json CAPABILITIES.md 及各处其余 *.md → 不触发
 #   其余一切                   → swift
 vela_plan_for_paths() {
@@ -38,7 +38,7 @@ vela_plan_for_paths() {
       android/*) vp_gradle=1 ;;
       proto/*) vp_swift=1; vp_gradle=1 ;;
       DESIGN.md) vp_swift=1 ;;
-      docs/*|.claude/*|.claude-flow/*|.githooks/*|research/*|spikes/*) ;;
+      docs/*|.claude/*|.claude-flow/*|.githooks/*|.kit/*|research/*|spikes/*) ;;
       .mcp.json|CAPABILITIES.md|*.md) ;;
       *) vp_swift=1 ;;
     esac
