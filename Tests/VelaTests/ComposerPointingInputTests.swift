@@ -3,6 +3,7 @@ import ScreenContext
 import Session
 import SwiftUI
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Vela
 
@@ -33,7 +34,7 @@ struct ComposerPointingInputTests {
     @Test("指向块在附件块前面;移除一块后面的序号顶上来")
     func orderAndRemove() async throws {
         try await withProbe { probe, input, _ in
-            let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("周报.txt")
+            let file = TestTempRoot.url.appendingPathComponent("周报.txt")
             input.attachments = [ComposerAttachment(attachment: .init(path: file.path, name: "周报.txt", kind: .file), origin: file.path)]
             input.addPointed(删除)
             input.addPointed(截图)
