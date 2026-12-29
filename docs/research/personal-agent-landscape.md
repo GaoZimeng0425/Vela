@@ -1,6 +1,6 @@
 # 个人 Agent 产品形态调研:大厂的常驻代办员、开源自托管与 Vela 的方向
 
-> 调研时间:2026-12-28。对象:网上 30 余个产品——大厂四个(Meta Muse、Anthropic Claude Duet、OpenAI dots、xAI Grok Bot),握着系统的四家(Google、Apple、Microsoft、Amazon),国内的(千问与 QwenPaw、豆包、Today AI、Manus、Kimi、手机厂商等),创业公司与开源(OpenClaw 及其分叉、Hermes、Nod、Comma、amuse、Instinct、Pickle 等);本地 `/Users/gaozimeng/Learn/` 下 35 个仓库——`agents/personal-agents/` 全部 24 个,`agents/frameworks/` 的 openhanako、OpenHarness、hermes-agent,`macos/voice-input/` 的 Juno、openless、FluidVoice,`macos/ai-apps/` 的 Kun、Peekaboo、PI-Desktop,`macos/agents/`,以及 `mine/grok-bot-0.18-reconstructed`。
+> 调研时间:2026-12-28。对象:网上 30 余个产品——大厂四个(Meta Muse、Anthropic Claude Duet、OpenAI dots、xAI Grok Bot),握着系统的四家(Google、Apple、Microsoft、Amazon),国内的(千问与 QwenPaw、豆包、Today AI、Manus、Kimi、手机厂商等),创业公司与开源(OpenClaw 及其分叉、Hermes、Nod、Comma、amuse、Instinct、Pickle 等);本地 `/Users/gaozimeng/Learn/` 下 35 个仓库——`agents/personal-agents/` 全部 24 个,`agents/frameworks/` 的 openhanako、OpenHarness、hermes-agent,`macos/voice-input/` 的 Juno、openless、FluidVoice,`macos/ai-apps/` 的 Kun、Peekaboo、PI-Desktop,`skills/wshobson-agents/`(调研时位于 `macos/agents/`,2026-12-29 已移到现位置),以及 `mine/grok-bot-0.18-reconstructed`。
 > 方法:一手材料优先(官网、官方文档、公告、帮助中心、GitHub README 与 docs、本地仓库的源码与文档);二手报道与可验证事实分开标注,拿不准的写「二手」或「未证实」,查不到的列在第十节。十路只读子代理分头查(六路网上、四路本地),主会话汇总;对 Vela 最要紧的一条外部事实(macOS 27.3 的权限变更)由主会话回溯到 Apple 开发者公告核对过。
 > 视角:为 Vela 找方向。Vela 现状取自 `CONTEXT.md`、`docs/roadmap.md`(2026-12-27 版)、`docs/research/mobile-prd.md` 与本机 `~/.vela/` 的实际配置。
 > 与既有调研的关系:`screenpipe-todois-todayai.md`(2026-10)看的是上下文层、执行层、编排层上的十七家创业公司,本篇不重复它们;本篇补的是 2026 年下半年成形的「常驻个人 agent」品类,以及 2026-12-25 浅克隆进来的那批仓库。
@@ -221,7 +221,7 @@ Vela 不在这六格里:它是「本机桌面 agent」与「语音层」的合�
 | openhanako | 有人格、会主动的单机 agent | 「书桌」:用户往里放便签,agent 主动读 | `lib/memory/deep-memory.ts`:会话快照差分成元事实入库 |
 | OpenHarness 与 Ohmo | 轻 harness 加个人 agent | 借 Claude Code 订阅当推理后端 | `ohmo/prompts.py`:identity、soul、user 三个文件的人格栈 |
 | hermes-agent | 自我改进的个人 agent | 借鉴审批 | `approval/floors.py`:连全自动模式都压不过的硬底线,配置读不出来就全拒 |
-| `macos/agents/` | 实为 wshobson/agents 插件市场,不是 Mac agent | 佐证 Claude Code 的插件与 skill 格式已成跨 harness 的交换格式 | — |
+| `skills/wshobson-agents/` | 实为 wshobson/agents 插件市场,不是 Mac agent | 佐证 Claude Code 的插件与 skill 格式已成跨 harness 的交换格式 | — |
 | grok-bot-0.18-reconstructed | 用户自己重建的 Grok Bot 0.18 | 多 Bot 加群聊的形态样板 | `source/host/runner/sand-memory.ts`:记忆 30 天衰减、每 6 轮整理一次;系统提示词用大段篇幅教 agent「什么时候该建例程」 |
 
 ### 最值得逐个读的文件
