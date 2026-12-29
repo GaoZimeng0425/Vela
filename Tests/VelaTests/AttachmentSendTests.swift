@@ -111,6 +111,10 @@ struct AttachmentSendTests {
         entries.open()
         let store = box.store
         rig.port.attachmentsRoot = store.root
+        // 读图时限放宽到 2 分钟(套件每条限时 3 分钟):这里测的是次序、链接与抹密钥,时限本身在 AttachmentReviewTests 里测。
+        // 转图排在系统共用的后台线程池上;池子满 64 个线程都被原地等待占住时(全量并行、几十个子进程同时被等退出),
+        // 转码排不上队,产品的 30 秒在这里会落成「读得太久」(2026-12-29 全量门禁三次里两次;实验:占 64 个起必超时,32 个没事)
+        rig.port.imageDeadline = .seconds(120)
         try await ChatWindowApprovalProbe.run(feed: rig.feed, onSend: { text, attachments, _ in
             entries.sendTyped(text, attachments: attachments, store: store, altered: { redact($0) != $0 })
         }, { probe in
