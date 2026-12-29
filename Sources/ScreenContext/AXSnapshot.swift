@@ -107,8 +107,9 @@ public struct AXSnapshot: Sendable, Equatable {
             return chineseNames[shortRole(role)] ?? "其他"
         }
 
-        /// `shortRole` 的英文短名 → 中文;只上界面文案,不在模型路径上
-        private static let chineseNames: [String: String] = [
+        /// `shortRole` 的英文短名 → 中文;只上界面文案,不在模型路径上。
+        /// internal:测试要与 `knownRoles` 全覆盖对账(词表加角色忘加译名,面包屑会静默落「其他」)
+        static let chineseNames: [String: String] = [
             "window": "窗口", "sheet": "表单", "drawer": "抽屉", "popover": "弹出窗口",
             "toolbar": "工具栏", "group": "分组", "button": "按钮", "checkbox": "复选框",
             "radiobutton": "单选按钮", "popupbutton": "弹出按钮", "menubutton": "菜单按钮",

@@ -18,23 +18,25 @@ extension MainAgentPort {
                   let kind = values["kind"].flatMap(InputAttachment.Kind.init(rawValue:)) else { return nil }
             return InputAttachment(path: path, name: name, kind: kind, origin: values["origin"])
         }
-        // 事件体可能不是对话窗口发的:个数再截一道。用户附件与指向的图(ADR-0049)**分开计数**:
-        // 用户附件仍最多 `attachmentLimit` 件,指向的图按 `pointingImageLimit` 另算(旧记录没有
-        // origin 字段,照用户附件算,行为与从前一致)。带图的张数与总字节不归这里管:读图时仍受
-        // `ImageBudget` 的约束(`SessionRequestAssembly.userImageLimit`,超出写「一次最多带 N 张画面」),
-        // 那句照旧生效
+        // 事件体可能不是对话窗口发的:用户附件的个数再截一道。用户附件与指向的图(ADR-0049)**分开计数**:
+        // 用户附件仍最多 `attachmentLimit` 件;指向的图在这里不截——超限的要在正文各留一行写明
+        // (截成查无此件,模型与用户就不知道还有图没带上),那一道在 `prepared` 的 `ImageBudget` 里做
+        // (旧记录没有 origin 字段,照用户附件算,行为与从前一致)。带图的张数与总字节仍受 `ImageBudget`
+        // 的约束(`SessionRequestAssembly.userImageLimit`,超出写「一次最多带 N 张画面」),那句照旧生效
         var user: [InputAttachment] = []
         var pointing: [InputAttachment] = []
         for entry in entries {
             if entry.isPointing { pointing.append(entry) } else { user.append(entry) }
         }
-        return Array(user.prefix(Self.attachmentLimit)) + Array(pointing.prefix(Self.pointingImageLimit))
+        return Array(user.prefix(Self.attachmentLimit)) + pointing
     }
 
     static let attachmentLimit = 10
-    /// 指向的图接收侧上限:屏上一批指向没有别的上限(`PointingLoader` 与批生命周期都不设),
-    /// 这里给个宽裕界;真正管画面张数与总字节的是 `ImageBudget`
-    static let pointingImageLimit = 10
+    /// 指向的图接收侧上限(一批最多带几张指向的画面):屏上一批指向没有别的上限(`PointingLoader`
+    /// 与批生命周期都不设),这里给个宽裕界;超限的那几张不读图、不占 `userImageLimit` 的名额,
+    /// 但各留一行写明。总字节与用户画面张数仍由 `ImageBudget` 的其余账管。
+    /// nonisolated:它要进读图的后台线程(`ImageBudget` 在 nonisolated 上下文里引用)
+    nonisolated static let pointingImageLimit = 10
 
     /// 备好一句话的附件:认链接、把图转成 JPEG。`converting` 为假(重投的、上次进程留下的)什么都不读。
     ///
@@ -80,6 +82,7 @@ extension MainAgentPort {
     /// 一句话里还带得下几张、多少字节
     private struct ImageBudget {
         var images = 0
+        var pointing = 0
         var bytes = 0
 
         mutating func prepare(_ attachment: InputAttachment, isLink: Bool,
@@ -88,6 +91,14 @@ extension MainAgentPort {
                 PreparedAttachment(attachment: attachment, jpeg: jpeg, problem: problem.map { "画面没带上:\($0)" }, isLink: isLink)
             }
             guard attachment.kind == .image else { return result() }
+            // 指向的图先按一批的上限截(ADR-0049):超限的不读图、不占下面的张数账,但各留一行写明,
+            // 模型与用户都知道还有图没带上(照「一次最多带 N 张画面」的口径)
+            if attachment.isPointing {
+                pointing += 1
+                guard pointing <= MainAgentPort.pointingImageLimit else {
+                    return result(problem: "一次最多带 \(MainAgentPort.pointingImageLimit) 处指向的图")
+                }
+            }
             images += 1
             let limit = SessionRequestAssembly.userImageLimit
             guard images <= limit else { return result(problem: "一次最多带 \(limit) 张画面") }
