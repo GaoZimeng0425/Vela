@@ -97,16 +97,6 @@ final class AgentAssembly {
         entries = InputEntries(hub: parts.hub, feed: parts.feed)
         entries.expireHeld(after: parts.startupTimeout)
         pins = PointingPins(release: parts.releasePointing)
-        // 翻记录查账:后台逐场扫盘上的对话(当前这场与搁下的旧对话,按时间范围);这一轮被停止(Esc)就不再往下读
-        tools.ledgerSearch = { [sessions = parts.sessions] query, range in
-            let stop = StopFlag()
-            let disk = await withTaskCancellationHandler {
-                await sessions.search(query, in: range, skippingTools: [MainAgentTools.searchToolName], isCancelled: { stop.isSet })
-            } onCancel: {
-                stop.set()
-            }
-            return Self.search(disk: disk)
-        }
         tools.userInputs = { [weak main = parts.main] in main?.turnUserInputs ?? [] }
         if let archiver = parts.archiver {
             // 检查点入账的同时留一份(写盘放后台,不卡主线程)
@@ -197,15 +187,6 @@ final class AgentAssembly {
             (id: kind, summary: profiles.first { $0.id == kind }?.summary ?? kind)
         }
         return MainAgentTools(kinds: kinds, board: board, port: nil, memory: memory, skills: skills)
-    }
-
-    /// 翻记录的结果行:取最近 10 条,每条「#序号 日期 原文」,搁下的旧对话标「旧对话」;有对话读不出时 `incomplete`
-    static func search(disk: LedgerSearchResult?) -> (rows: [String], incomplete: Bool) {
-        let hits = disk?.hits ?? []
-        let rows = hits.suffix(10).map { hit in
-            (hit.book == 0 ? "" : "旧对话 ") + "#\(hit.seq) " + MainAgentTools.day(hit.at) + " " + String(hit.text.prefix(200))
-        }
-        return (rows, disk?.incomplete ?? false)
     }
 
     /// 等看板启动流程走完再按顺序接上(在后台任务里跑,不挡启动)

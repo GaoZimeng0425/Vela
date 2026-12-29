@@ -306,6 +306,8 @@ final class AppEnvironment: ObservableObject {
         self.pathAltered = { secrets.redactForDisk($0) != $0 }
         // 主 Agent 的记忆(ADR-0024 4.9):~/.vela/memory/ 下的 Markdown,进备份、不过期。会话清理前先对一遍记忆(先补后删,4.9 第 9 条)
         let memory = MemoryStore(directory: VelaHome.url("memory"))
+        // 翻记录的全文检索(ADR-0053):~/.vela/search.sqlite,查询前对账、可随时删了重建(库现开,删了下次搜索自动重开)
+        let history = HistorySearch(url: VelaHome.url("search.sqlite"), store: memory, sessions: sessions)
         let memoryArchiver = MemoryArchiver(store: memory)
         // 任务看板(ADR-0024 4.6):路由表上的 board 节点,状态由事件日志重放算出;对账时据它分辨在跑的任务
         let taskBoard = TaskLedger(appSource: BuiltinRoutes.appSource)
@@ -502,7 +504,8 @@ final class AppEnvironment: ObservableObject {
         let workers = workerProfiles.map(makeWorker)
         // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)
         let mainTools = AgentAssembly.mainTools(routes: initialTable, board: taskBoard, skills: skills.mainAgent,
-                                                memory: MemoryAccess(store: memory, sessions: sessions), profiles: workerProfiles)
+                                                memory: MemoryAccess(store: memory, sessions: sessions, history: history),
+                                                profiles: workerProfiles)
         // 主 Agent 与电脑操作干活 Agent 同一套执行工具(带填密钥真值、按有没有视觉模型过滤),外加它自己那几个;
         // 它自己那几个不填真值:派活说明里留着引用,干活 Agent 动手时才换
         mainTools.conversations = permissionState.conversations // 派出去的任务沿用当前这场的同意
