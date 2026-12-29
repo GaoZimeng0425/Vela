@@ -19,16 +19,19 @@ public struct CapturedUtterance: Sendable, Equatable {
     public let omittedSelectionLength: Int
     /// 这句话带了几处指点(组装根据此决定指点钉住多久)
     public let pointedCount: Int
+    /// 这句话指向里带 ref 的那些(认出元素的才记;ADR-0051:钉一批时据此记下所指的应用)
+    public let pointedRefs: [String]
     /// 这句话的指点属于哪一批:钉住的元素按批移交、按批放(ADR-0019;nil = 这句没走指点批)
     public let pointedOwner: UInt64?
 
     public init(transcript: String, said: String, selection: String, omittedSelectionLength: Int = 0,
-                pointedCount: Int, pointedOwner: UInt64? = nil) {
+                pointedCount: Int, pointedRefs: [String] = [], pointedOwner: UInt64? = nil) {
         self.transcript = transcript
         self.said = said
         self.selection = selection
         self.omittedSelectionLength = omittedSelectionLength
         self.pointedCount = pointedCount
+        self.pointedRefs = pointedRefs
         self.pointedOwner = pointedOwner
     }
 }
@@ -147,7 +150,8 @@ public final class UtteranceCapture: SessionMode {
         status.showHeard(text) // 松手后原话常驻浮窗顶部
         onUtterance(CapturedUtterance(transcript: text, said: PointingMessage.render(transcript: text, pointed: pointed),
                                       selection: fits ? selection : "", omittedSelectionLength: fits ? 0 : selection.count,
-                                      pointedCount: pointed.count, pointedOwner: pointedOwner))
+                                      pointedCount: pointed.count, pointedRefs: pointed.compactMap { $0.target?.ref },
+                                      pointedOwner: pointedOwner))
         await settle(owner: pointedOwner, handedOver: true)
         status.show(.idle) // 收音这一路说完了:浮窗交回主 Agent(它在跑就接着显示它的)
     }
