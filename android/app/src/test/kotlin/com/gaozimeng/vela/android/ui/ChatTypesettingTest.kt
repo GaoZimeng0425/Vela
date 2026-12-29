@@ -109,7 +109,8 @@ class ChatTypesettingTest {
         val density = compose.density.density
 
         val between = (bounds("第二句").top - bounds("第一句").bottom) / density
-        assertTrue("连着的两句隔 $between", between <= 26f)
+        // 脚注行从一行小字变成了 48dp 触控区的操作行(时间加「复制」),连着的两句照新行高放宽
+        assertTrue("连着的两句隔 $between", between <= 80f)
         val above = bounds("定时 · 每晚的盘点").top - bounds("第二句").bottom
         val below = bounds("盘点好了").top - bounds("定时 · 每晚的盘点").bottom
         assertTrue("标签上面 $above、下面 $below", above >= below + 8 * density)

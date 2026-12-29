@@ -124,14 +124,19 @@ class ChatCoverTest {
     @Test
     fun openingTheCardDimsTheStripAroundTheComposerToo() {
         setPage(ConversationState(rows = longReplies(12)))
-        val below = Rect(0f, composer().bottom + 2f, compose.onRoot().fetchSemanticsNode().size.width.toFloat(), pageBottom())
-        val before = compose.runOnIdle { compose.activity.drawPage().brightest(below) }
+        // 脚注行变成 48dp 的操作行后,最后一行回复不再伸进输入条下方那条导航条带(那里全黑,压不压都黑)。
+        // 改量输入条上方朝内容渐出的那一条的右端:渐出区里始终有列表内容透过,压暗前后对比才有意义;
+        // 取右端是因为换挡的小卡从左边往上弹(最宽 320dp),别让它自己的亮底冒充没压暗的余晖
+        val density = compose.density.density
+        val width = compose.onRoot().fetchSemanticsNode().size.width.toFloat()
+        val strip = Rect(width - 80f * density, composer().top - 24f * density, width - 8f * density, composer().top - 2f)
+        val before = compose.runOnIdle { compose.activity.drawPage().brightest(strip) }
         assertTrue("输入条四周本来就是黑的,这一条测不出东西:$before", before > 5)
 
         compose.onNodeWithTag("composer-chip").performClick()
         compose.waitForIdle()
 
-        val after = compose.runOnIdle { compose.activity.drawPage().brightest(below) }
+        val after = compose.runOnIdle { compose.activity.drawPage().brightest(strip) }
         assertTrue("输入条四周没有跟着压暗:$before → $after", after <= before * 0.6f)
     }
 

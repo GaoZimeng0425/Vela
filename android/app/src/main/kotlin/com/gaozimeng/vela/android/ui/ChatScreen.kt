@@ -1,5 +1,6 @@
 package com.gaozimeng.vela.android.ui
 
+import android.content.ClipData
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -34,11 +35,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -56,7 +59,10 @@ import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.TaskCard
 import com.gaozimeng.vela.android.tasks.TaskKinship
+import com.gaozimeng.vela.android.ui.components.LocalToast
 import com.gaozimeng.vela.android.ui.components.ScrimBack
+import com.gaozimeng.vela.android.ui.components.ToastHost
+import com.gaozimeng.vela.android.ui.components.ToastHostState
 import com.gaozimeng.vela.android.ui.components.recordForScrim
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.TouchTarget
@@ -157,6 +163,9 @@ fun ChatScreen(
 
     val feed = remember(chatState, pending, notice, expanded) { buildFeed(chatState, pending, notice, expanded) }
     val scope = rememberCoroutineScope()
+    // 全局 toast:页里谁要报一声都往这儿发,根布局挂着 [ToastHost] 显示
+    val toast = remember { ToastHostState() }
+    val clipboard = LocalClipboard.current
     val scroll = rememberFeedScroll()
     val awayFromLatest by remember(scroll) { derivedStateOf { !scroll.atLatest } }
 
@@ -183,134 +192,144 @@ fun ChatScreen(
     viewing?.let { id -> thumbnails?.let { PictureViewer(id, it, onClose = { viewing = null }) } }
     val today = rememberToday(clock)
 
-    Box(modifier.fillMaxSize().background(VelaColors.backdrop)) {
-        if (chatState.rows.isEmpty() && pending.isEmpty()) {
-            // 空列表说这里会出现什么(DESIGN.md「Voice & Content Strategy」的「空与错」)。
-            // 居中在浮层(顶栏、放行卡与输入条)身后的那块空间里,不放行卡压在字上
-            Box(Modifier.fillMaxSize().then(behindPicker).padding(bottom = bottomClear)) {
-                Text(
-                    text = emptyChatText(chatState.known, linkState),
-                    style = VelaType.body,
-                    color = VelaColors.textSecondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.align(Alignment.Center).padding(DesignTokens.Spacing.xl.dp),
-                )
-            }
-        }
-        CompositionLocalProvider(LocalToday provides today, LocalOpenPicture provides { viewing = it.thumbnailId }) {
-            FeedList(
-                scroll = scroll,
-                feed = feed,
-                more = chatState.more,
-                topClear = topClear,
-                bottomClear = bottomClear,
-                onLoadOlder = chat::loadOlder,
-                onToggle = chat::toggle,
-                onDismissNotice = chat::dismissNotice,
-                onResend = chat::resend,
-                onDiscard = chat::discard,
-                now = now,
-                taskCard = taskCard,
-                onOpenTask = onOpenTask,
-                taskKinship = taskKinship,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(behindPicker)
-                    .endEditingOnTap(focusManager, dictation)
-                    .recordForScrim(layer, blurEnabled),
-            )
-        }
-
-        // 左边缘的用户消息指示条:只占可视的对话区,顶栏、放行卡与输入条、小卡都盖在它上面
-        MessageRail(
-            scroll = scroll,
-            feed = feed,
-            onJump = { scope.launch { scroll.jumpTo(it) } },
-            modifier = Modifier.fillMaxSize().then(behindPicker).padding(top = topClear, bottom = bottomClear),
-        )
-
-        LatestPill(
-            visible = awayFromLatest,
-            onClick = { scope.launch { scroll.glideToLatest() } },
-            // 触控区比画出来的多一圈 sm:让出这一圈,画出来的底边正好停在渐变外面
-            modifier = Modifier.align(Alignment.BottomCenter).then(behindPicker).padding(bottom = (bottomClear - DesignTokens.Spacing.sm.dp).coerceAtLeast(0.dp)),
-        )
-
-        ScrimBack(
-            layer = layer,
-            blurEnabled = blurEnabled,
-            fromTop = true,
-            modifier =
-            Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .then(behindPicker)
-                .onSizeChanged { topBarHeight = it.height },
-        ) {
-            ChatTopBar(
-                linkState = linkState,
-                health = health,
-                macName = macName,
-                now = now,
-                onOpenStatus = onOpenStatus,
-                actions = topBarActions,
-            )
-        }
-
-        ChatBottomDock(
-            layer = layer,
-            blurEnabled = blurEnabled,
-            bottomInset = keyboard,
-            onHeight = { inputBarHeight = it },
-            reserveTop = if (talking) topClear + TalkConversationRoom else 0.dp,
-            waiting = approvals.pending.map { it.requestId },
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-            approvals = {
-                ApprovalStack(
-                    state = approvals,
-                    answeringIds = answeringIds,
-                    notice = approvalNotice,
-                    highlightId = highlightId,
-                    onAnswer = onAnswer,
-                    onDismissNotice = onDismissApprovalNotice,
-                    now = now,
-                    modifier = Modifier.then(behindPicker).padding(horizontal = DesignTokens.Spacing.lg.dp),
-                )
-            },
-            now = { Box(behindPicker) { nowBar() } },
-            cover = { PickerBackdrop(visible = pickerOpen, onClose = { pickerOpen = false }) },
-            input = {
-                ComposerSlot(disconnected = disconnected, onConnect = onConnect) {
-                    ComposerBar(
-                        running = chatState.running,
-                        mode = chatState.permissionMode,
-                        permissionOptions = chatState.permissionModes,
-                        effort = chatState.effort,
-                        efforts = chatState.efforts,
-                        commands = commands,
-                        dictation = dictation,
-                        talk = talk,
-                        onDictationFailed = chat::announce,
-                        onSend = {
-                            scroll.returnToLatest()
-                            chat.send(it)
-                        },
-                        onStop = chat::stop,
-                        pickerOpen = pickerOpen,
-                        onPickerOpenChange = { pickerOpen = it },
-                        onPickPermission = { commands?.setPermissionMode(it) },
-                        onPickEffort = { commands?.setEffort(it) },
-                        attachments =
-                        attachments?.let { real ->
-                            ComposerAttachments(real.uploader, real.offer) { text, files ->
-                                scroll.returnToLatest()
-                                real.send(text, files)
-                            }
-                        },
+    CompositionLocalProvider(LocalToast provides toast) {
+        Box(modifier.fillMaxSize().background(VelaColors.backdrop)) {
+            if (chatState.rows.isEmpty() && pending.isEmpty()) {
+                // 空列表说这里会出现什么(DESIGN.md「Voice & Content Strategy」的「空与错」)。
+                // 居中在浮层(顶栏、放行卡与输入条)身后的那块空间里,不放行卡压在字上
+                Box(Modifier.fillMaxSize().then(behindPicker).padding(bottom = bottomClear)) {
+                    Text(
+                        text = emptyChatText(chatState.known, linkState),
+                        style = VelaType.body,
+                        color = VelaColors.textSecondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.align(Alignment.Center).padding(DesignTokens.Spacing.xl.dp),
                     )
                 }
-            },
-        )
+            }
+            CompositionLocalProvider(LocalToday provides today, LocalOpenPicture provides { viewing = it.thumbnailId }) {
+                FeedList(
+                    scroll = scroll,
+                    feed = feed,
+                    more = chatState.more,
+                    topClear = topClear,
+                    bottomClear = bottomClear,
+                    onLoadOlder = chat::loadOlder,
+                    onToggle = chat::toggle,
+                    onDismissNotice = chat::dismissNotice,
+                    onResend = chat::resend,
+                    onDiscard = chat::discard,
+                    // 「复制」:整条消息写进剪贴板,顶部居中报一声「已复制」
+                    onCopy = { text ->
+                        scope.launch { clipboard.setClipEntry(ClipData.newPlainText("消息", text).toClipEntry()) }
+                        toast.show("已复制")
+                    },
+                    now = now,
+                    taskCard = taskCard,
+                    onOpenTask = onOpenTask,
+                    taskKinship = taskKinship,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(behindPicker)
+                        .endEditingOnTap(focusManager, dictation)
+                        .recordForScrim(layer, blurEnabled),
+                )
+            }
+
+            // 左边缘的用户消息指示条:只占可视的对话区,顶栏、放行卡与输入条、小卡都盖在它上面
+            MessageRail(
+                scroll = scroll,
+                feed = feed,
+                onJump = { scope.launch { scroll.jumpTo(it) } },
+                modifier = Modifier.fillMaxSize().then(behindPicker).padding(top = topClear, bottom = bottomClear),
+            )
+
+            LatestPill(
+                visible = awayFromLatest,
+                onClick = { scope.launch { scroll.glideToLatest() } },
+                // 触控区比画出来的多一圈 sm:让出这一圈,画出来的底边正好停在渐变外面
+                modifier = Modifier.align(Alignment.BottomCenter).then(behindPicker).padding(bottom = (bottomClear - DesignTokens.Spacing.sm.dp).coerceAtLeast(0.dp)),
+            )
+
+            ScrimBack(
+                layer = layer,
+                blurEnabled = blurEnabled,
+                fromTop = true,
+                modifier =
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .then(behindPicker)
+                    .onSizeChanged { topBarHeight = it.height },
+            ) {
+                ChatTopBar(
+                    linkState = linkState,
+                    health = health,
+                    macName = macName,
+                    now = now,
+                    onOpenStatus = onOpenStatus,
+                    actions = topBarActions,
+                )
+            }
+
+            ChatBottomDock(
+                layer = layer,
+                blurEnabled = blurEnabled,
+                bottomInset = keyboard,
+                onHeight = { inputBarHeight = it },
+                reserveTop = if (talking) topClear + TalkConversationRoom else 0.dp,
+                waiting = approvals.pending.map { it.requestId },
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                approvals = {
+                    ApprovalStack(
+                        state = approvals,
+                        answeringIds = answeringIds,
+                        notice = approvalNotice,
+                        highlightId = highlightId,
+                        onAnswer = onAnswer,
+                        onDismissNotice = onDismissApprovalNotice,
+                        now = now,
+                        modifier = Modifier.then(behindPicker).padding(horizontal = DesignTokens.Spacing.lg.dp),
+                    )
+                },
+                now = { Box(behindPicker) { nowBar() } },
+                cover = { PickerBackdrop(visible = pickerOpen, onClose = { pickerOpen = false }) },
+                input = {
+                    ComposerSlot(disconnected = disconnected, onConnect = onConnect) {
+                        ComposerBar(
+                            running = chatState.running,
+                            mode = chatState.permissionMode,
+                            permissionOptions = chatState.permissionModes,
+                            effort = chatState.effort,
+                            efforts = chatState.efforts,
+                            commands = commands,
+                            dictation = dictation,
+                            talk = talk,
+                            onDictationFailed = chat::announce,
+                            onSend = {
+                                scroll.returnToLatest()
+                                chat.send(it)
+                            },
+                            onStop = chat::stop,
+                            pickerOpen = pickerOpen,
+                            onPickerOpenChange = { pickerOpen = it },
+                            onPickPermission = { commands?.setPermissionMode(it) },
+                            onPickEffort = { commands?.setEffort(it) },
+                            attachments =
+                            attachments?.let { real ->
+                                ComposerAttachments(real.uploader, real.offer) { text, files ->
+                                    scroll.returnToLatest()
+                                    real.send(text, files)
+                                }
+                            },
+                        )
+                    }
+                },
+            )
+
+            // 全局 toast:顶层居中一粒,盖在顶栏与列表身上;小卡开着时读屏看不见它
+            ToastHost(toast, Modifier.align(Alignment.TopCenter).then(behindPicker))
+        }
     }
 }
 
