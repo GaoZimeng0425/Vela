@@ -600,6 +600,8 @@ final class AppEnvironment: ObservableObject {
         let pointingKeys = PointingKeySource()
         pointingKeys.install()
         let pointingSurface = PointingSurface(keyLabels: { pointingKeys.keyLabels })
+        // 选择器的悬停读链(ADR-0050):悬停高亮与滚轮换层级画在覆盖窗上,链去 AXSnapshotter 现读
+        pointingSurface.hoverProbe = { [snapshotter] point in snapshotter.probeChain(at: point) }
         self.pointingSurface = pointingSurface
         livePanel?.onCardLayout = { [pointingSurface] card, visible in
             pointingSurface.layout(beside: card, in: visible, from: .statusPanel)

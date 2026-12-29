@@ -144,9 +144,40 @@ struct PointingControllerTests {
     private static func resolved(_ gesture: PointingGesture) -> ResolvedPointing {
         switch gesture {
         case .pin(let point): ResolvedPointing(target: PointedElement(ref: "e1", role: "AXButton", label: "删除", appName: "备忘录"), point: point)
+        case .select(let point, _): ResolvedPointing(target: PointedElement(ref: "e9", role: "AXWindow", label: "未命名", appName: "备忘录"), point: point)
         case .lasso(let loop): ResolvedPointing(target: nil, point: LassoSampling.centroid(of: loop) ?? .zero)
         case .screenshot, .screenshotWindow: ResolvedPointing(target: nil, point: gesture.anchor)
         }
+    }
+
+    @Test("选择器(ADR-0050):点一下按「点 + 层级」钉,批号照旧第一处之前登记、只登记一次;做完不卸装填;没读到链按没认出兜底")
+    func selectorPinsPointAndLevel() async {
+        let surface = Surface()
+        let probes = Probes()
+        let controller = make(surface, Keys(), probes: probes, resolve: { gesture in
+            guard case .select(let point, let level) = gesture, level == 2 else {
+                return ResolvedPointing(target: nil, point: gesture.anchor) // 没读到链的那次:按没认出兜底
+            }
+            #expect(level == 2) // 「点 + 层级」走到解析:钉悬停链上选中的那级
+            return ResolvedPointing(target: PointedElement(ref: "e9", role: "AXWindow", label: "未命名", appName: "备忘录"), point: point)
+        })
+        var reported: [PointingInput] = []
+        controller.onPointed = { _, _, input in reported.append(input) }
+        await controller.begin(.voice(owner: 1))
+        surface.onToolbarTap?(.selector)
+        #expect(surface.loadedLog.last == "loaded=1") // 工具键 1:选择器
+        surface.onGestureBegan?()
+        surface.onGesture?(.select(point: at, level: 2))
+        await TestWaits.untilOnMain { reported.count == 1 }
+        #expect(probes.begun == [1]) // 第一处要查元素的指点之前登记
+        #expect(reported.first?.tool == .selector && reported.first?.target?.role == "AXWindow")
+        #expect(surface.loadedLog.last == "loaded=1") // 做完手势不卸(与图钉同口径)
+        surface.onGestureBegan?()
+        surface.onGesture?(.select(point: CGPoint(x: 1, y: 2), level: nil)) // 悬停没读到链
+        await TestWaits.untilOnMain { reported.count == 2 }
+        #expect(reported.last?.target == nil && probes.begun == [1]) // 没认出兜底;代号不再登记第二次
+        let inputs = await controller.finish(owner: 1)
+        #expect(inputs.count == 2 && inputs.first?.point == at)
     }
 
     @Test("开批:工具栏按选项浮、工具键跟 enablesToolKeys 走,没装填。交出:卸下、作废手势、收起、停用;没指点就交空的")

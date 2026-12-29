@@ -50,7 +50,7 @@ final class PreviewSamples: ObservableObject {
         modelInfo.update(Self.models)
         input.draft = "把昨天那份周报的要点整理出来,发到群里之前先给我看一眼"
         recordingInput.draft = "把昨天那份周报的要点整理出来"
-        pointing.loaded = .pin
+        pointing.loaded = .selector
     }
 
     /// 合成的麦克风电平,给「录音中」的样例:按当前时间算,像说话一样一阵一阵,两阵之间回到 0;

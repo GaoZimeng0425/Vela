@@ -48,6 +48,8 @@ final class PointingOverlay {
     var onGestureBegan: (@MainActor () -> Void)?
     /// 点了某处记号右上角的 x(ADR-0049 第三轮真机反馈):带记号的归属与序号,转给控制器撤这一处
     var onMarkerRemove: (@MainActor (_ owner: UInt64, _ ordinal: Int) -> Void)?
+    /// 选择器悬停的读链口(ADR-0050;组装根注入,去 AXSnapshotter 现读):转给每层的内容视图
+    var hoverProbe: (@Sendable (CGPoint) -> ProbedChain?)?
 
     /// 屏幕清单可注入(测试给假屏;真实现取 `NSScreen.screens`)。`begin` 与每次 `setLoaded` 重新取:
     /// 会话中途插拔显示器,少了的屏收掉窗口,新加的屏补一层
@@ -129,9 +131,12 @@ final class PointingOverlay {
     }
 
     /// 装填变了:nil = 所有层全穿透、指针复原;有工具 = 所有层接管鼠标、指针变样。
-    /// 顺带重取屏幕清单(会话中途插拔显示器)
+    /// 顺带重取屏幕清单(会话中途插拔显示器)。装填的不是选择器(或卸了)时,悬停的高亮与卡一并收
     func setLoaded(_ tool: PointingTool?) {
         loadedTool = tool
+        if tool != .selector {
+            for layer in layers { layer.view.clearHover() }
+        }
         if tool == nil, gesturingView == nil { NSCursor.arrow.set() } // 在飞的一笔还画着,指针等它做完再复原
         guard active else { return } // 会话外不存在覆盖窗:不建窗、不切穿透
         syncLayers()
@@ -221,6 +226,7 @@ final class PointingOverlay {
         view.loadedTool = { [weak self] in self?.loadedTool }
         view.primaryHeight = { [weak self] in self?.currentPrimaryHeight() ?? 0 }
         view.pointingOwner = { [weak self] in self?.batchOwner }
+        view.hoverProbe = hoverProbe
         view.onPressBegan = { [weak self, weak view] in
             if let self, let view { self.pressDidBegin(in: view) }
         }
@@ -316,6 +322,9 @@ final class PointingOverlay {
         panel.hasShadow = false // 全透明层:留着阴影会把整块屏圈出一圈矩形边
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        // NSWindow 默认不分发 mouseMoved:跟踪区开着 .mouseMoved 也收不到(Loupe 同一处显式打开)。
+        // 没装填时窗口本来 ignoresMouseEvents,不会因此多收事件;装填着本来就全接管
+        panel.acceptsMouseMovedEvents = true
         panel.ignoresMouseEvents = true
         return panel
     }
@@ -336,11 +345,13 @@ final class PointingOverlay {
     }
 
     /// 手势判定:按**按下那一刻**装填的工具交出手势。图钉钉在按下处(按住拖走也算);
+    /// 选择器按「点 + 悬停链上选中的层级」(`hoverLevel` nil = 悬停没读到链,按没认出兜底);
     /// 圈选交整笔,只点了一下没拖就是只有一个点的圈(首尾自动闭合由消费方处理);
     /// 截图拖出去够远是矩形(往哪边拖都行),只点一下、或拖不到门槛(手抖)按单击——取点下窗口的整窗
-    static func gesture(tool: PointingTool, pressedAt: CGPoint, stroke: [CGPoint]) -> PointingGesture {
+    static func gesture(tool: PointingTool, pressedAt: CGPoint, stroke: [CGPoint], hoverLevel: Int? = nil) -> PointingGesture {
         switch tool {
         case .pin: .pin(pressedAt)
+        case .selector: .select(point: pressedAt, level: hoverLevel)
         case .lasso: .lasso(stroke.isEmpty ? [pressedAt] : stroke)
         case .screenshot:
             if isDrag(from: pressedAt, stroke: stroke) {

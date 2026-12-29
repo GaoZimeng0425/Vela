@@ -20,6 +20,35 @@ public struct PointedElement: Sendable, Equatable {
     }
 }
 
+/// 选择器(ADR-0050)悬停读到的节点链(值语义、Sendable,不含 AX 句柄):
+/// 各级与下标对齐,`frames[0]` 是命中(最深)的那级,末位是应用根;
+/// `defaultIndex` = 原图钉爬级规则会选的那级(不滚轮点一下,钉到的与原图钉相同)。
+public struct ProbedChain: Sendable, Equatable {
+    /// 每级的框(屏幕点,左上原点;读不出的记 .zero)
+    public let frames: [CGRect]
+    public let roles: [String]
+    /// 已按隐私规则读取并清洗(窗口级是标题、应用级是应用名)
+    public let labels: [String]
+    /// 默认层级的下标
+    public let defaultIndex: Int
+    /// 指针所在的那扇他应用窗口的框(应用级高亮落在这扇窗口上;nil = 没查到)
+    public let windowFrame: CGRect?
+    public let appName: String
+
+    public init(frames: [CGRect], roles: [String], labels: [String], defaultIndex: Int,
+                windowFrame: CGRect?, appName: String) {
+        self.frames = frames
+        self.roles = roles
+        self.labels = labels
+        self.defaultIndex = defaultIndex
+        self.windowFrame = windowFrame
+        self.appName = appName
+    }
+
+    /// 应用根(末位)的下标;空链不可能(命中节点总在)
+    public var appIndex: Int { frames.count - 1 }
+}
+
 /// 指点命中节点的属性(升级判定 + 标签;值语义)。
 public struct PointNodeInfo: Sendable, Equatable {
     public var role: String
@@ -134,6 +163,57 @@ enum PointResolver {
         case found(Node)
         case notInInput
         case outOfBudget
+    }
+
+    // MARK: 取节点链(ADR-0050 选择器)
+
+    /// 父链的硬上限:畸形树(父链成环)到顶就整链作废,不在预算里空转几百次 IPC、攒大数组。
+    /// 正常应用父链到窗口/应用根只有几级;网页深嵌套超了 32 级按读不到兜底(不滚动轮就没有链)
+    static let maxChainDepth = 32
+
+    /// 命中节点起沿父链读到应用根,最深在前;每级读角色、标题、位置大小。
+    /// 默认层级 = `control(from:)` 的爬级规则会选的那级,在链上找下标(行为与原图钉一致);
+    /// 爬不出控件(命中窗口/应用本体)、父链超过硬上限或超预算 → nil,调用方不高亮、按没认出兜底。
+    /// 泛型于树读取器 → 单测用假树(同 `control`);`frame`/`title`/`appRoot`/`same` 是
+    /// 平台侧的读取口(位置大小、窗口标题、应用根、节点同一性),真实现走 AX,测试给假值
+    static func chain<R: PointTreeReading>(
+        from hit: R.Node, appName: String, windowFrame: CGRect?,
+        reader: R,
+        frame: (R.Node) -> CGRect?,
+        title: (R.Node, String) -> String,
+        appRoot: () -> R.Node?,
+        same: (R.Node, R.Node) -> Bool,
+        shouldStop: () -> Bool = { false }
+    ) -> (nodes: [R.Node], chain: ProbedChain)? {
+        guard !shouldStop(), let (controlNode, _) = control(from: hit, reader: reader, shouldStop: shouldStop) else { return nil }
+        // 父链走到头(应用根没有父);中途断了(超预算、父属性读不到)由下面的应用根兜底补上
+        var nodes: [R.Node] = [hit]
+        var current = hit
+        var depth = 1 // 命中节点算一级
+        while !shouldStop(), depth < Self.maxChainDepth, let up = reader.parent(current) {
+            nodes.append(up)
+            current = up
+            depth += 1
+        }
+        // 停下来时还没到根(父链断了另说,由应用根兜底):成环或超深的畸形树,整链作废
+        if depth >= Self.maxChainDepth, reader.parent(current) != nil { return nil }
+        if let root = appRoot(), !nodes.contains(where: { same($0, root) }) { nodes.append(root) }
+        var frames: [CGRect] = []
+        var roles: [String] = []
+        var labels: [String] = []
+        for node in nodes {
+            guard !shouldStop(), let info = reader.info(node) else { return nil }
+            var label = info.label
+            if info.role == "AXWindow" { label = PointLabel.first(of: [title(node, info.role)]) } // 窗口级写标题
+            if info.role == "AXApplication" { label = appName } // 应用级写应用名
+            let rect = frame(node) ?? .zero
+            frames.append(rect.width > 1 && rect.height > 1 ? rect : .zero)
+            roles.append(info.role)
+            labels.append(label)
+        }
+        guard let defaultIndex = nodes.firstIndex(where: { same($0, controlNode) }) else { return nil }
+        return (nodes, ProbedChain(frames: frames, roles: roles, labels: labels, defaultIndex: defaultIndex,
+                                   windowFrame: windowFrame, appName: appName))
     }
 
     /// 向上找包住它的输入框(只读角色,不读任何文字)。

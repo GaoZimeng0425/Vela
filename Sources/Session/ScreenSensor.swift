@@ -76,8 +76,12 @@ public struct ScreenSensor: Sensing {
         // 票 B6:动作能力广告——角色看不出可点(网页可点 div=AXGroup)但探测到 AXPress 的,
         // 标出来模型才不用试错(cua [actions=[press]] 同款)
         let press = e.pressable ? " [可press]" : ""
+        // 应用/窗口两级钉住(ADR-0050 选择器)写中文口径:「应用「Safari」」「窗口「起始页」」,
+        // 与「用户指了」那行、屏上记号、悬停卡同一个泉源(AXSnapshot.Element.displayText);
+        // 两级都不在交互角色里,普通快照的元素行不受影响。钉住元素的 label 在应用级就是应用名
+        let name = AXSnapshot.Element.displayText(role: e.role, label: clean(e.label), appName: clean(e.label))
         // 不写坐标(ADR-0019 第 5 条):有 ref 就用 ref;坐标只在没有合适元素时经 look 拿
-        return "\(marker)[\(e.ref)] \(clean(AXSnapshot.Element.shortRole(e.role)))「\(clean(e.label))」\(value)\(press)"
+        return "\(marker)[\(e.ref)] \(name)\(value)\(press)"
     }
 
     /// 屏幕内容清洗:换行折成空格,「」换成『』(无法闭合我们的引号)。

@@ -288,10 +288,10 @@ final class PointingController: PointingCollecting {
         let order = ordinal
         surface.show(marker: PointingMarker(owner: owner, ordinal: order, gesture: gesture, target: nil))
         let resolver = self.resolver
-        if !batch.ownsPins, gesture.tool == .pin {
+        if !batch.ownsPins, gesture.tool.pinsElement {
             batch.ownsPins = true
             resolver.begin(owner) // 第一处要查元素的指点之前才登记代号(原来 prepare 的时机):
-            // 只有图钉查元素;圈选(只取图)、截图、没指过的批都不占号——代号只有查找落表守卫用
+            // 只有选择器(和旧图钉)查元素;圈选(只取图)、截图、没指过的批都不占号——代号只有查找落表守卫用
         }
         batch.pending.append((order, Task {
             let resolved = await resolver.resolve(gesture, owner) // generation 传的就是这批的 owner
@@ -379,21 +379,25 @@ extension PointingController.Resolver {
                 case .lasso(let loop):
                     // 圈选只取图、不认元素(2026-12-29 用户定):外接矩形走截图同一条取图路
                     return await PointingResolving.resolveLassoCrop(loop, capture: captureRegion)
-                case .pin:
-                    // 只有图钉查元素(同步 AX IPC 由它自己挪到后台线程)
+                case .pin, .select:
+                    // 只有选择器(和旧图钉)查元素(同步 AX IPC 由它自己挪到后台线程)
                     return await Task.detached { PointingResolving.resolve(gesture, generation: generation, with: snapshotter) }.value
                 }
             })
     }
 }
 
-/// 手势 → 元素与图(ADR-0019 第 1、4 条):图钉查那一点,落点就是它,钉认出的那个,没认出按坐标兜底;
-/// 圈选只取图(ADR-0049 第三轮真机反馈,元素交给之后的选择器),截图取图不查元素
+/// 手势 → 元素与图(ADR-0019 第 1、4 条):选择器按「点 + 层级」钉(ADR-0050),没认出按坐标兜底;
+/// 旧图钉查那一点,落点就是它;圈选只取图(ADR-0049 第三轮真机反馈,元素交给选择器),截图取图不查元素
 enum PointingResolving {
     static func resolve(_ gesture: PointingGesture, generation: UInt64, with snapshotter: AXSnapshotter) -> ResolvedPointing {
         switch gesture {
         case .pin(let point):
             return ResolvedPointing(target: snapshotter.resolvePoint(point, generation: generation), point: point)
+        case .select(let point, let level):
+            guard let level else { return ResolvedPointing(target: nil, point: point) } // 悬停没读到链:按没认出兜底
+            let target = snapshotter.pinChainLevel(at: point, level: level, generation: generation)
+            return ResolvedPointing(target: target, point: point)
         case .lasso, .screenshot, .screenshotWindow:
             return ResolvedPointing(target: nil, point: gesture.anchor) // 圈选走 `resolveLassoCrop`、截图走 `resolveScreenshot`;这里到不了
         }
@@ -432,7 +436,7 @@ enum PointingResolving {
         case .screenshotWindow(let tapped):
             point = tapped
             rect = windowBounds(tapped) ?? displayFrame(tapped)
-        case .pin, .lasso:
+        case .pin, .select, .lasso:
             return ResolvedPointing(target: nil, point: gesture.anchor) // 只有截图手势会到这里
         }
         guard let rect else { return ResolvedPointing(target: nil, point: point) }

@@ -360,6 +360,58 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
         return pin(found, generation: generation, until: deadline)
     }
 
+    // MARK: 选择器(ADR-0050)
+
+    /// 屏幕点 → 指针下的节点链(最深在前,末位是应用根;默认层级 = 原爬级规则会选的那级)。
+    /// 悬停用:同步 AX IPC,须在后台线程调用;超预算、命中窗口/应用本体(爬不出控件)→ nil,
+    /// 这一次不高亮、不报错(Loupe 同款:读不到就当那个应用没响应)
+    public func probeChain(at point: CGPoint, budget: Duration = .milliseconds(250)) -> ProbedChain? {
+        let deadline = ContinuousClock.now.advanced(by: budget)
+        return probeChainElements(at: point, expired: { ContinuousClock.now > deadline })?.chain
+    }
+
+    /// 选择器的「点 + 层级」:在该点现读一条链,钉 `level` 那一级(应用根钉成 AXApplication + 应用名)。
+    /// 悬停期间用户滚轮换过层级,点击时按当时的下标钉;同步 AX IPC,须在后台线程调用;
+    /// 超预算、层级越界或批次已收场 → nil(调用方按没认出兜底)
+    public func pinChainLevel(
+        at point: CGPoint, level: Int, generation: UInt64, budget: Duration = .milliseconds(250)
+    ) -> PointedElement? {
+        let deadline = ContinuousClock.now.advanced(by: budget)
+        let expired = { ContinuousClock.now > deadline }
+        guard let found = probeChainElements(at: point, expired: expired),
+              found.chain.frames.indices.contains(level)
+        else { return nil }
+        return pin(element: found.nodes[level], pid: found.pid,
+                   role: found.chain.roles[level], label: found.chain.labels[level],
+                   appName: found.chain.appName, generation: generation, until: deadline)
+    }
+
+    /// 取链的真身:窗口清单找 pid → hit-test 取最深节点 → 沿父链读到应用根。
+    /// 返回节点本体(钉任意层级要用)与链信息、pid
+    private func probeChainElements(
+        at point: CGPoint, expired: @escaping () -> Bool
+    ) -> (nodes: [AXUIElement], chain: ProbedChain, pid: pid_t)? {
+        guard let pid = LivePointHitTest.topmostForeignPID(at: point), !expired(),
+              let hit = LivePointHitTest.element(at: point, pid: pid)
+        else { return nil }
+        let reader = LivePointReader(expired: expired)
+        guard let found = PointResolver.chain(
+            from: hit,
+            appName: NSRunningApplication(processIdentifier: pid)?.localizedName ?? "",
+            windowFrame: LivePointHitTest.topmostForeignWindowBounds(at: point),
+            reader: reader,
+            frame: { LiveAXReader.frame(of: $0) },
+            title: { node, _ in Self.copyString(node, kAXTitleAttribute) },
+            appRoot: { () -> AXUIElement? in
+                let app = AXUIElementCreateApplication(pid)
+                return reader.role(app) == "AXApplication" ? app : nil
+            },
+            same: { CFEqual($0, $1) },
+            shouldStop: expired)
+        else { return nil }
+        return (nodes: found.nodes, chain: found.chain, pid: pid)
+    }
+
     /// 屏幕点 → 该点下最上层他应用的控件,还没钉(resolvePoint 查到后钉进 ref 表)
     private static func probe(_ point: CGPoint, expired: @escaping () -> Bool) -> ProbedElement? {
         guard let pid = LivePointHitTest.topmostForeignPID(at: point), !expired(),
@@ -373,23 +425,30 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
 
     /// 钉进 ref 表(已有沿用原号),记进指点钉住的表(按批记归属)
     private func pin(_ found: ProbedElement, generation: UInt64, until deadline: ContinuousClock.Instant) -> PointedElement? {
+        pin(element: found.element, pid: found.pid, role: found.info.role, label: found.info.label,
+            appName: found.appName, generation: generation, until: deadline)
+    }
+
+    /// 钉任意一个节点(ADR-0050 选择器放宽:原图钉只收 hit-test 的结果,机制本就对任意节点可用)。
+    /// internal 是给「钉链上某级」的测试口;批号守卫照旧:没登记的批钉不了
+    func pin(element: AXUIElement, pid: pid_t, role: String, label: String, appName: String,
+             generation: UInt64, until deadline: ContinuousClock.Instant) -> PointedElement? {
         // 快照遍历期间持锁(最长墙钟预算):等锁也计入指点预算,等不到按无结果处理
         guard lock.lock(before: Date().addingTimeInterval(Self.seconds(until: deadline))) else { return nil }
         defer { lock.unlock() }
-        do {
-            guard liveGenerations.contains(generation) else { return nil }
-            let ref = refs.pin(found.element)
-            let brief = PinnedEntry(
-                handle: AXElementHandle(
-                    element: found.element, pid: found.pid,
-                    summary: "\(AXSnapshot.Element.shortRole(found.info.role))「\(found.info.label)」",
-                    isTextInput: SnapshotBuilder.textInputRoles.contains(found.info.role),
-                    role: found.info.role, label: found.info.label),
-                role: found.info.role, label: found.info.label)
-            pinnedTable.pin(ref: ref, owner: generation, brief: brief)
-            table[ref] = brief.handle // 立即可用,不等下一次快照
-            return PointedElement(ref: ref, role: found.info.role, label: found.info.label, appName: found.appName)
-        }
+        guard liveGenerations.contains(generation) else { return nil }
+        let ref = refs.pin(element)
+        let brief = PinnedEntry(
+            handle: AXElementHandle(
+                element: element, pid: pid,
+                // 与悬停卡、记号胶囊同一个口径:应用级「应用「名」」、窗口级「窗口「标题」」,不落成 other「…」(ADR-0050)
+                summary: AXSnapshot.Element.displayText(role: role, label: label, appName: appName),
+                isTextInput: SnapshotBuilder.textInputRoles.contains(role),
+                role: role, label: label),
+            role: role, label: label)
+        pinnedTable.pin(ref: ref, owner: generation, brief: brief)
+        table[ref] = brief.handle // 立即可用,不等下一次快照
+        return PointedElement(ref: ref, role: role, label: label, appName: appName)
     }
 
     private static func seconds(until deadline: ContinuousClock.Instant) -> TimeInterval {

@@ -20,4 +20,11 @@ struct PromptSemanticsTests {
         #expect(WorkerPrompts.desktop.contains("find_control"))
         #expect(WorkerPrompts.desktop.contains("先用 find_control"))
     }
+
+    @Test("应用级的指向(ADR-0050 选择器):两段提示词都教模型先 open_app 切过去再找")
+    @MainActor
+    func appLevelPointingGuidance() {
+        #expect(MainAgentPrompt.text.contains("先 open_app 切到它再找元素"))
+        #expect(WorkerPrompts.desktop.contains("先 open_app 切到它再找"))
+    }
 }
