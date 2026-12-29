@@ -164,8 +164,8 @@ struct DisclosureTests {
         var right: [String] = []
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
-            // 权限档那粒是下拉单的标记,不是开合
-            if file.lastPathComponent != "PermissionOptionsMenu.swift" { #expect(!text.contains("chevron.down"), "\(file.lastPathComponent)") }
+            // 选择按钮上的是下拉单的标记,不是开合
+            if file.lastPathComponent != "ComposerSelector.swift" { #expect(!text.contains("chevron.down"), "\(file.lastPathComponent)") }
             if text.contains("chevron.right") { right.append(file.lastPathComponent) }
         }
         #expect(right == ["Disclosure.swift"])
