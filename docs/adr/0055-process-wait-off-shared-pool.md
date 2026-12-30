@@ -86,3 +86,10 @@
 另有一条测试方法的发现:**占满 libdispatch 池的用例,要先等占稳再排块**。验收 1 初跑没有红——70 个等待还没真挂上、池还没占住,排在全局队列的 `.userInitiated` 块凭优先级先抢到线程就跑了;挂上等待后先等 2 秒(与 `imageLoadSurvivesExhaustedGlobalPool` 的占法同理)才红得出来。
 
 行数实况:产品代码净 +179(方案估约 +140):SystemProcess.swift 117→185、PipeLines.swift 90→149、OwnThread.swift 新 36、ReadImageTool.swift 129→140、MainAgentNode+Attachments.swift 96→101、LoginShellPath.swift 不动;测试净 +155:SystemProcessTests.swift 128→224、OwnThreadTests.swift 新 44、ReadImageToolTests.swift 117→132。
+
+同日评审加固五项(必须修为零,以下为顺手的便宜加固):
+
+1. **验收 1 换成确定性的占池写法**:先照验收 4 的占法把池占满(`exhaustGlobalPool`),70 个等待挂上、整组终止后,断言「等待在池被占满的情况下自行收尾」。原想保留「排上全局队列的 `.userInitiated` 块要跑到」当判据,一次性探针实测:池被 64 个占块挂住时,userInitiated 块 3 秒内也拿不到线程——池块的命运只取决于池是否占满,与等待怎么实现无关,那条断言在两种实现下都必红。改成以等待本身判:旧实现的读与等待都排在池上、排在占块后面,一个都动不了,必红;新实现挂续体,全收尾。把实现退回旧写法实测确认红(「70 个等待没全部收尾」,SystemProcessTests.swift:160),还原后跑绿;不再依赖睡 2 秒等占位。
+2. **失败路径兜底**:验收 1 与 3 的用例里 `defer` 对已起的进程逐个终止(`terminate()` 幂等),`#require` 中途断掉、中途起不来都不留人。
+3. **OwnThread 的线程有名有档**:名字 `vela.own-thread`、`.userInitiated`(承接改动前读图线程的待遇;`Thread.detachNewThread` 设不了 name / QoS);文档注明一次 `run` 只能有一个调用方等(`FirstOutcome.attach` 对重复 attach 会覆盖前一个续体)。
+4. **宽限后强制结束的计时加单次闸**(`Atomic(Bool)`):反复调 `terminate()` 每次照发 SIGTERM,但不堆一串等宽限的线程。

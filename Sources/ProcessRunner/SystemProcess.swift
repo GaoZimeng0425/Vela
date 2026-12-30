@@ -99,6 +99,8 @@ public final class SystemProcess: RunningProcess, @unchecked Sendable {
     /// 信号发给它(整组)
     let group: ProcessGroup
     private let killGrace: Duration
+    /// 宽限后强制结束的计时排过了没有(单次闸,terminate 反复调只排一回)
+    private let killScheduled = Atomic(false)
     private let outputLimitBytes: Int
 
     public var processIdentifier: Int32 { process.processIdentifier }
@@ -169,13 +171,15 @@ public final class SystemProcess: RunningProcess, @unchecked Sendable {
         }
     }
 
-    /// 整组 SIGTERM;`killGrace` 后整组 SIGKILL(组里没人了就是空操作)。
-    /// 补杀的计时走一条短命的专用线程(`Thread.detachNewThread`),不排共享线程池:池被原地等待占满时
-    /// (2026-12-29 全量测试,几十个子进程同时被等退出),排上去的活一直轮不到,该补杀的杀不出去。
+    /// 整组 SIGTERM;`killGrace` 后整组强制结束(SIGKILL,组里没人了就是空操作)。
+    /// 宽限后强制结束的计时走一条短命的专用线程(`Thread.detachNewThread`),不排共享线程池:池被原地等待占满时
+    /// (2026-12-29 全量测试,几十个子进程同时被等退出),排上去的活一直轮不到,到点的这一下发不出去。
+    /// 计时只排一次(单次闸):反复调 `terminate()`(轮询、重发终止)每次照发 SIGTERM,但不堆一串等宽限的线程。
     /// 线程活 `killGrace` 加发信号的一瞬
     public func terminate() {
         let group = group
         group.signal(SIGTERM)
+        guard !killScheduled.exchange(true, ordering: .acquiringAndReleasing) else { return }
         let graceNanos = Int(killGrace / .nanoseconds(1))
         Thread.detachNewThread {
             Thread.sleep(forTimeInterval: Double(graceNanos) / 1_000_000_000)

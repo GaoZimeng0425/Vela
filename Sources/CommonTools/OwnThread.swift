@@ -15,14 +15,20 @@ public enum OwnThread {
     }
 
     /// 在一条自己的线程上跑 `work`,最多等 `limit`;到点抛 `TimedOut`,调用方被取消抛 `CancellationError`——
-    /// 两种情况下活都照跑、结果丢弃。进来前已经到点 / 已被取消的,活根本不起
+    /// 两种情况下活都照跑、结果丢弃。进来前已经到点 / 已被取消的,活根本不起。
+    /// 一次 `run` 只能有一个调用方等:`FirstOutcome.attach` 对重复 attach 会覆盖前一个续体,两个人等就一个都拿不到
+    /// (这个帮手的调用方每回只有一个等待点)
     public static func run<T: Sendable>(within limit: Duration, _ work: @escaping @Sendable () -> T) async throws -> T {
         let outcome = FirstOutcome<T>()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, any Error>) in
                 outcome.attach(continuation)
                 guard !outcome.isSettled else { return } // 进来前已到点 / 已被取消:活不起
-                Thread.detachNewThread { outcome.settle(.success(work())) }
+                // 一条起了名字、userInitiated 档的自己的线程(承接改动前读图线程的待遇;detachNewThread 设不了 name / QoS)
+                let thread = Thread { outcome.settle(.success(work())) }
+                thread.name = "vela.own-thread"
+                thread.qualityOfService = .userInitiated
+                thread.start()
                 let timer = Task {
                     try? await Task.sleep(for: limit)
                     outcome.settle(.failure(TimedOut(limit: limit)))

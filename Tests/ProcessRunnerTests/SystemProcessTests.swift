@@ -137,23 +137,29 @@ struct SystemProcessTests {
         return gate
     }
 
-    /// 验收 1(回归核心,改前必红):70 个不合并输出的 /bin/sleep 全部挂上 waitForExit
-    /// (过去的实现每个占两条池线程,70×2 > 64 的池上限),排在全局队列上的 .userInitiated 块几秒内要跑到。
-    /// 收尾整组终止、kqueue 等退出,一个不留
-    @Test("等待子进程不占共享池:70 个全部挂上等,排池的活照样跑到")
+    /// 验收 1(回归核心,改前必红):先照验收 4 的占法把池占满(exhaustGlobalPool,确定性的,不再靠睡),
+    /// 再把 70 个不合并输出的 /bin/sleep 全部挂上 waitForExit。过去的实现读输出与等退出都排在池上,
+    /// 池被占块挂满时一个等待都动不了(必红,一个等待都没挂上也红);现在的实现等待挂续体、不排池,
+    /// 整组终止后 70 个全部在池被占满的情况下自行收尾。收尾整组终止、kqueue 等退出,一个不留
+    @Test("等待子进程不占共享池:70 个全部挂上等,占满池时自行收尾")
     func waitingLeavesGlobalPoolFree() async throws {
-        let processes = try (0..<70).map { _ in
-            try SystemProcess(executable: "/bin/sleep", arguments: ["600"], killGrace: .milliseconds(200))
+        let gate = Self.exhaustGlobalPool()
+        defer { for _ in 0..<64 { gate.signal() } }
+        var processes: [SystemProcess] = []
+        defer { processes.forEach { $0.terminate() } } // 终止幂等:中途起不来时,已起的这些也有兜底;正常收尾在下面
+        for _ in 0..<70 {
+            processes.append(try SystemProcess(executable: "/bin/sleep", arguments: ["600"], killGrace: .milliseconds(200)))
         }
-        for process in processes { _ = Task { await process.waitForExit() } }
-        // 等等待真挂上、池线程真被占住再排块(全量并行、机器吃紧时起得慢):否则 userInitiated 凭优先级先抢到线程,占满就测不出来
-        try await Task.sleep(for: .seconds(2))
-        let ran = Mutex(false)
-        DispatchQueue.global(qos: .userInitiated).async { ran.withLock { $0 = true } }
-        #expect(await TestWaits.until(within: .seconds(5), every: .milliseconds(50)) { ran.withLock { $0 } },
-                "全局队列上的排活没跑到:等待把池占满了")
-        // 收尾:整组终止(sleep 对 TERM 认账),kqueue 等全部退出
+        let finished = Mutex(0)
+        for process in processes {
+            Task { _ = await process.waitForExit(); finished.withLock { $0 += 1 } }
+        }
+        // 整组终止(sleep 对 TERM 认账)
         processes.forEach { $0.terminate() }
+        // 70 个等待全部自行收尾:过去的实现排在池上的读与等待没有线程可跑,要等放行占块的信号才动,5 秒到点红
+        #expect(await TestWaits.until(within: .seconds(5), every: .milliseconds(50)) { finished.withLock { $0 } == 70 },
+                "70 个等待没全部收尾:等待排在池上,被占位挤住了")
+        // 收尾:kqueue 等全部退出(整组终止已在上面与 defer 发过)
         for process in processes { await Self.waitForExit(process.processIdentifier) }
     }
 
@@ -187,6 +193,7 @@ struct SystemProcessTests {
         let process = try SystemProcess(
             executable: "/bin/sh", arguments: ["-c", "trap '' TERM; sleep 600 & echo $! > '\(fifo)'; exit 0"],
             killGrace: .milliseconds(300))
+        defer { process.terminate() } // 终止幂等:下面的 #require 中途断掉时,不理 TERM 的子孙也有整组终止兜着;正常路径下面已终止过,再发一次是无害的空操作
         let group = process.processIdentifier
         let line = try #require(await Self.readLine(fromFIFO: fifo))
         let child = try #require(pid_t(line))
