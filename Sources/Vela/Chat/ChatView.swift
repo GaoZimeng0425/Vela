@@ -207,6 +207,7 @@ struct ChatView: View {
             toolRow(message, text).id(message.id)
         } else {
             ChatRow(kind: message.kind, mark: message.mark, time: message.time, isDraft: message.id == feed.draftID,
+                    interrupted: message.interrupted,
                     attachments: attachments(of: message),
                     actions: MessageActions.forRow(message, isPinned: message.id == pinnedID))
                 .modifier(SentEntranceEffect(entrance: scrollScratch.glide.entrance, messageID: message.id))
@@ -228,10 +229,10 @@ struct ChatView: View {
         }
     }
 
-    /// 主 Agent 自己的一次工具调用:与任务卡的步骤同一套行,点开从这场对话的记录里读
+    /// 主 Agent 自己的一次工具调用:与任务卡的步骤同一套行,点开从这场对话的记录里读。走完了的行尾带耗时(ADR-0059 第二批)
     private func toolRow(_ message: ChatFeed.Message, _ text: ActivityText) -> some View {
         TaskStepLine(text: text, journalID: feed.conversationID, callID: message.toolCallID, actions: taskActions,
-                     open: openTools.contains(message.id)) { toggleTool(message.id) }
+                     durationMs: message.durationMs, open: openTools.contains(message.id)) { toggleTool(message.id) }
     }
 
     /// 一轮:输入、任务卡、提示行与最终回复露在外面,过程(工具调用、最终回复之前的文字)收在组头下。
@@ -245,8 +246,10 @@ struct ChatView: View {
                 case .history(let messages):
                     // 组头只出一次,放在第一段过程前面
                     if index == firstHistory, !turn.isRunning {
-                        HistoryHeader(label: ChatTurns.historyLabel(workedSeconds: clocks.workedSeconds(of: turn.firstID, isLive: turn.isRunning, now: .now)),
-                                      open: historyOpen(turn)) {
+                        // 时长先看账上记的(开轮到关轮,回填的历史也有);账上没有(刚跑完那一帧、旧账)再看计时器
+                        HistoryHeader(label: ChatTurns.historyLabel(workedSeconds: turn.duration
+                                          ?? clocks.workedSeconds(of: turn.firstID, isLive: turn.isRunning, now: .now)),
+                        open: historyOpen(turn)) {
                             // 点开是用户在看历史,列表停住(见 toggleHistory)
                             if historyOpen(turn) { historyClosed(of: turn) } else { toggleHistory("turn-\(turn.firstID)", open: true) }
                             historyOverrides[turn.firstID] = !historyOpen(turn)
@@ -342,106 +345,6 @@ struct ChatView: View {
     }
 }
 
-/// 输入卡片:输入框,底下一排附件、权限档、模型与强度、话筒与发送。对话窗口与设置里的「界面预览」画的是同一张
-struct ComposerCard<V: VoiceInputSource>: View {
-    @ObservedObject var input: ChatInputModel
-    @ObservedObject var voice: V
-    let permissions: PermissionOptions?
-    var composerMenu: ComposerMenuModel?
-    var modelInfo: ComposerModelInfo?
-    /// 底排开着哪一张下拉单
-    @Binding var openSelector: ComposerSelector?
-    var approvals: TaskCardApprover?
-    /// 这一轮还在跑(发送按钮的悬停提示不一样)
-    let isRunning: Bool
-    /// 审批卡盖着
-    let isCovered: Bool
-    /// 麦克风电平(默认真麦克风),给卡底上的那片光
-    var voiceLevel: () -> Float = { AudioLevelMeter.microphone.level }
-    let onSend: (String, [InputAttachment], DraftPointingBatch?) -> Void
-    @State private var inputHeight: CGFloat = 26
-    /// 输入法正在组字:草稿还是空的,但屏上已经有字了
-    @State private var isComposing = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if !input.pointed.isEmpty || !input.attachments.isEmpty || input.showsReceiving { ComposerAttachmentStrip(input: input) }
-            ChatInputField(text: $input.draft, focusToken: input.focusToken, onSubmit: send, height: $inputHeight, menu: composerMenu,
-                           isCovered: isCovered, attachmentInput: input, isComposing: $isComposing)
-                .frame(height: inputHeight)
-                .overlay(alignment: .topLeading) {
-                    if input.draft.isEmpty, !isComposing {
-                        Text("给 Vela 留言…")
-                            .font(DesignTokens.Typography.body) // 与输入框同一个字号(ChatInputField.font)
-                            .foregroundStyle(SurfaceColors.secondaryTextOnGlass)
-                            .padding(.leading, 5)
-                            .padding(.top, 4)
-                            .allowsHitTesting(false)
-                    }
-                }
-            HStack(spacing: DesignTokens.Spacing.sm) {
-                AttachmentButton { input.pickFiles() }
-                // 「指点」(ADR-0049 第二轮真机反馈):点一下进入——窗口收起,桌面浮出工具胶囊。
-                // 录音中不禁用
-                PointingButton { input.startPointing() }
-                // 剩下的宽归这两粒,放不下各自少写一点;模型先让
-                HStack(spacing: DesignTokens.Spacing.sm) {
-                    if let permissions {
-                        PermissionOptionsMenu(options: permissions, isOpen: $openSelector.isOpen(.permission)).layoutPriority(1)
-                    }
-                    if let modelInfo { ComposerModelSelector(info: modelInfo, isOpen: $openSelector.isOpen(.model)) }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                ComposerVoiceSendButton(voice: voice, canSend: canSend,
-                                        sendHint: isRunning ? "发送后插进当前这一轮,下一步就处理" : "发送(回车)", send: send)
-            }
-            .modifier(ClickGrace(id: isCovered, settled: true)) // 刚揭开时:「允许」上连点的第二下别落到「发送」上
-        }
-        .padding(.horizontal, ChatStyle.composerInset)
-        .padding(.top, ChatStyle.composerTopInset)
-        .padding(.bottom, ChatStyle.composerBottomInset)
-        // 录音时的光(DESIGN.md「录音时的光」):亮在卡的底上、玻璃之上、内容之下,铺满整张卡连内边距一起;
-        // 盖着审批卡时这张不亮,由审批卡亮
-        .background {
-            if isGlowing { RecordingGlow(level: voiceLevel).transition(.opacity) }
-        }
-        .stateChangeAnimation(value: isGlowing)
-        // 第 2 层(浮在玻璃上的层):系统玻璃,底下压着滚过的消息
-        .modifier(RaisedGlassCard())
-        .opacity(isCovered ? 0 : 1)
-        .allowsHitTesting(!isCovered)
-        .accessibilityHidden(isCovered)
-        .anchorPreference(key: ComposerCardAnchorKey.self, value: .bounds) { $0 } // 命令弹窗、底排的下拉单与审批卡按它定位
-        .padding(.horizontal, ChatStyle.composerMargin)
-        .padding(.bottom, ChatStyle.composerMargin)
-        // 卡片连四周的空当一起接住点击与拖动(理由同顶栏)
-        .contentShape(Rectangle())
-    }
-
-    /// 录音中且没被审批卡盖着:光亮在输入卡片的底上;盖着时由审批卡亮
-    private var isGlowing: Bool { voice.phase == .recording && !isCovered }
-
-    private var canSend: Bool {
-        let hasText = !input.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return (hasText || !input.attachments.isEmpty) && input.pendingIntakes == 0
-    }
-
-    private func send() {
-        let text = input.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard canSend else { return }
-        // 有审批在等就不发。输入框盖着时本来收不到回车,这里管的是审批刚来、界面还没换过来的那一拍
-        guard approvals?.pending.isEmpty != false else { return }
-        // 指向的图随这条消息当附件发出(ADR-0049 第三轮真机反馈):排在用户选的文件后面,不占附件上限
-        let attachments = input.attachments.map(\.attachment) + input.pointed.compactMap(\.attachment)
-        let pointing = input.pointingBatch
-        input.handOverBatch() // 发送经窗口控制器把草稿批交给控制器收尾(卸装填、收覆盖窗、清记号;要在清号之前,ADR-0049)
-        input.draft = ""
-        input.attachments = []
-        input.clearPointing() // 发出即清,不退回(与附件同口径,ADR-0049);存下的附件文件随消息走,这里不删
-        onSend(text, attachments, pointing)
-    }
-}
-
 /// 卡片样式常量:只剩没有令牌对应的(气泡内边距、对面留的空当、控件的高);圆角、字号从 `DesignTokens` 取,颜色从 `SurfaceColors` 取
 enum ChatStyle {
     /// 输入卡片那一排控件的高:附件按钮、权限档选择器、话筒与发送的组合按钮等高(DESIGN.md「浮层」)
@@ -457,6 +360,17 @@ enum ChatStyle {
     static let composerInset: CGFloat = 18
     static let composerTopInset: CGFloat = 14
     static let composerBottomInset: CGFloat = 12
+
+    /// 标题是正文的几倍:一级两倍、二级一倍半、六级略小;三到五级屏上沿用的是 GitHub 主题自己的(1.25 / 1 / 0.875),
+    /// 剪贴板里的富文本没有主题,按正文大小给。屏上主题与复制出去的富文本都从这里取,只存一份
+    static func headingScale(_ level: Int) -> CGFloat {
+        switch level {
+        case 1: 2
+        case 2: 1.5
+        case 6: 0.85
+        default: 1
+        }
+    }
 
     /// 助手回复的 markdown 主题:版式沿用 GitHub 主题(标题、列表、代码块、表格),只换掉它写死的配色——
     /// 那套配色是给白底网页设计的:正文带整块底色,代码块、表格行是近黑色,勾选框是浅灰,放到玻璃卡片上不是一块黑就是发白。
@@ -479,315 +393,12 @@ enum ChatStyle {
             ForegroundColor(SurfaceColors.text)
             UnderlineStyle(.single)
         }
-        .heading1 { ReplyHeading(label: $0.label, size: .em(2)) }
-        .heading2 { ReplyHeading(label: $0.label, size: .em(1.5)) }
-        .heading6 { ReplyHeading(label: $0.label, size: .em(0.85), tint: SurfaceColors.secondaryText, ruled: false) }
+        .heading1 { ReplyHeading(label: $0.label, size: .em(ChatStyle.headingScale(1))) }
+        .heading2 { ReplyHeading(label: $0.label, size: .em(ChatStyle.headingScale(2))) }
+        .heading6 { ReplyHeading(label: $0.label, size: .em(ChatStyle.headingScale(6)), tint: SurfaceColors.secondaryText, ruled: false) }
         .blockquote { ReplyQuote(label: $0.label) }
         .codeBlock { ReplyCodeBlock(label: $0.label, content: $0.content) }
         .table { ReplyTable(label: $0.label) }
         .taskListMarker { ReplyTaskMarker(isCompleted: $0.isCompleted) }
         .thematicBreak { ReplyRule() }
-}
-
-/// 回复里的标题:字重半粗;一、二级下面加一道线。行距与上下留白同 GitHub 主题。
-private struct ReplyHeading: View {
-    let label: BlockConfiguration.Label
-    let size: RelativeSize
-    /// 字色:六级标题压暗一档(GitHub 主题给它的是一块发灰的写死颜色,卡片上看不清)
-    var tint: Color = .primary
-    /// 下面加不加线
-    var ruled = true
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            label
-                .relativePadding(.bottom, length: .em(0.3))
-                .relativeLineSpacing(.em(0.125))
-                .markdownMargin(top: 24, bottom: 16)
-                .markdownTextStyle {
-                    FontWeight(.semibold)
-                    FontSize(size)
-                    ForegroundColor(tint)
-                }
-            if ruled { Divider().overlay(SurfaceColors.edge) }
-        }
-    }
-}
-
-/// 回复里任务列表的勾选框:颜色跟着正文走
-private struct ReplyTaskMarker: View {
-    let isCompleted: Bool
-
-    var body: some View {
-        Image(systemName: isCompleted ? "checkmark.square.fill" : "square")
-            .symbolRenderingMode(.hierarchical)
-            .foregroundStyle(SurfaceColors.secondaryText)
-            .imageScale(.small)
-            .relativeFrame(minWidth: .em(1.5), alignment: .trailing)
-    }
-}
-
-/// 回复里的引用:左侧一道竖条(一粒胶囊)
-private struct ReplyQuote: View {
-    let label: BlockConfiguration.Label
-
-    var body: some View {
-        HStack(spacing: 0) {
-            Capsule()
-                .fill(SurfaceColors.fillEmphasis)
-                .relativeFrame(width: .em(0.2))
-            label
-                .markdownTextStyle { ForegroundColor(SurfaceColors.secondaryText) }
-                .relativePadding(.horizontal, length: .em(1))
-        }
-        .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-/// 回复里的代码块:圆角浅底,长了横向滚动。停到块上时右上角浮出一枚复制,只复制代码本身
-/// (不带 ```;ADR-0059 第一批)
-private struct ReplyCodeBlock: View {
-    let label: CodeBlockConfiguration.Label
-    /// 代码原文,复制按钮只复制它
-    var content: String
-    /// 停到块上:复制按钮才浮出。状态记在块自己的视图里
-    @State private var hovering = false
-
-    var body: some View {
-        ScrollView(.horizontal) {
-            label
-                .fixedSize(horizontal: false, vertical: true)
-                .relativeLineSpacing(.em(0.225))
-                .markdownTextStyle {
-                    FontFamilyVariant(.monospaced)
-                    FontSize(DesignTokens.Typography.monoSize)
-                }
-                .padding(12)
-        }
-        .scrollFade(.horizontal)
-        .background(SurfaceColors.fillHover) // 比气泡底(fill)再实一档,才看得出是独立的一块
-        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous))
-        .markdownMargin(top: 0, bottom: 16)
-        .overlay(alignment: .topTrailing) {
-            if hovering {
-                CodeBlockCopyButton(code: content)
-                    .padding(DesignTokens.Spacing.xs)
-                    .transition(.opacity)
-            }
-        }
-        .microInteractionAnimation(value: hovering)
-        .onHover { hovering = $0 }
-    }
-}
-
-/// 回复里的表格:细线边框、隔行浅底
-private struct ReplyTable: View {
-    let label: BlockConfiguration.Label
-
-    var body: some View {
-        label
-            .fixedSize(horizontal: false, vertical: true)
-            .markdownTableBorderStyle(.init(color: SurfaceColors.edge))
-            // 隔行同色:隔行的两档收成一档,行与行靠边框分;这个接口只有「隔行」一种写法
-            .markdownTableBackgroundStyle(.alternatingRows(SurfaceColors.fill, SurfaceColors.fill))
-            .markdownMargin(top: 0, bottom: 16)
-    }
-}
-
-/// 回复里的分隔线:一道细线(GitHub 主题这里是一根粗横条,气泡里太重),与标题下的线一致
-private struct ReplyRule: View {
-    var body: some View {
-        Divider()
-            .overlay(SurfaceColors.edge)
-            .markdownMargin(top: 24, bottom: 24)
-    }
-}
-
-/// 消息气泡的底:填充的圆角块加一圈细边(叠在玻璃卡片上,像又叠了一层玻璃)。
-struct ChatBubble: View {
-    let fill: Color
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: DesignTokens.Radius.lg, style: .continuous)
-            .fill(fill)
-            .overlay(RoundedRectangle(cornerRadius: DesignTokens.Radius.lg, style: .continuous)
-                .strokeBorder(SurfaceColors.edge, lineWidth: 1))
-    }
-}
-
-/// 进行中:三个跳动的小点,装在助手一侧的小气泡里。
-private struct TypingIndicator: View {
-    // 系统开了「减少动态效果」:三个点不跳,静态地亮着(DESIGN.md「动效」)
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// 亮着的那个点多久换一个
-    private static let beat: TimeInterval = 0.3
-
-    var body: some View {
-        HStack(spacing: 0) {
-            Group {
-                if reduceMotion {
-                    dots(lit: [0, 1, 2])
-                } else {
-                    OnScreenTimeline(interval: Self.beat) { date in
-                        dots(lit: [Int((date.timeIntervalSinceReferenceDate / Self.beat).rounded()) % 3])
-                    }
-                }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("进行中")
-            Spacer(minLength: ChatStyle.sideGap)
-        }
-    }
-
-    /// `lit` 是此刻亮着的那些点的序号
-    private func dots(lit: [Int]) -> some View {
-        HStack(spacing: 5) {
-            ForEach(0..<3, id: \.self) { index in
-                // 三个点的两档明暗:动画的相位,静态时三个都取实的那档;不在填充的刻度里(DESIGN.md 没给这处令牌)
-                Circle()
-                    .fill(SurfaceColors.text.opacity(lit.contains(index) ? 0.75 : 0.30))
-                    .frame(width: 6, height: 6)
-            }
-        }
-        .padding(.horizontal, ChatStyle.bubbleInset)
-        .padding(.vertical, 11)
-        .background(ChatBubble(fill: SurfaceColors.fill))
-    }
-}
-
-/// 一条消息的排版:两边都是气泡——用户的话靠右(气泡里的字逐行靠左),助手回复靠左;工具调用是卡片,提示弱化。
-struct ChatRow: View {
-    let kind: ChatFeed.Kind
-    /// 插队标记(ADR-0024 4.7 第 2 条):待处理 / 未处理;启动期入口攒着的:待发送
-    var mark: ChatFeed.InputMark?
-    /// 写在下面的时刻;不写的为 nil
-    var time: Date?
-    /// 正在流式写入:先用纯文本(每个增量都重新解析 markdown 太重),完整回复到来再渲染
-    var isDraft = false
-    var days: DayClock = .shared
-    /// 用户这句话带的附件,排在气泡上方
-    var attachments: [MessageAttachmentDisplay] = []
-    /// 这条消息的动作(第一批只有复制,ADR-0059);别的行不给
-    var actions: MessageActions?
-
-    /// 鼠标停在这条消息上(整行都算):动作才亮。状态记在这一行自己的视图里,不进 ChatView 的状态
-    @State private var hovering = false
-    /// 附注那一行的宽:复制按钮挂在时间之后隔 8pt,量出来才知道挂在哪儿
-    @State private var footnoteWidth: CGFloat = 0
-
-    var body: some View {
-        switch kind {
-        case .user(let text, let source):
-            UserMessageRow(text: text, source: source, attachments: attachments, mark: mark, time: time, days: days, actions: actions)
-        case .assistant(let text) where isDraft:
-            assistantBubble(
-                Text(text)
-                    .font(DesignTokens.Typography.body)
-                    .foregroundStyle(SurfaceColors.secondaryText))
-        case .assistant(let text):
-            assistantBubble(
-                Markdown(text)
-                    .markdownTheme(ChatStyle.replyTheme)
-                    // 不加载任何图片:回复可能被屏幕内容诱导出带外传数据的图片地址,一渲染就会联网
-                    .markdownImageProvider(NoImageProvider())
-                    .markdownInlineImageProvider(NoInlineImageProvider())
-                    .textSelection(.enabled))
-        case .tool, .task:
-            EmptyView() // 工具行与任务卡在列表那一层直接画(见 row(_:))
-        case .eventLabel(let title, let source):
-            HStack(alignment: .lastTextBaseline, spacing: 0) {
-                Label("\(source.labelName) · \(title)", systemImage: Self.icon(for: source))
-                    .font(DesignTokens.Typography.label)
-                    .foregroundStyle(SurfaceColors.secondaryText)
-                    .lineLimit(2)
-                // 时间接在标题后面,「未处理」再接在时间后面:它出现时前面的不挪
-                if let time {
-                    FootnoteDot().footnoteStyle()
-                    Text(days.label(time)).footnoteStyle()
-                }
-                if let mark, mark == .unprocessed {
-                    FootnoteDot().footnoteStyle()
-                    MessageMark(mark: mark).footnoteStyle()
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 2)
-            .accessibilityElement(children: .combine)
-        case .notice(let text):
-            Text(text)
-                .font(DesignTokens.Typography.bodyStrong)
-                .foregroundStyle(SurfaceColors.secondaryText)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-        }
-    }
-
-    private static func icon(for source: ChatFeed.Source) -> String {
-        switch source {
-        case .voice: "mic.fill"
-        case .text: "keyboard"
-        case .phone: "iphone"
-        case .webhook: "link"
-        case .schedule: "clock"
-        case .plugin: "puzzlepiece.extension"
-        case .task: "checklist"
-        }
-    }
-
-    /// 复制按钮此刻亮不亮:给了动作,而且悬停着或常显(最后一条写完的)。正在写的回复没有
-    private var showsActions: Bool {
-        guard let actions, !isDraft, time != nil else { return false }
-        return actions.pinned || hovering
-    }
-
-    /// 复制整条消息:回复是 Markdown 原文加富文本两种口味,一起放进剪贴板(ADR-0059 第一批)
-    private func copyMessage() {
-        guard let actions, let payload = MessageCopy.payload(for: kind) else { return }
-        actions.write(payload.plain, payload.rich)
-    }
-
-    /// 助手一侧的气泡:靠左,内容短就贴着内容,长了最宽到给对侧留出空当为止;时间在下面靠左,没写完先占着位置
-    private func assistantBubble(_ content: some View) -> some View {
-        HStack(alignment: .top, spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                content
-                    .padding(.horizontal, ChatStyle.bubbleInset)
-                    .padding(.vertical, ChatStyle.bubbleVerticalInset)
-                    .background(ChatBubble(fill: SurfaceColors.fill))
-                if isDraft {
-                    MessageFootnote.placeholder
-                } else if time != nil {
-                    MessageFootnote(time: time, days: days)
-                        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { footnoteWidth = $0 }
-                }
-            }
-            Spacer(minLength: ChatStyle.sideGap)
-        }
-        .accessibilityElement(children: .combine)
-        // 复制按钮挂在「念成一项」的范围外(overlay 在 combine 之后接,不属于里面):读屏把它单独挪到、单独按,
-        // 不并进消息里。按钮叠在行的外侧、时间之后隔 8pt,上下各超出约 3 点,出与不出这一行的高度不变
-        .overlay(alignment: .bottomLeading) {
-            if showsActions {
-                CopyActionButton { copyMessage() }
-                    .offset(x: footnoteWidth + DesignTokens.Spacing.sm, y: MessageActions.overhang)
-            }
-        }
-        .onHover { hovering = $0 }
-        // 右键整条消息出系统菜单,里面是同一组动作;选中文字时照旧是系统的编辑菜单
-        .contextMenu {
-            if actions != nil {
-                Button { copyMessage() } label: { Label("复制", systemImage: "doc.on.doc") }
-            }
-        }
-    }
-}
-
-/// 不加载图片(块级):不联网。
-private struct NoImageProvider: ImageProvider {
-    func makeImage(url: URL?) -> some View { EmptyView() }
-}
-
-/// 不加载图片(行内):不联网。
-private struct NoInlineImageProvider: InlineImageProvider {
-    func image(with url: URL, label: String) async throws -> Image { throw CancellationError() }
 }

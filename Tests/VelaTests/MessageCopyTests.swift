@@ -79,6 +79,15 @@ struct MessageCopyTests {
         #expect(link.absoluteString == "https://example.com/vela")
     }
 
+    /// [策略:补测] 一项里有好几块的列表(两个段落、段落加代码块):符号只写在项的第一块上,后面的块不重复
+    @Test("[策略:补测] 复制回复:多块的列表项只写一次符号")
+    func listItemMarkOnce() throws {
+        let rich = try #require(MessageCopy.attributed(from: "- 第一段\n\n  第二段\n\n  ```\n  代码\n  ```\n"))
+        #expect(rich.string.contains("• 第一段"))
+        #expect(!rich.string.contains("• 第二段"), "第二块不重复符号:\(rich.string)")
+        #expect(!rich.string.contains("• 代码"), "代码块不重复符号:\(rich.string)")
+    }
+
     /// [策略:补测] 复制用户的话:只有原话纯文本;别的行(工具行、提示行、来源标签)没有可复制的
     @Test("[策略:补测] 复制用户的话:只有原话纯文本,别的行不给")
     func userKeepsPlainSpeech() throws {
@@ -134,6 +143,9 @@ struct MessageCopyTests {
         #expect(MessageActions.pinnedID(in: messages, draftID: 4) == 3)
         #expect(MessageActions.pinnedID(in: messages, draftID: nil) == 3) // 草稿没时刻,不靠 draftID 也对
         #expect(MessageActions.pinnedID(in: [], draftID: nil) == nil)
+        // 最后一条是来源标签行(定时、Webhook 开的那一轮还没回):它没有动作,常显落在它前面最后一条写完的话上
+        let withLabel = messages + [ChatFeed.Message(id: 5, kind: .eventLabel("每天 9 点", .schedule), mark: nil, time: time)]
+        #expect(MessageActions.pinnedID(in: withLabel, draftID: nil) == 3)
     }
 
     /// [策略:补测] 手机发来的话标「手机」,语音标「语音」,打字不标;手机与语音的行一样高,

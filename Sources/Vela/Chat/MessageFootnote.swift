@@ -31,12 +31,15 @@ final class DayClock {
     func label(_ time: Date) -> String { MessageTime.label(time, now: now, timeZone: timeZone) }
 }
 
-/// 气泡下面那一行:标记、来源(「语音」「手机」)、时间,从左到右,中间用「·」隔开。
+/// 气泡下面那一行:标记、来源(「语音」「手机」)、「已打断」、时间,从左到右,中间用「·」隔开。
 /// 时间总在最右,标记摘掉时它不挪
 struct MessageFootnote: View {
     var mark: ChatFeed.InputMark?
     /// 这句话的来源:语音标「语音」、手机标「手机」,打字与其他不标(ADR-0059 第一批)
     var source: ChatFeed.Source?
+    /// 被打断的半句回复:标「已打断」(ADR-0059 第二批)。运行器另外出的那行「已打断」提示不进日志,
+    /// 重启、切回旧对话之后只剩这个标记
+    var interrupted = false
     let time: Date?
     let days: DayClock
 
@@ -44,9 +47,11 @@ struct MessageFootnote: View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             Self.strut.fixedSize().frame(width: 0).hidden() // 只撑高:有没有图标、有没有「昨天」,这一行一样高
             if let mark { MessageMark(mark: mark) }
-            if mark != nil, tag != nil || time != nil { FootnoteDot() }
+            if mark != nil, tag != nil || interrupted || time != nil { FootnoteDot() }
             if let tag { FootnoteTag(text: tag.text, symbol: tag.symbol) }
-            if tag != nil, time != nil { FootnoteDot() }
+            if tag != nil, interrupted || time != nil { FootnoteDot() }
+            if interrupted { FootnoteTag(text: "已打断", symbol: "exclamationmark.circle") }
+            if interrupted, time != nil { FootnoteDot() }
             if let time { Text(days.label(time)) }
         }
         .footnoteStyle()

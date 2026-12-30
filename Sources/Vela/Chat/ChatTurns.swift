@@ -51,6 +51,8 @@ enum ChatTurns {
         let isRunning: Bool
         /// 有没有最终回复。没有的轮(出错、被打断、只派了活)过程默认摊开,不然这一轮看着像什么都没发生
         let hasFinalReply: Bool
+        /// 这一轮从开到关用了几秒(账上记的,ADR-0059 第二批);还在跑的、旧账没记的为 nil——组头退回去看计时器
+        var duration: TimeInterval?
         /// 在跑、又是列表的最后一块:末尾那一段过程还会接着长,那一段末尾的工具组还没闭合
         var isOpenEnded = false
 
@@ -132,7 +134,9 @@ enum ChatTurns {
             }
         }
         flush()
-        return Turn(firstID: messages[0].id, items: items, isRunning: running, hasFinalReply: finalReply != nil, isOpenEnded: openEnded)
+        let summary = finalReply?.turn
+        return Turn(firstID: messages[0].id, items: items, isRunning: running, hasFinalReply: finalReply != nil,
+                    duration: summary?.durationMs.map { TimeInterval($0) / 1000 }, isOpenEnded: openEnded)
     }
 
     private static func startsTurn(_ message: ChatFeed.Message) -> Bool {

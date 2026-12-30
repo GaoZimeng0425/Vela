@@ -53,9 +53,10 @@ struct MessageActions {
         }
     }
 
-    /// 列表里最后一条写完的话(带时刻的那条):它的动作常显。正在写的那条(草稿,没时刻)不算
+    /// 列表里最后一条写完的话:它的动作常显。正在写的那条(草稿,没时刻)不算,来源标签行(定时、Webhook 那一行,
+    /// 有时刻但没有动作)也不算——落到它身上,真正最后一条消息的按钮就常显不出来
     static func pinnedID(in messages: [ChatFeed.Message], draftID: Int?) -> Int? {
-        messages.last(where: { $0.time != nil && $0.id != draftID })?.id
+        messages.last(where: { $0.time != nil && $0.id != draftID && forRow($0, isPinned: false) != nil })?.id
     }
 }
 
@@ -114,17 +115,11 @@ enum MessageCopy {
         NSAttributedString(string: code, attributes: [.font: Fonting.mono()])
     }
 
-    /// 富文本里用得到的字:大小只从令牌取(标题按 DESIGN.md 是正文的倍数),不写死
+    /// 富文本里用得到的字:大小只从令牌取(标题按屏上主题的同一份倍数,`ChatStyle.headingScale`),不写死
     private enum Fonting {
         static func body() -> NSFont { NSFont.systemFont(ofSize: DesignTokens.Typography.bodySize) }
         static func heading(_ level: Int) -> NSFont {
-            let multiplier: CGFloat
-            switch level {
-            case 1: multiplier = 2 // 一级两倍
-            case 2: multiplier = 1.5 // 二级一倍半
-            default: multiplier = 1
-            }
-            return NSFont.systemFont(ofSize: DesignTokens.Typography.bodySize * multiplier, weight: .semibold)
+            NSFont.systemFont(ofSize: DesignTokens.Typography.bodySize * ChatStyle.headingScale(level), weight: .semibold)
         }
 
         static func mono() -> NSFont { NSFont.monospacedSystemFont(ofSize: DesignTokens.Typography.monoSize, weight: .regular) }
@@ -154,20 +149,21 @@ enum MessageCopy {
             prefixLines(text, from: start, prefix: linePrefix, firstLineMark: listMark)
         case "block_quote":
             let inner = NSMutableAttributedString()
-            for child in block.children { write(child, into: inner, listMark: listMark) }
+            for (position, child) in block.children.enumerated() { write(child, into: inner, listMark: position == 0 ? listMark : nil) }
             let start = text.length
             text.append(inner)
             prefixLines(text, from: start, prefix: "│ \(linePrefix)", firstLineMark: nil)
         case "list":
             let ordered = block.listType == CMARK_ORDERED_LIST
             let tight = block.listTight
-            var number = block.listStart
             for (index, item) in block.children.enumerated() {
                 let mark = item.type == "tasklist"
                     ? (item.taskChecked ? "[x] " : "[ ] ")
-                    : (ordered ? "\(number + index). " : "• ")
-                let start = text.length
-                for child in item.children { write(child, into: text, linePrefix: linePrefix, listMark: mark) }
+                    : (ordered ? "\(block.listStart + index). " : "• ")
+                // 符号只写在项的第一块上:一项里有好几块(两个段落、段落加代码块)时,后面的块不再重复
+                for (position, child) in item.children.enumerated() {
+                    write(child, into: text, linePrefix: linePrefix, listMark: position == 0 ? mark : nil)
+                }
                 // 松排的列表项之间空一行;紧排的靠段落自己的换行分项
                 if index < block.children.count - 1, !tight { append("\n", to: text, attributes: [:]) }
             }

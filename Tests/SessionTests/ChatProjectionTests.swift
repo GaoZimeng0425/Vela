@@ -371,12 +371,122 @@ struct ChatProjectionTests {
         try script.startTurn()
         let before = script.state
         try script.put(.stepStart(StepStartData(turn: 1, step: 1)))
-        try script.put(.assistantAttempt(AssistantAttemptData(turn: 1, step: 1, stream: [])))
         try script.put(.toolCall(ToolCallData(turn: 1, step: 1, callId: "c9", name: "x", arguments: "{}")))
         try script.put(.plugin(PluginRecord(type: "vela/gate", data: .object([:]))))
         try script.put(.compactionStart(CompactionStartData(compactionId: "c", turn: 1)))
-        try script.endTurn()
         #expect(script.state == before) // 与消息列表无关:状态原样
+        // 没出过回复的轮关了:合计没处挂,只把开着的账收掉
+        try script.endTurn()
+        #expect(script.state.openTurn == nil)
+        #expect(script.state.rows == before.rows)
+    }
+
+    // MARK: - 一轮的合计(ADR-0059 第二批)
+
+    @Test("一轮的合计挂在最后一条回复行上:用量是几次调用加起来的,另有调用次数、重试次数、开轮到关轮的时长、模型与思考强度")
+    func turnSummaryHangsOnLastReply() throws {
+        var script = try Script()
+        try script.receive(id: "e1", text: "〔打字 · e1〕\n用户说:「打开微信」")
+        try script.startTurn()
+        try script.put(.requestHeader(RequestHeaderData(
+            header: EpochHeader(config: LlmCallConfig(provider: "p", model: "m", reasoningEffort: "high")), reason: .initial)))
+        try script.record(id: "e1", text: "〔打字 · e1〕\n用户说:「打开微信」")
+        try script.reply(AssistantMessage(text: "好的", calls: [Self.call]), step: 1, usage: Self.usage(1000))
+        try script.result("已打开 微信")
+        try script.put(.assistantAttempt(AssistantAttemptData(turn: 1, step: 2, stream: []))) // 第二步第一次没出来,重试
+        try script.reply(AssistantMessage(text: "完成"), step: 2, usage: Self.usage(2000))
+        try script.endTurn()
+
+        let last = try #require(script.state.rows.last)
+        #expect(last.kind == .assistant("完成"))
+        let summary = try #require(last.turn)
+        #expect(summary.usage == TokenUsage(input: 3000, output: 20, cachedInput: 100, reasoningOutput: 0, total: 3020))
+        #expect(summary.calls == 2)
+        #expect(summary.retries == 1)
+        #expect(summary.model == "m")
+        #expect(summary.effort == "high")
+        #expect((summary.durationMs ?? -1) >= 0) // 日志的时刻不让定:只核它是个数;算法见下一条
+        #expect(script.state.rows.dropLast().allSatisfy { $0.turn == nil }) // 只挂最后一条回复,前面的行没有
+        #expect(script.state.openTurn == nil) // 挂完收账
+    }
+
+    @Test("时长 = 关轮时刻减开轮时刻;一头读不到、时钟倒流都是 nil;开着的账经 JSON 往返不变")
+    func turnDuration() throws {
+        #expect(ChatOpenTurn.duration(from: 1_000, to: 72_000) == 71_000)
+        #expect(ChatOpenTurn.duration(from: 1_000, to: 1_000) == 0)
+        #expect(ChatOpenTurn.duration(from: nil, to: 5) == nil)
+        #expect(ChatOpenTurn.duration(from: 5, to: nil) == nil)
+        #expect(ChatOpenTurn.duration(from: 10, to: 5) == nil)
+        // 开着的账进得出投影缓存:中断时它还在,重启接着折
+        var script = try Script()
+        try script.startTurn()
+        try script.reply(AssistantMessage(text: "一"), step: 1, usage: Self.usage(3))
+        let decoder = JSONDecoder()
+        let restored = try decoder.decode(ChatState.self, from: JSONEncoder().encode(script.state))
+        #expect(restored == script.state)
+        #expect(restored.openTurn?.calls == 1)
+    }
+
+    @Test("有一次调用没回报用量:这一轮的合计不给(少算的数不如不给);没出过回复的轮只派了活,合计没处挂")
+    func turnSummaryGaps() throws {
+        var script = try Script()
+        try script.startTurn()
+        try script.reply(AssistantMessage(text: "一"), step: 1, usage: Self.usage(1000))
+        try script.reply(AssistantMessage(text: "二"), step: 2) // 没带用量
+        try script.endTurn()
+        let summary = try #require(script.state.rows.last?.turn)
+        #expect(summary.usage == nil)
+        #expect(summary.calls == 2)
+
+        var dispatch = try Script()
+        try dispatch.startTurn()
+        try dispatch.reply(AssistantMessage(text: "", calls: [ToolCall(id: "c1", name: TaskDispatchReceipt.toolName, args: [:])]), step: 1)
+        try dispatch.result(callID: "c1", TaskDispatchReceipt.render(taskID: "t-1", kind: "整理"), step: 1)
+        try dispatch.endTurn()
+        #expect(dispatch.rows == [.task(taskID: "t-1")])
+        #expect(dispatch.state.rows.last?.turn == nil)
+        #expect(dispatch.state.openTurn == nil)
+    }
+
+    @Test("被打断的半句:回复行记下打断,关轮后合计照挂在它上面")
+    func interruptedReplyIsMarked() throws {
+        var script = try Script()
+        try script.startTurn()
+        try script.put(.assistantMessage(AssistantMessageData(
+            turn: 1, step: 1,
+            message: SessionCore.AssistantMessage(id: UUID().uuidString, content: [.text(TextBlock(text: "先打开"))],
+                                                  source: ModelMessageSource(provider: "p", model: "m")),
+            stream: [], usage: SessionRequestAssembly.usage(Self.usage(8)), interrupted: true), surfaceOp: .append))
+        try script.put(.turnEnd(TurnEndData(turn: 1, reason: .interrupted)))
+        let row = try #require(script.state.rows.last)
+        #expect(row.kind == .assistant("先打开"))
+        #expect(row.interrupted == true)
+        #expect(row.turn?.usage == Self.usage(8))
+        // 整句的不写这一项
+        var whole = try Script()
+        try whole.reply(AssistantMessage(text: "整句"))
+        #expect(whole.state.rows.last?.interrupted == nil)
+    }
+
+    @Test("工具行的耗时 = 结果落地的时刻减调用下达的时刻;还在跑的没有,读不到时刻、时钟倒流的也是 nil")
+    func toolRowDuration() throws {
+        var script = try Script()
+        try script.startTurn()
+        try script.reply(AssistantMessage(text: "", calls: [Self.call]), step: 1)
+        #expect(script.state.rows.last?.durationMs == nil) // 执行中
+        let issuedAt = try #require(script.session.snapshotEvents().last?.time)
+        func result(at time: Int64, detail: String) -> SessionEvent {
+            let message = ToolResultMessage(id: UUID().uuidString, content: [.text(TextBlock(text: detail))],
+                                            source: ToolMessageSource(callId: "c1"), toolCallId: "c1")
+            return SessionEvent(seq: SessionSeq(unvalidated: 999), time: time, data: .toolResult(ToolResultData(turn: 1, step: 1, message: message)),
+                                surfaceOp: .append)
+        }
+        // 日志追加时的时刻不让定:折算只看事件上的数,这里自己拼一条结果事件
+        script.state = try script.projection.apply(script.state, event: result(at: issuedAt + 1500, detail: "已打开 微信"))
+        #expect(script.state.rows.last?.durationMs == 1500)
+        // 同一行的结果再落一次,时刻比下达还早(改过系统时钟):不写负数
+        script.state = try script.projection.apply(script.state, event: result(at: issuedAt - 100, detail: "已打开 微信"))
+        #expect(script.state.rows.last?.durationMs == nil)
     }
 
     // MARK: - 视图与缓存

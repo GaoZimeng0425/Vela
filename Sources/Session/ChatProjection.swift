@@ -14,7 +14,9 @@ import SessionCore
 //
 // 没跑就被拦下的调用,结果以「未执行」开头:循环拦的自己这么写,挂钩拦的、放行规则拒的在这里补上,界面靠它与失败分开。
 //
-// 键名 "chat",stateVersion 4(2026-12-23 工具行的一句话换了取法,2026-12-24 被拦下的结果补「未执行」、行记下时刻;旧缓存作废、从日志重折)。带视图(进投影缓存与变更通知),不进摘要(ADR-0033 第 11.9 节)。
+// 键名 "chat",stateVersion 6(2026-12-30 行记下打断与工具行的耗时、一轮的合计挂到最后一条回复行上,ADR-0059 第二批;
+// 2026-12-23 工具行的一句话换了取法,2026-12-24 被拦下的结果补「未执行」、行记下时刻;旧缓存作废、从日志重折)。
+// 带视图(进投影缓存与变更通知),不进摘要(ADR-0033 第 11.9 节)。
 
 /// 消息列表里的一行
 public struct ChatRow: Sendable, Equatable, Codable {
@@ -29,6 +31,12 @@ public struct ChatRow: Sendable, Equatable, Codable {
     public var time: Int64?
     /// 用户的话带的附件。可选类型:旧缓存行没有这个键,默认空数组的话会解不开
     public var attachments: [ChatAttachment]?
+    /// 被打断的半句回复(ADR-0059 第二批):日志里标了 `interrupted` 的那条;整句的为 nil
+    public var interrupted: Bool?
+    /// 工具行:这次调用从下达到结果落地用了几毫秒(ADR-0059 第二批);还在跑、读不到时刻的为 nil
+    public var durationMs: Int64?
+    /// 一轮的合计,只挂在这一轮最后一条回复行上(关轮时挂,ADR-0059 第二批)
+    public var turn: TurnSummary?
 
     public init(id: Int, kind: ChatFeed.Kind, inputID: String? = nil, seq: Int? = nil, time: Int64? = nil,
                 attachments: [ChatAttachment]? = nil) {
@@ -38,6 +46,67 @@ public struct ChatRow: Sendable, Equatable, Codable {
         self.seq = seq
         self.time = time
         self.attachments = attachments
+    }
+}
+
+/// 一轮的合计(ADR-0059 第二批):关轮时挂到这一轮最后一条回复行上,回复旁边那粒用量与点开的明细读它
+public struct TurnSummary: Sendable, Equatable, Codable {
+    /// 几次模型调用加起来的用量;有一次没回报就是 nil(合计会少算,少算的数不如不给)
+    public var usage: AgentCore.TokenUsage?
+    /// 模型调用了几次(出了消息的与没出的都算)
+    public var calls: Int
+    /// 其中没产出消息的尝试(失败后重试的那些)
+    public var retries: Int
+    /// 开轮到关轮的毫秒数;读不到时刻为 nil
+    public var durationMs: Int64?
+    /// 最后一条回复是哪个模型、哪一档思考强度写的;日志里没写的是 nil
+    public var model: String?
+    public var effort: String?
+}
+
+/// 开着的那一轮的账(ADR-0059 第二批):每条回复落地时往里累,关轮时结成 `TurnSummary` 挂到回复行上
+struct ChatOpenTurn: Sendable, Equatable, Codable {
+    /// 开轮的时刻(Unix 毫秒);读不到为 nil
+    var startedAt: Int64?
+    /// 累加起来的用量;`unreported` 记有几条回复没带用量
+    var usage = AgentCore.TokenUsage(input: 0, output: 0)
+    var unreported = 0
+    var calls = 0
+    var retries = 0
+    var model: String?
+    var effort: String?
+    /// 这一轮最后一条回复行的行号,关轮时挂到它上面;这一轮还没出过回复为 nil
+    var lastReplyRowID: Int?
+
+    /// 一条回复落地
+    mutating func record(usage: AgentCore.TokenUsage?, model: String, effort: String?, replyRowID: Int?) {
+        calls += 1
+        if let usage { self.usage = self.usage + usage } else { unreported += 1 }
+        self.model = model
+        self.effort = effort
+        if let replyRowID { lastReplyRowID = replyRowID }
+    }
+
+    /// 关轮时结账
+    func summary(endedAt: Int64?) -> TurnSummary {
+        TurnSummary(usage: unreported == 0 && calls > 0 ? usage : nil, calls: calls, retries: retries,
+                    durationMs: Self.duration(from: startedAt, to: endedAt), model: model, effort: effort)
+    }
+
+    /// 开轮到关轮的毫秒数:两头都有时刻才是数;关轮比开轮还早(时钟改过)不要负数
+    static func duration(from startedAt: Int64?, to endedAt: Int64?) -> Int64? {
+        guard let startedAt, let endedAt, endedAt >= startedAt else { return nil }
+        return endedAt - startedAt
+    }
+}
+
+extension AgentCore.TokenUsage {
+    /// 两次调用相加:哪一项接口没回报(nil),加完还是 nil
+    static func + (lhs: AgentCore.TokenUsage, rhs: AgentCore.TokenUsage) -> AgentCore.TokenUsage {
+        AgentCore.TokenUsage(input: lhs.input + rhs.input, output: lhs.output + rhs.output,
+                             cachedInput: lhs.cachedInput.flatMap { left in rhs.cachedInput.map { left + $0 } },
+                             reasoningOutput: lhs.reasoningOutput.flatMap { left in rhs.reasoningOutput.map { left + $0 } },
+                             total: lhs.total + rhs.total)
     }
 }
 
@@ -56,6 +125,10 @@ public struct ChatState: Sendable, Equatable, Codable {
     var rowOfSeq: [Int: Int] = [:]
     /// 最近一条带用量的回复的用量(ADR-0026 第 3 节,标题栏那一截的数据)。一轮开没开不在这里:轮界投影有
     public var latestUsage: AgentCore.TokenUsage?
+    /// 开着的那一轮:每条回复落地时往里累,关轮时结成 `TurnSummary` 挂到回复行上(ADR-0059 第二批)
+    var openTurn: ChatOpenTurn?
+    /// 最近一次请求的思考强度:`request/header` 只在头变了时记一条,所以留在这,回复落地时取
+    var latestEffort: String?
 
     public init(nextID: Int = 0) {
         self.nextID = nextID
@@ -91,7 +164,7 @@ public struct ChatView: Sendable, Equatable, Codable {
 /// `chat` 投影:把消息事件与收件口的改动折成消息列表的行
 public struct ChatProjection: SessionProjectionWiring {
     public static let key = "chat"
-    public static let stateVersion = 5
+    public static let stateVersion = 6
     /// 插件动作「做成了」那一条话的开头(Vela 的 `PluginOutcome` 照它写)
     public static let pluginResultPrefix = "〔插件结果〕"
     /// 给 agent 的插件清单的开头(Vela 的 `PluginRoster` 照它写);列表里不出行
@@ -113,10 +186,36 @@ public struct ChatProjection: SessionProjectionWiring {
     }
 
     /// 折算:收下(`agent/inbox/spliced` 带插入的)出用户话的行;`user/message` 记下已入账;`assistant/message` 出回复行与
-    /// 调用行、刷新用量;`tool/result` 更新调用行或换成任务卡;`compaction/summary` 出分隔行。
-    /// 别的事件原样返回传入的状态。
+    /// 调用行、刷新用量、往开着的账里累;`tool/result` 更新调用行或换成任务卡、记下耗时;`compaction/summary` 出分隔行;
+    /// `turn/start|end` 开账、结账(一轮的合计挂到最后一条回复行上,ADR-0059 第二批),`assistant/attempt` 记重试,
+    /// `request/header` 记思考强度。别的事件原样返回传入的状态。
     public func apply(_ state: ChatState, event: SessionEvent) throws -> ChatState {
         switch event.data {
+        case .turnStart:
+            // 新的一轮开账(上一轮没关就崩了的,账丢在这里:它的合计没处挂)
+            var next = state
+            next.openTurn = ChatOpenTurn(startedAt: event.time > 0 ? event.time : nil)
+            return next
+        case .turnEnd:
+            // 合计挂到这一轮最后一条回复行上;这一轮没出过回复(被拦、出错、只派了活)没处挂,只收账
+            guard let open = state.openTurn else { return state }
+            var next = state
+            next.openTurn = nil
+            guard let row = open.lastReplyRowID, let index = next.rows.firstIndex(where: { $0.id == row }) else { return next }
+            next.rows[index].turn = open.summary(endedAt: event.time > 0 ? event.time : nil)
+            return next
+        case .requestHeader(let data):
+            // 思考强度跟着头走;头只在变了时记一条,所以留在这,回复落地时取
+            guard data.header.config.reasoningEffort != state.latestEffort else { return state }
+            var next = state
+            next.latestEffort = data.header.config.reasoningEffort
+            return next
+        case .assistantAttempt:
+            // 没产出消息的一次尝试(失败后重试):记一笔
+            guard state.openTurn != nil else { return state }
+            var next = state
+            next.openTurn?.retries += 1
+            return next
         case .agentInboxSpliced(let splice):
             guard !splice.inserted.isEmpty else { return state }
             var next = state
@@ -145,7 +244,7 @@ public struct ChatProjection: SessionProjectionWiring {
             let result = ToolResult(recorded: data)
             if event.surfaceOp == .append {
                 var next = state
-                return next.settle(result, callID: callID) ? next : state
+                return next.settle(result, callID: callID, endedAt: event.time > 0 ? event.time : nil) ? next : state
             }
             // 替换进来的那一行还是同一个调用:以后压缩盖到短版时,分隔行仍落在这一行之后
             guard event.surfaceOp != nil, event.surfaceOp != .append, let row = state.toolRowIndex(callID) else { return state }
@@ -156,13 +255,20 @@ public struct ChatProjection: SessionProjectionWiring {
             var next = state
             let reply = SessionRequestAssembly.reply(from: data.message.content)
             let text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { next.append(.assistant(text), from: event) }
+            var replyRowID: Int?
+            if !text.isEmpty {
+                replyRowID = next.append(.assistant(text), from: event)
+                if data.interrupted == true { next.rows[next.rows.count - 1].interrupted = true } // 被打断的半句
+            }
             for call in reply.calls {
                 let detail = ToolActivity.line(redact(ToolActivity.detail(of: call)))
                 next.append(.tool(callID: call.id, name: ToolActivity.name(of: call), summary: detail, status: .running), from: event)
                 next.toolRow[call.id] = next.rows[next.rows.count - 1].id
             }
             if let usage = data.usage { next.latestUsage = SessionRequestAssembly.usage(usage) }
+            // 这一轮的账:用量、模型、思考强度累进去,记下最后一条回复行
+            next.openTurn?.record(usage: data.usage.map(SessionRequestAssembly.usage), model: data.message.source.model,
+                                  effort: next.latestEffort, replyRowID: replyRowID)
             return next
         case .compactionSummary(let data):
             // 分隔行加在被盖住的最后一条出了行的原话之后;被盖的都没有出行(只有系统提示词、观察)就不出
@@ -228,15 +334,16 @@ extension ChatState {
         return row.id
     }
 
-    /// 工具结果落到这次调用的那一行:派活的回执换成任务卡,其余按成败落。调用不在这份列表上返回 false
+    /// 工具结果落到这次调用的那一行:派活的回执换成任务卡,其余按成败落、记下耗时。调用不在这份列表上返回 false
     @discardableResult
-    mutating func settle(_ result: ToolResult, callID: String) -> Bool {
+    mutating func settle(_ result: ToolResult, callID: String, endedAt: Int64? = nil) -> Bool {
         guard let index = toolRowIndex(callID) else { return false }
         if result.ok, let taskID = TaskDispatchReceipt.taskID(in: result.detail),
            case .tool(_, TaskDispatchReceipt.toolName, _, _) = rows[index].kind {
             rows[index].kind = .task(taskID: taskID)
         } else {
             setToolResult(result, callID: callID, at: index)
+            rows[index].durationMs = ChatOpenTurn.duration(from: rows[index].time, to: endedAt)
         }
         return true
     }
