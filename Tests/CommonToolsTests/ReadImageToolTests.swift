@@ -114,4 +114,19 @@ struct ReadImageToolTests {
         #expect(!ToolRegistry().names.contains("read_image"))
         #expect(LookTool(vision: FakeVision(), screenshot: { nil }).description.contains("屏幕上显示的图片"))
     }
+
+    /// 读图挪到自己的线程上带总时限(ADR-0055 验收 5):到点报「读得太久」,不占协作线程干等
+    @Test("读得太久:到点报错,不等那张图读完")
+    func loadTimeoutReportsReadingTooLong() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("slow.png")
+        try Data("占位".utf8).write(to: file) // resolve 要文件真的存在;读图本身是替换掉的,内容无关
+        let vision = FakeVision()
+        let tool = ReadImageTool(vision: vision, load: { _ in Thread.sleep(forTimeInterval: 1); return .jpeg(Data()) },
+                                 loadLimit: .milliseconds(200))
+        let result = await tool.execute(ToolCall(name: "read_image", args: ["file": file.path]))
+        #expect(!result.ok && result.detail.contains("读得太久"), "detail:\(result.detail)")
+        #expect(vision.requests.isEmpty)
+    }
 }

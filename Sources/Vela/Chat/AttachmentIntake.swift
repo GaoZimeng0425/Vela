@@ -63,11 +63,12 @@ enum AttachmentIntake {
 
     /// 指向的图存成附件(ADR-0049 第三轮真机反馈):不走用户附件的上限与提示。
     /// 图是取图路自己截的 JPEG(已压到 1600 像素以内),不必再过解码与大图的校验,存下就是。
-    /// 存失败返回 nil(那一处指向就不带图,不提示、不阻塞发送);名字重复的照 `numbered` 让开
+    /// 存失败返回 nil(那一处指向就不带图,不提示、不阻塞发送);名字重复的照 `numbered` 让开。
+    /// 带 `origin: pointing` 记号:接收侧按它与用户附件分开计数(结构化记号,不靠文件名前缀)
     static func preparePointing(_ data: Data, name: String, avoiding takenNames: Set<String>, store: AttachmentStore) -> InputAttachment? {
         let stems = Set(takenNames.map { ($0 as NSString).deletingPathExtension })
         guard let file = try? store.save(data, name: "\(numbered(name, avoiding: stems)).jpg") else { return nil }
-        return InputAttachment(path: file.path, name: file.lastPathComponent, kind: .image)
+        return InputAttachment(path: file.path, name: file.lastPathComponent, kind: .image, origin: InputAttachment.pointingOrigin)
     }
 
     static func key(_ url: URL) -> String { url.standardizedFileURL.path }

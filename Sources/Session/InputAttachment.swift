@@ -16,12 +16,24 @@ public struct InputAttachment: Sendable, Equatable, Codable {
     /// 显示用的文件名
     public let name: String
     public let kind: Kind
+    /// 这件附件的来路(nil = 用户自己加的):`pointing` = 指向的图(ADR-0049),接收侧按它
+    /// 与用户附件**分开计数**;事件体里没写这个字段的旧记录解码成 nil,照用户附件算(向后兼容)
+    public let origin: String?
 
-    public init(path: String, name: String, kind: Kind) {
+    public init(path: String, name: String, kind: Kind, origin: String? = nil) {
         self.path = path
         self.name = name
         self.kind = kind
+        self.origin = origin
     }
+}
+
+extension InputAttachment {
+    /// 指向的图的来路记号(`AttachmentIntake.preparePointing` 写,事件体里带同名小写字段)
+    public static let pointingOrigin = "pointing"
+
+    /// 是指向的图(不是用户自己加的附件)
+    public var isPointing: Bool { origin == Self.pointingOrigin }
 }
 
 /// 备好交给主 Agent 的一个附件:图片的画面已经转成 JPEG

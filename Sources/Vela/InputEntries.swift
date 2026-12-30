@@ -78,7 +78,11 @@ final class InputEntries {
         if let said { body["said"] = .string(said) }
         if !attachments.isEmpty {
             body["attachments"] = .array(attachments.map {
-                .object(["path": .string($0.path), "name": .string($0.name), "kind": .string($0.kind.rawValue)])
+                var entry: [String: JSON] = [
+                    "path": .string($0.path), "name": .string($0.name), "kind": .string($0.kind.rawValue),
+                ]
+                if let origin = $0.origin { entry["origin"] = .string(origin) } // 指向的图自报来路(旧记录没有这个字段)
+                return .object(entry)
             })
         }
         let display = Self.display(text, attachments)

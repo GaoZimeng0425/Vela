@@ -135,6 +135,10 @@ final class AppEnvironment: ObservableObject {
     let todoHandoff: TodoHandoffCoordinator
     /// 待办的账(`~/.vela/todos.json`):工具与面板读写同一份,写盘广播接在它上面
     let todoStore: TodoFileStore
+    /// 「日程」页的数据(ADR-0055):读不读系统日历、读哪几个、晨报开不开
+    let calendar: CalendarSettingsModel
+    /// 晨报(ADR-0055):每天一条系统通知,程序拼
+    let morningBrief: MorningBrief
     /// 对话窗口(菜单栏项与全局热键开关)
     lazy var chatWindow: ChatWindowController = {
         let controller = ChatWindowController(
@@ -562,7 +566,13 @@ final class AppEnvironment: ObservableObject {
         // 任务极快结束的窄缝:派出后交接刚记上,卡已结束的话当场补一次收尾(评审建议 6)
         mainTools.settleHandoffAfterDispatch = { [todoHandoff] id in todoHandoff.settleAfterRestore(itemID: id) }
         let todoTools = TodoTools(store: todoStore, userInputs: { mainTools.userInputs() })
-        let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools, schedule: scheduleTools, todo: todoTools)
+        // 日程(ADR-0055):读系统日历、晨报与工具(看的两个、写的三个),开关在「日程」页;接线在 CalendarAssembly。
+        // 写的三个只认这一轮用户亲自说的话,与待办同一个来源
+        let calendarParts = CalendarAssembly.make(todos: todoStore, notifications: SystemReminderCenter(), userInputs: { mainTools.userInputs() })
+        self.calendar = calendarParts.settings
+        self.morningBrief = calendarParts.brief
+        let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools, schedule: scheduleTools, todo: todoTools,
+                                                     calendar: [calendarParts.tools, calendarParts.writes])
         let plugins = PluginMounting.live(hub: eventHub, secrets: secrets, keychain: configSecrets,
                                           permissions: permissionState) { [chatFeed] text in
             Task { @MainActor in chatFeed.addNotice(text) }
@@ -592,6 +602,8 @@ final class AppEnvironment: ObservableObject {
             approvals: approvals, permissions: permissionState,
             // MCP 的钩子(ADR-0028 第 12 节):每轮开头挂;规则表换了版就摘掉重挂
             mountHooks: { events in await hooks.mount(events) },
+            // 设置「日程」页打开了读日历,系统提示词才多一段日程的说明(ADR-0055)
+            calendarEnabled: { calendarParts.settings.canRead },
             desktop: desktop, backgroundScripts: makeScripts)
         main.seesImages = { [models] in models.runtime.seesImages }
         self.main = main

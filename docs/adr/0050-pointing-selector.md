@@ -122,4 +122,4 @@
 - **覆盖窗打开 `acceptsMouseMovedEvents`**:`makeWindow` 显式设真——NSWindow 默认不分发 mouseMoved,跟踪区开着 `.mouseMoved` 也收不到,悬停会是摆设(Loupe 同一处显式打开)。没装填时窗口本就 `ignoresMouseEvents`,不会因此多收事件;真窗属性有测试盯住。
 - **人读口径统一成一句**(`AXSnapshot.Element.displayText`:应用级「应用「名」」、窗口级「窗口「标题」」、其余 shortRole「标签」):悬停卡、屏上记号胶囊、钉住的 summary(click / type_text 回执与远端 proto 显示)、屏幕观察元素表行(钉住的元素每次快照都并进表,`ScreenSensor.line`)、「用户指了」应用/窗口级行(手写同形)——五处同一句,应用级不再落成 `other「Safari」`、窗口级不再落成 `window「起始页」`。
 - 记号胶囊改为**先截标签(24 字)再包引号**,收尾的「」不丢(上一版截整串会停在半截)。
-- 有意不改:悬停卡面包屑中英混排(自位用 shortRole,如「应用 › window › button」),词表是给模型的封闭词表,中文话术只留给应用/窗口两级的人读句。
+- 悬停卡面包屑中英混排(上一版有意不改,词表是给模型的封闭词表):**2026-12-30 已做(084388e8)**——面包屑各级改写给人读的中文角色名(`AXSnapshot.Element.chineseRole`,归一与 `shortRole` 同一泉源:输入框统一「输入框」、词表外「其他」,应用级「应用」),如「应用 › 窗口 › 按钮」;第一行标题与给模型的元素行(`[eN] button「登录」`)照旧英文,`shortRole` 本身不动。

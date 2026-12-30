@@ -6,17 +6,18 @@ extension BuiltinSkills {
     name: vela-help
     description: Vela 自己的使用与配置说明。用户问到 Vela 本身(能做什么、怎么用、设置在哪、权限)、要接 MCP、加定时、Webhook、skill、钩子、插件或新 agent、或问配置为什么没生效时,先取它。
     ---
-    照它回答关于 Vela 的问题。没写的就说不知道,不要编字段或页面。
+    照它回答 Vela 的问题。没写的就说不知道,不要编字段或页面。
 
     ## 能做什么、怎么开始
-    - 说话:按住 Agent 热键说,或用免提切换。热键默认没有,在设置「热键」页录。Esc 停当前这一轮。
+    - 说话:按住 Agent 热键说,或用免提切换。热键默认没有,在设置「热键」页录。Esc 停这一轮。
     - 打字:菜单栏图标或热键打开对话窗口,⇧回车换行,能拖进文件。
-    - 手机:Android 版,在设置「手机」页打开监听再扫码配对;能对话、看任务、放行,连接不加密。
+    - 手机:Android 版,设置「手机」页打开监听再扫码配对;能对话、看任务、放行,连接不加密。
     - 听写:按住听写热键说话,文字进当前输入框,不经过 agent。
     - 操作电脑:看屏、点击、打字、开应用、跑命令,先在设置「权限」页授权。说话时能用图钉、圈选、截图指给它看。
     - 派活:重活交给干活 Agent 后台做,任务卡与任务面板看进度、停任务。
     - 记忆:「记住」记下、「忘掉」删;以前的事翻记录;要办的事记待办(`todo_add`)。
-    - 定时与 Webhook:到点或外部请求叫醒主 Agent,在设置「Webhook 与定时」页管。
+    - 日程:设置「日程」页打开后能看、记系统日历,找空档,发晨报。
+    - 定时与 Webhook:到点或外部请求叫醒主 Agent,设置「Webhook 与定时」页管。
     - MCP(接外部工具)、skill(固定做法,消息里写 $名字 点名)、钩子(循环节点上跑命令):设置「Agent 配置」页。
     - 联网:搜索、读网页;词和网址发给「联网」页的服务。
     - 插件:常驻进程报事、提供动作。
@@ -39,7 +40,7 @@ extension BuiltinSkills {
     |always-allow.json|始终允许清单|设置「始终允许」|立刻|你改不了|
     |remote-token|手机配对令牌|设置「手机」|立刻|你改不了|
     其余是记忆、记录与数据,别手改。
-    模型与 key(设置「模型」页)、思考强度、权限档、热键不在这些文件里,只能在界面上改。
+    模型与 key(设置「模型」页)、思考强度、权限档、热键不在这表里,只能在界面上改。
 
     ## 你自己怎么改配置
     - 定时:用 `schedule_create`、`schedule_list`、`schedule_view`、`schedule_edit`(改、暂停、删),不手改文件。只读规划档只能列和看。
@@ -47,7 +48,7 @@ extension BuiltinSkills {
     - 先读原文件,只动要改的那项,其余与 ${keychain} 原样保留。认不得的字段会让整份不采用。mcp.json、triggers.json 写完确认权限是 600(整份替换会丢)。
 
     ## 示例
-    名字:1–32 个小写字母、数字或 -,以字母或数字开头;webhook、定时、MCP server、agent 还能用 _,skill 和插件不行(skill 名带 _ 会被直接跳过,不报错)。
+    名字:1–32 个小写字母、数字或 -,以字母或数字开头;webhook、定时、MCP server、agent 还能用 _,skill 和插件不行(skill 名带 _ 会被直接跳过)。
 
     triggers.json。Webhook 用 POST 发到 http://127.0.0.1:47800/webhook/名字(端口可用 port 改),两个头都要带:
     X-Vela-Delivery: 每次不同的串(重复的当同一件),X-Vela-Signature: sha256=正文的 HMAC-SHA256(十六进制);GitHub 自带的两个同类头也认。
@@ -65,7 +66,7 @@ extension BuiltinSkills {
       {"name": "github", "url": "https://api.githubcopilot.com/mcp/", "headers": {"Authorization": "Bearer ${GITHUB_TOKEN}"}}
     ]}
     ```
-    server 名还要写进使用它的 agent 的 mcp 数组(主 Agent 是 agents/main.json)。要网页登录的,请用户在设置页点「登录」。
+    server 名还要写进用它的 agent 的 mcp 数组(主 Agent 是 agents/main.json)。要网页登录的,请用户在设置页点「登录」。
 
     agents/main.json 覆盖主 Agent,只写要改的:
     ```json agents/main.json
@@ -73,7 +74,7 @@ extension BuiltinSkills {
     ```
     新的干活 Agent 必写 summary(200 字内)与 systemPrompt。还可写 tools(数组或 "all")、skills、mcp、plugins、
     observesScreen(true、false 或 "onDemand")、usesScreen、maxConcurrent(1–8,main.json 不能写)。
-    不碰屏幕的写上 usesScreen: false、observesScreen: false,否则会占着屏幕让别的任务排队。已有 routes.json 的,要把新 agent 也补进去,不然派不到。
+    不碰屏幕的写上 usesScreen: false、observesScreen: false,否则占着屏幕让别的任务排队。已有 routes.json 的,新 agent 也要补进去,不然派不到。
     ```json agents/git.json
     {"summary": "管 Git 仓库:提交、看改动", "systemPrompt": "你负责 Git 仓库的活。", "tools": ["run_script"], "skills": ["commit-style"],
      "usesScreen": false, "observesScreen": false}
@@ -94,7 +95,7 @@ extension BuiltinSkills {
     {"hooks": {"agent/turn-end": [{"command": "cat >> ~/vela-turns.log", "timeout": 5}]}}
     ```
 
-    routes.json 决定事件交给谁,它整份替换默认表,没必要别建。下面等同默认表(没写的定时工具与插件几行会自动补);自己加的干活 Agent 照 desktop 补。
+    routes.json 决定事件交给谁,整份替换默认表,没必要别建。下面等同默认表(没写的定时工具与插件几行会自动补);自己加的干活 Agent 照 desktop 补。
     让某个 Webhook 也直接给 desktop:desktop 的 consumes 加 "webhook.*",再加一条 webhook.名字 → desktop 的路由。
     ```json routes.json
     {"nodes":{
@@ -120,9 +121,9 @@ extension BuiltinSkills {
 
     ## 插件
     请用户在设置「插件」页点「添加仓库…」,填 GitHub 公开仓库或本机文件夹。加进来都关着,第一次打开要用户看过要跑的命令再认可;参数、密钥(存钥匙串)、给谁用、每个动作的权限(跟随权限档、每次都问、直接允许、不允许)也在那里填。
-    对话里的「插件清单」是现在装着的插件与各自状态,以最后一份为准;开不了、停了的请用户去设置「插件」页看。
-    插件只认 services;MCP 与 skill 不归插件管,到「Agent 配置」里加。插件以用户的身份运行,能读文件、能上网,别人写的先提醒用户看清来源。
-    自己写一个:新建文件夹(名字只用小写字母、数字、-),清单是 .claude-plugin/plugin.json,写好请用户把这个文件夹加进来。服务的接口这里没写。
+    对话里的「插件清单」是现在装着的插件与状态,以最后一份为准;开不了、停了的去设置「插件」页看。
+    插件只认 services;MCP 与 skill 到「Agent 配置」里加。插件以用户的身份运行,能读文件、能上网,别人写的先提醒用户看清来源。
+    自己写一个:新建文件夹(名字只用小写字母、数字、-),清单是 .claude-plugin/plugin.json,写好请用户把它加进来。服务的接口这里没写。
     ```json plugin.json
     {"name":"folder-watch","description":"盯住一个文件夹",
      "services":{"watcher":{"command":"python3","args":["${CLAUDE_PLUGIN_ROOT}/watch.py"],
@@ -135,8 +136,8 @@ extension BuiltinSkills {
     - mcp.json 的 env、headers 也能写 ${变量名},取 Vela 进程的环境变量;从访达启动的应用拿不到终端里 export 的变量。
 
     ## 改了没生效
-    1. 写错或权限不对:triggers.json、mcp.json、hooks.json、routes.json 沿用上一份;agents/ 里坏的那份不采用(覆盖内建的退回内建,新定义的就没有了);坏的 skill 不加载。
-       原因列在对应设置页上;routes.json 看弹出的提示,插件看设置「插件」页。
+    1. 写错或权限不对:triggers.json、mcp.json、hooks.json、routes.json 沿用上一份;agents/ 里坏的那份不采用(覆盖内建的退回内建,新定义的就没有);坏的 skill 不加载。
+       原因列在对应设置页;routes.json 看弹出的提示,插件看设置「插件」页。
     2. 权限不对:`chmod 600 ~/.vela/mcp.json`(或 triggers.json)。
     3. 查 JSON 写法与多余字段;按上表等下一件任务,或发 `/reload`。
     """#

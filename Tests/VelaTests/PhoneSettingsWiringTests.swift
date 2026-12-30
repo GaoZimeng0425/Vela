@@ -14,7 +14,8 @@ struct PhoneSettingsWiringTests {
         #expect(SettingsPage.phone.title == "手机")
         #expect(!SettingsPage.phone.symbol.isEmpty)
         #expect(pages.firstIndex(of: .phone) == pages.firstIndex(of: .triggers).map { $0 + 1 })
-        #expect(pages.firstIndex(of: .preview) == pages.firstIndex(of: .phone).map { $0 + 1 })
+        // 手机与界面预览之间 2026-12-30 插了「日程」(ADR-0055)
+        #expect(pages.firstIndex(of: .preview) == pages.firstIndex(of: .phone).map { $0 + 2 })
     }
 
     @Test("配对二维码:画出来的图解得回配对码原文;大小是(模块数 + 两圈静区)× 每个模块的点数")
