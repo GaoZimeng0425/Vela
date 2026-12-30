@@ -57,7 +57,7 @@
 - **收元素:树遍历,不是网格取点**。按下点现读一条链(与悬停同口,含菜单放宽)拿到窗口节点,对该窗口做一次带预算的树遍历(复用 `SnapshotBuilder.build` 的全套护栏:节点/深度/子上限/环检测/`truncated` 标注),墙钟预算 250ms;收上来的可操作元素(可交互角色 ∪ 可 press、enabled、≥2 点——`isElementCandidate` + `element(from:)` 现成过滤)按「与框相交且中心在框内」过滤,按 `(minY, minX)` 排序(从上到下、从左到右),截前 9 个,逐个钉。理由见下「照搬哪些」。
 - **上限 9 的事实核结**:一批里指向数现在**没有上限**(见「Vela 现在」);9 是这次为框选新设的,对齐的是旧圈选取点投票的记忆数字与「记号 + 「用户指了」行数」的可读性,也是后续按特征重找等成本的护栏。连点式指向维持不设限。
 - **多处落账**:一个框 = N 处指向,按排序连号(共用现有序号计数),每处一根记号(锚在各元素框右下角,截图同款,胶囊不盖元素)、一条「用户指了」行(与点选的元素行同款,渲染零改动——每处就是一个 `tool: .selector` 的 `PointingInput`)、对话草稿里一个指向块,x 撤单处走现有 `remove(ordinal:)`。一个都没收到 → 一条 `target = nil` 的输入(落点框中心),渲染沿用「没认出元素」行,同样零新渲染代码。
-- **`AXSnapshotter.pinElements(in:generation:budget:)` 新公开入口**(内部走现成的 internal `pin(element:...)`,批号守卫照旧);控制器一手势多序号(`ResolvedPointing` 从单 target 改 targets 数组,选择器点选路径包一个)。
+- **`AXSnapshotter.pinElements(in:pressedAt:generation:budget:)` 新公开入口**(内部走现成的 internal `pin(element:...)`,批号守卫照旧;`pressedAt` 是评审后补的,见实施记录);控制器一手势多序号(`ResolvedPointing` 从单 target 改 targets 数组,选择器点选路径包一个)。
 
 ### 3. ref 失效按特征重找:用的时候发现死了才找,唯一命中才改绑
 
@@ -93,7 +93,7 @@
 - 装填状态下不能开新菜单、不能操作已开的菜单(点菜单 = 钉);要导航菜单先卸装填。Loupe 能两者兼得,靠的是空格键 + 指针轮询,我们不抄(见「有意不同」)。
 - 框选收满 9 个且树遍历截断时,「可能还有」不标注(`PointingInput` 没有这一位;`find_control` 有,框选没有)。
 - 框选跨两个应用时只收按下点所在窗口一棵树;跨应用框选不做。
-- 重找只搜属主应用的焦点窗口;元素挪去了同一应用的另一个窗口(窗口关了又开)找不到,照旧报失效(Loupe 是全窗口搜,预算与风险都大一截,先不做)。
+- 重找只搜属主应用的焦点窗口;元素挪去了同一应用的另一个窗口(窗口关了又开)找不到,照旧报失效(Loupe 是全窗口搜,预算与风险都大一截,先不做)。应用级的钉住(AXApplication 节点,选择器滚到顶)也不重找:应用节点不在焦点窗口树内,与改动前一致。
 - 提层级期间 Dock 不在放宽名单里:指针悬在 Dock 上不提层级(Dock 在普通层级之下、照旧可点);菜单开着且指针在菜单上时 Dock 被覆盖窗盖住,极短时间不可点,收起即恢复。
 - 记号 x 小窗在菜单开着时被压在菜单下(见决定 1 的真机清单 ⑤)。
 - 悬停不高的浮动面板(普通层之上的 HUD 等)照旧不认——ADR-0050「没做的」第 4 条,这次只放宽菜单两级。
@@ -152,29 +152,31 @@
 
 打分表变异验证(「标识不同仍加分」「同分也绑」)各红过一次,原文已记在任务报告里,已还原。真机要验的清单(上一节 ①–⑦)原样保留,未上屏验证。
 
-评审必须修(下文「评审第一轮」)之后 `git feat-test`:牵连到 564 条测试、9 个模块全绿(VelaTests 344 条,多出的四条是全局鼠标监视的测试),编译无警告。
+评审必须修(下文「评审第一轮」)之后 `git feat-test`:牵连到 564 条测试、9 个模块全绿(VelaTests 344 条,多出的四条是全局鼠标监视的测试),编译无警告。评审建议一并做完(第二个提交)之后 `git feat-test`:牵连到 566 条、9 个模块全绿(ScreenContextTests 106、VelaTests 345,多出的是取链点与「批没了不放记号」两条),编译无警告。
 
-**行数实况**(产品 388 行新增/改动,测试约 560 行;估算 470 + 400):
+**行数实况**(两个提交合计,相对分支基点:产品 +706 / −139,测试 +1007 / −14;第一版交付时是产品 388、测试约 560;估算 470 + 400):
 
 | 文件 | 实况 | 内容 |
 |---|---|---|
-| `Sources/ScreenContext/ElementFingerprint.swift`(新) | 101 | 指纹值 + 打分 + 唯一性 + 标识稳定化(纯函数) |
-| `Sources/ScreenContext/PointResolver.swift` | +55 | `ProbedChain.topmostIsMenu`;`menuLevels`(24/101);`topmostForeignPID(allowMenu:)`;`topmostIsMenuWindow`;遍历抽成 `topmostForeignEntry` |
-| `Sources/ScreenContext/AXSnapshotter+Pointing.swift` | 297(原 147) | 取链放宽并带回标记;`pin` 存指纹(锁外单读标识);`pinElements`;`boxCaught`(纯函数);`operationalElement` + 重找 DFS + 改绑 + 负缓存 |
-| `Sources/ScreenContext/PointingPinTable.swift` | 69 | `PinnedEntry.fingerprint`;`handle` 可换;`rebind` |
-| `Sources/ScreenContext/AXSnapshot.swift` | +4 | `AXNodeInfo.identifier` |
-| `Sources/ScreenContext/AXSnapshotter.swift` | +40 | 批量读带 identifier(下标 15);`builder`/`reader`/`focusedWindow` 放宽 internal;`refindFailures`;`operationalElement` 默认实现;`UIElementHandle.refoundByFingerprint`;`AXElementHandle` 字段 |
-| `Sources/Session/Pointing.swift` | +6 | `.selectBox(CGRect)` |
+| `Sources/ScreenContext/ElementFingerprint.swift`(新) | +101 | 指纹值 + 打分 + 唯一性 + 标识稳定化(纯函数) |
+| `Sources/ScreenContext/PointResolver.swift` | +52 / −10 | `ProbedChain.topmostIsMenu`;`menuLevels`(取系统常量);`topmostForeignPID(allowMenu:)`;`topmostIsMenuWindow`;遍历抽成 `topmostForeignEntry` |
+| `Sources/ScreenContext/AXSnapshotter+Pointing.swift` | +172 / −6(312 行,原 147) | 取链放宽并带回标记;`pin` 存指纹(锁外单读标识);`pinElements(in:pressedAt:)` + `chainProbePoints`(按下点优先)+ 元素上限放到节点上限;`boxCaught`(纯函数);`operationalElement` + 重找 DFS + 改绑 + 负缓存 |
+| `Sources/ScreenContext/PointingPinTable.swift` | +21 / −3 | `PinnedEntry.fingerprint`;`handle` 可换;`rebind` |
+| `Sources/ScreenContext/AXSnapshot.swift` | +5 / −2 | `AXNodeInfo.identifier` |
+| `Sources/ScreenContext/AXSnapshotter.swift` | +24 / −6(638 行,超标是旧账) | 批量读带 identifier(下标 15);`builder`/`reader`/`focusedWindow` 放宽 internal;`refindFailures`;`operationalElement` 默认实现;`UIElementHandle.refoundByFingerprint`;`AXElementHandle` 字段 |
+| `Sources/Session/Pointing.swift` | +8 / −3 | `.selectBox(box:pressedAt:)` |
 | `Sources/Vela/Pointing/PointingParts.swift` | +3 | `PointingMarker.anchor` |
-| `Sources/Vela/Pointing/PointingOverlay.swift` | +51 | 手势分支与 8 点门槛(`selectorDragThreshold`);`baseOverlayLevel`/`menuRaisedLevel`;`setMenuRaised`;`OverlayWindowing.level` |
-| `Sources/Vela/Pointing/PointingOverlayView.swift` | +20 | 拖框画矩形(与截图同一支);滚轮按住守卫;drawMarkers 用 `marker.anchor` |
-| `Sources/Vela/Pointing/PointingHovering.swift` | +10 | `hoverRead` 提/落层级;`clearHover` 落回 |
-| `Sources/Vela/Pointing/PointingController.swift` | 501(原 ~450) | `ResolvedTarget`/`ResolvedPointing.targets`;框选在途不发号;settled 多处连号;`PointingResolving` 各口 |
-| `Sources/CommonTools/{Click,Scroll,TypeText,BuiltinTools}.swift` | +25 | 三处换 `operationalElement`;回执标注(`notingRefound`);`staleRef` 补「或用选择器对着它重新指一次」 |
+| `Sources/Vela/Pointing/PointingGlobalMouse.swift`(新) | +27 | 全局鼠标监视的注入口 `GlobalMouseWatching`(评审必须修) |
+| `Sources/Vela/Pointing/PointingOverlay.swift` | +104 / −9(485 行) | 手势分支与 8 点门槛(`selectorDragThreshold`);`baseOverlayLevel`/`menuRaisedLevel`;`setMenuRaised` / `applyMenuLevel`;`OverlayWindowing.level`;全局监视的装 / 拆 / 喂悬停;坐标换算 |
+| `Sources/Vela/Pointing/PointingOverlayView.swift` | +15 / −9 | 拖框画矩形(与截图同一支);滚轮按住守卫;drawMarkers 用 `marker.anchor` |
+| `Sources/Vela/Pointing/PointingHovering.swift` | +8 / −2 | `hoverRead` 提/落层级;`clearHover` 落回 |
+| `Sources/Vela/Pointing/PointingController.swift` | +59 / −73(434 行) | `ResolvedTarget`/`ResolvedPointing.targets`;框选在途不发号;settled 多处连号、每处先核批 |
+| `Sources/Vela/Pointing/PointingResolving.swift`(新) | +74 | `PointingResolving` 各口(从控制器挪出) |
+| `Sources/CommonTools/{Click,Scroll,TypeText,BuiltinTools}.swift` | +33 / −16 | 三处换 `operationalElement`;回执标注(`notingRefound`);`staleRef` 补「或用选择器对着它重新指一次」 |
 
 **与方案的出入**:
 
-1. **手势只带框,取链点用框左上角**。方案正文说「按下点现读一条链拿窗口节点」,但公开入口按方案定为 `pinElements(in:generation:budget:)`,框(归一正矩形)表达不了按下点;内部用 `box.origin` 取链,框跨两个应用时收的是左上角所在窗口的那棵(方案「没做的」本就只收一棵树)。要按下点得给手势加关联值,偏离方案的 `.selectBox(CGRect)`,没做。
+1. **手势只带框,取链点用框左上角**——第一版如此,评审后已补上。原委:方案正文说「按下点现读一条链拿窗口节点」,但公开入口按方案定为 `pinElements(in:generation:budget:)`,框(归一正矩形)表达不了按下点;第一版内部用 `box.origin` 取链,从右下往左上拖、框的左上角越过窗口边界时会收错窗口那棵树。现在手势是 `.selectBox(box:pressedAt:)`,取链先按下点、读不到链再退框左上角(`chainProbePoints`,纯函数有测试),`pinElements(in:pressedAt:generation:budget:)`。
 2. **`PointingMarker` 加了可选 `anchor`**。方案要「每处一根记号,锚在各元素框右下角」,同一手势的多处记号锚各不相同,而 `PointingMarker` 的锚原来自 `gesture.anchor`(一个手势一个值);加 `anchor: CGPoint?`(nil = 手势代表点),点选路径不变。
 3. **框选钉的指纹不带父链角色**。父链角色取自悬停链(方案「链上现成的 roles 反转」),框选的树遍历没有现成父链;框选钉的 `pathRoles` 为空(后缀比较不加分),重找只靠标识与标签——宁缺勿错。
 4. **顺手修了一个 ADR-0050 的隐性 bug**:覆盖窗滚轮入口的 `event.momentumPhase == .none` 恒为假(`momentumPhase` 的类型是 `NSEventPhase`,`.none` 被解析成 `Optional.none`,真滚轮事件根本进不了换层级)。改成 `== []`,ADR-0057 的滚轮按住守卫才能落在真的滚轮事件上;真机上滚轮换层级是否一直靠这条入口,合并后请留意。
@@ -189,7 +191,8 @@
 - **变异验证(把语句注释掉后只跑这几条,按函数名过滤)**:注掉「装」→ 生命周期那条 8 处、提/落那条 2 处红;注掉全收路径的「拆」→ 从「全收」那步起 4 处红;注掉换工具路径的「拆」→ 从「换工具」那步起 6 处红。都已还原。
 - **两个坑(记给以后)**:在语句前插一行 `return` 不是变异——Swift 把紧跟 `return` 的表达式(换行也算)当成它的返回值,那条语句照常执行,只多一条编译警告;停掉语句要把它注释掉。Swift Testing 的测试编号只用函数名(`Module.Suite/函数名()`),`@Test("中文名")` 的显示名不在里面,`swift test --filter` 按显示名或写错的函数名过滤会「0 条、退出码 0」,看着像全绿——先核「Test run with N tests」的 N(`git feat-test` 自己核条数,不会出这事)。
 - **留给真机 / 没做**:全局监视在别的应用菜单跟踪期间是否照发,只有真机能定(真机清单 ②);若不发,退路是装填期间不高于 10 Hz 的有上限轮询(`NSEvent.mouseLocation`,指针没动不重复读链)。悬停探测一次读拷三份窗口清单(评审建议,不致命)没改。
+- **评审的不挡合并的建议,一并做了(第二个提交)**:①框选手势带按下点,取链先按下点(见「出入」1);②`pinElements` 的树遍历把元素上限放到与节点上限同量级(快照默认的 80 个是给模型看的元素行数,大窗口里排在后面的元素会静默收不到;节点 / 深度 / 子上限 / 墙钟照旧);③`menuLevels` 与 `menuRaisedLevel` 改取系统常量(`CGWindowLevelForKey(.mainMenuWindow / .popUpMenuWindow)`、`NSWindow.Level.popUpMenu`),不再写死 24 / 101;④结算多处时每一处先核批还在再放记号、写账(报上一处的回调里批没了,后面几处不放记号、不占号——原先先放记号后查批,会留一根无账的记号,`selectBoxStopsWhenBatchGoesMidway` 锁住);⑤`PointingResolving` 挪到自己的文件(`PointingResolving.swift`,控制器 501 → 434 行);⑥`refoundNoteOnlyOnSuccess` 补上「落到坐标点击那条回执带标注」的变体(原先 `frame = nil` 在兜底前就返回了,测试名说的那半句没被断言到)。
 
-**没做的**(同方案「没做的与已知限制」,无新增):跨窗口框选、9 个截满的「可能还有」标注、多窗口重找、提层级期间 x 小窗仍被菜单压住。
+**没做的**(同方案「没做的与已知限制」;评审后补记了「应用级的钉住不重找」):跨窗口框选、9 个截满的「可能还有」标注、多窗口重找、提层级期间 x 小窗仍被菜单压住。
 
 

@@ -446,7 +446,7 @@ final class PointingOverlay {
         case .pin: .pin(pressedAt)
         case .selector:
             if isDrag(from: pressedAt, stroke: stroke, threshold: selectorDragThreshold) {
-                .selectBox(frame(from: pressedAt, to: stroke.last ?? pressedAt))
+                .selectBox(box: frame(from: pressedAt, to: stroke.last ?? pressedAt), pressedAt: pressedAt)
             } else {
                 .select(point: pressedAt, level: hoverLevel)
             }

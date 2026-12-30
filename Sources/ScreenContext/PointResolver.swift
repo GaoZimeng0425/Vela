@@ -243,9 +243,13 @@ enum PointResolver {
 public enum LivePointHitTest {
     static let messagingTimeout: Float = 0.1
 
-    /// 菜单级窗口的两级(ADR-0057 决定 1,窗口服务层级口径照 Loupe 收窄):
-    /// 主菜单栏 24、弹出菜单 101。状态项 25、Dock、tooltip(200)都不算——放宽只认这两级
-    static let menuLevels: Set<Int> = [24, 101]
+    /// 菜单级窗口的两级(ADR-0057 决定 1,窗口服务层级口径照 Loupe 收窄):主菜单栏与弹出菜单,
+    /// 取系统常量(`CGWindowLevelForKey`;窗口清单的 layer 就是它,与 `PidWindows` 认主菜单栏同一个写法,
+    /// 这台系统上分别是 24 与 101)。状态项、Dock、tooltip(200)都不算——放宽只认这两级
+    static let menuLevels: Set<Int> = [
+        Int(CGWindowLevelForKey(.mainMenuWindow)),
+        Int(CGWindowLevelForKey(.popUpMenuWindow)),
+    ]
 
     /// `selfWindowBlocks`:自家窗口盖住该点时返回 nil(坐标点击用);默认越过(指点的覆盖层就是自家窗口)。
     /// 自家「对点击不存在」的窗口(`ClickThroughWindows`,指点的覆盖窗)两条路都越过:

@@ -202,22 +202,25 @@ struct PointingOverlayTests {
     @Test("选择器手势:拖出超过 8 点算框(往哪边拖都行);恰好 8 点算;差一点仍是点选;门槛与截图的 12 分开")
     func selectorBoxGestureJudgment() {
         let pressed = CGPoint(x: 100, y: 100)
-        // 拖出 50×30:矩形归一到左上角
+        // 拖出 50×30:矩形归一到左上角,带上按下点(收元素时对它取链)
         #expect(PointingOverlay.gesture(tool: .selector, pressedAt: pressed, stroke: [pressed, CGPoint(x: 150, y: 130)])
-            == .selectBox(CGRect(x: 100, y: 100, width: 50, height: 30)))
-        // 往左上拖:一样归一
+            == .selectBox(box: CGRect(x: 100, y: 100, width: 50, height: 30), pressedAt: pressed))
+        // 往左上拖:一样归一;按下点不是框的左上角,也带着
         #expect(PointingOverlay.gesture(tool: .selector, pressedAt: pressed, stroke: [pressed, CGPoint(x: 40, y: 60)])
-            == .selectBox(CGRect(x: 40, y: 60, width: 60, height: 40)))
+            == .selectBox(box: CGRect(x: 40, y: 60, width: 60, height: 40), pressedAt: pressed))
         // 恰好 8 点算拖框,7.9 不算(单击就是钉,门槛要收得快)
         #expect(PointingOverlay.isDrag(from: pressed, stroke: [CGPoint(x: pressed.x + 8, y: pressed.y)], threshold: 8))
         #expect(PointingOverlay.gesture(tool: .selector, pressedAt: pressed, stroke: [pressed, CGPoint(x: pressed.x + 8, y: pressed.y)])
-            == .selectBox(CGRect(x: 100, y: 100, width: 8, height: 0)))
+            == .selectBox(box: CGRect(x: 100, y: 100, width: 8, height: 0), pressedAt: pressed))
         #expect(PointingOverlay.gesture(tool: .selector, pressedAt: pressed, stroke: [pressed, CGPoint(x: pressed.x + 7.9, y: pressed.y)])
             == .select(point: pressed, level: nil))
         // 空笔画:点选
         #expect(PointingOverlay.gesture(tool: .selector, pressedAt: pressed, stroke: []) == .select(point: pressed, level: nil))
         #expect(PointingOverlay.selectorDragThreshold == 8 && PointingOverlay.dragThreshold == 12) // 两个门槛分开
-        #expect(PointingGesture.selectBox(.zero).tool == .selector) // 框选归选择器
+        #expect(PointingGesture.selectBox(box: .zero, pressedAt: .zero).tool == .selector) // 框选归选择器
+        // 框选的代表点:框的右下角(记号不盖住框);每处记号另有自己的锚
+        #expect(PointingGesture.selectBox(box: CGRect(x: 40, y: 60, width: 60, height: 40), pressedAt: pressed).anchor
+            == CGPoint(x: 100, y: 100))
     }
 
     @Test("笔画采样:离上一个点不到 1pt 的点丢掉;整 1pt 与更远的加")

@@ -61,26 +61,35 @@ extension AXSnapshotter {
                    pathRoles: Array(found.chain.roles[0...level].reversed()))
     }
 
-    /// 选择器的拖框多选(ADR-0057 决定 2):在按下点现读一条链(与悬停同口,含菜单放宽)拿到窗口节点,
-    /// 对该窗口做一次带预算的树遍历(复用 `SnapshotBuilder.build` 的全套护栏),收「与框相交且中心在框内」
+    /// 选择器的拖框多选(ADR-0057 决定 2):现读一条链(与悬停同口,含菜单放宽)拿窗口节点——取链点先按下点
+    /// (`pressedAt`,框的一个角),读不到链再退框左上角(见 `chainProbePoints`);对该窗口做一次带预算的树遍历
+    /// (复用 `SnapshotBuilder.build` 的全套护栏:节点/深度/子上限/环检测;元素上限放到与节点上限同量级——
+    /// 快照默认的 80 个是给模型看的元素行数,大窗口里排在后面的元素不该因此静默收不到),收「与框相交且中心在框内」
     /// 的可操作元素,按 (minY, minX) 排序(从上到下、从左到右)截前 9 个,逐个钉(批号守卫照旧)。
+    /// 预算到了就收手,已读到的照常过滤、钉住(不标注「可能还有」)。
     /// 返回各处钉住的元素与它的记号锚点(元素框右下角,胶囊不盖元素);一个都没收到 → 空数组。
     /// 同步 AX IPC,须在后台线程调用
     public func pinElements(
-        in box: CGRect, generation: UInt64, budget: Duration = .milliseconds(250)
+        in box: CGRect, pressedAt: CGPoint, generation: UInt64, budget: Duration = .milliseconds(250)
     ) -> [(element: PointedElement, anchor: CGPoint)] {
         let deadline = ContinuousClock.now.advanced(by: budget)
         let expired = { ContinuousClock.now > deadline }
-        // 按下点现读一条链(与悬停同口):拿 pid、应用名与遍历根(链里从深到浅的第一个窗口;
-        // 菜单链没有窗口级,退到菜单或应用根)
-        guard let found = probeChainElements(at: box.origin, expired: expired) else { return [] }
+        // 取链(与悬停同口):拿 pid、应用名与遍历根(链里从深到浅的第一个窗口;菜单链没有窗口级,退到菜单或应用根)
+        var found: (nodes: [AXUIElement], chain: ProbedChain, pid: pid_t)?
+        for point in Self.chainProbePoints(forBox: box, pressedAt: pressedAt) {
+            found = probeChainElements(at: point, expired: expired)
+            if found != nil || expired() { break } // 读到了不再试;预算已到,退路也读不出
+        }
+        guard let found, !expired() else { return [] }
         let roles = found.chain.roles
         let root = zip(found.nodes, roles).first { $1 == "AXWindow" }?.0
             ?? zip(found.nodes, roles).first { $1 == "AXMenu" || $1 == "AXMenuBar" }?.0
             ?? found.nodes.last
-        guard let windowNode = root, !expired() else { return [] }
-        // 带预算的树遍历(与快照同一套护栏:节点/深度/子上限/环检测;ref 不用真号,本地假号足够)
-        let result = builder.build(
+        guard let windowNode = root else { return [] }
+        // 带预算的树遍历(与快照同一套护栏;ref 不用真号,本地假号足够);元素上限放到节点上限,见上
+        var walker = builder
+        walker.elementBudget = builder.nodeBudget
+        let result = walker.build(
             root: windowNode, reader: reader,
             shouldStop: expired,
             identity: { Int(bitPattern: CFHash($0)) })
@@ -94,6 +103,12 @@ extension AXSnapshotter {
             pinned.append((element: target, anchor: CGPoint(x: element.frame.maxX, y: element.frame.maxY)))
         }
         return pinned
+    }
+
+    /// 框选取链的候选点(纯函数,单测直接打):先按下点,读不到链再退框左上角——从右下往左上拖时
+    /// 框的左上角可能落到另一扇窗口上,那棵树不是用户按下时指着的;按下点就是左上角时只读一次
+    static func chainProbePoints(forBox box: CGRect, pressedAt: CGPoint) -> [CGPoint] {
+        pressedAt == box.origin ? [pressedAt] : [pressedAt, box.origin]
     }
 
     /// 框内收什么(纯函数,单测直接打):与框相交且中心在框内的元素,按 (minY, minX) 排

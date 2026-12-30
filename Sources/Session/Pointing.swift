@@ -39,8 +39,10 @@ public enum PointingGesture: Sendable, Equatable {
     /// 单击一处(选择器,ADR-0050):钉「点 + 层级」——`level` 是悬停链上的下标(滚轮换过的算数;
     /// nil = 悬停没读到链,按没认出兜底)
     case select(point: CGPoint, level: Int?)
-    /// 按下拖出一个矩形(选择器,ADR-0057 决定 2):松手结算,一次钉住框内最多 9 个可操作元素
-    case selectBox(CGRect)
+    /// 按下拖出一个矩形(选择器,ADR-0057 决定 2):松手结算,一次钉住框内最多 9 个可操作元素。
+    /// `pressedAt` 是按下那一点(框的一个角):收元素时对它取链——从右下往左上拖时框的左上角
+    /// 可能落到另一扇窗口上,那棵树不是用户按下时指着的
+    case selectBox(box: CGRect, pressedAt: CGPoint)
     /// 一笔自由笔画,首尾自动闭合
     case lasso([CGPoint])
     /// 拖出的矩形(截图,ADR-0019 决策 4)
@@ -63,7 +65,7 @@ public enum PointingGesture: Sendable, Equatable {
         switch self {
         case .pin(let point), .select(let point, _): point
         case .lasso(let loop): LassoSampling.centroid(of: loop) ?? .zero
-        case .screenshot(let rect), .selectBox(let rect): CGPoint(x: rect.maxX, y: rect.maxY)
+        case .screenshot(let rect), .selectBox(let rect, _): CGPoint(x: rect.maxX, y: rect.maxY)
         case .screenshotWindow(let point): point
         }
     }

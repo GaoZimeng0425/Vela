@@ -319,16 +319,24 @@ struct CommonToolsTests {
         #expect(plain.ok && !plain.detail.contains("(按特征重找到)"))
     }
 
-    @Test("重找到的句柄:失败的回执不标注(没执行成功);坐标兜底那条的 target 也带标注")
+    @Test("重找到的句柄:失败的回执不标注(没执行成功);落到坐标点击的那条,回执里的标注跟到底")
     func refoundNoteOnlyOnSuccess() async {
         let log = Recorder()
-        var broken = FakeHandle(log: log, summary: "button「重找后的」", isTextInput: false)
-        broken.refoundByFingerprint = true
-        broken.pressOutcome = .unsupported
-        broken.frame = nil // 已不在屏幕上:失败路径
-        let reg = registry(log: log, elements: ["e1": broken])
+        var gone = FakeHandle(log: log, summary: "button「重找后的」", isTextInput: false)
+        gone.refoundByFingerprint = true
+        gone.pressOutcome = .unsupported
+        gone.frame = nil // 已不在屏幕上:失败路径
+        let reg = registry(log: log, elements: ["e1": gone])
         let result = await reg.execute(ToolCall(name: "click", args: ["ref": "e1"]))
         #expect(!result.ok && !result.detail.contains("(按特征重找到)"))
+        // 坐标兜底那条:press 不支持、元素还在屏幕上(frame 用默认值)→ 落到定向投递,回执里的 target 带标注
+        var stubborn = FakeHandle(log: log, summary: "button「重找后的」", isTextInput: false)
+        stubborn.refoundByFingerprint = true
+        stubborn.pressOutcome = .unsupported
+        let fallback = registry(log: log, elements: ["e1": stubborn])
+        let delivered = await fallback.execute(ToolCall(name: "click", args: ["ref": "e1"]))
+        #expect(delivered.ok && delivered.detail.contains("(按特征重找到)"))
+        #expect(log.all.contains("targeted:120,210:left")) // 真的走到了坐标点击(元素框中心),不是提前返回
     }
 
     @Test("重找到的句柄:scroll 与 type_text 的成功回执追加标注;聚焦失败等拒绝不标")

@@ -55,4 +55,16 @@ struct BoxSelectionTests {
         #expect(AXSnapshotter.boxCaught([far], in: box).isEmpty)
         #expect(AXSnapshotter.boxCaught([], in: box).isEmpty)
     }
+
+    @Test("取链点:先按下点,读不到链再退框左上角;从右下往左上拖时左上角可能落在别的窗口上;按下点就是左上角时只读一次")
+    func chainProbePointsPressFirst() {
+        // 往右下拖:按下点 = 框的左上角,只读这一个点
+        let rightDown = CGRect(x: 100, y: 100, width: 50, height: 30)
+        #expect(AXSnapshotter.chainProbePoints(forBox: rightDown, pressedAt: CGPoint(x: 100, y: 100))
+            == [CGPoint(x: 100, y: 100)])
+        // 从右下往左上拖:框的左上角 (40, 60) 可能落在另一扇窗口上,先读按下点 (100, 100)
+        let leftUp = CGRect(x: 40, y: 60, width: 60, height: 40)
+        #expect(AXSnapshotter.chainProbePoints(forBox: leftUp, pressedAt: CGPoint(x: 100, y: 100))
+            == [CGPoint(x: 100, y: 100), CGPoint(x: 40, y: 60)])
+    }
 }

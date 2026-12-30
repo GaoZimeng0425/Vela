@@ -207,7 +207,7 @@ struct PointingControllerTests {
         await controller.begin(.voice(owner: 1))
         surface.onToolbarTap?(.selector)
         surface.onGestureBegan?()
-        surface.onGesture?(.selectBox(CGRect(x: 10, y: 10, width: 260, height: 40)))
+        surface.onGesture?(.selectBox(box: CGRect(x: 10, y: 10, width: 260, height: 40), pressedAt: CGPoint(x: 10, y: 10)))
         await TestWaits.untilOnMain { reported.count == 2 }
         // 在途时不放占位记号;落定一次放两处,序号连号(1、2),记号锚各元素右下角不叠在一处
         #expect(surface.markerLog.map(\.ordinal) == [1, 2])
@@ -236,7 +236,7 @@ struct PointingControllerTests {
         await controller.begin(.draft(owner: 1))
         surface.onToolbarTap?(.selector)
         surface.onGestureBegan?()
-        surface.onGesture?(.selectBox(box))
+        surface.onGesture?(.selectBox(box: box, pressedAt: CGPoint(x: 10, y: 10)))
         await TestWaits.untilOnMain { reported.count == 1 }
         #expect(reported.first?.target == nil && reported.first?.point == CGPoint(x: 140, y: 30))
         #expect(surface.markerLog.map(\.ordinal) == [1]) // 一处记号
@@ -268,7 +268,7 @@ struct PointingControllerTests {
         await controller.begin(.voice(owner: 1))
         surface.onToolbarTap?(.selector)
         surface.onGestureBegan?()
-        surface.onGesture?(.selectBox(CGRect(x: 0, y: 0, width: 100, height: 40)))
+        surface.onGesture?(.selectBox(box: CGRect(x: 0, y: 0, width: 100, height: 40), pressedAt: CGPoint(x: 0, y: 0)))
         await TestWaits.untilOnMain { ordinals.count == 2 }
         surface.onGestureBegan?()
         surface.onGesture?(.select(point: CGPoint(x: 10, y: 60), level: 0)) // 混批:点选接着框选
@@ -276,6 +276,37 @@ struct PointingControllerTests {
         #expect(ordinals == [1, 2, 3]) // 连号不撞:框选两处 1、2,点选 3(占位记号 3 同号换掉)
         #expect(surface.markerLog.map(\.ordinal) == [1, 2, 3, 3]) // 点选在途的占位 3,落定同号换上
         _ = await controller.finish(owner: 1)
+    }
+
+    @Test("框选多处落定:报第一处的回调里这一批被作废,后面的处不放记号、不占号(不留无账的记号)")
+    func selectBoxStopsWhenBatchGoesMidway() async {
+        let first = PointedElement(ref: "e1", role: "AXButton", label: "甲", appName: "备忘录")
+        let second = PointedElement(ref: "e2", role: "AXButton", label: "乙", appName: "备忘录")
+        let surface = Surface()
+        let controller = make(surface, Keys(), resolve: Self.boxResolved([
+            ResolvedTarget(element: first, anchor: CGPoint(x: 50, y: 20)),
+            ResolvedTarget(element: second, anchor: CGPoint(x: 90, y: 20)),
+        ]))
+        var reported: [Int] = []
+        controller.onPointed = { [weak controller] _, ordinal, _ in
+            reported.append(ordinal)
+            controller?.cancelNow(owner: 1) // 报第一处时就作废这一批(同步,落定循环还没走完)
+        }
+        await controller.begin(.voice(owner: 1))
+        surface.onToolbarTap?(.selector)
+        surface.onGestureBegan?()
+        surface.onGesture?(.selectBox(box: CGRect(x: 0, y: 0, width: 100, height: 40), pressedAt: CGPoint(x: 0, y: 0)))
+        await TestWaits.untilOnMain { reported.count == 1 } // 落定循环是同步跑完的:看到第一处时整段已结束
+        #expect(reported == [1]) // 只报第一处
+        #expect(surface.markerLog.map(\.ordinal) == [1]) // 第二处不放记号(放了就是一根无账的记号)
+        // 不占号:序号计数跨批接着数,下一批的第一处是 2(第二处在批没了之后还发了号的话这里是 3)
+        await controller.begin(.voice(owner: 2))
+        surface.onToolbarTap?(.selector)
+        surface.onGestureBegan?()
+        surface.onGesture?(.select(point: CGPoint(x: 10, y: 60), level: 0))
+        await TestWaits.untilOnMain { reported.count == 2 }
+        #expect(reported == [1, 2])
+        _ = await controller.finish(owner: 2)
     }
 
     @Test("开批:工具栏按选项浮、工具键跟 enablesToolKeys 走,没装填。交出:卸下、作废手势、收起、停用;没指点就交空的")
