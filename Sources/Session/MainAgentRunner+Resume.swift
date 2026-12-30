@@ -4,7 +4,7 @@ import SessionCore
 
 // 切回旧对话(/resume,ADR-0032):把「重新开始」「切回」搁下的一场旧对话接回来,主 Agent 接着它记,当前这场照常搁下。
 // 切回时往接回来的那场里追加一条谱系记录(`vela/ledger-resume`):这场从此又是最新改动过的一场,重启接回的就是它。
-// 与「重新开始」、手动压缩排在同一条运行链上,占位同它们。
+// 与「重新开始」、手动压缩排在同一条运行链上,占位同它们。「从这里另开一条对话」(ADR-0059 第四批)也在这一节:分叉出一场再切过去。
 
 extension MainAgentRunner {
     /// 切回的结果。
@@ -97,4 +97,82 @@ extension MainAgentRunner {
 
     /// 「已切回 12月15日 14:30 的对话」里的时刻(本地时区)
     public nonisolated static func resumeTime(_ date: Date) -> String { MessageTime.stamp(date) }
+
+    // MARK: - 从这里另开一条对话(ADR-0059 第四批)
+
+    /// 另开的结果
+    public enum ForkOutcome: Sendable, Equatable {
+        /// 已切到新开的那场
+        case done
+        /// 有运行在跑,或重新开始 / 手动压缩 / 切回还没做完:没开
+        case busy
+        /// 当前没有这场对话,或找不到那一轮的收尾(旧缓存里的行、还没关的轮)
+        case notFound
+        /// 会话记录写不进盘:什么都没换
+        case notSaved
+    }
+
+    /// 从这里另开一条对话:以当前这场到那一轮为止的记录造一场新的对话,主 Agent 接着它记;原来那场原样留着,
+    /// `/resume` 里切得回(做法照 DSH 的 `forkAt`:在轮尾按序号分叉,再打开新那场;分叉或建不出新那场时原来的一场不动)。
+    /// 有运行在跑不做;判断之后当场占位,排进运行链(同切回、重新开始)
+    public func forkDialogue(afterReply seq: Int) async -> ForkOutcome {
+        guard !ledgerBusy else { return .busy }
+        resumePending = true
+        let work = enqueue { [weak self] () -> ForkOutcome in
+            guard let self else { return .notFound }
+            defer { self.resumePending = false }
+            return await self.branchDialogue(afterReply: seq)
+        }
+        onResumeClaimed?()
+        return await work.value
+    }
+
+    /// 那条回复之后的第一条关轮事件:分叉点(含边)。那一轮还没关的找不到
+    nonisolated static func turnEnd(afterReply seq: Int, in events: [SessionEvent]) -> SessionSeq? {
+        for event in events where event.seq.value >= seq {
+            if case .turnEnd = event.data { return event.seq }
+        }
+        return nil
+    }
+
+    /// 分叉、写盘、切过去。新的一场建不出来、或哪一场写不进盘,就什么都不换
+    private func branchDialogue(afterReply seq: Int) async -> ForkOutcome {
+        guard let source = session, let boundary = Self.turnEnd(afterReply: seq, in: source.snapshotEvents()) else { return .notFound }
+        guard let child = try? sessions.fork(source, boundary: boundary) else {
+            feed?.addNotice("没能另开一条对话:对话照旧接着")
+            return .notSaved
+        }
+        // 当前这场先写完盘再搁下;它写不进就什么都不换。分出来的那场建出来那一刻种子就落了盘,得连文件一起撤掉
+        do {
+            try await sessions.store.flush(source)
+        } catch {
+            await sessions.discard(child)
+            feed?.addNotice("没能写入会话记录,没有另开:对话照旧接着")
+            return .notSaved
+        }
+        // 新的那场也写完盘:/resume 的清单、重启接回都按盘上的算。写不进同样撤掉
+        do {
+            try await sessions.store.flush(child)
+        } catch {
+            await sessions.discard(child)
+            feed?.addNotice("没能写入会话记录,没有另开:对话照旧接着")
+            return .notSaved
+        }
+        do {
+            try child.append(.plugin(PluginRecord(type: VelaRecordType.ledgerFork.rawValue,
+                                                  data: .object(["forkedFrom": .string(source.id)]))))
+        } catch {
+            DebugLog.write("分叉的谱系记录没记上:\(error)")
+        }
+        // 从这里到接上新的这一场之间不能有等待(理由同重新开始):一等待,这期间收下的输入就写进正要搁下的旧的一场
+        feed?.reset()
+        let carried = inbox
+        adopt(child, backfill: .history)
+        if let carried, let childInbox = inbox { carryUnreadInputs(from: carried, to: childInbox) }
+        feed?.addNotice("已从这里另开一条对话;原来的那场在 /resume 里")
+        restorePreparingRows()
+        await sessions.retire(source)
+        if let inbox, hasQueued(inbox) { startRun(session: child, inbox: inbox) }
+        return .done
+    }
 }

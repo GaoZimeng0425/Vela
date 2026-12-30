@@ -125,6 +125,14 @@ public final class AgentSessions: Sendable {
         try store.create(Self.makeID(), meta: SessionHeaderMeta(vela: VelaSessionHeader(kind: kind, model: model, frontApp: frontApp, taskRun: taskRun)))
     }
 
+    /// 从一场对话到某一步为止的记录造一场新的对话(ADR-0059 第四批「从这里另开一条对话」):会话核心的分叉,
+    /// 补上这边的身份——也是一场对话、用同一个模型、记着从哪一场分出来(新的一场不替掉原来那场)
+    public func fork(_ source: SessionLog, boundary: SessionSeq) throws -> SessionLog {
+        try store.fork(.log(source), boundary: boundary,
+                       vela: VelaSessionHeader(kind: Self.dialogueKind, model: source.header.vela?.model),
+                       parent: source.id)
+    }
+
     /// 接回盘上已有的一场会话(启动恢复、切回旧对话都走这里):崩溃留下的收尾先补上,再把缓存里的投影装进格。
     /// 已经活着的那场原样交回
     public func open(_ id: SessionId) async throws -> SessionLog {
@@ -155,6 +163,18 @@ public final class AgentSessions: Sendable {
         }
         store.remove(session.id)
         await binding?.waitUntilClosed(session.id)
+    }
+
+    /// 一场建出来又不要了的会话(「从这里另开一条对话」没成,ADR-0059 第四批):从登记处拿掉、等写盘的句柄关掉,
+    /// 把它的文件、锁、投影缓存一并删掉。建出来那一刻种子就落了盘,只拿掉登记的话文件还在——`/resume` 的清单会多出
+    /// 一场没人开过的,重启还可能接回它。只对没人接过的会话用;聊过的那场要留着走 `retire`
+    public func discard(_ session: SessionLog) async {
+        store.remove(session.id)
+        await binding?.waitUntilClosed(session.id)
+        guard let root else { return }
+        for name in ["\(session.id).jsonl", "\(session.id).jsonl.lock", "session_projcache/sessions/\(session.id).json"] {
+            try? FileManager.default.removeItem(at: root.appendingPathComponent(name))
+        }
     }
 
     /// 一场会话的全部事件:活着的直接读,其余的冷读文件

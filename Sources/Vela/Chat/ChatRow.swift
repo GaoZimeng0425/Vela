@@ -117,6 +117,7 @@ struct ChatRow: View {
             if let again = actions.answerAgain { Button(action: again) { Label("再答一遍", systemImage: "arrow.clockwise") } }
             if let speak = actions.speak { Button(action: speak) { Label("朗读这条", systemImage: "speaker.wave.2") } }
             if let show = actions.showRecord { Button(action: show) { Label("在会话记录中查看", systemImage: "doc.text.magnifyingglass") } }
+            if let fork = actions.fork { Button(action: fork) { Label("从这里另开一条对话", systemImage: "arrow.triangle.branch") } }
         }
     }
 

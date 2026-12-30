@@ -359,11 +359,13 @@ public final class SessionStore: Sendable {
     /// 从一场活日志的精确前缀造一场独立的活子会话。`boundary` 是含边的源事件序号;省略取
     /// 源日志当前最后一条(空源分出空孩子)。开着的尾轮由 `forked` 原因的合成工具结果与
     /// step/turn 收尾关上;已关闭的步与轮原样保留。`inheritedEventCount` 只数复制的源事件,
-    /// 不含这些合成收尾。
+    /// 不含这些合成收尾。`vela`、`parent` 写进新会话的头:上层给它身份(是哪一类会话)、记它从哪一场分出来
     @discardableResult
     public func fork(_ source: SessionForkSource,
                      boundary: SessionSeq? = nil,
-                     childSessionId: SessionId? = nil) throws -> SessionLog {
+                     childSessionId: SessionId? = nil,
+                     vela: VelaSessionHeader? = nil,
+                     parent: SessionId? = nil) throws -> SessionLog {
         if let childSessionId, get(childSessionId) != nil {
             throw SessionForkError("session \"\(childSessionId)\" already exists", code: .sessionAlreadyExists)
         }
@@ -373,7 +375,7 @@ public final class SessionStore: Sendable {
         let seed = try resolved.map { try buildForkSeed(events, boundary: $0) } ?? []
         return try create(childSessionId,
                           seed: seed,
-                          meta: SessionHeaderMeta(cwd: liveSource.header.cwd, isSeeded: true),
+                          meta: SessionHeaderMeta(cwd: liveSource.header.cwd, parentSession: parent, isSeeded: true, vela: vela),
                           inheritedEventCount: SessionLogOffset(unvalidated: (resolved?.value ?? -1) + 1))
     }
 

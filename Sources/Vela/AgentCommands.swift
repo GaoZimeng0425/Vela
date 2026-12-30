@@ -121,6 +121,19 @@ final class AgentCommands {
         }
     }
 
+    /// 「从这里另开一条对话」(ADR-0059 第四批):在那一轮之后分叉出一场新的并切过去。成了、没写进盘的提示都在对话列表里;
+    /// 在跑时不做,提示先停止
+    func fork(afterReply seq: Int) async {
+        switch await main.forkDialogue(afterReply: seq) {
+        case .done, .notSaved:
+            break
+        case .busy:
+            status.show(.error("正在进行中,稍后再试"))
+        case .notFound:
+            status.show(.error("找不到这一轮,没有另开"))
+        }
+    }
+
     /// 一句告知:显示后转 idle,淡出期间保留文案
     private func notify(_ text: String) {
         status.show(.speaking(text: text))

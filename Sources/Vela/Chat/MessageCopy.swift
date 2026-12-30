@@ -37,18 +37,22 @@ struct ChatMessageActions {
     var speak: (@MainActor (String) -> Void)?
     /// 在访达中显示这场对话的会话记录
     var showRecord: (@MainActor () -> Void)?
+    /// 从这一轮之后另开一条对话(ADR-0059 第四批):参数是那条回复的事件序号,分叉点按它找
+    var fork: (@MainActor (Int) -> Void)?
 
     init(refill: (@MainActor (String) -> Void)? = nil, answerAgain: (@MainActor (String) -> Void)? = nil,
-         speak: (@MainActor (String) -> Void)? = nil, showRecord: (@MainActor () -> Void)? = nil) {
+         speak: (@MainActor (String) -> Void)? = nil, showRecord: (@MainActor () -> Void)? = nil,
+         fork: (@MainActor (Int) -> Void)? = nil) {
         self.refill = refill
         self.answerAgain = answerAgain
         self.speak = speak
         self.showRecord = showRecord
+        self.fork = fork
     }
 }
 
-/// 一条消息的动作:复制,加上接了的几样(填回输入框、再答一遍、朗读这条、在会话记录中查看,ADR-0059 第三批)。
-/// 按钮悬停才出,列表里最后一条写完的常显;正在写的回复、只带附件没打字的话不出。
+/// 一条消息的动作:复制,加上接了的几样(填回输入框、再答一遍、朗读这条、在会话记录中查看、从这里另开一条对话,
+/// ADR-0059 第三、四批)。按钮悬停才出,列表里最后一条写完的常显;正在写的回复、只带附件没打字的话不出。
 /// 整条消息的右键菜单与「⋯」里是同一份动作(`ChatRow` 接线)
 @MainActor
 struct MessageActions {
@@ -56,14 +60,15 @@ struct MessageActions {
     var pinned = false
     /// 写剪贴板的一步,可换;默认写 NSPasteboard.general
     var write: MessageClipboardWriter = MessageClipboard.write
-    /// 下面四样哪一路是 nil,菜单里就不出那一项(要的参数——原话、这一轮的那句——都已经绑进去了)
+    /// 下面五样哪一路是 nil,菜单里就不出那一项(要的参数——原话、这一轮的那句——都已经绑进去了)
     var refill: (@MainActor () -> Void)?
     var answerAgain: (@MainActor () -> Void)?
     var speak: (@MainActor () -> Void)?
     var showRecord: (@MainActor () -> Void)?
+    var fork: (@MainActor () -> Void)?
 
     /// 「⋯」出不出现:除了复制还有别的动作
-    var hasMore: Bool { refill != nil || answerAgain != nil || speak != nil || showRecord != nil }
+    var hasMore: Bool { refill != nil || answerAgain != nil || speak != nil || showRecord != nil || fork != nil }
 
     /// 按钮叠在附注那一行的外侧,上下各超出约 3 点(那一行连上面的 4pt 间距一共 18 点,
     /// 20 点的按钮居中叠上,超出的部分不进布局,相邻的内容不动)
@@ -82,6 +87,10 @@ struct MessageActions {
             actions.answerAgain = ask.flatMap { text in services?.answerAgain.map { handle in { @MainActor in handle(text) } } }
             actions.speak = services?.speak.map { handle in { @MainActor in handle(Self.speech(of: message.kind)) } }
             actions.showRecord = services?.showRecord
+            // 「从这里另开一条对话」只给跑完的一轮(带着合计、找得到事件序号的)最后那条回复
+            if message.turn != nil {
+                actions.fork = message.seq.flatMap { seq in services?.fork.map { handle in { @MainActor in handle(seq) } } }
+            }
             return actions
         case .user(let text, _):
             guard !text.isEmpty else { return nil }

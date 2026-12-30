@@ -67,9 +67,11 @@ public final class ChatFeed: ObservableObject {
         public let durationMs: Int64?
         /// 一轮的合计(ADR-0059 第二批):只在这一轮最后一条回复行上
         public let turn: TurnSummary?
+        /// 这一行来自哪条事件(ADR-0059 第四批「从这里另开一条对话」按它找分叉点);界面自己的行没有
+        public let seq: Int?
 
         init(id: Int, kind: Kind, mark: InputMark?, time: Date? = nil, attachments: [ChatAttachment] = [],
-             interrupted: Bool = false, durationMs: Int64? = nil, turn: TurnSummary? = nil) {
+             interrupted: Bool = false, durationMs: Int64? = nil, turn: TurnSummary? = nil, seq: Int? = nil) {
             self.attachments = attachments
             self.id = id
             self.kind = kind
@@ -78,6 +80,7 @@ public final class ChatFeed: ObservableObject {
             self.interrupted = interrupted
             self.durationMs = durationMs
             self.turn = turn
+            self.seq = seq
         }
 
         /// 界面自己的行
@@ -176,7 +179,7 @@ public final class ChatFeed: ObservableObject {
             if !hidden.contains(row.id), showsDividers || row.kind != .notice(Self.compactedDivider) {
                 next.append(Message(id: row.id, kind: row.kind, mark: mark(for: row), time: row.time.map(Self.date),
                                     attachments: row.attachments ?? [], interrupted: row.interrupted == true,
-                                    durationMs: row.durationMs, turn: row.turn))
+                                    durationMs: row.durationMs, turn: row.turn, seq: row.seq))
             }
             if let anchored = after.removeValue(forKey: row.id) { next += anchored.map { Message($0) } }
         }

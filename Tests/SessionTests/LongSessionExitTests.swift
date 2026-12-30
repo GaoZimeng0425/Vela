@@ -172,4 +172,66 @@ struct LongSessionExitTests {
         #expect(feed.messages.count == before + 1)
         #expect(Self.notices(feed).last == "没能写入会话记录,没有重新开始:对话照旧接着")
     }
+
+    @Test("从这里另开一条对话:以到那一轮为止的记录造一场新的并切过去;原来那场原样留着,/resume 里切得回(ADR-0059 第四批)")
+    func forkDialogueBranchesTheLedger() async throws {
+        let (sessions, root) = try tempSessions("fork-dialogue")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let feed = ChatFeed()
+        let model = LedgerScriptedModel([AssistantMessage(text: "答")])
+        let flow = Self.makeFlow(model, sessions: sessions, feed: feed)
+        await flow.run(typed: "第一句")
+        await flow.run(typed: "第二句")
+        let old = try #require(flow.session)
+        // 分叉点:第一轮那条回复(第一条回复事件)之后
+        let firstReply = try #require(old.snapshotEvents().first { if case .assistantMessage = $0.data { return true } else { return false } })
+        #expect(await flow.forkDialogue(afterReply: firstReply.seq.value) == .done)
+
+        let child = try #require(flow.session)
+        #expect(child.id != old.id)
+        #expect(child.header.vela?.kind == AgentSessions.dialogueKind) // 还是一场对话,/resume 的清单认得
+        #expect(child.header.parentSession == old.id)
+        #expect(child.userTexts == ["〔打字 · typed:第一句〕\n用户说:「第一句」"]) // 只带到第一轮
+        #expect(Self.notices(feed).last == "已从这里另开一条对话;原来的那场在 /resume 里")
+
+        // 新的一场接着记:下一次请求带着第一轮的旧账,没有第二轮
+        await flow.run(typed: "换个说法")
+        let request = try #require(model.requests.last)
+        #expect(request.items.contains(Self.typedEntry("第一句")))
+        #expect(!request.items.contains(Self.typedEntry("第二句")))
+
+        // 原来那场在 /resume 的清单里;切回去它原样还在(两句都在)
+        #expect(await flow.resumableConversations().map(\.id) == [old.id])
+        #expect(await flow.resume(old.id) == .done)
+        #expect(flow.session?.id == old.id)
+        #expect(flow.session?.userTexts.count == 2)
+        _ = try await sessions.store.flush(try #require(flow.session))
+        await sessions.retire(try #require(flow.session)) // 放开写盘句柄,临时目录才删得掉
+    }
+
+    @Test("另开一条对话时当前这场写不进盘:不换,分出来的那场连文件一起撤掉——/resume 里不多出一场,重启也不会接回它")
+    func forkDialogueWriteFailureDiscardsChild() async throws {
+        let (sessions, root) = try tempSessions("fork-fail")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let feed = ChatFeed()
+        let flow = Self.makeFlow(LedgerScriptedModel([AssistantMessage(text: "答")]), sessions: sessions, feed: feed)
+        await flow.run(typed: "第一句")
+        let session = try #require(flow.session)
+        _ = try await sessions.store.flush(session)
+        // 一条还没落盘的改动 + 文件改成只读:换场前的那次排空必然写不进(做法同「重新开始」那条)
+        try session.append(.plugin(PluginRecord(type: VelaRecordType.compactionAnomaly.rawValue,
+                                                data: .object(["note": .string("测试用")]))))
+        let file = root.appendingPathComponent("\(session.id).jsonl")
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: file.path)
+        let before = feed.messages.count
+        #expect(await flow.forkDialogue(afterReply: 0) == .notSaved)
+        #expect(flow.session?.id == session.id)
+        #expect(feed.messages.count == before + 1) // 只多了一行提示
+        #expect(Self.notices(feed).last == "没能写入会话记录,没有另开:对话照旧接着")
+        // 分出来的那场不在盘上:目录里只有当前这场
+        let files = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasSuffix(".jsonl") }
+        #expect(files == [file.lastPathComponent])
+        #expect(await flow.resumableConversations().isEmpty)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+    }
 }
