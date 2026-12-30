@@ -540,12 +540,13 @@ final class AppEnvironment: ObservableObject {
         todoStore.onCommit = { _ in Task { @MainActor in todoReminders.bookChanged() } }
         self.todoReminders = todoReminders
         let todoTools = TodoTools(store: todoStore, userInputs: { mainTools.userInputs() })
-        // 日程(ADR-0055):读系统日历、晨报与工具,开关在「日程」页;接线在 CalendarAssembly
-        let calendarParts = CalendarAssembly.make(todos: todoStore, notifications: SystemReminderCenter())
+        // 日程(ADR-0055):读系统日历、晨报与工具(看的两个、写的三个),开关在「日程」页;接线在 CalendarAssembly。
+        // 写的三个只认这一轮用户亲自说的话,与待办同一个来源
+        let calendarParts = CalendarAssembly.make(todos: todoStore, notifications: SystemReminderCenter(), userInputs: { mainTools.userInputs() })
         self.calendar = calendarParts.settings
         self.morningBrief = calendarParts.brief
         let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools, schedule: scheduleTools, todo: todoTools,
-                                                     calendar: calendarParts.tools)
+                                                     calendar: [calendarParts.tools, calendarParts.writes])
         let plugins = PluginMounting.live(hub: eventHub, secrets: secrets, keychain: configSecrets,
                                           permissions: permissionState) { [chatFeed] text in
             Task { @MainActor in chatFeed.addNotice(text) }
