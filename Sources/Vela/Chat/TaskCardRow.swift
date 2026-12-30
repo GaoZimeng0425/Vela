@@ -86,6 +86,8 @@ struct TaskCardRow: View {
             }
             TaskLeftoverLine(kinship: kinship, stop: actions.stop.map { stop in { stop(taskID) } })
             TaskKinshipCaption(text: kinship.dispatcherLine, hint: kinship.dispatcher?.fullName)
+            // 「来自待办 t5」:与「由「…」派出」同一档的小字,点不动(先例:不做互相跳转,ADR-0056 第 9 条)
+            TaskKinshipCaption(text: entry?.todoNumber.map { "来自待办 t\($0)" })
             TaskKinshipCaption(text: kinship.longChainLine)
             if offersApproval, let approvals = actions.approvals {
                 ApprovalBar(taskID: taskID, approvals: approvals)

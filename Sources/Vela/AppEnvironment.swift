@@ -133,6 +133,8 @@ final class AppEnvironment: ObservableObject {
     let todoReminders: TodoReminderCoordinator
     /// 待办交接的协调器(ADR-0056 第 10 条):看板的卡完成 / 失败 / 停止 → 待办自动勾掉或标「没办成」
     let todoHandoff: TodoHandoffCoordinator
+    /// 待办的账(`~/.vela/todos.json`):工具与面板读写同一份,写盘广播接在它上面
+    let todoStore: TodoFileStore
     /// 对话窗口(菜单栏项与全局热键开关)
     lazy var chatWindow: ChatWindowController = {
         let controller = ChatWindowController(
@@ -160,6 +162,18 @@ final class AppEnvironment: ObservableObject {
 
     /// 任务面板(菜单栏开关、换样式):干活 Agent 的任务卡单独放一处,能拖、能置顶、能关
     lazy var taskPanel: TaskPanelController = TaskPanelController(feed: chatFeed, actions: agents.taskActions)
+    /// 待办面板(菜单栏与自录热键开关,ADR-0056):看待办、点圈勾掉、「⋯」改与删、交给 Vela。
+    /// 默认关;上次开着的话启动时 `apply()` 照开
+    lazy var todoPanel: TodoPanelController = {
+        let controller = TodoPanelController(
+            store: todoStore, board: taskBoard,
+            handoffSend: { [weak self] text in self?.sendTyped(text) }, // 经对话发起,不由程序直接派(第 8 条)
+            settleAfterRestore: { [todoHandoff] id in todoHandoff.settleAfterRestore(itemID: id) })
+        // 账写了一次盘就重读(与到点提醒的重排同一条广播,第 6 条)
+        todoStore.addCommitObserver { [weak controller] _ in Task { @MainActor in controller?.refresh() } }
+        return controller
+    }()
+
     /// 对话窗口的语音输入按钮:收音走会话协调器,识别结果放进输入框;听写照记账(与热键同一本账)
     lazy var chatVoice: ChatVoiceInput = ChatVoiceInput(
         transcriber: transcriber, coordinator: coordinator,
@@ -538,6 +552,7 @@ final class AppEnvironment: ObservableObject {
         let todoReminders = TodoReminderCoordinator(store: todoStore, center: SystemReminderCenter(), defaults: .standard)
         todoStore.addCommitObserver { _ in Task { @MainActor in todoReminders.bookChanged() } }
         self.todoReminders = todoReminders
+        self.todoStore = todoStore
         // 待办交接的协调器(ADR-0056 第 10 条):看板重放完接上(在 AgentAssembly.start 里),
         // 卡完成 / 失败 / 停止 → 待办自动勾掉或标「没办成」,在对话里说一声(一行、不多开一轮)
         let todoHandoff = TodoHandoffCoordinator(store: todoStore, board: taskBoard, say: { [chatFeed] text in
@@ -772,6 +787,8 @@ final class AppEnvironment: ObservableObject {
         refreshHotkeyLabels()
         // 对话窗口热键:按下即开 / 关(不走按住判定;ADR-0021)
         ChatWindowHotkey.onToggle { [weak self] in self?.chatWindow.toggle() }
+        // 待办面板热键:同样按下即开关(ADR-0056 第 3 条;不设默认组合,录了才生效)
+        TodoPanelHotkey.onToggle { [weak self] in self?.todoPanel.settings.toggleOpen() }
     }
 
     /// 决策模型的客户端配置:名称与单次输出上限跟着所选模型走,思考强度、思考回传、保留式思考从偏好读(工单 10,ADR-0026 第 3、5 节)。
