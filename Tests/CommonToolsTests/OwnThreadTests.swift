@@ -4,7 +4,7 @@ import Testing
 import TestWaits
 @testable import CommonTools
 
-/// OwnThread:在一条自己的线程上跑一段取消不掉的同步活,带总时限,到点等的一方先走(ADR-0055 验收 5)。
+/// OwnThread:在一条自己的线程上跑一段取消不掉的同步活,带总时限,到点等的一方先走(ADR-0058 验收 5)。
 /// 不排共享线程池——池被占满时照常跑,是 AttachmentInterruptTests 的 imageLoadSurvivesExhaustedGlobalPool 在验收
 @Suite("OwnThread:自己的线程上跑同步活", .timeLimit(.minutes(1)))
 struct OwnThreadTests {
