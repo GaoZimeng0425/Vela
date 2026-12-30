@@ -109,6 +109,8 @@ public enum VelaRecordType: String, CaseIterable, Sendable {
     case ledgerRestart = "vela/ledger-restart"
     /// 切回旧对话的谱系
     case ledgerResume = "vela/ledger-resume"
+    /// 从这里另开一条对话的谱系(ADR-0059 第四批;记在新开的那场里,`forkedFrom` 是原来那场)
+    case ledgerFork = "vela/ledger-fork"
     /// 压缩映射降级的说明
     case compactionAnomaly = "vela/compaction-anomaly"
 }

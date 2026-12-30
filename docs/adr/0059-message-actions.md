@@ -196,9 +196,11 @@
 - **DSH 怎么做**:分叉挂在轮尾(`packages/client/ui-chat/src/client/chat/TurnTailNodeView.tsx` 的 `forkAt(data.seq)`);`apply.ts` 的 `forkAt` 找到 `end.seq` 等于它的那一轮,`ctx.uiWorkspace.forkSession(sessionId, …, { atSeq: seq })`,成了再 `openSession(childId)` 切到新那场;分叉失败原来那场不动(`packages/client/ui-chat/src/client/apply.ts`)。
 - **Vela 现在怎么做**:会话核心的分叉 `SessionStore.fork` 早就照 DSH 的 `session-data/data.ts` 实现了(ADR-0033 第 3.7 节),全仓没有调用方;「切回旧对话」(`MainAgentRunner+Resume.swift`)会把主 Agent 换到另一场上。
 - **照搬**:在轮尾按序号分叉、切到新那场、失败时原来那场不动。
-- **接线**:`SessionStore.fork` 加两个可选参数 `vela`、`parent`(新那场的身份与上一场,原来是裸的会话核心创建,`/resume` 的清单按「是一场对话」筛,不认它);`AgentSessions.fork(_:boundary:)` 包一层(还是一场对话、用同一个模型、记着上一场);运行器 `forkDialogue(afterReply:)`——分叉点是那条回复之后的第一条关轮事件(`turnEnd(afterReply:in:)`),然后照切回的路数走:新那场与当前这场都先写完盘(新那场不写完盘 `/resume` 与重启接回都找不到它),往新那场记一条谱系(`vela/ledger-resume`,键 `forkedFrom`),列表重置、主 Agent 接上它、收件口里没读的带过去,提示「已从这里另开一条对话;原来的那场在 /resume 里」,原来那场搁下(文件留着)。占位与切回共用(`resumePending`),在跑时答 busy;建不出新那场、写不进盘:什么都不换。界面:菜单项「从这里另开一条对话」只给跑完的一轮最后那条回复(带着合计、找得到事件序号的),`ChatFeed.Message` 多带事件的序号。
+- **接线**:`SessionStore.fork` 加两个可选参数 `vela`、`parent`(新那场的身份与上一场,原来是裸的会话核心创建,`/resume` 的清单按「是一场对话」筛,不认它);`AgentSessions.fork(_:boundary:)` 包一层(还是一场对话、用建场时头里的那个模型、记着上一场);运行器 `forkDialogue(afterReply:)`——分叉点是那条回复之后的第一条关轮事件(`turnEnd(afterReply:in:)`),然后照切回的路数走:当前这场与新那场都先写完盘(新那场不写完盘 `/resume` 与重启接回都找不到它),往新那场记一条谱系(新加的记录类型 `vela/ledger-fork`,键 `forkedFrom`;不借 `ledger-resume`,它的载荷形状是「resumed」),列表重置、主 Agent 接上它、收件口里没读的带过去,提示「已从这里另开一条对话;原来的那场在 /resume 里」,原来那场搁下(文件留着)。占位与切回共用(`resumePending`),在跑时答 busy;建不出新那场、写不进盘:什么都不换,分出来的那场用 `AgentSessions.discard` 连文件、锁、投影缓存一起撤掉——它建出来那一刻种子就落了盘,只摘登记会留一场没人开过的,`/resume` 多一场、重启还可能接回它(只读评审 2026-12-30 报的必须修,已修并补了回滚的测试)。界面:菜单项「从这里另开一条对话」只给跑完的一轮最后那条回复(带着合计、找得到事件序号的),`ChatFeed.Message` 多带事件的序号。
 - **有意不同**:没有。第一版只做「这轮之后另开一条」,不做「换个说法重问」(上面定的)。
 - **更简单的做法**:没有——分叉要会话核心造前缀,系统不提供。
-- **多少代码**:约 120 行(会话核心 4、会话层 7、运行器 60、界面与接线 30),加一条测试。
+- **多少代码**:约 150 行(会话核心 4、会话层 20、运行器 70、记录类型 2、界面与接线 30),加两条测试。
 
-测试:`LongSessionExitTests` 加一条(以到那一轮为止的记录造新的一场并切过去、下一句只带着第一轮的旧账、原来那场在 `/resume` 清单里且切回去原样还在)。界面与接线没写测试。
+测试:`LongSessionExitTests` 加两条(以到那一轮为止的记录造新的一场并切过去、下一句只带着第一轮的旧账、原来那场在 `/resume` 清单里且切回去原样还在;写不进盘时不换、分出来的那场连文件一起撤掉、`/resume` 里不多出一场)。界面与接线没写测试。
+
+评审(2026-12-30,只读,一轮,对着 ad56c41f):必须修一条,已修(上面)。留下的建议:分叉头里的模型是源会话建场那一刻的,中途换过模型的话记的是旧的——只是元数据,不影响请求。

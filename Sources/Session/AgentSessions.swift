@@ -165,6 +165,18 @@ public final class AgentSessions: Sendable {
         await binding?.waitUntilClosed(session.id)
     }
 
+    /// 一场建出来又不要了的会话(「从这里另开一条对话」没成,ADR-0059 第四批):从登记处拿掉、等写盘的句柄关掉,
+    /// 把它的文件、锁、投影缓存一并删掉。建出来那一刻种子就落了盘,只拿掉登记的话文件还在——`/resume` 的清单会多出
+    /// 一场没人开过的,重启还可能接回它。只对没人接过的会话用;聊过的那场要留着走 `retire`
+    public func discard(_ session: SessionLog) async {
+        store.remove(session.id)
+        await binding?.waitUntilClosed(session.id)
+        guard let root else { return }
+        for name in ["\(session.id).jsonl", "\(session.id).jsonl.lock", "session_projcache/sessions/\(session.id).json"] {
+            try? FileManager.default.removeItem(at: root.appendingPathComponent(name))
+        }
+    }
+
     /// 一场会话的全部事件:活着的直接读,其余的冷读文件
     public func events(of id: SessionId) async throws -> [SessionEvent] {
         if let live = store.get(id) { return live.snapshotEvents() }

@@ -142,24 +142,24 @@ extension MainAgentRunner {
             feed?.addNotice("没能另开一条对话:对话照旧接着")
             return .notSaved
         }
-        // 当前这场先写完盘再搁下;它写不进就什么都不换(新那场这时还没写过盘,撤掉不留文件)
+        // 当前这场先写完盘再搁下;它写不进就什么都不换。分出来的那场建出来那一刻种子就落了盘,得连文件一起撤掉
         do {
             try await sessions.store.flush(source)
         } catch {
-            sessions.store.remove(child.id)
+            await sessions.discard(child)
             feed?.addNotice("没能写入会话记录,没有另开:对话照旧接着")
             return .notSaved
         }
-        // 新的那场也写完盘:/resume 的清单、重启接回都按盘上的算。写不进就把它放下(文件若已写了一半,留给保留期清理)
+        // 新的那场也写完盘:/resume 的清单、重启接回都按盘上的算。写不进同样撤掉
         do {
             try await sessions.store.flush(child)
         } catch {
-            await sessions.retire(child)
+            await sessions.discard(child)
             feed?.addNotice("没能写入会话记录,没有另开:对话照旧接着")
             return .notSaved
         }
         do {
-            try child.append(.plugin(PluginRecord(type: VelaRecordType.ledgerResume.rawValue,
+            try child.append(.plugin(PluginRecord(type: VelaRecordType.ledgerFork.rawValue,
                                                   data: .object(["forkedFrom": .string(source.id)]))))
         } catch {
             DebugLog.write("分叉的谱系记录没记上:\(error)")
