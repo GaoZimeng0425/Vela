@@ -18,6 +18,8 @@ struct ChatView: View {
     let onSend: (String, [InputAttachment], DraftPointingBatch?) -> Void
     /// 审批卡上的放行、任务卡上的停止与读步骤全文(组装根接线;默认不出按钮)
     var taskActions: ChatTaskActions = .inert
+    /// 消息上复制以外的动作:填回输入框、再答一遍、朗读这条、在会话记录中查看(ADR-0059 第三批;窗口控制器接线,不给就只有复制)
+    var messageActions: ChatMessageActions?
     /// 输入框下方的权限档菜单(ADR-0025;组装根接线,不给就不出)
     var permissions: PermissionOptions?
     /// 输入框的「/ 与 $ 命令弹窗」(窗口控制器持有;不给就不出;接线在 ComposerMenuHookup)
@@ -203,9 +205,10 @@ struct ChatView: View {
     /// 跑着的时候这一轮末尾的那一行「进行中」。主 Agent 在等放行时也是它:要答的在审批卡上(ApprovalCover)
     private var runningIndicator: some View { TypingIndicator() }
 
-    /// 消息列表的一行。任务卡只拿自己那张卡的数据:别的卡变了,普通消息行与其他卡不跟着重算
+    /// 消息列表的一行。任务卡只拿自己那张卡的数据:别的卡变了,普通消息行与其他卡不跟着重算。
+    /// `ask` 是这一轮人说的那句:露在外面的行才有(「再答一遍」要把它再发一次),过程里的行不给
     @ViewBuilder
-    private func row(_ message: ChatFeed.Message) -> some View {
+    private func row(_ message: ChatFeed.Message, ask: String? = nil) -> some View {
         if case .task(let taskID) = message.kind {
             TaskCardRow(taskID: taskID, entry: feed.tasks[taskID], actions: taskActions, offersApproval: false,
                         kinship: TaskLineageCache.shared.kinship(taskID, in: feed.tasks),
@@ -217,7 +220,7 @@ struct ChatView: View {
             ChatRow(kind: message.kind, mark: message.mark, time: message.time, isDraft: message.id == feed.draftID,
                     interrupted: message.interrupted,
                     attachments: attachments(of: message),
-                    actions: MessageActions.forRow(message, isPinned: message.id == pinnedID),
+                    actions: MessageActions.forRow(message, isPinned: message.id == pinnedID, ask: ask, services: messageActions),
                     turn: message.turn, messageID: message.id, usageDetail: usageDetail)
                 .modifier(SentEntranceEffect(entrance: scrollScratch.glide.entrance, messageID: message.id))
                 .id(message.id)
@@ -275,7 +278,7 @@ struct ChatView: View {
                     }
                     if historyOpen(turn) { historyChunk(messages, openEnd: turn.isOpenEnd(at: index)) }
                 case .shown(let message):
-                    row(message)
+                    row(message, ask: turnInput(turn))
                 }
             }
         }
@@ -284,6 +287,12 @@ struct ChatView: View {
         .onChange(of: historyOpen(turn)) { _, open in
             if !open { historyClosed(of: turn) }
         }
+    }
+
+    /// 这一轮是人说的哪句话开的头(ADR-0059 第三批「再答一遍」把它再发一次):事件开的轮、找不着的为 nil
+    private func turnInput(_ turn: ChatTurns.Turn) -> String? {
+        guard case .user(let text, _)? = feed.messages.first(where: { $0.id == turn.firstID })?.kind else { return nil }
+        return text
     }
 
     private func historyOpen(_ turn: ChatTurns.Turn) -> Bool {

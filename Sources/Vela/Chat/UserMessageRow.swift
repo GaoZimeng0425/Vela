@@ -34,12 +34,18 @@ struct UserMessageRow: View {
                     }
                 }
                 .accessibilityElement(children: .combine) // 话与下面那一行念成一项
-                // 复制按钮挂在「念成一项」的范围外:读屏把它单独挪到、单独按,不并进消息里。
-                // 叠在行的外侧,上下各超出约 3 点,出与不出这一行的高度不变
+                // 复制按钮与「⋯」挂在「念成一项」的范围外:读屏把它们单独挪到、单独按,不并进消息里。
+                // 叠在行的外侧、标记与时间之前,上下各超出约 3 点,出与不出这一行的高度不变
                 .overlay(alignment: .bottomTrailing) {
                     if showsActions {
                         CopyActionButton { copy() }
-                            .offset(x: -(footnoteWidth + DesignTokens.Spacing.sm), y: MessageActions.overhang)
+                            .offset(x: -copyX, y: MessageActions.overhang)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if showsMore {
+                        MessageMoreMenu { messageMenu }
+                            .offset(x: -(copyX + ActivityMetrics.minHitHeight + DesignTokens.Spacing.xs), y: MessageActions.overhang)
                     }
                 }
             }
@@ -58,13 +64,29 @@ struct UserMessageRow: View {
         return actions.pinned || hovering
     }
 
+    /// 「⋯」出不出:动作亮着,而且除了复制还有别的(填回输入框、在会话记录中查看)
+    private var showsMore: Bool { showsActions && actions?.hasMore == true }
+
+    /// 复制按钮离附注那一行多远
+    private var copyX: CGFloat { footnoteWidth + DesignTokens.Spacing.sm }
+
     /// 用户的话只有原话纯文本(ADR-0059 第一批)
     private func copy() {
         guard let actions else { return }
         actions.write(text, nil)
     }
 
-    /// 话的气泡。右键它出系统菜单,里面是同一组动作(第一批只有复制);选中文字时照旧是系统的编辑菜单。
+    /// 这一条的菜单:复制,加上接了的填回输入框、在会话记录中查看(ADR-0059 第三批)。右键与「⋯」里是同一份
+    @ViewBuilder
+    private var messageMenu: some View {
+        Button { copy() } label: { Label("复制", systemImage: "doc.on.doc") }
+        if let actions {
+            if let refill = actions.refill { Button(action: refill) { Label("填回输入框", systemImage: "square.and.pencil") } }
+            if let show = actions.showRecord { Button(action: show) { Label("在会话记录中查看", systemImage: "doc.text.magnifyingglass") } }
+        }
+    }
+
+    /// 话的气泡。右键它出系统菜单,里面是这一条的全部动作;选中文字时照旧是系统的编辑菜单。
     /// 菜单挂在气泡上:只附了文件没打字的话没有气泡、也没有动作,不挂空的
     private var bubble: some View {
         Text(text)
@@ -74,8 +96,6 @@ struct UserMessageRow: View {
             .padding(.horizontal, ChatStyle.bubbleInset)
             .padding(.vertical, ChatStyle.bubbleVerticalInset)
             .background(ChatBubble(fill: SurfaceColors.fillActive))
-            .contextMenu {
-                Button { copy() } label: { Label("复制", systemImage: "doc.on.doc") }
-            }
+            .contextMenu { messageMenu }
     }
 }
