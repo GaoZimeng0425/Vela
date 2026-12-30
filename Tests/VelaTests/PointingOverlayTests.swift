@@ -3,6 +3,7 @@ import ScreenContext
 import Session
 import StatusSurface
 import Testing
+import TestWaits
 @testable import Vela
 
 /// 覆盖窗(ADR-0019 P2 第 2 条):坐标换算、手势判定、接管开关、屏幕插拔、会话外不建窗。
@@ -66,17 +67,51 @@ struct PointingOverlayTests {
         }
     }
 
+    /// 假全局鼠标监视(ADR-0057 评审必须修):记账装/拆次数,留着 handler 供测试喂点;
+    /// 测试永不装系统监视(测试进程跑在用户正在用的机器上)
+    @MainActor
+    private final class FakeMouseWatching {
+        /// 调过几次「装」(系统没装上的那次也算调过)
+        private(set) var installed = 0
+        private(set) var removed = 0
+        private(set) var handler: (@MainActor @Sendable (CGPoint) -> Void)?
+        private var token: NSObject?
+        /// 模拟系统装不上(全局监视回 nil)
+        var failsToInstall = false
+        var watching: GlobalMouseWatching {
+            GlobalMouseWatching(
+                install: { [self] handler in
+                    installed += 1
+                    guard !failsToInstall else { return nil } // 没装上:不留 handler、不记令牌
+                    self.handler = handler
+                    let token = NSObject()
+                    self.token = token
+                    return token
+                },
+                remove: { [self] token in
+                    guard let token = token as? NSObject, token === self.token else { return } // 拆错令牌不记(调用方保证不发生)
+                    removed += 1
+                    self.token = nil
+                })
+        }
+
+        /// 模拟系统回调(全局坐标,已在主线程)
+        func feed(_ location: CGPoint) { handler?(location) }
+    }
+
     /// 主屏(1512×982,origin 零点)+ 副屏(主屏右侧、下沿比主屏低 300)
     private static let primaryFrame = NSRect(x: 0, y: 0, width: 1512, height: 982)
     private static let secondaryFrame = NSRect(x: 1512, y: -300, width: 1920, height: 1080)
 
     private func makeOverlay(_ screenList: ScreenList, _ recorder: WindowRecorder,
-                             closeRecorder: WindowRecorder? = nil) -> PointingOverlay {
+                             closeRecorder: WindowRecorder? = nil,
+                             watching: FakeMouseWatching = FakeMouseWatching()) -> PointingOverlay {
         let fallback = WindowRecorder()
         return PointingOverlay(
             screens: { screenList.current },
             makeWindow: { recorder.make($0) },
-            makeCloseWindow: { (closeRecorder ?? fallback).make($0) })
+            makeCloseWindow: { (closeRecorder ?? fallback).make($0) },
+            globalMouseWatching: watching.watching)
     }
 
     // MARK: - 真窗属性
@@ -237,6 +272,107 @@ struct PointingOverlayTests {
     // MARK: - 接管开关
 
     // MARK: - 菜单提层级(ADR-0057 决定 1)
+
+    // MARK: - 全局鼠标监视(ADR-0057 评审必须修:菜单压住覆盖窗时 mouseMoved 到不了它,悬停靠监视喂)
+
+    @Test("全局监视:装填选择器时装恰好一次;换工具、卸装填、全收各拆一次;重复卸装填不重复拆")
+    func globalMouseFeedLifecycle() {
+        _ = NSApplication.shared
+        let watching = FakeMouseWatching()
+        let overlay = makeOverlay(ScreenList([FakeScreen(Self.primaryFrame)]), WindowRecorder(), watching: watching)
+        overlay.begin(owner: 1) // 开新批(tearAllDown):没装过,空拆
+        #expect(watching.installed == 0 && watching.removed == 0)
+
+        overlay.setLoaded(.selector)
+        #expect(watching.installed == 1 && watching.removed == 0) // 装了恰好一次
+        overlay.setLoaded(.selector) // 同工具再 setLoaded:不重复装(令牌已挂)
+        #expect(watching.installed == 1)
+
+        overlay.setLoaded(.lasso) // 换成别的工具:拆
+        #expect(watching.installed == 1 && watching.removed == 1)
+        overlay.setLoaded(.selector) // 再装填:再装一次
+        #expect(watching.installed == 2 && watching.removed == 1)
+
+        overlay.end() // 全收:拆
+        #expect(watching.installed == 2 && watching.removed == 2)
+
+        overlay.begin(owner: 2) // 新批再装填
+        overlay.setLoaded(.selector)
+        #expect(watching.installed == 3 && watching.removed == 2)
+        overlay.setLoaded(nil) // 卸装填:拆
+        #expect(watching.removed == 3)
+        overlay.setLoaded(nil) // 重复卸装填:不重复拆(令牌已置 nil)
+        #expect(watching.installed == 3 && watching.removed == 3)
+        overlay.end()
+    }
+
+    @Test("经喂入口的提/落:菜单上的点喂进来,读回菜单链各层到 102;挪回普通窗口落回 floating−1;没装填的回调直接丢")
+    func globalMouseFeedRaisesMenuLevel() async throws {
+        _ = NSApplication.shared
+        let watching = FakeMouseWatching()
+        let recorder = WindowRecorder()
+        let overlay = makeOverlay(ScreenList([FakeScreen(Self.primaryFrame)]), recorder, watching: watching)
+        let menuChain = ProbedChain(
+            frames: [CGRect(x: 10, y: 300, width: 120, height: 22), CGRect(x: 0, y: 0, width: 800, height: 600)],
+            roles: ["AXMenuItem", "AXMenu"], labels: ["拷贝", "编辑"],
+            defaultIndex: 0, windowFrame: nil, appName: "备忘录", topmostIsMenu: true)
+        let normalChain = ProbedChain(
+            frames: [CGRect(x: 10, y: 300, width: 40, height: 20), CGRect(x: 0, y: 0, width: 800, height: 600)],
+            roles: ["AXButton", "AXWindow"], labels: ["登录", "登录页"],
+            defaultIndex: 0, windowFrame: nil, appName: "备忘录")
+        overlay.begin(owner: 1)
+        overlay.setLoaded(.selector)
+        #expect(watching.installed == 1)
+        // 读链口直接接在视图上(makeLayer 的接线同款;换 overlay.hoverProbe 不会更新已建的视图)
+        let view = try #require(overlay.layerStates.first?.view)
+        view.hoverProbe = { _ in menuChain }
+        // 喂一个菜单上的点(AppKit 全局坐标,主屏内):读回菜单链 → 各层提到 102
+        watching.feed(CGPoint(x: 100, y: 700))
+        await TestWaits.untilOnMain { recorder.made.allSatisfy { $0.level == PointingOverlay.menuRaisedLevel } }
+        // 挪回普通窗口:读链口换成普通链,喂同一点 → 落回建窗层级
+        view.hoverProbe = { _ in normalChain }
+        watching.feed(CGPoint(x: 120, y: 700))
+        await TestWaits.untilOnMain { recorder.made.allSatisfy { $0.level == PointingOverlay.baseOverlayLevel } }
+        // 卸装填后喂:直接丢(不读链、不提层级)
+        overlay.setLoaded(nil)
+        view.hoverProbe = { _ in menuChain }
+        watching.feed(CGPoint(x: 130, y: 700))
+        try? await Task.sleep(for: .milliseconds(50)) // 给可能乱飞的结果一点时间(上限 50ms)
+        #expect(!overlay.menuRaised && recorder.made.allSatisfy { $0.level == PointingOverlay.baseOverlayLevel })
+        overlay.end()
+    }
+
+    @Test("全局监视的坐标换算(纯函数):主屏一例、副屏排在主屏左侧一例(x 为负);与 AppKit 路同一泉源")
+    func globalMouseLocationConversion() {
+        // 主屏整块高 982:AppKit (100, 700) → 屏幕点 (100, 282)
+        #expect(PointingOverlay.screenPoint(fromGlobalMouseLocation: CGPoint(x: 100, y: 700), primaryHeight: 982)
+            == CGPoint(x: 100, y: 282))
+        // 副屏排在主屏左侧:AppKit x 为负,屏幕点 x 同值(左上原点系里左侧屏 x 为负,合法)
+        #expect(PointingOverlay.screenPoint(fromGlobalMouseLocation: CGPoint(x: -500, y: 200), primaryHeight: 982)
+            == CGPoint(x: -500, y: 782))
+        // 与覆盖窗 tracking area 路的终点同一泉源(不是另一套换算)
+        #expect(PointingOverlay.screenPoint(fromGlobalMouseLocation: CGPoint(x: 10, y: 20), primaryHeight: 90)
+            == PointingOverlay.screenPoint(fromAppKit: CGPoint(x: 10, y: 20), primaryHeight: 90))
+    }
+
+    @Test("系统装不上监视(回 nil):不记令牌,卸装填不空拆;下一次装填选择器再试,装上了才有得拆")
+    func globalMouseFeedRetriesWhenInstallFails() {
+        _ = NSApplication.shared
+        let watching = FakeMouseWatching()
+        watching.failsToInstall = true
+        let overlay = makeOverlay(ScreenList([FakeScreen(Self.primaryFrame)]), WindowRecorder(), watching: watching)
+        overlay.begin(owner: 1)
+        overlay.setLoaded(.selector) // 调了「装」,系统没装上
+        #expect(watching.installed == 1 && watching.removed == 0)
+        overlay.setLoaded(nil) // 没有令牌:拆是空操作
+        #expect(watching.removed == 0)
+        watching.failsToInstall = false
+        overlay.setLoaded(.selector) // 再装填:再试一次,这次装上
+        #expect(watching.installed == 2)
+        overlay.setLoaded(nil)
+        #expect(watching.removed == 1) // 装上的那次拆了
+        overlay.end()
+    }
 
     @Test("菜单提层级:悬停读到菜单 → 各层提到弹出菜单之上;落回必须是建窗时的层级(不动别人的层级);幂等")
     func menuLevelRaiseAndDrop() throws {

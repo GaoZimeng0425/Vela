@@ -43,6 +43,8 @@ extension PointingOverlayPanel: OverlayWindowing {
 /// 全穿透——用户照常滚动、点击、切窗口;装填了才接管鼠标、指针变样(点一下是图钉,画一笔是圈选)。
 /// 任一批有装填、或屏上还有记号与笔迹时窗留着;全收(`end`)时窗口收走。绝不夺取键盘焦点(从不 makeKey)。
 /// 工具栏与装填状态机(`PointingLoader`)在组合方 `PointingSurface`,这里只管盖层、收手势、画笔迹与记号。
+/// 全局鼠标监视(ADR-0057 评审必须修:覆盖窗被菜单级窗口压住时收不到 mouseMoved)在 `PointingGlobalMouse.swift`
+
 @MainActor
 final class PointingOverlay {
     /// 手势做完才报(Esc、会话结束作废的不报)
@@ -60,6 +62,8 @@ final class PointingOverlay {
     private let makeWindow: @MainActor (NSRect) -> any OverlayWindowing
     /// 记号 x 小窗的建窗工厂(仿覆盖窗的 `makeWindow`:测试换假件,不开真窗)
     private let makeCloseWindow: @MainActor (NSRect) -> any OverlayWindowing
+    /// 全局鼠标监视(ADR-0057 评审必须修;测试换假件,默认系统)
+    private let globalMouseWatching: GlobalMouseWatching
     private var layers: [Layer] = []
     /// 屏上的记号,按序号放、同序号换掉(记号带归属:批收尾按归属清)
     private var markers: [Int: PointingMarker] = [:]
@@ -76,17 +80,21 @@ final class PointingOverlay {
     /// 覆盖窗正提在菜单之上(ADR-0057 决定 1):悬停读到菜单级窗口时为 true;
     /// 挪回普通窗口、菜单收起、清悬停、开新批都落回
     private(set) var menuRaised = false
+    /// 全局鼠标监视的令牌(nil = 没挂):只活在选择器装填期间
+    private var mouseMonitorToken: Any?
 
     init(
         screens: @escaping @MainActor () -> [NSScreen] = { NSScreen.screens },
         makeWindow: @escaping @MainActor (NSRect) -> any OverlayWindowing = { PointingOverlay.makeWindow(frame: $0) },
         makeCloseWindow: @escaping @MainActor (NSRect) -> any OverlayWindowing = {
             PointingMarkerClose.makeWindow(frame: $0, containing: MarkerCloseButton(frame: .zero))
-        }
+        },
+        globalMouseWatching: GlobalMouseWatching = .live
     ) {
         self.screens = screens
         self.makeWindow = makeWindow
         self.makeCloseWindow = makeCloseWindow
+        self.globalMouseWatching = globalMouseWatching
     }
 
     /// 测试与接线核对现状:现在每层覆盖窗的位置、穿透开关与内容视图。层在屏上 = 在这个清单里
@@ -138,9 +146,16 @@ final class PointingOverlay {
     }
 
     /// 装填变了:nil = 所有层全穿透、指针复原;有工具 = 所有层接管鼠标、指针变样。
-    /// 顺带重取屏幕清单(会话中途插拔显示器)。装填的不是选择器(或卸了)时,悬停的高亮与卡一并收
+    /// 顺带重取屏幕清单(会话中途插拔显示器)。装填的不是选择器(或卸了)时,悬停的高亮与卡一并收。
+    /// 全局鼠标监视跟着装填走:装填选择器才挂(菜单级窗口压住覆盖窗时 mouseMoved 到不了它,
+    /// 悬停靠全局监视喂,ADR-0057 评审必须修),换工具或卸下即拆
     func setLoaded(_ tool: PointingTool?) {
         loadedTool = tool
+        if tool == .selector {
+            startGlobalMouseFeed()
+        } else {
+            stopGlobalMouseFeed()
+        }
         if tool != .selector {
             for layer in layers { layer.view.clearHover() }
         }
@@ -224,6 +239,7 @@ final class PointingOverlay {
             layers.append(layer)
         }
         refrontCloseWindows() // 覆盖窗置前过了:x 小窗再置前一次,别被压住
+        applyMenuLevel() // 新建的层在建窗层级:提着层级时插拔显示器,新层也要提到菜单之上(评审建议)
         registerClickThrough()
     }
 
@@ -286,6 +302,7 @@ final class PointingOverlay {
         for window in closeWindows.values { window.orderOut() }
         closeWindows = [:]
         menuRaised = false // 层重建后都在建窗层级:提层级的状态一并复位
+        stopGlobalMouseFeed() // 全收与开新批都走这里:监视只活在意装填期间
         ClickThroughWindows.replace(with: [])
     }
 
@@ -321,17 +338,50 @@ final class PointingOverlay {
     /// `makeWindow` 与「落回」同一个泉源:落回就是它,不动别人的层级
     static let baseOverlayLevel = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
 
-    /// 菜单开着时提到的层级:弹出菜单(101)再高一级,主菜单栏(24)也在其下(Loupe 口径)。
+    /// 菜单开着时提到的层级:弹出菜单再高一级,主菜单栏也在其下(Loupe 口径)。
     /// 全仓第一次用菜单级:只有覆盖窗本体这几扇,记号 x 小窗不跟着提(被菜单压住是已接受的代价)
-    static let menuRaisedLevel = NSWindow.Level(rawValue: 101 + 1)
+    static let menuRaisedLevel = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
 
     /// 选择器悬停读到菜单级窗口(true)或挪回普通窗口 / 菜单收起 / 清悬停(false):各层覆盖窗
     /// 提到菜单之上或落回建窗时的层级。幂等(状态没变不重写);开新批重建层后状态复位
     func setMenuRaised(_ raised: Bool) {
         guard raised != menuRaised else { return }
         menuRaised = raised
-        let level = raised ? Self.menuRaisedLevel : Self.baseOverlayLevel
+        applyMenuLevel()
+    }
+
+    /// 把当前提/落状态写到每一层(syncLayers 重建层后无条件写一遍:新建的层都在建窗层级,
+    /// 提着层级时插拔显示器,新层不能落回建窗层级)
+    private func applyMenuLevel() {
+        let level = menuRaised ? Self.menuRaisedLevel : Self.baseOverlayLevel
         for layer in layers { layer.window.level = level }
+    }
+
+    // MARK: - 全局鼠标监视(ADR-0057 评审必须修)
+
+    /// 挂全局监视(只在意装填着选择器时):菜单级窗口压住覆盖窗时 `mouseMoved` 到不了它,
+    /// 悬停的入口在这里。已有令牌不重复装;系统没装上(回 nil)不记令牌,下一次装填再试
+    private func startGlobalMouseFeed() {
+        guard mouseMonitorToken == nil else { return }
+        mouseMonitorToken = globalMouseWatching.install { [weak self] location in
+            self?.feedGlobalHover(at: location)
+        }
+    }
+
+    /// 拆全局监视(换工具、卸装填、开新批、全收各走一次);令牌置 nil,重复拆是空操作
+    private func stopGlobalMouseFeed() {
+        guard let token = mouseMonitorToken else { return }
+        mouseMonitorToken = nil
+        globalMouseWatching.remove(token)
+    }
+
+    /// 全局监视喂进来的悬停点:先核选择器还装填着,再喂给指针所在屏的视图(全局事件没有
+    /// 视图归属)。坐标换算与覆盖窗的 tracking area 路同一泉源,见 `screenPoint(fromGlobalMouseLocation:)`
+    private func feedGlobalHover(at location: CGPoint) {
+        guard loadedTool == .selector, let height = Self.primaryHeight(of: screens()) else { return }
+        let point = Self.screenPoint(fromGlobalMouseLocation: location, primaryHeight: height)
+        guard let layer = layers.first(where: { $0.frame.contains(location) }) else { return }
+        layer.view.hoverMoved(to: point)
     }
 
     /// 主显示器整块高度(不是 visibleFrame):AppKit 坐标 ↔ 屏幕点换算的锚
@@ -371,6 +421,14 @@ final class PointingOverlay {
     /// 副屏在主屏上方时 AppKit y 是负的,换出来的屏幕点 y 大于主屏高度——这是对的
     static func screenPoint(fromAppKit point: CGPoint, primaryHeight: CGFloat) -> CGPoint {
         CGPoint(x: point.x, y: primaryHeight - point.y)
+    }
+
+    /// 全局鼠标监视事件的位置 → 屏幕点(ADR-0057 评审必须修)。`NSEvent.location`(全局监视)
+    /// 是「global display coordinates」= AppKit 全局坐标(底左原点、跨屏连续),与覆盖窗的
+    /// `mouseMoved` 路终点(`window.convertPoint(toScreen:)` 的产物)同一坐标系,
+    /// 换算同一个泉源 `screenPoint(fromAppKit:)`。纯函数,单测直接打
+    static func screenPoint(fromGlobalMouseLocation location: CGPoint, primaryHeight: CGFloat) -> CGPoint {
+        screenPoint(fromAppKit: location, primaryHeight: primaryHeight)
     }
 
     /// 反向换算:屏幕点 → AppKit 全局坐标(画记号时把屏幕点换回来)
