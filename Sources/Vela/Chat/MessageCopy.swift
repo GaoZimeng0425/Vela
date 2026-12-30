@@ -56,8 +56,8 @@ struct MessageActions {
     var pinned = false
     /// 写剪贴板的一步,可换;默认写 NSPasteboard.general
     var write: MessageClipboardWriter = MessageClipboard.write
-    /// 下面四样哪一路是 nil,菜单里就不出那一项
-    var refill: (@MainActor (String) -> Void)?
+    /// 下面四样哪一路是 nil,菜单里就不出那一项(要的参数——原话、这一轮的那句——都已经绑进去了)
+    var refill: (@MainActor () -> Void)?
     var answerAgain: (@MainActor () -> Void)?
     var speak: (@MainActor () -> Void)?
     var showRecord: (@MainActor () -> Void)?
