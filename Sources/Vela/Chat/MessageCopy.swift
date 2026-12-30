@@ -25,38 +25,111 @@ enum MessageClipboard {
     }
 }
 
-/// 一条消息的动作(第一批只有复制)。按钮悬停才出,列表里最后一条写完的常显;正在写的回复、
-/// 只带附件没打字的话不出。整条消息的右键菜单里是同一份动作(`ChatRow` 接线)。
+/// 一条消息上复制以外的动作(ADR-0059 第三批):处理都在窗口控制器与组装根,视图只接线。
+/// 哪一路没接(测试、界面预览),菜单里就不出那一项
+@MainActor
+struct ChatMessageActions {
+    /// 把这句话填回输入框(用户的话)
+    var refill: (@MainActor (String) -> Void)?
+    /// 把这一轮的原话再发一次(回复)
+    var answerAgain: (@MainActor (String) -> Void)?
+    /// 念这条回复(念的是去掉 Markdown 标记的那一句)
+    var speak: (@MainActor (String) -> Void)?
+    /// 在访达中显示这场对话的会话记录
+    var showRecord: (@MainActor () -> Void)?
+
+    init(refill: (@MainActor (String) -> Void)? = nil, answerAgain: (@MainActor (String) -> Void)? = nil,
+         speak: (@MainActor (String) -> Void)? = nil, showRecord: (@MainActor () -> Void)? = nil) {
+        self.refill = refill
+        self.answerAgain = answerAgain
+        self.speak = speak
+        self.showRecord = showRecord
+    }
+}
+
+/// 一条消息的动作:复制,加上接了的几样(填回输入框、再答一遍、朗读这条、在会话记录中查看,ADR-0059 第三批)。
+/// 按钮悬停才出,列表里最后一条写完的常显;正在写的回复、只带附件没打字的话不出。
+/// 整条消息的右键菜单与「⋯」里是同一份动作(`ChatRow` 接线)
 @MainActor
 struct MessageActions {
     /// 不等悬停就出:列表里最后一条写完的那条
     var pinned = false
     /// 写剪贴板的一步,可换;默认写 NSPasteboard.general
     var write: MessageClipboardWriter = MessageClipboard.write
+    /// 下面四样哪一路是 nil,菜单里就不出那一项
+    var refill: (@MainActor (String) -> Void)?
+    var answerAgain: (@MainActor () -> Void)?
+    var speak: (@MainActor () -> Void)?
+    var showRecord: (@MainActor () -> Void)?
+
+    /// 「⋯」出不出现:除了复制还有别的动作
+    var hasMore: Bool { refill != nil || answerAgain != nil || speak != nil || showRecord != nil }
 
     /// 按钮叠在附注那一行的外侧,上下各超出约 3 点(那一行连上面的 4pt 间距一共 18 点,
     /// 20 点的按钮居中叠上,超出的部分不进布局,相邻的内容不动)
     static let overhang: CGFloat = 3
 
     /// 这一行的动作给不给:人说的话(打了字的)与写完的回复给;正在写的回复(没时刻)、
-    /// 只带附件没打字的话、工具行、任务卡、提示行不给
-    static func forRow(_ message: ChatFeed.Message, isPinned: Bool) -> MessageActions? {
+    /// 只带附件没打字的话、工具行、任务卡、提示行不给。`ask` 是这一轮人说的那句(事件开的轮为 nil,
+    /// 「再答一遍」就不出);`services` 是接了的几路处理,不给就只有复制
+    static func forRow(_ message: ChatFeed.Message, isPinned: Bool, ask: String? = nil,
+                       services: ChatMessageActions? = nil) -> MessageActions? {
         switch message.kind {
         case .assistant:
             guard message.time != nil else { return nil }
-            return MessageActions(pinned: isPinned)
+            var actions = MessageActions(pinned: isPinned)
+            // 把这一轮的原话绑进去;没有原话就不出这一项
+            actions.answerAgain = ask.flatMap { text in services?.answerAgain.map { handle in { @MainActor in handle(text) } } }
+            actions.speak = services?.speak.map { handle in { @MainActor in handle(Self.speech(of: message.kind)) } }
+            actions.showRecord = services?.showRecord
+            return actions
         case .user(let text, _):
             guard !text.isEmpty else { return nil }
-            return MessageActions(pinned: isPinned)
+            var actions = MessageActions(pinned: isPinned)
+            actions.refill = services?.refill.map { handle in { @MainActor in handle(text) } }
+            actions.showRecord = services?.showRecord
+            return actions
         case .tool, .task, .notice, .eventLabel:
             return nil
         }
+    }
+
+    /// 朗读念的那一句:回复去掉 Markdown 标记;别的行念不出,是空串(接了也只会闭嘴)
+    private static func speech(of kind: ChatFeed.Kind) -> String {
+        guard case .assistant(let markdown) = kind else { return "" }
+        return SpeechText.plain(markdown)
     }
 
     /// 列表里最后一条写完的话:它的动作常显。正在写的那条(草稿,没时刻)不算,来源标签行(定时、Webhook 那一行,
     /// 有时刻但没有动作)也不算——落到它身上,真正最后一条消息的按钮就常显不出来
     static func pinnedID(in messages: [ChatFeed.Message], draftID: Int?) -> Int? {
         messages.last(where: { $0.time != nil && $0.id != draftID && forRow($0, isPinned: false) != nil })?.id
+    }
+}
+
+/// 念出来的那一句(ADR-0059 第三批「朗读这条」):回复的 Markdown 去掉标记——代码块整段不念,行内代码与链接只留文字,
+/// 强调符号、标题的井号、引用的尖括号、表格的竖线都去掉;换行念成句号(与收尾时念的那一句同一个办法)
+enum SpeechText {
+    static func plain(_ markdown: String) -> String {
+        // 次序有讲究:先整段的,再行内的
+        let rules: [(pattern: String, template: String)] = [
+            ("(?s)```.*?```", ""), // 代码块整段不念
+            ("`([^`]*)`", "$1"), // 行内代码只留内容
+            ("!?\\[([^]]*)\\]\\([^)]*\\)", "$1"), // 链接、图:只留文字(图的替代文字)
+            ("[*_~#>|]+", ""), // 强调、标题的井号、引用、表格的竖线
+            ("(?m)^\\s*-{3,}\\s*$", ""), // 分隔线
+        ]
+        var text = markdown
+        for rule in rules { text = replacing(rule.pattern, with: rule.template, in: text) }
+        return text.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "。")
+    }
+
+    private static func replacing(_ pattern: String, with template: String, in text: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+        return regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: template)
     }
 }
 
@@ -343,5 +416,29 @@ struct CodeBlockCopyButton: View {
         CopyActionButton(title: "复制代码", backing: SurfaceColors.fillActive) {
             MessageClipboard.write(code, MessageCopy.codeSnippet(code))
         }
+    }
+}
+
+/// 「⋯」(ADR-0059 第三批):行内规格的图标按钮,与复制按钮同一套规格,点了出这一条消息的菜单(系统的)。
+/// `items` 是菜单里的项,与右键菜单同一份;不进键盘焦点(理由同复制按钮)
+struct MessageMoreMenu<Items: View>: View {
+    @ViewBuilder let items: Items
+
+    var body: some View {
+        Menu {
+            items
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(DesignTokens.Typography.iconSm)
+                .foregroundStyle(SurfaceColors.secondaryText)
+                .frame(width: ActivityMetrics.minHitHeight, height: ActivityMetrics.minHitHeight)
+                .contentShape(Circle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(CapsuleButtonStyle())
+        .menuIndicator(.hidden)
+        .focusable(false)
+        .help("更多操作")
+        .accessibilityLabel("更多操作")
     }
 }

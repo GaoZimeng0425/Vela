@@ -45,7 +45,7 @@ struct ChatRow: View {
                     .font(DesignTokens.Typography.body)
                     .foregroundStyle(SurfaceColors.secondaryText))
         case .assistant(let text):
-            // 右键整条消息出系统菜单,里面是同一组动作;选中文字时照旧是系统的编辑菜单。正在写的回复没有动作,也不挂菜单
+            // 右键整条消息出系统菜单,里面是这一条的全部动作;选中文字时照旧是系统的编辑菜单。正在写的回复没有动作,也不挂菜单
             assistantBubble(
                 Markdown(text)
                     .markdownTheme(ChatStyle.replyTheme)
@@ -53,9 +53,7 @@ struct ChatRow: View {
                     .markdownImageProvider(NoImageProvider())
                     .markdownInlineImageProvider(NoInlineImageProvider())
                     .textSelection(.enabled))
-                .contextMenu {
-                    Button { copyMessage() } label: { Label("复制", systemImage: "doc.on.doc") }
-                }
+                .contextMenu { messageMenu }
         case .tool, .task:
             EmptyView() // 工具行与任务卡在列表那一层直接画(见 row(_:))
         case .eventLabel(let title, let source):
@@ -110,6 +108,21 @@ struct ChatRow: View {
         actions.write(payload.plain, payload.rich)
     }
 
+    /// 这一条的菜单:复制,加上接了的几样(ADR-0059 第三批)。右键与「⋯」里是同一份
+    @ViewBuilder
+    private var messageMenu: some View {
+        Button { copyMessage() } label: { Label("复制", systemImage: "doc.on.doc") }
+        if let actions {
+            if let refill = actions.refill { Button(action: refill) { Label("填回输入框", systemImage: "square.and.pencil") } }
+            if let again = actions.answerAgain { Button(action: again) { Label("再答一遍", systemImage: "arrow.clockwise") } }
+            if let speak = actions.speak { Button(action: speak) { Label("朗读这条", systemImage: "speaker.wave.2") } }
+            if let show = actions.showRecord { Button(action: show) { Label("在会话记录中查看", systemImage: "doc.text.magnifyingglass") } }
+        }
+    }
+
+    /// 「⋯」出不出:动作亮着(悬停或常显),而且除了复制还有别的
+    private var showsMore: Bool { showsActions && actions?.hasMore == true }
+
     /// 助手一侧的气泡:靠左,内容短就贴着内容,长了最宽到给对侧留出空当为止;时间在下面靠左,没写完先占着位置
     private func assistantBubble(_ content: some View) -> some View {
         HStack(alignment: .top, spacing: 0) {
@@ -128,18 +141,28 @@ struct ChatRow: View {
             Spacer(minLength: ChatStyle.sideGap)
         }
         .accessibilityElement(children: .combine)
-        // 本轮用量那一粒与复制按钮都挂在「念成一项」的范围外(overlay 在 combine 之后接,不属于里面):读屏把它们单独挪到、单独按。
-        // 都叠在行的外侧、附注那一行之后各隔 8pt(ADR-0059「动手前定下的几条」第 8 条:动作在时间与用量之后),
+        // 本轮用量那一粒、复制按钮与「⋯」都挂在「念成一项」的范围外(overlay 在 combine 之后接,不属于里面):读屏把它们单独挪到、单独按。
+        // 都叠在行的外侧、附注那一行之后依次隔开(ADR-0059「动手前定下的几条」第 8 条:动作在时间与用量之后),
         // 上下各超出约 3 点,出与不出这一行的高度不变
         .overlay(alignment: .bottomLeading) { usagePill }
         .overlay(alignment: .bottomLeading) {
             if showsActions {
                 CopyActionButton { copyMessage() }
-                    .offset(x: footnoteWidth + DesignTokens.Spacing.sm + (showsPill ? pillWidth + DesignTokens.Spacing.sm : 0),
-                            y: MessageActions.overhang)
+                    .offset(x: copyX, y: MessageActions.overhang)
+            }
+        }
+        .overlay(alignment: .bottomLeading) {
+            if showsMore {
+                MessageMoreMenu { messageMenu }
+                    .offset(x: copyX + ActivityMetrics.minHitHeight + DesignTokens.Spacing.xs, y: MessageActions.overhang)
             }
         }
         .onHover { hovering = $0 }
+    }
+
+    /// 复制按钮离附注那一行多远:隔 8pt,有本轮用量那一粒时再让开它
+    private var copyX: CGFloat {
+        footnoteWidth + DesignTokens.Spacing.sm + (showsPill ? pillWidth + DesignTokens.Spacing.sm : 0)
     }
 
     /// 本轮用量那一粒出不出现:写完的回复、这一轮带用量(ADR-0059 第二批b),亮法与复制按钮同一套——
