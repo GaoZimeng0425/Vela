@@ -6,7 +6,7 @@ import TestWaits
 @testable import ProcessRunner
 
 /// 真子进程(/bin/echo、/bin/sh、/bin/sleep):输出读回、超时后子进程确实被杀。几百毫秒内跑完;
-/// 占满全局线程池的回归用例(等待不排池、补杀不排池,ADR-0055)要几秒。
+/// 占满全局线程池的回归用例(等待不排池、宽限后的强制结束不排池,ADR-0058)要几秒。
 /// 「被杀」等内核的进程退出通知(kqueue NOTE_EXIT),不按时长睡;返回快慢是墙钟比较,只在 VELA_PERF_TESTS=1 时查
 @Suite(.timeLimit(.minutes(1)))
 struct SystemProcessTests {
@@ -128,7 +128,7 @@ struct SystemProcessTests {
         }
     }
 
-    // MARK: - 等待与读管道不占共享线程池、补杀计时不排池(ADR-0055 验收 1–4)
+    // MARK: - 等待与读管道不占共享线程池、宽限后强制结束的计时不排池(ADR-0058 验收 1–4)
 
     /// 占满全局池的占法(照 AttachmentInterruptTests 的写法):信号量挂住 64 个 utility 块,测试收尾放行
     private static func exhaustGlobalPool() -> DispatchSemaphore {
