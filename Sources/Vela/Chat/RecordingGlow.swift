@@ -17,7 +17,7 @@ struct GlowBlob {
     let opacity: Float
 }
 
-/// 录音时的光的几何与叠加(纯算法,测试直接算它;画法见 RecordingGlowMetal):
+/// 录音时的光的几何与叠加(纯算法,测试直接算它,不看像素;画法见 RecordingGlow):
 /// 五团不同颜色的光从左到右排开,各自左右游动、上下浮动、半径一涨一缩、明暗一喘一喘;整片随音量亮起来、升上去。
 /// 必须成立的不变量(测试守着):字的区域(上面 35% 高)说满了也染不深;没人说话时卡底一带留得住一层基础亮度;
 /// 每团左右一轮不超过 8 秒、最左到最右摆开不少于卡片宽的一成——再慢再小就看不出在动(2026-12-29 第一版就是这样被打回的)
@@ -83,9 +83,8 @@ enum GlowField {
         }
     }
 
-    /// 一点上叠出来的不透明度:每团按椭圆距离走 falloff。`point` 用卡片坐标(y 向下)。
-    /// 普通混合按透明合成(1 − Π(1−α));深色下发亮混合,各团是加在一起的,和就是它(封顶 1)。
-    /// 着色器里是同一条算式(RecordingGlowMetal),测试拿两边对
+    /// 一点上叠出来的不透明度:每团按椭圆距离走 falloff。`point` 是 Canvas 的坐标(y 向下)。
+    /// 普通混合按透明合成(1 − Π(1−α));深色下发亮混合,各团是加在一起的,和就是它(封顶 1)
     static func opacity(at point: CGPoint, size: CGSize, date: Date, energy: Float, additive: Bool) -> Float {
         let x = Float(point.x / size.width)
         let y = Float(1 - point.y / size.height)
@@ -104,36 +103,64 @@ enum GlowField {
     /// 最浓的时刻每团能到的不透明度(说满了、又正喘在最亮处)
     static var strongest: Float { peakOpacity * (1 + pulse) }
 
-    /// 浓淡沿半径的曲线 (1 − d²)²:中心平、边上软,到边上正好没了。着色器里按它逐个像素算
+    /// 浓淡沿半径的曲线 (1 − d²)²:中心平、边上软,到边上正好没了。每 0.125 取一点,点与点之间走直线——
+    /// 画的时候就是这几枚梯度停靠点,算出来的与画出来的是同一串数
+    static let falloff: [(d: Float, f: Float)] = (0...8).map { step in
+        let d = Float(step) / 8
+        return (d, (1 - d * d) * (1 - d * d))
+    }
+
     static func falloff(_ d: Float) -> Float {
-        guard d < 1 else { return 0 }
-        let kept = 1 - d * d
-        return kept * kept
+        guard d >= 0, d < falloff[falloff.count - 1].d else { return d < 0 ? 1 : 0 }
+        var lower = falloff[0]
+        for knot in falloff.dropFirst() {
+            guard d > knot.d else {
+                let span = knot.d - lower.d
+                return span > 0 ? lower.f + (knot.f - lower.f) * (d - lower.d) / span : lower.f
+            }
+            lower = knot
+        }
+        return 0
+    }
+
+    /// 画进 Canvas:每团一枚拉成椭圆的径向渐变——先把坐标平移到团的中心、横竖各缩放一道,再画一个单位圆,
+    /// 圆上的梯度停靠点就是 falloff 的那些点。深色下发亮混合,几团叠到哪里就亮到哪里,像光;浅色下普通混合
+    static func paint(into context: inout GraphicsContext, size: CGSize, date: Date, energy: Float, inks: [Color], additive: Bool) {
+        context.blendMode = additive ? .plusLighter : .normal
+        for blob in blobs(at: date, energy: energy) {
+            guard inks.indices.contains(blob.ink) else { continue }
+            let center = CGPoint(x: CGFloat(blob.x) * size.width, y: (1 - CGFloat(blob.y)) * size.height)
+            var holder = context
+            holder.translateBy(x: center.x, y: center.y)
+            holder.scaleBy(x: CGFloat(blob.rx) * size.width, y: CGFloat(blob.ry) * size.height)
+            // 停靠点 = 衰减 × 这团此刻的亮度,与 opacity(at:) 算的是同一串数
+            let ink = inks[blob.ink]
+            let stops = falloff.map {
+                Gradient.Stop(color: ink.opacity(Double($0.f * blob.opacity)), location: CGFloat($0.d))
+            }
+            let unit = Path(ellipseIn: CGRect(x: -1.001, y: -1.001, width: 2.002, height: 2.002))
+            holder.fill(unit, with: .radialGradient(Gradient(stops: stops), center: .zero, startRadius: 0, endRadius: 1))
+        }
     }
 }
 
 // MARK: - 视图
 
 /// 录音时的光(DESIGN.md「录音时的光」):录音中输入卡片的底上亮起一片五色的光,集中在卡的下沿一带、
-/// 铺开到大半张卡,最亮处在下面那一排按钮底下;五团各游各的,整片随音量亮起来、升上去。几何见 GlowField,画法见 RecordingGlowMetal。
-/// 每拍只换「画哪一刻、多亮」(节拍由 OnScreenBeat 报,窗口看不见就停);
+/// 铺开到大半张卡,最亮处在下面那一排按钮底下;五团各游各的,整片随音量亮起来、升上去。几何与画法见 GlowField。
+/// 画布一直在视图树里,每拍只换「画哪一刻、多亮」(节拍由 OnScreenBeat 报,窗口看不见就停);
 /// 系统开了「减少动态效果」就不走循环,只留一张静止的画布,停在没人说话时的浓淡——光表示的是状态,不是装饰。
-/// 着色器是第一次用时在后台编译的,编好之前这一张是空的、编好以后淡入(只有启动后的头一回会等上几十毫秒)。
 /// 裁进输入卡片的圆角,读屏不念
 struct RecordingGlow: View {
     /// 麦克风电平(0…1),每拍读一次
     var level: () -> Float
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
     /// 在不在视野里(滚出滚动视图就不走);不在滚动视图里时回调不来,初值按在算
     @State private var isInView = true
     /// 此刻的画面:游到哪、多亮
     @State private var frame = GlowFrame.resting
     @State private var energy = VoiceEnergy()
-    /// 着色器编好了没有
-    @State private var metal: GlowMetalState?
-    @State private var isShown = false
 
     /// 循环的节拍:每秒 30 帧,与扫光同一拍
     private static let frameInterval: TimeInterval = 1 / 30
@@ -142,29 +169,30 @@ struct RecordingGlow: View {
     private var animates: Bool { isInView && !reduceMotion }
 
     var body: some View {
-        Group {
-            if let metal {
-                RecordingGlowLayer(metal: metal,
-                                   time: animates ? frame.time : GlowFrame.resting.time,
-                                   energy: animates ? frame.energy : 0,
-                                   additive: colorScheme == .dark)
-            } else {
-                Color.clear
-            }
+        RecordingGlowCanvas(time: animates ? frame.time : GlowFrame.resting.time, energy: animates ? frame.energy : 0)
+            .clipShape(RaisedGlassCard.shape)
+            .accessibilityHidden(true)
+            .onScrollVisibilityChange(threshold: 0) { isInView = $0 }
+            .modifier(OnScreenBeat(interval: Self.frameInterval, isActive: animates) { date in
+                frame = GlowFrame(time: date, energy: energy.step(at: date, toward: level()))
+            })
+    }
+}
+
+/// 光的一帧:时间与电平都是给定的,只管画。它是 @State 上的值,不套在节拍器的内容里——
+/// 那样离屏渲染时(ImageRenderer、cacheDisplay)整张会画成一片饱和色,而监测窗口的那块系统视图又画不出来;
+/// 单独画它就是像素测试看到的与屏上相同的那张图
+struct RecordingGlowCanvas: View {
+    var time: Date
+    var energy: Float
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Canvas { context, size in
+            GlowField.paint(into: &context, size: size, date: time, energy: energy,
+                            inks: SurfaceColors.recordingGlow, additive: colorScheme == .dark)
         }
-        .opacity(isShown ? 1 : 0)
-        .stateChangeAnimation(value: isShown)
-        .clipShape(RaisedGlassCard.shape)
-        .accessibilityHidden(true)
-        .onScrollVisibilityChange(threshold: 0) { isInView = $0 }
-        .task {
-            metal = await GlowRenderer.prepare()
-            guard metal != nil else { return }
-            isShown = true
-        }
-        .modifier(OnScreenBeat(interval: Self.frameInterval, isActive: animates) { date in
-            frame = GlowFrame(time: date, energy: energy.step(at: date, toward: level()))
-        })
     }
 }
 
