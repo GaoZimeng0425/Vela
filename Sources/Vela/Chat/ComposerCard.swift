@@ -16,9 +16,11 @@ struct ComposerCard<V: VoiceInputSource>: View {
     /// 底排开着哪一张下拉单
     @Binding var openSelector: ComposerSelector?
     var approvals: TaskCardApprover?
+    /// 问人中心(ADR-0063):问卡盖着时同样发不出
+    var questions: QuestionCenter?
     /// 这一轮还在跑(发送按钮的悬停提示不一样)
     let isRunning: Bool
-    /// 审批卡盖着
+    /// 审批卡或问卡盖着
     let isCovered: Bool
     /// 麦克风电平(默认真麦克风),给卡底上的那片光
     var voiceLevel: () -> Float = { AudioLevelMeter.microphone.level }
@@ -93,8 +95,8 @@ struct ComposerCard<V: VoiceInputSource>: View {
     private func send() {
         let text = input.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend else { return }
-        // 有审批在等就不发。输入框盖着时本来收不到回车,这里管的是审批刚来、界面还没换过来的那一拍
-        guard approvals?.pending.isEmpty != false else { return }
+        // 席位上有卡(审批卡或问卡)就不发。输入框盖着时本来收不到回车,这里管的是卡刚来、界面还没换过来的那一拍
+        guard approvals?.pending.isEmpty != false, questions?.pending == nil else { return }
         // 指向的图随这条消息当附件发出(ADR-0049 第三轮真机反馈):排在用户选的文件后面,不占附件上限
         let attachments = input.attachments.map(\.attachment) + input.pointed.compactMap(\.attachment)
         let pointing = input.pointingBatch

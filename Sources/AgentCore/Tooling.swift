@@ -253,9 +253,17 @@ extension ToolResult {
     先看他说了什么;还要做就重新调用,会再问一次
     """)
 
+    /// 同一句规矩给问卡(ADR-0063):话先到、问卡没挂出来
+    public static let questionWithdrawn = ToolResult(effect: .refused, detail: """
+    未执行:要问用户时用户说了新的话,这个问题没有问出来。
+    先看他说了什么;还要问就重新调用
+    """)
+
     /// 同一步里有调用让了路之后,排在后面、还没执行的调用回的话
     public static let afterWithdrawal = ToolResult(effect: .refused, detail: "未执行:刚收到用户新的话,这一条没有执行;先看过再决定")
 
-    /// 是不是让路的那个结果。效果也要对:执行过的调用(如 MCP 报错原文)可能碰巧是同一段话
-    public var isApprovalWithdrawn: Bool { effect == .refused && detail == Self.approvalWithdrawn.detail }
+    /// 是不是让路的那个结果(放行卡或问卡)。效果也要对:执行过的调用(如 MCP 报错原文)可能碰巧是同一段话
+    public var isWithdrawn: Bool {
+        effect == .refused && (detail == Self.approvalWithdrawn.detail || detail == Self.questionWithdrawn.detail)
+    }
 }

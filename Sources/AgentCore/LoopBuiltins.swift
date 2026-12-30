@@ -64,7 +64,7 @@ public struct CallRule {
     public init(_ events: LoopEvents) {
         let withdrawal = Withdrawal()
         events.on("调用规则") { (event: ResultWillRecord) -> ResultEdit in
-            if event.result.isApprovalWithdrawn { withdrawal.inThisStep = true }
+            if event.result.isWithdrawn { withdrawal.inThisStep = true }
             return .noOpinion
         }
         events.on("调用规则") { (event: PlanCalls) -> CallPlan in
@@ -220,7 +220,7 @@ public final class SpinDetection: Sendable {
                     // 只有真的送进了执行器、效果又不是被拦的才算执行过
                     let ran = step.contains { $0.delivered && $0.result.effect != .refused }
                     // 让路的那一步不往上数:是用户插了话,不是 Agent 在空转
-                    let withdrawn = step.contains { $0.result.isApprovalWithdrawn }
+                    let withdrawn = step.contains { $0.result.isWithdrawn }
                     if ran { refused = 0 } else if !withdrawn { refused += 1 }
                 }
                 // 连续失败看整步:同一个工具失败两次、后面别的工具成功了,清零,不算

@@ -1,6 +1,8 @@
-# 交接:工具卡与问人面板(第 2–5 批)
+# 交接:工具卡与问人面板(第 3–5 批)
 
-2026-12-30。给在 Vela 仓库里接手的 agent。需求与分批在 `docs/roadmap.md` 第 9 节,第 1 批「审批卡只能按掉」已上线(ADR-0060,develop 36b12ae6);这份只写**怎么接着做**:代码地图、每批的规格与验收、流程与坑、待用户定的几处。写这份时逐个核过下面提到的文件与符号;行号会漂,按符号名找。
+2026-12-30写成,12-31 更新。给在 Vela 仓库里接手的 agent。需求与分批在 `docs/roadmap.md` 第 9 节:第 1 批「审批卡只能按掉」已上线(ADR-0060,develop 36b12ae6);第 1b 批「通用 toast」(ADR-0062,develop 369cafc4)与第 2 批「问用户的工具与问卡」(ADR-0063)**2026-12-31 也做完了**——第 3 节留着当规格与代码地图,已经对过的不再做,接着做第 4 节(工具卡)或第 5 节(手机)。这份只写**怎么接着做**:代码地图、每批的规格与验收、流程与坑、待用户定的几处。写这份时逐个核过下面提到的文件与符号;行号会漂,按符号名找。
+
+> 第 2 批实际做的与第 3 节写的有两处不同:①浮窗没有加「有问题等你答」这一形态,桌面提醒用 ADR-0062 的 toast(`ask_user` 声明 `toast: "想问你:{question}"`);②放行中心的接线名变了:`ApprovalCoverHookup` → `ComposerCoverHookup`、`WaitingApprovals` → `WaitingCover`(席位泛化,`CoveringCard` 枚举审批卡 / 问卡),`ToolResult.isApprovalWithdrawn` → `isWithdrawn`。新文件:`Sources/Session/QuestionCenter.swift`、`Sources/Session/AskUserTool.swift`、`Sources/Vela/Chat/QuestionCover.swift`、`Tests/SessionTests/AskUserTests.swift`。
 
 ## 0. 开工前必读与铁律
 

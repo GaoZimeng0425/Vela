@@ -22,6 +22,7 @@ final class PreviewSamples: ObservableObject {
     /// 任务卡上的停止要接了才出按钮;步骤全文读不出
     let taskActions = ChatTaskActions(approvals: nil, stop: { _ in }, stepDetail: { _, _ in nil })
     let approvals = TaskCardApprover(timeout: .seconds(86_400 * 365)) // 样例不过期
+    let questions = QuestionCenter(timeout: .seconds(86_400 * 365))
     let input = ChatInputModel()
     let voice: ChatVoiceInput
     /// 「录音中」的样例:自己的草稿,语音源直接摆在录音中(不占真麦克风、不留挂着的任务)
@@ -71,6 +72,16 @@ final class PreviewSamples: ObservableObject {
         async let first = approver.approve(request)
         async let second = approver.approve(request)
         _ = await (first, second)
+    }
+
+    /// 在问人中心挂一张多选的问卡(带推荐项),一直挂到这一页没了或点了
+    func askQuestion() async {
+        _ = try? await questions.ask(.init(
+            question: "周报发之前,要我先做哪几件?", options: [
+                .init(label: "整理本周的日程", description: "从日历里按天列出会议"),
+                .init(label: "汇总待办", description: "勾掉的和到期的各几条"),
+                .init(label: "只写草稿", description: "不碰别的"),
+            ], multiple: true, header: "周报", detail: "可以多选;不选就跳过", recommended: 0))
     }
 
     // MARK: - 任务

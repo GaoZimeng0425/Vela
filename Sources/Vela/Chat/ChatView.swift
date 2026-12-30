@@ -68,7 +68,7 @@ struct ChatView: View {
         .environment(\.attachmentGallery, gallery)
         .modifier(ComposerSelectorHookup(menu: $selectorMenu, permissions: permissions, modelInfo: modelInfo, input: input))
         .modifier(ComposerMenuHookup(model: composerMenu, permissionMenuOpen: permissions.map { _ in $selectorMenu.open.isOpen(.permission) }))
-        .modifier(ApprovalCoverHookup(approvals: taskActions.approvals, tasks: feed.tasks, voice: voice,
+        .modifier(ComposerCoverHookup(approvals: taskActions.approvals, questions: taskActions.questions, tasks: feed.tasks, voice: voice,
                                       parkedWords: { parkedWords() }, overhang: $coverOverhang) {
                 composerMenu?.close()
                 selectorMenu.open = nil
@@ -86,9 +86,9 @@ struct ChatView: View {
         // 计时归共享对象(TurnClockMonitor)管:它订阅列表自己 track,这里只读;窗口不开也照常量
     }
 
-    /// 卡挂着时还没读的用户的话(最近一句),给审批卡的提示行(ADR-0060:卡只能按掉):从消息列表倒着找
-    /// 第一条还标着「待处理」的用户的话,没有就 nil。包成闭包传给 ApprovalCoverHookup——
-    /// 只在审批卡真的挂着时才算,不在 body 每次刷新都遍历消息
+    /// 卡挂着时还没读的用户的话(最近一句),给卡的提示行(ADR-0060:卡只能按掉;审批卡与问卡共用):从消息列表倒着找
+    /// 第一条还标着「待处理」的用户的话,没有就 nil。包成闭包传给 ComposerCoverHookup——
+    /// 只在卡真的挂着时才算,不在 body 每次刷新都遍历消息
     private func parkedWords() -> String? {
         for message in feed.messages.reversed() {
             guard message.mark == .pending, case .user(let text, _) = message.kind else { continue }
@@ -357,17 +357,17 @@ struct ChatView: View {
 
     // MARK: - 输入卡片
 
-    /// 有审批在等时审批卡盖在它上面:它自己隐去(玻璃是半透明的,不隐去两张卡的字会搅在一起),不销毁——
-    /// 草稿、光标、录音都留着(正在录音时审批卡上另出一粒停止按钮,卡底亮着同一片光)
+    /// 席位上有卡(审批卡或问卡)时盖在它上面:它自己隐去(玻璃是半透明的,不隐去两张卡的字会搅在一起),不销毁——
+    /// 草稿、光标、录音都留着(正在录音时卡上另出一粒停止按钮,卡底亮着同一片光)
     private var inputCard: some View {
-        WaitingApprovals(approvals: taskActions.approvals) { waiting in
-            inputCard(isCovered: !waiting.isEmpty)
+        WaitingCover(approvals: taskActions.approvals, questions: taskActions.questions) { covering in
+            inputCard(isCovered: covering != nil)
         }
     }
 
     private func inputCard(isCovered: Bool) -> some View {
         ComposerCard(input: input, voice: voice, permissions: permissions, composerMenu: composerMenu, modelInfo: modelInfo,
-                     openSelector: $selectorMenu.open, approvals: taskActions.approvals,
+                     openSelector: $selectorMenu.open, approvals: taskActions.approvals, questions: taskActions.questions,
                      isRunning: feed.isRunning, isCovered: isCovered, onSend: onSend)
     }
 }

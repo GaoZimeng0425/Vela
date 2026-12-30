@@ -18,6 +18,8 @@ final class AgentAssembly {
     let main: MainAgentRunner
     /// 放行挂任务卡(干活 Agent 共用一个)
     let approvals: TaskCardApprover
+    /// 问用户的卡(ADR-0063):主 Agent 拿不准时盖住输入卡片
+    let questions: QuestionCenter
     let bridge: TaskFeedBridge
     /// 旧任务的步骤从会话记录里补内容:Mac 的卡与手机的卡共用这一份
     let backfill: TaskStepBackfill
@@ -62,6 +64,8 @@ final class AgentAssembly {
         let tools: MainAgentTools
         let workers: [WorkerAgentRunner]
         let approvals: TaskCardApprover
+        /// 问人中心(ADR-0063);不给就自己建一个没接线的(测试)
+        var questions: QuestionCenter?
         let sessions: AgentSessions
         /// MCP 这一路的接线(ADR-0018):任务收尾取这段时间的问题带进结果;nil = 不接(测试)
         var mcp: MCPMounting?
@@ -96,6 +100,7 @@ final class AgentAssembly {
         tools = parts.tools
         workers = parts.workers
         approvals = parts.approvals
+        questions = parts.questions ?? QuestionCenter()
         sessions = parts.sessions
         mcp = parts.mcp
         plugins = parts.plugins
@@ -183,11 +188,12 @@ final class AgentAssembly {
     }
 
     /// 主 Agent 在本机的工具目录:它自己那几个 + 定时工具(只给主 Agent,ADR-0046)+ 待办工具(只给主 Agent,ADR-0052)
-    /// + 日程工具(看的与写的,只给主 Agent,用户打开了「读取系统日历」才有,ADR-0055)+ 与干活 Agent 同一套执行工具(MCP 的由组装根接在后面)
+    /// + 日程工具(看的与写的,只给主 Agent,用户打开了「读取系统日历」才有,ADR-0055)+ 问用户(只给主 Agent,ADR-0063)
+    /// + 与干活 Agent 同一套执行工具(MCP 的由组装根接在后面)
     static func mainLocalTools(own: MainAgentTools, execution: any ToolExecuting,
                                schedule: (any ToolExecuting)? = nil, todo: (any ToolExecuting)? = nil,
-                               calendar: [any ToolExecuting] = []) -> any ToolExecuting {
-        CombinedTools([own] + (schedule.map { [$0] } ?? []) + (todo.map { [$0] } ?? []) + calendar + [execution])
+                               calendar: [any ToolExecuting] = [], ask: (any ToolExecuting)? = nil) -> any ToolExecuting {
+        CombinedTools([own] + (schedule.map { [$0] } ?? []) + (todo.map { [$0] } ?? []) + (ask.map { [$0] } ?? []) + calendar + [execution])
     }
 
     /// 主 Agent 的工具(能派的活取自路由表里的干活 Agent,4.5 第 7 条)。
@@ -282,7 +288,7 @@ final class AgentAssembly {
         archiver?.waitForPendingWrites(timeout: timeout) ?? true
     }
 
-    /// 任务卡上的手动操作(放行、停止、读步骤全文)
+    /// 任务卡、审批卡与问卡上的手动操作(放行、停止、读步骤全文)
     var taskActions: ChatTaskActions {
         ChatTaskActions(approvals: approvals, stop: { [weak self] taskID in self?.pool?.stopFromCard(taskID: taskID) },
                         stepDetail: { [sessions] journalID, callID in
@@ -295,7 +301,7 @@ final class AgentAssembly {
                         backfill: { [weak self] taskID in
                             guard let self, let card = board.card(taskID: taskID) else { return }
                             backfill.request(card)
-                        })
+                        }, questions: questions)
     }
 }
 

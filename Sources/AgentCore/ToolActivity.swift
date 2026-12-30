@@ -54,6 +54,7 @@ public enum ToolActivity {
         "schedule_list": ("查定时", []),
         "schedule_view": ("看定时", ["name"]),
         "schedule_edit": ("改定时", ["title", "name"]),
+        "ask_user": ("问用户", ["question"]),
     ]
 
     /// 动作按走到哪了变形时用的动词,只列与动作名不同的

@@ -4,37 +4,73 @@ import StatusSurface
 import SwiftUI
 import Transcriber
 
-/// 审批卡挂到对话窗口内容上的全部接线(ADR-0021 第 13 条):有审批在等时盖住输入卡片,答完收走。
+/// 席位上盖着输入卡片的那张卡(ADR-0063「席位泛化」):有审批在等的是审批卡,主 Agent 拿不准问用户的是问卡。
+/// 同一时刻只有一张:先审批后问卡。卡只能按掉、挂着时来的话攒着,两张卡同一条规矩(ADR-0060)
+enum CoveringCard {
+    case approval(TaskCardApprover.Pending)
+    case question(QuestionCenter.Pending)
+
+    /// 请求编号:换了一张就是一张新卡(滚动位置、「先不接点击」都从头来)
+    var requestID: String {
+        switch self {
+        case .approval(let card): card.requestID
+        case .question(let card): card.requestID
+        }
+    }
+
+    /// 读屏叫它什么
+    var label: String {
+        switch self {
+        case .approval: "审批卡"
+        case .question: "问卡"
+        }
+    }
+}
+
+/// 盖住输入卡片的那张卡挂到对话窗口内容上的全部接线(ADR-0021 第 13 条、ADR-0063):席位上有卡时盖住输入卡片,答完收走。
 /// 位置复用输入卡片报上来的那一份(ComposerCardAnchorKey),同两种下拉单;它盖在下拉单之上。
-/// ChatView 只留一处 `.modifier(ApprovalCoverHookup(...))`,另把输入卡片自己藏起来、给列表末尾留出卡高出来的那一截(见 ChatView.inputCard、coverOverhang)
-struct ApprovalCoverHookup<V: VoiceInputSource>: ViewModifier {
+/// ChatView 只留一处 `.modifier(ComposerCoverHookup(...))`,另把输入卡片自己藏起来、给列表末尾留出卡高出来的那一截(见 ChatView.inputCard、coverOverhang)
+struct ComposerCoverHookup<V: VoiceInputSource>: ViewModifier {
     let approvals: TaskCardApprover?
-    /// 各件任务的卡:卡上写清是哪一件在问
+    let questions: QuestionCenter?
+    /// 各件任务的卡:审批卡上写清是哪一件在问
     let tasks: [String: ChatFeed.TaskEntry]
-    /// 正在录音时来审批,录音那粒停止按钮跟着输入卡片隐去了:卡上接着出一粒
+    /// 正在录音时来了卡,录音那粒停止按钮跟着输入卡片隐去了:卡上接着出一粒
     let voice: V
     /// 麦克风电平(默认真麦克风),给卡底上的那片光
     var voiceLevel: () -> Float = { AudioLevelMeter.microphone.level }
     /// 卡挂着时还没读的用户的话(最近一句;nil = 没有):卡上写一行「等这张卡答了再读」。
-    /// 做成闭包是为了只在审批卡真的挂着时才算(ADR-0060:卡只能按掉)
+    /// 做成闭包是为了只在卡真的挂着时才算(ADR-0060:卡只能按掉)
     let parkedWords: () -> String?
     /// 卡比输入卡片高出多少,收走就是 0:列表末尾照它留空
     @Binding var overhang: CGFloat
-    /// 审批来了:从输入卡片弹出的下拉单先收起
+    /// 卡来了:从输入卡片弹出的下拉单先收起
     let closePopups: () -> Void
 
     func body(content: Content) -> some View {
         content.overlayPreferenceValue(ComposerCardAnchorKey.self) { card in
-            WaitingApprovals(approvals: approvals) { waiting in
-                if let approvals, let card, let current = waiting.first {
-                    ApprovalCoverLayer(card: card, overhang: $overhang) {
-                        ApprovalCover(current: current, othersWaiting: approvals.waitingCount - 1, asker: asker(of: current),
-                                      voice: voice, voiceLevel: voiceLevel, parked: parkedWords(), approvals: approvals)
-                            .id(current.requestID) // 换了一张就是一张新卡:滚动位置、「先不接点击」都从头来
-                    }
-                    .onAppear(perform: closePopups)
-                    .onDisappear { overhang = 0 }
+            WaitingCover(approvals: approvals, questions: questions) { covering in
+                if let card, let covering {
+                    ComposerCoverLayer(card: card, label: covering.label, overhang: $overhang) { cover(covering) }
+                        .onAppear(perform: closePopups)
+                        .onDisappear { overhang = 0 }
                 }
+            }
+        }
+    }
+
+    @ViewBuilder private func cover(_ covering: CoveringCard) -> some View {
+        switch covering {
+        case .approval(let current):
+            if let approvals {
+                ApprovalCover(current: current, othersWaiting: approvals.waitingCount - 1, asker: asker(of: current),
+                              voice: voice, voiceLevel: voiceLevel, parked: parkedWords(), approvals: approvals)
+                    .id(current.requestID)
+            }
+        case .question(let current):
+            if let questions {
+                QuestionCover(current: current, center: questions, voice: voice, voiceLevel: voiceLevel, parked: parkedWords())
+                    .id(current.requestID)
             }
         }
     }
@@ -45,30 +81,52 @@ struct ApprovalCoverHookup<V: VoiceInputSource>: ViewModifier {
     }
 }
 
-/// 观察放行中心,把在等的那几件(最早的在前)交给内容;没接放行中心的装配就是一件都没有
-struct WaitingApprovals<Content: View>: View {
+/// 观察放行中心与问人中心,把席位上那张卡交给内容:有审批先给审批卡,没有再看问卡;两个都没接就是没有卡。
+/// 装配(接了哪几个中心)定了之后 `content` 只在一处被调——卡来、卡走都是同一处换参数,底下的输入卡片是同一张:
+/// 不然分支一切换它就被重建,「刚揭开不接点击」的计时、光标与焦点的记忆、正在组字的草稿都丢了
+struct WaitingCover<Content: View>: View {
     let approvals: TaskCardApprover?
-    @ViewBuilder let content: ([TaskCardApprover.Pending]) -> Content
+    let questions: QuestionCenter?
+    @ViewBuilder let content: (CoveringCard?) -> Content
 
     var body: some View {
-        if let approvals {
-            Observed(approvals: approvals, content: content)
-        } else {
-            content([])
+        switch (approvals, questions) {
+        case let (approvals?, questions?): Watching(approvals: approvals, questions: questions, content: content)
+        case let (approvals?, nil): OnlyApprovals(approvals: approvals, content: content)
+        case let (nil, questions?): OnlyQuestions(questions: questions, content: content)
+        case (nil, nil): content(nil)
         }
     }
 
-    private struct Observed: View {
+    private struct Watching: View {
         @ObservedObject var approvals: TaskCardApprover
-        let content: ([TaskCardApprover.Pending]) -> Content
+        @ObservedObject var questions: QuestionCenter
+        let content: (CoveringCard?) -> Content
 
-        var body: some View { content(approvals.pending) }
+        var body: some View {
+            content(approvals.pending.first.map(CoveringCard.approval) ?? questions.pending.map(CoveringCard.question))
+        }
+    }
+
+    private struct OnlyApprovals: View {
+        @ObservedObject var approvals: TaskCardApprover
+        let content: (CoveringCard?) -> Content
+
+        var body: some View { content(approvals.pending.first.map(CoveringCard.approval)) }
+    }
+
+    private struct OnlyQuestions: View {
+        @ObservedObject var questions: QuestionCenter
+        let content: (CoveringCard?) -> Content
+
+        var body: some View { content(questions.pending.map(CoveringCard.question)) }
     }
 }
 
-/// 审批卡摆在哪:左右边、底边与输入卡片对齐,至少和它一样高,内容多就往上长;离窗口顶边留的空同下拉单(ComposerPopup.room)
-private struct ApprovalCoverLayer<Cover: View>: View {
+/// 卡摆在哪:左右边、底边与输入卡片对齐,至少和它一样高,内容多就往上长;离窗口顶边留的空同下拉单(ComposerPopup.room)
+private struct ComposerCoverLayer<Cover: View>: View {
     let card: Anchor<CGRect>
+    let label: String
     @Binding var overhang: CGFloat
     @ViewBuilder let cover: Cover
 
@@ -82,7 +140,7 @@ private struct ApprovalCoverLayer<Cover: View>: View {
                 .modifier(RaisedGlassCard())
                 .contentShape(RaisedGlassCard.shape) // 整张卡接住点击:空白处点下去不落到底下的消息上
                 .accessibilityElement(children: .contain)
-                .accessibilityLabel("审批卡")
+                .accessibilityLabel(label)
                 .frame(width: frame.width)
                 .padding(.leading, frame.minX)
                 .padding(.bottom, proxy.size.height - frame.maxY)
@@ -149,8 +207,8 @@ private struct ApprovalCover<V: VoiceInputSource>: View {
 }
 
 /// 卡挂着时用户又说了话的那行提示(ADR-0060:卡只能按掉,话攒着等卡答完再读):写明他说的没被丢掉,
-/// 只是还没轮到。同一套灰与字号照卡头「还有 N 件在等」;一行放不下截尾,悬停看全说的是什么
-private struct ParkedWordsNote: View {
+/// 只是还没轮到。同一套灰与字号照卡头「还有 N 件在等」;一行放不下截尾,悬停看全说的是什么。审批卡与问卡共用
+struct ParkedWordsNote: View {
     let text: String
 
     var body: some View {

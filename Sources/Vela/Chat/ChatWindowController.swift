@@ -92,8 +92,8 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         composerMenu.togglePin = { [pin] in pin.toggle() }
         input.notice = { [feed] text in feed.addNotice(text) }
         // 大图开着时草稿看不见:拖放、粘贴都不往里加
-        input.canAccept = { [approvals = taskActions.approvals, weak viewer] in
-            approvals?.pending.isEmpty != false && viewer?.isPresented != true
+        input.canAccept = { [actions = taskActions, weak viewer] in
+            !actions.covered && viewer?.isPresented != true
         }
         input.pickFiles = { [weak self] in self?.pickAttachments() }
         input.nextPointingOwner = nextOwner // 第一次为草稿装填时领(ADR-0049)
@@ -114,12 +114,18 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
 
     private func wireViewer() {
         viewer.yieldEscape = { [weak self] in self?.yieldEscape($0) }
-        viewer.canOpen = { [approvals = taskActions.approvals] in approvals?.pending.isEmpty != false }
-        // 来审批:立刻收起大图让出审批卡
-        taskActions.approvals?.$pending
-            .filter { !$0.isEmpty }
-            .sink { [weak viewer] _ in MainActor.assumeIsolated { viewer?.dismissNow() } }
-            .store(in: &viewerWatches)
+        viewer.canOpen = { [actions = taskActions] in !actions.covered }
+        // 席位上来了卡(审批卡或问卡):立刻收起大图让出位置
+        let coverings: [AnyPublisher<Bool, Never>] = [
+            taskActions.approvals?.$pending.map { !$0.isEmpty }.eraseToAnyPublisher(),
+            taskActions.questions?.$pending.map { $0 != nil }.eraseToAnyPublisher(),
+        ].compactMap { $0 }
+        for covering in coverings {
+            covering
+                .filter { $0 }
+                .sink { [weak viewer] _ in MainActor.assumeIsolated { viewer?.dismissNow() } }
+                .store(in: &viewerWatches)
+        }
         // 切换对话、重新开始:原位没了,大图淡出。值在改之前发出来,下一拍再看
         feed.$messages
             .sink { [weak self] _ in Task { @MainActor in self?.closeStaleViewer() } }
