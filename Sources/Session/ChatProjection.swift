@@ -267,7 +267,7 @@ public struct ChatProjection: SessionProjectionWiring {
             }
             if let usage = data.usage { next.latestUsage = SessionRequestAssembly.usage(usage) }
             // 这一轮的账:用量、模型、思考强度累进去,记下最后一条回复行
-            next.openTurn?.record(usage: data.usage.map(SessionRequestAssembly.usage), model: data.message.source.model,
+            next.openTurn?.record(usage: data.usage.map { SessionRequestAssembly.usage($0) }, model: data.message.source.model,
                                   effort: next.latestEffort, replyRowID: replyRowID)
             return next
         case .compactionSummary(let data):

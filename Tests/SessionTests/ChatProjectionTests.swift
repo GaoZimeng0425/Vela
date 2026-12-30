@@ -456,7 +456,7 @@ struct ChatProjectionTests {
             turn: 1, step: 1,
             message: SessionCore.AssistantMessage(id: UUID().uuidString, content: [.text(TextBlock(text: "先打开"))],
                                                   source: ModelMessageSource(provider: "p", model: "m")),
-            stream: [], usage: SessionRequestAssembly.usage(Self.usage(8)), interrupted: true), surfaceOp: .append))
+            stream: [], usage: SessionRequestAssembly.usage(Self.usage(8)), interrupted: true)), surfaceOp: .append)
         try script.put(.turnEnd(TurnEndData(turn: 1, reason: .interrupted)))
         let row = try #require(script.state.rows.last)
         #expect(row.kind == .assistant("先打开"))
