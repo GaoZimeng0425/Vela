@@ -244,6 +244,32 @@ struct PhoneConversationSourceTests {
         #expect(times == [Int64((shown.timeIntervalSince1970 * 1_000).rounded()), 0] && times[0] > 1_700_000_000_000)
     }
 
+    @Test("跑完的一轮,最后那条回复带这一轮的用量:输入输出照数,缓存与思考有才带,另有次数、模型与强度;没报用量的回复不带(ADR-0059 第五批)")
+    func turnUsageOnLastReply() async throws {
+        let rig = try Rig()
+        try rig.splice(id: "e1", text: Rig.phoneSaid("e1", "几点了")) // 先有一句排队的话,再开轮
+        try rig.session.append(.turnStart(TurnStartData(turn: 1))) // 开轮、关轮不进对话面,不带 surfaceOp
+        try rig.session.append(.assistantMessage(AssistantMessageData(
+            turn: 1, step: 1,
+            message: SessionCore.AssistantMessage(id: "r1", content: [.text(TextBlock(text: "好的"))],
+                                                  source: ModelMessageSource(provider: "p", model: "glm")),
+            stream: [], usage: SessionRequestAssembly.usage(AgentCore.TokenUsage(input: 86_000, output: 3_200, cachedInput: 72_000)))),
+        surfaceOp: .append)
+        try rig.session.append(.turnEnd(TurnEndData(turn: 1, reason: .completed)))
+        // 等到关轮也入账(合计挂在关轮那一刻)
+        #expect(await TestWaits.untilOnMain { rig.feed.messages.last?.kind == .assistant("好的") && rig.feed.messages.last?.turn != nil })
+        let usage = try #require(rig.source.snapshot().rows.last).assistant
+        #expect(usage.hasUsage)
+        #expect(usage.usage.input == 86_000 && usage.usage.output == 3_200 && usage.usage.cachedInput == 72_000)
+        #expect(!usage.usage.hasReasoningOutput && usage.usage.calls == 1 && usage.usage.retries == 0)
+        #expect(usage.usage.model == "glm" && usage.usage.effort.isEmpty)
+        // 夹具的回复不带用量、也没开轮(另起一场):这一行就没有用量
+        let bare = try Rig()
+        try bare.reply("没有用量的")
+        #expect(await TestWaits.untilOnMain { bare.feed.messages.contains { $0.kind == .assistant("没有用量的") } })
+        #expect(try #require(bare.source.snapshot().rows.last).assistant.hasUsage == false)
+    }
+
     @Test("缩略图编号:只认此刻列表里的行带的;换一场对话就不认了,编号里看不出文件名")
     func thumbnailIDs() async throws {
         let sandbox = try AttachmentSandbox()

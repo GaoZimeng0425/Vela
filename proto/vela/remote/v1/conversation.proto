@@ -160,6 +160,21 @@ message UserInput {
 
 message AssistantReply {
   string markdown = 1;
+  // 这一轮的用量(ADR-0059 第五批):只在跑完的那一轮、最后那条回复上带;还在写的、没报用量的没有
+  TurnUsage usage = 2;
+}
+
+// 跑完的一轮合起来的 token 用量(与 Mac 回复下面那一粒「输入 86K · 输出 3K」是同一份数)
+message TurnUsage {
+  int64 input = 1;   // 输入,含缓存命中的部分
+  int64 output = 2;
+  optional int64 cached_input = 3;     // 输入里命中缓存的;模型没报就没有
+  optional int64 reasoning_output = 4; // 输出里是思考的;模型没报就没有
+  int32 calls = 5;    // 这一轮请求了几次
+  int32 retries = 6;  // 其中重试了几次
+  optional int64 duration_ms = 7;  // 这一轮从开到收尾的毫秒;算不出就没有
+  string model = 8;   // 模型名;账上没记就是空
+  string effort = 9;  // 思考强度;账上没记就是空
 }
 
 message ToolCall {
