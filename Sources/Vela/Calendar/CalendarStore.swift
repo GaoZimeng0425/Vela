@@ -58,6 +58,14 @@ enum CalendarStoreProblem: Error, Equatable {
     case hasAttendees
     /// 结束不晚于开始
     case badRange
+    /// 缺了必填的参数
+    case missing(String)
+    /// 时刻的说法认不出
+    case unknownTime(String)
+    /// 第一版不建、不改跨天的
+    case crossDay
+    /// 改的时候一个字段都没给
+    case nothingToChange
 
     var text: String {
         switch self {
@@ -67,6 +75,11 @@ enum CalendarStoreProblem: Error, Equatable {
         case .recurring: "这是一串重复的日程,现在只支持不重复的;要改请在日历应用里改"
         case .hasAttendees: "这条日程有参会人,改了或取消会给别人发信;请在日历应用里自己改"
         case .badRange: "结束要比开始晚"
+        case .missing(let key): "缺 \(key)"
+        case .unknownTime(let written):
+            "时刻「\(written)」认不出:可以说今天、明天、明天 14:00、周X(如「周四」)、下周X、N 天后、N 分钟后、1月10日,或 2027-01-05 09:00"
+        case .crossDay: "日程不能跨天:请拆成几条,或在日历应用里建"
+        case .nothingToChange: "没有要改的:给 title、start、end、location、notes 里要改的那些"
         }
     }
 }
@@ -79,6 +92,8 @@ protocol CalendarStoring: Sendable {
     func calendars() async throws -> [CalendarList]
     /// `from` 到 `to` 之间的日程,按开始时刻排;`calendarIDs` 空的是全部
     func events(from: Date, to: Date, calendarIDs: [String]) async throws -> [CalendarEvent]
+    /// 按编号取一条(改、取消之前看一眼);没有 nil
+    func event(id: String) async throws -> CalendarEvent?
     func add(_ draft: EventDraft) async throws -> CalendarEvent
     func update(id: String, to draft: EventDraft) async throws -> CalendarEvent
     func cancel(id: String) async throws
@@ -141,6 +156,14 @@ final class EventKitCalendarStore: CalendarStoring, @unchecked Sendable {
         }
     }
 
+    func event(id: String) async throws -> CalendarEvent? {
+        try await run { store in
+            try Self.checkAuthorized()
+            return store.event(withIdentifier: id).map(Self.view)
+        }
+    }
+
+    /// 建的日程不带参会人(`EKEvent(eventStore:)` 新建的本来就没有)
     func add(_ draft: EventDraft) async throws -> CalendarEvent {
         try await run { store in
             try Self.checkAuthorized()

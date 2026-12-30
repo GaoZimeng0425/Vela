@@ -19,14 +19,17 @@ struct CalendarGateState: Equatable, Sendable {
     var enabled = false
     /// 读哪几个日历;空的是全部
     var calendarIDs: [String] = []
+    /// 新建的日程放进哪个日历;nil 是系统默认的那个
+    var newEventCalendarID: String?
 }
 
-/// 「日程」页的数据(ADR-0055):读不读系统日历、读哪几个、晨报开不开与几点。页面只读它,开关只经这里;
-/// 主 Agent 的日程工具与晨报经 `gate` 取「开没开、读哪几个」
+/// 「日程」页的数据(ADR-0055):读不读系统日历、读哪几个、新建的放进哪个、晨报开不开与几点。页面只读它,开关只经这里;
+/// 主 Agent 的日程工具与晨报经 `gate` 取「开没开、读哪几个、新建的放进哪个」
 @MainActor
 final class CalendarSettingsModel: ObservableObject {
     static let readingKey = "vela.calendar.reading"
     static let calendarIDsKey = "vela.calendar.ids"
+    static let newEventCalendarKey = "vela.calendar.newEventID"
     static let briefEnabledKey = "vela.brief.enabled"
     static let briefTimeKey = "vela.brief.time"
     static let defaultBriefTime = "08:00"
@@ -49,6 +52,15 @@ final class CalendarSettingsModel: ObservableObject {
         }
     }
 
+    /// 新建的日程放进哪个日历(用户选的);改了就存下、同步给工具
+    @Published var newEventCalendarID: String? {
+        didSet {
+            guard newEventCalendarID != oldValue else { return }
+            defaults.set(newEventCalendarID, forKey: Self.newEventCalendarKey)
+            sync()
+        }
+    }
+
     /// 工具与晨报每一轮读的那一份;这里每改一次就同步过去
     let gate = CalendarGate()
     private let store: any CalendarStoring
@@ -64,6 +76,7 @@ final class CalendarSettingsModel: ObservableObject {
         reading = defaults.bool(forKey: Self.readingKey)
         briefEnabled = defaults.bool(forKey: Self.briefEnabledKey)
         briefTime = defaults.string(forKey: Self.briefTimeKey) ?? Self.defaultBriefTime
+        newEventCalendarID = defaults.string(forKey: Self.newEventCalendarKey)
         gate.set(CalendarGateState(enabled: false, calendarIDs: selectedCalendarIDs))
     }
 
@@ -72,6 +85,15 @@ final class CalendarSettingsModel: ObservableObject {
 
     /// 读哪几个日历;空的是全部
     var selectedCalendarIDs: [String] { defaults.stringArray(forKey: Self.calendarIDsKey) ?? [] }
+
+    /// 新建的日程能放进哪些日历:勾选了的、可写的(订阅来的、节假日那些写不进去)
+    var writableCalendars: [CalendarList] { calendars.filter { isSelected($0.id) && $0.writable } }
+
+    /// 新建的日程实际放进哪个:用户选的那个现在不让写了(后来取消勾了、日历没了)就是 nil,系统默认的
+    var newEventTarget: String? {
+        guard let id = newEventCalendarID, writableCalendars.contains(where: { $0.id == id }) else { return nil }
+        return id
+    }
 
     /// 没存名单就是全勾着(以后新加的日历自动算进来)
     func isSelected(_ id: String) -> Bool {
@@ -150,9 +172,9 @@ final class CalendarSettingsModel: ObservableObject {
         }
     }
 
-    /// 把「开没开、读哪几个」同步给工具与晨报,再叫一声
+    /// 把「开没开、读哪几个、新建的放进哪个」同步给工具与晨报,再叫一声
     private func sync() {
-        gate.set(CalendarGateState(enabled: canRead, calendarIDs: selectedCalendarIDs))
+        gate.set(CalendarGateState(enabled: canRead, calendarIDs: selectedCalendarIDs, newEventCalendarID: newEventTarget))
         onChange?()
     }
 }

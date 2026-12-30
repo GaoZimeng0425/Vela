@@ -22,14 +22,21 @@ private struct CalendarSettingsForm: View {
                         Toggle(list.title, isOn: Binding(get: { model.isSelected(list.id) }, set: { model.select(list.id, $0) }))
                             .toggleStyle(.checkbox)
                     }
+                    if !model.writableCalendars.isEmpty {
+                        Picker("新建的日程放进", selection: $model.newEventCalendarID) {
+                            Text("系统默认的日历").tag(String?.none)
+                            ForEach(model.writableCalendars) { list in Text(list.title).tag(String?.some(list.id)) }
+                        }
+                    }
                 }
                 if let problem = model.problem {
                     Text(problem).foregroundStyle(SurfaceColors.secondaryText)
                     Button("打开系统设置的「隐私与安全性」") { Reveal.open(CalendarSettingsModel.privacyURL) }
                 }
             } footer: {
-                SectionFooter("打开后 Vela 读系统「日历」里的日程:问它「明天有什么安排」、让它找空档、每天一条晨报。"
-                    + "读到的日程只作资料,不进记忆;可以只勾几个日历。默认不读。")
+                SectionFooter("打开后 Vela 读系统「日历」里的日程:问它「明天有什么安排」、让它找空档、每天一条晨报;"
+                    + "对它说的日程(「周四下午三点牙医,一小时」)建在「新建的日程放进」选的那个日历里,写之前会请你点头。"
+                    + "读到的日程只作资料,不进记忆;可以只勾几个日历。默认不读。有参会人的、重复的日程 Vela 不改不取消。")
             }
 
             Section {

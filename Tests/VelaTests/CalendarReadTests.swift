@@ -42,6 +42,11 @@ final class FakeCalendarStore: CalendarStoring, @unchecked Sendable {
         .sorted { ($0.start, $0.id) < ($1.start, $1.id) }
     }
 
+    func event(id: String) async throws -> CalendarEvent? {
+        guard status == .authorized else { throw CalendarStoreProblem.denied }
+        return lock.withLock { items.first { $0.id == id } }
+    }
+
     func add(_ draft: EventDraft) async throws -> CalendarEvent {
         let event = CalendarEvent(id: "new-\(items.count + 1)", title: draft.title, start: draft.start, end: draft.end, allDay: draft.allDay,
                                   location: draft.location, notes: draft.notes, calendarID: draft.calendarID, calendarTitle: nil,
@@ -156,7 +161,8 @@ struct CalendarReadTests {
         #expect(TodoDue.parse("1月10日", now: now, calendar: calendar) == TodoDue.Parsed(date: day(5), hasTime: false))
         #expect(TodoDue.parse("1月10日 14:00", now: now, calendar: calendar) == TodoDue.Parsed(date: day(5, 14), hasTime: true))
         #expect(TodoDue.parse("1月5日", now: now, calendar: calendar) == TodoDue.Parsed(date: today, hasTime: false))
-        #expect(TodoDue.parse("12月5号", now: now, calendar: calendar) == TodoDue.Parsed(date: date(2027, 12, 5), hasTime: false)) // 今年这一天过了:明年
+        #expect(TodoDue.parse("12月5号", now: now, calendar: calendar) == TodoDue.Parsed(date: date(2027, 12, 5), hasTime: false)) // 今年还没到:今年
+        #expect(TodoDue.parse("1月2日", now: now, calendar: calendar) == TodoDue.Parsed(date: date(2028, 1, 2), hasTime: false)) // 今年过了:明年
         #expect(TodoDue.parse("2月30日", now: now, calendar: calendar) == nil) // 不让系统顺到 3 月 2 日
         #expect(TodoDue.parse("13月1日", now: now, calendar: calendar) == nil)
         #expect(TodoDue.parse("1月", now: now, calendar: calendar) == nil)
@@ -209,6 +215,12 @@ struct CalendarReadTests {
         #expect(badDays.hasPrefix("失败:days"))
         let badDay = await run(tools, MainAgentToolName.calendarEvents, ["from": "下辈子"])
         #expect(badDay.hasPrefix("失败:日期"))
+
+        // 超过 200 条只列前 200 条,末尾说还有几条
+        let crowd = (1...201).map { event("m\($0)", "会\($0)", day(0, 8), day(0, 9)) }
+        let many = await run(self.tools(FakeCalendarStore(events: crowd), gate: enabledGate()), MainAgentToolName.calendarEvents)
+        #expect(many.hasPrefix("日程 201 条:\n") && many.hasSuffix("\n…还有 1 条没列出(缩小 days)"))
+        #expect(many.components(separatedBy: "\n").count == 202)
     }
 
     @Test("系统不给读:工具把原因说清楚")
