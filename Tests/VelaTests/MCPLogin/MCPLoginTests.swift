@@ -151,7 +151,9 @@ struct MCPLoginTests {
         #expect(await TestWaits.until { rig.world.server.requests(step).count + rig.world.service.requests(step).count > before })
         start.cancel()
         // 等连接拆完再放行:续期回来时,那条连接的会话已经作废了
-        #expect(await TestWaits.value(Task { await start.result }) != nil)
+        let ended = await TestWaits.value(Task { await start.result })
+        // 停止不管用的话,续期自己的时限(约 15 秒)一到也会收场,但那是续期失败,不是取消
+        #expect(throws: CancellationError.self) { _ = try ended?.get() }
         let handshakes = { rig.world.server.requests("/mcp").count { $0.json["method"] as? String == "initialize" } }
         let seen = handshakes(), stale = try rig.keychain.data(forAccount: account + rig.world.server.origin)
         gate.signal()
