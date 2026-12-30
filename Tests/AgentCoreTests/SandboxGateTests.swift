@@ -4,7 +4,7 @@ import TestTempRoot
 @testable import AgentCore
 
 /// run_script 在沙箱里时门控问什么(ADR-0025 第 6 节):沙箱管得住的不问,交给别的程序的与往圈外写的问
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct SandboxGateTests {
     private let home: URL
     private let folders: SandboxFolders

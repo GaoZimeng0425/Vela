@@ -8,7 +8,7 @@ import Testing
 /// 主 Agent 用 skill 在会话层的两处(ADR-0030):系统提示词每轮现接 skill 目录(变了追加在历史末尾,ADR-0026 第 22 节),
 /// 用户点名的 skill 正文附在这条输入的账上、消息列表只显示原话。
 @MainActor
-@Suite("MainAgentSkillInput", .timeLimit(.minutes(1)))
+@Suite("MainAgentSkillInput", .timeLimit(.minutes(5)))
 struct MainAgentSkillInputTests {
     /// FakeWorkerTools 里没有看图工具:内建提示词里那几句去掉
     static let prompt = WorkerPrompts.fitting(MainAgentPrompt.text, toolNames: [])

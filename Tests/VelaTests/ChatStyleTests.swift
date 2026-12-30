@@ -9,7 +9,7 @@ import Testing
 /// 这里验它压在系统玻璃上的那一层(`DESIGN.md` 的 `mac.glass-veil-*` 令牌:改文档时把玻璃染上颜色、压满或压得太轻都会红),
 /// 和系统开了辅助功能的两个开关时玻璃换成不透明的
 @MainActor
-@Suite("对话窗口样式", .windowTurn, .timeLimit(.minutes(3)))
+@Suite("对话窗口样式", .windowTurn, .timeLimit(.minutes(5)))
 struct ChatStyleTests {
     @Test("回复主题的正文不带整块底色:GitHub 主题原样带一块近黑色,放到深色卡片上就是一块黑")
     func replyTextHasNoBackground() {

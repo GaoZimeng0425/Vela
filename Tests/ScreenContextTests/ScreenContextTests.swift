@@ -4,7 +4,7 @@ import Testing
 @testable import ScreenContext
 
 /// ScreenContext:类型与采集协议的纯逻辑(真采集走 HITL;AX/SCK 真实现不可单测)。
-@Suite("ScreenContext", .timeLimit(.minutes(1)))
+@Suite("ScreenContext", .timeLimit(.minutes(5)))
 struct ScreenContextTests {
     @Test("ContextPack 值语义与坐标契约文档字段齐备")
     func packSemantics() {
@@ -28,7 +28,7 @@ struct ScreenContextTests {
 }
 
 /// 快照构建纯逻辑:假 AX 树(值类型节点)驱动 SnapshotBuilder。
-@Suite("SnapshotBuilder", .timeLimit(.minutes(1)))
+@Suite("SnapshotBuilder", .timeLimit(.minutes(5)))
 struct SnapshotBuilderTests {
     /// 内存里的 AX 树节点。
     struct FakeNode {

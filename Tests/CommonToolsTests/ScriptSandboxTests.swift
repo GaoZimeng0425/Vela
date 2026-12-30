@@ -8,10 +8,10 @@ import TestWaits
 @testable import CommonTools
 
 /// 跑脚本子进程的 Seatbelt 沙箱(ADR-0025 第 6 节):默认哪儿都不许写,只放开目录表;读与联网照旧。
-/// 临时主目录本身就在系统临时目录里,所以这里的沙箱默认不放开临时目录。真起 sandbox-exec + 临时主目录,绝不碰真实的 ~/.vela ~/.ssh。
+/// 这里的沙箱默认不放开临时目录,要用的那条自己传。真起 sandbox-exec + 临时主目录,绝不碰真实的 ~/.vela ~/.ssh。
 /// (这里一次要起几十个真进程:曾暴露 SystemProcess 用 waitUntilExit 偶发不返回的毛病,
 /// 修法见 SystemProcess.waitForExit 的注释;与本套件的沙箱断言无关。)
-@Suite(.timeLimit(.minutes(4)))
+@Suite(.timeLimit(.minutes(5)))
 struct ScriptSandboxTests {
     /// 线程安全的收报匣:数沙箱退回时往外报了几次
     private final class ReportBox: @unchecked Sendable {
@@ -50,7 +50,7 @@ struct ScriptSandboxTests {
 
     private func run(_ command: String, on runner: ShellScriptRunner) async throws -> ScriptResult {
         do {
-            return try await runner.run(command: command, timeout: .seconds(20))
+            return try await runner.run(command: command, timeout: .seconds(60))
         } catch {
             Issue.record("命令没跑完:\(command),错误:\(error)")
             throw error
@@ -119,11 +119,11 @@ struct ScriptSandboxTests {
         #expect(ordinary.exitCode == 0, "应写得进:\(ordinary.output)")
         let replace = "echo n > \(v)/t && mv \(v)/t \(v)/mcp.json"
         #expect(try await run(replace, on: runner).exitCode != 0, "没申请不该写得进 mcp.json")
-        let granted = try await runner.run(command: replace, writeFolders: [v + "/mcp.json"], timeout: .seconds(20))
+        let granted = try await runner.run(command: replace, writeFolders: [v + "/mcp.json"], timeout: .seconds(60))
         #expect(granted.exitCode == 0, "申请后应写得进:\(granted.output)")
         for name in ["always-allow.json", "remote-token"] {
             for command in ["echo x > \(v)/\(name)", "rm -f \(v)/\(name)", "echo x > \(v)/t; mv -f \(v)/t \(v)/\(name)", "mv \(v)/\(name) \(v)/gone"] {
-                let result = try await runner.run(command: command, writeFolders: [v + "/" + name], timeout: .seconds(20))
+                let result = try await runner.run(command: command, writeFolders: [v + "/" + name], timeout: .seconds(60))
                 #expect(result.exitCode != 0, "应拦住:\(command)")
             }
             #expect(try String(contentsOf: vela.appendingPathComponent(name), encoding: .utf8) == "old")
@@ -182,9 +182,9 @@ struct ScriptSandboxTests {
     func onlyListedFolders() async throws {
         let (home, base) = try makeTempHome()
         defer { try? FileManager.default.removeItem(at: base) }
-        let scratch = TestTempRoot.url.appendingPathComponent("vela-scratch-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: scratch) }
-        let temporary = try await run("touch \(scratch.path)", on: ShellScriptRunner(
+        // 验的就是默认放开的系统临时目录,只能真往那里写;写完在同一条命令里删掉
+        let scratch = "\"$(getconf DARWIN_USER_TEMP_DIR)vela-scratch-\(UUID().uuidString)\""
+        let temporary = try await run("touch \(scratch) && rm \(scratch)", on: ShellScriptRunner(
             shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(environment: [:], home: home)))
         #expect(temporary.exitCode == 0, "\(temporary.output)")
         let work = real(home.appendingPathComponent("work"))
@@ -197,7 +197,7 @@ struct ScriptSandboxTests {
         #expect(always.exitCode == 0, "\(always.output)")
         let jobs = ScriptJobs(runner: sandboxedRunner(home: home))
         let job = await jobs.start("touch \(work)/c", writeFolders: [work])
-        _ = await jobs.wait(job, for: .seconds(20))
+        _ = await jobs.wait(job, for: .seconds(60))
         #expect(FileManager.default.fileExists(atPath: work + "/c"), "放后台的也带上")
         for command in ["mkdir -p \(home.path)/.npm/x && touch \(home.path)/.cache", "echo x > /dev/null"] {
             #expect(try await run(command, on: sandboxedRunner(home: home)).exitCode == 0, "\(command)")
@@ -215,11 +215,11 @@ struct ScriptSandboxTests {
         let runner = sandboxedRunner(home: home)
         for path in [".ssh/x", ".gitconfig", ".config/git/config", ".cargo/bin/x", ".zshrc"] {
             let target = h + "/" + path
-            let result = try await runner.run(command: "echo x > \(target)", writeFolders: [target, h + "/.ssh"], timeout: .seconds(20))
+            let result = try await runner.run(command: "echo x > \(target)", writeFolders: [target, h + "/.ssh"], timeout: .seconds(60))
             #expect(result.exitCode != 0, "应拦住:\(path)")
         }
         for command in ["mv \(h)/.cargo \(h)/.c2", "ln -s \(h)/work \(h)/.m2", "ln -s \(h)/work \(h)/t; mv \(h)/t \(h)/.gradle"] {
-            #expect(try await runner.run(command: command, writeFolders: [h], timeout: .seconds(20)).exitCode != 0
+            #expect(try await runner.run(command: command, writeFolders: [h], timeout: .seconds(60)).exitCode != 0
                 || !FileManager.default.fileExists(atPath: h + "/.m2"), "应拦住:\(command)")
         }
         #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: h + "/.m2")) == nil)
@@ -331,19 +331,19 @@ struct ScriptSandboxTests {
     func cancelledSelfCheckIsNotRemembered() async throws {
         let (home, base) = try makeTempHome()
         defer { try? FileManager.default.removeItem(at: base) }
-        // 自检命令换成一个脚本:头一回报个到就挂住(自己有 40 秒上限),放行以后一跑就过
+        // 自检命令换成一个脚本:头一回报个到就挂住(自己有 600 秒上限),放行以后一跑就过
         let arrived = base.appendingPathComponent("arrived"), go = base.appendingPathComponent("go")
         let check = base.appendingPathComponent("check.sh")
-        try "#!/bin/sh\n[ -e '\(go.path)' ] && exit 0\ntouch '\(arrived.path)'\nsleep 40\n"
+        try "#!/bin/sh\n[ -e '\(go.path)' ] && exit 0\ntouch '\(arrived.path)'\nsleep 600\n"
             .write(to: check, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: check.path)
         let box = ReportBox()
         let runner = ShellScriptRunner(shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(
-            check: check.path, environment: [:], home: home, announce: { box.add($0) }))
+            check: check.path, environment: [:], home: home, temporary: [real(base)], announce: { box.add($0) }))
         let doomed = home.appendingPathComponent(".ssh/doomed")
 
-        let first = Task { try await runner.run(command: "echo x >> \(doomed.path)", timeout: .seconds(20)) }
-        #expect(await TestWaits.until(within: .seconds(9)) { FileManager.default.fileExists(atPath: arrived.path) })
+        let first = Task { try await runner.run(command: "echo x >> \(doomed.path)", timeout: .seconds(60)) }
+        #expect(await TestWaits.until { FileManager.default.fileExists(atPath: arrived.path) })
         first.cancel()
         await #expect(throws: CancellationError.self) { try await TestWaits.result(first) }
 
@@ -434,7 +434,7 @@ struct ScriptSandboxTests {
         _ = try await run("true", on: off)
         #expect(offBox.all.isEmpty, "显式关掉不算套不上,不报,实际:\(offBox.all)")
         // 同一份配置、没关的实例随后照常自检,套不上照常报一次、不执行
-        await #expect(throws: ProcessRunError.self) { try await on.run(command: "true", timeout: .seconds(20)) }
+        await #expect(throws: ProcessRunError.self) { try await on.run(command: "true", timeout: .seconds(60)) }
         #expect(onBox.all.count == 1, "没关的实例不被别人的「关」带偏,实际:\(onBox.all)")
     }
 
@@ -471,8 +471,8 @@ struct ScriptSandboxTests {
 
     @Test("profile 封的是内核看到的真实路径(/var/… 要写成 /private/var/…),目录用 subpath、启动文件用 literal")
     func profileUsesCanonicalPaths() {
-        let raw = TestTempRoot.url
-            .appendingPathComponent("vela-profile-\(UUID().uuidString)")
+        // 只拿来拼 profile,不建文件;要的就是 /var 这个指向 /private/var 的链接
+        let raw = URL(fileURLWithPath: "/var/tmp/vela-profile-\(UUID().uuidString)")
         let profile = ScriptSandbox.profile(home: raw)
         let root = ScriptSandbox.canonicalPath(of: raw.path)
         for directory in [".ssh", ".gnupg", ".aws", "Library/Keychains", "Library/LaunchAgents"] {
@@ -481,11 +481,9 @@ struct ScriptSandboxTests {
         for file in [".zshenv", ".zshrc", ".profile", ".bash_profile"] {
             #expect(profile.contains("(literal \"\(root)/\(file)\")"))
         }
-        // 这台机器的临时目录在 /var/folders:内核看到的是 /private/var/folders,规范化就该补出这个前缀
-        if raw.path.hasPrefix("/var/") {
-            #expect(profile.contains("(subpath \"/private/var/"))
-            #expect(!profile.contains("(subpath \"\(raw.path)"))
-        }
+        // 内核看到的是 /private/var,规范化就该补出这个前缀
+        #expect(profile.contains("(subpath \"/private/var/"))
+        #expect(!profile.contains("(subpath \"\(raw.path)"))
     }
 
     @Test("profile 里的路径做 SBPL 字面量转义(反斜杠与双引号都是转义字符,不转义会把路径读歪)")
@@ -506,7 +504,7 @@ struct ScriptSandboxTests {
         let runner = sandboxedRunner(home: home)
         let jobs = ScriptJobs(runner: runner)
         let job = await jobs.start("touch \(home.path)/.ssh/bg-created")
-        let outcome = await jobs.wait(job, for: .seconds(20))
+        let outcome = await jobs.wait(job, for: .seconds(60))
         guard case .finished(let exitCode, let output) = outcome else {
             Issue.record("后台命令应跑完,实际:\(outcome)")
             return

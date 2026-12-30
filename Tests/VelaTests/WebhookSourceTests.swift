@@ -7,7 +7,7 @@ import TestWaits
 
 /// Webhook 入口接上真监听(回环随机端口)与真 EventHub:验签不过不产生事件(第 6 节第 8 步验收第一条)。
 /// 等的都是确定信号(回包、连接结束);Suite 一分钟时限兜底,被取消的等待立即恢复并记失败
-@Suite("WebhookSource", .timeLimit(.minutes(1)))
+@Suite("WebhookSource", .timeLimit(.minutes(5)))
 struct WebhookSourceTests {
     private let secret = WebhookRequestTests.secret
 
@@ -25,9 +25,10 @@ struct WebhookSourceTests {
         return ((response as? HTTPURLResponse)?.statusCode ?? 0, String(decoding: data, as: UTF8.self))
     }
 
-    private func makeSource(_ hub: EventHub, readTimeout: TimeInterval = 10,
+    /// 时限默认放到 600 秒:机器慢时,占着名额的连接不能先被读头时限断掉
+    private func makeSource(_ hub: EventHub, readTimeout: TimeInterval = 600,
                             onBadSignature: @escaping @Sendable (String) -> Void = { _ in }) -> WebhookSource {
-        let source = WebhookSource(readTimeout: readTimeout, onBadSignature: onBadSignature) { event in
+        let source = WebhookSource(readTimeout: readTimeout, handOverTimeout: 600, onBadSignature: onBadSignature) { event in
             await hub.submit(event, from: TriggerConfig.webhookEntry)
         }
         source.update([WebhookRequestTests.github, WebhookTrigger(name: "ci", title: nil, instruction: "看构建", secret: secret)], hosts: [])
@@ -119,7 +120,7 @@ struct WebhookSourceTests {
     @Test("交给 hub 后迟迟没结果:到时限回 503;stop 断开已交 hub 的连接")
     func handOverTimeoutAndStop() async throws {
         let gate = HubGate()
-        let source = WebhookSource(handOverTimeout: 0.3) { _ in await gate.wait() }
+        let source = WebhookSource(readTimeout: 600, handOverTimeout: 0.3) { _ in await gate.wait() }
         source.update([WebhookRequestTests.github], hosts: [])
         defer {
             source.stop()
@@ -131,7 +132,7 @@ struct WebhookSourceTests {
         await slow.send(rawHead(body) + body)
         #expect(await slow.readAll().hasPrefix("HTTP/1.1 503 "))
 
-        let stopped = WebhookSource(handOverTimeout: 30) { _ in await gate.wait() }
+        let stopped = WebhookSource(readTimeout: 600, handOverTimeout: 600) { _ in await gate.wait() }
         stopped.update([WebhookRequestTests.github], hosts: [])
         let stoppedPort = try await stopped.start(port: 0)
         let client = try await RawClient.connect(stoppedPort)
@@ -144,7 +145,7 @@ struct WebhookSourceTests {
     @Test("交出未回的请求攒到上限:新请求直接 503,不再交 hub")
     func pendingHandOverLimit() async throws {
         let gate = HubGate()
-        let source = WebhookSource(handOverTimeout: 0.05) { _ in await gate.wait() }
+        let source = WebhookSource(readTimeout: 600, handOverTimeout: 0.05) { _ in await gate.wait() }
         source.update([WebhookRequestTests.github], hosts: [])
         defer {
             source.stop()

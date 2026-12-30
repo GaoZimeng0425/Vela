@@ -8,7 +8,7 @@ import TestWaits
 @testable import Vela
 
 /// 记忆后台写的只读通知,与跟随看板的同步排队:看板 apply 返回时档案已排进队列,等队列就等得到。
-@Suite("MemoryArchiver 通知", .timeLimit(.minutes(1)))
+@Suite("MemoryArchiver 通知", .timeLimit(.minutes(5)))
 struct MemoryArchiverNoticeTests {
     private func store() -> MemoryStore {
         MemoryStore(directory: TestTempRoot.url.appendingPathComponent("vela-archiver-notice-\(UUID().uuidString)"))

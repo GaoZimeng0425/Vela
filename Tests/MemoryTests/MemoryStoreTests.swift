@@ -3,7 +3,7 @@ import Testing
 @testable import Memory
 
 /// 记忆的存放(ADR-0024 4.9 第 1、2、4、13 条):三类的写法、读回、查重、删笔记、抹密钥。
-@Suite("MemoryStore", .timeLimit(.minutes(1)))
+@Suite("MemoryStore", .timeLimit(.minutes(5)))
 struct MemoryStoreTests {
     @Test("任务档案按月追加,读回的字段与写下的一致(时刻到秒)")
     func taskArchiveRoundTrip() throws {

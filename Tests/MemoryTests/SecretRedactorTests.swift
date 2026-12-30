@@ -1,9 +1,10 @@
 import Foundation
 import Testing
+import TestWaits
 @testable import Memory
 
 /// 写进记忆之前抹密钥(ADR-0024 4.9 第 13 条):像密钥的换成占位符,其余逐字相同;中文句子不误抹;任何输入线性耗时。
-@Suite("SecretRedactor", .timeLimit(.minutes(1)))
+@Suite("SecretRedactor", .timeLimit(.minutes(5)))
 struct SecretRedactorTests {
     private static let mark = SecretRedactor.placeholder
 
@@ -292,7 +293,7 @@ struct PathologicalInput: Sendable, CustomTestStringConvertible {
 /// 「一串被否掉的键值」在两个尺寸都约 31 倍(翻倍比查不出,只有绝对上限抓得到)。
 /// 两个尺寸都跨分块边界(`chunkLimit`):32K 与 128K,跨块切分也在里面。
 /// 计数是下界,量不到一次查找里正则引擎的回溯;那部分由下面只在 `VELA_PERF_TESTS=1` 时跑的耗时套件管
-@Suite("SecretRedactor 工作量", .timeLimit(.minutes(1)))
+@Suite("SecretRedactor 工作量", .timeLimit(.minutes(5)))
 struct SecretRedactorWorkloadTests {
     /// 小尺寸:正好两块(分块上限的 2 倍);大尺寸是它的 4 倍(8 块)。
     /// 不取「一块多一点」:首块与其余块每单元的工作量不同(如「sk- 后长串」首块约 2 倍、其余约 3 倍),
@@ -343,7 +344,7 @@ struct SecretRedactorWorkloadTests {
 /// 与同长度的普通文本比,病态输入的耗时不超过它的 `ratioLimit` 倍,且不超过 `absoluteLimit`;
 /// 另有长度翻 4 倍的耗时比(`scalesLinearly`),抓工作量计数量不到的引擎内回溯。串行跑,免得用例之间抢 CPU
 @Suite("SecretRedactor 耗时", .serialized, .enabled(if: ProcessInfo.processInfo.environment["VELA_PERF_TESTS"] == "1"),
-       .timeLimit(.minutes(1)))
+       .timeLimit(.minutes(5)))
 struct SecretRedactorTimingTests {
     /// 病态输入耗时 ≤ 同长度普通文本耗时 × 这个倍数
     static let ratioLimit = 20.0
@@ -361,12 +362,11 @@ struct SecretRedactorTimingTests {
 
     @Test("病态输入长度翻 4 倍,耗时比 < 8", arguments: PathologicalInput.all)
     func scalesLinearly(_ input: PathologicalInput) {
-        let clock = ContinuousClock()
         let small = input.make(64 * 1024)
         let large = input.make(256 * 1024)
         _ = SecretRedactor.redact(small) // 预热(正则编译、缓存)
-        let smallTime = max(clock.measure { _ = SecretRedactor.redact(small) }, .milliseconds(5))
-        let largeTime = clock.measure { _ = SecretRedactor.redact(large) }
+        let smallTime = max(TestWaits.cpuTime { _ = SecretRedactor.redact(small) }, .milliseconds(5))
+        let largeTime = TestWaits.cpuTime { _ = SecretRedactor.redact(large) }
         #expect(largeTime < smallTime * 8, "64KB \(smallTime),256KB \(largeTime)")
     }
 
@@ -374,9 +374,8 @@ struct SecretRedactorTimingTests {
     func linearTime(_ input: PathologicalInput) {
         let text = input.make(1_000_000)
         let plain = Self.plainText(length: text.utf16.count)
-        let clock = ContinuousClock()
-        let baseline = clock.measure { _ = SecretRedactor.redact(plain) }
-        let elapsed = clock.measure { _ = SecretRedactor.redact(text) }
+        let baseline = TestWaits.cpuTime { _ = SecretRedactor.redact(plain) }
+        let elapsed = TestWaits.cpuTime { _ = SecretRedactor.redact(text) }
         let limit = min(max(baseline, Self.baselineFloor) * Self.ratioLimit, Self.absoluteLimit)
         #expect(elapsed <= limit, "耗时 \(elapsed),同长度普通文本 \(baseline),上限 \(limit)")
     }

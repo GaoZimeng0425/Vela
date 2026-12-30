@@ -10,7 +10,7 @@ import TestTempRoot
 
 /// 子任务的每一种结局都让在等的减一,派活方不会永远停在「等结果」(ADR-0044)
 @MainActor
-@Suite("干活 Agent 派活:子任务的结局", .timeLimit(.minutes(1)))
+@Suite("干活 Agent 派活:子任务的结局", .timeLimit(.minutes(5)))
 struct AgentDispatchOutcomeTests {
     enum Stopper: CaseIterable { case card, main }
 

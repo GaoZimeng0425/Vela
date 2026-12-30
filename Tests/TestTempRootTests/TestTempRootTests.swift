@@ -2,13 +2,15 @@ import Foundation
 import Testing
 import TestTempRoot
 
-@Suite("共用的临时目录根", .timeLimit(.minutes(1)))
+@Suite("共用的临时目录根", .timeLimit(.minutes(5)))
 struct TestTempRootTests {
-    @Test("根在系统临时目录底下,已经建好,同一进程里每次拿到的是同一个")
+    @Test("根在这份检出的 .build/tmp 底下,已经建好,同一进程里每次拿到的是同一个")
     func rootExists() {
         var isDirectory: ObjCBool = false
         #expect(FileManager.default.fileExists(atPath: TestTempRoot.url.path, isDirectory: &isDirectory) && isDirectory.boolValue)
-        #expect(TestTempRoot.url.deletingLastPathComponent().path == FileManager.default.temporaryDirectory.path)
+        let checkout = URL(fileURLWithPath: #filePath) // Tests/TestTempRootTests/本文件 → 检出的根;feat-test 读:Tests/TestTempRootTests/
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        #expect(TestTempRoot.url.deletingLastPathComponent().path == checkout.path + "/.build/tmp")
         #expect(TestTempRoot.url.lastPathComponent.hasPrefix("vela-tests-\(getpid())-"))
     }
 
@@ -22,6 +24,8 @@ struct TestTempRootTests {
             try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
             try Data("x".utf8).write(to: nested.appendingPathComponent("file"))
             guard FileManager.default.fileExists(atPath: nested.appendingPathComponent("file").path) else { exit(EXIT_FAILURE) }
+            // 设置仓由系统的 cfprefsd 代写,进程退出后它也不该把根建回来
+            UserDefaults(suiteName: TestTempRoot.suiteName("exit"))?.set(true, forKey: "written")
             FileHandle.standardOutput.write(Data("root=\(TestTempRoot.url.path)\n".utf8))
         }
         let output = String(decoding: try #require(result).standardOutputContent, as: UTF8.self)
@@ -32,14 +36,25 @@ struct TestTempRootTests {
         #expect(FileManager.default.fileExists(atPath: mine.path))
     }
 
-    /// 有意不进临时目录根的:相对 `Tests/` 的路径 → 处数。现在只有本机干跑写给人看的两份报告(要在进程退出后还在)
-    private static let exempt = ["SessionTests/SessionUpgradeTestsLocalDryRun.swift": 2]
+    @Test("设置仓的文件落在临时目录根里,不进 ~/Library/Preferences")
+    func suiteStaysInRoot() throws {
+        let name = TestTempRoot.suiteName("probe")
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defaults.set(true, forKey: "written")
+        defaults.synchronize()
+        #expect(FileManager.default.fileExists(atPath: name + ".plist"))
+        #expect(name.hasPrefix(TestTempRoot.url.path + "/"))
+        let preferences = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences")
+        let leaked = try FileManager.default.contentsOfDirectory(atPath: preferences.path)
+            .filter { $0.contains(URL(fileURLWithPath: name).lastPathComponent) }
+        #expect(leaked.isEmpty)
+    }
 
     /// 拿系统临时目录的几种写法,不分大小写(第一个连 `NSTemporaryDirectory()` 一起)。
     /// 不查 `/tmp` 字面量:测试里多是只拿来解析、不写盘的路径
     private static let directUses = ["temporaryDirectory", "itemReplacementDirectory", "TMPDIR", "mktemp", "mkdtemp", "mkstemp"]
 
-    @Test("测试代码不直接用系统的临时目录,一律经 TestTempRoot.url")
+    @Test("测试代码不直接用系统的临时目录,一律经 TestTempRoot.url;设置仓的名字一律经 TestTempRoot.suiteName")
     func noDirectSystemTemporaryDirectory() throws {
         let tests = URL(fileURLWithPath: #filePath) // Tests/TestTempRootTests/本文件 → Tests;feat-test 读:Tests/
             .deletingLastPathComponent().deletingLastPathComponent()
@@ -48,13 +63,18 @@ struct TestTempRootTests {
             .filter { path in path.hasSuffix(".swift") && !skipped.contains { path.hasPrefix($0) } }
         #expect(files.count > 100) // 路径算错时别静默放过
         var wrong: [String] = []
+        var named: [String] = []
         for file in files.sorted() {
             let text = try String(contentsOf: tests.appendingPathComponent(file), encoding: .utf8)
             let hits = text.split(separator: "\n", omittingEmptySubsequences: false).enumerated()
                 .filter { line in Self.directUses.contains { line.element.range(of: $0, options: .caseInsensitive) != nil } }
                 .map { $0.offset + 1 }
-            if hits.count != Self.exempt[file, default: 0] { wrong.append("\(file) 第 \(hits.map(String.init).joined(separator: "、")) 行") }
+            if !hits.isEmpty { wrong.append("\(file) 第 \(hits.map(String.init).joined(separator: "、")) 行") }
+            // 只比处数:每建一份设置仓,同一个文件里就该有一个从 suiteName 要来的名字
+            let count = { (needle: String) in text.components(separatedBy: needle).count - 1 }
+            if count("UserDefaults(suiteName:") > count("TestTempRoot.suiteName(") { named.append(file) }
         }
         #expect(wrong.isEmpty, "直接用了系统的临时目录,改用 TestTempRoot.url:\(wrong.joined(separator: ";"))")
+        #expect(named.isEmpty, "设置仓用了普通名字,会在 ~/Library/Preferences 里留文件,改用 TestTempRoot.suiteName:\(named.joined(separator: "、"))")
     }
 }

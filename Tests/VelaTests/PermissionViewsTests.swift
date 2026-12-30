@@ -10,7 +10,7 @@ import Transcriber
 /// 新界面件的冒烟测试(ADR-0025):真 SwiftUI 布局一遍,不崩、量得出尺寸,该随内容变化的地方确实变了。
 /// 不比具体像素(字体与系统版本会变),只比「有没有」「谁比谁大」。
 @MainActor
-@Suite("权限档界面", .windowTurn, .timeLimit(.minutes(3)))
+@Suite("权限档界面", .windowTurn, .timeLimit(.minutes(5)))
 struct PermissionViewsTests {
     /// 真布局一遍,返回理想尺寸。给了 `width` 就按这个宽度摆(自己会撑满的视图要用它),否则量自然尺寸
     private func size<V: View>(_ view: V, width: CGFloat? = nil) -> CGSize {

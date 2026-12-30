@@ -87,8 +87,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         runAgentDemoIfRequested()
         // 任务面板:上次开着就照样开。等应用启动完再建窗(场景装配阶段屏幕信息可能还没有;自检不开)
         AppEnvironment.shared.taskPanel.apply()
+        // 待办面板:同样上次开着就照样开(默认关;ADR-0056 第 3 条)
+        AppEnvironment.shared.todoPanel.apply()
         // 到点提醒(ADR-0054):开关开着就按当前的账排一遍系统通知;没开只把上次排着的撤掉
         Task { await AppEnvironment.shared.todoReminders.reschedule() }
+        // 日程(ADR-0055):上次开着读日历,就再看一眼权限与日历表;晨报开关开着就拨闹钟,今天错过的补一次
+        Task {
+            let environment = AppEnvironment.shared
+            await environment.calendar.restore()
+            await environment.morningBrief.refresh()
+        }
     }
 
     /// 退出前等记忆的后台写(检查点存档、任务档案)做完,最多 2 秒(ADR-0024 4.9 第 9 条:没写完的由清理前对账补)

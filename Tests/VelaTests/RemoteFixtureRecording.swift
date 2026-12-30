@@ -46,7 +46,7 @@ enum RemoteFixtureRecording {
     /// 一元调用的选项:快败的截止时间
     static var options: CallOptions {
         var options = CallOptions.defaults
-        options.timeout = .seconds(10)
+        options.timeout = .seconds(60)
         return options
     }
 

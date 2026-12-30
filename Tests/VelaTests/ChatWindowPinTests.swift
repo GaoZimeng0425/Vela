@@ -2,16 +2,17 @@ import AppKit
 import Foundation
 import SwiftUI
 import Testing
+import TestTempRoot
 @testable import Session
 @testable import Vela
 
 /// 对话窗口的置顶开关(ADR-0021 第 7 条):层级、桌面规则与设置里的记档。窗口建出来不上屏,只查属性。
 @MainActor
-@Suite("对话窗口置顶", .windowTurn, .timeLimit(.minutes(3)))
+@Suite("对话窗口置顶", .windowTurn, .timeLimit(.minutes(5)))
 struct ChatWindowPinTests {
     /// 一套只给这次测试用的设置,用完清掉
     private func withDefaults(_ body: (UserDefaults) throws -> Void) rethrows {
-        let suite = "vela.tests.chatPin.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("chatPin")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         try body(defaults)

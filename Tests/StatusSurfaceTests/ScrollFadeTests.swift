@@ -6,7 +6,7 @@ import TestWaits
 
 /// 滚动区的边缘(DESIGN.md「滚动区的边缘」):哪边还有没露出来的,哪边才渐隐,长度跟着离边缘的距离走
 @MainActor
-@Suite("滚动区的边缘", .timeLimit(.minutes(1)))
+@Suite("滚动区的边缘", .timeLimit(.minutes(5)))
 struct ScrollFadeTests {
     private let length = ScrollFade.length
 

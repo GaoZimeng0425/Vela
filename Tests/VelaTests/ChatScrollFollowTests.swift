@@ -7,7 +7,7 @@ import Testing
 /// 滚动位置从外面读不到、滚动的手势在测试进程里驱动不了,这里把列表几何的一拍拍变化喂给判定,交回「这一拍该做什么」;
 /// 序列取自探针在真实窗口里量到的(回复在写、窗口拉高拉回、越过底被拉回、回弹)。位置本身靠离屏出图(ChatWindowScrollTests)
 @MainActor
-@Suite("对话窗口往哪儿滚", .timeLimit(.minutes(1)))
+@Suite("对话窗口往哪儿滚", .timeLimit(.minutes(5)))
 struct ChatScrollFollowTests {
     func message(_ id: Int, _ kind: ChatFeed.Kind, mark: ChatFeed.InputMark? = nil) -> ChatFeed.Message {
         .init(id: id, kind: kind, mark: mark)

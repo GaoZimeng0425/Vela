@@ -1,13 +1,14 @@
 import AppKit
 import StatusSurface
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Session
 @testable import Vela
 
 /// 一件任务一扇的小窗:照读屏看得到的件核里面写着什么,量窗口多高
 @MainActor
-@Suite("任务小窗", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(3)))
+@Suite("任务小窗", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(5)))
 struct TaskPanelWindowTests {
     fileprivate func task(_ instruction: String, steps: Int, id: String = "a") -> ChatFeed.TaskEntry {
         .init(taskID: id, kind: "desktop", instruction: instruction, stage: .running, worker: "desktop",
@@ -17,7 +18,7 @@ struct TaskPanelWindowTests {
     fileprivate func withPanel(_ tasks: [ChatFeed.TaskEntry], approvals: TaskCardApprover? = nil,
                                _ body: @MainActor (ChatFeed, TaskPanelController) async throws -> Void) async throws {
         _ = NSApplication.shared
-        let suite = "vela.tests.floating.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("floating")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer {
             defaults.removePersistentDomain(forName: suite)

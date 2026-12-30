@@ -4,7 +4,7 @@ import Testing
 @testable import ScreenContext
 
 /// 放行卡与规则 id 用的落点应用名;认不出目标时绝不回落到用户的前台应用
-@Suite("落点应用名", .timeLimit(.minutes(1)))
+@Suite("落点应用名", .timeLimit(.minutes(5)))
 struct LandingNameTests {
     private let user = FrontmostApp(pid: 9, localizedName: nil, bundleID: "com.example.nameless")
     private var target: ActionTarget { ActionTarget(recent: { user }, running: { _ in user }) }

@@ -7,7 +7,7 @@ import TestTempRoot
 
 /// 两类 Agent 的运行器都把落盘用的抹除器交给了循环(ADR-0026 第 22 节):系统提示词里有密钥样的文字时,重读后重写开头,不追加。
 @MainActor
-@Suite("MainAgentSystemPromptReload", .timeLimit(.minutes(1)))
+@Suite("MainAgentSystemPromptReload", .timeLimit(.minutes(5)))
 struct MainAgentSystemPromptReloadTests {
     private static let redact: @Sendable (String) -> String = { $0.replacingOccurrences(of: "sk-abc123", with: "〔密钥〕") }
     private static let prompt = "接口令牌是 sk-abc123。"

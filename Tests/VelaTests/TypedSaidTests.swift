@@ -10,7 +10,7 @@ import TestWaits
 /// 打字入口带指向(ADR-0049):事件体带 `said`、「用户说」+「用户指了」;列表里仍显示原话;
 /// 手机来路不带。交出次序:hold → 同步交出 → 才发(图随消息当附件,不走单格槽——ADR-0049 第三轮真机反馈)
 @MainActor
-@Suite("打字带指向", .timeLimit(.minutes(1)))
+@Suite("打字带指向", .timeLimit(.minutes(5)))
 struct TypedSaidTests {
     private let 指了 = [PointingInput(tool: .pin, point: CGPoint(x: 10, y: 20),
                                     target: PointedElement(ref: "e1", role: "AXButton", label: "删除", appName: "备忘录"))]

@@ -12,7 +12,7 @@ import TestWaits
 
 /// 附件从输入入口到主 Agent:事件体、解附件、图转 JPEG、落库抹密钥时路径不动
 @MainActor
-@Suite("附件入口", .timeLimit(.minutes(1)))
+@Suite("附件入口", .timeLimit(.minutes(5)))
 struct AttachmentEntryTests {
     typealias Model = WorkerAgentPoolTests.Model
 
@@ -97,8 +97,8 @@ struct AttachmentEntryTests {
         return .object(object)
     }
 
-    @Test("指向的图与用户附件分开计数(ADR-0049 清账):各按各的上限截,指向图不占用户附件的名额;旧记录没有 origin 照用户附件算")
-    func pointingImagesCountedApart() {
+    @Test("指向的图与用户附件分开计数(ADR-0049 清账):用户附件截 10,指向图不占它的名额、超限的留行写明;旧记录没有 origin 照用户附件算")
+    func pointingImagesCountedApart() async {
         let user = (1...4).map { InputAttachment(path: "/u/文件\($0).pdf", name: "文件\($0).pdf", kind: .file) }
         let pointing = (1...MainAgentPort.pointingImageLimit + 2).map {
             InputAttachment(path: "/p/指点\($0).jpg", name: "指点\($0).jpg", kind: .image, origin: InputAttachment.pointingOrigin)
@@ -107,10 +107,8 @@ struct AttachmentEntryTests {
             user.map { entry($0.path, $0.name, $0.kind.rawValue) }
                 + pointing.map { entry($0.path, $0.name, $0.kind.rawValue, origin: InputAttachment.pointingOrigin) })])
         let decoded = MainAgentPort.attachments(in: body)
-        // 4 件用户附件一件不少,指向图取前 10 张:旧口径整串截 10 会把后 4 张指向图截没
-        #expect(decoded == user + pointing.prefix(MainAgentPort.pointingImageLimit))
-        #expect(decoded.map(\.isPointing) == Array(repeating: false, count: user.count)
-            + Array(repeating: true, count: MainAgentPort.pointingImageLimit))
+        // 4 件用户附件一件不少;指向的图一件不截地进备图那步(超限的在 prepared 里留行写明,不在这里没声没息地丢)
+        #expect(decoded == user + pointing)
         // 用户附件自己超了照旧截 10,指向图不顶掉它
         let manyUser = (1...MainAgentPort.attachmentLimit + 3).map {
             entry("/u/\($0).pdf", "\($0).pdf", "file")
@@ -124,6 +122,19 @@ struct AttachmentEntryTests {
             entry("/p/指点1.jpg", "指点1.jpg", "image"),
         ])]))
         #expect(legacy.map(\.isPointing) == [false])
+        // 备图:4 件用户文件照列;指向图第 1–8 张带画面(一次最多 8 张画面的老账仍管指向图),
+        // 第 9、10 张写「一次最多带 8 张画面」,超上限的第 11、12 张各留一行「一次最多带 10 处指向的图」
+        let preparedList = await MainAgentPort.prepared(
+            Array(user.prefix(4)) + pointing, converting: true,
+            load: { _ in .jpeg(Data([0xFF, 0xD8, 0x01])) })
+        #expect(preparedList.prefix(4).allSatisfy { $0.jpeg == nil && $0.problem == nil }) // 用户文件不占画面账
+        let carried = preparedList.dropFirst(4)
+        #expect(carried.prefix(8).allSatisfy { $0.jpeg != nil && $0.problem == nil })
+        #expect(carried.dropFirst(8).prefix(2).allSatisfy { $0.problem == "画面没带上:一次最多带 8 张画面" })
+        #expect(carried.dropFirst(10).allSatisfy {
+            $0.problem == "画面没带上:一次最多带 \(MainAgentPort.pointingImageLimit) 处指向的图" && $0.jpeg == nil
+        })
+        #expect(preparedList.count == 4 + pointing.count) // 一件不少:超限的也有行
     }
 
     @Test("指向的图的 origin 记号落库原样:读回来照旧认得出是指向的图")

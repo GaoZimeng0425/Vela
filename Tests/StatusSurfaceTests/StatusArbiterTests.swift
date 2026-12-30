@@ -4,7 +4,7 @@ import TestWaits
 
 /// 浮窗按来源排先后:放行 > 收音 > 主 Agent > 干活 Agent 重试 > 空闲
 @MainActor
-@Suite("StatusArbiter", .timeLimit(.minutes(1)))
+@Suite("StatusArbiter", .timeLimit(.minutes(5)))
 struct StatusArbiterTests {
     final class Panel: StatusPresenting {
         var gateChoices: GateChoices?

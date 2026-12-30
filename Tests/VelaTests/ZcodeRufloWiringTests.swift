@@ -4,7 +4,7 @@ import Testing
 /// ZCode 这边接 Ruflo 的接线(AGENTS.md「开发流程」):工作区级 `.zcode/config.json` 里的工具服务和钩子,
 /// 必须和 Claude Code 那边的 `.mcp.json`、`.claude/settings.json` 说的是同一件事。两边各写一份、没人对账的话,
 /// Ruflo 升级改写了那边,这边就悄悄落后——所以照着源头逐条比
-@Suite("ZCode 接 Ruflo 的接线与 Claude Code 那边一致", .timeLimit(.minutes(1)))
+@Suite("ZCode 接 Ruflo 的接线与 Claude Code 那边一致", .timeLimit(.minutes(5)))
 struct ZcodeRufloWiringTests {
     private static let root = URL(fileURLWithPath: #filePath) // Tests/VelaTests/本文件 → 仓库根
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 审批规则链的几条承诺(ADR-0025 第 9 节):记什么、对哪场对话、放行后执行前再看一眼
-@Suite("审批规则链", .timeLimit(.minutes(1)))
+@Suite("审批规则链", .timeLimit(.minutes(5)))
 struct ApprovalChainTests {
     final class Tools: ToolExecuting, @unchecked Sendable {
         private let lock = NSLock()

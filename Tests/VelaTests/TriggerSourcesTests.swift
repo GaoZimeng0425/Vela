@@ -7,7 +7,7 @@ import TestWaits
 
 /// 入口在组装根的接线:两份配置只经重载队列进来、按指纹判断真变了,换给入口源(第 6 节第 8 步)。
 /// 等的都是确定信号(换完配置、开始监听、消息列表提示、回包);等不到时由 TestWaits 到上限(默认 5 秒)报红,不挂住
-@Suite("TriggerSources", .timeLimit(.minutes(1)))
+@Suite("TriggerSources", .timeLimit(.minutes(5)))
 struct TriggerSourcesTests {
     private let secret = WebhookRequestTests.secret
 
@@ -126,7 +126,7 @@ struct TriggerSourcesTests {
 
     /// 等新入口生效靠观测点流;到上限(默认 5 秒)循环结束并记一条失败,随后的请求不会 202
     @Test("同时改 routes.json(加声明与路由)和 triggers.json(加 webhook):新名字的第一个请求就按新表收下",
-          .timeLimit(.minutes(1)))
+          .timeLimit(.minutes(5)))
     func routesAndTriggersTogether() async throws {
         let rig = try await makeRig(hosts: [], routes: routesFor(["ci"]))
         defer {

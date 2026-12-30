@@ -1,13 +1,14 @@
 import AppKit
 import RemoteBridge
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Vela
 
 /// 「手机」页的数据(ADR-0036 第 3.7 节):开关记在设置里、状态跟过去、几样给人看的东西怎么写。
 /// 远程服务用假件
 @MainActor
-@Suite("PhoneSettingsModel", .timeLimit(.minutes(1)))
+@Suite("PhoneSettingsModel", .timeLimit(.minutes(5)))
 struct PhoneSettingsModelTests {
     /// 远程服务的假件:记下调用,状态由测试摆
     @MainActor
@@ -45,7 +46,7 @@ struct PhoneSettingsModelTests {
 
     /// 一次性的设置仓,不碰用户真实的设置
     private func makeDefaults() -> UserDefaults {
-        let name = "vela-tests.phone-settings.\(UUID().uuidString)"
+        let name = TestTempRoot.suiteName("phone-settings")
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
         return defaults

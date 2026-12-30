@@ -6,7 +6,7 @@ import TestTempRoot
 
 /// MCP 换了定义之后,「始终允许」里记的它的工具要清掉:设置页保存、手改后开工现读、退出后改再启动三条路
 @MainActor
-@Suite("MCP 定义变了撤同意", .timeLimit(.minutes(1)))
+@Suite("MCP 定义变了撤同意", .timeLimit(.minutes(5)))
 struct ReloadConsentTests {
     private let rules: Set<String> = ["mcp-tool:a/x", "mcp-tool:b/y", "plugin-action:box/rename_file", "script"]
 

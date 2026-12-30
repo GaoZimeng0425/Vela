@@ -10,7 +10,7 @@ import TestWaits
 
 /// 路径里有像密钥的串:发出前换一条名字干净的链接;附件目录不进备份;气泡的附件从消息里来
 @MainActor
-@Suite("附件发出前", .timeLimit(.minutes(1)))
+@Suite("附件发出前", .timeLimit(.minutes(5)))
 struct AttachmentCleaningTests {
     private static let low = "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY.png"
     private static let high = "sk-abcdefghijklmnopqrstuv.txt"
@@ -82,7 +82,7 @@ private func plainBox() throws -> AttachmentSandbox {
 
 /// 从对话窗口的输入框发带附件的话,一路走到主 Agent 的请求
 @MainActor
-@Suite("附件从输入框到主 Agent", .serialized, .windowTurn, .timeLimit(.minutes(3)))
+@Suite("附件从输入框到主 Agent", .serialized, .windowTurn, .timeLimit(.minutes(5)))
 struct AttachmentSendTests {
     typealias Model = WorkerAgentPoolTests.Model
 
@@ -122,7 +122,7 @@ struct AttachmentSendTests {
     /// 输入框里敲字、加附件、回车
     private func type(_ text: String, _ files: [URL], in probe: ChatWindowApprovalProbe) async throws {
         let input = probe.controller.input
-        await TestWaits.value(input.add(files.map { .file($0) }), within: .seconds(20))
+        await TestWaits.value(input.add(files.map { .file($0) }))
         input.draft = text
         let view = try #require(probe.inputView)
         probe.window.makeFirstResponder(view)

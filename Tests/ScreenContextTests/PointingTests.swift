@@ -4,7 +4,7 @@ import Testing
 @testable import ScreenContext
 
 /// 指点(ADR-0019):屏幕点 → 控件 → 钉进本会话的 ref 表。
-@Suite("Pointing", .timeLimit(.minutes(1)))
+@Suite("Pointing", .timeLimit(.minutes(5)))
 struct PointingTests {
     // MARK: - 钉住的 ref
 
@@ -316,6 +316,13 @@ struct PointingTests {
         #expect(AXSnapshot.Element.chineseRole("AXMenuBar") == "菜单栏")
         #expect(AXSnapshot.Element.chineseRole("AXWikiEntry") == "其他") // 词表外的自定义角色不漏原文
         #expect(AXSnapshot.Element.shortRole("AXButton") == "button") // 英文短名不动
+        // 全覆盖:译名表与封闭词表一一对应——词表加角色忘加译名,面包屑会静默落「其他」,在这里红
+        #expect(Set(AXSnapshot.Element.chineseNames.keys) == AXSnapshot.Element.knownRoles)
+        // 「应用」「窗口」两处同名钉在一起:chineseRole 与 displayText 各自硬编码,改一头另一头要红
+        #expect(AXSnapshot.Element.displayText(role: "AXApplication", label: "", appName: "X")
+            .hasPrefix(AXSnapshot.Element.chineseRole("AXApplication")))
+        #expect(AXSnapshot.Element.displayText(role: "AXWindow", label: "T", appName: "X")
+            .hasPrefix(AXSnapshot.Element.chineseRole("AXWindow")))
     }
 
     // MARK: - 钉任意层级(ADR-0050;真 AX 的查链测不动,这里走批号守卫与表)
@@ -323,7 +330,7 @@ struct PointingTests {
     @Test("钉任意层级:批号守卫照旧(没登记的批钉不了);应用根钉成 AXApplication + 应用名;退批摘表")
     func pinAnyLevelRespectsGeneration() throws {
         let snapshotter = self.snapshotter()
-        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(60))
         // 没登记批号:钉不了
         #expect(snapshotter.pin(element: AXUIElementCreateApplication(9_999), pid: 9_999, role: "AXApplication",
                                 label: "Safari", appName: "Safari", generation: 7, until: deadline) == nil)

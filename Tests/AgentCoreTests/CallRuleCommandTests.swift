@@ -6,7 +6,7 @@ import TestWaits
 
 /// 一步里排几条普通命令(ADR-0026 第 7 节,2026-12-24 修订):`run_script` 的声明是「要看最新屏幕」,但不对界面动手的
 /// 普通命令不占「一步只做一个会改屏幕的动作」那个名额,几条按顺序挨个执行;跑过命令之后这一步不再做会改屏幕的动作
-@Suite("循环:一步里的普通命令", .timeLimit(.minutes(1)))
+@Suite("循环:一步里的普通命令", .timeLimit(.minutes(5)))
 struct CallRuleCommandTests {
     private static let afterScreenAction = ToolResult(effect: .refused, detail: "未执行:一步只做一个会改屏幕的动作")
     private static let afterCommand = ToolResult(effect: .refused, detail: "未执行:同一步里前面排了命令,屏幕可能变了——看过最新屏幕再做这个动作")

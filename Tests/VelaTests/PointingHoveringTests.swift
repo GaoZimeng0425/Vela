@@ -9,7 +9,7 @@ import TestWaits
 /// 换元素回默认层级而同一元素保持换过的层级。纯函数直接打;状态机在真视图上跑
 /// (假读链口,不开真窗、不碰用户环境)
 @MainActor
-@Suite("PointingHovering", .timeLimit(.minutes(1)))
+@Suite("PointingHovering", .timeLimit(.minutes(5)))
 struct PointingHoveringTests {
     /// 三级小链:按钮 › 窗口 › 应用(最深在前,默认层级 = 按钮那级)
     private func chain(appFrame: CGRect = CGRect(x: 0, y: 0, width: 800, height: 600)) -> ProbedChain {

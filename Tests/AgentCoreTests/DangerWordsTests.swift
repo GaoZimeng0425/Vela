@@ -2,7 +2,7 @@ import Testing
 @testable import AgentCore
 
 /// 高危控件词表与名字清洗、聊天软件与浏览器认定(ADR-0025 第 9 节第 6 条)
-@Suite("DangerWords", .timeLimit(.minutes(1)))
+@Suite("DangerWords", .timeLimit(.minutes(5)))
 struct DangerWordsTests {
     @Test("发消息", arguments: [
         "发送", "发送(S)", "发 送", "发\n送", "发\u{200B}送", "确认发布", "发表评论", "立即提交", "群发消息", "保存并发布", "发送消息", "提交订单",

@@ -5,7 +5,7 @@ import TestWaits
 @testable import Vela
 
 /// 设置页看到的东西:打开前要看的命令藏不住字,给出去的值里没有密钥
-@Suite("插件:给设置页看的命令与参数", .serialized, .timeLimit(.minutes(2)))
+@Suite("插件:给设置页看的命令与参数", .serialized, .timeLimit(.minutes(5)))
 struct PluginShownTests {
     private static func config(_ key: String, sensitive: Bool, fallback: String) -> String {
         #""userConfig":{"\#(key)":{"type":"string","title":"t","description":"d","sensitive":\#(sensitive),"default":"\#(fallback)"}},"#

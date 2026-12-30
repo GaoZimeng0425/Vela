@@ -3,7 +3,7 @@ import Testing
 
 /// 装填(ADR-0019 第 2、3 条):没装填时鼠标全穿透;工具栏按钮粘住、工具键按住期间;
 /// 手势做完不卸(用一次不消失,可以连着用,ADR-0049),Esc、会话结束时各自怎么卸。纯状态,不碰窗口
-@Suite("PointingLoader", .timeLimit(.minutes(1)))
+@Suite("PointingLoader", .timeLimit(.minutes(5)))
 struct PointingLoaderTests {
     @Test("一开始没装填")
     func startsUnloaded() {

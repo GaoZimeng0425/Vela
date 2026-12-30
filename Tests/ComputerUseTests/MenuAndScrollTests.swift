@@ -5,7 +5,7 @@ import Testing
 @testable import ComputerUse
 
 /// 菜单快捷键与滚动条(假菜单树、假滚动条)
-@Suite("后台菜单与滚动", .timeLimit(.minutes(1)))
+@Suite("后台菜单与滚动", .timeLimit(.minutes(5)))
 struct MenuAndScrollTests {
     struct Item: Sendable {
         var title = ""

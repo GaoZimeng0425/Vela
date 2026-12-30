@@ -5,7 +5,7 @@ import Testing
 
 /// 快照截取与翻页取页(纯函数,RemoteConversationPages):整轮取、至少 limit、一轮超上限截在更早的一端、more 准确。
 /// 块的划分由适配器按 ChatTurns 算好交进来,这里用行号造
-@Suite("Remote conversation pages", .timeLimit(.minutes(1)))
+@Suite("Remote conversation pages", .timeLimit(.minutes(5)))
 struct RemoteConversationPagesTests {
     /// 造一行(分组字段只用于认行号,取页不改它)
     private static func row(_ id: Int64) -> Vela_Remote_V1_Row { .with { $0.id = id } }

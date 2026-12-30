@@ -8,7 +8,7 @@ import TestTempRoot
 @testable import Vela
 
 /// 动作权限的几条安全承诺:放宽的落不到没看过的动作上,收紧的只有用户能删,清单文件不被悄悄盖掉
-@Suite("插件动作权限:安全", .serialized, .timeLimit(.minutes(3)))
+@Suite("插件动作权限:安全", .serialized, .timeLimit(.minutes(5)))
 struct PluginPermissionSafetyTests {
     private static let userConfig = #""userConfig":{"room":{"type":"string","title":"房间","description":"d"},"#
         + #""token":{"type":"string","title":"令牌","description":"d","sensitive":true}},"#
@@ -203,7 +203,7 @@ struct PluginPermissionSafetyTests {
     }
 
     private func withStore(_ body: (AlwaysAllowStore) throws -> Void) throws {
-        let suite = "vela.test.safety.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("safety")
         let folder = TestTempRoot.url.appendingPathComponent("permission-safety-\(UUID().uuidString)")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer {

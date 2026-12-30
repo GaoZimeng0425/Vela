@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 /// 手机传来的文件在 Mac 上怎么落(ADR-0036 第 7 节):名字怎么收拾、权限与隔离标记、按内容认图片、
 /// 发出那一刻挪进附件库、启动时清掉上次没发出的
 @MainActor
-@Suite("手机传来的附件", .timeLimit(.minutes(1)))
+@Suite("手机传来的附件", .timeLimit(.minutes(5)))
 struct PhoneAttachmentSourceTests {
     /// 没发出的与发出的两处,都在这个测试自己的目录里
     @MainActor

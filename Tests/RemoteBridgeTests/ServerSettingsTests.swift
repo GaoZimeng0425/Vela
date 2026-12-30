@@ -4,7 +4,7 @@ import Testing
 @testable import RemoteBridge
 
 /// 服务端在连接一开始报给客户端的 HTTP/2 设置。库里没有读回来的口子,这里直接连上去看它发的第一帧
-@Suite("服务端的连接设置", .timeLimit(.minutes(1)))
+@Suite("服务端的连接设置", .timeLimit(.minutes(5)))
 struct ServerSettingsTests {
     @Test("一条连接上同时开着的调用有上限,报给客户端(多出来的在客户端排队)")
     func advertisesStreamLimit() async throws {

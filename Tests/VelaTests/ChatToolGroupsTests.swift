@@ -5,7 +5,7 @@ import Testing
 
 /// 连着的工具调用合组(ADR-0021 第 9 条,照 ZCode):不分类别,文字、任务卡、提示行断组;没闭合时组头写最近一步,闭合后写统计
 @MainActor
-@Suite("对话里的工具组", .timeLimit(.minutes(1)))
+@Suite("对话里的工具组", .timeLimit(.minutes(5)))
 struct ChatToolGroupsTests {
     private func message(_ id: Int, _ kind: ChatFeed.Kind) -> ChatFeed.Message { .init(id: id, kind: kind, mark: nil) }
 

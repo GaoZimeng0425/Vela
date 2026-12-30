@@ -4,7 +4,7 @@ import Testing
 @testable import ScreenContext
 
 /// 高危认的是真正会按到的控件:坐标查接到点击的那个应用,回车查默认按钮,空格查焦点控件
-@Suite("门控要看的控件从哪来", .timeLimit(.minutes(1)))
+@Suite("门控要看的控件从哪来", .timeLimit(.minutes(5)))
 struct GateControlTargetTests {
     /// 按进程给控件,记下查了谁
     final class Elements: ElementResolving, @unchecked Sendable {

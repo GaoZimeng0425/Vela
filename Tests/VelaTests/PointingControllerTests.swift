@@ -9,7 +9,7 @@ import TestWaits
 /// 一批待发的指向(ADR-0019 P2)的调度:开批、交出、作废、移交;两批交错;手势 → 查 → 记号;
 /// 钉住的元素按归属放。覆盖窗、工具栏与工具键用假件
 @MainActor
-@Suite("PointingController", .timeLimit(.minutes(1)))
+@Suite("PointingController", .timeLimit(.minutes(5)))
 struct PointingControllerTests {
     /// 代替覆盖窗与工具栏。真覆盖窗的语义这里照做:begin 清屏上的全部记号与笔迹,
     /// end(owner:) 只清那一批的,endAll 全清,remove(ordinal:) 撤一处

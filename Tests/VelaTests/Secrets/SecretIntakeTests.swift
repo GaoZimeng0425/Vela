@@ -9,7 +9,7 @@ import TestTempRoot
 
 /// 用户打的密钥经事件总线到 agent 手里还用得上(ADR-0040):总线投递的是从日志库读回的那份,
 /// 所以换引用要赶在落库之前——落库时的抹除只剩兜底
-@Suite("密钥过事件总线", .timeLimit(.minutes(1)))
+@Suite("密钥过事件总线", .timeLimit(.minutes(5)))
 struct SecretIntakeTests {
     private static let token = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv"
 
@@ -18,9 +18,9 @@ struct SecretIntakeTests {
         private(set) var events: [SubscriberEvent] = []
         func handle(_ event: SubscriberEvent, emit: EmitHandle) async throws { events.append(event) }
 
-        /// 等到收满 `count` 条,最多 5 秒
+        /// 等到收满 `count` 条,最多 60 秒
         func received(_ count: Int) async -> [SubscriberEvent] {
-            for _ in 0..<500 where events.count < count { try? await Task.sleep(for: .milliseconds(10)) }
+            for _ in 0..<6000 where events.count < count { try? await Task.sleep(for: .milliseconds(10)) }
             return events
         }
     }

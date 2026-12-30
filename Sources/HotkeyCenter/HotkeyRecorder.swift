@@ -24,6 +24,9 @@ public struct HotkeyRecorder: View {
             if KeyboardShortcuts.getShortcut(for: .velaChatWindow) == candidate {
                 return .disallow(reason: "这个组合已用于「\(ChatWindowHotkey.displayName)」,请换一个。")
             }
+            if KeyboardShortcuts.getShortcut(for: .velaTodoPanel) == candidate {
+                return .disallow(reason: "这个组合已用于「\(TodoPanelHotkey.displayName)」,请换一个。")
+            }
             if let tool = PointingToolKeys.recordedToolKey(with: candidate) {
                 return .disallow(reason: "这个组合已用于指点工具键「\(tool.displayName)」,请换一个。")
             }
@@ -46,12 +49,40 @@ public struct ChatWindowHotkeyRecorder: View {
         }
         .shortcutValidation { candidate in
             guard let other = ChatWindowHotkey.conflict(with: candidate) else {
+                if KeyboardShortcuts.getShortcut(for: .velaTodoPanel) == candidate {
+                    return .disallow(reason: "这个组合已用于「\(TodoPanelHotkey.displayName)」,请换一个。")
+                }
                 if let tool = PointingToolKeys.recordedToolKey(with: candidate) {
                     return .disallow(reason: "这个组合已用于指点工具键「\(tool.displayName)」,请换一个。")
                 }
                 return .allow
             }
             return .disallow(reason: "这个组合已用于「\(other.displayName)」,请换一个。")
+        }
+    }
+}
+
+/// 录制待办面板热键(ADR-0056 第 3 条;不设默认组合):不得与三个主热键、对话窗口热键重复
+/// (用户亲手录过的指点工具键同理)。
+public struct TodoPanelHotkeyRecorder: View {
+    private let onChange: () -> Void
+
+    public init(onChange: @escaping () -> Void) {
+        self.onChange = onChange
+    }
+
+    public var body: some View {
+        KeyboardShortcuts.Recorder(TodoPanelHotkey.displayName, name: .velaTodoPanel) { _ in
+            onChange()
+        }
+        .shortcutValidation { candidate in
+            if let name = TodoPanelHotkey.conflictName(with: candidate) {
+                return .disallow(reason: "这个组合已用于「\(name)」,请换一个。")
+            }
+            if let tool = PointingToolKeys.recordedToolKey(with: candidate) {
+                return .disallow(reason: "这个组合已用于指点工具键「\(tool.displayName)」,请换一个。")
+            }
+            return .allow
         }
     }
 }

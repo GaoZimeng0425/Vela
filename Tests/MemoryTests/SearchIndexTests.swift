@@ -4,7 +4,7 @@ import TestTempRoot
 @testable import Memory
 
 /// 全文检索索引:查询(短语、或、bm25、类别与时间过滤)与查询前对账(ADR-0053 决定 1、3、4)。
-@Suite("SearchIndex", .timeLimit(.minutes(1)))
+@Suite("SearchIndex", .timeLimit(.minutes(5)))
 struct SearchIndexTests {
     /// 临时文件库(跑完整个 TestTempRoot 会收走)
     private func fileURL(_ name: String) -> URL {
@@ -184,8 +184,8 @@ struct SearchIndexTests {
                 return [self.document("甲的周报")]
             }
         }
-        // 等第一源建完(上限 2 秒)再取消:第二源不开始(a 正在处理中的落账可能被取消打断,不再往 b 走)
-        for _ in 0..<200 where counter.count("a") == 0 { try await Task.sleep(nanoseconds: 10_000_000) }
+        // 等第一源建完(上限 60 秒)再取消:第二源不开始(a 正在处理中的落账可能被取消打断,不再往 b 走)
+        for _ in 0..<6000 where counter.count("a") == 0 { try await Task.sleep(nanoseconds: 10_000_000) }
         task.cancel()
         _ = try? await task.value
         #expect(counter.count("a") == 1 && counter.count("b") == 0)

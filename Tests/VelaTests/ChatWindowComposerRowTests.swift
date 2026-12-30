@@ -5,12 +5,13 @@ import Provider
 import ScreenContext
 import SwiftUI
 import Testing
+import TestTempRoot
 @testable import Session
 @testable import Vela
 
 /// 输入卡片底排(docs/design/chat-window.md「输入卡片」):附件、权限档、模型 · 强度、话筒与发送的组合按钮
 @MainActor
-@Suite("对话窗口输入卡片底排", .windowTurn, .serialized, .timeLimit(.minutes(3)))
+@Suite("对话窗口输入卡片底排", .windowTurn, .serialized, .timeLimit(.minutes(5)))
 struct ChatWindowComposerRowTests {
     private nonisolated static let widths: [CGFloat] = [360, 440]
     private static let name = "glm-5.3-flash"
@@ -45,7 +46,7 @@ struct ChatWindowComposerRowTests {
 
     /// 开一扇接着模型信息与语音输入的窗:念完识别成「打开日历」,接进草稿
     private func withRow(width: CGFloat = 440, _ body: @MainActor (Row) async throws -> Void) async throws {
-        let suite = "vela.tests.composerRow.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("composerRow")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let info = ComposerModelInfo(defaults: defaults)
@@ -175,7 +176,7 @@ struct ChatWindowComposerRowTests {
 
     @Test("悬停提示写全:模型、强度、怎么换")
     func modelHint() {
-        let suite = "vela.tests.composerRow.hint.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("composerRow.hint")
         defer { UserDefaults().removePersistentDomain(forName: suite) }
         let info = ComposerModelInfo(defaults: UserDefaults(suiteName: suite)!)
         #expect(info.hint == "还没有模型。点开去设置里添加")

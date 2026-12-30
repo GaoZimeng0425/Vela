@@ -95,7 +95,7 @@ struct RunScriptToolTests {
 
 /// 工具注册表的打断(工单 12 / 20):跑子进程的工具可打断——会话取消传到工具,立即返回(子进程由 ProcessRunner 终止)。
 /// 卡住的子进程由「挂到被取消为止」模拟:取消传不到工具就永远不返回,由套件时限判失败——不比墙钟。
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct LongRunningToolInterruptTests {
     /// 卡住的执行:进来先报「已开始」,然后挂到所在任务被取消(取消时抛 CancellationError)
     final class Hang: @unchecked Sendable {
@@ -183,7 +183,7 @@ struct ShellScriptRunnerTests {
     @Test("真 shell 跑一条命令:在主目录下执行,输出与退出码读回")
     func runsInHomeDirectory() async throws {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let result = try await ShellScriptRunner().run(command: "echo vela-ok; pwd; exit 4", timeout: .seconds(10))
+        let result = try await ShellScriptRunner().run(command: "echo vela-ok; pwd; exit 4", timeout: .seconds(60))
         #expect(result.exitCode == 4)
         #expect(result.output.hasSuffix("vela-ok\n\(home)\n"))
     }

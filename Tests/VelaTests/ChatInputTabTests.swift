@@ -1,12 +1,13 @@
 import AppKit
 import SwiftUI
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Vela
 
 /// 对话输入框里的 Tab:命令弹窗没开时移到前后控件,弹窗开着时照旧归弹窗
 @MainActor
-@Suite("输入框的 Tab", .serialized, .windowTurn, .timeLimit(.minutes(3)))
+@Suite("输入框的 Tab", .serialized, .windowTurn, .timeLimit(.minutes(5)))
 struct ChatInputTabTests {
     private final class Draft: ObservableObject { @Published var text = "" }
 
@@ -54,7 +55,7 @@ struct ChatInputTabTests {
 
     private func withForm(_ body: @MainActor (Draft, ComposerMenuModel, NSWindow, NSTextView) async throws -> Void) async throws {
         _ = NSApplication.shared
-        let suite = "vela.tests.inputTab.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("inputTab")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let menu = ComposerMenuModel(defaults: defaults, loadSkills: { .init(skills: []) }, yieldEscape: { _ in }, announce: { _ in })
@@ -75,7 +76,7 @@ struct ChatInputTabTests {
             input.insertText("周报先别发", replacementRange: NSRange(location: NSNotFound, length: 0))
             #expect(!menu.state.isOpen && draft.text == "周报先别发")
             press(shift: shift, in: window)
-            #expect(await TestWaits.untilOnMain(within: .seconds(10)) { focus(in: window) == target }, "焦点在「\(focus(in: window) ?? "没有")」")
+            #expect(await TestWaits.untilOnMain { focus(in: window) == target }, "焦点在「\(focus(in: window) ?? "没有")」")
             #expect(draft.text == "周报先别发" && input.string == "周报先别发")
         }
     }

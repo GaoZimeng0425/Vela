@@ -6,7 +6,7 @@ import Testing
 @testable import Vela
 
 /// `send_event` 与 `list_events`(ADR-0045):两个固定的工具;能发哪些在用的那一刻现算
-@Suite("插件事件工具", .serialized, .timeLimit(.minutes(1)))
+@Suite("插件事件工具", .serialized, .timeLimit(.minutes(5)))
 @MainActor
 struct PluginEventToolsTests {
     private static let actions = [

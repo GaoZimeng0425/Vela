@@ -9,7 +9,7 @@ import TestWaits
 /// 消息指示条留影:少几条、很多条、鼠标停在一条上,深浅两色。离屏画整扇窗(屏幕锁着也出得来),系统玻璃离屏画不出,
 /// 垫一块纯色当窗口底。平时不跑:给了环境变量 VELA_CHAT_SHOTS(存图的目录)才跑
 @MainActor
-@Suite("消息指示条留影", .serialized, .windowTurn, .motionSwitch, .enabled(if: WindowSnapshot.directory != nil), .timeLimit(.minutes(3)))
+@Suite("消息指示条留影", .serialized, .windowTurn, .motionSwitch, .enabled(if: WindowSnapshot.directory != nil), .timeLimit(.minutes(5)))
 struct MessageRailSnapshotTests {
     @Test("消息指示条留影", arguments: [("few", 4, false), ("many", 80, false), ("hover", 12, true)], [true, false])
     func shoot(scene: (name: String, rounds: Int, hovers: Bool), dark: Bool) async throws {

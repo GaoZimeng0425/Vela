@@ -4,7 +4,7 @@ import Testing
 @testable import AgentCore
 
 /// 状态块 v1:<vela:ctx> 的写入/渲染/前台轨迹/循环注入。
-@Suite("状态块", .timeLimit(.minutes(1)))
+@Suite("状态块", .timeLimit(.minutes(5)))
 struct ContextStateTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage

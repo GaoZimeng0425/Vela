@@ -138,7 +138,7 @@ private struct Rig {
     }
 }
 
-@Suite("PluginService:启停与接入", .timeLimit(.minutes(1)))
+@Suite("PluginService:启停与接入", .timeLimit(.minutes(5)))
 struct PluginServiceTests {
     @Test("不来领的一直是还没接入")
     func neverPolls() async {

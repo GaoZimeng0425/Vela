@@ -24,6 +24,8 @@ struct TaskRouteRules: Sendable {
     /// 只认 task.*:这类事件只有本应用的节点发得出,外来正文进不来
     static let programFields = [ProgramField(type: "task.*", field: "by"), ProgramField(type: "task.*", field: "to"),
                                 ProgramField(type: "task.*", field: "toKind"),
+                                // 这件活来自哪条待办的编号(ADR-0056 第 9 条):抹坏了交接找不回待办
+                                ProgramField(type: "task.*", field: "todo"),
                                 // 插件动作的发起人与结果的收件人(任务号):抹坏了结果找不回家。这两类只有本应用的节点发得出
                                 ProgramField(type: "action.*", field: "by"), ProgramField(type: "outcome.*", field: "to"),
                                 // 用户附件的路径与名字:抹坏了工具就打不开文件。`input.*` 只收语音、键盘两个入口,外来正文进不来

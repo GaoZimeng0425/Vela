@@ -9,7 +9,7 @@ import TestTempRoot
 
 /// 派活的几处收尾(ADR-0044):捎话查过路由、还没发出时路由换了;主 Agent 停早已结束的;重启后派活方停重启前派的下级
 @MainActor
-@Suite("干活 Agent 派活:路由、停止回话与重启后的下级", .timeLimit(.minutes(1)))
+@Suite("干活 Agent 派活:路由、停止回话与重启后的下级", .timeLimit(.minutes(5)))
 struct AgentDispatchTransitTests {
     private func say(_ text: String) -> AgentCore.AssistantMessage { DispatchRig.say(text) }
 

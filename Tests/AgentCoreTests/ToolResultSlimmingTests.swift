@@ -5,7 +5,7 @@ import Testing
 
 /// 工具结果瘦身(ADR-0024 4.8 第 4 条;第 6 节第 2 步验收:一条超长工具结果瘦身后,
 /// 记账数字随之下降,原结果仍在日志里)。
-@Suite("工具结果瘦身", .timeLimit(.minutes(1)))
+@Suite("工具结果瘦身", .timeLimit(.minutes(5)))
 struct ToolResultSlimmingTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage

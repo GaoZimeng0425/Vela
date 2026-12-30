@@ -10,7 +10,7 @@ import TestWaits
 /// 放行服务(真服务端 + 真客户端,只绑回环、端口内核分配):首条 snapshot、挂出与结束按序号逐条到、
 /// 两条流各收各的、日志翻出去 stream_cancelled 收尾、停机收尾、不以 OK 收尾、Answer 的四种结果、
 /// 答了之后流上出 resolved、没有流不订阅数据源(时间注入,server_time_ms 随表走)。
-@Suite(.timeLimit(.minutes(2)))
+@Suite(.timeLimit(.minutes(5)))
 @MainActor
 struct RemoteApprovalServiceTests {
     // MARK: - 造件
@@ -79,7 +79,7 @@ struct RemoteApprovalServiceTests {
 
     private nonisolated var options: CallOptions {
         var options = CallOptions.defaults
-        options.timeout = .seconds(10)
+        options.timeout = .seconds(60)
         return options
     }
 

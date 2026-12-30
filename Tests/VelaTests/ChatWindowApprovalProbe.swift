@@ -20,7 +20,7 @@ final class ChatWindowApprovalProbe {
     }
 
     /// 等一件事最多多久:别的窗口测试同时在跑、机器又忙时,主线程要排十来秒的队(同 ComposerCommandWiringTests)
-    static let patience: Duration = .seconds(20)
+    static let patience: Duration = TestWaits.standardLimit
 
     let approvals: TaskCardApprover
     let permissions: PermissionOptions

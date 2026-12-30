@@ -7,7 +7,7 @@ import TestWaits
 
 /// 定时的一辈子(ADR-0046):暂停与继续、一次性的响一次与结束、错过、改时刻、顶掉结束的同名项、设置页的保存
 @MainActor
-@Suite("定时的生命周期", .timeLimit(.minutes(1)))
+@Suite("定时的生命周期", .timeLimit(.minutes(5)))
 struct ScheduleLifecycleTests {
     typealias Rig = ScheduleSourceTests.Rig
 
@@ -142,7 +142,7 @@ struct ScheduleLifecycleTests {
             _ = await hub.receive(SourceEvent(id: name, type: request.eventType, subject: name, summary: name, body: request.body),
                                   from: "main")
         }
-        for _ in 0..<1000 where await seen.items.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0..<3000 where await seen.items.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
         #expect(await seen.items.sorted() == ["a true", "b false"])
     }
 

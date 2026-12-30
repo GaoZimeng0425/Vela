@@ -16,8 +16,9 @@ public struct AppVersion: Sendable, Equatable {
     /// 契约名,固定
     public static let contract = "vela.remote.v1"
 
-    /// v1 内只加不改的修订号,从 1 起;改了契约、加了新字段就加一,客户端据此判断服务端认不认某个新字段
-    public static let contractRevision = 2
+    /// v1 内只加不改的修订号,从 1 起;改了契约、加了新字段就加一,客户端据此判断服务端认不认某个新字段。
+    /// 2 = 附件与行上的时刻;3 = 推送服务(ADR-0061)
+    public static let contractRevision = 3
 
     /// 从运行中的 app 读(`Info.plist`);测试进程里没有 app 包,两项都是空的
     public static var runningApp: AppVersion {

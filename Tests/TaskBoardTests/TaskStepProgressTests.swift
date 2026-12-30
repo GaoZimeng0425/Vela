@@ -3,7 +3,7 @@ import Testing
 @testable import TaskBoard
 
 /// 步骤行:开始就有一行,结束原地改状态;旧事件照样能重放
-@Suite("任务卡的步骤行", .timeLimit(.minutes(1)))
+@Suite("任务卡的步骤行", .timeLimit(.minutes(5)))
 struct TaskStepProgressTests {
     private func running(_ taskID: String = "t1") -> EventScript {
         var script = EventScript()

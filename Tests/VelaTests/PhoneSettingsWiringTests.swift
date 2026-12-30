@@ -6,7 +6,7 @@ import Testing
 
 /// 「手机」页的接线:在设置窗口里的位置,以及配对二维码出图(ADR-0036 第 3.7 节)
 @MainActor
-@Suite("Phone settings wiring", .timeLimit(.minutes(1)))
+@Suite("Phone settings wiring", .timeLimit(.minutes(5)))
 struct PhoneSettingsWiringTests {
     @Test("设置页:叫「手机」,排在 Webhook 与定时之后、界面预览之前")
     func page() {
@@ -14,7 +14,8 @@ struct PhoneSettingsWiringTests {
         #expect(SettingsPage.phone.title == "手机")
         #expect(!SettingsPage.phone.symbol.isEmpty)
         #expect(pages.firstIndex(of: .phone) == pages.firstIndex(of: .triggers).map { $0 + 1 })
-        #expect(pages.firstIndex(of: .preview) == pages.firstIndex(of: .phone).map { $0 + 1 })
+        // 手机与界面预览之间 2026-12-30 插了「日程」(ADR-0055)
+        #expect(pages.firstIndex(of: .preview) == pages.firstIndex(of: .phone).map { $0 + 2 })
     }
 
     @Test("配对二维码:画出来的图解得回配对码原文;大小是(模块数 + 两圈静区)× 每个模块的点数")

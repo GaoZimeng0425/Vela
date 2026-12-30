@@ -4,7 +4,7 @@ import Testing
 @testable import Provider
 
 /// 用户附图发成什么样的线上消息
-@Suite("用户附图的线上消息", .timeLimit(.minutes(1)))
+@Suite("用户附图的线上消息", .timeLimit(.minutes(5)))
 struct UserImageMessageTests {
     private func body(of request: URLRequest) throws -> [String: Any] {
         try #require(try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])

@@ -1,12 +1,13 @@
 import EventCore
 import Testing
+import TestWaits
 @testable import Vela
 
-/// 等到停干净(没有任务还开着、没有话和结果在路上、投递都取走了、模型没有新请求),最多 5 秒;到上限记一笔停在哪
+/// 等到停干净(没有任务还开着、没有话和结果在路上、投递都取走了、模型没有新请求),最多 `TestWaits.standardLimit`;到上限记一笔停在哪
 @MainActor
 func quiesce(_ pool: WorkerAgentPool, _ store: EventStore, requests: () -> Int, _ label: String = "",
              sourceLocation: SourceLocation = #_sourceLocation) async throws {
-    let deadline = ContinuousClock.now + .seconds(5)
+    let deadline = ContinuousClock.now + TestWaits.standardLimit
     var seen = -1
     while true {
         await pool.drainEmits()
@@ -14,7 +15,7 @@ func quiesce(_ pool: WorkerAgentPool, _ store: EventStore, requests: () -> Int, 
         if left.isEmpty, seen == requests() { return }
         seen = requests()
         guard ContinuousClock.now < deadline else {
-            Issue.record("等了 5 秒还没停干净 \(label):\(left.isEmpty ? "模型还在收请求" : left)", sourceLocation: sourceLocation)
+            Issue.record("等了 \(TestWaits.standardLimit) 还没停干净 \(label):\(left.isEmpty ? "模型还在收请求" : left)", sourceLocation: sourceLocation)
             return
         }
         try await Task.sleep(for: .milliseconds(20))

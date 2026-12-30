@@ -18,28 +18,31 @@ extension MainAgentPort {
                   let kind = values["kind"].flatMap(InputAttachment.Kind.init(rawValue:)) else { return nil }
             return InputAttachment(path: path, name: name, kind: kind, origin: values["origin"])
         }
-        // 事件体可能不是对话窗口发的:个数再截一道。用户附件与指向的图(ADR-0049)**分开计数**:
-        // 用户附件仍最多 `attachmentLimit` 件,指向的图按 `pointingImageLimit` 另算(旧记录没有
-        // origin 字段,照用户附件算,行为与从前一致)。带图的张数与总字节不归这里管:读图时仍受
-        // `ImageBudget` 的约束(`SessionRequestAssembly.userImageLimit`,超出写「一次最多带 N 张画面」),
-        // 那句照旧生效
+        // 事件体可能不是对话窗口发的:用户附件的个数再截一道。用户附件与指向的图(ADR-0049)**分开计数**:
+        // 用户附件仍最多 `attachmentLimit` 件;指向的图在这里不截——超限的要在正文各留一行写明
+        // (截成查无此件,模型与用户就不知道还有图没带上),那一道在 `prepared` 的 `ImageBudget` 里做
+        // (旧记录没有 origin 字段,照用户附件算,行为与从前一致)。带图的张数与总字节仍受 `ImageBudget`
+        // 的约束(`SessionRequestAssembly.userImageLimit`,超出写「一次最多带 N 张画面」),那句照旧生效
         var user: [InputAttachment] = []
         var pointing: [InputAttachment] = []
         for entry in entries {
             if entry.isPointing { pointing.append(entry) } else { user.append(entry) }
         }
-        return Array(user.prefix(Self.attachmentLimit)) + Array(pointing.prefix(Self.pointingImageLimit))
+        return Array(user.prefix(Self.attachmentLimit)) + pointing
     }
 
     static let attachmentLimit = 10
-    /// 指向的图接收侧上限:屏上一批指向没有别的上限(`PointingLoader` 与批生命周期都不设),
-    /// 这里给个宽裕界;真正管画面张数与总字节的是 `ImageBudget`
-    static let pointingImageLimit = 10
+    /// 指向的图接收侧上限(一批最多带几张指向的画面):屏上一批指向没有别的上限(`PointingLoader`
+    /// 与批生命周期都不设),这里给个宽裕界;超限的那几张不读图、不占 `userImageLimit` 的名额,
+    /// 但各留一行写明。总字节与用户画面张数仍由 `ImageBudget` 的其余账管。
+    /// nonisolated:它要进读图的后台线程(`ImageBudget` 在 nonisolated 上下文里引用)
+    nonisolated static let pointingImageLimit = 10
 
     /// 备好一句话的附件:认链接、把图转成 JPEG。`converting` 为假(重投的、上次进程留下的)什么都不读。
     ///
-    /// 读盘放在一条自己的后台线程上挨个做,不并行:解码时整张进内存,几张大图一起解能占到几个 GB。整句有总时限:掉线的网络盘上
-    /// 读图可能永远不返回,同步读取又取消不掉,所以到点由等的一方先走,没读完的写明读得太久
+    /// 读盘挪到一条自己的线程上挨个做(`OwnThread.run`,不排共享线程池),不并行:解码时整张进内存,
+    /// 几张大图一起解能占到几个 GB。整句有总时限:掉线的网络盘上读图可能永远不返回,同步读取又取消不掉,
+    /// 所以到点由等的一方先走,这一件与排在后面的都写明读得太久
     static func prepared(_ attachments: [InputAttachment], converting: Bool, deadline: Duration = .seconds(30),
                          linkRoot: URL = AttachmentStore.standard.root,
                          load: @escaping @Sendable (URL) -> ImageFileLoader.Load = { ImageFileLoader.jpeg($0) }) async -> [PreparedAttachment] {
@@ -48,28 +51,29 @@ extension MainAgentPort {
         let links = Set(attachments.map(\.path).filter {
             $0.hasPrefix(linkRoot.path + "/") && (try? FileManager.default.destinationOfSymbolicLink(atPath: $0)) != nil
         })
-        let (stream, continuation) = AsyncStream.makeStream(of: (Int, PreparedAttachment).self)
-        // 不排系统共用的后台线程池(DispatchQueue.global):池子有上限(本机实测 64 个线程),别的原地等待把它占满时
-        // (2026-12-29 全量测试里几十个子进程同时被等退出),排在上面的活一直轮不到,读图只能等到时限、落成「读得太久」。
-        // 这里本来就是「可能永远不返回、取消不掉」的同步读盘,占着共享的线程不合算;自己起一条线程,读完为止
-        let reader = Thread {
-            var budget = ImageBudget()
-            for (index, attachment) in attachments.enumerated() {
-                // 等的一方已经走了:后面的不再读
-                if case .terminated = continuation.yield((index, budget.prepare(attachment, isLink: links.contains(attachment.path), load: load))) { return }
-            }
-            continuation.finish()
-        }
-        reader.name = "vela.attachment-images"
-        reader.qualityOfService = .userInitiated
-        reader.start()
-        let timer = Task {
-            try? await Task.sleep(for: deadline)
-            continuation.finish()
-        }
+        var budget = ImageBudget()
         var done: [Int: PreparedAttachment] = [:]
-        for await (index, item) in stream { done[index] = item }
-        timer.cancel()
+        let start = ContinuousClock.now
+        do {
+            for (index, attachment) in attachments.enumerated() {
+                done[index] = try await budget.prepare(attachment, isLink: links.contains(attachment.path)) { url in
+                    // 这一件分到整句剩下的时限;到点等的一方先走,读的那头在那条线程上跑完、结果丢弃
+                    let remaining = deadline - (ContinuousClock.now - start)
+                    guard remaining > .zero else { return nil }
+                    do {
+                        return try await OwnThread.run(within: remaining) { load(url) }
+                    } catch is CancellationError {
+                        throw CancellationError() // 停止、换对话:剩下的不再读
+                    } catch {
+                        return nil // 读得太久
+                    }
+                }
+            }
+        } catch is CancellationError {
+            // 被打断(停止、换对话):读好的照给,没读的落兜底
+        } catch {
+            // read 只会抛取消,到不了这里;照被打断收场,别让一句话卡住
+        }
         return attachments.enumerated().map { index, attachment in
             done[index] ?? PreparedAttachment(attachment: attachment,
                                               problem: attachment.kind == .image ? "画面没带上:读得太久" : nil,
@@ -77,21 +81,33 @@ extension MainAgentPort {
         }
     }
 
-    /// 一句话里还带得下几张、多少字节
+    /// 一句话里还带得下几张、多少字节。`read`:读这一张(到点等的一方先走时交 nil)
     private struct ImageBudget {
         var images = 0
+        var pointing = 0
         var bytes = 0
 
         mutating func prepare(_ attachment: InputAttachment, isLink: Bool,
-                              load: (URL) -> ImageFileLoader.Load) -> PreparedAttachment {
+                              read: @Sendable (URL) async throws -> ImageFileLoader.Load?) async throws -> PreparedAttachment {
             func result(jpeg: Data? = nil, problem: String? = nil) -> PreparedAttachment {
                 PreparedAttachment(attachment: attachment, jpeg: jpeg, problem: problem.map { "画面没带上:\($0)" }, isLink: isLink)
             }
             guard attachment.kind == .image else { return result() }
+            // 指向的图先按一批的上限截(ADR-0049):超限的不读图、不占下面的张数账,但各留一行写明,
+            // 模型与用户都知道还有图没带上(照「一次最多带 N 张画面」的口径)
+            if attachment.isPointing {
+                pointing += 1
+                guard pointing <= MainAgentPort.pointingImageLimit else {
+                    return result(problem: "一次最多带 \(MainAgentPort.pointingImageLimit) 处指向的图")
+                }
+            }
             images += 1
             let limit = SessionRequestAssembly.userImageLimit
             guard images <= limit else { return result(problem: "一次最多带 \(limit) 张画面") }
-            switch load(URL(fileURLWithPath: attachment.path)) {
+            guard let loaded = try await read(URL(fileURLWithPath: attachment.path)) else {
+                return result(problem: "读得太久")
+            }
+            switch loaded {
             case .jpeg(let data):
                 guard bytes + data.count <= SessionRequestAssembly.userImageByteLimit else {
                     return result(problem: "这句话带的图加起来太大")

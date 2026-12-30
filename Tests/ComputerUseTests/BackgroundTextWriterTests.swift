@@ -4,7 +4,7 @@ import Testing
 @testable import ComputerUse
 
 /// 后台打字的各条分支(内存假件,不碰任何应用):任何「可能已经落上」的情况都不补第二次
-@Suite("后台打字", .timeLimit(.minutes(1)))
+@Suite("后台打字", .timeLimit(.minutes(5)))
 struct BackgroundTextWriterTests {
     final class Field: BackgroundTextElement, @unchecked Sendable {
         private let lock = NSLock()

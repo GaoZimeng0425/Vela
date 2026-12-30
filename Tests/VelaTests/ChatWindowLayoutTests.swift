@@ -2,6 +2,7 @@ import AppKit
 import SessionCore
 import SwiftUI
 import Testing
+import TestTempRoot
 @testable import Session
 @testable import Vela
 
@@ -11,7 +12,7 @@ import Testing
 /// 消息列表跟会话投影走(ADR-0033 第 11.5 节):用户的话与回复先写进一场会话,列表跟着投影折出行;
 /// 「正在跑」与提示行是列表自己的界面态,由 `turnBegan()` / `addNotice` 摆。
 @MainActor
-@Suite("对话窗口层叠与折叠", .windowTurn, .timeLimit(.minutes(3)))
+@Suite("对话窗口层叠与折叠", .windowTurn, .timeLimit(.minutes(5)))
 struct ChatWindowLayoutTests {
     private let short = NSSize(width: 440, height: 580)
     private let tall = NSSize(width: 440, height: 900)
@@ -140,7 +141,7 @@ struct ChatWindowLayoutTests {
 
     /// 真 SwiftUI 布局一遍,返回理想高度(内容不满一屏时就是内容的高度)
     private func idealHeight(_ feed: ChatFeed) -> CGFloat {
-        let suite = "vela.tests.chatLayout.height.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("chatLayout.height")
         defer { UserDefaults().removePersistentDomain(forName: suite) }
         let pin = ChatPinModel(defaults: UserDefaults(suiteName: suite)!)
         let host = NSHostingView(rootView: ChatView(feed: feed, input: ChatInputModel(), pin: pin, voice: makeVoice(),
@@ -263,7 +264,7 @@ struct ChatWindowLayoutTests {
 
     /// 按真实窗口的配置建窗(不上屏),等画面连着两帧一样再返回。窗口位置的自动保存名是写死的生产名,关窗后把测试进程里那条清掉
     private func render(feed: ChatFeed, size: NSSize) async throws -> Frame {
-        let suite = "vela.tests.chatLayout.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("chatLayout")
         defer { UserDefaults().removePersistentDomain(forName: suite) }
         let controller = ChatWindowController(feed: feed, voice: makeVoice(),
                                               pinDefaults: UserDefaults(suiteName: suite)!) { _, _, _ in }

@@ -8,7 +8,7 @@ import Testing
 /// 主 Agent 的长期会话与收件口(ADR-0024 4.3、4.4;ADR-0033 第 11.4 节):假模型,断言发给模型的历史、消息列表、播报。
 /// 收下的输入进会话日志的收件口,读走时由循环入账;重启后没读的跟着日志接回来。
 @MainActor
-@Suite("MainAgentRunner", .timeLimit(.minutes(1)))
+@Suite("MainAgentRunner", .timeLimit(.minutes(5)))
 struct MainAgentRunnerTests {
     final class Panel: StatusPresenting {
         var gateChoices: GateChoices?

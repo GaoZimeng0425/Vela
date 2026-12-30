@@ -113,7 +113,7 @@ final class CancellableConnector: MCPConnecting, @unchecked Sendable {
 }
 
 /// 运行中重新加载(/reload):断开全部已开的 server,之后用到按新配置重新拉起(ADR-0018 第 5 条、ADR-0031)
-@Suite("MCPServer:重新加载", .timeLimit(.minutes(1)))
+@Suite("MCPServer:重新加载", .timeLimit(.minutes(5)))
 struct MCPReconnectTests {
     private let lab = MCPServerConfig(name: "lab", transport: .stdio(command: "/bin/true", args: [], env: [:]), startupSeconds: 5)
     private let labChanged = MCPServerConfig(name: "lab", transport: .stdio(command: "/bin/false", args: [], env: [:]), startupSeconds: 5)

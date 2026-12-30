@@ -4,7 +4,7 @@ import TestWaits
 @testable import EventCore
 
 /// 日志库的只读变更通知:写入提交后推一次,没写不推,多订阅各自一条,取消即注销。
-@Suite("EventStore 变更通知", .timeLimit(.minutes(1)))
+@Suite("EventStore 变更通知", .timeLimit(.minutes(5)))
 struct EventStoreChangesTests {
     private func append(_ store: EventStore, _ id: String, targets: [String] = ["x"]) throws -> SubscriberEvent? {
         try store.append(sourceEvent(id, "test.tick"), source: "timer", hops: 0, rootSeq: nil, recordedAt: 10, targets: targets)

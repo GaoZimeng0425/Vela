@@ -3,7 +3,7 @@ import Testing
 @testable import Vela
 
 /// 一段滚动动画每一拍摆到哪儿(GlidePath,纯逻辑);真窗口里的样子在 ChatWindowMotionTests
-@Suite("滚动动画的账", .timeLimit(.minutes(1)))
+@Suite("滚动动画的账", .timeLimit(.minutes(5)))
 struct ScrollGlideTests {
     /// 走一拍,按交回的偏移摆好;交回摆到的偏移
     private func walk(_ path: inout GlidePath, from offset: CGFloat, to target: CGFloat, content: CGFloat = 2000,

@@ -1,10 +1,11 @@
 import Foundation
 import Testing
+import TestTempRoot
 @testable import HotkeyCenter
 
 /// 确认阈值的设置存储(工单 17 / 18):每个用例一个独立的 UserDefaults 套件,不碰真实设置,用完即删。
 final class HotkeyPreferencesTests {
-    private let suiteName = "vela.tests.hotkeys.\(UUID().uuidString)"
+    private let suiteName = TestTempRoot.suiteName("hotkeys")
     private let defaults: UserDefaults
     private let prefs: HotkeyPreferences
 

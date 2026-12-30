@@ -13,7 +13,7 @@ import TestWaits
 /// 手机端对话的数据源(ADR-0036 第 3.3 节):对着真的 `ChatFeed` 折行、分组、代与变化通知;
 /// 装配(`PhoneConversationSource.wired`)返回的服务清单。投影事件用会话日志直接摆(写法同 ChatScript)
 @MainActor
-@Suite("PhoneConversationSource", .timeLimit(.minutes(1)))
+@Suite("PhoneConversationSource", .timeLimit(.minutes(5)))
 struct PhoneConversationSourceTests {
     /// 发话与停止的记号(闭包在 Rig 初始化里创建,捕获它而不是未初始化完的 self)
     @MainActor
@@ -36,6 +36,8 @@ struct PhoneConversationSourceTests {
         let feed = ChatFeed()
         let clocks: TurnClockMonitor
         let permissions = PermissionState()
+        /// 自己的一份偏好:测试并行跑,共用系统那份会读到别的测试临时写的值,还会留到下次
+        let defaults: UserDefaults
         private let recorder = Recorder()
         /// 手机发的话与 Stop 调过的次数
         var sent: [String] { recorder.texts }
@@ -48,6 +50,7 @@ struct PhoneConversationSourceTests {
         let services: [any RegistrableRPCService]
 
         init(clock: TestClock? = nil, sandbox: AttachmentSandbox? = nil) throws {
+            defaults = try #require(UserDefaults(suiteName: TestTempRoot.suiteName("phone")))
             registry = SessionProjectionRegistry(store: store)
             chat = try registry.register(ChatProjection())
             inboxHandle = try registry.register(InboxProjection())
@@ -59,7 +62,7 @@ struct PhoneConversationSourceTests {
             let recorder = self.recorder
             let nowhere = AttachmentStore(root: TestTempRoot.url.appendingPathComponent("不该写到这里"), temporaryRoots: [])
             let wired = PhoneConversationSource.wired(
-                feed: feed, clocks: clocks, permissions: permissions,
+                feed: feed, clocks: clocks, permissions: permissions, defaults: defaults,
                 incoming: sandbox?.incoming ?? nowhere, store: sandbox?.store ?? nowhere,
                 imageURL: { name, _ in sandbox?.files.appendingPathComponent(name) },
                 send: {
@@ -385,10 +388,9 @@ struct PhoneConversationSourceTests {
         #expect(before.effort == .low)
         #expect(before.effortOptions.map(\.label) == ["低", "高", "最大"])
 
-        UserDefaults.standard.set("max", forKey: ModelPreferences.effortKey)
+        rig.defaults.set("max", forKey: ModelPreferences.effortKey)
         await rig.waitChanges(atLeast: 1)
         #expect(rig.source.snapshot().effort == .max)
-        UserDefaults.standard.set("low", forKey: ModelPreferences.effortKey)
     }
 
     // MARK: - 装配

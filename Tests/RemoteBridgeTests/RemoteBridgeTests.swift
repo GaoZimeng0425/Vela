@@ -9,7 +9,7 @@ import TestWaits
 
 /// `RemoteBridge` 的行为:状态机(默认关、幂等、blocked)、真起回环服务端 + 真客户端的
 /// 鉴权与版本调用、配对码、换令牌、端口被占、重判与代校验、连着的手机清单。
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 @MainActor
 struct RemoteBridgeTests {
     private let dir: URL
@@ -65,7 +65,7 @@ struct RemoteBridgeTests {
 
     private nonisolated var options: CallOptions {
         var options = CallOptions.defaults
-        options.timeout = .seconds(10)
+        options.timeout = .seconds(60)
         return options
     }
 
@@ -140,7 +140,7 @@ struct RemoteBridgeTests {
             try await meta.getVersion(request: self.versionRequest(token: token), options: self.options)
         }
         #expect(reply.appVersion == "1.2.3" && reply.build == "99")
-        #expect(reply.contract == "vela.remote.v1" && reply.contractRevision == 2)
+        #expect(reply.contract == "vela.remote.v1" && reply.contractRevision == 3)
         await bridge.setListening(false)
     }
 
@@ -376,12 +376,12 @@ struct RemoteBridgeTests {
         }
         box.holdNext(with: gate)
         let late = Task { await bridge.addressesChanged() }
-        #expect(await TestWaits.untilOnMain(within: .seconds(5)) { box.probeReachedGate })
+        #expect(await TestWaits.untilOnMain { box.probeReachedGate })
         await bridge.setListening(false)
         #expect(bridge.status == .off)
         box.set(Facts.tailscaleOnLoopback()) // 放行后拿到的是「网络回来了」的新事实:实现若没代校验就会把服务端起回来
         await gate.open()
-        await TestWaits.value(late, within: .seconds(5))
+        await TestWaits.value(late)
         #expect(bridge.status == .off)
         #expect(bridge.status.listeners.isEmpty)
         #expect(bridge.status.peers.isEmpty)

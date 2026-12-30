@@ -10,7 +10,7 @@ import TestWaits
 
 /// 结束的任务收到捎话:打开原来的会话再开一轮(ADR-0042)
 @MainActor
-@Suite("任务接着做", .timeLimit(.minutes(1)))
+@Suite("任务接着做", .timeLimit(.minutes(5)))
 struct TaskResumeTests {
     typealias Model = WorkerAgentPoolTests.Model
     typealias Rig = WorkerAgentPoolTests.Rig

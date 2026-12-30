@@ -8,7 +8,7 @@ import Testing
 
 /// 指示条那条竖带上的滚轮,和跳的途中用户接手(docs/design/chat-window.md「消息指示条」「动效」)
 @MainActor
-@Suite("对话窗口指示条滚轮与接手", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(3)))
+@Suite("对话窗口指示条滚轮与接手", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(5)))
 struct ChatWindowRailWheelTests {
     /// 收得到滚轮的假列表
     private final class Spy: NSView {

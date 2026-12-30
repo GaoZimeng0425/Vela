@@ -8,7 +8,7 @@ import Testing
 
 /// 电脑操作默认在后台(ADR-0015 第 6 条):目标不在前台时,每个动作都不激活应用、不动真鼠标;
 /// 后台做不成就报没执行,并说出怎么要前台。假件与前台守卫的测试共用,顺序看同一条日志。
-@Suite("后台动作", .timeLimit(.minutes(1)))
+@Suite("后台动作", .timeLimit(.minutes(5)))
 struct BackgroundActionTests {
     typealias Fakes = ForegroundGuardTests
     typealias Log = ForegroundGuardTests.Log

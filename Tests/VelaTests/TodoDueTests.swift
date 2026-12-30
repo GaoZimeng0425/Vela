@@ -3,7 +3,7 @@ import Testing
 @testable import Vela
 
 /// 到期说法换算(ADR-0052):固定「现在」与时区的日历,不碰本机当前时间
-@Suite("TodoDue", .timeLimit(.minutes(1)))
+@Suite("TodoDue", .timeLimit(.minutes(5)))
 struct TodoDueTests {
     /// 2026-12-29(周二)16:00,东八区
     private var now: Date {

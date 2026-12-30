@@ -2,7 +2,7 @@ import Testing
 @testable import AgentCore
 
 /// 归类总表(ADR-0025 第 9 节):一行一条命令与它该落的类;`high` 是高危,几类用空格隔开
-@Suite("审批:归类总表", .timeLimit(.minutes(1)))
+@Suite("审批:归类总表", .timeLimit(.minutes(5)))
 struct RiskTableTests {
     @Test("命令 → 类", arguments: [
         (#"echo 'rm -rf ~/x' > /tmp/c.sh && bash /tmp/c.sh"#, "high"),

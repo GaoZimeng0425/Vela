@@ -122,10 +122,13 @@ final class MainAgentPort {
         await runner.flush()
     }
 
-    /// 事件 → 主 Agent 的输入;不该叫醒主 Agent 的(已停止的失败)返回 nil
+    /// 事件 → 主 Agent 的输入;不该叫醒主 Agent 的(已停止的失败)返回 nil。
+    /// 根(ADR-0061):自己是根就是自己;否则查根事件的类型——念不念也按它(根是语音的才念)
     private func input(for event: SubscriberEvent) async throws -> MainAgentInput? {
         let id = "event:\(event.seq)"
         let body = Self.fields(event.body)
+        let rootType: String? = event.rootSeq == event.seq ? event.type : await typeOfEvent(event.rootSeq)
+        let root = rootType.map { InputRoot(type: $0, seq: event.rootSeq) }
         switch event.type {
         case "input.utterance":
             let transcript = body["transcript"] ?? event.summary
@@ -152,27 +155,27 @@ final class MainAgentPort {
             guard ResultAddress(event.body) == nil,
                   let (title, text) = Self.result(type: event.type, subject: event.subject, summary: event.summary, body)
             else { return nil }
-            let speaks = event.rootSeq == event.seq ? false : await typeOfEvent(event.rootSeq) == "input.utterance"
-            return .event(id: id, source: .task, title: title, body: text, speaks: speaks)
+            let speaks = rootType == "input.utterance"
+            return .event(id: id, source: .task, title: title, body: text, speaks: speaks, root: root)
         case "task.\(TaskEventType.mainKind).notice":
             // 别的 agent 捎来的是资料:标出处,正文随账上的标签一起转义(ADR-0017 第 6 条)
-            let speaks = event.rootSeq == event.seq ? false : await typeOfEvent(event.rootSeq) == "input.utterance"
+            let speaks = rootType == "input.utterance"
             return .event(id: id, source: .task, title: EventInputLabel.peerTitle(AgentNotice.sender(of: event)),
-                          body: EntryEventText.sanitized(body["text"] ?? event.summary), speaks: speaks)
+                          body: EntryEventText.sanitized(body["text"] ?? event.summary), speaks: speaks, root: root)
         case let type where type.hasPrefix("outcome."):
             // 发给干活 Agent 那件任务的不归主 Agent
             guard (body["to"] ?? TaskEventType.mainKind) == TaskEventType.mainKind,
                   let (title, text) = PluginOutcome.text(type: type, body: event.body) else { return nil }
-            let speaks = event.rootSeq == event.seq ? false : await typeOfEvent(event.rootSeq) == "input.utterance"
-            return .event(id: id, source: .plugin, title: title, body: text, speaks: speaks)
+            let speaks = rootType == "input.utterance"
+            return .event(id: id, source: .plugin, title: title, body: text, speaks: speaks, root: root)
         case ScheduleRequest.failedType:
             let (title, text) = ScheduleRequest.failureText(summary: event.summary, body: event.body)
-            let speaks = event.rootSeq == event.seq ? false : await typeOfEvent(event.rootSeq) == "input.utterance"
-            return .event(id: id, source: .schedule, title: title, body: text, speaks: speaks)
+            let speaks = rootType == "input.utterance"
+            return .event(id: id, source: .schedule, title: title, body: text, speaks: speaks, root: root)
         case let type where EntryEventText.source(of: type) != nil:
             // 任务说明在围栏外,Webhook 正文按资料夹进围栏(EntryEventText)
             return .event(id: id, source: EntryEventText.source(of: type) ?? .webhook, title: EntryEventText.title(event),
-                          body: EntryEventText.mainAgentBody(event), speaks: false)
+                          body: EntryEventText.mainAgentBody(event), speaks: false, root: root)
         default:
             throw WorkerDeliveryRejected(description: "主 Agent 不收「\(event.type)」")
         }

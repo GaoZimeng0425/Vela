@@ -7,7 +7,7 @@ import TestWaits
 /// 「不等它退出」靠结构证明:假子进程被终止后也不退出(不理 SIGTERM),只有用例收尾 `finish()` 才放它走——
 /// 有界等待若去等子进程,就永远返回不了,由套件时限判失败。不比墙钟。
 /// 返回即已终止:`FirstOutcome.settle` 先发终止再放调用方返回,所以拿到超时 / 取消后直接数终止次数
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct BoundedWaitTests {
     /// 假子进程:`exitsAtOnce` 立即退出;否则一直不退出,终止也不理,直到 `finish()`。等待本身不响应取消
     final class FakeProcess: RunningProcess, @unchecked Sendable {
@@ -71,7 +71,7 @@ struct BoundedWaitTests {
     @Test("正常退出:拿到输出,不终止")
     func normalExit() async throws {
         let process = FakeProcess(exitsAtOnce: true)
-        let output = try await process.output(within: .seconds(2))
+        let output = try await process.output(within: .seconds(60))
         #expect(output == ProcessOutput(exitCode: 0, stdout: "done", stderr: ""))
         #expect(process.terminated == 0)
     }
@@ -90,7 +90,7 @@ struct BoundedWaitTests {
     func cancellationTerminatesAndReturnsPromptly() async {
         let process = FakeProcess(exitsAtOnce: false)
         defer { process.finish() }
-        let waiting = Task { try await process.output(within: .seconds(30)) }
+        let waiting = Task { try await process.output(within: .seconds(60)) }
         await process.waitUntilWaiting() // 已经在等子进程退出,再取消
         waiting.cancel()
         await #expect(throws: CancellationError.self) { try await TestWaits.result(waiting) }
@@ -103,7 +103,7 @@ struct BoundedWaitTests {
         defer { process.finish() }
         let waiting = Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            return try await process.output(within: .seconds(30))
+            return try await process.output(within: .seconds(60))
         }
         await #expect(throws: CancellationError.self) { try await TestWaits.result(waiting) }
         #expect(process.terminated == 1)

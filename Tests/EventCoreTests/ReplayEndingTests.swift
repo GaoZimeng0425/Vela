@@ -4,7 +4,7 @@ import Testing
 @testable import EventCore
 
 /// connect(.replay) 的「重放那一遍结束」回报(onReplayEnded):走完、中途停下都回报一次。
-@Suite("ReplayEnding", .timeLimit(.minutes(1)))
+@Suite("ReplayEnding", .timeLimit(.minutes(5)))
 struct ReplayEndingTests {
     /// 回报只收一次;等它到来
     final class EndingBox: @unchecked Sendable {

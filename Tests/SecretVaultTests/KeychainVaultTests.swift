@@ -79,7 +79,7 @@ private final class StubKeychain: KeychainStoring, @unchecked Sendable {
 
 /// 钥匙串实现的逻辑,经替身跑(ADR-0040 第 3 节第 1、7 条):account 按「类别/序号」分两类,
 /// 计数是全库一支、只增不减的数控条目;行为与 InMemoryVault 对齐。
-@Suite("KeychainVault", .timeLimit(.minutes(1)))
+@Suite("KeychainVault", .timeLimit(.minutes(5)))
 struct KeychainVaultTests {
     @Test("存与取:account 按类别/序号分开,label 与 UTF-8 内容进条目,计数跟着走")
     func storeAndResolve() async throws {

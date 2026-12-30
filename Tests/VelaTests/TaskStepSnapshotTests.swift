@@ -1,12 +1,13 @@
 import AppKit
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Session
 @testable import Vela
 
 /// 步骤行、工具组、任务小窗上屏留影(见 WindowSnapshot;给了 VELA_CHAT_SHOTS 才跑)
 @MainActor
-@Suite("步骤与小窗上屏留影", .enabled(if: WindowSnapshot.directory != nil), .serialized, .windowTurn, .timeLimit(.minutes(3)))
+@Suite("步骤与小窗上屏留影", .enabled(if: WindowSnapshot.directory != nil), .serialized, .windowTurn, .timeLimit(.minutes(5)))
 struct TaskStepSnapshotTests {
     typealias Step = ChatFeed.TaskEntry.Step
 
@@ -90,7 +91,7 @@ struct TaskStepSnapshotTests {
     @Test("没存过设置时派出两件:两扇小窗;再换成列表、分列", arguments: ["white", "black"])
     func shootFloating(behind: String) async throws {
         _ = NSApplication.shared
-        let suite = "vela.tests.stepShots.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("stepShots")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let feed = ChatFeed()

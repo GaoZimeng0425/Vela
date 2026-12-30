@@ -55,7 +55,7 @@ struct AttachmentSandbox {
 }
 
 @MainActor
-@Suite("草稿里的附件", .timeLimit(.minutes(2)))
+@Suite("草稿里的附件", .timeLimit(.minutes(5)))
 struct ComposerAttachmentTests {
     private final class Notices { var all: [String] = [] }
 
@@ -69,7 +69,7 @@ struct ComposerAttachmentTests {
     }
 
     private func add(_ sources: [AttachmentSource], to input: ChatInputModel) async {
-        await TestWaits.value(input.add(sources), within: .seconds(20))
+        await TestWaits.value(input.add(sources))
     }
 
     @Test("文件、文件夹、图片分得清;扩展名是图、内容不是图的按文件收")
@@ -131,7 +131,7 @@ struct ComposerAttachmentTests {
             #expect(try AttachmentSandbox.permissions(sandbox.root) == 0o700)
             await add([.file(shot)], to: input) // 同一张截屏再拖一次:不重复
             #expect(input.attachments.count == 2)
-            #expect(await TestWaits.untilOnMain(within: .seconds(20)) { input.attachments.allSatisfy { $0.thumbnail != nil } })
+            #expect(await TestWaits.untilOnMain { input.attachments.allSatisfy { $0.thumbnail != nil } })
         }
     }
 

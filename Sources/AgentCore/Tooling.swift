@@ -217,15 +217,15 @@ extension ToolExecuting {
 }
 
 extension ToolResult {
-    /// 放行卡撤下时回喂给模型的结果。空转识别按它认,不算「连着被拦」;对话窗口认出它,换成说给用户的话
+    /// 话先到、放行卡没挂出来(让路)时回喂给模型的结果。空转识别按它认,不算「连着被拦」;对话窗口认出它,换成说给用户的话
     public static let approvalWithdrawn = ToolResult(effect: .refused, detail: """
     未执行:等放行时用户说了新的话,这个动作没有执行。
     先看他说了什么;还要做就重新调用,会再问一次
     """)
 
-    /// 同一步里有调用被撤下之后,排在后面、还没执行的调用回的话
+    /// 同一步里有调用让了路之后,排在后面、还没执行的调用回的话
     public static let afterWithdrawal = ToolResult(effect: .refused, detail: "未执行:刚收到用户新的话,这一条没有执行;先看过再决定")
 
-    /// 是不是放行卡撤下的那个结果。效果也要对:执行过的调用(如 MCP 报错原文)可能碰巧是同一段话
+    /// 是不是让路的那个结果。效果也要对:执行过的调用(如 MCP 报错原文)可能碰巧是同一段话
     public var isApprovalWithdrawn: Bool { effect == .refused && detail == Self.approvalWithdrawn.detail }
 }

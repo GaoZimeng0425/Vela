@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// ToolResult 效果字段(票 A-1 统一效果词表):ok 派生 + 旧会话日志解码兼容。
-@Suite("ToolResult 效果", .timeLimit(.minutes(1)))
+@Suite("ToolResult 效果", .timeLimit(.minutes(5)))
 struct ToolResultEffectTests {
     @Test("效果构造:rejected → 失败;confirmed/delivered → 成功;uncertain → 照旧成功(已触发,看下一轮观察,免得模型误重试)")
     func okDerivation() {

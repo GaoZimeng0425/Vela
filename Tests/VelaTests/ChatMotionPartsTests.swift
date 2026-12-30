@@ -7,7 +7,7 @@ import TestWaits
 
 /// 动画的几样零件单独看:气泡进场与「回到最新」的样子画出来是什么、过渡接没接上、节拍
 @MainActor
-@Suite("对话窗口动画零件", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(2)))
+@Suite("对话窗口动画零件", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(5)))
 struct ChatMotionPartsTests {
     @Test("气泡进场途中:比终态淡、小、低")
     func entranceEffectDraws() throws {

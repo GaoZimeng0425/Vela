@@ -38,8 +38,8 @@ public struct TailHook {
 /// 普通命令(`run_script`,认不出会动界面的)的声明虽是要看最新屏幕,这里不算会改屏幕的动作,几条按顺序挨个执行(2026-12-24)。
 /// 但命令可能改了屏幕(如 `open -a`),所以排了命令之后,这一步不再做会改屏幕的动作:它与它后面的都不执行。
 /// 排着的命令还没轮到时收到插话,剩下的命令不执行(挂在「调用执行前」):让模型先读到那句话再决定。
-/// 这一步里有调用的放行卡因用户开口撤下了,后面还没执行的调用不分哪种一律不执行(2026-12-24)——用户说的可能是「别弄了」;
-/// 一起跑、已经开跑的不管
+/// 这一步里有调用因用户先说的话让了路(没挂卡,ADR-0060:卡挂出来后不再因新话撤下),后面还没执行的调用不分哪种一律不执行
+/// (2026-12-24)——用户说的可能是「别弄了」;一起跑、已经开跑的不管
 /// 工具的声明取自事件带来的目录声明,目录里没有的按默认(要看、不能并行)。
 /// 注册要排在空转识别后面:空转识别先拦下同参数重复的调用,前面定下的这里不再改
 public struct CallRule {
@@ -50,7 +50,7 @@ public struct CallRule {
     /// 排着的命令轮到之前收到插话时回喂的话
     static let afterSteer = "未执行:刚收到新的话,先看过再决定要不要跑这条命令"
 
-    /// 这一步里有没有调用被撤下
+    /// 这一步里有没有调用让了路
     private final class Withdrawal: @unchecked Sendable {
         private let lock = NSLock()
         private var happened = false
@@ -219,7 +219,7 @@ public final class SpinDetection: Sendable {
                     }
                     // 只有真的送进了执行器、效果又不是被拦的才算执行过
                     let ran = step.contains { $0.delivered && $0.result.effect != .refused }
-                    // 放行卡因用户开口撤下的那一步不往上数:是用户插了话,不是 Agent 在空转
+                    // 让路的那一步不往上数:是用户插了话,不是 Agent 在空转
                     let withdrawn = step.contains { $0.result.isApprovalWithdrawn }
                     if ran { refused = 0 } else if !withdrawn { refused += 1 }
                 }

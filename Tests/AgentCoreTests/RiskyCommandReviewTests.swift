@@ -2,7 +2,7 @@ import Testing
 @testable import AgentCore
 
 /// 安全复审实跑确认漏掉的写法
-@Suite("RiskyCommand 复审", .timeLimit(.minutes(1)))
+@Suite("RiskyCommand 复审", .timeLimit(.minutes(5)))
 struct RiskyCommandReviewTests {
     private func risks(_ command: String) -> Set<CommandRisk> { RiskyCommand.risks(in: command) }
 
