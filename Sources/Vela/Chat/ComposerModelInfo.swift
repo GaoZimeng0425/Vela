@@ -3,23 +3,31 @@ import Foundation
 import StatusSurface
 import SwiftUI
 
-/// 模型下拉单里的一行
-enum ModelMenuRow: Hashable {
-    case model(ModelRef)
-    case effort(String)
+/// 模型下拉单里的一行:不分供应商,平铺成列
+struct ModelMenuItem: Hashable {
+    let ref: ModelRef
+    let seesImages: Bool
+    /// 它属于哪个供应商:搜索时也按它对
+    let provider: String
+    /// 同名的模型不止一个:行上写出供应商名,分得开
+    let isAmbiguous: Bool
+
+    /// 读屏念的一句:模型名,后面跟标记与(同名的才有)供应商
+    var accessibilityLabel: String {
+        [ref.model, seesImages ? "视觉" : nil, isAmbiguous ? provider : nil].compactMap { $0 }.joined(separator: ",")
+    }
 }
 
 /// 输入卡片底排「模型与思考强度」的数据(docs/design/chat-window.md「输入卡片」)。
 /// 模型设置由组装根在启动与存下时给;强度跟着设置项走(设置页、/effort、手机写的是同一个键)
 @MainActor
 final class ComposerModelInfo: ObservableObject {
-    struct Section {
-        let title: String
-        let rows: [ModelMenuRow]
-    }
-
     @Published private(set) var config = ModelConfig()
+    /// 全部模型平铺(次序同设置页),`config` 一到就重算
+    @Published private(set) var models: [ModelMenuItem] = []
     @Published private(set) var effort: String
+    /// 下拉单搜索框里的字;空 = 全列
+    @Published var query = ""
     /// 选了一个模型:存成决策模型(组装根接线)
     var pickModel: (ModelRef) -> Void = { _ in }
     /// 一个模型都没有时点开的地方(组装根接线)
@@ -36,12 +44,17 @@ final class ComposerModelInfo: ObservableObject {
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.rereadEffort() } }
     }
 
-    func update(_ config: ModelConfig) { self.config = config }
+    func update(_ config: ModelConfig) {
+        self.config = config
+        models = Self.flatten(config.providers)
+    }
 
     /// 现在的决策模型;nil = 没选
     var model: String? { config.decision.flatMap(config.entry)?.model.id }
     /// 思考强度的叫法;只有智谱认它,别家是 nil
     var effortTitle: String? { config.decisionUsesZhipu ? ComposerCommands.effortLabel(effort) : nil }
+    /// 单子底下出不出思考强度:只有智谱认它
+    var showsEffort: Bool { config.decisionUsesZhipu }
 
     /// 写全的一句(读屏念它)
     var summary: String {
@@ -50,34 +63,51 @@ final class ComposerModelInfo: ObservableObject {
     }
 
     var hint: String {
-        if rows.isEmpty { return "还没有模型。点开去设置里添加" }
+        if models.isEmpty { return "还没有模型。点开去设置里添加" }
         return model == nil ? "未选择模型。点开选一个" : "模型 \(summary)。点开切换"
     }
 
-    /// 下拉单:一个供应商一段,最后是思考强度
-    var sections: [Section] {
-        let models = config.providers.filter { !$0.models.isEmpty }.map { provider in
-            Section(title: provider.name, rows: provider.models.map { .model(ModelRef(provider: provider.id, model: $0.id)) })
-        }
-        return config.decisionUsesZhipu ? models + [Section(title: "思考强度", rows: ModelPreferences.effortLevels.map { .effort($0) })] : models
+    /// 单子里此刻列出的行:照搜索框里的字过滤,对模型名与供应商名,不分大小写
+    var rows: [ModelMenuItem] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty else { return models }
+        return models.filter { $0.ref.model.lowercased().contains(needle) || $0.provider.lowercased().contains(needle) }
     }
 
-    var rows: [ModelMenuRow] { sections.flatMap(\.rows) }
-
-    func isCurrent(_ row: ModelMenuRow) -> Bool {
-        switch row {
-        case .model(let ref): ref == config.decision
-        case .effort(let level): level == effort
+    /// 各供应商的模型接着排;同一个名字在几家都有时,那几行写出来才分得开
+    static func flatten(_ providers: [ModelProvider]) -> [ModelMenuItem] {
+        let counts = Dictionary(grouping: providers.flatMap(\.models), by: \.id).mapValues(\.count)
+        return providers.flatMap { provider in
+            provider.models.map { entry in
+                ModelMenuItem(ref: ModelRef(provider: provider.id, model: entry.id), seesImages: entry.seesImages,
+                              provider: provider.name, isAmbiguous: counts[entry.id, default: 0] > 1)
+            }
         }
     }
+
+    func isCurrent(_ item: ModelMenuItem) -> Bool { item.ref == config.decision }
 
     /// 选的就是现在这一行时什么都不做:重存一遍会重建客户端、重读钥匙串
-    func pick(_ row: ModelMenuRow) {
-        guard !isCurrent(row) else { return }
-        switch row {
-        case .model(let ref): pickModel(ref)
-        case .effort(let level): defaults.set(level, forKey: ModelPreferences.effortKey)
-        }
+    func pick(_ item: ModelMenuItem) {
+        guard !isCurrent(item) else { return }
+        pickModel(item.ref)
+    }
+
+    // MARK: 思考强度
+
+    /// 现在在第几档(0 起)
+    var effortIndex: Int { ModelPreferences.effortLevels.firstIndex(of: effort) ?? 0 }
+
+    func setEffort(_ level: String) {
+        guard level != effort else { return }
+        effort = level // 先改下来:连着步进时下一步从新的算,不等 UserDefaults 的通知
+        defaults.set(level, forKey: ModelPreferences.effortKey)
+    }
+
+    /// 左右键与读屏的增减:到头不动
+    func stepEffort(by delta: Int) {
+        let next = min(max(effortIndex + delta, 0), ModelPreferences.effortLevels.count - 1)
+        setEffort(ModelPreferences.effortLevels[next])
     }
 
     /// 任何设置项变了都会进来:没变就不写,免得白重画
@@ -102,41 +132,7 @@ struct ComposerModelSelector: View {
     /// 一个模型都没有就没有可选的:不出单子,直接去设置里加
     private var opening: Binding<Bool> {
         Binding { isOpen } set: { open in
-            if open, info.rows.isEmpty { info.openSettings() } else { isOpen = open }
-        }
-    }
-}
-
-/// 模型的下拉单:外壳、位置与行同权限档那一张。上面按供应商列模型,下面是思考强度
-struct ModelMenuList: View {
-    @ObservedObject var info: ComposerModelInfo
-    @Binding var highlighted: Int
-    var maxHeight = ComposerPopup.maxHeight
-    let pick: (Int) -> Void
-    @State private var pointed = PointedRow<Int>()
-
-    var body: some View {
-        let rows = info.rows
-        ComposerPopupShell(selection: highlighted, maxHeight: maxHeight, pointed: pointed) {
-            ForEach(Array(info.sections.enumerated()), id: \.offset) { _, section in
-                ComposerPopupTitle(section.title)
-                ForEach(section.rows, id: \.self) { row in
-                    let index = rows.firstIndex(of: row) ?? 0
-                    SelectorMenuRow(index: index, isCurrent: info.isCurrent(row), highlighted: $highlighted, pointed: pointed) {
-                        pick(index)
-                    } label: {
-                        Text(Self.title(row)).font(DesignTokens.Typography.body).foregroundStyle(.primary)
-                            .lineLimit(1).truncationMode(.middle)
-                    }
-                }
-            }
-        }
-    }
-
-    private static func title(_ row: ModelMenuRow) -> String {
-        switch row {
-        case .model(let ref): ref.model
-        case .effort(let level): ComposerCommands.effortLabel(level)
+            if open, info.models.isEmpty { info.openSettings() } else { isOpen = open }
         }
     }
 }

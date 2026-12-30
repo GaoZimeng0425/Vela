@@ -139,25 +139,82 @@ struct ChatWindowComposerRowTests {
         }
     }
 
-    @Test("点模型出下拉单:按供应商列模型,下面是强度;点一行就换、随即收起")
+    @Test("点模型出下拉单:模型平铺、不分供应商,能看图的带「视觉」;底下是思考强度的条;点一行就换、随即收起")
     func pickFromMenu() async throws {
         try await withRow { row in
             let probe = row.probe
             try await probe.clickWhenReady("模型")
-            #expect(await probe.settles { probe.item("别家") != nil })
+            #expect(await probe.settles { probe.item(startingWith: "other-model") != nil })
             let texts = probe.items.map(\.text)
-            let shown = ["智谱", "glm-5.3-flash", "glm-5.3", "别家", "other-model", "思考强度", "低", "高", "最大"]
-            #expect(shown.compactMap { texts.firstIndex(of: $0) } == shown.compactMap { texts.firstIndex(of: $0) }.sorted())
-            #expect(shown.allSatisfy(texts.contains), "\(texts)")
-            try await probe.clickWhenReady("other-model")
-            #expect(await probe.settles { probe.item("别家") == nil })
-            #expect(row.sent.models == [ModelRef(provider: "o", model: "other-model")])
+            // 没有供应商的小标题;三个模型按设置页的次序从上到下
+            #expect(!texts.contains("智谱") && !texts.contains("别家"), "\(texts)")
+            let rows = ["glm-5.3-flash,视觉", "glm-5.3", "other-model,视觉"].map { probe.item($0)?.frame }
+            #expect(rows.allSatisfy { $0 != nil }, "\(texts)")
+            let tops = rows.compactMap { $0?.minY }
+            #expect(tops == tops.sorted(), "\(rows)")
+            // 思考强度是一条可调的条,在模型下面;三档不再是三行
+            let bar = try #require(effortBar(in: probe), "强度条没找到:\(probe.items.map { "\($0.text)|\($0.frame)" })")
+            #expect(bar.frame.minY > (tops.last ?? 0), "\(bar.frame) \(tops)")
+            #expect(probe.item("高") == nil && probe.item("最大") == nil, "\(texts)")
 
+            try await probe.clickWhenReady(startingWith: "other-model")
+            #expect(await probe.settles { effortBar(in: probe) == nil && probe.item(startingWith: "other-model") == nil })
+            #expect(row.sent.models == [ModelRef(provider: "o", model: "other-model")])
+        }
+    }
+
+    /// 思考强度那条条:读屏念「思考强度,当前的档」。它上面那行字念的只有「思考强度」,条在最下面那一件
+    private func effortBar(in probe: ChatWindowApprovalProbe) -> ChatWindowApprovalProbe.Item? {
+        probe.items.filter { $0.text.hasPrefix("思考强度") }.max { $0.frame.minY < $1.frame.minY }
+    }
+
+    /// 读屏调一次要等它落到读屏树与底排上
+    private func adjust(_ row: Row, up: Bool, to level: String) async throws {
+        let bar = try #require(effortBar(in: row.probe), "强度条没找到:\(row.probe.items.map { "\($0.text)|\($0.frame)" })")
+        #expect(row.probe.adjust(bar, up: up))
+        #expect(await row.probe.settles { effortBar(in: row.probe)?.text == "思考强度,\(level)" })
+    }
+
+    /// 拖那条条、点单子外面收起都走手势;测试窗口里手势不接合成的点击(2026-12-30 实测,按钮接),这条只测读屏的增减
+    @Test("强度的条:读屏调一次换一档、到头不动,单子不收,底排当场跟着变,不碰模型")
+    func effortBarAdjusts() async throws {
+        try await withRow { row in
+            let probe = row.probe
             try await probe.clickWhenReady("模型")
-            try await probe.clickWhenReady("最大")
-            #expect(await probe.settles { model(in: probe)?.value == "glm-5.3-flash,思考强度最大" && probe.item("别家") == nil })
-            #expect(row.defaults.string(forKey: ModelPreferences.effortKey) == "max")
-            #expect(row.sent.models.count == 1)
+            #expect(await probe.settles { effortBar(in: probe)?.text == "思考强度,低" })
+            try await adjust(row, up: true, to: "高")
+            #expect(await probe.settles { model(in: probe)?.value == "glm-5.3-flash,思考强度高" })
+            #expect(row.defaults.string(forKey: ModelPreferences.effortKey) == "high")
+            try await adjust(row, up: true, to: "最大")
+            #expect(await probe.settles { model(in: probe)?.value == "glm-5.3-flash,思考强度最大" })
+            try await adjust(row, up: true, to: "最大") // 到头:再增不动
+            try await adjust(row, up: false, to: "高")
+            #expect(await probe.settles { model(in: probe)?.value == "glm-5.3-flash,思考强度高" && effortBar(in: probe) != nil })
+            #expect(row.sent.models.isEmpty)
+        }
+    }
+
+    @Test("搜索框过滤模型:按模型名与供应商名、不分大小写;对不上给一句;收起后再开从头列")
+    func searchFiltersModels() async throws {
+        try await withRow { row in
+            let probe = row.probe
+            try await probe.clickWhenReady("模型")
+            #expect(await probe.settles { probe.item("搜索模型") != nil })
+            row.info.query = " FLASH "
+            #expect(await probe.settles { probe.item("glm-5.3") == nil && probe.item(startingWith: "glm-5.3-flash") != nil })
+            row.info.query = "别家"
+            #expect(await probe.settles { probe.item(startingWith: "other-model") != nil && probe.item(startingWith: "glm-") == nil })
+            row.info.query = "zzz"
+            #expect(await probe.settles { probe.item("没有对上的模型") != nil })
+            row.info.query = ""
+            #expect(await probe.settles { probe.item("glm-5.3") != nil && probe.item("没有对上的模型") == nil })
+            // 过滤后选一行:单子收起,搜索框清空;下次打开从头列
+            row.info.query = "别家"
+            #expect(await probe.settles { probe.item(startingWith: "other-model") != nil && probe.item(startingWith: "glm-") == nil })
+            try await probe.clickWhenReady(startingWith: "other-model")
+            #expect(await probe.settles { effortBar(in: probe) == nil && row.info.query == "" })
+            try await probe.clickWhenReady("模型")
+            #expect(await probe.settles { probe.item("glm-5.3") != nil && probe.item(startingWith: "glm-5.3-flash") != nil && row.info.query == "" })
         }
     }
 
@@ -169,7 +226,7 @@ struct ChatWindowComposerRowTests {
             #expect(await probe.settles { model(in: probe)?.value == "未选择模型" })
             try await probe.clickWhenReady("模型")
             #expect(await probe.settles { row.sent.settingsOpened == 1 })
-            #expect(probe.item("思考强度") == nil)
+            #expect(probe.item(startingWith: "思考强度") == nil)
         }
     }
 

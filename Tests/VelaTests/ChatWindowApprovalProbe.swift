@@ -17,6 +17,8 @@ final class ChatWindowApprovalProbe {
         let isEnabled: Bool
         /// 读屏念的值(选择器当前选的是什么);没有就是 nil
         var value: String?
+        /// 读屏看到的这一件本身(要给它发读屏动作时用)
+        var element: NSObject?
     }
 
     /// 等一件事最多多久:别的窗口测试同时在跑、机器又忙时,主线程要排十来秒的队(同 ComposerCommandWiringTests)
@@ -119,7 +121,7 @@ final class ChatWindowApprovalProbe {
             let texts = ["accessibilityLabel", "accessibilityValue", "accessibilityTitle"].map { read($0) as? String }
             if let text = texts.compactMap(\.self).first(where: { !$0.isEmpty }) {
                 let enabled = element.responds(to: NSSelectorFromString("isAccessibilityEnabled")) ? element.value(forKey: "accessibilityEnabled") : nil
-                found.append(Item(text: text, frame: frame, isEnabled: enabled as? Bool ?? false, value: texts[1]))
+                found.append(Item(text: text, frame: frame, isEnabled: enabled as? Bool ?? false, value: texts[1], element: element))
             }
             (read("accessibilityChildren") as? [Any])?.forEach { walk($0, depth: depth + 1) }
         }
@@ -128,6 +130,9 @@ final class ChatWindowApprovalProbe {
     }
 
     func item(_ text: String) -> Item? { items.first { $0.text == text } }
+
+    /// 念出来以这一段开头的那一件(模型下拉单的行念「模型名,视觉」,后面还可能有供应商)
+    func item(startingWith text: String) -> Item? { items.first { $0.text.hasPrefix(text) } }
 
     /// 审批卡在窗口里的位置(没出就是 nil)
     var cover: CGRect? { item("审批卡")?.frame }
@@ -172,9 +177,19 @@ final class ChatWindowApprovalProbe {
     /// 鼠标在按钮正中点一下(按下、抬起),不等结果
     func click(_ item: Item) { Self.click(item, in: window) }
 
+    /// 给这一件发读屏的「增」「减」(可调节的控件,如滑块);回它接没接。测试窗口里手势不接合成的点击,读屏动作接
+    @discardableResult
+    func adjust(_ item: Item, up: Bool) -> Bool {
+        guard let element = item.element else { return false }
+        return NSApp.sendAction(NSSelectorFromString(up ? "accessibilityPerformIncrement" : "accessibilityPerformDecrement"), to: element, from: nil)
+    }
+
     static func click(_ item: Item, in window: NSWindow) {
         guard let root = window.contentView else { return }
-        let point = NSPoint(x: item.frame.midX, y: root.bounds.height - item.frame.midY)
+        click(at: NSPoint(x: item.frame.midX, y: root.bounds.height - item.frame.midY), in: window)
+    }
+
+    static func click(at point: NSPoint, in window: NSWindow) {
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                  windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
@@ -194,14 +209,24 @@ final class ChatWindowApprovalProbe {
 
     /// 等按钮接点击、位置也不再动了(前一处开合走完)再点
     func clickWhenReady(_ text: String, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        try await clickWhenReady(sourceLocation: sourceLocation) { $0.text == text }
+    }
+
+    /// 同上,挑念出来以这一段开头的(模型下拉单的行)
+    func clickWhenReady(startingWith text: String, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        try await clickWhenReady(sourceLocation: sourceLocation) { $0.text.hasPrefix(text) }
+    }
+
+    private func clickWhenReady(sourceLocation: SourceLocation, matching: (Item) -> Bool) async throws {
         // 连着几眼按钮的位置与列表的内容高都没变,才算停稳
         var looks: [CGRect] = []
         await settles(sourceLocation: sourceLocation) {
-            guard let now = item(text), now.isEnabled else { return false }
+            guard let now = items.first(where: matching), now.isEnabled else { return false }
             looks.append(CGRect(origin: now.frame.origin, size: CGSize(width: now.frame.width, height: list?.documentView?.frame.height ?? 0)))
             return looks.count >= 4 && Set(looks.suffix(4).map(\.debugDescription)).count == 1
         }
-        click(try #require(item(text), sourceLocation: sourceLocation))
+        let found = items.first(where: matching)
+        click(try #require(found, sourceLocation: sourceLocation))
     }
 
     enum Key: UInt16 {
