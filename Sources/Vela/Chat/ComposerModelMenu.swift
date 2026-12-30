@@ -40,11 +40,11 @@ struct ModelMenuList: View {
                 }
             }
         }, footer: { effort(highlighted: highlighted == rows.count) })
-        // 等单子挂稳再要焦点:太早要会被丢掉
-        .onAppear { DispatchQueue.main.async { searchFocused = true } }
-        // 过滤变了,高亮回到当前模型上(不在列就第一行)
-        .onChange(of: rows) { _, filtered in highlighted = filtered.firstIndex(where: info.isCurrent) ?? 0 }
-        .onDisappear { info.query = "" } // 下次打开从头列
+            // 等单子挂稳再要焦点:太早要会被丢掉
+            .onAppear { DispatchQueue.main.async { searchFocused = true } }
+            // 过滤变了,高亮回到当前模型上(不在列就第一行)
+            .onChange(of: rows) { _, filtered in highlighted = filtered.firstIndex(where: info.isCurrent) ?? 0 }
+            .onDisappear { info.query = "" } // 下次打开从头列
     }
 
     /// 顶上一行:「模型」与搜索框。字与行里的名称对齐
