@@ -9,7 +9,7 @@ macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(22
 | 要做什么 | 去哪看 |
 |---|---|
 | 改任何文件:分级、提交、测试、合并、推送、Android | 技能 `vela-workflow`(`.claude/skills/vela-workflow/SKILL.md`) |
-| 写代码、改代码 | 技能 `ub-mode`(`.claude/skills/ub-mode/SKILL.md`,来自 [unclebob/ub-mode](https://github.com/unclebob/ub-mode)),开发时一律遵循,见下面「开发遵循 ub-mode」 |
+| 写代码、改代码 | 技能 `ub-mode`(`.claude/skills/ub-mode/SKILL.md`),开发时一律遵循,见下面「开发遵循 ub-mode」 |
 | 改界面 | 技能 `vela-ui`,以及 `DESIGN.md`、`docs/design/`;Mac 界面再加技能 `apple-hig`,与 `DESIGN.md` 冲突时以它为准 |
 | 写 Mac 端代码 | 窗口、菜单、权限、录屏、AppKit、签名公证看技能 `axiom-macos`;SwiftUI 看 `swiftui-specialist`、`swiftui-whats-new-27`;卡顿、占用高看 `xctrace` |
 | 写 Android 端代码 | Kotlin 看技能 `kotlin-concurrency-and-flow`(协程与 Flow)、`kotlin-control-flow`、`kotlin-api-design`;Compose 看 `compose-state-and-effects`、`compose-component-design`、`compose-animations`、`compose-ui-testing-patterns`、`jetpack-compose-performance`;长什么样仍照 `vela-ui` 与 `DESIGN.md` |
