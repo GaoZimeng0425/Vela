@@ -81,39 +81,41 @@ struct ComposerCoverHookup<V: VoiceInputSource>: ViewModifier {
     }
 }
 
-/// 观察放行中心与问人中心,把席位上那张卡交给内容:有审批先给审批卡,没有再看问卡;两个都没接就是没有卡
+/// 观察放行中心与问人中心,把席位上那张卡交给内容:有审批先给审批卡,没有再看问卡;两个都没接就是没有卡。
+/// 装配(接了哪几个中心)定了之后 `content` 只在一处被调——卡来、卡走都是同一处换参数,底下的输入卡片是同一张:
+/// 不然分支一切换它就被重建,「刚揭开不接点击」的计时、光标与焦点的记忆、正在组字的草稿都丢了
 struct WaitingCover<Content: View>: View {
     let approvals: TaskCardApprover?
     let questions: QuestionCenter?
     @ViewBuilder let content: (CoveringCard?) -> Content
 
     var body: some View {
-        if let approvals {
-            Watching(approvals: approvals, questions: questions, content: content)
-        } else if let questions {
-            Asked(questions: questions, content: content)
-        } else {
-            content(nil)
+        switch (approvals, questions) {
+        case let (approvals?, questions?): Watching(approvals: approvals, questions: questions, content: content)
+        case let (approvals?, nil): OnlyApprovals(approvals: approvals, content: content)
+        case let (nil, questions?): OnlyQuestions(questions: questions, content: content)
+        case (nil, nil): content(nil)
         }
     }
 
     private struct Watching: View {
         @ObservedObject var approvals: TaskCardApprover
-        let questions: QuestionCenter?
+        @ObservedObject var questions: QuestionCenter
         let content: (CoveringCard?) -> Content
 
         var body: some View {
-            if let first = approvals.pending.first {
-                content(.approval(first))
-            } else if let questions {
-                Asked(questions: questions, content: content)
-            } else {
-                content(nil)
-            }
+            content(approvals.pending.first.map(CoveringCard.approval) ?? questions.pending.map(CoveringCard.question))
         }
     }
 
-    private struct Asked: View {
+    private struct OnlyApprovals: View {
+        @ObservedObject var approvals: TaskCardApprover
+        let content: (CoveringCard?) -> Content
+
+        var body: some View { content(approvals.pending.first.map(CoveringCard.approval)) }
+    }
+
+    private struct OnlyQuestions: View {
         @ObservedObject var questions: QuestionCenter
         let content: (CoveringCard?) -> Content
 
