@@ -115,7 +115,7 @@ struct ReadImageToolTests {
         #expect(LookTool(vision: FakeVision(), screenshot: { nil }).description.contains("屏幕上显示的图片"))
     }
 
-    /// 读图挪到自己的线程上带总时限(ADR-0055 验收 5):到点报「读得太久」,不占协作线程干等
+    /// 读图挪到自己的线程上带总时限(ADR-0058 验收 5):到点报「读得太久」,不占协作线程干等
     @Test("读得太久:到点报错,不等那张图读完")
     func loadTimeoutReportsReadingTooLong() async throws {
         let dir = try tempDir()
