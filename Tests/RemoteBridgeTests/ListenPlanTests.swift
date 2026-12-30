@@ -4,7 +4,7 @@ import Testing
 
 /// 监听方案:绑哪些地址、每个地址按哪种网准入。自 herdr 的 ListenPlanTests 移植,
 /// 网络档换成接缝的 `RemoteNetwork`(地址只在哪种网上一种记法,鉴权与「手机」页都按它);空方案不再崩溃(判方案的一方给 `.blocked`)。
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct ListenPlanTests {
     private func interface(_ name: String, _ address: String) -> InterfaceAddress {
         InterfaceAddress(name: name, address: address)

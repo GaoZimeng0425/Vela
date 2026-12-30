@@ -2,7 +2,7 @@ import Testing
 @testable import AgentCore
 
 /// 对照安全清单补的几项归类
-@Suite("RiskyCommand 补充", .timeLimit(.minutes(1)))
+@Suite("RiskyCommand 补充", .timeLimit(.minutes(5)))
 struct RiskyCommandExtraTests {
     private func risks(_ command: String) -> Set<CommandRisk> { RiskyCommand.risks(in: command) }
 

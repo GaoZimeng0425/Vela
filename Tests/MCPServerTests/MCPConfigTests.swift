@@ -3,7 +3,7 @@ import Testing
 @testable import MCPServer
 
 /// ~/.vela/mcp.json(ADR-0018 第 2 条;远程 HTTP 是 2026-12-17 加的):解析、校验、遮蔽、${变量} 的展开。
-@Suite("MCPConfig", .timeLimit(.minutes(1)))
+@Suite("MCPConfig", .timeLimit(.minutes(5)))
 struct MCPConfigTests {
     private func parse(_ text: String) -> Result<MCPConfig, MCPConfigErrors> {
         MCPConfig.parse(Data(text.utf8))

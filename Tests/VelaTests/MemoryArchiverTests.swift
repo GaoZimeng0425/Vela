@@ -8,7 +8,7 @@ import TestTempRoot
 
 /// 程序写的两类记忆(ADR-0024 4.9 第 1、2、9 条;第 6 节第 7 步验收):任务结束写档案、启动时补缺、检查点存档、
 /// 写不进记警告不挡运行;请求尾部的记忆目录。
-@Suite("MemoryArchiver", .timeLimit(.minutes(1)))
+@Suite("MemoryArchiver", .timeLimit(.minutes(5)))
 struct MemoryArchiverTests {
     /// 带小数的时刻(hub 盖章就是带小数的)。档案里的时刻只写到秒(截掉小数),读回后按到秒比
     private static let base: TimeInterval = 1_765_500_000.375

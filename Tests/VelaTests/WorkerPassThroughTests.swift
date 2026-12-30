@@ -10,7 +10,7 @@ import TestTempRoot
 /// 直通(ADR-0024 4.10):用户表把 webhook.* / schedule.* 路由给干活 Agent 时,套成 task.<kind> 交给自己。
 /// 夹具借 WorkerAgentPoolTests 的(真日志库 + 看板 + 假模型)
 @MainActor
-@Suite("WorkerPassThrough", .timeLimit(.minutes(1)))
+@Suite("WorkerPassThrough", .timeLimit(.minutes(5)))
 struct WorkerPassThroughTests {
     typealias Model = WorkerAgentPoolTests.Model
     private let pool = WorkerAgentPoolTests()

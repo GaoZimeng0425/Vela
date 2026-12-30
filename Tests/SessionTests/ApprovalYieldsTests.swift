@@ -9,7 +9,7 @@ import TestWaits
 /// 放行卡与用户的话(ADR-0060:卡只能按掉)。这里测两件事:话先到、调用后到时不弹卡让路;
 /// 卡挂出来之后来的话不动卡——攒在插队格,等用户在卡上点了允许或拒绝之后再读
 @MainActor
-@Suite("放行卡与用户的话:先到的让路,挂出来的只能按掉", .timeLimit(.minutes(1)))
+@Suite("放行卡与用户的话:先到的让路,挂出来的只能按掉", .timeLimit(.minutes(5)))
 struct ApprovalYieldsTests {
     private typealias Fakes = MainAgentDesktopTests
 

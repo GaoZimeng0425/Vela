@@ -10,7 +10,7 @@ import TestWaits
 /// 「始终允许」(ADR-0025):说得清范围的规则多一个按钮,回答三态。
 /// 按请求编号寻址(ADR-0036 第 3.5 节):每张卡一个编号,按编号答、先到者生效,结局推一次。
 @MainActor
-@Suite("TaskCardApprover", .timeLimit(.minutes(1)))
+@Suite("TaskCardApprover", .timeLimit(.minutes(5)))
 struct TaskCardApproverTests {
     final class Panel: StatusPresenting, ObservableObject {
         var gateChoices: GateChoices?

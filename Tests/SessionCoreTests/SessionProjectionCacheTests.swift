@@ -236,7 +236,7 @@ private func cacheRows(_ rows: ProjectionCheckpoint) -> [String: ProjectionCache
 
 // MARK: - 写策略
 
-@Suite("投影缓存写策略", .timeLimit(.minutes(1)))
+@Suite("投影缓存写策略", .timeLimit(.minutes(5)))
 struct ProjectionCacheWriteTests {
     @Test("建会话即落一份空检查点,目录 0700 文件 0600")
     func creationWritesEmptyCheckpoint() async throws {
@@ -365,7 +365,7 @@ struct ProjectionCacheWriteTests {
 
 // MARK: - 列举读
 
-@Suite("投影缓存列举读", .timeLimit(.minutes(1)))
+@Suite("投影缓存列举读", .timeLimit(.minutes(5)))
 struct ProjectionCacheListingTests {
     @Test("身份对上就整块服务,水位是被服务行的最低者")
     func servesBlockAtLowestServedWatermark() async throws {
@@ -523,7 +523,7 @@ struct ProjectionCacheListingTests {
 
 // MARK: - 冷读
 
-@Suite("投影缓存冷读", .timeLimit(.minutes(1)))
+@Suite("投影缓存冷读", .timeLimit(.minutes(5)))
 struct ProjectionCacheColdReadTests {
     /// 五条 mark 的日志:seq 0..4 各一条。
     private func fiveMarkLog() -> [SessionEvent] {
@@ -647,7 +647,7 @@ struct ProjectionCacheColdReadTests {
 
 // MARK: - hydratePrepared
 
-@Suite("投影缓存备好会话的装格", .timeLimit(.minutes(1)))
+@Suite("投影缓存备好会话的装格", .timeLimit(.minutes(5)))
 struct ProjectionCacheHydrateTests {
     @Test("匹配行装格,坏行与缺行从精确日志重折,装格不写检查点")
     func hydrateSeedsFromMatchingRowAndFallsBack() async throws {
@@ -689,7 +689,7 @@ struct ProjectionCacheHydrateTests {
 
 // MARK: - 评审修复
 
-@Suite("评审修复:投影缓存", .timeLimit(.minutes(1)))
+@Suite("评审修复:投影缓存", .timeLimit(.minutes(5)))
 struct ProjectionCacheReviewFixTests {
     @Test("坏掉的版本戳(超出整数范围、无穷、小数)读作不存在,不让进程崩")
     func brokenVersionStampsReadAsAbsent() throws {

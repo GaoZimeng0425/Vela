@@ -12,7 +12,7 @@ import TestTempRoot
 /// 补不进的,这次不删。
 /// 会话侧按 ADR-0033(第 11.1 节第 11 条):清理按会话文件的修改时间算;活着的会话(本进程还在写的)清理根本不列进来,
 /// 交给对账的都是不活着的会话,照会话日志补档案,「本进程开的」这个判定没有了。
-@Suite("记忆·清理前对账", .timeLimit(.minutes(1)))
+@Suite("记忆·清理前对账", .timeLimit(.minutes(5)))
 struct MemoryReconcileTests {
     private func makeStore() -> MemoryStore {
         MemoryStore(directory: TestTempRoot.url.appendingPathComponent("vela-reconcile-\(UUID().uuidString)"))

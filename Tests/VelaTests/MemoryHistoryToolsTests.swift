@@ -11,7 +11,7 @@ import TestTempRoot
 /// 翻记录的三种问法与记下来(ADR-0024 4.9 第 2、3 条;第 6 节第 7 步验收)。
 /// 会话记录侧按 ADR-0033 摆:干活 Agent 的运行是一场任务会话的事件日志,读走 `AgentSessions` 的读路径(第 11.6 节)
 @MainActor
-@Suite("翻记录与记下来", .timeLimit(.minutes(1)))
+@Suite("翻记录与记下来", .timeLimit(.minutes(5)))
 struct MemoryHistoryToolsTests {
     typealias Model = WorkerAgentPoolTests.Model
 

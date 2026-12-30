@@ -4,7 +4,7 @@ import Testing
 
 /// 配对码 golden 串:两端(Mac 编码 / Android 解码)测试各持同一份字面量,
 /// 改格式 = 两端测试同一个 commit 里一起红。自 herdr 的 PairPayloadTests 原样搬来。
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct PairPayloadTests {
     static let golden = """
     {"host":"100.119.43.15","name":"测试的 Mac","port":7791,"token":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","v":1}

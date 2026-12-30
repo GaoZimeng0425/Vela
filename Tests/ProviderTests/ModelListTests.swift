@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import Provider
 
-@Suite("接口的模型清单", .timeLimit(.minutes(1)))
+@Suite("接口的模型清单", .timeLimit(.minutes(5)))
 struct ModelListTests {
     private func endpoint(_ text: String = "https://api.example.com/v1") throws -> ModelEndpoint {
         try ModelEndpoint.parse(text).get()

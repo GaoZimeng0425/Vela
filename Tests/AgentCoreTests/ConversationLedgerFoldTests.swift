@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 总账的折叠:旧段清理前后不变、账面问题不静默、随机对照(ADR-0024 4.8 第 2、8 条)。
-@Suite("Conversation 总账·折叠", .timeLimit(.minutes(1)))
+@Suite("Conversation 总账·折叠", .timeLimit(.minutes(5)))
 struct ConversationLedgerFoldTests {
     /// 模拟旧段清理:删掉序号小于 `below` 且已不在模型视图里的会话条目;替换条目被删时,
     /// 紧挨在它前面的留底清单一并删(两者同在一段,随段一起清理)。返回清理后的账。

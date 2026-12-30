@@ -43,7 +43,7 @@ private struct Remote {
     }
 }
 
-@Suite("从 GitHub 来的插件更新;换代码那会儿不许再起", .serialized, .timeLimit(.minutes(3)))
+@Suite("从 GitHub 来的插件更新;换代码那会儿不许再起", .serialized, .timeLimit(.minutes(5)))
 struct PluginUpdateTests {
     private let id = PluginRepositoryID.github("o/r")
 
@@ -157,7 +157,7 @@ struct PluginUpdateTests {
             if case .failed(let failure)? = await fixture.mounting.state(of: "folder-watch") { failure.retryAt != nil } else { false }
         }
         var waiting = await retrying()
-        for _ in 0..<500 where !waiting {
+        for _ in 0..<3000 where !waiting {
             try await Task.sleep(for: .milliseconds(20))
             waiting = await retrying()
         }

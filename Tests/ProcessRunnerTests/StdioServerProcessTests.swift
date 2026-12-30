@@ -44,14 +44,14 @@ struct LineBufferTests {
     }
 }
 
-@Suite("StdioServerProcess:读日志", .serialized, .timeLimit(.minutes(1)))
+@Suite("StdioServerProcess:读日志", .serialized, .timeLimit(.minutes(5)))
 struct StdioServerProcessTests {
     @Test("一个进程不出声,别的进程的输出照样读得到")
     func quietOneDoesNotStallOthers() async throws {
         let quiet = try (0..<24).map { _ in try start("exec sleep 20", into: Count()) }
         let count = Count()
         let chatty = try start("/usr/bin/seq 20000", into: count)
-        #expect(await TestWaits.until(within: .seconds(10)) { count.all.count == 20000 })
+        #expect(await TestWaits.until { count.all.count == 20000 })
         for process in quiet + [chatty] {
             await process.stop()
         }

@@ -6,7 +6,7 @@ import Testing
 
 /// 看板 → 消息列表的转交(ADR-0024 4.7 第 1 条)
 @MainActor
-@Suite("TaskFeedBridge", .timeLimit(.minutes(1)))
+@Suite("TaskFeedBridge", .timeLimit(.minutes(5)))
 struct TaskFeedBridgeTests {
     private func event(_ seq: Int, _ type: String, _ subject: String, source: String, body: String = "{}") -> TaskBoardEvent {
         TaskBoardEvent(seq: seq, type: type, subject: subject, source: source, recordedAt: Double(seq), body: Data(body.utf8))

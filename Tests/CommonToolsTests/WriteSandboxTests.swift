@@ -8,7 +8,7 @@ import TestTempRoot
 
 /// 插件进程的沙箱拦录音、摄像头、录屏(子进程沿用 Vela 的授权,只能靠沙箱拦)。
 /// 这里不录音、不开摄像头、不弹授权框:录音与摄像头只用 sandbox_check 问;录屏最多截 1×1,当场删
-@Suite(.timeLimit(.minutes(2)))
+@Suite(.timeLimit(.minutes(5)))
 struct WriteSandboxTests {
     private let home = TestTempRoot.url.appendingPathComponent("vela-capture-\(UUID().uuidString)", isDirectory: true)
 
@@ -38,7 +38,7 @@ struct WriteSandboxTests {
             executable: WriteSandbox.executable,
             arguments: ["-p", WriteSandbox.profile(home: home), "/usr/sbin/screencapture", "-x", "-R0,0,1,1", picture.path],
             mergeOutput: true)
-        let output = try await process.output(within: .seconds(15))
+        let output = try await process.output(within: .seconds(60))
         #expect(output.exitCode != 0)
         #expect(!FileManager.default.fileExists(atPath: picture.path))
     }
@@ -63,7 +63,7 @@ struct WriteSandboxTests {
             arguments: ["-p", WriteSandbox.profile(home: home.appendingPathComponent("user"), denying: [link]),
                         "/bin/sh", "-c", "cd '\(home.path)' && { \(script); }"],
             mergeOutput: true)
-        let output = try await process.output(within: .seconds(15))
+        let output = try await process.output(within: .seconds(60))
         let left = Set(try files.subpathsOfDirectory(atPath: home.path))
         #expect(left == ["outer", "outer/repo", "outer/beside", "outer/more", "middle", "link", "done"], "\(output)")
     }

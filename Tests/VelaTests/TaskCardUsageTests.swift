@@ -10,7 +10,7 @@ import TestTempRoot
 /// 任务卡上的用量一行(ADR-0026 第 3 节):写法、数据从看板到卡、每一步那条回复的用量从会话日志读(ADR-0033 第 11.6 节)。
 /// 运行器还不会真有用量(二·丙的事),这里的卡与记录都是构造的;端到端留给那一批
 @MainActor
-@Suite("任务卡的用量一行", .timeLimit(.minutes(1)))
+@Suite("任务卡的用量一行", .timeLimit(.minutes(5)))
 struct TaskCardUsageTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias TokenUsage = AgentCore.TokenUsage

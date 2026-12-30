@@ -199,7 +199,7 @@ func waitUntilShown(_ partial: String, in status: RecordingStatus, sourceLocatio
 // MARK: - 用例
 
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct DictationFlowTests {
     @Test func happyPathPartialDeltaAndFinalReplace() async {
         let t = ScriptedTranscriber()

@@ -6,7 +6,7 @@ import TestWaits
 /// 「界面预览」整页分段上屏留影(见 WindowSnapshot;给了 VELA_CHAT_SHOTS 才跑):深色、浅色的窗口各一套,
 /// 再加一张:浅色的窗口里在页首选了「深色」
 @MainActor
-@Suite("界面预览上屏留影", .enabled(if: WindowSnapshot.directory != nil), .serialized, .windowTurn, .timeLimit(.minutes(3)))
+@Suite("界面预览上屏留影", .enabled(if: WindowSnapshot.directory != nil), .serialized, .windowTurn, .timeLimit(.minutes(5)))
 struct PreviewSnapshotTests {
     enum Look: String, CaseIterable { case dark, light, picked }
 

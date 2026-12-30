@@ -6,7 +6,7 @@ import TestTempRoot
 @testable import CommonTools
 
 /// read_image(2026-12-16):读图片文件 → 长边缩到 2048 以内 → JPEG → 视觉模型;不截屏、不开应用。
-@Suite("read_image 读图", .timeLimit(.minutes(1)))
+@Suite("read_image 读图", .timeLimit(.minutes(5)))
 struct ReadImageToolTests {
     final class FakeVision: LanguageModel, @unchecked Sendable {
         private let lock = NSLock()
@@ -123,7 +123,10 @@ struct ReadImageToolTests {
         let file = dir.appendingPathComponent("slow.png")
         try Data("占位".utf8).write(to: file) // resolve 要文件真的存在;读图本身是替换掉的,内容无关
         let vision = FakeVision()
-        let tool = ReadImageTool(vision: vision, load: { _ in Thread.sleep(forTimeInterval: 1); return .jpeg(Data()) },
+        // 读图停在闸门上,测完才放:不放行就永远读不完,到点报错不跟机器快慢赛跑
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        let tool = ReadImageTool(vision: vision, load: { _ in gate.wait(); return .jpeg(Data()) },
                                  loadLimit: .milliseconds(200))
         let result = await tool.execute(ToolCall(name: "read_image", args: ["file": file.path]))
         #expect(!result.ok && result.detail.contains("读得太久"), "detail:\(result.detail)")

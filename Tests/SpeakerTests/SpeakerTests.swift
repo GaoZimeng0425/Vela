@@ -3,7 +3,7 @@ import Speaker
 import Testing
 
 /// NSSound 播放本身不可单测(音频会话);这里验证协议语义与开关键稳定性
-@Suite(.timeLimit(.minutes(1))) struct SpeakerTests {
+@Suite(.timeLimit(.minutes(5))) struct SpeakerTests {
     @Test func noopFeedbackDoesNothing() {
         let sound = NoopSoundFeedback()
         sound.playStart(); sound.playSuccess(); sound.playError() // 不崩即过

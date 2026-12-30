@@ -2,7 +2,7 @@ import Foundation
 import Testing
 import TestTempRoot
 
-@Suite("共用的临时目录根", .timeLimit(.minutes(1)))
+@Suite("共用的临时目录根", .timeLimit(.minutes(5)))
 struct TestTempRootTests {
     @Test("根在系统临时目录底下,已经建好,同一进程里每次拿到的是同一个")
     func rootExists() {

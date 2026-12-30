@@ -5,7 +5,7 @@ import Testing
 
 /// 前缀缓存只认逐字相同的开头,请求体的键序一变就可能从工具声明那里断开(ADR-0026 第 21 节;
 /// 真实接口上的命中率没验过,这里只盯我们写出去的字节)。
-@Suite("请求体的字节稳定", .timeLimit(.minutes(1)))
+@Suite("请求体的字节稳定", .timeLimit(.minutes(5)))
 struct StableRequestBytesTests {
     private static let tools: [ToolSpec] = (0..<12).map { index in
         ToolSpec(name: "tool_\(index)", description: "第 \(index) 个工具", parameters: (0...(index % 4)).map {

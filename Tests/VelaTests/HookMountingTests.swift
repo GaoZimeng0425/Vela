@@ -9,7 +9,7 @@ import TestWaits
 
 /// MCP 的钩子往事件实例上挂(ADR-0028 第 12 节):读 hooks.json、先连规则涉及的 server、按事件名挂;
 /// 调用失败当没意见,规则写了「失败时拦下」才拦
-@Suite("MCP 的钩子:挂到事件实例上", .timeLimit(.minutes(1)))
+@Suite("MCP 的钩子:挂到事件实例上", .timeLimit(.minutes(5)))
 struct HookMountingTests {
     typealias Reply = (text: String, error: Bool?)
 

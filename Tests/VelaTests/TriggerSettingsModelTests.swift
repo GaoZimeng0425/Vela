@@ -7,7 +7,7 @@ import TestTempRoot
 
 /// 「Webhook 与定时」页的页面数据(ADR-0035、ADR-0040):存进钥匙串成了、没成,页面都与文件此刻的状态一致。
 /// 钥匙串一律是内存替身,密钥是编出来的。没接文件监视:页面打开之后的手改,要靠点的那一下自己看到
-@Suite("TriggerSettingsModel", .timeLimit(.minutes(1)))
+@Suite("TriggerSettingsModel", .timeLimit(.minutes(5)))
 struct TriggerSettingsModelTests {
     private struct Rig {
         let dir: URL

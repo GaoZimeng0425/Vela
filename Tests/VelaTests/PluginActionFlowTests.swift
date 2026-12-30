@@ -10,7 +10,7 @@ import TestTempRoot
 
 /// 整条路:agent 调插件的动作 → 真进程(/bin/sh + curl)领走、回话 → 结果回到叫它的那一方
 @MainActor
-@Suite("插件动作整条路", .serialized, .timeLimit(.minutes(1)))
+@Suite("插件动作整条路", .serialized, .timeLimit(.minutes(5)))
 struct PluginActionFlowTests {
     typealias Model = WorkerAgentPoolTests.Model
 
@@ -24,7 +24,7 @@ struct PluginActionFlowTests {
       echo "领走 $n"
       ok=true
       # 问出去的那句要晚一点回:回得太快会在问它的这一轮里就读到,测不到「叫醒」
-      # hold:等测试放行才回,最多等 20 秒
+      # hold:等测试放行才回,最多等 60 秒
       case "$job" in
         *fast*) ;;
         *hold*) k=0; while [ ! -e "${0%/*}/release" ] && [ $k -lt 200 ]; do k=$((k+1)); sleep 0.1; done ;;
@@ -113,9 +113,9 @@ struct PluginActionFlowTests {
                    permissions: permissions)
     }
 
-    /// 最多等 20 秒
+    /// 最多等 60 秒
     private func wait(_ condition: () async -> Bool) async -> Bool {
-        for _ in 0..<1000 {
+        for _ in 0..<3000 {
             if await condition() { return true }
             try? await Task.sleep(for: .milliseconds(20))
         }

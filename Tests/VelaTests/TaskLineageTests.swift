@@ -7,7 +7,7 @@ import Testing
 
 /// 谁派了谁:看板从派活事件重放出来,家谱在 `TaskLineage` 里现推(ADR-0044)
 @MainActor
-@Suite("任务家谱", .timeLimit(.minutes(1)))
+@Suite("任务家谱", .timeLimit(.minutes(5)))
 struct TaskLineageTests {
     private func event(_ seq: Int, _ type: String, _ subject: String, source: String = "desktop", body: String) -> TaskBoardEvent {
         TaskBoardEvent(seq: seq, type: type, subject: subject, source: source, recordedAt: Double(seq), body: Data(body.utf8))

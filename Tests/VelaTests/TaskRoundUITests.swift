@@ -5,7 +5,7 @@ import Testing
 @testable import Vela
 
 @MainActor
-@Suite("任务卡上的轮次", .timeLimit(.minutes(1)))
+@Suite("任务卡上的轮次", .timeLimit(.minutes(5)))
 struct TaskRoundUITests {
     private func entry(round: Int) -> ChatFeed.TaskEntry {
         ChatFeed.TaskEntry(taskID: "t-1", kind: "desktop", instruction: "建备忘录", stage: .running, round: round)

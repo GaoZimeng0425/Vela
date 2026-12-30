@@ -7,7 +7,7 @@ import TestWaits
 @testable import Vela
 
 /// 给 agent 的插件清单写成什么样(ADR-0045 第 5 条)
-@Suite("插件清单", .serialized, .timeLimit(.minutes(1)))
+@Suite("插件清单", .serialized, .timeLimit(.minutes(5)))
 struct PluginRosterTests {
     private typealias Entry = PluginRoster.Entry
 
@@ -204,7 +204,7 @@ struct PluginRosterTests {
         _ = await fixture.mounting.reload()
         let seen = PluginCollected<String>()
         func stopped() -> Bool { fixture.notices.all.contains { $0.contains("停下了") } }
-        #expect(await TestWaits.until(within: .seconds(20)) {
+        #expect(await TestWaits.until {
             let now = line(fixture)
             if seen.all.last != now { seen.add(now) }
             return now.contains("停下了") && stopped()

@@ -49,7 +49,7 @@ func scriptedDetectors(_ script: Script) -> PermissionDetectors {
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct PermissionCenterTests {
     @Test func snapshotRunsPreflightOnlyForEachItem() async {
         let script = Script()

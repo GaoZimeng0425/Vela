@@ -8,7 +8,7 @@ import TestTempRoot
 @testable import Vela
 
 /// 设置页保存 MCP server 的定义与钩子规则(ADR-0038):写出来的文件文本,与「校验、写文件、立刻重读」的保存路径
-@Suite("AgentConfigSave", .timeLimit(.minutes(1)))
+@Suite("AgentConfigSave", .timeLimit(.minutes(5)))
 struct AgentConfigSaveTests {
     private func tempDir() throws -> URL {
         let dir = TestTempRoot.url.appendingPathComponent("vela-agent-config-save-\(UUID().uuidString)")

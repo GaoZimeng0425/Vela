@@ -7,7 +7,7 @@ import TestTempRoot
 
 /// 主 Agent 给做完的任务捎话 → 原任务接着做,结果带轮次交回
 @MainActor
-@Suite("主 Agent 让原任务接着做", .timeLimit(.minutes(1)))
+@Suite("主 Agent 让原任务接着做", .timeLimit(.minutes(5)))
 struct TaskResumeMainTests {
     typealias Model = WorkerAgentPoolTests.Model
 

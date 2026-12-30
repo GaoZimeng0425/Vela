@@ -3,7 +3,7 @@ import ComputerUse
 import Testing
 
 /// InjectionOutcome → ActionEffect 映射(票 A-1)。
-@Suite("InjectionOutcome 效果映射", .timeLimit(.minutes(1)))
+@Suite("InjectionOutcome 效果映射", .timeLimit(.minutes(5)))
 struct InjectionOutcomeEffectTests {
     @Test("AX 直写带读回校验(假成功已降级)→ confirmed;⌘V/逐字符/AX 未验证 → delivered")
     func happyPaths() {

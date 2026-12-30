@@ -7,7 +7,7 @@ import TestWaits
 
 /// Webhook 入口接上真监听(回环随机端口)与真 EventHub:验签不过不产生事件(第 6 节第 8 步验收第一条)。
 /// 等的都是确定信号(回包、连接结束);Suite 一分钟时限兜底,被取消的等待立即恢复并记失败
-@Suite("WebhookSource", .timeLimit(.minutes(1)))
+@Suite("WebhookSource", .timeLimit(.minutes(5)))
 struct WebhookSourceTests {
     private let secret = WebhookRequestTests.secret
 

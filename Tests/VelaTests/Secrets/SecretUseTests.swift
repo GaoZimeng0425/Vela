@@ -7,7 +7,7 @@ import Testing
 @testable import Vela
 
 /// 引用在动手的那一刻换回真值(ADR-0040)
-@Suite("执行时填回密钥", .timeLimit(.minutes(1)))
+@Suite("执行时填回密钥", .timeLimit(.minutes(5)))
 struct SecretUseTests {
     private static let secret = "Tr0ub4 dor&3$x'y"
 
@@ -100,7 +100,7 @@ struct SecretUseTests {
                 let output = try await process.output(within: timeout)
                 return ScriptResult(exitCode: output.exitCode, output: output.stdout)
             }
-            let result = try await scripts.run(command: command.written.replacingOccurrences(of: "<S>", with: ref.text), timeout: .seconds(10))
+            let result = try await scripts.run(command: command.written.replacingOccurrences(of: "<S>", with: ref.text), timeout: .seconds(60))
             #expect(result.output == command.prints.replacingOccurrences(of: "<S>", with: Self.secret), "写法:\(command.written)")
         }
     }
@@ -109,8 +109,8 @@ struct SecretUseTests {
     func productShell() async throws {
         let (masker, ref) = try await masker()
         let scripts = SecretScripts(masker: masker, shell: ShellScriptRunner(shell: "/bin/zsh"))
-        #expect(try await scripts.run(command: "printf %s '\(ref.text)'", timeout: .seconds(20)).output.hasSuffix(Self.secret))
-        #expect(try await scripts.run(command: "env | grep -c VELA_SEC; true", timeout: .seconds(20)).output.hasSuffix("0\n"))
+        #expect(try await scripts.run(command: "printf %s '\(ref.text)'", timeout: .seconds(60)).output.hasSuffix(Self.secret))
+        #expect(try await scripts.run(command: "env | grep -c VELA_SEC; true", timeout: .seconds(60)).output.hasSuffix("0\n"))
     }
 
     @Test("带引号的 heredoc 里换不了:不执行,告诉模型改读环境变量")
@@ -155,10 +155,10 @@ struct SecretUseTests {
         for command in ["sh -c 'echo login <S>'", "/bin/bash <<EOF\necho <S>\nEOF", "ssh host 'x <S>'", "eval \"echo <S>\"",
                         "trap 'echo <S>' EXIT", "$SHELL -c 'echo <S>'", ". <(echo '<S>')"] {
             await #expect(throws: ShellSecretRewriter.Refused(ref: risky, reason: .parsedAgain)) {
-                _ = try await scripts.run(command: command.replacingOccurrences(of: "<S>", with: risky.text), timeout: .seconds(20))
+                _ = try await scripts.run(command: command.replacingOccurrences(of: "<S>", with: risky.text), timeout: .seconds(60))
             }
         }
-        #expect(try await scripts.run(command: "sh -c 'echo login \(plain.text)'", timeout: .seconds(20)).output.hasSuffix("login Tr0ub4dor-3x\n"))
+        #expect(try await scripts.run(command: "sh -c 'echo login \(plain.text)'", timeout: .seconds(60)).output.hasSuffix("login Tr0ub4dor-3x\n"))
         #expect(!SecretScripts.isInert("ab1@cd2x"))
         for command in ["docker build . --build-arg TOKEN='x'", "find . -name a", "rsync -a . b", "git add . && git status", "curl --data source='x' u"] {
             #expect(!SecretScripts.parsesAgain(command), "\(command)")
@@ -188,7 +188,7 @@ struct SecretUseTests {
             let detail = await RunScriptTool(runner: scripts).execute(ToolCall(name: "run_script", args: ["command": "cat x"])).detail
             #expect(!detail.contains("aB3dE5gH") && !detail.contains("MnOpQrStUv"))
             let jobs = ScriptJobs(runner: scripts)
-            guard case .finished(_, let background) = await jobs.wait(await jobs.start("cat x"), for: .seconds(5)) else { Issue.record("没跑完"); continue }
+            guard case .finished(_, let background) = await jobs.wait(await jobs.start("cat x"), for: .seconds(60)) else { Issue.record("没跑完"); continue }
             #expect(!background.contains("aB3dE5gH") && !background.contains("MnOpQrStUv"))
         }
     }

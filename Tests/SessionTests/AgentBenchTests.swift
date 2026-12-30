@@ -5,7 +5,7 @@ import Testing
 
 /// 对照工装自己(ADR-0026 第 5 节探针第二步):模拟桌面照真实工具的口吻做事、20 条任务的判据分得出成败、运行与汇总算得对。
 /// 全部用剧本模型,不发请求
-@Suite("AgentBench", .timeLimit(.minutes(1)))
+@Suite("AgentBench", .timeLimit(.minutes(5)))
 struct AgentBenchTests {
     /// 按剧本逐次交回一条回复(超出剧本重复最后一条);每次都带同一份用量,用来验 token 的累加
     final class Script: LanguageModel, @unchecked Sendable {

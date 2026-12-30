@@ -5,7 +5,7 @@ import Testing
 @testable import CommonTools
 
 /// 状态块回执(状态块 v1):list_apps / open_app 的回执写入 <vela:ctx>。
-@Suite("状态块工具回执", .timeLimit(.minutes(1)))
+@Suite("状态块工具回执", .timeLimit(.minutes(5)))
 struct ContextNotingTests {
     struct FakeCatalog: AppCataloging {
         func installedApps() async -> [InstalledApp] { [] }

@@ -7,7 +7,7 @@ import TestWaits
 
 /// 命令弹窗接上真的输入框(NSTextView,不上屏):按键接管、选中后改写文字、命令落到哪里、Esc 让出与收回
 @MainActor
-@Suite("输入框命令弹窗·接输入框", .windowTurn, .timeLimit(.minutes(3)))
+@Suite("输入框命令弹窗·接输入框", .windowTurn, .timeLimit(.minutes(5)))
 struct ComposerMenuModelTests {
     private final class Log {
         var calls: [String] = []

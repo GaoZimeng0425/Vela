@@ -8,7 +8,7 @@ import Testing
 /// 主 Agent 运行的生命周期:重新开始排进运行链、手动停止作废有记录、同一条输入只一轮、步数上限时插队格挪排队格。
 /// 重启相关的场景在 `MainAgentRunnerTests.restartResumesUnreadInputs`;否定的结论不靠 sleep,靠闸门与回调。
 @MainActor
-@Suite("MainAgentRunner 生命周期", .timeLimit(.minutes(1)))
+@Suite("MainAgentRunner 生命周期", .timeLimit(.minutes(5)))
 struct MainAgentRunnerLifecycleTests {
     private func runner(_ model: ControlledModel, feed: ChatFeed = ChatFeed(), sessions: AgentSessions = AgentSessions(),
                         maxSteps: Int = 30, tools: any ToolExecuting = FakeWorkerTools()) -> MainAgentRunner {

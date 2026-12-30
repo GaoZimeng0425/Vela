@@ -4,7 +4,7 @@ import Testing
 @testable import ScreenContext
 
 /// 指点(ADR-0019):屏幕点 → 控件 → 钉进本会话的 ref 表。
-@Suite("Pointing", .timeLimit(.minutes(1)))
+@Suite("Pointing", .timeLimit(.minutes(5)))
 struct PointingTests {
     // MARK: - 钉住的 ref
 

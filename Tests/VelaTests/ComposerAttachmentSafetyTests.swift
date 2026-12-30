@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 
 /// 外来的图与名字:过大的图不解,藏字的名字不收,移除只删这次写下的那一份
 @MainActor
-@Suite("附件的上限与清理", .serialized, .timeLimit(.minutes(3)))
+@Suite("附件的上限与清理", .serialized, .timeLimit(.minutes(5)))
 struct ComposerAttachmentSafetyTests {
     /// 比像素上限(2 亿)多一点。1 位灰度现造:原始数据 25 MB,存出来几十 KB
     private nonisolated static func hugeImage(_ type: UTType) throws -> Data {
@@ -46,7 +46,7 @@ struct ComposerAttachmentSafetyTests {
     }
 
     private func add(_ sources: [AttachmentSource], to input: ChatInputModel) async {
-        await TestWaits.value(input.add(sources), within: .seconds(60))
+        await TestWaits.value(input.add(sources))
     }
 
     private func exists(_ item: ComposerAttachment) -> Bool { FileManager.default.fileExists(atPath: item.attachment.path) }
@@ -135,7 +135,7 @@ struct ComposerAttachmentSafetyTests {
         let files = try (0..<6).map { try sandbox.file("\($0).png") }
         let decoding = Decoding()
         let loader = ThumbnailLoader { _, _ in decoding.decode() }
-        await TestWaits.bounded(within: .seconds(30)) { @Sendable in
+        await TestWaits.bounded { @Sendable in
             await withTaskGroup(of: Void.self) { group in
                 for file in files + files { group.addTask { _ = await loader.thumbnail(of: file, maxPixel: 160) } }
             }

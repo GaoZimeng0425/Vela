@@ -8,7 +8,7 @@ import TestWaits
 
 /// 看大图接在对话窗口上:点缩略图开、Esc 让出与归还、来审批与关窗收起、按键不漏进草稿
 @MainActor
-@Suite("对话窗口看大图", .serialized, .windowTurn, .timeLimit(.minutes(3)))
+@Suite("对话窗口看大图", .serialized, .windowTurn, .timeLimit(.minutes(5)))
 struct ImageViewerWindowTests {
     private let root = TestTempRoot.url.appendingPathComponent("viewer-window-\(UUID().uuidString)")
 

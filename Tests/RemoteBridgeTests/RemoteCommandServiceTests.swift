@@ -9,7 +9,7 @@ import Testing
 /// 命令服务(真服务端 + 真客户端,只绑回环、端口内核分配):八条调用每一种结果与契约的
 /// 回复 / 状态码一一对应——重新开始 / 切回 / 压缩的 busy 与没写完盘、压缩失败的带原因、
 /// 空编号与 UNSPECIFIED 的 bad_request、重读的原样摘要、skill 候选的 loading。
-@Suite(.timeLimit(.minutes(2)))
+@Suite(.timeLimit(.minutes(5)))
 @MainActor
 struct RemoteCommandServiceTests {
     // MARK: - 造件
@@ -87,7 +87,7 @@ struct RemoteCommandServiceTests {
 
     private nonisolated var options: CallOptions {
         var options = CallOptions.defaults
-        options.timeout = .seconds(10)
+        options.timeout = .seconds(60)
         return options
     }
 

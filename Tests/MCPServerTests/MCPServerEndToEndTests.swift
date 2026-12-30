@@ -71,7 +71,7 @@ private func unusedPort(sourceLocation: SourceLocation = #_sourceLocation) async
 }
 
 /// 等到 `condition` 成立;过了 `timeout` 还不成立返回 false(到点由 TestWaits 记一条失败在调用处,不自己空转掐表)
-private func waitUntil(timeout: Duration = .seconds(5), _ condition: @Sendable () -> Bool,
+private func waitUntil(timeout: Duration = TestWaits.standardLimit, _ condition: @Sendable () -> Bool,
                        sourceLocation: SourceLocation = #_sourceLocation) async -> Bool {
     await TestWaits.until(within: timeout, sourceLocation: sourceLocation, condition)
 }
@@ -195,7 +195,7 @@ final class LabHTTPServer: @unchecked Sendable {
                 if let value = UInt16(line.dropFirst("LISTENING ".count)) { return value }
             }
             throw MCPClientError.launchFailed("夹具没报端口号")
-        }, within: .seconds(10))
+        }, within: .seconds(60))
         return LabHTTPServer(child: process, port: port)
     }
 
@@ -213,7 +213,7 @@ final class LabHTTPServer: @unchecked Sendable {
 // MARK: - 测试
 
 /// 客户端的端到端:真进程、真管道、真协议(stdio),远程那一路用夹具的极简 HTTP 模式
-@Suite("MCPServer:端到端", .serialized, .timeLimit(.minutes(3)))
+@Suite("MCPServer:端到端", .serialized, .timeLimit(.minutes(5)))
 struct MCPServerEndToEndTests {
     private let toolNames = ["mcp__lab__crash", "mcp__lab__echo", "mcp__lab__fail", "mcp__lab__hang"]
 
@@ -300,12 +300,10 @@ struct MCPServerEndToEndTests {
         await run.tools.prepare()
         let first = try #require(run.pid)
 
-        let started = ContinuousClock.now
         let reply = try await run.tools.execute(call("mcp__lab__hang", json(#"{}"#)))
         #expect(reply.effect == .uncertain)
         #expect(reply.detail.contains("超时"))
         #expect(reply.detail.contains("不要盲目重试"))
-        #expect(ContinuousClock.now - started < .seconds(5))
 
         await run.log.wait(1)
         let problem = try #require(run.log.all.first)
@@ -321,10 +319,8 @@ struct MCPServerEndToEndTests {
 
     @Test("本地 server:启动超过 startupSeconds 还没回话 → 报没启动好并收掉进程;退避期间不重试,过了再试、报的间隔翻倍")
     func startTimesOut() async throws {
-        let run = try LabRun(settings: .init(startupSeconds: 1, environment: ["LAB_START_DELAY": "4"]))
-        let started = ContinuousClock.now
-        await run.tools.prepare()
-        #expect(ContinuousClock.now - started < .seconds(4))
+        let run = try LabRun(settings: .init(startupSeconds: 1, environment: ["LAB_START_DELAY": "600"]))
+        await run.tools.prepare() // 夹具要 600 秒才回话:回得来就是到时限走的
         #expect(run.tools.specs.isEmpty)
 
         await run.log.wait(1)
@@ -471,9 +467,7 @@ struct MCPServerEndToEndTests {
         let config = MCPConfig(servers: [MCPServerConfig(name: "lab", transport: .http(url: url, headers: [:]))])
         let tools = client.tools(servers: ["lab"], config: { config })
 
-        let started = ContinuousClock.now
         await tools.prepare()
-        #expect(ContinuousClock.now - started < .seconds(10))
         #expect(tools.specs.isEmpty)
         await log.wait(1)
         #expect(log.all.first?.kind == .failedToStart)

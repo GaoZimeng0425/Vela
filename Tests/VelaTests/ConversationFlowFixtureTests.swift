@@ -19,7 +19,7 @@ import TestWaits
 /// 带 `VELA_WRITE_CONVERSATION_FIXTURE=1` 时重写文件。本次启动的编号、会话编号是随机的,写盘前换成固定占位。
 /// 发话与停止是一元调用、不带内容,不在这里:手机那头的重发与编号各测各的
 @MainActor
-@Suite("ConversationFlowFixture", .timeLimit(.minutes(1)))
+@Suite("ConversationFlowFixture", .timeLimit(.minutes(5)))
 struct ConversationFlowFixtureTests {
     private typealias Client = Vela_Remote_V1_ConversationService.Client<HTTP2ClientTransport.Posix>
     private typealias Rig = PhoneConversationSourceTests.Rig

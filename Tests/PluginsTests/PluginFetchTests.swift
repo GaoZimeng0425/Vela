@@ -41,7 +41,7 @@ private struct Setup {
     }
 }
 
-@Suite(.timeLimit(.minutes(3)))
+@Suite(.timeLimit(.minutes(5)))
 struct PluginFetchTests {
     @Test func copiesEachPluginWithoutGit() async throws {
         let setup = try await Setup()
@@ -165,7 +165,7 @@ struct PluginFetchTests {
 
     private static func hanging() throws -> URL {
         let script = try temporary("git").appendingPathComponent("git")
-        try Data("#!/bin/sh\nexec /bin/sleep 30\n".utf8).write(to: script)
+        try Data("#!/bin/sh\nexec /bin/sleep 600\n".utf8).write(to: script)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         return script
     }
@@ -185,10 +185,8 @@ struct PluginFetchTests {
         let setup = try await Setup { $0.git.executable = script.path }
         let adding = Task { await setup.failure() }
         #expect(await TestWaits.until { !setup.leftovers().isEmpty })
-        let started = ContinuousClock.now
         adding.cancel()
-        #expect(await adding.value == "CancellationError")
-        #expect(ContinuousClock.now - started < .seconds(10))
+        #expect(await TestWaits.value(adding) == "CancellationError") // 替身要睡 600 秒:等得回来就是被停下的
         #expect(setup.leftovers().isEmpty)
     }
 

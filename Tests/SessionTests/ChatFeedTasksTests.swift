@@ -8,7 +8,7 @@ import TestWaits
 /// 消息列表的任务卡与来源标签(ADR-0024 4.7 第 2 条)。卡的行从会话日志的投影折出来(`ChatScript` 摆事件);
 /// 按调用 id 读步骤结果经 `AgentSessions.taskStepResult`(一场任务一次运行,`journalID` 是会话 id,ADR-0033 第 11.3 节)。
 @MainActor
-@Suite("ChatFeed 任务卡与来源标签", .timeLimit(.minutes(1)))
+@Suite("ChatFeed 任务卡与来源标签", .timeLimit(.minutes(5)))
 struct ChatFeedTasksTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`:这里说的是 provider 层那个(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage

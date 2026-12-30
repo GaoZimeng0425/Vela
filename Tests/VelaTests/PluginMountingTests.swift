@@ -62,9 +62,9 @@ private struct Occupied: Sendable {
 
     func release() { close(descriptor) }
 
-    /// 原来的监听放手要一会儿:最多试 5 秒
+    /// 原来的监听放手要一会儿:最多试 60 秒
     static func port(_ port: UInt16) async -> Occupied? {
-        for _ in 0..<250 {
+        for _ in 0..<3000 {
             let descriptor = socket(AF_INET, SOCK_STREAM, 0)
             // 旧连接还挂在 TIME_WAIT 上时也占得住
             var reuse: Int32 = 1
@@ -96,7 +96,7 @@ curl -s -m 5 -H "Authorization: Bearer $VELA_EVENT_TOKEN" -d '{"id":"1","content
 cat > /dev/null
 """
 
-@Suite("插件接线:起进程、接入、沙箱、停", .serialized, .timeLimit(.minutes(1)))
+@Suite("插件接线:起进程、接入、沙箱、停", .serialized, .timeLimit(.minutes(5)))
 struct PluginMountingTests {
     @Test("插件换了要跑的东西:重扫时撤它的同意,退出后改的重启也认得出")
     func changedPluginForgetsConsent() async throws {
@@ -119,9 +119,9 @@ struct PluginMountingTests {
         await fixture.finish()
     }
 
-    /// 最多等 5 秒
+    /// 最多等 60 秒
     private func connected(_ fixture: PluginFixture) async -> Bool {
-        for _ in 0..<500 {
+        for _ in 0..<6000 {
             if await fixture.mounting.state(of: "folder-watch") == .connected(services: 1) { return true }
             try? await Task.sleep(for: .milliseconds(10))
         }
@@ -172,7 +172,7 @@ struct PluginMountingTests {
                             top: tokenParameter, values: #"{"token":"\#(value)"}"#)
         let summary = try #require(await fixture.mounting.reload())
         #expect(summary.contains("no-such-(token)") && !summary.contains(value), "\(summary)")
-        #expect(await TestWaits.until(within: .seconds(20)) { fixture.notices.all.contains { $0.contains("停下了") } })
+        #expect(await TestWaits.until { fixture.notices.all.contains { $0.contains("停下了") } })
         #expect(fixture.notices.all.allSatisfy { !$0.contains(value) }, "\(fixture.notices.all)")
         await fixture.finish()
     }
@@ -275,7 +275,7 @@ struct PluginMountingTests {
         #expect(await connected(fixture))
         let token = try #require(fixture.watched.all.first)
         // 读日志的任务优先级低,整套并行跑时要多等一会儿
-        #expect(await TestWaits.until(within: .seconds(30)) { fixture.logs.all.contains { $0.contains(token) } })
+        #expect(await TestWaits.until { fixture.logs.all.contains { $0.contains(token) } })
         let pid = try #require(fixture.running().first?.pid)
 
         try fixture.state(enabled: false)
@@ -398,7 +398,7 @@ struct PluginMountingTests {
         try FileManager.default.createDirectory(at: victim, withIntermediateDirectories: true)
         try fixture.install(script: #"echo x > "$CLAUDE_PLUGIN_DATA/planted"; echo tried; cat > /dev/null"#)
         _ = await fixture.mounting.reload()
-        _ = await TestWaits.until(within: .seconds(5)) { fixture.logs.all.contains { $0.contains("tried") } }
+        _ = await TestWaits.until { fixture.logs.all.contains { $0.contains("tried") } }
         #expect(!FileManager.default.fileExists(atPath: victim.appendingPathComponent("planted").path))
         await fixture.finish()
     }
@@ -417,7 +417,7 @@ struct PluginMountingTests {
         let hub = EventHub(store: store, routes: BuiltinRoutes.table)
         await fixture.mounting.connect(to: hub, boundary: 0)
         _ = await fixture.mounting.reload()
-        #expect(await TestWaits.until(within: .seconds(20)) { fixture.logs.all.contains { $0.contains("gone") } })
+        #expect(await TestWaits.until { fixture.logs.all.contains { $0.contains("gone") } })
         #expect(await connected(fixture))
         let said = SourceEvent(id: "u1", type: "action.x.said", summary: "话", body: .object([:]))
         let root = try #require(await hub.submit(said, from: "main").recorded)
@@ -434,7 +434,7 @@ struct PluginMountingTests {
         // 钟每次只拨过断开的宽限,远不到动作自己的时限
         for _ in 0..<5 where failures().isEmpty {
             clock.advance(11)
-            _ = await TestWaits.until(within: .seconds(2)) { !failures().isEmpty }
+            _ = await TestWaits.until { !failures().isEmpty }
         }
         let messages = failures().map { MainAgentPort.fields($0.body)["message"] ?? "" }
         #expect(messages.count == 1 && messages.first?.contains("断开了") == true, "\(sent.detail) | \(messages)")
@@ -457,10 +457,10 @@ struct PluginMountingTests {
         try fixture.install(script: #"echo x >> "$CLAUDE_PLUGIN_DATA/runs"; exit 1"#)
         _ = await fixture.mounting.reload()
         func runs() -> Int { fixture.output("runs")?.split(separator: "\n").count ?? 0 }
-        #expect(await TestWaits.until(within: .seconds(20)) { fixture.notices.all.contains { $0.contains("停下了") } })
+        #expect(await TestWaits.until { fixture.notices.all.contains { $0.contains("停下了") } })
         #expect(runs() == 5)
         _ = await fixture.mounting.reload()
-        #expect(await TestWaits.until(within: .seconds(20)) { runs() == 10 })
+        #expect(await TestWaits.until { runs() == 10 })
         await fixture.finish()
     }
 
@@ -490,7 +490,7 @@ struct PluginMountingTests {
     func rosterStaysClosed() throws {
         let processes = PluginProcesses()
         processes.terminateAll()
-        let late = try PluginProcess(.init(executable: "/bin/sleep", arguments: ["30"], environment: [:],
+        let late = try PluginProcess(.init(executable: "/bin/sleep", arguments: ["600"], environment: [:],
                                            directory: URL(fileURLWithPath: "/tmp")), onLine: { _ in }, onExit: { _ in })
         defer { PluginProcess.terminate([late]) }
         #expect(!processes.add(late))

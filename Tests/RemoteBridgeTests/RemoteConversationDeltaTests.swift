@@ -5,7 +5,7 @@ import Testing
 
 /// 对话流的增量算法(纯函数,RemoteConversationDelta):行增删改、共有行换序改发整份、草稿接字与重设、
 /// 三项开关变了才发、代变了收尾、固定次序(落定回复先 draft_reset 再 added)
-@Suite("Remote conversation delta", .timeLimit(.minutes(1)))
+@Suite("Remote conversation delta", .timeLimit(.minutes(5)))
 struct RemoteConversationDeltaTests {
     // MARK: - 造件
 

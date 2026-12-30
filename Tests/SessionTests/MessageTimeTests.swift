@@ -8,7 +8,7 @@ import TestWaits
 
 /// 消息下面的时间:怎么写、每一行的时刻从哪来、哪些行不带、旧缓存打开后从日志重折
 @MainActor
-@Suite("消息时间", .timeLimit(.minutes(1)))
+@Suite("消息时间", .timeLimit(.minutes(5)))
 struct MessageTimeTests {
     typealias AssistantMessage = AgentCore.AssistantMessage
 

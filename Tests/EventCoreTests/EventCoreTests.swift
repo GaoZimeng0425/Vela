@@ -11,7 +11,7 @@ private func waitUntilQueued(_ token: HandToken, sourceLocation: SourceLocation 
 
 /// EventCore 地基(ADR-0015 / ADR-0023):事件、令牌保险丝、源注册、独立性。
 /// 日志库、路由表、hub 投递的用例在同目录其他文件里。
-@Suite("EventCore", .timeLimit(.minutes(1)))
+@Suite("EventCore", .timeLimit(.minutes(5)))
 struct EventCoreTests {
     /// 线程安全的事件收集器(断言用)。
     private final class Recorder: @unchecked Sendable {

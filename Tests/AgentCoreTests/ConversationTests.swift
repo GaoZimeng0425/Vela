@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// Conversation:只追加的会话日志 + 发给模型前的压缩策略。
-@Suite("Conversation", .timeLimit(.minutes(1)))
+@Suite("Conversation", .timeLimit(.minutes(5)))
 struct ConversationTests {
     private func obs(_ text: String, image: Bool = false) -> ConversationItem {
         .observation(Observation(text: text, imageJPEG: image ? Data([1]) : nil))

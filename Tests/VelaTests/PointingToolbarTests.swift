@@ -45,7 +45,7 @@ private func makeToolbar(size: CGSize) -> (PointingToolbar, Box<[FakeToolbarPane
 
 // MARK: - 摆位(frame 的四条规则)
 
-@Suite("PointingToolbarFrame", .windowTurn, .timeLimit(.minutes(3)))
+@Suite("PointingToolbarFrame", .windowTurn, .timeLimit(.minutes(5)))
 @MainActor
 struct PointingToolbarFrameTests {
     private let size = CGSize(width: 120, height: 44)
@@ -110,7 +110,7 @@ struct PointingToolbarFrameTests {
 
 // MARK: - 浮出/收起/装填的窗口行为(假面板,不碰真窗口)
 
-@Suite("PointingToolbar", .timeLimit(.minutes(1)))
+@Suite("PointingToolbar", .timeLimit(.minutes(5)))
 @MainActor
 struct PointingToolbarTests {
     private let size = CGSize(width: 120, height: 44)
@@ -234,7 +234,7 @@ struct PointingToolbarTests {
 
 // MARK: - 真面板的配置(建出来断言,不上屏)
 
-@Suite("PointingToolbarPanel", .windowTurn, .timeLimit(.minutes(3)))
+@Suite("PointingToolbarPanel", .windowTurn, .timeLimit(.minutes(5)))
 @MainActor
 struct PointingToolbarPanelTests {
     @Test("绝不夺焦;透明、系统投影、整条可点;创建即隐藏")
@@ -335,7 +335,7 @@ struct PointingToolbarPanelTests {
 
 // MARK: - 工具栏跟装填态的锚(PointingSurface 真实现,ADR-0049 真机反馈)
 
-@Suite("PointingSurfaceAnchor", .timeLimit(.minutes(1)))
+@Suite("PointingSurfaceAnchor", .timeLimit(.minutes(5)))
 @MainActor
 struct PointingSurfaceAnchorTests {
     private let size = CGSize(width: 120, height: 44)

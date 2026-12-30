@@ -2,7 +2,7 @@ import Testing
 @testable import AgentCore
 
 /// 安全复查最后一轮(ADR-0025 第 9 节)
-@Suite("审批:安全复查末轮", .timeLimit(.minutes(1)))
+@Suite("审批:安全复查末轮", .timeLimit(.minutes(5)))
 struct SecurityRecheckTests {
     @Test("写进文件再跑、heredoc 喂解释器、引号切不齐的,照样问前台", arguments: [
         "cat > /tmp/x.sh <<'EOF'\nosascript -e 'tell app \"System Events\" to keystroke \"a\"'\nEOF\nsh /tmp/x.sh",

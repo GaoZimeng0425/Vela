@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 绕路与快捷键(ADR-0025 第 9 节):同意一类不带出另一类,换个写法、换个按键照样问
-@Suite("审批:绕路与快捷键", .timeLimit(.minutes(1)))
+@Suite("审批:绕路与快捷键", .timeLimit(.minutes(5)))
 struct ApprovalSurfaceTests {
     typealias Tools = ApprovalChainTests.Tools
     typealias Approver = ApprovalChainTests.Approver

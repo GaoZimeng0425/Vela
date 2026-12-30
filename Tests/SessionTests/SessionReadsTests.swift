@@ -6,7 +6,7 @@ import Testing
 
 /// 从会话事件读出来的几样(ADR-0033 第 11.6 节):翻记录查账、任务卡与档案的读法、切回摘要与启动时接回哪一场、保留期清理。
 /// 场景都在内存里的一场会话上摆好事件,再整体挪到指定的时刻落盘(事件的时刻只能追加时记,这里经编码改 `time`)。
-@Suite("会话读路径", .timeLimit(.minutes(1)))
+@Suite("会话读路径", .timeLimit(.minutes(5)))
 struct SessionReadsTests {
     /// 数到第几次(给 @Sendable 的闭包用)
     final class Counter: @unchecked Sendable {

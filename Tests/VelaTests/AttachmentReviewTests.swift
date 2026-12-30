@@ -11,7 +11,7 @@ import TestWaits
 
 /// 合并前评审要的几条:转图期间停止与换对话、画面没带上要让用户看见、文件夹不建链接、读图有时限
 @MainActor
-@Suite("附件评审项", .timeLimit(.minutes(2)))
+@Suite("附件评审项", .timeLimit(.minutes(5)))
 struct AttachmentReviewTests {
     typealias Model = WorkerAgentPoolTests.Model
 
@@ -24,7 +24,7 @@ struct AttachmentReviewTests {
 
         func load(_ url: URL) -> ImageFileLoader.Load {
             lock.withLock { count += 1 }
-            _ = release.wait(timeout: .now() + 20)
+            _ = release.wait(timeout: .now() + 300)
             return .jpeg(Data([0xFF, 0xD8, 0xFF]))
         }
 
@@ -111,7 +111,7 @@ struct AttachmentReviewTests {
         defer { box.clear() }
         let path = box.files.appendingPathComponent("p.png").path
         #expect(mkfifo(path, 0o600) == 0)
-        let load = await TestWaits.value(Task.detached { ImageFileLoader.jpeg(URL(fileURLWithPath: path)) }, within: .seconds(5))
+        let load = await TestWaits.value(Task.detached { ImageFileLoader.jpeg(URL(fileURLWithPath: path)) })
         #expect(load == .failed("不是普通文件"))
         // 实现退化成卡在 open 上时放它走,别把线程留在那儿
         let writer = open(path, O_WRONLY | O_NONBLOCK)

@@ -5,7 +5,7 @@ import Testing
 import TestWaits
 @testable import Plugins
 
-@Suite("PluginProcess:起、停、日志", .serialized, .timeLimit(.minutes(1)))
+@Suite("PluginProcess:起、停、日志", .serialized, .timeLimit(.minutes(5)))
 struct PluginProcessTests {
     private final class Lines: Sendable {
         let values = Mutex<[String]>([])

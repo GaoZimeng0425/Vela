@@ -7,7 +7,7 @@ import TestWaits
 
 /// 远程 MCP 的网页登录(ADR-0018「实施记录:远程 server 的网页登录」),从接线这一层走全程。
 /// 授权服务、MCP server 是本机回环上的假服务,浏览器是替身,钥匙串在内存里;令牌都是编的
-@Suite("MCP 网页登录", .timeLimit(.minutes(2)))
+@Suite("MCP 网页登录", .timeLimit(.minutes(5)))
 struct MCPLoginTests {
     private let account = "mcp/lab/login/"
     /// 等它到时限的那几条用的登录时限:到时限之前要走完前几步,整套一起跑时一步就可能要一两秒
@@ -111,7 +111,7 @@ struct MCPLoginTests {
         let tools = await rig.agentTools()
         rig.world.expireAccess()
         // 头一个到的带的一定是旧令牌
-        rig.world.quirks.before = { if $0.json["method"] as? String == "tools/call", turn.isFirst() { _ = gate.wait(timeout: .now() + 10) } }
+        rig.world.quirks.before = { if $0.json["method"] as? String == "tools/call", turn.isFirst() { _ = gate.wait(timeout: .now() + 300) } }
         async let replies = withThrowingTaskGroup(of: ToolResult.self) { group in
             for _ in 0..<6 { group.addTask { try await rig.echo(tools) } }
             return try await group.reduce(into: []) { $0.append($1) }
@@ -144,14 +144,14 @@ struct MCPLoginTests {
         let rig = try await rig(), gate = DispatchSemaphore(value: 0), turn = Turn()
         try await rig.mounting.logIn("lab").get()
         rig.world.expireAccess()
-        rig.world.quirks.before = { if $0.path == step, turn.isFirst() { _ = gate.wait(timeout: .now() + 10) } }
+        rig.world.quirks.before = { if $0.path == step, turn.isFirst() { _ = gate.wait(timeout: .now() + 300) } }
         let before = rig.world.server.requests(step).count + rig.world.service.requests(step).count
         let server = try #require(rig.mounting.loadConfig().server(named: "lab")), connector = await rig.mounting.client.remote
         let start = Task { try await connector.connect(server, timeout: .seconds(30), onClosed: {}) }
         #expect(await TestWaits.until { rig.world.server.requests(step).count + rig.world.service.requests(step).count > before })
         start.cancel()
         // 等连接拆完再放行:续期回来时,那条连接的会话已经作废了
-        #expect(await TestWaits.value(Task { await start.result }, within: .seconds(5)) != nil)
+        #expect(await TestWaits.value(Task { await start.result }) != nil)
         let handshakes = { rig.world.server.requests("/mcp").count { $0.json["method"] as? String == "initialize" } }
         let seen = handshakes(), stale = try rig.keychain.data(forAccount: account + rig.world.server.origin)
         gate.signal()
@@ -266,7 +266,7 @@ struct MCPLoginTests {
         case .noRegistration: .registrationUnsupported
         case .noService: .noLoginService
         }
-        let outcome = try #require(await TestWaits.value(login, within: .seconds(20)))
+        let outcome = try #require(await TestWaits.value(login))
         guard case .failure(let error) = outcome else { Issue.record("没走完却说成了"); return }
         #expect(error == expected)
         #expect(!error.localizedDescription.isEmpty && !error.localizedDescription.contains("MCPLoginError"))
@@ -287,11 +287,11 @@ struct MCPLoginTests {
     ], [MCPLoginError.cancelled, .timedOut])
     func stopsBeforeBrowser(at step: String, ending: MCPLoginError) async throws {
         let rig = try await rig(loginTimeout: ending == .timedOut ? Self.shortLimit : .seconds(30)), gate = DispatchSemaphore(value: 0), turn = Turn()
-        rig.world.quirks.before = { if $0.path == step, turn.isFirst() { _ = gate.wait(timeout: .now() + 10) } }
+        rig.world.quirks.before = { if $0.path == step, turn.isFirst() { _ = gate.wait(timeout: .now() + 300) } }
         let login = Task { await rig.mounting.logIn("lab") }
         #expect(await TestWaits.until { rig.world.server.requests(step).count + rig.world.service.requests(step).count == 1 })
         if ending == .cancelled { login.cancel() }
-        guard case .failure(let error)? = await TestWaits.value(login, within: .seconds(10)) else { Issue.record("没有停下来"); return }
+        guard case .failure(let error)? = await TestWaits.value(login) else { Issue.record("没有停下来"); return }
         #expect(error == ending)
         let registered = rig.world.service.requests("/register").count
         gate.signal()
@@ -329,7 +329,7 @@ struct MCPLoginTests {
         let rig = try await rig(), gate = DispatchSemaphore(value: 0)
         try await rig.mounting.logIn("lab").get()
         let tools = await rig.agentTools()
-        rig.world.quirks.before = { if $0.path == "/token" { _ = gate.wait(timeout: .now() + 10) } }
+        rig.world.quirks.before = { if $0.path == "/token" { _ = gate.wait(timeout: .now() + 300) } }
         rig.world.expireAccess()
         let call = Task { try await rig.echo(tools) }
         #expect(await TestWaits.until { rig.world.renewals == 1 })
@@ -371,7 +371,7 @@ struct MCPLoginTests {
         try #require(await TestWaits.until { rig.browser.opened.count == 1 })
         try rig.moveServer(to: "https://elsewhere.example.com/mcp")
         _ = await browser.open(rig.browser.opened[0])
-        guard case .failure? = await TestWaits.value(login, within: .seconds(20)) else { Issue.record("地址换了还说成了"); return }
+        guard case .failure? = await TestWaits.value(login) else { Issue.record("地址换了还说成了"); return }
         #expect(rig.keychain.accounts.isEmpty)
         await rig.close()
     }

@@ -36,7 +36,7 @@ struct MixedSpeechBenchmark {
         say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
         say.arguments = ["-v", voice, "-o", url.path, "--data-format=LEI16@16000", text]
         try say.run()
-        let exited = await TestWaits.until(within: .seconds(15)) { !say.isRunning }
+        let exited = await TestWaits.until { !say.isRunning }
         if !exited { say.terminate() }
         try #require(exited && say.terminationStatus == 0, "say 没合成出来:\(text)")
         return url

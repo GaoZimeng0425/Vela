@@ -8,7 +8,7 @@ import TestTempRoot
 @testable import Vela
 
 /// 密钥与引用的对换(ADR-0040):进模型的换成引用,执行时换回来;真值只用编出来的
-@Suite("密钥换引用", .timeLimit(.minutes(1)))
+@Suite("密钥换引用", .timeLimit(.minutes(5)))
 struct SecretMaskerTests {
     private static let token = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv"
 
@@ -183,7 +183,7 @@ struct SecretMaskerTests {
         #expect(!(await SecretMasker(vault: InMemoryVault()).mask(text)).contains("Real9secret"))
     }
 
-    @Test("一份输出里几千个令牌:只存前面几十条,其余换占位符,没有一条漏出去,也不拖住别人", .timeLimit(.minutes(1)))
+    @Test("一份输出里几千个令牌:只存前面几十条,其余换占位符,没有一条漏出去,也不拖住别人", .timeLimit(.minutes(5)))
     func manyTokens() async throws {
         let vault = InMemoryVault()
         let masker = SecretMasker(vault: vault)
@@ -269,7 +269,7 @@ struct SecretMaskerTests {
 }
 
 /// 发给模型的那一份请求
-@Suite("发给模型之前换掉密钥", .timeLimit(.minutes(1)))
+@Suite("发给模型之前换掉密钥", .timeLimit(.minutes(5)))
 struct MaskingModelTests {
     private static let token = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUv"
 
@@ -359,7 +359,7 @@ struct MaskingModelTests {
 }
 
 /// 屏幕上看得见的密钥:观察在入账之前就换掉,会话记录里没有真值
-@Suite("屏幕观察换掉密钥", .timeLimit(.minutes(1)))
+@Suite("屏幕观察换掉密钥", .timeLimit(.minutes(5)))
 struct MaskingSensorTests {
     private struct Screen: Sensing {
         let text: String

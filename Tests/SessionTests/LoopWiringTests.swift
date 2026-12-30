@@ -13,7 +13,7 @@ import TestWaits
 /// ADR-0033 之后:重试行、会话结局由循环记进会话日志(`vela/retry`、`turn/end`),不再有 session-end 行;
 /// 消息列表与标题栏从投影取数。
 @MainActor
-@Suite("二·丙接线", .timeLimit(.minutes(2)))
+@Suite("二·丙接线", .timeLimit(.minutes(5)))
 struct LoopWiringTests {
     // AgentCore 与 SessionCore 都有 `TokenUsage`、`AssistantMessage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias TokenUsage = AgentCore.TokenUsage
@@ -278,18 +278,15 @@ struct LoopWiringTests {
         let (sessions, root) = try tempJournal()
         defer { try? FileManager.default.removeItem(at: root) }
         let model = ScriptedModel([.fail(ModelFailure(kind: .server))])
-        let policy = RetryPolicy(baseDelay: .seconds(3))
+        let policy = RetryPolicy(baseDelay: .seconds(600), maxDelay: .seconds(3600)) // 停止不管用就等不回来
         let clock = ContinuousClock()
         let panel = Panel()
         let run = Task { await worker(model, sessions: sessions, panel: panel, policy: policy).run(task) { _ in } }
         await model.waitForRequests(1)
-        try? await clock.sleep(for: .milliseconds(80)) // 已在等 3 秒的退避
-        let stopped = clock.now
+        try? await clock.sleep(for: .milliseconds(80)) // 已在等退避
         run.cancel()
         let result = try #require(await TestWaits.value(run)) // 停止要立刻交回;退化时不挂死,到点报红
-        let elapsed = clock.now - stopped
         guard case .failed(.stopped, _) = result.outcome else { Issue.record("\(result.outcome)"); return }
-        #expect(elapsed < .seconds(1))
         #expect(try await retries(sessions, result.journalID).map(\.attempt) == [1])
         // 这条路上既没有回复入账、也没有「放弃」的结论:浮窗靠「运行结束」交回,不然一直挂着
         #expect(panel.shown == [.thinking(detail: "模型连不上,第 1 次重试"), .idle])

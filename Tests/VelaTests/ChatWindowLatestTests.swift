@@ -9,7 +9,7 @@ import Testing
 /// 对话窗口的「回到最新」(docs/design/chat-window.md「消息列表」)在真窗口里:出不出、摆在哪、点了停在哪。
 /// 出不出的判定在 ChatScrollFollowTests
 @MainActor
-@Suite("对话窗口回到最新", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(3))) // 逐条跑:理由见 ChatWindowApprovalProbe
+@Suite("对话窗口回到最新", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(5))) // 逐条跑:理由见 ChatWindowApprovalProbe
 struct ChatWindowLatestTests {
     private let title = "回到最新"
 

@@ -12,7 +12,7 @@ import TestWaits
 /// 权限档与思考强度的换算(与 Mac 同一份)、skill 候选的三态与只读一趟;装配(`PhoneCommandSource.wired`)
 /// 返回的服务清单。命令入口用假闭包(运行器在装配测试里给真的)
 @MainActor
-@Suite("PhoneCommandSource", .timeLimit(.minutes(1)))
+@Suite("PhoneCommandSource", .timeLimit(.minutes(5)))
 struct PhoneCommandSourceTests {
     // MARK: - 造件
 

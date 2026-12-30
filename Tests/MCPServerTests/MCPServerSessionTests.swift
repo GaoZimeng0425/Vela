@@ -1,6 +1,7 @@
 import AgentCore
 import Foundation
 import MCP
+import Synchronization
 import Testing
 import TestWaits
 @testable import MCPServer
@@ -132,7 +133,7 @@ final class ConfigBox: @unchecked Sendable {
 }
 
 /// 客户端的会话(ADR-0018 第 2、5 条):用假连接器看它什么时候连、什么时候退避、什么时候断、报什么。
-@Suite("MCPServer:会话", .timeLimit(.minutes(1)))
+@Suite("MCPServer:会话", .timeLimit(.minutes(5)))
 struct MCPServerSessionTests {
     private let lab = MCPServerConfig(name: "lab", transport: .stdio(command: "/bin/true", args: [], env: [:]), startupSeconds: 5)
 
@@ -239,7 +240,7 @@ struct MCPServerSessionTests {
         let clock = ManualClock()
         let log = ProblemLog()
         let slow = FakeConnection(tools: [tool("echo")]) { _ in
-            try await Task.sleep(for: .seconds(5))
+            try await Task.sleep(for: .seconds(3600))
             return self.text("晚了")
         }
         slow.stderr = ["卡住了"]
@@ -259,7 +260,7 @@ struct MCPServerSessionTests {
     @Test("调用中途运行被停止:结果标「不确定」;连接不动、不算出事")
     func callCancelled() async throws {
         let connection = FakeConnection(tools: [tool("echo")]) { _ in
-            try await Task.sleep(for: .seconds(5))
+            try await Task.sleep(for: .seconds(3600))
             return self.text("晚了")
         }
         let log = ProblemLog()
@@ -469,36 +470,39 @@ struct MCPServerSessionTests {
 }
 
 /// 限时等待:输掉的那一路不能拖住调用方(端到端里 SDK 的在途请求不理会取消,任务组写法会永远等在那)
-@Suite("MCPServer:限时等待", .timeLimit(.minutes(1)))
+@Suite("MCPServer:限时等待", .timeLimit(.minutes(5)))
 struct MCPTimeoutTests {
-    /// 被取消也要做完才返回的操作(模拟不理会取消的等待)
-    private func stubborn(_ seconds: Double) async -> Int {
-        let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(seconds)
-        while clock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
-        return 1
+    /// 不理会取消的操作:测试放行之前一直不返回
+    private final class Stubborn: Sendable {
+        private let released = Mutex(false)
+
+        func run() async -> Int {
+            while !released.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(20)) }
+            return 1
+        }
+
+        func release() { released.withLock { $0 = true } }
     }
 
     @Test("操作不理会取消:到点就回超时,不等它")
     func timesOutWithoutWaiting() async throws {
-        let started = ContinuousClock.now
-        await #expect(throws: MCPClientError.timedOut) {
-            _ = try await withTimeout({ await self.stubborn(2) }, within: .milliseconds(100))
-        }
-        #expect(ContinuousClock.now - started < .seconds(1))
+        let stubborn = Stubborn() // 测完才放行:要是等它,这里就永远不返回
+        defer { stubborn.release() }
+        let caller = Task { try await withTimeout({ await stubborn.run() }, within: .milliseconds(100)) }
+        await #expect(throws: MCPClientError.timedOut) { try await TestWaits.result(caller) }
     }
 
     @Test("先完成就给结果;调用方被停止就抛取消,同样不等")
     func completesOrCancels() async throws {
-        let quick = try await withTimeout({ 42 }, within: .seconds(1))
+        let quick = try await withTimeout({ 42 }, within: .seconds(60))
         #expect(quick == 42)
 
-        let caller = Task { try await withTimeout({ await self.stubborn(2) }, within: .seconds(30)) }
+        let stubborn = Stubborn()
+        defer { stubborn.release() }
+        let caller = Task { try await withTimeout({ await stubborn.run() }, within: .seconds(600)) }
         try await Task.sleep(for: .milliseconds(100))
         caller.cancel()
-        let started = ContinuousClock.now
         await #expect(throws: CancellationError.self) { try await TestWaits.result(caller) }
-        #expect(ContinuousClock.now - started < .seconds(1))
     }
 
     /// 操作被起了几次
@@ -513,7 +517,7 @@ struct MCPTimeoutTests {
         for _ in 0..<2_000 {
             let caller = Task { () -> Int in
                 withUnsafeCurrentTask { $0?.cancel() }
-                return try await withTimeout({ await started.bump(); return 42 }, within: .seconds(5))
+                return try await withTimeout({ await started.bump(); return 42 }, within: .seconds(60))
             }
             await #expect(throws: CancellationError.self) { try await TestWaits.result(caller) }
         }

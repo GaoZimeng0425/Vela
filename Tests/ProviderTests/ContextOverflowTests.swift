@@ -4,7 +4,7 @@ import Testing
 @testable import Provider
 
 /// 上下文超长的识别:按状态码 + 错误码 / 文案,认出来抛 `ContextWindowExceeded`,其余照旧。
-@Suite("上下文超长识别", .timeLimit(.minutes(1)))
+@Suite("上下文超长识别", .timeLimit(.minutes(5)))
 struct ContextOverflowTests {
     @Test("智谱错误码 1261、OpenAI context_length_exceeded(字符串或数字码)都认")
     func codes() {

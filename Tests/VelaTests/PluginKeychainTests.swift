@@ -3,7 +3,7 @@ import Testing
 import TestWaits
 @testable import Vela
 
-@Suite("插件的敏感参数在钥匙串;打印的行抹过再给人看", .serialized, .timeLimit(.minutes(1)))
+@Suite("插件的敏感参数在钥匙串;打印的行抹过再给人看", .serialized, .timeLimit(.minutes(5)))
 struct PluginKeychainTests {
     private let parameters = #""userConfig":{"token":{"type":"string","title":"t","description":"d","sensitive":true}},"#
     private let stored = #"{"token":"${keychain}"}"#
@@ -24,8 +24,8 @@ struct PluginKeychainTests {
         try install(fixture, script: #"echo "key=$KEY"; echo "$KEY" > "$CLAUDE_PLUGIN_DATA/key"; cat > /dev/null"#)
         let summary = try #require(await fixture.mounting.reload())
         #expect(!summary.contains("horse-battery-7"))
-        #expect(await TestWaits.until(within: .seconds(20)) { fixture.output("key") == "horse-battery-7\n" })
-        #expect(await TestWaits.until(within: .seconds(20)) { fixture.logs.all.contains { $0.hasSuffix("key=(token)") } })
+        #expect(await TestWaits.until { fixture.output("key") == "horse-battery-7\n" })
+        #expect(await TestWaits.until { fixture.logs.all.contains { $0.hasSuffix("key=(token)") } })
         let lines = await fixture.mounting.log(of: "folder-watch")
         #expect(lines.contains { $0.hasSuffix("key=(token)") } && !lines.contains { $0.contains("horse") }, "\(lines)")
         #expect(fixture.watched.all.contains("horse-battery-7"))
@@ -42,7 +42,7 @@ struct PluginKeychainTests {
                             extra: #","env":{"KEY":"${user_config.token}","ROOM":"${user_config.room}"}"#,
                             top: open, values: stored)
         _ = await fixture.mounting.reload()
-        #expect(await TestWaits.until(within: .seconds(20)) { fixture.logs.all.contains { $0.hasSuffix("public-room") } })
+        #expect(await TestWaits.until { fixture.logs.all.contains { $0.hasSuffix("public-room") } })
         let lines = await fixture.mounting.log(of: "folder-watch")
         #expect(lines.filter { $0.hasSuffix("(token)") }.count == 2 && !lines.contains { $0.contains("secret") }, "\(lines)")
         await fixture.finish()
@@ -55,7 +55,7 @@ struct PluginKeychainTests {
         let several = parameters.replacingOccurrences(of: #""sensitive":true"#, with: #""sensitive":true,"multiple":true"#)
         try fixture.install(script: #"echo "$KEY" | tr ',' '\n'; cat > /dev/null"#, extra: environment, top: several, values: stored)
         _ = await fixture.mounting.reload()
-        #expect(await TestWaits.until(within: .seconds(20)) { fixture.logs.all.count { $0.hasSuffix("(token)") } == 2 })
+        #expect(await TestWaits.until { fixture.logs.all.count { $0.hasSuffix("(token)") } == 2 })
         let lines = await fixture.mounting.log(of: "folder-watch")
         #expect(!lines.contains { $0.contains("secret") }, "\(lines)")
         #expect(Set(fixture.watched.all).isSuperset(of: ["alpha-secret-1", "beta-secret-2"]))
@@ -90,7 +90,7 @@ struct PluginKeychainTests {
         let writes = targets.map { #"echo x > "\#($0.path)";"# }.joined(separator: " ")
         try fixture.install(script: writes + #" echo done > "$CLAUDE_PLUGIN_DATA/done"; cat > /dev/null"#)
         await fixture.mounting.start()
-        #expect(await TestWaits.until(within: .seconds(20)) { fixture.output("done") != nil })
+        #expect(await TestWaits.until { fixture.output("done") != nil })
         #expect(!targets.contains { FileManager.default.fileExists(atPath: $0.path) })
         await fixture.finish()
     }

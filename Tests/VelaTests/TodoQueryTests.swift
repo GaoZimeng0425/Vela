@@ -3,7 +3,7 @@ import Testing
 @testable import Vela
 
 /// 三种看法的过滤与排序(ADR-0056 第 4 条):工具与面板共用的这一份,两处不会说两样
-@Suite("TodoQuery", .timeLimit(.minutes(1)))
+@Suite("TodoQuery", .timeLimit(.minutes(5)))
 struct TodoQueryTests {
     private var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)

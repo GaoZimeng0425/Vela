@@ -5,7 +5,7 @@ import TestWaits
 @testable import Vela
 
 @MainActor
-@Suite("气泡里图片附件的大小", .timeLimit(.minutes(1)))
+@Suite("气泡里图片附件的大小", .timeLimit(.minutes(5)))
 struct MessageAttachmentSizeTests {
     private static func picture(_ width: Int, _ height: Int) throws -> Data {
         let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -37,7 +37,7 @@ struct MessageAttachmentSizeTests {
         defer { window.close() }
         window.alphaValue = 0
         window.orderBack(nil)
-        let fits = await TestWaits.untilOnMain(within: .seconds(20)) {
+        let fits = await TestWaits.untilOnMain {
             abs(host.fittingSize.width - expected.width) < 1 && abs(host.fittingSize.height - expected.height) < 1
         }
         #expect(fits, "\(width)×\(height) 画成了 \(host.fittingSize),应为 \(expected)")

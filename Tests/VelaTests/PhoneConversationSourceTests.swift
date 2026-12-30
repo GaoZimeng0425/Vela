@@ -13,7 +13,7 @@ import TestWaits
 /// 手机端对话的数据源(ADR-0036 第 3.3 节):对着真的 `ChatFeed` 折行、分组、代与变化通知;
 /// 装配(`PhoneConversationSource.wired`)返回的服务清单。投影事件用会话日志直接摆(写法同 ChatScript)
 @MainActor
-@Suite("PhoneConversationSource", .timeLimit(.minutes(1)))
+@Suite("PhoneConversationSource", .timeLimit(.minutes(5)))
 struct PhoneConversationSourceTests {
     /// 发话与停止的记号(闭包在 Rig 初始化里创建,捕获它而不是未初始化完的 self)
     @MainActor

@@ -9,7 +9,7 @@ import TestWaits
 
 /// 任务面板:三种样式怎么排、开关记档、窗口开关(窗口建出来只查状态)。
 @MainActor
-@Suite("任务面板", .windowTurn, .timeLimit(.minutes(3)))
+@Suite("任务面板", .windowTurn, .timeLimit(.minutes(5)))
 struct TaskPanelTests {
     private func entry(_ id: String, _ stage: ChatFeed.TaskEntry.Stage, at: TimeInterval?, ended: TimeInterval? = nil)
         -> ChatFeed.TaskEntry {

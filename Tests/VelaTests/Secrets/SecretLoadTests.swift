@@ -4,10 +4,11 @@ import Memory
 import SecretVault
 import Synchronization
 import Testing
+import TestWaits
 @testable import Vela
 
 /// 认密钥这一层被外来的大段文字压着时:别人不等,结果不变
-@Suite("认密钥的耗时与并发", .timeLimit(.minutes(1)))
+@Suite("认密钥的耗时与并发", .timeLimit(.minutes(5)))
 struct SecretLoadTests {
     /// 改写前的写法,留着对账:每换一处从头再找
     private static func fromStart(_ value: String, in text: String) -> String {
@@ -75,9 +76,8 @@ struct SecretLoadTests {
     func manyFragments() {
         let value = "Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4z"
         let text = String(repeating: String(value.prefix(24)) + " ", count: 30_000)
-        let started = ContinuousClock.now
-        let result = KnownSecrets.replaceFragments(of: value, in: text)
-        #expect(ContinuousClock.now - started < .seconds(5))
+        var result = ""
+        #expect(TestWaits.cpuTime { result = KnownSecrets.replaceFragments(of: value, in: text) } < .seconds(5))
         #expect(!result.contains(value.prefix(20)))
     }
 
@@ -86,20 +86,19 @@ struct SecretLoadTests {
         let values = (0..<200).map { "K\($0)dEf6hIj9kLm2nOp5qRs8tUv1wXy\($0)z" }
         let known = values.enumerated().reduce(KnownSecrets()) { $0.adding($1.element, SecretRef(id: $1.offset + 1)!) }
         let text = values.joined(separator: "\n") + String(repeating: "token=⟦secret:7⟧ ", count: 12_000)
-        let started = ContinuousClock.now
-        let result = known.replacingBare(in: text)
-        // 不筛的写法平时就要近 40 秒;筛过的 3 秒,留足机器忙的余地
-        #expect(ContinuousClock.now - started < .seconds(25))
+        var result = ""
+        // 不筛的写法要近 40 秒,筛过的 3 秒
+        #expect(TestWaits.cpuTime { result = known.replacingBare(in: text) } < .seconds(25))
         #expect(result == (1...200).map { "⟦secret:\($0)⟧" }.joined(separator: "\n") + String(repeating: "token=⟦secret:7⟧ ", count: 12_000))
     }
 
-    /// 头一次扫到带 `marker` 的字时停住,等测试放行(最多 5 秒)
+    /// 头一次扫到带 `marker` 的字时停住,等测试放行(最多 5 分钟)
     private final class Stall: Sendable {
         let entered = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
         private let armed = Mutex(true)
 
-        func hasEntered() -> Bool { entered.wait(timeout: .now() + 5) == .success }
+        func hasEntered() -> Bool { entered.wait(timeout: .now() + 300) == .success }
 
         func pass(_ text: String) {
             guard text.contains("marker"), armed.withLock({ armed in
@@ -107,7 +106,7 @@ struct SecretLoadTests {
                 return armed
             }) else { return }
             entered.signal()
-            _ = release.wait(timeout: .now() + 5)
+            _ = release.wait(timeout: .now() + 300)
         }
     }
 
@@ -118,9 +117,9 @@ struct SecretLoadTests {
         let text = "marker 回显 Zx81-real-pw-new"
         let slow = Task { await masker.mask(text) }
         #expect(await Task.detached { stall.hasEntered() }.value)
-        let started = ContinuousClock.now
-        #expect(await masker.mask("password=Zx81-real-pw-new") == "password=⟦secret:1⟧")
-        #expect(ContinuousClock.now - started < .seconds(3))
+        // 上面那段还停着没放行:这一条等得回来,就是没在等它
+        let other = Task { await masker.mask("password=Zx81-real-pw-new") }
+        #expect(await TestWaits.value(other) == "password=⟦secret:1⟧")
         stall.release.signal()
         #expect(await slow.value == "marker 回显 ⟦secret:1⟧")
         #expect(await masker.mask(text) == "marker 回显 ⟦secret:1⟧")

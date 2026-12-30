@@ -13,7 +13,7 @@ import TestWaits
 /// 用户对 Agent 的操作(ADR-0024 4.4):停止只停主 Agent 与收音、对话窗口语音按钮不取消主 Agent、Esc 什么时候占着、
 /// 重新开始在跑时提示、发文字不交还焦点、连发按序、指点什么时候放。
 @MainActor
-@Suite("AgentCommands", .timeLimit(.minutes(1)))
+@Suite("AgentCommands", .timeLimit(.minutes(5)))
 struct AgentCommandsTests {
     typealias Model = WorkerAgentPoolTests.Model
 
@@ -284,7 +284,7 @@ struct AgentCommandsTests {
         for n in 1...2 {
             main.receive(.person(id: "typed:\(n)", source: .text, transcript: "第\(n)句" + long))
             // 带上限:例行压缩抢在前面、吃掉了被扣住的摘要请求时,settle 永远不返回,套件时限收不回来
-            try #require(await TestWaits.finished(Task { await main.settle() }, within: .seconds(30)))
+            try #require(await TestWaits.finished(Task { await main.settle() }))
         }
         await commands.compact()
         #expect(summarizer.requests.count == 1)
@@ -310,7 +310,7 @@ struct AgentCommandsTests {
         for n in 1...2 {
             main.receive(.person(id: "typed:\(n)", source: .text, transcript: "第\(n)句" + long))
             // 带上限:例行压缩抢在前面、吃掉了被扣住的摘要请求时,settle 永远不返回,套件时限收不回来
-            try #require(await TestWaits.finished(Task { await main.settle() }, within: .seconds(30)))
+            try #require(await TestWaits.finished(Task { await main.settle() }))
         }
         escape.log = []
         let before = try #require(main.session).snapshotEvents()
@@ -331,7 +331,7 @@ struct AgentCommandsTests {
         }
     }
 
-    @Test("发文字:不交还焦点(入口不切前台、不出切换提示),连发按先后进日志", .timeLimit(.minutes(1)))
+    @Test("发文字:不交还焦点(入口不切前台、不出切换提示),连发按先后进日志", .timeLimit(.minutes(5)))
     func sendTypedKeepsOrder() async throws {
         let store = EventStore.inMemory()
         let feed = ChatFeed()

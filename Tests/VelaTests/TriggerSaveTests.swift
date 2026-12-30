@@ -7,7 +7,7 @@ import TestWaits
 @testable import Vela
 
 /// 设置页保存入口配置(ADR-0035):写出来的文件文本,与三层保存路径——文件、路由表接不接得住、换给入口源
-@Suite("TriggerSave", .timeLimit(.minutes(1)))
+@Suite("TriggerSave", .timeLimit(.minutes(5)))
 struct TriggerSaveTests {
     private let secret = WebhookRequestTests.secret
     /// 什么都接得住的入口

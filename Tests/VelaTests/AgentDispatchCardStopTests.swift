@@ -4,6 +4,7 @@ import Foundation
 import TaskBoard
 import Testing
 import TestTempRoot
+import TestWaits
 @testable import Session
 @testable import Vela
 
@@ -53,7 +54,7 @@ private final class ChatterModel: LanguageModel, @unchecked Sendable {
 
 /// 卡上点停止时,被点的那件早已结束、重启后家谱只剩看板上那份、同级的话还在路上:停完谁也不再开一轮(ADR-0044)
 @MainActor
-@Suite("干活 Agent 派活:卡上停整棵", .timeLimit(.minutes(1)))
+@Suite("干活 Agent 派活:卡上停整棵", .timeLimit(.minutes(5)))
 struct AgentDispatchCardStopTests {
     private func say(_ text: String) -> AgentCore.AssistantMessage { DispatchRig.say(text) }
 
@@ -132,7 +133,7 @@ struct AgentDispatchCardStopTests {
         try await rig.until { rig.board.card(taskID: "t1")?.column.isFinished == true }
         // 整棵已经静下来、还没数到那一次:现在点
         var seen = -1
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + TestWaits.standardLimit
         while clicked == nil, seen != model.count, ContinuousClock.now < deadline {
             seen = model.count
             try await Task.sleep(for: .milliseconds(50))

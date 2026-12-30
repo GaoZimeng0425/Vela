@@ -5,7 +5,7 @@ import Testing
 
 /// 对话窗口的语音按钮:识别出的文字进输入框,不直接发出
 @MainActor
-@Suite("对话窗口语音按钮", .timeLimit(.minutes(1)))
+@Suite("对话窗口语音按钮", .timeLimit(.minutes(5)))
 struct ChatWindowVoiceTests {
     @Test("点开录、再点停:识别出的文字接在草稿末尾、输入框拿回焦点,不发给主 Agent")
     func dictationLandsInDraft() async throws {

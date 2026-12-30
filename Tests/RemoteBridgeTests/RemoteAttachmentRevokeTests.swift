@@ -17,7 +17,7 @@ extension RemoteAttachmentServiceTests {
             let running = rig.hang(id: "a")
             #expect(await TestWaits.until { rig.files.contents.values.first?.count == 3 })
             try await rig.discard(.clientUploadID("a"))
-            await rig.expect(Self.superseded) { try await TestWaits.result(running, within: .seconds(20)) }
+            await rig.expect(Self.superseded) { try await TestWaits.result(running) }
             #expect(rig.files.contents.isEmpty && rig.service.uploads.counts == (0, 0))
 
             _ = try await rig.upload(id: "b", chunks: [Data([1])])
@@ -67,7 +67,7 @@ extension RemoteAttachmentServiceTests {
         limits.retention = 0
         try await withRig(limits: limits) { rig in
             _ = try await rig.upload(chunks: [Data([1])])
-            #expect(await TestWaits.until(within: .seconds(10)) { rig.files.contents.isEmpty && rig.service.uploads.counts.held == 0 })
+            #expect(await TestWaits.until { rig.files.contents.isEmpty && rig.service.uploads.counts.held == 0 })
         }
     }
 
@@ -96,7 +96,7 @@ extension RemoteAttachmentServiceTests {
             #expect(await TestWaits.until { files.contents.count == 2 && service.uploads.open == 2 })
             try await bridge.rotateToken()
             for task in stuck {
-                await rig.expect("unavailable stream_cancelled") { try await TestWaits.result(task, within: .seconds(20)) }
+                await rig.expect("unavailable stream_cancelled") { try await TestWaits.result(task) }
             }
             #expect(files.contents.isEmpty && service.uploads.counts == (0, 0))
         }

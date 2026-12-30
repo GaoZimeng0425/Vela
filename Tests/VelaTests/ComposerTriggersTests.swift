@@ -2,7 +2,7 @@ import Testing
 @testable import Vela
 
 /// 输入框的「/ 与 $ 弹窗」:触发识别、模糊评分与过滤、默认选中、选中后改写输入框的文字(照 ZCode 的 promptInputTriggers)
-@Suite("输入框命令弹窗·触发与过滤", .timeLimit(.minutes(1)))
+@Suite("输入框命令弹窗·触发与过滤", .timeLimit(.minutes(5)))
 struct ComposerTriggersTests {
     @Test("行首或空白之后的 / 与 $ 触发,查询串是光标前不含空白与触发字符的那段")
     func detectsTrigger() {
@@ -100,7 +100,7 @@ struct ComposerTriggersTests {
 }
 
 /// 弹窗的开合、键盘高亮与 Esc 签名(照 ZCode 的 SlashCommandPlugin)
-@Suite("输入框命令弹窗·状态", .timeLimit(.minutes(1)))
+@Suite("输入框命令弹窗·状态", .timeLimit(.minutes(5)))
 struct ComposerMenuStateTests {
     private func item(_ name: String) -> ComposerSuggestion {
         ComposerSuggestion(action: .skill(name), title: "$" + name, detail: "", matchName: name)

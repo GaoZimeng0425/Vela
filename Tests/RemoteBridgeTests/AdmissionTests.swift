@@ -4,7 +4,7 @@ import Testing
 
 /// 准入按「网」问:监听地址在哪种网上,就放行那种网的网段(回环直接放行)。
 /// 自 herdr 的 AdmissionTests 改来:网络档用接缝的 `RemoteNetwork`(tailscale 一档,飞连与局域网同一个档,回环只认本机)。
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct AdmissionTests {
     @Test func eachNetworkRejectsInItsOwnWords() {
         #expect(RemoteNetwork.tailscale.admission.rejection == "只接受来自 Tailscale 网络的连接")

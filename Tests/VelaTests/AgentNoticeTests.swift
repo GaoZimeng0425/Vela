@@ -10,7 +10,7 @@ import TestWaits
 
 /// 所有 agent 都能给别的 agent 捎话(ADR-0043)
 @MainActor
-@Suite("agent 互相捎话", .timeLimit(.minutes(1)))
+@Suite("agent 互相捎话", .timeLimit(.minutes(5)))
 struct AgentNoticeTests {
     typealias Model = WorkerAgentPoolTests.Model
     typealias Rig = WorkerAgentPoolTests.Rig

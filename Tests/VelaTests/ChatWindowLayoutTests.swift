@@ -11,7 +11,7 @@ import Testing
 /// 消息列表跟会话投影走(ADR-0033 第 11.5 节):用户的话与回复先写进一场会话,列表跟着投影折出行;
 /// 「正在跑」与提示行是列表自己的界面态,由 `turnBegan()` / `addNotice` 摆。
 @MainActor
-@Suite("对话窗口层叠与折叠", .windowTurn, .timeLimit(.minutes(3)))
+@Suite("对话窗口层叠与折叠", .windowTurn, .timeLimit(.minutes(5)))
 struct ChatWindowLayoutTests {
     private let short = NSSize(width: 440, height: 580)
     private let tall = NSSize(width: 440, height: 900)

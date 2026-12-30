@@ -2,7 +2,7 @@ import Testing
 @testable import AgentCore
 
 /// 往终端与编辑器里打字问不问(ADR-0025 第 9 节第 5 条)
-@Suite("审批:往终端打字", .timeLimit(.minutes(1)))
+@Suite("审批:往终端打字", .timeLimit(.minutes(5)))
 struct ShellApprovalTests {
     private let rule = GateChain(rules: [ScriptRule(sandboxed: false)])
 

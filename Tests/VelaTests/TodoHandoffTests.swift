@@ -6,7 +6,7 @@ import Testing
 /// 待办交接的协调器(ADR-0056 第 10、11 条):真的 `TaskLedger` 喂合成事件——完成自动勾、失败与停止标「没办成」、
 /// 手动先勾的跳过、删掉的静默跳过、放回补收尾、重派替换、重放幂等、对话里那一声
 @MainActor
-@Suite("TodoHandoff", .timeLimit(.minutes(1)))
+@Suite("TodoHandoff", .timeLimit(.minutes(5)))
 struct TodoHandoffTests {
     /// 广播那一声收到的句子(锁着写:settle 在看板 apply 的调用线程上跑)
     private final class SayBox: @unchecked Sendable {

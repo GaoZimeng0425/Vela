@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 清单里的同意对着一份定义给:定义变了就撤(ADR-0025 第 9 节)
-@Suite("审批:定义变了撤同意", .timeLimit(.minutes(1)))
+@Suite("审批:定义变了撤同意", .timeLimit(.minutes(5)))
 struct ConsentDefinitionTests {
     private let rules: Set<String> = ["mcp-tool:a/x", "mcp-tool:b/y", "script"]
 
@@ -23,7 +23,7 @@ struct ConsentDefinitionTests {
         #expect(state.alwaysRules == ["script"])
     }
 
-    @Test("撤一类时同时在记别的:不丢刚记下的", .timeLimit(.minutes(1)))
+    @Test("撤一类时同时在记别的:不丢刚记下的", .timeLimit(.minutes(5)))
     func forgetKeepsConcurrentAdds() {
         let state = PermissionState()
         DispatchQueue.concurrentPerform(iterations: 4_000) { index in

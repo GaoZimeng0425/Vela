@@ -3,7 +3,7 @@ import RemoteBridge
 import Testing
 
 /// 地址的比较与规范化:自 herdr 的 NetPolicyTests 原样搬来(用例表同一组)
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct NetPolicyTests {
     @Test(arguments: [
         ("::ffff:127.0.0.1", "127.0.0.1"),

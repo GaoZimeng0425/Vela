@@ -2,7 +2,7 @@ import Testing
 @testable import AgentCore
 
 /// 命令归类与直接拒(ADR-0025 第 9 节第 5、8 条)
-@Suite("RiskyCommand", .timeLimit(.minutes(1)))
+@Suite("RiskyCommand", .timeLimit(.minutes(5)))
 struct RiskyCommandTests {
     private func risks(_ command: String) -> Set<CommandRisk> { RiskyCommand.risks(in: command) }
 

@@ -5,7 +5,7 @@ import TestWaits
 
 /// whois 对端校验与令牌——自 herdr 的 GuardTests 移植(fake tailscale 当场写进临时目录),
 /// 另加 Vela 补的三条:whois 子进程超时、超时后无视 SIGTERM 的子进程被强杀、replaceToken。
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct GuardTests {
     private func makeWhoisScript() throws -> (dir: URL, path: String) {
         let dir = try TestSupport.makeTempDir()
@@ -43,35 +43,28 @@ struct GuardTests {
     }
 
     /// Vela 补:whois 子进程挂住,到注入的超时就杀掉、按失败处理,绝不挂死那次调用。
-    /// fake 脚本用 exec 让进程本体就是 sleep,看门狗能直接杀掉它;时限注入 200ms,断言 5 秒内出结果。
+    /// fake 脚本用 exec 让进程本体就是 sleep,看门狗能直接杀掉它;时限注入 200ms,进程自己要 600 秒才退:等得回来就是到点走的。
     @Test func whoisHangsAndTimesOutFast() async throws {
         let dir = try TestSupport.makeTempDir()
         defer { TestSupport.cleanup(dir) }
-        let path = try TestSupport.hangingWhoisScript(seconds: 30, in: dir)
+        let path = try TestSupport.hangingWhoisScript(seconds: 600, in: dir)
         let verify = WhoisVerifier(command: ["/bin/zsh", path], timeout: .milliseconds(200))
-        let start = ContinuousClock.now
-        await #expect(throws: (any Error).self) {
-            _ = try await verify.verify(ip: "100.1.2.3")
-        }
-        let elapsed = ContinuousClock.now - start
-        #expect(elapsed < .seconds(5))
+        let verifying = Task { _ = try await verify.verify(ip: "100.1.2.3") }
+        await #expect { try await TestWaits.result(verifying) } throws: { !($0 is TestWaits.TimedOut) }
     }
 
-    /// Vela 补:子进程无视 SIGTERM 时,到点照样让调用带着超时错走人(不等它自己退出,它要 30 秒才退),
+    /// Vela 补:子进程无视 SIGTERM 时,到点照样让调用带着超时错走人(不等它自己退出,它要 600 秒才退),
     /// 随后升级 SIGKILL 把它杀掉——进程名里的记号到时查不到了。
     @Test func aStubbornWhoisTimesOutAndGetsKilled() async throws {
         let dir = try TestSupport.makeTempDir()
         defer { TestSupport.cleanup(dir) }
         let marker = "vela-test-stubborn-whois-\(UUID().uuidString)"
-        let path = try TestSupport.stubbornWhoisScript(seconds: 30, marker: marker, in: dir)
+        let path = try TestSupport.stubbornWhoisScript(seconds: 600, marker: marker, in: dir)
         let verify = WhoisVerifier(command: ["/bin/zsh", path], timeout: .milliseconds(200))
-        let start = ContinuousClock.now
-        await #expect(throws: (any Error).self) {
-            _ = try await verify.verify(ip: "100.1.2.3")
-        }
-        #expect(ContinuousClock.now - start < .seconds(3))
-        // SIGKILL 在 SIGTERM 之后一秒;它自己要 30 秒才退,所以查不到只可能是被杀了
-        #expect(await TestWaits.until(within: .seconds(5)) { !processNamed(marker) })
+        let verifying = Task { _ = try await verify.verify(ip: "100.1.2.3") }
+        await #expect { try await TestWaits.result(verifying) } throws: { !($0 is TestWaits.TimedOut) }
+        // SIGKILL 在 SIGTERM 之后一秒;它自己要 600 秒才退,所以查不到只可能是被杀了
+        #expect(await TestWaits.until { !processNamed(marker) })
     }
 
     @Test func ensureTokenGeneratesOnceWith600Perms() throws {

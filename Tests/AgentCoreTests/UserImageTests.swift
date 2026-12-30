@@ -4,7 +4,7 @@ import Testing
 @testable import AgentCore
 
 /// 用户随话附的图(对话窗口的附件):折历史、记账、入账与钩子载荷
-@Suite("用户附图", .timeLimit(.minutes(1)))
+@Suite("用户附图", .timeLimit(.minutes(5)))
 struct UserImageTests {
     private func imageBlock(_ name: String) -> ContentBlock {
         .image(ImageBlock(attachment: ImageAttachmentRef(attachmentId: name, mediaType: "image/jpeg", bytes: 1, width: 0, height: 0)))

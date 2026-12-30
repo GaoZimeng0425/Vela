@@ -6,7 +6,7 @@ import TestWaits
 
 /// 门控执行器接真的放行中心(ADR-0025 第 9 节):超时、停止不记成拒绝;别处同意齐了的卡自己收
 @MainActor
-@Suite("审批:等卡与收卡", .timeLimit(.minutes(1)))
+@Suite("审批:等卡与收卡", .timeLimit(.minutes(5)))
 struct ApprovalWaitingTests {
     final class Tools: ToolExecuting, @unchecked Sendable {
         private let lock = NSLock()

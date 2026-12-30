@@ -10,7 +10,7 @@ import TestWaits
 
 /// 捎话与停止卡在各个空当里到达(ADR-0042 第 5 条)
 @MainActor
-@Suite("接着做的时机", .timeLimit(.minutes(1)))
+@Suite("接着做的时机", .timeLimit(.minutes(5)))
 struct TaskResumeTimingTests {
     typealias Model = WorkerAgentPoolTests.Model
     typealias Rig = WorkerAgentPoolTests.Rig

@@ -6,7 +6,7 @@ import TestWaits
 
 /// 卡住的子进程被终止后也不退出,只有用例收尾 `finish()` 才放走:有界等待若去等它就永远返回不了,
 /// 由套件时限判失败——「到点就返回」靠这个结构证明,不比墙钟
-@Suite(.timeLimit(.minutes(1))) struct ShortcutsBridgeTests {
+@Suite(.timeLimit(.minutes(5))) struct ShortcutsBridgeTests {
     /// 假子进程:给了输出就立即按预设退出;nil = 不退出且不理取消、终止,直到 `finish()`(只能靠有界等待脱身)。
     final class FakeProcess: RunningProcess, @unchecked Sendable {
         private let output: ProcessOutput?
@@ -107,7 +107,7 @@ import TestWaits
         var processes: [FakeProcess] { lock.withLock { processesStorage } }
     }
 
-    private func makeRunner(_ launcher: FakeLauncher, timeout: Duration = .seconds(2)) -> CLIShortcutsRunner {
+    private func makeRunner(_ launcher: FakeLauncher, timeout: Duration = .seconds(60)) -> CLIShortcutsRunner {
         CLIShortcutsRunner(launch: { launcher.launch($0) }, runTimeout: timeout, listTimeout: timeout)
     }
 
