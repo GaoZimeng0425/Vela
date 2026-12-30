@@ -1,13 +1,12 @@
 import AppKit
-import Metal
 import StatusSurface
 import SwiftUI
 import Testing
 import TestWaits
 @testable import Vela
 
-/// 录音时的光(DESIGN.md「录音时的光」):电平的平滑、几何的不变量、看得出在动、着色器画出来的与算出来的一致、只在屏上读电平。
-/// 几何直接算 GlowField(光团在哪、多亮都在这一份 Swift 里);像素这一关对着色器:把同一帧画进一张纹理读回来,逐点对模型
+/// 录音时的光(DESIGN.md「录音时的光」):电平的平滑、几何的不变量、看得出在动、离屏出图的五色与净、只在屏上读电平。
+/// 几何直接算 GlowField;「光不淹到字」两道都守:几何那条不变量(字的区域说满了也染不深)与像素
 @MainActor
 @Suite("RecordingGlow 录音时的光", .serialized, .windowTurn, .timeLimit(.minutes(3)))
 struct RecordingGlowTests {
@@ -113,69 +112,86 @@ struct RecordingGlowTests {
         }
     }
 
-    // MARK: - 着色器
+    // MARK: - 像素
 
-    /// 按 GlowField 的模型算一个像素(中心在 x.5、y.5)应当有的预乘颜色;`additive` 同着色器那一位
-    private func modeled(x: Int, y: Int, width: Int, height: Int, frame: GlowFrame, additive: Bool) -> SIMD4<Double> {
-        let pointX = (Double(x) + 0.5) / Double(width)
-        let pointY = 1 - (Double(y) + 0.5) / Double(height)
-        var light = SIMD3<Double>.zero
-        var cover = 0.0
-        for blob in GlowField.blobs(at: frame.time, energy: frame.energy) {
-            let dx = (Float(pointX) - blob.x) / blob.rx
-            let dy = (Float(pointY) - blob.y) / blob.ry
-            let d2 = dx * dx + dy * dy
-            guard d2 < 1 else { continue }
-            let weight = Double(GlowField.falloff(d2.squareRoot()) * blob.opacity)
-            let ink = GlowMetalState.inks[blob.ink]
-            let color = SIMD3(Double(ink.x), Double(ink.y), Double(ink.z))
-            if additive {
-                light += color * weight
-                cover += weight
-            } else {
-                light = light * (1 - weight) + color * weight
-                cover = cover * (1 - weight) + weight
+    /// 离屏出图:光垫在一块已知的平色底上(深色、浅色各一种玻璃的近似),外观也照着给,没有光的那张作底。
+    /// 用 ImageRenderer,画的是屏上那张画布(RecordingGlowCanvas)本身;不带 glassEffect,它离屏画不出
+    private func render(_ energy: Float?, scheme: ColorScheme) throws -> NSBitmapImageRep {
+        let size = Self.cardSize
+        let view = ZStack {
+            Rectangle().fill(Color(white: scheme == .dark ? 0.16 : 0.86))
+            if let energy {
+                RecordingGlowCanvas(time: GlowField.restingMoment, energy: energy).frame(width: size.width, height: size.height)
             }
         }
-        return SIMD4(min(light.x, 1), min(light.y, 1), min(light.z, 1), min(cover, 1))
+        .frame(width: size.width, height: size.height)
+        .environment(\.colorScheme, scheme)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 1
+        let image = try #require(renderer.nsImage)
+        return try #require(image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) })
     }
 
-    @Test("着色器:源码在运行时编得过;画进纹理的像素与模型逐点一致(深浅两种混合,静与满)")
-    func shaderDrawsWhatTheModelComputes() throws {
-        let metal = try #require(GlowMetalState(), "着色器编不出来")
-        // 传参的布局:两个 4 字节 + 一个 8 字节,再两组 80 字节
-        #expect(MemoryLayout<GlowUniforms>.stride == 176, "\(MemoryLayout<GlowUniforms>.stride)")
-        #expect(GlowMetalState.inks.count == SurfaceColors.recordingGlow.count)
-        let width = 260, height = 46 // 真窗宽下卡片的一半
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: GlowMetalState.pixelFormat, width: width, height: height, mipmapped: false)
-        descriptor.usage = [.renderTarget, .shaderRead]
-        for additive in [true, false] {
-            for energy in [Float(0), 0.5, 1] {
-                let texture = try #require(metal.device.makeTexture(descriptor: descriptor))
-                let pass = MTLRenderPassDescriptor()
-                pass.colorAttachments[0].texture = texture
-                let frame = GlowFrame(time: GlowField.restingMoment.addingTimeInterval(1_000_003.3), energy: energy)
-                let buffer = try #require(metal.render(pass: pass, size: SIMD2(Float(width), Float(height)), frame: frame, additive: additive))
-                buffer.commit()
-                buffer.waitUntilCompleted() // 等待上限:画一张 260×46 的纹理是毫秒级的活,读完才能往下走
-                var bytes = [UInt8](repeating: 0, count: width * height * 4)
-                texture.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
-                var worst: Double = 0
-                var lit = 0 // 有多少点确实被染上了(整张空白也算不一致)
-                for y in stride(from: 0, to: height, by: 3) {
-                    for x in stride(from: 0, to: width, by: 7) {
-                        let offset = (y * width + x) * 4
-                        func channel(_ index: Int) -> Double { Double(bytes[index]) / 255 }
-                        // bgra8:字节依次是蓝、绿、红、透明度
-                        let drawn = SIMD4(channel(offset + 2), channel(offset + 1), channel(offset), channel(offset + 3))
-                        let expected = modeled(x: x, y: y, width: width, height: height, frame: frame, additive: additive)
-                        if expected.w > 0.05 { lit += 1 }
-                        worst = max(worst, abs(drawn.x - expected.x), abs(drawn.y - expected.y), abs(drawn.z - expected.z), abs(drawn.w - expected.w))
+    /// 一点上的通道(0–255);`point` 用卡片坐标,y 从卡顶往下(位图的行也从上往下数)
+    private func channels(_ rep: NSBitmapImageRep, at point: CGPoint) throws -> (r: Double, g: Double, b: Double) {
+        let color = try #require(rep.colorAt(x: Int(point.x), y: Int(point.y))?.usingColorSpace(.sRGB))
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, alpha: CGFloat = 0
+        color.getRed(&r, green: &g, blue: &b, alpha: &alpha)
+        return (Double(r) * 255, Double(g) * 255, Double(b) * 255)
+    }
+
+    /// 一个颜色方向的色相(0–360 度):三个通道的差也行,一起加减不变色相;三个一样就没有色相(−1)
+    private func hue(_ r: Double, _ g: Double, _ b: Double) -> Double {
+        let top = max(r, g, b), bottom = min(r, g, b), span = top - bottom
+        guard span > 0 else { return -1 }
+        var degrees = top == r ? 60 * ((g - b) / span).truncatingRemainder(dividingBy: 6)
+            : top == g ? 60 * ((b - r) / span + 2) : 60 * ((r - g) / span + 4)
+        if degrees < 0 { degrees += 360 }
+        return degrees
+    }
+
+    @Test("像素:卡底一带五团各是各的颜色,说满了更浓;字那一行(上面 35% 高)染得浅")
+    func glowShowsFiveColorsAndStaysLightAtTheText() throws {
+        let size = Self.cardSize
+        for scheme in [ColorScheme.dark, .light] {
+            let plain = try render(nil, scheme: scheme)
+            let resting = try render(0, scheme: scheme)
+            let speaking = try render(1, scheme: scheme)
+            func gap(_ from: NSBitmapImageRep, _ to: NSBitmapImageRep, _ point: CGPoint) throws -> Double {
+                let before = try channels(from, at: point), after = try channels(to, at: point)
+                let dr = after.r - before.r, dg = after.g - before.g, db = after.b - before.b
+                return (dr * dr + dg * dg + db * db).squareRoot()
+            }
+            // 每团的中心上:与没有光时的差指着它那种颜色的方向,深浅两种外观都看得出;说满了更浓
+            for blob in GlowField.blobs(at: GlowField.restingMoment, energy: 0) {
+                let point = CGPoint(x: CGFloat(blob.x) * size.width, y: (1 - CGFloat(blob.y)) * size.height)
+                let base = try channels(plain, at: point), lit = try channels(resting, at: point)
+                let ink = try #require(NSColor(SurfaceColors.recordingGlow[blob.ink]).usingColorSpace(.sRGB))
+                let inkHue = hue(Double(ink.redComponent) * 255, Double(ink.greenComponent) * 255, Double(ink.blueComponent) * 255)
+                let litHue = hue(lit.r - base.r, lit.g - base.g, lit.b - base.b)
+                var apart = abs(litHue - inkHue)
+                if apart > 180 { apart = 360 - apart }
+                #expect(apart <= 40, "第 \(blob.ink) 团 \(scheme == .dark ? "深色" : "浅色"):墨 \(inkHue)°,画出来 \(litHue)°")
+                let rest = try gap(plain, resting, point), peak = try gap(plain, speaking, point)
+                #expect(rest >= 8, "第 \(blob.ink) 团没人说话时只差 \(rest)")
+                #expect(peak >= rest + 6, "第 \(blob.ink) 团说满了 \(peak),没人说话时 \(rest)")
+            }
+            // 上面 35% 高那一带:说满了时平均每个通道与没有光时相差不超过一成半(约 38)
+            func band(_ rep: NSBitmapImageRep) throws -> (r: Double, g: Double, b: Double) {
+                var sums = (r: 0.0, g: 0.0, b: 0.0)
+                var count = 0.0
+                for y in stride(from: 0.0, to: 0.35 * size.height, by: 2) {
+                    for x in stride(from: 0.0, to: size.width, by: 8) {
+                        let channels = try channels(rep, at: CGPoint(x: x, y: y))
+                        sums = (sums.r + channels.r, sums.g + channels.g, sums.b + channels.b)
+                        count += 1
                     }
                 }
-                #expect(lit > 100, "发亮混合 \(additive)、电平 \(energy):只染上了 \(lit) 个点")
-                #expect(worst <= 0.02, "发亮混合 \(additive)、电平 \(energy):最大的偏差 \(worst)")
+                return (sums.r / count, sums.g / count, sums.b / count)
             }
+            let quiet = try band(plain), lit = try band(speaking)
+            let drift = max(abs(lit.r - quiet.r), abs(lit.g - quiet.g), abs(lit.b - quiet.b))
+            #expect(drift <= 38, "\(scheme == .dark ? "深色" : "浅色") \(quiet) → \(lit)")
         }
     }
 
@@ -199,7 +215,7 @@ struct RecordingGlowTests {
         loose.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .seconds(0.3)) // 等待上限:离屏要是也接着走,这 0.3 秒里等得到
         #expect(reads == 0, "没装进层级就读了 \(reads) 次电平")
-        // 装进一扇看得见的窗:一拍一帧,每拍都要读一次电平
+        // 装进一扇看得见的窗:OnScreenTimeline 一拍一张画布,每拍都要读一次电平
         let host = NSHostingView(rootView: RecordingGlow(level: { reads += 1; return 0.4 }).frame(width: 200, height: 60))
         let window = StagedWindow(contentRect: NSRect(origin: .zero, size: NSSize(width: 200, height: 60)),
                                   styleMask: [.borderless], backing: .buffered, defer: false)
