@@ -172,7 +172,8 @@ struct RecordingGlowCanvas: View {
 
     var body: some View {
         // 底要用黑的不用透明:colorEffect 垫在透明底上整片画不出来(2026-12-30 探针实测)。
-        // 光交出去的是预乘色,没有光的地方 alpha 是 0,黑底透出去
+        // 着色器的输出是替换掉底色像素的:有光的地方是预乘的光色,没有光的地方输出全透明,
+        // 露出来的是视图后面的东西(卡片的底),黑底自己从头到尾不会露出来
         Color.black.colorEffect(Self.shader(time: time, energy: energy, additive: colorScheme == .dark))
     }
 
@@ -182,20 +183,21 @@ struct RecordingGlowCanvas: View {
     /// 现在这一帧的着色器:参数每拍变,顺序见 arguments
     static func shader(time: Date, energy: Float, additive: Bool) -> Shader {
         let args = arguments(at: time, energy: energy, inks: SurfaceColors.recordingGlow, additive: additive)
-        // 变参的数组展开(args…)这套编译器不收,只能按下标逐个传;个数由 arguments 定死,这里是 2 + 5 × 2 个
-        return library.recordingGlow(args[0], args[1], args[2], args[3], args[4],
-                                     args[5], args[6], args[7], args[8], args[9],
-                                     args[10], args[11], args[12], args[13], args[14])
+        return library.recordingGlow.dynamicallyCall(withArguments: args)
     }
 
     /// 一帧变成着色器的参数,顺序照 RecordingGlow.metal 的形参:先画布边界(SwiftUI 填)与发亮与否,
-    /// 然后每团两包——团 (x, y, rx, ry) 与墨 (r, g, b, 此刻的不透明度)。墨按 sRGB 的数直接给,不转线性。
-    /// 参数不许错位:个数或类型对不上时 SwiftUI 画的时候只会整个不画,所以少一团就补一个全零的墨
+    /// 然后先五团的 (x, y, rx, ry)、再五团的墨 (r, g, b, 此刻的不透明度),对着形参里的 b0…b4、l0…l4。
+    /// 墨按 sRGB 的数直接给,不转线性。参数全是向量,个数或顺序错了 SwiftUI 发现不了、只会画错位,
+    /// 所以这里只照 metal 的形参顺序来,shader 与测试守住它
     static func arguments(at date: Date, energy: Float, inks: [Color], additive: Bool) -> [Shader.Argument] {
         var args: [Shader.Argument] = [.boundingRect, .float(additive ? 1 : 0)]
-        for blob in GlowField.blobs(at: date, energy: energy) {
-            let ink = inks.indices.contains(blob.ink) ? NSColor(inks[blob.ink]).usingColorSpace(.sRGB) : nil
+        let blobs = GlowField.blobs(at: date, energy: energy)
+        for blob in blobs {
             args.append(.float4(blob.x, blob.y, blob.rx, blob.ry))
+        }
+        for blob in blobs {
+            let ink = inks.indices.contains(blob.ink) ? NSColor(inks[blob.ink]).usingColorSpace(.sRGB) : nil
             args.append(.float4(Float(ink?.redComponent ?? 0), Float(ink?.greenComponent ?? 0),
                                 Float(ink?.blueComponent ?? 0), blob.opacity))
         }
