@@ -37,6 +37,9 @@ let package = Package(
         .package(url: "https://github.com/sindresorhus/KeyboardShortcuts", exact: "3.1.0"),
         // 对话窗口里回复的 markdown 渲染(列表 / 标题 / 代码块 / 表格;ADR-0021)
         .package(url: "https://github.com/gonzalezreal/swift-markdown-ui", exact: "2.4.1"),
+        // 复制回复时的富文本口味从同一棵 cmark 语法树转(ADR-0059 第一批):版本由 swift-markdown-ui 钉死,
+        // 这里只把已解析的库显式列为依赖,Package.resolved 不动
+        .package(url: "https://github.com/swiftlang/swift-cmark", from: "0.4.0"),
         // 事件日志库(SQLite):EventCore 的投递记录、处理位置与查询导出(ADR-0023 第 10 节)
         .package(url: "https://github.com/groue/GRDB.swift", exact: "7.12.1"),
         // MCP 客户端(官方 SDK,与 Apple 协作维护;ADR-0018):MCPServer 的协议、客户端与两种传输
@@ -61,6 +64,9 @@ let package = Package(
             "Provider", "CommonTools", "ComputerUse", "ScreenContext", "AgentCore", "EventCore", "TaskBoard", "Memory", "SecretVault",
             "MCPServer", "RemoteBridge", "ProcessRunner", "Plugins", "WebAccess",
             .product(name: "MarkdownUI", package: "swift-markdown-ui"),
+            // 复制回复时的富文本口味从 cmark 语法树转(ADR-0059 第一批);解析器与屏上的 markdown 是同一个
+            .product(name: "cmark-gfm", package: "swift-cmark"),
+            .product(name: "cmark-gfm-extensions", package: "swift-cmark"),
             // 菜单的键位列显示录下的热键(AppMenu)
             .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
         ]),

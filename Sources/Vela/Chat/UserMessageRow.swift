@@ -2,7 +2,9 @@ import Session
 import StatusSurface
 import SwiftUI
 
-/// 用户的话:靠右;附件在上、气泡在下,时间与插队标记在最下面。只附了文件没打字的不画空气泡
+/// 用户的话:靠右;附件在上、气泡在下,时间与插队标记在最下面。只附了文件没打字的不画空气泡。
+/// 复制按钮(ADR-0059 第一批)叠在附注那一行的外侧、标记与时间之前;悬停整条消息才出,
+/// 最后一条写完的常显。悬停与否的状态记在这一行自己的视图里,不进 ChatView 的状态
 struct UserMessageRow: View {
     let text: String
     let source: ChatFeed.Source
@@ -10,6 +12,13 @@ struct UserMessageRow: View {
     let mark: ChatFeed.InputMark?
     let time: Date?
     let days: DayClock
+    /// 这条消息的动作(第一批只有复制);不给就不出
+    var actions: MessageActions?
+
+    /// 鼠标停在这条消息上(整行都算):动作才亮
+    @State private var hovering = false
+    /// 附注那一行的宽:复制按钮挂在它前面隔 8pt,量出来才知道挂在哪儿
+    @State private var footnoteWidth: CGFloat = 0
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -19,13 +28,46 @@ struct UserMessageRow: View {
                 if !attachments.isEmpty { MessageAttachments(attachments: attachments) }
                 VStack(alignment: .trailing, spacing: 4) {
                     if !text.isEmpty { bubble }
-                    if source == .voice || mark != nil || time != nil {
-                        MessageFootnote(mark: mark, isVoice: source == .voice, time: time, days: days)
+                    if showsFootnote {
+                        MessageFootnote(mark: mark, source: source, time: time, days: days)
+                            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { footnoteWidth = $0 }
                     }
                 }
                 .accessibilityElement(children: .combine) // 话与下面那一行念成一项
+                // 复制按钮挂在「念成一项」的范围外:读屏把它单独挪到、单独按,不并进消息里。
+                // 叠在行的外侧,上下各超出约 3 点,出与不出这一行的高度不变
+                .overlay(alignment: .bottomTrailing) {
+                    if showsActions {
+                        CopyActionButton { copy() }
+                            .offset(x: -(footnoteWidth + DesignTokens.Spacing.sm), y: MessageActions.overhang)
+                    }
+                }
             }
         }
+        .onHover { hovering = $0 }
+        // 右键整条消息出系统菜单,里面是同一组动作(第一批只有复制);选中文字时照旧是系统的编辑菜单
+        .contextMenu {
+            if actions != nil {
+                Button { copy() } label: { Label("复制", systemImage: "doc.on.doc") }
+            }
+        }
+    }
+
+    /// 附注那一行画不画:语音、手机标来源,标记与时间各有各的理由(与 MessageFootnote 里同一套判据)
+    private var showsFootnote: Bool {
+        MessageFootnote.tag(of: source) != nil || mark != nil || time != nil
+    }
+
+    /// 复制按钮此刻亮不亮:给了动作,而且悬停着或常显(最后一条写完的)
+    private var showsActions: Bool {
+        guard let actions else { return false }
+        return actions.pinned || hovering
+    }
+
+    /// 用户的话只有原话纯文本(ADR-0059 第一批)
+    private func copy() {
+        guard let actions else { return }
+        actions.write(text, nil)
     }
 
     private var bubble: some View {
