@@ -139,16 +139,16 @@ struct ApprovalYieldsTests {
         r.main.receive(typed(5))
         // 两张卡都还在:谁的话都不替用户答卡
         #expect(r.approvals.pending.map(\.taskID) == ["main", "t-1"])
-        // main 的这一轮按被拒停;干活的卡再放行。被拒停的那轮收了之后,先读排队格里的事件,
-        // 第 5 句从插队格挪到排队格末尾、再下一轮读(收尾前的插队不插进读了一半的队伍)
+        // main 的这一轮按被拒停;紧接着的那一轮把插队格里的第 5 句与系统插话连同排队格队首那件事件一起当开头读走
+        // (读走时整个插队格一起拿、排队格只拿队首一条),后面两件事件各开一轮。等运行收尾再断言:
+        // 这几次新请求在同一拍里连着发出,等「恰好第 2 次」等不到
         decide(r.approvals, .denied)
-        #expect(await TestWaits.untilOnMain { model.requests.count == 2 })
+        await settle(r.main)
         decide(r.approvals, .allowed, taskID: "t-1")
         #expect(await worker.value == .allowed)
-        await settle(r.main)
         #expect(model.requests.count > 1)
-        let heard = String(describing: model.requests.last.map(\.items))
-        #expect(heard.contains("第 5 句"))
+        let afterDeny = model.requests.dropFirst().map { String(describing: $0.items) }
+        #expect(afterDeny.contains { $0.contains("第 5 句") })
         #expect(r.tools.executed.isEmpty)
         #expect(gateOutcomes(r.main) == ["denied"])
     }
