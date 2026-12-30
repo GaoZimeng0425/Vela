@@ -15,7 +15,9 @@ enum PointingMarkerClose {
     }
 
     /// 真窗:建窗参数照覆盖窗(`PointingOverlay.makeWindow`),只有两处不同——不穿透(要接点击)、
-    /// 层级虽同为浮窗级减一,但总在覆盖窗之上(覆盖窗置前后小窗再置前一次)、胶囊(浮窗级)之下
+    /// 层级虽同为浮窗级减一,但总在覆盖窗之上(覆盖窗置前后小窗再置前一次)、胶囊(浮窗级)之下。
+    /// 不穿透只对真人:窗口号仍登记进 `ClickThroughWindows`(坐标点击的属主查询越过它,
+    /// 模拟的坐标点击走定向投递,这粒小钮拦不着),登记在 `PointingOverlay.registerClickThrough`
     static func makeWindow(frame: NSRect, containing button: MarkerCloseButton) -> any OverlayWindowing {
         let panel = PointingOverlayPanel(
             contentRect: frame,
@@ -29,7 +31,7 @@ enum PointingMarkerClose {
         panel.hasShadow = false
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.ignoresMouseEvents = false // 与覆盖窗唯一的实质差别:这粒钮要接得住点击
+        panel.ignoresMouseEvents = false // 与覆盖窗唯一的实质差别:这粒钮要接得住真人的点击
         button.frame = NSRect(origin: .zero, size: frame.size)
         button.autoresizingMask = [.width, .height]
         panel.contentView = button

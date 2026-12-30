@@ -26,16 +26,13 @@ enum PointingHovering {
         let role = chain.roles[level]
         // 与记号胶囊、钉住的 summary 同一个口径(AXSnapshot.Element.displayText)
         let title = AXSnapshot.Element.displayText(role: role, label: chain.labels[level], appName: chain.appName)
-        let shortRole = AXSnapshot.Element.shortRole(role)
         var breadcrumb = ""
         if role != "AXApplication" {
-            // 从外到内:离根最近的两位祖先 + 选中的自己(祖先不足就写几级算几级),各写角色;
-            // 应用根不在 shortRole 的词表里,特写「应用」
-            func crumb(_ role: String) -> String {
-                role == "AXApplication" ? "应用" : AXSnapshot.Element.shortRole(role)
-            }
+            // 从外到内:离根最近的两位祖先 + 选中的自己(祖先不足就写几级算几级),各写中文角色名
+            // (给人读的口径,`chineseRole`;第一行标题与给模型的元素行仍是英文短名)
             let outer = stride(from: chain.frames.count - 1, through: level + 1, by: -1).prefix(2)
-            let entries = outer.map { crumb(chain.roles[$0]) } + [shortRole]
+            let entries = outer.map { AXSnapshot.Element.chineseRole(chain.roles[$0]) }
+                + [AXSnapshot.Element.chineseRole(role)]
             breadcrumb = entries.joined(separator: " › ")
         }
         let highlight = role == "AXApplication" ? (chain.windowFrame ?? chain.frames[level]) : chain.frames[level]
