@@ -31,7 +31,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     /// 会话附件目录里一张图的位置(名字、会话编号);气泡的缩略图用
     private let attachmentImage: (String, String) -> URL?
     private let taskActions: ChatTaskActions
-    /// 消息上复制以外的动作(ADR-0059 第三批):填回输入框、再答一遍、在会话记录中查看在这里接,念字由组装根接进来。
+    /// 消息上复制以外的动作(ADR-0059 第三、四批):填回输入框、再答一遍、在会话记录中查看在这里接,念字与另开一条对话由组装根接进来。
     /// 用到才建:里面要抓自己,初始化完之前抓不了
     private lazy var messageActions = ChatMessageActions(
         // 填回输入框是改草稿、要焦点;再答一遍走发送那条路,与打字发出去的一样(运行中就插队);
@@ -42,9 +42,12 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         },
         answerAgain: { [onSend] text in onSend(text, [], nil) },
         speak: speak,
-        showRecord: { [weak self] in self?.revealRecord(self?.feed.conversationID) })
+        showRecord: { [weak self] in self?.revealRecord(self?.feed.conversationID) },
+        fork: fork)
     /// 念字那一路(组装根接);没接就不出「朗读这条」
     private let speak: (@MainActor (String) -> Void)?
+    /// 「从这里另开一条对话」那一路(组装根接,走主 Agent);没接就不出
+    private let fork: (@MainActor (Int) -> Void)?
     /// 在访达中显示会话记录的那一步;测试换掉,不真开访达
     var revealRecord: @MainActor (String?) -> Void = ChatWindowController.showRecordInFinder
     /// 输入框下方的权限档菜单(ADR-0025);nil = 不出
@@ -65,6 +68,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
          attachmentImage: @escaping (String, String) -> URL? = { _, _ in nil },
          pointing: PointingController? = nil, nextOwner: @escaping @MainActor () -> UInt64 = { 0 },
          speak: (@MainActor (String) -> Void)? = nil,
+         fork: (@MainActor (Int) -> Void)? = nil,
          onSend: @escaping (String, [InputAttachment], DraftPointingBatch?) -> Void) {
         self.attachmentImage = attachmentImage
         self.feed = feed
@@ -78,6 +82,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         self.pin = ChatPinModel(defaults: pinDefaults) // 自己造:一个开关只归这一扇窗口
         self.onSend = onSend
         self.speak = speak
+        self.fork = fork
         self.composerMenu = ComposerMenuModel(actions: commands)
         let viewer = ImageViewerCenter()
         self.viewer = viewer

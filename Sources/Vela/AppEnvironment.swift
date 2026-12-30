@@ -151,7 +151,8 @@ final class AppEnvironment: ObservableObject {
             attachmentImage: { [sessions] name, session in sessions.imageURL(name: name, session: session) },
             pointing: pointing, // 草稿批走同一路收指向(ADR-0049):胶囊浮出、工具键不启用
             nextOwner: { [weak self] in self?.agents.pins.nextOwner() ?? 0 },
-            speak: { [speech] text in Task { await speech.speak(text) } }) { [weak self] text, attachments, pointed in // 「朗读这条」(ADR-0059 第三批)
+            speak: { [speech] text in Task { await speech.speak(text) } }, // 「朗读这条」(ADR-0059 第三批)
+            fork: { [commands] seq in Task { await commands.fork(afterReply: seq) } }) { [weak self] text, attachments, pointed in // 「从这里另开一条对话」(第四批)
                 self?.sendTyped(text, attachments: attachments, pointed: pointed)
             }
         // 胶囊的摆法(ADR-0049 第二轮真机反馈):窗口收起前所在屏的底部中央,离屏底与状态浮窗同距

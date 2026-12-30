@@ -172,6 +172,8 @@
 
 **怎么收**:再点一下、点列表里别处、Esc、窗口不再是 key、那一粒不在了(换了一场对话)。Esc 开着期间让给会话期的打断键照旧(同下拉单:`SelectorMenuKeys` 只接 `.close`);「点别处」那层只铺到输入卡片的上沿——点输入框照常挪光标、打字,不被这一下吃掉。一次只开一张。
 
+上屏没核、由用户看的:那一粒在长回复(时间后面)与短回复上的位置对不对齐;明细卡翻到上面时盖住回复末尾几行的样子;深浅两种外观下卡的底与字清不清楚。
+
 ## 实施记录:第三批(2026-12-30)
 
 分支 `feature/message-menu`。`MessageCopy.swift` 加 `ChatMessageActions`(接了的几路处理,照 `ChatTaskActions` 的样子,哪一路没接菜单里就不出)、`MessageActions` 多出四样可选动作、「⋯」按钮(`MessageMoreMenu`)与 `SpeechText`(念的那一句);`ChatRow`、`UserMessageRow` 的右键菜单换成这一条的全部动作,复制后面加「⋯」;`ChatView` 把这一轮人说的那句交给露在外面的行;`ChatWindowController` 接三样,念字由组装根把主 Agent 收尾用的那一个 `AVSpeechSynthesizerAdapter` 递进来(`AppEnvironment.speech`,两处同一个:念新的那句时旧的自动停)。没写测试(界面与接线),接线落盘靠 grep 核过。
@@ -187,4 +189,16 @@
 
 上屏没核、由用户看的:「⋯」在系统菜单按钮样式下有没有那层悬停圆底(给它挂的是复制按钮同一个 `CapsuleButtonStyle`,没真机看过);三项接了之后复制、用量那一粒、「⋯」三个挨着的间距;朗读念长回复时与收尾念字撞上时的先后。
 
-上屏没核、由用户看的:那一粒在长回复(时间后面)与短回复上的位置对不对齐;明细卡翻到上面时盖住回复末尾几行的样子;深浅两种外观下卡的底与字清不清楚。
+## 实施记录:第四批(2026-12-30)
+
+分支 `feature/message-fork`。动的是 harness(会话核心、会话层、运行器),按规矩写 DSH 对照:
+
+- **DSH 怎么做**:分叉挂在轮尾(`packages/client/ui-chat/src/client/chat/TurnTailNodeView.tsx` 的 `forkAt(data.seq)`);`apply.ts` 的 `forkAt` 找到 `end.seq` 等于它的那一轮,`ctx.uiWorkspace.forkSession(sessionId, …, { atSeq: seq })`,成了再 `openSession(childId)` 切到新那场;分叉失败原来那场不动(`packages/client/ui-chat/src/client/apply.ts`)。
+- **Vela 现在怎么做**:会话核心的分叉 `SessionStore.fork` 早就照 DSH 的 `session-data/data.ts` 实现了(ADR-0033 第 3.7 节),全仓没有调用方;「切回旧对话」(`MainAgentRunner+Resume.swift`)会把主 Agent 换到另一场上。
+- **照搬**:在轮尾按序号分叉、切到新那场、失败时原来那场不动。
+- **接线**:`SessionStore.fork` 加两个可选参数 `vela`、`parent`(新那场的身份与上一场,原来是裸的会话核心创建,`/resume` 的清单按「是一场对话」筛,不认它);`AgentSessions.fork(_:boundary:)` 包一层(还是一场对话、用同一个模型、记着上一场);运行器 `forkDialogue(afterReply:)`——分叉点是那条回复之后的第一条关轮事件(`turnEnd(afterReply:in:)`),然后照切回的路数走:新那场与当前这场都先写完盘(新那场不写完盘 `/resume` 与重启接回都找不到它),往新那场记一条谱系(`vela/ledger-resume`,键 `forkedFrom`),列表重置、主 Agent 接上它、收件口里没读的带过去,提示「已从这里另开一条对话;原来的那场在 /resume 里」,原来那场搁下(文件留着)。占位与切回共用(`resumePending`),在跑时答 busy;建不出新那场、写不进盘:什么都不换。界面:菜单项「从这里另开一条对话」只给跑完的一轮最后那条回复(带着合计、找得到事件序号的),`ChatFeed.Message` 多带事件的序号。
+- **有意不同**:没有。第一版只做「这轮之后另开一条」,不做「换个说法重问」(上面定的)。
+- **更简单的做法**:没有——分叉要会话核心造前缀,系统不提供。
+- **多少代码**:约 120 行(会话核心 4、会话层 7、运行器 60、界面与接线 30),加一条测试。
+
+测试:`LongSessionExitTests` 加一条(以到那一轮为止的记录造新的一场并切过去、下一句只带着第一轮的旧账、原来那场在 `/resume` 清单里且切回去原样还在)。界面与接线没写测试。

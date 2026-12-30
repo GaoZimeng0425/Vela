@@ -125,6 +125,14 @@ public final class AgentSessions: Sendable {
         try store.create(Self.makeID(), meta: SessionHeaderMeta(vela: VelaSessionHeader(kind: kind, model: model, frontApp: frontApp, taskRun: taskRun)))
     }
 
+    /// 从一场对话到某一步为止的记录造一场新的对话(ADR-0059 第四批「从这里另开一条对话」):会话核心的分叉,
+    /// 补上这边的身份——也是一场对话、用同一个模型、记着从哪一场分出来(新的一场不替掉原来那场)
+    public func fork(_ source: SessionLog, boundary: SessionSeq) throws -> SessionLog {
+        try store.fork(.log(source), boundary: boundary,
+                       vela: VelaSessionHeader(kind: Self.dialogueKind, model: source.header.vela?.model),
+                       parent: source.id)
+    }
+
     /// 接回盘上已有的一场会话(启动恢复、切回旧对话都走这里):崩溃留下的收尾先补上,再把缓存里的投影装进格。
     /// 已经活着的那场原样交回
     public func open(_ id: SessionId) async throws -> SessionLog {
