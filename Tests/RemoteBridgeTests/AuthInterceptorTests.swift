@@ -113,7 +113,7 @@ struct AuthInterceptorTests {
             let reply = try await self.meta(client).getVersion(
                 request: self.versionRequest(token: "secret-token"), options: self.options)
             #expect(reply.appVersion == "0.2.0" && reply.build == "42")
-            #expect(reply.contract == "vela.remote.v1" && reply.contractRevision == 2)
+            #expect(reply.contract == "vela.remote.v1" && reply.contractRevision == 3)
         }
     }
 
