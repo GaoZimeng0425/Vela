@@ -66,4 +66,13 @@
 
 ## 实施记录(第二、三步)
 
-(留位置;方案见 ADR-0056,做完后在这里补。)
+2026-12-30 实施完成(方案与十四条取舍全在 ADR-0056;分支 `feature/todo-panel-step2`,逻辑层 `dd97496a`、面板与接线 `c2c9666b`)。面板照任务面板的壳(不夺焦、浮最前、首击放行、位置 autosave),三种看法与排序抽成 `TodoQuery` 一份纯函数与 `todo_list` 共用;`TodoFileStore.onCommit` 改成 `addCommitObserver` 小广播,到点提醒的重排与面板刷新都接在它上面;删除的撤销条把原条整条放回(编号不变),放回那一刻查一眼看板补收尾。「交给 Vela」经对话发起:面板代用户发那句固定话,`dispatch_task` 加 `todo_id`,程序在待办账上验三样、事件体写 `todo` 字段,看板建卡记 `todoNumber`;协调器照 `MemoryArchiver.follow(board)` 接在看板重放完之后,卡完成自动勾、失败与停止标「没办成」,各在对话里说一声。
+
+牵连到的测试 1051 条全绿(`git feat-test`:VelaTests 824、SessionTests 176、TaskBoardTests 26 等 7 个模块);新写的:TodoQueryTests 5 条、TodoHandoffTests 10 条(真 `TaskLedger` 喂合成事件)、TodoPanelControllerTests 7 条(假面板工厂,不拉起真窗口)、TodoStoreTests 增 3、MainAgentToolsTests 增 5、AppMenuTests 增 2。与方案不同的落地细节:
+
+- 「绝不成为 key」的窗口壳抽了 `TodoPanelWindowing` 协议,真窗口 `TodoPanelWindow` 自己做委托转「用户关了」;测试给假面板(任务面板的壳没有这一层,它没有被单测直接盖过)。
+- `MainAgentTools` 的产出句柄从 `weak port` 改成闭包注入(`attachHandle`,生产路径 `attach(port)` 不变)——`MainAgentPort` 要一整个真主 Agent,单测造不起;句柄用内存日志库 + 默认路由表的真实 hub 给。
+- 行上交接状态的那一小字跟着看板的列写「已派 / 进行中 / 等放行」;卡已结束而结局还没记上的瞬间按「进行中」写,协调器结清后由「没办成」接上(方案只定了两种写法,列名取与任务卡同一套)。
+- 看板只会拒绝重复的结果事件,「重放幂等」因此落在协调器上:已结过局的不动、时刻取卡上的、旧号不碰;启动扫描会把已结束的卡再喂一遍,同样不产生副作用(有测试盖着)。
+
+真机没核过的点(与 ADR-0054 同一条说明,从 ZCode 看不到屏):玻璃在亮暗两种桌面的样子、「⋯」菜单与「挑日期」浮层、撤销条的样子,由用户上机看。评审在合并前做;留下的建议照例记在这里。
