@@ -64,8 +64,26 @@
 - 手机断线超过 10 分钟的不补;Mac 睡着时定时不响(ADR-0017),也就没有推送。
 - 锁屏休眠(Doze)下系统可能掐断常驻服务的连接,推送与放行通知有同一个风险(手机需求文档第 14 节「锁屏时系统杀后台有多狠」),要实测。
 - 多台手机配对着的话都收到。
+- 重启接回的输入走 `MainAgentRunner.fallbackInput`,没有根:重启前定时开的那一串,重启后收尾的那一轮不推。
 - 真机上的样子没核过(这台机器上看不了手机屏),见实施记录。
 
 ## 起过的名字(待用户过目)
 
 领域词——**推送**:Mac 主动发给手机、让手机弹系统通知的一条(不走云端);现在只有一种,定时的事做完了。代码里的——契约 `PushService`(`Watch`)、`Push`、`PushEvent`、`PushSnapshot`、`WatchPushesRequest`、`PUSH_KIND_SCHEDULE_DONE` / `PUSH_KIND_SCHEDULE_FAILED`;Mac `RemotePushService`、`RemotePushSource`、`PhonePushSource`(适配器)、`SchedulePushCoordinator`(判「定时那一串做完了」)、`MainTurnEnd`(运行器报一轮收尾的那份)、`InputRoot`(输入的根:事件的类型与序号)、运行器上的 `onTurnEnded`;Android `PushStream`、`PushWatch`、`PushNotifier`、`AndroidPushNotifier`、`FakePushMac`(测试)、对话页的 `locateRowId`;界面上的——渠道「做完了」、通知标题「定时「X」做完了」/「定时「X」没做成」。
+
+## 实施记录
+
+2026-12-30 立即做完(功能提交 `395b4889`、`483d615c`,分支 `feature/phone-push`;决策记录原编 0059,与另一会话同日的「消息动作」撞号,按先提交的留着、后提交的改号,同日改到 0061,提交 `a6e4e6ae`)。全部由 ZCode 在一个会话里做:三路只读调研子代理(DSH 的做法、Mac 端现有接法、Android 端现有接法),方案、两端代码与测试由主会话写,评审交独立的只读子代理。
+
+- **测试**:Mac 端新增 RemotePushServiceTests 3 条、SchedulePushCoordinatorTests 6 条、PhonePushSourceTests 3 条、PushFlowFixtureTests 1 条(录制后比对模式重跑一致),MainAgentRunnerLifecycleTests 加 2 条、MainAgentNodeTests 加 1 条;连同改动牵连到的几组一起跑过。Android 端新增 PushStreamTest 3 条、PushWatchTest 4 条、PushNotificationTest 3 条、PushFixtureTest 1 条(读 Mac 录的同一份样例),ApprovalWatchTest 加 1 条、AppViewModelTest 加 1 条;与这两类原有的一起 49 条全过。
+- **变异验证没做**(合并前赶两小时线);评审按代码推了一遍哪些新测试在实现改坏时会红:去快照、改次序、停机不错收尾、不清订阅、窗口与上限、三条判定、按根查在跑的任务、正文截取、首行行号、`MainTurnEnd` 的字段与时机、根的计算、重开与 Mac 太旧、去重与前台不弹、通知替换、点通知回对话页——各有对应的测试。
+- **评审**(一轮,只读;结论「通过」,没有必须修)留下七条建议,合并后再说:
+  1. `SchedulePushCoordinatorTests` 里判「不推」靠等 50 毫秒:换成「查询已经发生过」的正信号(让查事件的闭包计一次数,等到它被叫过再断言为空),可以去掉这段等待。实现正确时不会偶发红,只是坏实现可能漏检。
+  2. `SchedulePushCoordinator.turnRowID(in:)` 取「列表里最后一条事件标签」:开轮时一次读进两条事件的(定时与之前排队的另一条),取到的是后一条的行号。按本轮开头的输入找那一行更准;不改也不坏——手机找不到那一行就只进对话页。
+  3. `PushStream` 的 `MutableSharedFlow` 没有回放:听的一方不在场、或缓冲满 64 条时会静默丢。现在的接线到不了(听的一方在开流前就 collect),加一行注释说明这个前提,或换成 Channel。
+  4. 组装根里「按根查事件」把读库失败折算成空链:那一轮可能早推一条「做完了」。让闭包失败时回 nil、协调器跳过这一轮就堵上了。
+  5. 15 秒内对同一轮再点一次通知,对话页不会重新滚(`locate` 的值没变,效果不重跑);影响很小。
+  6. `PushStreamTest` 判「Mac 太旧不重开」靠固定 300 毫秒;想更硬就给假 Mac 加「重开时落标记」再等一个正信号。
+  7. `ApprovalWatchTest` 判「重连补来不重弹」靠固定 200 毫秒,同上。
+- **评审补出的一条限制**已加进上面「没做的」:重启接回的输入没有根,重启后收尾的那一轮不推。
+- **没验的**:真机上一项没验——通知的样子与声音、点开滚到那一轮、锁屏休眠下连接断不断、Mac 太旧时的沉默。由用户按汇报里的步骤上机看。
