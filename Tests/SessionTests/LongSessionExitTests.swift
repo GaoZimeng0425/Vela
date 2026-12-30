@@ -226,7 +226,7 @@ struct LongSessionExitTests {
         let before = feed.messages.count
         #expect(await flow.forkDialogue(afterReply: 0) == .notSaved)
         #expect(flow.session?.id == session.id)
-        #expect(feed.messages.count == before)
+        #expect(feed.messages.count == before + 1) // 只多了一行提示
         #expect(Self.notices(feed).last == "没能写入会话记录,没有另开:对话照旧接着")
         // 分出来的那场不在盘上:目录里只有当前这场
         let files = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasSuffix(".jsonl") }
