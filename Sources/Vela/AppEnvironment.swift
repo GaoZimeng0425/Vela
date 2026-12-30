@@ -131,6 +131,10 @@ final class AppEnvironment: ObservableObject {
     let modelSettings: ModelSettingsModel
     /// 待办到点提醒(ADR-0054):开关在「通用」页;通知上的按钮直接改待办账
     let todoReminders: TodoReminderCoordinator
+    /// 「日程」页的数据(ADR-0055):读不读系统日历、读哪几个、晨报开不开
+    let calendar: CalendarSettingsModel
+    /// 晨报(ADR-0055):每天一条系统通知,程序拼
+    let morningBrief: MorningBrief
     /// 对话窗口(菜单栏项与全局热键开关)
     lazy var chatWindow: ChatWindowController = {
         let controller = ChatWindowController(
@@ -536,7 +540,12 @@ final class AppEnvironment: ObservableObject {
         todoStore.onCommit = { _ in Task { @MainActor in todoReminders.bookChanged() } }
         self.todoReminders = todoReminders
         let todoTools = TodoTools(store: todoStore, userInputs: { mainTools.userInputs() })
-        let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools, schedule: scheduleTools, todo: todoTools)
+        // 日程(ADR-0055):读系统日历、晨报与工具,开关在「日程」页;接线在 CalendarAssembly
+        let calendarParts = CalendarAssembly.make(todos: todoStore, notifications: SystemReminderCenter())
+        self.calendar = calendarParts.settings
+        self.morningBrief = calendarParts.brief
+        let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools, schedule: scheduleTools, todo: todoTools,
+                                                     calendar: calendarParts.tools)
         let plugins = PluginMounting.live(hub: eventHub, secrets: secrets, keychain: configSecrets,
                                           permissions: permissionState) { [chatFeed] text in
             Task { @MainActor in chatFeed.addNotice(text) }
@@ -566,6 +575,8 @@ final class AppEnvironment: ObservableObject {
             approvals: approvals, permissions: permissionState,
             // MCP 的钩子(ADR-0028 第 12 节):每轮开头挂;规则表换了版就摘掉重挂
             mountHooks: { events in await hooks.mount(events) },
+            // 设置「日程」页打开了读日历,系统提示词才多一段日程的说明(ADR-0055)
+            calendarEnabled: { calendarParts.settings.canRead },
             desktop: desktop, backgroundScripts: makeScripts)
         main.seesImages = { [models] in models.runtime.seesImages }
         self.main = main

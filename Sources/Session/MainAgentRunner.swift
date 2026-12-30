@@ -155,6 +155,8 @@ public final class MainAgentRunner {
     /// 内建挂钩都注册完之后调,往事件实例上挂别的来源(MCP 的钩子,ADR-0028 第 12 节);每轮开头调一次
     /// (开场那一轮与之后排队的每一轮;实例跨轮长住,所以每轮都要调)。不给就什么都不挂
     let mountHooks: (@Sendable (LoopEvents) async -> Void)?
+    /// 用户在设置里打开了「读取系统日历」:系统提示词多一段日程的说明(ADR-0055),工具目录里才有日程工具。不给 = 没开
+    let calendarEnabled: @MainActor @Sendable () -> Bool
     /// 步边界上要带给主 Agent 的几行(插件动作做成了;只在内存里,取走就没了)。闲着时不为它开一轮
     public var stepNotes: (@MainActor @Sendable () async -> [String])? {
         didSet { if oldValue == nil { mountStepNotes() } }
@@ -276,6 +278,7 @@ public final class MainAgentRunner {
         approvals: TaskCardApprover? = nil,
         permissions: PermissionState? = nil,
         mountHooks: (@Sendable (LoopEvents) async -> Void)? = nil,
+        calendarEnabled: @escaping @MainActor @Sendable () -> Bool = { false },
         desktop: DesktopAccess = .none,
         backgroundScripts: (@Sendable () -> any BackgroundScripting)? = nil
     ) {
@@ -298,6 +301,7 @@ public final class MainAgentRunner {
         self.maxSteps = maxSteps
         self.retryPolicy = retryPolicy
         self.mountHooks = mountHooks
+        self.calendarEnabled = calendarEnabled
         self.desktop = desktop
         self.backgroundScripts = backgroundScripts
         // 注册的先后就是收到的先后(ADR-0028 第 4 节):先是运行器自己的消息列表与浮窗,然后是挂在点上的——
@@ -653,19 +657,21 @@ public final class MainAgentRunner {
         profile.toolNames.map { AllowlistedTools(inner: tools, names: $0) } ?? tools
     }
 
-    /// 这一轮的系统提示词各段:配置里的那份、整篇引用的 skill、(挂了 MCP server)一段说明、(工具清单里有 load_skill)skill 目录。
-    /// 后两段各自跟着配置与工具清单走,没有就是空段——不写配置时发出去的与以前逐字相同。
+    /// 这一轮的系统提示词各段:配置里的那份、整篇引用的 skill、(挂了 MCP server)一段说明、(工具清单里有 load_skill)skill 目录、
+    /// (设置里打开了读日历)一段日程的说明。后几段各自跟着配置与设置走,没有就是空段——不写配置时发出去的与以前逐字相同。
     /// 哪段变了只追加那一段,开头不动(ADR-0026 第 22 节)
     func systemPrompt(for profile: AgentProfile, tools: any ToolExecuting) async -> [SystemPromptPart] {
         let base = WorkerPrompts.fitting(profile.systemPrompt, toolNames: tools.specs.map(\.name))
         let skills = profile.skillNames.isEmpty ? "" : await skillText(profile.skillNames)
         let mounted = profile.mcpServers.isEmpty ? "" : MainAgentPrompt.mountedNote
+        let calendar = calendarEnabled() ? MainAgentPrompt.calendarNote : ""
         let loadsSkills = tools.specs.contains { $0.name == MainAgentToolName.loadSkill }
         let catalog = loadsSkills ? await skillCatalog?.render() ?? "" : ""
         return [SystemPromptPart(name: AgentLoop.systemPromptPartName, text: base),
                 SystemPromptPart(name: "引用的 skill", text: skills),
                 SystemPromptPart(name: "MCP 说明", text: mounted),
-                SystemPromptPart(name: "skill 目录", text: catalog)]
+                SystemPromptPart(name: "skill 目录", text: catalog),
+                SystemPromptPart(name: "日程说明", text: calendar)]
     }
 
     // MARK: - 界面态
