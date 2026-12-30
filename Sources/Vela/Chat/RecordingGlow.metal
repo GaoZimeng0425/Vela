@@ -1,3 +1,6 @@
+#include <metal_stdlib>
+using namespace metal;
+
 // 录音时的光的画法(见 RecordingGlow.swift):SwiftUI 的 colorEffect 对每个像素调它一次,
 // 与玻璃、裁剪、淡入是同一套合成。每团此刻在哪、多亮由 Swift 算好按参数传进来,这里不记状态。
 
