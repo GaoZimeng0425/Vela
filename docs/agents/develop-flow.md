@@ -10,7 +10,7 @@
 ## 日常循环
 
 1. `git feat <name>` — 在 `.worktree/<name>` 建 `feature/<name>` 工作树(基于最新 develop),再跑 `worktree-setup.sh`:检查工具、克隆主检出的 SwiftPM 依赖缓存、`swift package resolve`。装依赖失败时 worktree 保留,按提示单独重跑
-2. `cd .worktree/<name>` — 在里面开发、提交,测试用 `git feat-test`(只跑改动牵连到的;编译、测试这类重活全机排队,`git queue` 看现状,规则见 `.githooks/queue.pl` 文件头)(主检出直提会被 pre-commit 拦);pre-commit 还用 SwiftLint 查本次暂存的 `.swift`(查暂存内容,合并提交不查;规则见 `.swiftlint.yml`,只抓可能是真错的,外加一行最多 160 字符(长字符串、长正则放行);没装只提示)。同时用 SwiftFormat 查排版(`.swiftformat`,只查不改,按提示的命令修)。暂存了 `android/` 的 Kotlin 时用工程自带的 Spotless 查排版(规则在 `android/app/build.gradle.kts`,不另装 ktlint)
+2. `cd .worktree/<name>` — 在里面开发、提交,测试用 `git feat-test`(只跑改动牵连到的,每次跑完往 `.build/test-summary.log` 记下挑中几条、或为什么改成全部跑;编译、测试这类重活全机排队,`git queue` 看现状,规则见 `.githooks/queue.pl` 文件头)(主检出直提会被 pre-commit 拦);pre-commit 还用 SwiftLint 查本次暂存的 `.swift`(查暂存内容,合并提交不查;规则见 `.swiftlint.yml`,只抓可能是真错的,外加一行最多 160 字符(长字符串、长正则放行);没装只提示)。同时用 SwiftFormat 查排版(`.swiftformat`,只查不改,按提示的命令修)。暂存了 `android/` 的 Kotlin 时用工程自带的 Spotless 查排版(规则在 `android/app/build.gradle.kts`,不另装 ktlint)
 3. 回主检出 `git feat-done <name>`:
    - 整个收尾先排全机的重活队,轮到后占住到部署结束;同一时刻只许一个收尾(锁在共享 git 目录);worktree 有未提交或未跟踪的改动时直接中止
    - 先过 SwiftLint 与 SwiftFormat:查分支改过的 `.swift`(改了某个工具的配置,它就查全部),不过或没装(`brew install swiftlint swiftformat`)就中止;分支里还没有对应配置文件时跳过那个工具,先合 develop。动过 `android/`(文档除外)再全量跑 `spotlessCheck` 与 `:app:lintDebug`(Android Lint 只有错误会拦,警告不拦;要编译,首次约三分钟);缺 JDK 17 或 Android SDK 就中止
