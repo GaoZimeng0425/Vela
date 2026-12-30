@@ -44,7 +44,6 @@ extension PointingOverlayPanel: OverlayWindowing {
 /// 任一批有装填、或屏上还有记号与笔迹时窗留着;全收(`end`)时窗口收走。绝不夺取键盘焦点(从不 makeKey)。
 /// 工具栏与装填状态机(`PointingLoader`)在组合方 `PointingSurface`,这里只管盖层、收手势、画笔迹与记号。
 /// 全局鼠标监视(ADR-0057 评审必须修:覆盖窗被菜单级窗口压住时收不到 mouseMoved)在 `PointingGlobalMouse.swift`
-
 @MainActor
 final class PointingOverlay {
     /// 手势做完才报(Esc、会话结束作废的不报)
