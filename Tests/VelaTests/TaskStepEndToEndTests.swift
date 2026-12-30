@@ -11,7 +11,7 @@ import TestTempRoot
 
 /// 任务的每一步从运行器一路走到卡上、手机上:真事件库(落盘、接真抹除器)、真看板、真会话记录,只有模型与工具是假的
 @MainActor
-@Suite("TaskStepEndToEnd", .timeLimit(.minutes(1)))
+@Suite("TaskStepEndToEnd", .timeLimit(.minutes(5)))
 struct TaskStepEndToEndTests {
     /// run_script 按剧本回结果
     private struct Scripts: ToolExecuting {

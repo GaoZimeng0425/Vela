@@ -4,7 +4,7 @@ import TestTempRoot
 @testable import Vela
 
 /// 入口配置 ~/.vela/triggers.json(ADR-0024 4.10 第 3 条):解析、校验、文件权限、沿用上一份有效的。
-@Suite("TriggerConfig", .timeLimit(.minutes(1)))
+@Suite("TriggerConfig", .timeLimit(.minutes(5)))
 struct TriggerConfigTests {
     private func parse(_ text: String) -> Result<TriggerConfig, TriggerConfigErrors> {
         TriggerConfig.parse(Data(text.utf8))

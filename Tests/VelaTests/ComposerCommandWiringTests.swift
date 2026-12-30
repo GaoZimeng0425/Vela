@@ -2,13 +2,14 @@ import AppKit
 import Foundation
 import Session
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Vela
 
 /// 组装根的接线(`ComposerCommandActions.wired(to:)`):AppEnvironment 在单测里建不起来(只有全量装配的 shared),
 /// 这里用一个假的接线对象走同一个工厂,确认 /compact、/reload 接上后出现在列表里,且各落到对的地方
 @MainActor
-@Suite("输入框命令弹窗·组装接线", .windowTurn, .timeLimit(.minutes(3)))
+@Suite("输入框命令弹窗·组装接线", .windowTurn, .timeLimit(.minutes(5)))
 struct ComposerCommandWiringTests {
     /// 等一个结果最多多久。窗口布局的测试同时在跑、机器又忙时,主线程要排十来秒的队,默认的 5 秒会误红;条件一满足就往下走
     private let patience = ChatWindowApprovalProbe.patience
@@ -71,7 +72,7 @@ struct ComposerCommandWiringTests {
     }
 
     private func model(for target: FakeTarget) -> ComposerMenuModel {
-        let name = "ComposerCommandWiringTests.\(UUID().uuidString)"
+        let name = TestTempRoot.suiteName("ComposerCommandWiringTests")
         return ComposerMenuModel(actions: .wired(to: target), defaults: UserDefaults(suiteName: name)!,
                                  loadSkills: { SkillLibrary.Loaded() }, yieldEscape: { _ in }, nextTick: { _ in },
                                  announce: { _ in })

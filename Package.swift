@@ -137,7 +137,7 @@ let package = Package(
             .product(name: "NIOEmbedded", package: "swift-nio"),
         ]),
         .testTarget(name: "HotkeyCenterTests", dependencies: [
-            "HotkeyCenter", .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
+            "HotkeyCenter", "TestTempRoot", .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts"),
         ]),
         .testTarget(name: "AudioInTests", dependencies: ["AudioIn", "TestWaits"]),
         .testTarget(name: "TranscriberTests", dependencies: ["Transcriber", "TestWaits", "TestTempRoot"]),
@@ -164,7 +164,7 @@ let package = Package(
         .testTarget(name: "AgentCoreTests", dependencies: ["AgentCore", "SessionCore", "TestWaits", "TestTempRoot"], exclude: ["Fixtures"]),
         .testTarget(name: "EventCoreTests", dependencies: ["EventCore", "TestWaits", "TestTempRoot", .product(name: "GRDB", package: "GRDB.swift")]),
         .testTarget(name: "TaskBoardTests", dependencies: ["TaskBoard", "TestWaits"]),
-        .testTarget(name: "MemoryTests", dependencies: ["Memory", "TestTempRoot"]),
+        .testTarget(name: "MemoryTests", dependencies: ["Memory", "TestTempRoot", "TestWaits"]),
         .testTarget(name: "SecretVaultTests", dependencies: ["SecretVault"]),
         .testTarget(name: "MCPServerTests", dependencies: ["MCPServer", "MCPLabServer", "TestWaits", "TestTempRoot"]),
         // Fixtures 是官方插件清单的原文,测试按路径读
@@ -176,7 +176,7 @@ let package = Package(
         // 它要用测试框架的「记一条失败」,所以是一个能 import Testing 的普通模块,哪个测试包要用就把自己加进 dependencies
         .target(name: "TestWaits", path: "Tests/TestWaits"),
         .testTarget(name: "TestWaitsTests", dependencies: ["TestWaits"]),
-        // 各测试包共用的临时目录根:测试建的文件都在它底下,进程退出时整个删掉(ADR-0034 第 8 节)。只给测试用,不进产品
+        // 各测试包共用的临时目录根(在所在检出的 .build/tmp 里):测试建的文件都在它底下,进程退出时整个删掉(ADR-0034 第 8 节)。只给测试用,不进产品
         .target(name: "TestTempRoot", path: "Tests/TestTempRoot"),
         .testTarget(name: "TestTempRootTests", dependencies: ["TestTempRoot"]),
         // 组装根里能脱离界面测的接线(看板节点适配器、启动补发与重放、MCP 的钩子)

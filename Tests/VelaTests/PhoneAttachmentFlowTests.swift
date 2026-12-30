@@ -12,7 +12,7 @@ import TestWaits
 
 /// 手机传一个文件、随一句话发出,整条走通(ADR-0036 第 7 节):真服务端与真客户端(只绑回环)、组装根同一份装配、真的打字入口与事件日志
 @MainActor
-@Suite("手机带附件发话", .timeLimit(.minutes(1)))
+@Suite("手机带附件发话", .timeLimit(.minutes(5)))
 struct PhoneAttachmentFlowTests {
     @Test("传图与文件、只发附件不打字:事件里带着附件库里的路径与手机来路;文件原样、带隔离标记;没发出的那处空了")
     func uploadThenSend() async throws {

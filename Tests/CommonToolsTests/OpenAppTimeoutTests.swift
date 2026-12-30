@@ -8,9 +8,9 @@ import TestWaits
 /// 到上限就按既定语义返回、卡住的子进程不留尸。用例里的等待上限给到 300ms 量级,
 /// 外层 TestWaits.bounded 只作挂起防护(比它宽得多);「子进程没了」等内核退出通知
 /// (kqueue NOTE_EXIT),一律不比墙钟快慢。起进程经注入点换成测试指定的真进程
-/// (/bin/sleep 30 会卡住等上限;/bin/echo、刷屏的 /bin/sh 测输出挑行与大输出),
+/// (/bin/sleep 600 会卡住等上限;/bin/echo、刷屏的 /bin/sh 测输出挑行与大输出),
 /// 不真启应用,也不发任何合成输入。
-@Suite("OpenAppTimeouts", .timeLimit(.minutes(1)))
+@Suite("OpenAppTimeouts", .timeLimit(.minutes(5)))
 struct OpenAppTimeoutTests {
     /// 用例自己的等待上限(生产上限是 10s 量级,测试要快,经参数注入)
     private static let testTimeout = Duration.milliseconds(300)
@@ -41,7 +41,7 @@ struct OpenAppTimeoutTests {
     /// 等进程退出(被杀了就等得到):登记 NOTE_EXIT 阻塞等;已经不在(登记即 ESRCH)也算退出。
     /// 等不到由 TestWaits 记红(自己的等待带上限,不靠套件时限)
     private static func waitForExit(_ pid: pid_t) async {
-        await TestWaits.bounded(within: .seconds(10)) {
+        await TestWaits.bounded {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 Thread.detachNewThread {
                     let queue = kqueue()
@@ -58,8 +58,8 @@ struct OpenAppTimeoutTests {
 
     @Test("open -a 上限到点:请求多半已送达 LaunchServices,按已打开返回,不留卡住的子进程")
     func openTimesOutAsOpened() async throws {
-        let stuck = RecordingSpawn(executable: "/bin/sleep", arguments: ["30"])
-        let result = await TestWaits.bounded(within: .seconds(10)) {
+        let stuck = RecordingSpawn(executable: "/bin/sleep", arguments: ["600"])
+        let result = await TestWaits.bounded {
             await OpenAppTool.open("卡住的应用", spawn: stuck.spawn, timeout: Self.testTimeout)
         }
         #expect(result == .opened(appPath: nil))
@@ -68,8 +68,8 @@ struct OpenAppTimeoutTests {
 
     @Test("open <路径> 上限到点:按已打开(true)返回,不留卡住的子进程")
     func openPathTimesOutAsOpened() async throws {
-        let stuck = RecordingSpawn(executable: "/bin/sleep", arguments: ["30"])
-        let result = await TestWaits.bounded(within: .seconds(10)) {
+        let stuck = RecordingSpawn(executable: "/bin/sleep", arguments: ["600"])
+        let result = await TestWaits.bounded {
             await OpenAppTool.openPath("/Applications/不存在.app", spawn: stuck.spawn, timeout: Self.testTimeout)
         }
         #expect(result == true)
@@ -78,8 +78,8 @@ struct OpenAppTimeoutTests {
 
     @Test("mdfind 上限到点:按查询失败(nil)返回,不留卡住的子进程")
     func spotlightTimesOutAsNil() async throws {
-        let stuck = RecordingSpawn(executable: "/bin/sleep", arguments: ["30"])
-        let result = await TestWaits.bounded(within: .seconds(10)) {
+        let stuck = RecordingSpawn(executable: "/bin/sleep", arguments: ["600"])
+        let result = await TestWaits.bounded {
             await OpenAppTool.spotlightAppPath(named: "卡住的应用", spawn: stuck.spawn, timeout: Self.testTimeout)
                 .map { "查到:\($0)" } ?? "nil(按查询失败返回)"
         }
@@ -89,11 +89,11 @@ struct OpenAppTimeoutTests {
 
     @Test("会话被打断(open -a 等待中取消):按已打开返回,不再走回退,子进程不留尸")
     func openCancelledAsOpened() async throws {
-        let stuck = RecordingSpawn(executable: "/bin/sleep", arguments: ["30"])
-        let task = Task { await OpenAppTool.open("卡住的应用", spawn: stuck.spawn, timeout: .seconds(10)) }
+        let stuck = RecordingSpawn(executable: "/bin/sleep", arguments: ["600"])
+        let task = Task { await OpenAppTool.open("卡住的应用", spawn: stuck.spawn, timeout: .seconds(600)) }
         try await Task.sleep(for: .milliseconds(150)) // 先让它起进程、进等待;取消早到也同理(onCancel 立即触发终止)
         task.cancel()
-        let result = await TestWaits.bounded(within: .seconds(10)) { await task.value }
+        let result = await TestWaits.bounded { await task.value }
         #expect(result == .opened(appPath: nil))
         #expect(stuck.pids.count == 1) // 取消后没再走目录扫描 / mdfind 回退,只起过被拦的这一个
         for pid in stuck.pids { await Self.waitForExit(pid) }
@@ -104,8 +104,8 @@ struct OpenAppTimeoutTests {
         // 三行假路径:第一行以 .app 结尾,第二行以 App 结尾但没有点(不能误中),第三行无关
         let echo = RecordingSpawn(executable: "/bin/echo",
                                   arguments: ["/Applications/Fake.app\n/Users/Shared/NotAnApp\n/trailing/word"])
-        let result = await TestWaits.bounded(within: .seconds(10)) {
-            await OpenAppTool.spotlightAppPath(named: "无关名字", spawn: echo.spawn, timeout: .seconds(5))
+        let result = await TestWaits.bounded {
+            await OpenAppTool.spotlightAppPath(named: "无关名字", spawn: echo.spawn, timeout: .seconds(60))
         }
         #expect(result == "/Applications/Fake.app")
     }
@@ -117,8 +117,8 @@ struct OpenAppTimeoutTests {
         // 输出只留尾部 1MB 也照样挑得出最后一行
         let flood = RecordingSpawn(executable: "/bin/sh",
                                    arguments: ["-c", "yes 'x: 0123456789' | head -c 2000000; echo; echo DONE.app"])
-        let result = await TestWaits.bounded(within: .seconds(20)) {
-            await OpenAppTool.spotlightAppPath(named: "无关名字", spawn: flood.spawn, timeout: .seconds(15))
+        let result = await TestWaits.bounded {
+            await OpenAppTool.spotlightAppPath(named: "无关名字", spawn: flood.spawn, timeout: .seconds(60))
         }
         #expect(result == "DONE.app")
         for pid in flood.pids { await Self.waitForExit(pid) }

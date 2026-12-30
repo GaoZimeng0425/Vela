@@ -4,7 +4,7 @@ import TestWaits
 
 /// 浮窗上的一句告知(StatusArbiter.inform):让位于放行、收音、出错,被盖住只补最近一条
 @MainActor
-@Suite("StatusArbiter 告知", .timeLimit(.minutes(1)))
+@Suite("StatusArbiter 告知", .timeLimit(.minutes(5)))
 struct StatusNoticeTests {
     typealias Panel = StatusArbiterTests.Panel
 

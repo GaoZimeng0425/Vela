@@ -6,7 +6,7 @@ import Testing
 
 /// 「手机」页的接线:在设置窗口里的位置,以及配对二维码出图(ADR-0036 第 3.7 节)
 @MainActor
-@Suite("Phone settings wiring", .timeLimit(.minutes(1)))
+@Suite("Phone settings wiring", .timeLimit(.minutes(5)))
 struct PhoneSettingsWiringTests {
     @Test("设置页:叫「手机」,排在 Webhook 与定时之后、界面预览之前")
     func page() {

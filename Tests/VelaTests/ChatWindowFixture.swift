@@ -54,7 +54,7 @@ enum ChatWindowFixture {
                                    pointing: PointingController? = nil, nextOwner: @escaping @MainActor () -> UInt64 = { 0 },
                                    _ body: @MainActor (ChatWindowController, NSWindow) async throws -> Result) async rethrows -> Result {
         _ = NSApplication.shared
-        let suite = "vela.tests.chatWindow.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("chatWindow")
         defer { UserDefaults().removePersistentDomain(forName: suite) }
         let controller = ChatWindowController(feed: feed, voice: voice ?? makeVoice(), permissions: permissions, taskActions: taskActions,
                                               pinDefaults: UserDefaults(suiteName: suite)!, store: store, modelInfo: modelInfo,

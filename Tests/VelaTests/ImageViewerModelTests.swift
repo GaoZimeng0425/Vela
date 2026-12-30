@@ -5,7 +5,7 @@ import TestWaits
 
 /// 看大图的行为:翻页、取图与重试、点按、收回、键盘。图由桩给
 @MainActor
-@Suite("看大图的行为", .windowTurn, .timeLimit(.minutes(2)))
+@Suite("看大图的行为", .windowTurn, .timeLimit(.minutes(5)))
 struct ImageViewerModelTests {
     @Test("左右键翻页,两头到头不动;翻页后缩放归位")
     func paging() throws {

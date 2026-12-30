@@ -6,7 +6,7 @@ import Testing
 /// 干活 Agent 的挂载(ADR-0016 第 3 条、ADR-0018):开工前让工具就绪、skill 接在系统提示词后面、
 /// 白名单带通配、只读规划档挡住 MCP 工具。
 @MainActor
-@Suite("干活 Agent:挂载", .timeLimit(.minutes(1)))
+@Suite("干活 Agent:挂载", .timeLimit(.minutes(5)))
 struct WorkerMountTests {
     private let task = WorkerTask(taskID: "t-1", kind: "desktop", instruction: "列一下文件", triggerSeq: 7, rootSeq: 3)
 

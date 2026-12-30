@@ -16,7 +16,7 @@ final class ProblemBox: @unchecked Sendable {
 
 /// 任务看板接进 EventHub(ADR-0024 第 6 节第 5 步验收):用测试直接发任务事件。
 @MainActor
-@Suite("TaskBoardNode", .timeLimit(.minutes(1)))
+@Suite("TaskBoardNode", .timeLimit(.minutes(5)))
 struct TaskBoardNodeTests {
     private func tempURL(_ ext: String) -> URL {
         TestTempRoot.url.appendingPathComponent("vela-taskboard-\(UUID().uuidString).\(ext)")

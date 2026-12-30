@@ -9,10 +9,10 @@ import TestTempRoot
 @testable import Vela
 
 /// 「始终允许」清单的落盘与校验(ADR-0025):写 600、带指纹;外部改动、权限过宽、属主不对、格式坏掉的整份不加载并提示。
-@Suite("AlwaysAllowStore", .timeLimit(.minutes(1)))
+@Suite("AlwaysAllowStore", .timeLimit(.minutes(5)))
 struct AlwaysAllowStoreTests {
     private func sandbox() -> (dir: URL, url: URL, defaults: UserDefaults, suite: String) {
-        let suite = "vela.test.always.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("always")
         let dir = TestTempRoot.url.appendingPathComponent("vela-always-\(UUID().uuidString)")
         let defaults = UserDefaults(suiteName: suite)!
         return (dir, dir.appendingPathComponent("always-allow.json"), defaults, suite)
@@ -72,7 +72,7 @@ struct AlwaysAllowStoreTests {
         let writer = AlwaysAllowStore(url: box.url, defaults: box.defaults)
         try writer.save(["cmd-q"])
 
-        let freshSuite = "vela.test.always.\(UUID().uuidString)"
+        let freshSuite = TestTempRoot.suiteName("always")
         let freshDefaults = UserDefaults(suiteName: freshSuite)!
         defer { freshDefaults.removePersistentDomain(forName: freshSuite) }
         let loaded = AlwaysAllowStore(url: box.url, defaults: freshDefaults).load()
@@ -151,12 +151,12 @@ struct AlwaysAllowStoreTests {
 
 /// 权限选项模型与组装:选档、撤销、落盘;干活 Agent 池按根事件认来源;主 Agent 请求尾部带权限档。
 @MainActor
-@Suite("PermissionOptions 与端到端", .timeLimit(.minutes(1)))
+@Suite("PermissionOptions 与端到端", .timeLimit(.minutes(5)))
 struct PermissionOptionsTests {
     @Test("选档、审批后清单同步、撤销与全部撤销都落盘")
     func optionsSyncAndPersist() async throws {
         let dir = TestTempRoot.url.appendingPathComponent("vela-opt-\(UUID().uuidString)")
-        let suite = "vela.test.opt.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("opt")
         let defaults = UserDefaults(suiteName: suite)!
         defer {
             try? FileManager.default.removeItem(at: dir)
@@ -257,7 +257,7 @@ struct PermissionOptionsTests {
     @Test("定义指纹跟清单存在同一个文件里")
     func definitionsRoundTrip() throws {
         let dir = TestTempRoot.url.appendingPathComponent("vela-defs-\(UUID().uuidString)")
-        let suite = "vela.test.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("settings")
         let defaults = UserDefaults(suiteName: suite)!
         defer {
             try? FileManager.default.removeItem(at: dir)
@@ -275,7 +275,7 @@ struct PermissionOptionsTests {
         // 清单的位置上是一个目录:写不进去
         let url = dir.appendingPathComponent("always-allow.json")
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        let suite = "vela.test.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("settings")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = PermissionState()
@@ -397,7 +397,7 @@ private func answerApproval(_ approvals: TaskCardApprover, taskID: String, appro
 /// 权限档的存取(ADR-0025,2026-12-23 改定):每次换档都记住,重启后接着用
 @Suite("PermissionModeStore")
 struct PermissionModeStoreTests {
-    private let defaults = UserDefaults(suiteName: TestTempRoot.url.appendingPathComponent("vela-mode-\(UUID().uuidString)").path)!
+    private let defaults = UserDefaults(suiteName: TestTempRoot.suiteName("vela-mode"))!
 
     /// 模拟一次启动:读上次的档,接上存盘
     private func launch() -> PermissionState {

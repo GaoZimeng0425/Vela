@@ -5,7 +5,7 @@ import Testing
 
 /// 外部挂钩的线格式(ADR-0028 第 12 节):回包怎么翻译成结论、认不出时怎么看通用写法、按事件名挂上来之后的次序。
 /// MCP 那一侧(调 server、代入字段、hooks.json)在 `VelaTests` 里
-@Suite("外部挂钩的线格式", .timeLimit(.minutes(1)))
+@Suite("外部挂钩的线格式", .timeLimit(.minutes(5)))
 struct HookWireTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage

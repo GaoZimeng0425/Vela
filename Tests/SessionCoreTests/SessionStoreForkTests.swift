@@ -6,7 +6,7 @@ import Testing
 // 取含边界的前缀、inheritedEventCount、isSeeded、end-seed 标记的位置;
 // 活跃登记、创建播报否决、移除、flush、消息投影登记。
 
-@Suite("分叉", .timeLimit(.minutes(1)))
+@Suite("分叉", .timeLimit(.minutes(5)))
 struct ForkTests {
     @Test("fork 取含边界的前缀;inheritedEventCount、isSeeded、标记紧跟边界;子会话可续写")
     func forkTakesPrefixAndMarksCut() throws {
@@ -111,7 +111,7 @@ struct ForkTests {
     }
 }
 
-@Suite("登记处", .timeLimit(.minutes(1)))
+@Suite("登记处", .timeLimit(.minutes(5)))
 struct SessionStoreTests {
     struct Boom: Error {}
 

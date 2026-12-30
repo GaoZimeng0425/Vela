@@ -76,6 +76,9 @@ extension ChatFeed {
         public var journalID: String?
         /// 派它的任务号;主 Agent 派的为 nil
         public var dispatchedBy: String?
+        /// 这件活来自哪条待办的编号(ADR-0056 第 9 条);不来自待办、旧事件没记的为 nil。卡上写「来自待办 tN」,
+        /// 只在 Mac 上显示,不下发手机(下发要动 proto,按 ADR-0036 得两端同一个提交)
+        public var todoNumber: Int?
         /// 派出与结束的时刻(看板上卡的时刻,取自事件;任务面板按它排先后)
         public var dispatchedAt: TimeInterval?
         public var endedAt: TimeInterval?
@@ -87,8 +90,9 @@ extension ChatFeed {
         public init(taskID: String, kind: String?, instruction: String, stage: Stage, worker: String? = nil,
                     steps: [Step] = [], conclusion: String? = nil, failure: String? = nil, journalID: String? = nil,
                     dispatchedAt: TimeInterval? = nil, endedAt: TimeInterval? = nil, round: Int = 1,
-                    roundStepStart: Int = 0, dispatchedBy: String? = nil) {
+                    roundStepStart: Int = 0, dispatchedBy: String? = nil, todoNumber: Int? = nil) {
             self.dispatchedBy = dispatchedBy
+            self.todoNumber = todoNumber
             self.round = round
             self.roundStepStart = roundStepStart
             self.taskID = taskID

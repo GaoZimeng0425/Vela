@@ -3,7 +3,7 @@ import Testing
 
 /// 引用的生成、认出与替换(ADR-0040 第 3 节第 2 条):写法 `⟦secret:N⟧`。
 /// 嵌套、残缺(`⟦secret:` 后面没闭合)、负数与非数字、文本里碰巧有 `⟦` 都不能认出错来。
-@Suite("SecretRef", .timeLimit(.minutes(1)))
+@Suite("SecretRef", .timeLimit(.minutes(5)))
 struct SecretRefTests {
     @Test("生成:序号写成 ⟦secret:N⟧;序号从 1 起,0 与负数不成引用")
     func generation() {

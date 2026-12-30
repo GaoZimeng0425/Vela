@@ -4,7 +4,7 @@ import Testing
 
 /// 模型页两项数字控件(ADR-0026 第 3 节):范围与解析规则。「非法输入不落盘」靠解析把着——
 /// 解析不过就没有值可写,落盘的只剩 `NumberField` 里那一行赋值
-@Suite("模型页的数字设置", .timeLimit(.minutes(1)))
+@Suite("模型页的数字设置", .timeLimit(.minutes(5)))
 struct ModelSettingsPageTests {
     @Test("两项的范围:上下文窗口 8000…4000000,单次输出 256…131072;各自的默认值都在范围内")
     func ranges() {

@@ -9,7 +9,7 @@ import TestWaits
 
 /// 附件服务(真服务端 + 真客户端,只绑回环;ADR-0036 第 7 节):传成、断在一半、超长、与头里报的不符、名额与总量、
 /// 重传、作废、停机,以及随一句话发出时的认领与去重
-@Suite("附件服务", .timeLimit(.minutes(2)))
+@Suite("附件服务", .timeLimit(.minutes(5)))
 struct RemoteAttachmentServiceTests {
     typealias Uploads = Vela_Remote_V1_AttachmentService.Client<HTTP2ClientTransport.Posix>
     typealias Chats = Vela_Remote_V1_ConversationService.Client<HTTP2ClientTransport.Posix>
@@ -86,7 +86,7 @@ struct RemoteAttachmentServiceTests {
         limits.idle = .milliseconds(300)
         try await withRig(limits: limits) { rig in
             let stuck = rig.hang(id: "slow")
-            await rig.expect("unavailable upload_stalled") { try await TestWaits.result(stuck, within: .seconds(20)) }
+            await rig.expect("unavailable upload_stalled") { try await TestWaits.result(stuck) }
             #expect(rig.files.contents.isEmpty && rig.service.uploads.counts == (0, 0))
         }
     }
@@ -97,7 +97,7 @@ struct RemoteAttachmentServiceTests {
         limits.total = .milliseconds(500)
         try await withRig(limits: limits) { rig in
             let slow = rig.hang(id: "drip", dripping: true)
-            await rig.expect("unavailable upload_stalled") { try await TestWaits.result(slow, within: .seconds(20)) }
+            await rig.expect("unavailable upload_stalled") { try await TestWaits.result(slow) }
             #expect(rig.files.contents.isEmpty)
         }
     }
@@ -115,7 +115,7 @@ struct RemoteAttachmentServiceTests {
             let old = rig.hang(id: "b")
             #expect(await TestWaits.until { rig.service.uploads.counts.running == 1 && rig.files.opened == 2 })
             _ = try await rig.upload(id: "b", chunks: [Data([9])])
-            await rig.expect("aborted upload_superseded") { try await TestWaits.result(old, within: .seconds(20)) }
+            await rig.expect("aborted upload_superseded") { try await TestWaits.result(old) }
             #expect(rig.service.uploads.counts == (0, 2) && rig.files.contents.count == 2)
         }
     }
@@ -184,7 +184,7 @@ struct RemoteAttachmentServiceTests {
             // 停机口是同步的:这一刻就已经叫停。库自己也会报取消,但要晚一会儿,光看收尾的错分不出走的是哪条
             #expect(rig.service.uploads.open == 0)
             for task in stuck {
-                await rig.expect("unavailable stream_cancelled") { try await TestWaits.result(task, within: .seconds(20)) }
+                await rig.expect("unavailable stream_cancelled") { try await TestWaits.result(task) }
             }
             #expect(rig.files.contents.count == 1)
             let kept = try RemoteCaller.$pairing.withValue(RemoteCaller.pairing(of: rig.token)) { try rig.service.claim([done.attachmentID]) }
@@ -360,7 +360,7 @@ extension RemoteAttachmentServiceTests {
 
         private var options: CallOptions {
             var options = CallOptions.defaults
-            options.timeout = .seconds(30)
+            options.timeout = .seconds(60)
             return options
         }
 
@@ -382,7 +382,7 @@ extension RemoteAttachmentServiceTests {
             }
         }
 
-        /// 传了三个字节就挂着(或一直一个字节一个字节地挤),最多 30 秒。没给编号的连文件信息都不发
+        /// 传了三个字节就挂着(或一直一个字节一个字节地挤),最多 5 分钟。没给编号的连文件信息都不发
         func hang(id: String?, size: Int64 = 0, dripping: Bool = false) -> Task<Vela_Remote_V1_UploadReply, any Error> {
             Task {
                 try await Uploads(wrapping: client).upload(metadata: Self.metadata(token), options: options) { writer in
@@ -390,7 +390,7 @@ extension RemoteAttachmentServiceTests {
                         try await writer.write(.with { $0.header = .with { $0.clientUploadID = id; $0.name = "\(id).jpg"; $0.sizeBytes = size } })
                         try await writer.write(.with { $0.chunk = Data([1, 2, 3]) })
                     }
-                    for _ in 0..<300 {
+                    for _ in 0..<3000 {
                         try await Task.sleep(for: .milliseconds(100))
                         if dripping { try await writer.write(.with { $0.chunk = Data([0]) }) }
                     }

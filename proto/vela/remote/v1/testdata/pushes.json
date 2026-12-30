@@ -1,0 +1,170 @@
+{
+  "scenario" : "phone-pushes",
+  "steps" : [
+    {
+      "after" : {
+        "seen" : [
+
+        ]
+      },
+      "events" : [
+        {
+          "serverTimeMs" : "1000000000",
+          "snapshot" : {
+
+          }
+        }
+      ],
+      "events_2" : [
+
+      ],
+      "events_2_b64" : [
+
+      ],
+      "events_b64" : [
+        "CgAYgJTr3AM="
+      ],
+      "note" : "开流:首条是整份,Mac 上最近没有推过,是空的",
+      "open" : {
+
+      }
+    },
+    {
+      "after" : {
+        "seen" : [
+          "p1"
+        ]
+      },
+      "events" : [
+        {
+          "posted" : {
+            "body" : "今天三件事",
+            "finishedAtMs" : "1000000000",
+            "kind" : "PUSH_KIND_SCHEDULE_DONE",
+            "pushId" : "p1",
+            "title" : "定时「早报」做完了",
+            "turnRowId" : "12"
+          },
+          "serverTimeMs" : "1000000000"
+        }
+      ],
+      "events_2" : [
+
+      ],
+      "events_2_b64" : [
+
+      ],
+      "events_b64" : [
+        "EjwKAnAxEAEaG+WumuaXtuOAjOaXqeaKpeOAjeWBmuWujOS6hiIP5LuK5aSp5LiJ5Lu25LqLKICU69wDMAwYgJTr3AM="
+      ],
+      "note" : "定时的事做完了:推一条,标题与正文 Mac 写好"
+    },
+    {
+      "after" : {
+        "seen" : [
+          "p1"
+        ]
+      },
+      "events" : [
+
+      ],
+      "events_2" : [
+        {
+          "serverTimeMs" : "1000000000",
+          "snapshot" : {
+            "pushes" : [
+              {
+                "body" : "今天三件事",
+                "finishedAtMs" : "1000000000",
+                "kind" : "PUSH_KIND_SCHEDULE_DONE",
+                "pushId" : "p1",
+                "title" : "定时「早报」做完了",
+                "turnRowId" : "12"
+              }
+            ]
+          }
+        }
+      ],
+      "events_2_b64" : [
+        "Cj4KPAoCcDEQARob5a6a5pe244CM5pep5oql44CN5YGa5a6M5LqGIg\/ku4rlpKnkuInku7bkuosogJTr3AMwDBiAlOvcAw=="
+      ],
+      "events_b64" : [
+
+      ],
+      "note" : "第二条流中途打开:首条整份带着之前推过的",
+      "open_2" : {
+
+      }
+    },
+    {
+      "after" : {
+        "seen" : [
+          "p1",
+          "p2"
+        ]
+      },
+      "events" : [
+        {
+          "posted" : {
+            "body" : "大脑出错:模型没答",
+            "finishedAtMs" : "1000000000",
+            "kind" : "PUSH_KIND_SCHEDULE_FAILED",
+            "pushId" : "p2",
+            "title" : "定时「周报」没做成",
+            "turnRowId" : "30"
+          },
+          "serverTimeMs" : "1000000000"
+        }
+      ],
+      "events_2" : [
+        {
+          "posted" : {
+            "body" : "大脑出错:模型没答",
+            "finishedAtMs" : "1000000000",
+            "kind" : "PUSH_KIND_SCHEDULE_FAILED",
+            "pushId" : "p2",
+            "title" : "定时「周报」没做成",
+            "turnRowId" : "30"
+          },
+          "serverTimeMs" : "1000000000"
+        }
+      ],
+      "events_2_b64" : [
+        "EkYKAnAyEAIaG+WumuaXtuOAjOWRqOaKpeOAjeayoeWBmuaIkCIZ5aSn6ISR5Ye66ZSZOuaooeWei+ayoeetlCiAlOvcAzAeGICU69wD"
+      ],
+      "events_b64" : [
+        "EkYKAnAyEAIaG+WumuaXtuOAjOWRqOaKpeOAjeayoeWBmuaIkCIZ5aSn6ISR5Ye66ZSZOuaooeWei+ayoeetlCiAlOvcAzAeGICU69wD"
+      ],
+      "note" : "又推一条(没做成的那种):两条流各收各的"
+    },
+    {
+      "after" : {
+        "seen" : [
+          "p1",
+          "p2"
+        ]
+      },
+      "events" : [
+
+      ],
+      "events_2" : [
+
+      ],
+      "events_2_b64" : [
+
+      ],
+      "events_b64" : [
+
+      ],
+      "note" : "服务端停机:两条流各以 UNAVAILABLE(stream_cancelled) 收尾",
+      "stream_ended" : {
+        "code" : "UNAVAILABLE",
+        "reason" : "stream_cancelled"
+      },
+      "stream_ended_2" : {
+        "code" : "UNAVAILABLE",
+        "reason" : "stream_cancelled"
+      }
+    }
+  ]
+}

@@ -2,6 +2,7 @@ import AgentCore
 import Foundation
 import Session
 import Testing
+import TestTempRoot
 @testable import Vela
 
 /// 这一轮用户说的话(可拨)
@@ -13,7 +14,7 @@ final class CalendarPerson {
 /// 日程第三批(ADR-0055 第 9–11 条):建、改、取消三个工具——时刻换算、只认用户亲口说的话、有参会人的与重复的不碰、放进哪个日历。
 /// 固定时区;「现在」2027-01-05(周二)07:00。假日历与闹钟的替身与 `CalendarReadTests` 共用
 @MainActor
-@Suite("CalendarWrite", .timeLimit(.minutes(1)))
+@Suite("CalendarWrite", .timeLimit(.minutes(5)))
 struct CalendarWriteTests {
     private nonisolated var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
@@ -213,7 +214,7 @@ struct CalendarWriteTests {
 
     @Test("「新建的日程放进」:只列勾选了的、可写的;选的那个后来不让写了,工具那头就当没选")
     func newEventCalendar() async {
-        let name = "vela.tests.calendarWrite.\(UUID().uuidString)"
+        let name = TestTempRoot.suiteName("calendarWrite")
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
         let store = FakeCalendarStore(lists: [

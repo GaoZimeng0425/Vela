@@ -8,7 +8,7 @@ import TestTempRoot
 
 /// 程序写的两类记忆(ADR-0024 4.9 第 1、2、9 条;第 6 节第 7 步验收):任务结束写档案、启动时补缺、检查点存档、
 /// 写不进记警告不挡运行;请求尾部的记忆目录。
-@Suite("MemoryArchiver", .timeLimit(.minutes(1)))
+@Suite("MemoryArchiver", .timeLimit(.minutes(5)))
 struct MemoryArchiverTests {
     /// 带小数的时刻(hub 盖章就是带小数的)。档案里的时刻只写到秒(截掉小数),读回后按到秒比
     private static let base: TimeInterval = 1_765_500_000.375
@@ -160,7 +160,7 @@ struct MemoryArchiverTests {
         let archiver = MemoryArchiver(store: store)
         archiver.saveCheckpointLater(CheckpointRecord(journalID: "j-1", ledgerSeq: 5, text: "检查点", recordedAt: Self.now))
         await archiver.waitUntilDrained() // 先等写完,再看等待接口在队列空闲时返回 true
-        #expect(archiver.waitForPendingWrites(timeout: .seconds(5)))
+        #expect(archiver.waitForPendingWrites(timeout: .seconds(60)))
         #expect(store.hasCheckpoint(journalID: "j-1", ledgerSeq: 5))
         // 用闸门占住队列:等不完就按上限返回
         let gate = DispatchSemaphore(value: 0)

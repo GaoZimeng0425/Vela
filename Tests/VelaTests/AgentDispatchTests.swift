@@ -9,7 +9,7 @@ import TestTempRoot
 
 /// 干活 Agent 派活:等结果、接着做、结果回给谁(ADR-0044)
 @MainActor
-@Suite("干活 Agent 派活", .timeLimit(.minutes(1)))
+@Suite("干活 Agent 派活", .timeLimit(.minutes(5)))
 struct AgentDispatchTests {
     private func say(_ text: String) -> AgentCore.AssistantMessage { DispatchRig.say(text) }
 

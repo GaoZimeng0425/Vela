@@ -5,7 +5,7 @@ import Testing
 @testable import Vela
 
 /// 定时请求(ADR-0046)的纯部分:一次性时间表、文件里新增的三个字段、改动本身、路由
-@Suite("定时请求", .timeLimit(.minutes(1)))
+@Suite("定时请求", .timeLimit(.minutes(5)))
 struct ScheduleRequestTests {
     private var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)

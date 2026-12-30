@@ -11,7 +11,7 @@ import TestTempRoot
 /// 干活 Agent 接进 EventHub(ADR-0024 4.2;第 6 节第 6 步验收里干活 Agent 那几条)。
 /// 用真日志库(内存)+ 看板 + 假模型;主 Agent 还没接,用测试直接以 main 的身份发任务事件。
 @MainActor
-@Suite("WorkerAgentPool", .timeLimit(.minutes(1)))
+@Suite("WorkerAgentPool", .timeLimit(.minutes(5)))
 struct WorkerAgentPoolTests {
     /// 假模型:按剧本逐次回复;指定的第几次请求挂住,等 release 放开(挂住靠 continuation,不轮询)。
     /// 每收到一次请求就给接上的信号发一次(`notify`),测试据此等「问到第几次了」

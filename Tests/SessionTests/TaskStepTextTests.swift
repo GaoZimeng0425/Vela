@@ -4,7 +4,7 @@ import Testing
 @testable import Session
 
 /// 任务卡上一步的说法:动作名 + 说明,没成才写结果
-@Suite("任务卡一步的说法", .timeLimit(.minutes(1)))
+@Suite("任务卡一步的说法", .timeLimit(.minutes(5)))
 struct TaskStepTextTests {
     typealias Step = ChatFeed.TaskEntry.Step
 

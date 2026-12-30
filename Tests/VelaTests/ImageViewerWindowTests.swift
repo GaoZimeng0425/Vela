@@ -8,7 +8,7 @@ import TestWaits
 
 /// 看大图接在对话窗口上:点缩略图开、Esc 让出与归还、来审批与关窗收起、按键不漏进草稿
 @MainActor
-@Suite("对话窗口看大图", .serialized, .windowTurn, .timeLimit(.minutes(3)))
+@Suite("对话窗口看大图", .serialized, .windowTurn, .timeLimit(.minutes(5)))
 struct ImageViewerWindowTests {
     private let root = TestTempRoot.url.appendingPathComponent("viewer-window-\(UUID().uuidString)")
 
@@ -178,7 +178,7 @@ struct ImageViewerWindowTests {
         try feed.follow(session, chat: chat, inbox: inbox, registry: registry)
 
         try await ChatWindowApprovalProbe.reading {
-            let suite = "vela.tests.viewer.\(UUID().uuidString)"
+            let suite = TestTempRoot.suiteName("viewer")
             defer { UserDefaults().removePersistentDomain(forName: suite) }
             let controller = ChatWindowController(feed: feed, voice: ChatWindowFixture.makeVoice(),
                                                   pinDefaults: UserDefaults(suiteName: suite)!,

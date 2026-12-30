@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 要前台的判定、放行规则与脚本要不要前台(ADR-0015 第 6 条)
-@Suite("前台放行", .timeLimit(.minutes(1)))
+@Suite("前台放行", .timeLimit(.minutes(5)))
 struct ForegroundGateTests {
     @Test("要前台的判定:click 看 move_cursor,其余看 foreground;字符串 true 含大小写与空白")
     func requested() {

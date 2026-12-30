@@ -48,7 +48,7 @@ if ! vela_queued && [ -f "$dir/queue.pl" ]; then
 fi
 
 limit=${VELA_SWIFT_TEST_LIMIT:-2700}
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/vela-feat-test.XXXXXX") || exit 1
+tmp=$(vela_mktemp "$wt" vela-feat-test -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP

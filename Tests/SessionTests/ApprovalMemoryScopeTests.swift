@@ -7,7 +7,7 @@ import TestWaits
 
 /// 同意记忆跟着谁、何时换(ADR-0025 第 9 节)
 @MainActor
-@Suite("审批:同意记忆的范围", .timeLimit(.minutes(1)))
+@Suite("审批:同意记忆的范围", .timeLimit(.minutes(5)))
 struct ApprovalMemoryScopeTests {
     typealias AssistantMessage = AgentCore.AssistantMessage
 

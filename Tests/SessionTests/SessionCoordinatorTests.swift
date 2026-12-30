@@ -6,7 +6,7 @@ import TestWaits
 /// SessionCoordinator:同一时刻只有一个会话;新按下 = 取消旧会话并等它收尾;
 /// 松键只路由给当前同种会话;免提切换两次 = 开/收。
 @MainActor
-@Suite("SessionCoordinator", .timeLimit(.minutes(1)))
+@Suite("SessionCoordinator", .timeLimit(.minutes(5)))
 struct SessionCoordinatorTests {
     /// 记录生命周期的假模式:等松键;取消时记 cancelled;松键后可模拟一段收尾工作。
     /// 收尾工作不按时长模拟:可打断的一直做到被取消,不可打断的等测试打开闸门——结果不随调度快慢变

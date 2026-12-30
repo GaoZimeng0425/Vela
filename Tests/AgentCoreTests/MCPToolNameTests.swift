@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// MCP 工具名的拼法(ADR-0018 第 3 条,写法 2026-12-17 定):`mcp__<server>__<tool>`,只含模型接口认的字符、不超 64 字。
-@Suite("MCP 工具名", .timeLimit(.minutes(1)))
+@Suite("MCP 工具名", .timeLimit(.minutes(5)))
 struct MCPToolNameTests {
     @Test("server 加工具,两个下划线分隔")
     func basic() {

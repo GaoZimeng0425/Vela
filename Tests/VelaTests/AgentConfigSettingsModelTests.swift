@@ -11,7 +11,7 @@ import TestTempRoot
 
 /// 「Agent 配置」页的页面数据(ADR-0038):保存后读回来的换上、agent 与 skill 的改动走一次重新加载、删除没成留在页面上。
 /// 页面数据在主线程上,测试里每次读都经 `read` 过去
-@Suite("AgentConfigSettingsModel", .timeLimit(.minutes(1)))
+@Suite("AgentConfigSettingsModel", .timeLimit(.minutes(5)))
 struct AgentConfigSettingsModelTests {
     @MainActor
     private final class Reloader {

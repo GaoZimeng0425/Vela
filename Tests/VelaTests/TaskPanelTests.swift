@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Session
 @testable import TaskBoard
@@ -9,7 +10,7 @@ import TestWaits
 
 /// 任务面板:三种样式怎么排、开关记档、窗口开关(窗口建出来只查状态)。
 @MainActor
-@Suite("任务面板", .windowTurn, .timeLimit(.minutes(3)))
+@Suite("任务面板", .windowTurn, .timeLimit(.minutes(5)))
 struct TaskPanelTests {
     private func entry(_ id: String, _ stage: ChatFeed.TaskEntry.Stage, at: TimeInterval?, ended: TimeInterval? = nil)
         -> ChatFeed.TaskEntry {
@@ -17,7 +18,7 @@ struct TaskPanelTests {
     }
 
     private func withDefaults(_ body: (UserDefaults) throws -> Void) rethrows {
-        let suite = "vela.tests.taskPanel.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("taskPanel")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         try body(defaults)
@@ -133,7 +134,7 @@ struct TaskPanelTests {
     @Test("启动:早已结束的、上次没做完被补发失败的旧任务都不开窗;之后新派的才开")
     func startupOpensNothingForOldTasks() async throws {
         _ = NSApplication.shared
-        let suite = "vela.tests.taskPanel.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("taskPanel")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var script = PhoneTaskSourceTests.TaskScript()

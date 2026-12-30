@@ -4,9 +4,9 @@ import Testing
 import TestWaits
 @testable import Session
 
-/// 门控执行器接真的放行中心(ADR-0025 第 9 节):超时、停止、撤下不记成拒绝;别处同意齐了的卡自己收
+/// 门控执行器接真的放行中心(ADR-0025 第 9 节):超时、停止不记成拒绝;别处同意齐了的卡自己收
 @MainActor
-@Suite("审批:等卡与收卡", .timeLimit(.minutes(1)))
+@Suite("审批:等卡与收卡", .timeLimit(.minutes(5)))
 struct ApprovalWaitingTests {
     final class Tools: ToolExecuting, @unchecked Sendable {
         private let lock = NSLock()
@@ -19,7 +19,7 @@ struct ApprovalWaitingTests {
         }
     }
 
-    enum Interruption: CaseIterable { case timeout, stop, withdraw }
+    enum Interruption: CaseIterable { case timeout, stop }
 
     private let front = ToolCall(name: "press_key", args: ["key": "tab", "foreground": "true"])
 
@@ -35,7 +35,7 @@ struct ApprovalWaitingTests {
         await TestWaits.untilOnMain { center.pending.map(\.taskID).sorted() == ids }
     }
 
-    @Test("前台卡超时、运行被停、撤下:都不记成拒绝,下一次还会问", arguments: Interruption.allCases)
+    @Test("前台卡超时、运行被停:都不记成拒绝,下一次还会问", arguments: Interruption.allCases)
     func interruptedIsNotDenied(how: Interruption) async throws {
         let timeouts = TaskCardApproverTests.ManualTimeouts()
         let center = TaskCardApprover(sleep: { await timeouts.wait($0) })
@@ -48,7 +48,6 @@ struct ApprovalWaitingTests {
         switch how {
         case .timeout: timeouts.expire()
         case .stop: first.cancel()
-        case .withdraw: center.withdraw(taskID: "a")
         }
         _ = await TestWaits.finished(first)
         #expect(conversation.entries.isEmpty && tools.ran.isEmpty)

@@ -17,6 +17,7 @@ struct GeneratedCodeMatchesProtoTests {
         ("tasks", "TaskService", Vela_Remote_V1_TaskService.descriptor, Vela_Remote_V1_TaskService.Method.descriptors),
         ("approvals", "ApprovalService",
          Vela_Remote_V1_ApprovalService.descriptor, Vela_Remote_V1_ApprovalService.Method.descriptors),
+        ("pushes", "PushService", Vela_Remote_V1_PushService.descriptor, Vela_Remote_V1_PushService.Method.descriptors),
         ("commands", "CommandService",
          Vela_Remote_V1_CommandService.descriptor, Vela_Remote_V1_CommandService.Method.descriptors),
     ]

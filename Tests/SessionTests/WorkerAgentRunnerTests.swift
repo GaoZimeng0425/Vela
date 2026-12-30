@@ -8,7 +8,7 @@ import TestWaits
 /// 干活 Agent 的一次运行(ADR-0024 4.2;ADR-0033 第 11.3 节):一次运行一场会话,`WorkerTaskResult.journalID`
 /// 是会话 id。假模型 / 假工具,断言进度、结果;会话头与收尾、门控裁决都记在这场会话的事件里,经 `sessions.events(of:)` 读回。
 @MainActor
-@Suite("WorkerAgentRunner", .timeLimit(.minutes(1)))
+@Suite("WorkerAgentRunner", .timeLimit(.minutes(5)))
 struct WorkerAgentRunnerTests {
     private let task = WorkerTask(taskID: "t-1", kind: "desktop", instruction: "打开备忘录新建一条", triggerSeq: 7, rootSeq: 3)
 

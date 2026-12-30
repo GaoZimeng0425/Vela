@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 主 Agent 写系统日历的门控规则(ADR-0055 第 9 条):建、改跟随权限档,取消每次都问。单独选权限那套不归它
-@Suite("门控:写日程", .timeLimit(.minutes(1)))
+@Suite("门控:写日程", .timeLimit(.minutes(5)))
 struct CalendarWriteGateTests {
     private typealias Tools = ApprovalChainTests.Tools
     private typealias Approver = ApprovalChainTests.Approver

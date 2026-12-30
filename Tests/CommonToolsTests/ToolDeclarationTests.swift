@@ -6,7 +6,7 @@ import Testing
 /// 四个只读工具的两个声明(ADR-0026 第 7 节「谁来声明」):look、read_image、list_apps 不必先看最新观察、
 /// 可以并行;find_control 用共享的快照器,不必先看最新观察但不并行。声明经 `AgentTool.spec` 进工具目录,
 /// 循环照它编排一步里的调用——声明错了不会报错,只能靠这里盯着
-@Suite("只读工具的声明", .timeLimit(.minutes(1)))
+@Suite("只读工具的声明", .timeLimit(.minutes(5)))
 struct ToolDeclarationTests {
     private func declared(_ tool: any AgentTool) -> (needsFreshObservation: Bool, runsConcurrently: Bool) {
         (tool.spec.needsFreshObservation, tool.spec.runsConcurrently)

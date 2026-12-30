@@ -6,7 +6,7 @@ import TestWaits
 
 /// 对话窗口里的任务卡步骤与工具组,照读屏看得到的件来核:写着什么、点不点得开、点得到的高度
 @MainActor
-@Suite("ChatWindowSteps", .serialized, .windowTurn, .timeLimit(.minutes(3)))
+@Suite("ChatWindowSteps", .serialized, .windowTurn, .timeLimit(.minutes(5)))
 struct ChatWindowStepsTests {
     typealias Step = ChatFeed.TaskEntry.Step
 

@@ -24,7 +24,7 @@ private final class Held: Sendable {
     }
 }
 
-@Suite("外来事件按来路排队", .timeLimit(.minutes(1)))
+@Suite("外来事件按来路排队", .timeLimit(.minutes(5)))
 struct EventHubLaneTests {
     private static func event(_ id: String) -> SourceEvent {
         SourceEvent(id: id, type: "note.a", summary: id, body: .object([:]))

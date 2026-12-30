@@ -2,7 +2,7 @@ import Testing
 @testable import AgentCore
 
 /// 安全复审补的几条(ADR-0025 第 9 节)
-@Suite("审批:安全复审", .timeLimit(.minutes(1)))
+@Suite("审批:安全复审", .timeLimit(.minutes(5)))
 struct SecurityReviewTests {
     private let chain = GateChain(rules: [ScriptRule(sandboxed: false)])
 

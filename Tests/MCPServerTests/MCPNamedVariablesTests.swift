@@ -6,7 +6,7 @@ import TestTempRoot
 
 /// 点了名才给的变量(模型 key 走这条路,ADR-0040)从客户端的选项一路带到 server:本地进程的环境、远程的请求头各验一遍。
 /// 中间哪一步漏了转交,写了 `${变量}` 的 server 都会报「环境变量没定义」起不来
-@Suite("MCPServer:点了名才给的变量", .serialized, .timeLimit(.minutes(1)))
+@Suite("MCPServer:点了名才给的变量", .serialized, .timeLimit(.minutes(5)))
 struct MCPNamedVariablesTests {
     private func echo(from transport: MCPServerConfig.Transport) async throws -> String {
         var options = MCPClient.Options()

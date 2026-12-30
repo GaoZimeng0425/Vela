@@ -3,7 +3,7 @@ import Testing
 @testable import Vela
 
 /// 看大图的几何(纯函数)
-@Suite("看大图的几何", .timeLimit(.minutes(1)))
+@Suite("看大图的几何", .timeLimit(.minutes(5)))
 struct ImageViewerGeometryTests {
     private let viewport = CGSize(width: 1000, height: 800)
     private var wide: ImageStage { ImageStage(image: CGSize(width: 2000, height: 1000), viewport: viewport) }

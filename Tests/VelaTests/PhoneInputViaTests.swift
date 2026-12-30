@@ -8,7 +8,7 @@ import TestWaits
 /// 手机发话走打字入口(ADR-0036 第 3.4 节):事件体带 `via` 自报来路,来源章照旧是打字入口;
 /// 启动期攒着的「待发送」行按 `via` 显示来源。不带 `via` 的打字行为不变
 @MainActor
-@Suite("手机入口经打字", .timeLimit(.minutes(1)))
+@Suite("手机入口经打字", .timeLimit(.minutes(5)))
 struct PhoneInputViaTests {
     @Test("攒着的「待发送」行:手机来的标手机来源,窗口打的字照旧标打字")
     func unsentRowFollowsVia() {

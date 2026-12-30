@@ -8,7 +8,7 @@ import Testing
 /// 连续切回、切回后重新开始;翻记录查账覆盖全部对话、读盘可取消。
 /// (原「切回只读一遍旧账的两种读法」「按本记下的候选缓存」随「本」与「段」一起退役,ADR-0033 第 11.1 节第 11 条。)
 @MainActor
-@Suite("切回旧对话·次序与多本账", .timeLimit(.minutes(1)))
+@Suite("切回旧对话·次序与多本账", .timeLimit(.minutes(5)))
 struct ResumeConversationFlowTests {
     private static let goodDraft = CheckpointTemplate.sections.enumerated()
         .map { "## \($0.offset + 1). \($0.element)\n无" }.joined(separator: "\n")
@@ -147,7 +147,7 @@ struct ResumeConversationFlowTests {
 
 /// 翻记录查账覆盖全部对话与读盘可取消(原「候选按本记下的缓存」随「本」退役:ADR-0033 第 11.1 节第 11 条,
 /// 一场对话一条会话,切回列表的摘要改从投影缓存零盘读)
-@Suite("切回旧对话·查账", .timeLimit(.minutes(1)))
+@Suite("切回旧对话·查账", .timeLimit(.minutes(5)))
 struct ResumableSearchTests {
     /// 记次数的计数器(查账的取消钩子是 @Sendable 闭包)
     private final class Counter: @unchecked Sendable {

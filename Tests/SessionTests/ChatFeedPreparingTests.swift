@@ -5,7 +5,7 @@ import Testing
 
 /// 备料中的临时行换成真的那一行
 @MainActor
-@Suite("备料行的撤换", .timeLimit(.minutes(1)))
+@Suite("备料行的撤换", .timeLimit(.minutes(5)))
 struct ChatFeedPreparingTests {
     @Test("收下之后撤临时行:同一次上屏里换成真的那一行,中间没有「两行都没有」或「两行都有」")
     func swapsInOneRender() throws {

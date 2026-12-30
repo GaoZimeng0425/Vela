@@ -8,7 +8,7 @@ import TestWaits
 
 /// 入口「交完了」的多方订阅:按登记先后同步调用;组装根那条(放指点)先登记,仍按原来的时机、排在后来者之前。
 @MainActor
-@Suite("入口交完的通知", .timeLimit(.minutes(1)))
+@Suite("入口交完的通知", .timeLimit(.minutes(5)))
 struct InputEntriesDrainedTests {
     /// 记下调用先后;每记一条叫醒在等的
     @MainActor

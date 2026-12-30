@@ -1,20 +1,21 @@
 import AgentCore
 import AppKit
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Session
 @testable import Vela
 
 /// 审批来了读屏念一句,同一件只念一次。不开任何窗口:审批多半来在 Vela 不在前台的时候
 @MainActor
-@Suite("审批的读屏播报", .windowTurn, .timeLimit(.minutes(3)))
+@Suite("审批的读屏播报", .windowTurn, .timeLimit(.minutes(5)))
 struct TaskPanelAnnouncementTests {
     private final class Heard { var lines: [String] = [] }
 
     /// 任务面板的控制器启动时就建好;只建控制器,不调 apply(),什么窗也不开
     private func withPanel(_ body: @MainActor (TaskCardApprover, Heard) async throws -> Void) async throws {
         _ = NSApplication.shared
-        let suite = "vela.tests.announce.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("announce")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let heard = Heard()

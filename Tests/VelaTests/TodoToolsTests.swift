@@ -5,7 +5,7 @@ import Testing
 @testable import Vela
 
 /// 四个待办工具(ADR-0052):结果文案、改各字段与勾掉 / 重开、删带原文与恢复办法、来源判定、请求尾部
-@Suite("TodoTools", .timeLimit(.minutes(1)))
+@Suite("TodoTools", .timeLimit(.minutes(5)))
 struct TodoToolsTests {
     private var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)

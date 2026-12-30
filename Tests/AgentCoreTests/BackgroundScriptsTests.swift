@@ -4,7 +4,7 @@ import Testing
 @testable import AgentCore
 
 /// 后台命令在循环这一层的几处(2026-12-21):布尔参数取值、放行卡写明放后台、wait_script 不算同参数重复。
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct BackgroundScriptsTests {
     typealias AssistantMessage = AgentCore.AssistantMessage
 

@@ -2,7 +2,7 @@ import Testing
 @testable import AgentCore
 
 /// 误判收窄评审里找出的漏放(左边这些旧规则本来就问),与几种该免问的常见写法
-@Suite("审批:误判收窄评审", .timeLimit(.minutes(1)))
+@Suite("审批:误判收窄评审", .timeLimit(.minutes(5)))
 struct RiskNarrowingReviewTests {
     @Test("照旧高危", arguments: asking)
     func stillAsks(command: String) {

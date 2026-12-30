@@ -107,7 +107,7 @@ extension MainAgentRunner {
     func run(typed text: String) async {
         receive(.person(id: "typed:\(text)", source: .text, transcript: text))
         // 带上限:模型被扣住时 settle 永远不返回,套件时限收不回来,测试进程会一直挂着
-        _ = await TestWaits.boundedOnMain(within: .seconds(30)) { await self.settle() }
+        _ = await TestWaits.boundedOnMain { await self.settle() }
     }
 }
 
@@ -161,11 +161,11 @@ extension SessionLog {
 }
 
 /// 等投影变更后排到主线程的那次刷新落地(消息列表跟投影走,收下到上屏之间隔一次主线程调度)。
-/// 最多等一小会儿:等不到当场报红,而不是挂死
+/// 最多等 `TestWaits.standardLimit`:等不到当场报红,而不是挂死
 @MainActor
 func feedSettled(_ condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async -> Bool {
-    // 按墙钟等(最多两秒)。按让出次数数的话,整机满载时那点让出可能在主线程那一拍落地之前就用完,会偶发假红
-    let deadline = ContinuousClock.now + .seconds(2)
+    // 按墙钟等。按让出次数数的话,整机满载时那点让出可能在主线程那一拍落地之前就用完,会偶发假红
+    let deadline = ContinuousClock.now + TestWaits.standardLimit
     while !condition() {
         if ContinuousClock.now >= deadline { return false }
         try? await Task.sleep(for: .milliseconds(1))

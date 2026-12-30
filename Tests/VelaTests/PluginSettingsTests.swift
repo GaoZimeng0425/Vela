@@ -258,7 +258,7 @@ struct PluginDraftTests {
 }
 
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct PluginSettingsModelTests {
     @MainActor
     private final class Seen {

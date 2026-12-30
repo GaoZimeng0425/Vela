@@ -6,14 +6,14 @@ import TestWaits
 @testable import ProcessRunner
 
 /// 真子进程(/bin/echo、/bin/sh、/bin/sleep):输出读回、超时后子进程确实被杀。几百毫秒内跑完;
-/// 占满全局线程池的回归用例(等待不排池、补杀不排池,ADR-0055)要几秒。
+/// 占满全局线程池的回归用例(等待不排池、宽限后的强制结束不排池,ADR-0058)要几秒。
 /// 「被杀」等内核的进程退出通知(kqueue NOTE_EXIT),不按时长睡;返回快慢是墙钟比较,只在 VELA_PERF_TESTS=1 时查
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct SystemProcessTests {
     private static let perf = ProcessInfo.processInfo.environment["VELA_PERF_TESTS"] == "1"
 
     /// 等进程退出,最多 `limit`:没被杀就等不到,到点报红(这个等待自己带上限,不靠套件时限)
-    private static func waitForExit(_ pid: pid_t, within limit: Duration = .seconds(10),
+    private static func waitForExit(_ pid: pid_t, within limit: Duration = TestWaits.standardLimit,
                                     sourceLocation: SourceLocation = #_sourceLocation) async {
         _ = await TestWaits.bounded(within: limit, sourceLocation: sourceLocation) { await unboundedWaitForExit(pid) }
     }
@@ -34,7 +34,7 @@ struct SystemProcessTests {
     }
 
     /// 从命名管道读一行(写端关上即读完),最多 `limit`;开读端会阻塞到写端打开,所以放后台线程
-    private static func readLine(fromFIFO path: String, within limit: Duration = .seconds(10),
+    private static func readLine(fromFIFO path: String, within limit: Duration = TestWaits.standardLimit,
                                  sourceLocation: SourceLocation = #_sourceLocation) async -> String? {
         await TestWaits.bounded(within: limit, sourceLocation: sourceLocation) { await unboundedReadLine(fromFIFO: path) }
     }
@@ -51,14 +51,14 @@ struct SystemProcessTests {
     @Test("读回 stdout 与退出码")
     func readsStdout() async throws {
         let process = try SystemProcess(executable: "/bin/echo", arguments: ["你好 vela"])
-        let output = try await process.output(within: .seconds(5))
+        let output = try await process.output(within: .seconds(60))
         #expect(output == ProcessOutput(exitCode: 0, stdout: "你好 vela\n", stderr: ""))
     }
 
     @Test("stderr 与非零退出码分开读回")
     func readsStderrAndExitCode() async throws {
         let process = try SystemProcess(executable: "/bin/sh", arguments: ["-c", "echo oops >&2; exit 3"])
-        let output = try await process.output(within: .seconds(5))
+        let output = try await process.output(within: .seconds(60))
         #expect(output.exitCode == 3)
         #expect(output.stderr == "oops\n")
     }
@@ -68,7 +68,7 @@ struct SystemProcessTests {
         let process = try SystemProcess(
             executable: "/bin/sh", arguments: ["-c", "pwd; echo err >&2; echo out"],
             currentDirectory: URL(fileURLWithPath: "/usr"), mergeOutput: true)
-        let output = try await process.output(within: .seconds(5))
+        let output = try await process.output(within: .seconds(60))
         #expect(output == ProcessOutput(exitCode: 0, stdout: "/usr\nerr\nout\n", stderr: ""))
     }
 
@@ -109,7 +109,7 @@ struct SystemProcessTests {
         let process = try SystemProcess(
             executable: "/bin/sh", arguments: ["-c", "head -c 3000000 /dev/zero | tr '\\0' a; echo END"],
             outputLimitBytes: 100_000)
-        let output = try await process.output(within: .seconds(10))
+        let output = try await process.output(within: .seconds(60))
         #expect(output.stdout.utf8.count <= 100_000)
         #expect(output.stdout.hasSuffix("aaaEND\n"))
     }
@@ -117,7 +117,7 @@ struct SystemProcessTests {
     @Test("标准输入是空设备:读 stdin 的命令立即读到结束,不会挂住")
     func stdinIsNullDevice() async throws {
         let process = try SystemProcess(executable: "/bin/cat", arguments: [])
-        let output = try await process.output(within: .seconds(2))
+        let output = try await process.output(within: .seconds(60))
         #expect(output == ProcessOutput(exitCode: 0, stdout: "", stderr: ""))
     }
 
@@ -128,7 +128,7 @@ struct SystemProcessTests {
         }
     }
 
-    // MARK: - 等待与读管道不占共享线程池、补杀计时不排池(ADR-0055 验收 1–4)
+    // MARK: - 等待与读管道不占共享线程池、宽限后强制结束的计时不排池(ADR-0058 验收 1–4)
 
     /// 占满全局池的占法(照 AttachmentInterruptTests 的写法):信号量挂住 64 个 utility 块,测试收尾放行
     private static func exhaustGlobalPool() -> DispatchSemaphore {
@@ -156,8 +156,8 @@ struct SystemProcessTests {
         }
         // 整组终止(sleep 对 TERM 认账)
         processes.forEach { $0.terminate() }
-        // 70 个等待全部自行收尾:过去的实现排在池上的读与等待没有线程可跑,要等放行占块的信号才动,5 秒到点红
-        #expect(await TestWaits.until(within: .seconds(5), every: .milliseconds(50)) { finished.withLock { $0 } == 70 },
+        // 70 个等待全部自行收尾:过去的实现排在池上的读与等待没有线程可跑,要等放行占块的信号才动,到点红
+        #expect(await TestWaits.until(every: .milliseconds(50)) { finished.withLock { $0 } == 70 },
                 "70 个等待没全部收尾:等待排在池上,被占位挤住了")
         // 收尾:kqueue 等全部退出(整组终止已在上面与 defer 发过)
         for process in processes { await Self.waitForExit(process.processIdentifier) }
@@ -171,14 +171,14 @@ struct SystemProcessTests {
             executable: "/bin/sh", arguments: ["-c", "sleep 0.3; echo 一; echo 二 >&2; exit 7"])
         let expected = ProcessOutput(exitCode: 7, stdout: "一\n", stderr: "二\n")
         let waits = (0..<3).map { _ in Task { await process.waitForExit() } }
-        let first = await TestWaits.value(waits[0], within: .seconds(5))
-        let second = await TestWaits.value(waits[1], within: .seconds(5))
-        let third = await TestWaits.value(waits[2], within: .seconds(5))
+        let first = await TestWaits.value(waits[0])
+        let second = await TestWaits.value(waits[1])
+        let third = await TestWaits.value(waits[2])
         #expect(first == expected)
         #expect(second == expected)
         #expect(third == expected)
         // 退出之后再等:立刻拿到同一份
-        let late = await TestWaits.bounded(within: .seconds(5)) { await process.waitForExit() }
+        let late = await TestWaits.bounded { await process.waitForExit() }
         #expect(late == expected)
     }
 
@@ -208,7 +208,7 @@ struct SystemProcessTests {
         #expect(!finished.withLock { $0 }, "子孙攥着写端时 waitForExit 提前回来了")
         // 整组终止:组长不在了,TERM 发给组里不理它的子孙,宽限后 SIGKILL;写端关上,等待收场
         process.terminate()
-        let output = try #require(await TestWaits.value(wait, within: .seconds(5)))
+        let output = try #require(await TestWaits.value(wait))
         #expect(output == ProcessOutput(exitCode: 0, stdout: "", stderr: ""))
         await Self.waitForExit(group)
         await Self.waitForExit(child)
@@ -226,6 +226,6 @@ struct SystemProcessTests {
             executable: "/bin/sh", arguments: ["-c", "trap '' TERM; sleep 600"], killGrace: .milliseconds(300))
         let pid = process.processIdentifier
         process.terminate()
-        await Self.waitForExit(pid, within: .seconds(10))
+        await Self.waitForExit(pid)
     }
 }

@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 @testable import Vela
 
-@Suite("插件动作的「始终允许」:开关不撤,定义变了、移除了才撤", .serialized, .timeLimit(.minutes(2)))
+@Suite("插件动作的「始终允许」:开关不撤,定义变了、移除了才撤", .serialized, .timeLimit(.minutes(5)))
 struct PluginConsentTests {
     private let beta = "plugin-action:beta/go"
     private let others: Set<String> = ["plugin-action:alpha/go", "mcp-tool:a/b", "script"]

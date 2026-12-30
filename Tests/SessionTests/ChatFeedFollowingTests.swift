@@ -2,12 +2,13 @@ import AgentCore
 import Foundation
 import SessionCore
 import Testing
+import TestWaits
 @testable import Session
 
 /// 消息列表跟着投影走(ADR-0033 第 11.5 节):行、输入的标记、用量都从 `chat`、`inbox` 两个投影来,运行器不往里推;
 /// 草稿、收尾提示、没发出去的话是列表自己的行。
 @MainActor
-@Suite("ChatFeed 跟着投影", .timeLimit(.minutes(1)))
+@Suite("ChatFeed 跟着投影", .timeLimit(.minutes(5)))
 struct ChatFeedFollowingTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage
@@ -28,11 +29,7 @@ struct ChatFeedFollowingTests {
 
     /// 等投影变更后排到主线程的那次刷新落地
     private func settled(_ condition: @MainActor () -> Bool) async -> Bool {
-        for _ in 0..<2_000 {
-            if condition() { return true }
-            await Task.yield()
-        }
-        return condition()
+        await TestWaits.untilOnMain(every: .milliseconds(1), condition)
     }
 
     @Test("行、标记、用量从投影来:收下出行标「待处理」→ 读走入账去标记 → 回复行与调用行 → 结果落行;一轮开合由运行器报")

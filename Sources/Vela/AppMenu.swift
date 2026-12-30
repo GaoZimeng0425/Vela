@@ -24,6 +24,7 @@ struct AppMenu: View {
             Divider()
             ChatWindowMenuButton { env.chatWindow.show() }
             TaskPanelMenu(settings: env.taskPanel.settings)
+            TodoPanelMenu(settings: env.todoPanel.settings)
             StartOverMenuButton(feed: env.chatFeed) { env.startOverAgent() }
             SettingsMenuButton()
             quitButton
@@ -109,7 +110,10 @@ struct MainMenuCommands: Commands {
             Divider()
             StartOverMenuButton(feed: env.chatFeed) { env.startOverAgent() }
         }
-        CommandGroup(after: .windowArrangement) { TaskPanelMenu(settings: env.taskPanel.settings) }
+        CommandGroup(after: .windowArrangement) {
+            TaskPanelMenu(settings: env.taskPanel.settings)
+            TodoPanelMenu(settings: env.todoPanel.settings)
+        }
     }
 }
 
@@ -183,6 +187,21 @@ struct TaskPanelMenu: View {
             .pickerStyle(.inline)
         } label: {
             Label("任务面板", systemImage: "rectangle.stack")
+        }
+    }
+}
+
+/// 待办面板子菜单:开关 + 置顶(都记住上次选的);开关那一项上显示自录热键的组合(ADR-0056 第 3 条)
+struct TodoPanelMenu: View {
+    @ObservedObject var settings: TodoPanelSettings
+
+    var body: some View {
+        Menu {
+            Toggle("显示待办面板", isOn: Binding(get: { settings.isOpen }, set: { settings.setOpen($0) }))
+                .globalKeyboardShortcut(.velaTodoPanel)
+            Toggle("置顶", isOn: Binding(get: { settings.isPinned }, set: { _ in settings.togglePin() }))
+        } label: {
+            Label("待办面板", systemImage: "checklist")
         }
     }
 }

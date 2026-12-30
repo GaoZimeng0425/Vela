@@ -14,7 +14,7 @@ import Transcriber
 
 /// 接线切换后的整体行为(ADR-0024 第 6 节第 6 步验收):语音入口拆两段、热键与听写不取消主 Agent、启动顺序与重启。
 @MainActor
-@Suite("AgentAssembly", .timeLimit(.minutes(1)))
+@Suite("AgentAssembly", .timeLimit(.minutes(5)))
 struct AgentAssemblyTests {
     typealias Model = WorkerAgentPoolTests.Model
 

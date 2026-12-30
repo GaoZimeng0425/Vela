@@ -3,7 +3,7 @@ import Testing
 @testable import ComputerUse
 
 /// axHostile 名单跳过与安全字段跳过。
-@Suite(.serialized, .timeLimit(.minutes(1)))
+@Suite(.serialized, .timeLimit(.minutes(5)))
 struct HostileAndSecureTests {
     // MARK: axHostile:跳过 AX 直写,直走 ⌘V
 

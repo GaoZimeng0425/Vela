@@ -10,7 +10,7 @@ import TestWaits
 
 /// 消息下面那一行:时间、语音、标记写在同一行;读屏与消息念成一项;写完、摘掉标记、过零点时别的东西不动
 @MainActor
-@Suite("消息下面的时间", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(3)))
+@Suite("消息下面的时间", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(5)))
 struct MessageFootnoteTests {
     typealias Row = Vela.ChatRow
     typealias Mark = ChatFeed.InputMark

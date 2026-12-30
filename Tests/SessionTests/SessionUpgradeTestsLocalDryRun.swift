@@ -46,8 +46,8 @@ final class SessionUpgradeTestsLocalDryRun: XCTestCase {
         for warning in report.warnings { line += "! \(warning)\n" }
         line += "== 结束 ==\n"
         FileHandle.standardError.write(Data(line.utf8))
-        // xctest 子进程的 stderr 时有时无,报告同时落一份到临时文件,便于人工过目。
-        let reportFile = FileManager.default.temporaryDirectory
+        // xctest 子进程的 stderr 时有时无,报告同时落一份到文件,便于人工过目(进程退出后还在,拆 worktree 时一起删)。
+        let reportFile = TestTempRoot.base
             .appendingPathComponent("vela-upgrade-dryrun-report.txt")
         try? line.write(to: reportFile, atomically: true, encoding: .utf8)
         FileHandle.standardError.write(Data("报告文件:\(reportFile.path)\n".utf8))
@@ -132,7 +132,7 @@ final class SessionUpgradeTestsLocalDryRun: XCTestCase {
         for warning in warnings.all.prefix(20) { line += "  · \(warning)\n" }
         line += "== 结束 ==\n"
         FileHandle.standardError.write(Data(line.utf8))
-        try? line.write(to: fm.temporaryDirectory.appendingPathComponent("vela-upgrade-e2e-report.txt"), atomically: true, encoding: .utf8)
+        try? line.write(to: TestTempRoot.base.appendingPathComponent("vela-upgrade-e2e-report.txt"), atomically: true, encoding: .utf8)
     }
 }
 

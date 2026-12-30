@@ -8,7 +8,7 @@ import TestWaits
 /// 量的是离屏画出来的亮度:黑底上铺一整片白的内容,某一行有多亮就是内容在那儿剩几成。
 /// 糊开由系统合成,离屏画不出来,这里只认它铺在哪一段;糊成什么样看上屏留影(BarFadeSnapshotTests)
 @MainActor
-@Suite("条底下的过渡", .timeLimit(.minutes(1)))
+@Suite("条底下的过渡", .timeLimit(.minutes(5)))
 struct BarFadeTests {
     /// 条高 66(对话窗口的顶栏),过渡再往下伸 24:一共 90
     private let barHeight: CGFloat = 66

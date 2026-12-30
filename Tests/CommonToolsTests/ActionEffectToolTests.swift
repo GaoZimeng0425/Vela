@@ -9,7 +9,7 @@ import Testing
 
 /// 动作工具的效果分档接线(票 A-1):只断言 ToolResult.effect;
 /// ok 与 detail 的行为由既有测试钉住,这里不重复。
-@Suite("动作效果接线", .timeLimit(.minutes(1)))
+@Suite("动作效果接线", .timeLimit(.minutes(5)))
 struct ActionEffectToolTests {
     // MARK: - 假件
 

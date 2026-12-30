@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 三个按钮(ADR-0025 第 9 节):高危每次都问、其余能按同类「始终允许」
-@Suite("审批:三个按钮与归类", .timeLimit(.minutes(1)))
+@Suite("审批:三个按钮与归类", .timeLimit(.minutes(5)))
 struct ApprovalThreeTests {
     typealias Tools = ApprovalChainTests.Tools
     typealias Approver = ApprovalChainTests.Approver

@@ -57,7 +57,8 @@ final class TaskFeedBridge {
             worker: card.worker, steps: card.steps.map { step($0, fills: fills) },
             conclusion: card.conclusion, failure: failure(card), journalID: card.journalID,
             dispatchedAt: card.dispatchedAt, endedAt: card.endedAt, round: card.round,
-            roundStepStart: card.steps.count - card.roundSteps.count, dispatchedBy: card.dispatchedBy)
+            roundStepStart: card.steps.count - card.roundSteps.count, dispatchedBy: card.dispatchedBy,
+            todoNumber: card.todoNumber)
     }
 
     /// 等待记录:说完了、在等派出去的回来时记的那一步

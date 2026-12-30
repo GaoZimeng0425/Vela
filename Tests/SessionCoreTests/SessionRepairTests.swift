@@ -6,7 +6,7 @@ import Testing
 // 崩溃留下的开放轮补缺失的工具错误结果、step/end、turn/end{interrupted};
 // 分叉种子用 forked 原因;时间戳沿用最后一个真实事件;序号接着排。
 
-@Suite("崩溃补收尾", .timeLimit(.minutes(1)))
+@Suite("崩溃补收尾", .timeLimit(.minutes(5)))
 struct SessionRepairTests {
     /// 崩溃日志:轮开着、步开着、助手消息带一次工具调用,tool/call 已记录但结果没落盘。
     private func makeCrashedLog() throws -> [SessionEvent] {

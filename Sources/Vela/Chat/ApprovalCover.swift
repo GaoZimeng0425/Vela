@@ -15,6 +15,9 @@ struct ApprovalCoverHookup<V: VoiceInputSource>: ViewModifier {
     let voice: V
     /// 麦克风电平(默认真麦克风),给卡底上的那片光
     var voiceLevel: () -> Float = { AudioLevelMeter.microphone.level }
+    /// 卡挂着时还没读的用户的话(最近一句;nil = 没有):卡上写一行「等这张卡答了再读」。
+    /// 做成闭包是为了只在审批卡真的挂着时才算(ADR-0060:卡只能按掉)
+    let parkedWords: () -> String?
     /// 卡比输入卡片高出多少,收走就是 0:列表末尾照它留空
     @Binding var overhang: CGFloat
     /// 审批来了:从输入卡片弹出的下拉单先收起
@@ -26,7 +29,7 @@ struct ApprovalCoverHookup<V: VoiceInputSource>: ViewModifier {
                 if let approvals, let card, let current = waiting.first {
                     ApprovalCoverLayer(card: card, overhang: $overhang) {
                         ApprovalCover(current: current, othersWaiting: approvals.waitingCount - 1, asker: asker(of: current),
-                                      voice: voice, voiceLevel: voiceLevel, approvals: approvals)
+                                      voice: voice, voiceLevel: voiceLevel, parked: parkedWords(), approvals: approvals)
                             .id(current.requestID) // 换了一张就是一张新卡:滚动位置、「先不接点击」都从头来
                     }
                     .onAppear(perform: closePopups)
@@ -97,6 +100,8 @@ private struct ApprovalCover<V: VoiceInputSource>: View {
     @ObservedObject var voice: V
     /// 麦克风电平(默认真麦克风),给卡底上的那片光
     var voiceLevel: () -> Float = { AudioLevelMeter.microphone.level }
+    /// 卡挂着时还没读的用户的话(最近一句;nil = 没有):非空时出提示行
+    let parked: String?
     let approvals: TaskCardApprover
 
     var body: some View {
@@ -106,6 +111,7 @@ private struct ApprovalCover<V: VoiceInputSource>: View {
                 // 卡比内容高时(输入卡片里草稿有好几行)空的一截落在这儿,按钮照旧贴着卡底
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             GateScopeText(always: current.alwaysScope)
+            if let parked { ParkedWordsNote(text: parked) }
             ApprovalButtons(pending: current, approvals: approvals)
                 .fixedSize(horizontal: false, vertical: true)
                 .modifier(ClickGrace(id: current.requestID))
@@ -139,6 +145,21 @@ private struct ApprovalCover<V: VoiceInputSource>: View {
             // 放卡头不放按钮那一排:最窄的窗口里那一排放不下它;录完撤掉时卡从上面变矮,按钮不挪位
             if voice.phase != .idle { VoiceInputButton(voice: voice) }
         }
+    }
+}
+
+/// 卡挂着时用户又说了话的那行提示(ADR-0060:卡只能按掉,话攒着等卡答完再读):写明他说的没被丢掉,
+/// 只是还没轮到。同一套灰与字号照卡头「还有 N 件在等」;一行放不下截尾,悬停看全说的是什么
+private struct ParkedWordsNote: View {
+    let text: String
+
+    var body: some View {
+        Text("你说的「\(text)」等这张卡答了再读")
+            .font(DesignTokens.Typography.caption)
+            .foregroundStyle(ComposerPopup.detailColor)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .help(text)
     }
 }
 

@@ -6,7 +6,7 @@ import TestWaits
 
 /// 「打开」不能被回车触发:弹出真的弹窗,往里送一下回车
 @MainActor
-@Suite("插件弹窗的确认键", .serialized, .windowTurn, .timeLimit(.minutes(1)))
+@Suite("插件弹窗的确认键", .serialized, .windowTurn, .timeLimit(.minutes(5)))
 struct PluginConfirmKeyTests {
     @MainActor
     private final class Presses { var count = 0 }

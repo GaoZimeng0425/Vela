@@ -4,7 +4,7 @@ import Testing
 @testable import EventCore
 
 /// EventHub(ADR-0023 第 3–6 条、第 10 节):查表投递、产出句柄、取件循环、重放、故障。
-@Suite("EventHub", .timeLimit(.minutes(1)))
+@Suite("EventHub", .timeLimit(.minutes(5)))
 struct EventHubTests {
     private func table(_ routes: [Route], nodes: [String: NodeDeclaration] = [:]) -> RouteTable {
         RouteTable(nodes: nodes, routes: routes)

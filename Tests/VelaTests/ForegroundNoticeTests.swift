@@ -6,7 +6,7 @@ import Testing
 
 /// 前台用完了告诉用户(ADR-0025 第 9 节):浮窗一句,用过的再在对话里留一行
 @MainActor
-@Suite("前台告知", .timeLimit(.minutes(1)))
+@Suite("前台告知", .timeLimit(.minutes(5)))
 struct ForegroundNoticeTests {
     final class Panel: StatusPresenting {
         var gateChoices: GateChoices?

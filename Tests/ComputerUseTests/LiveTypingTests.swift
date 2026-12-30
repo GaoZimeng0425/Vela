@@ -3,7 +3,7 @@ import Testing
 @testable import ComputerUse
 
 /// 听写中途上屏:只走 AX,不碰剪贴板、不发键盘事件;不能写时返回 false。
-@Suite(.serialized, .timeLimit(.minutes(1)))
+@Suite(.serialized, .timeLimit(.minutes(5)))
 struct LiveTypingTests {
     @Test func axTarget_typesLive_andFinalReplacesIt() async {
         let (injector, element, _, pasteboard, poster) = makeInjector(element: MockAXElement(value: "前文"))

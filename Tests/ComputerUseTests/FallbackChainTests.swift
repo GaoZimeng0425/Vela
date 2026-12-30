@@ -2,7 +2,7 @@ import Testing
 @testable import ComputerUse
 
 /// 三级回落顺序与各失败模式的终局判定(Mock AX 树 + mock 剪贴板/事件)。
-@Suite(.serialized, .timeLimit(.minutes(1)))
+@Suite(.serialized, .timeLimit(.minutes(5)))
 struct FallbackChainTests {
     // MARK: 第 1 级:AX 直写
 

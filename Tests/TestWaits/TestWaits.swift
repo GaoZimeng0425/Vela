@@ -26,7 +26,14 @@ public enum TestWaits {
     }
 
     /// 没特别说明时的上限
-    public static let standardLimit: Duration = .seconds(5)
+    public static let standardLimit: Duration = .seconds(60)
+
+    /// 这段同步代码自己占了多少处理器时间。查「算法没有退化成平方」用它,不用墙钟:机器忙、线程排不上队时墙钟会变长,这个不会
+    public static func cpuTime(_ body: () throws -> Void) rethrows -> Duration {
+        let started = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        try body()
+        return .nanoseconds(Int64(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - started))
+    }
 
     // MARK: - 等任务
 

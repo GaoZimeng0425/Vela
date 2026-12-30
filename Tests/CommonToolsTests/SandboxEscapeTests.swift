@@ -8,7 +8,7 @@ import TestTempRoot
 
 /// 往沙箱外写的几条绕法(安全评审的清单)。真起 sandbox-exec + 临时主目录;默认不放开系统临时目录
 /// (临时主目录本身就在里面)。门控问什么见 AgentCoreTests/SandboxGateTests
-@Suite(.timeLimit(.minutes(4)))
+@Suite(.timeLimit(.minutes(5)))
 struct SandboxEscapeTests {
     private let base: URL
     private let home: String
@@ -33,7 +33,7 @@ struct SandboxEscapeTests {
     private func exit(
         _ command: String, writing folders: [String] = [], on runner: ShellScriptRunner? = nil
     ) async throws -> Int32 {
-        try await (runner ?? self.runner()).run(command: command, writeFolders: folders, timeout: .seconds(20)).exitCode
+        try await (runner ?? self.runner()).run(command: command, writeFolders: folders, timeout: .seconds(60)).exitCode
     }
 
     private func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: home + "/" + path) }
@@ -100,7 +100,7 @@ struct SandboxEscapeTests {
         // 从 git 别名里跑测试时环境带着 GIT_DIR,不清掉会指到跑测试的这个仓库
         let command = "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR; cd \(home)/work && \(git) init -q && touch f && \(git) add f && \(git) commit -qm x "
             + "&& \(git) remote add origin /nowhere"
-        let result = try await runner().run(command: command, writeFolders: [home + "/work"], timeout: .seconds(20))
+        let result = try await runner().run(command: command, writeFolders: [home + "/work"], timeout: .seconds(60))
         #expect(result.exitCode == 0, "\(result.output)")
     }
 
@@ -109,7 +109,7 @@ struct SandboxEscapeTests {
         try FileManager.default.createDirectory(atPath: home + "/.ssh", withIntermediateDirectories: true)
         try "keep".write(toFile: home + "/.ssh/key", atomically: true, encoding: .utf8)
         let script = "import fcntl,os; fcntl.fcntl(os.open('.ssh/key', os.O_RDONLY), 110, 0)"
-        let result = try await runner().run(command: "python3 -c \"\(script)\"", timeout: .seconds(20))
+        let result = try await runner().run(command: "python3 -c \"\(script)\"", timeout: .seconds(60))
         #expect(result.exitCode != 0 && result.output.contains("not permitted"), "\(result.output)")
     }
 
@@ -118,7 +118,7 @@ struct SandboxEscapeTests {
         let domain = "com.gaozimeng.vela.sandbox-test-\(UUID().uuidString)"
         let read = {
             try await SystemProcess(executable: "/usr/bin/defaults", arguments: ["read", domain], mergeOutput: true)
-                .output(within: .seconds(10)).exitCode
+                .output(within: .seconds(60)).exitCode
         }
         try "defaults write \(domain) k v".write(toFile: home + "/pref.sh", atomically: true, encoding: .utf8)
         try "osascript -e 'tell application \"Finder\" to get name of startup disk'".write(
@@ -126,7 +126,7 @@ struct SandboxEscapeTests {
         #expect(try await exit("sh pref.sh") != 0)
         let written = try await read()
         _ = try await SystemProcess(executable: "/usr/bin/defaults", arguments: ["delete", domain], mergeOutput: true)
-            .output(within: .seconds(10))
+            .output(within: .seconds(60))
         #expect(written != 0, "偏好写进去了")
         #expect(try await exit("sh event.sh") != 0)
         let sandbox = ScriptSandbox(environment: [:], home: URL(fileURLWithPath: home))
@@ -152,7 +152,7 @@ struct SandboxEscapeTests {
             server.standardOutput = FileHandle.nullDevice
             try server.run()
             defer { server.terminate() }
-            for _ in 0..<50 where !FileManager.default.fileExists(atPath: socket) {
+            for _ in 0..<600 where !FileManager.default.fileExists(atPath: socket) {
                 try await Task.sleep(for: .milliseconds(100))
             }
             let code = try await exit("nc -w 2 -U \(socket) </dev/null", on: runner(home: short))

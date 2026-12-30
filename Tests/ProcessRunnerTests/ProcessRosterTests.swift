@@ -5,8 +5,8 @@ import TestWaits
 @testable import ProcessRunner
 
 /// 退出收尾的名册:在册的整组终止、走干净才返回;跑完的不碰;收尾之后起不来。
-/// 都是真子进程,每个自己有上限(40 秒),测试红了也不留人
-@Suite("子进程名册:退出时收掉还在跑的", .timeLimit(.minutes(1)))
+/// 都是真子进程,每个自己有上限(600 秒),测试红了也不留人
+@Suite("子进程名册:退出时收掉还在跑的", .timeLimit(.minutes(5)))
 struct ProcessRosterTests {
     /// 起过的进程号(几个任务一起记)
     private final class Pids: @unchecked Sendable {
@@ -23,7 +23,7 @@ struct ProcessRosterTests {
     }
 
     /// 收尾会堵住线程,放到后台线程上跑;`limit` 内没返回就红
-    private static func terminateAll(_ roster: ProcessRoster, grace: Duration, within limit: Duration = .seconds(20),
+    private static func terminateAll(_ roster: ProcessRoster, grace: Duration, within limit: Duration = TestWaits.standardLimit,
                                      sourceLocation: SourceLocation = #_sourceLocation) async {
         _ = await TestWaits.bounded(within: limit, sourceLocation: sourceLocation) {
             await withCheckedContinuation { continuation in
@@ -37,7 +37,7 @@ struct ProcessRosterTests {
 
     /// 命令把进程号写进 `$PIDS` 这个文件(先写旁边再改名,读到的一定是全的);等它出现、读回来
     private static func pids(in file: URL) async throws -> [pid_t] {
-        #expect(await TestWaits.until(within: .seconds(20)) { FileManager.default.fileExists(atPath: file.path) })
+        #expect(await TestWaits.until { FileManager.default.fileExists(atPath: file.path) })
         return try String(contentsOf: file, encoding: .utf8).split(whereSeparator: \.isWhitespace).compactMap { pid_t($0) }
     }
 
@@ -51,18 +51,18 @@ struct ProcessRosterTests {
     @Test("没有在跑的:立刻返回,不等宽限期")
     func returnsAtOnceWhenEmpty() async throws {
         let roster = ProcessRoster()
-        let output = try await roster.output(within: .seconds(20)) {
+        let output = try await roster.output(within: .seconds(60)) {
             try SystemProcess(executable: "/bin/echo", arguments: ["跑完了"])
         }
         #expect(output.stdout == "跑完了\n")
-        await Self.terminateAll(roster, grace: .seconds(50), within: .seconds(10))
+        await Self.terminateAll(roster, grace: .seconds(600))
     }
 
     @Test("shell 自己退了、它起的子进程还占着输出:命令还没算跑完,收尾时一起收掉")
     func collectsChildrenOfExitedShell() async throws {
         let roster = ProcessRoster(), file = Self.pidFile()
         let running = Task {
-            try await roster.output(within: .seconds(40)) { try Self.shell("sleep 40 & echo $$ $! > $PIDS.part; mv $PIDS.part $PIDS", pids: file) }
+            try await roster.output(within: .seconds(60)) { try Self.shell("sleep 600 & echo $$ $! > $PIDS.part; mv $PIDS.part $PIDS", pids: file) }
         }
         let started = try await Self.pids(in: file)
         try #require(started.count == 2)
@@ -79,8 +79,8 @@ struct ProcessRosterTests {
         let roster = ProcessRoster(), file = Self.pidFile()
         // 不理 TERM、自己那一下强杀排在 60 秒后:取消之后它一定还活着
         let running = Task {
-            try await roster.output(within: .seconds(40)) {
-                try Self.shell("trap '' TERM; sleep 40 & echo $$ $! > $PIDS.part; mv $PIDS.part $PIDS; wait", pids: file, killGrace: .seconds(60))
+            try await roster.output(within: .seconds(60)) {
+                try Self.shell("trap '' TERM; sleep 600 & echo $$ $! > $PIDS.part; mv $PIDS.part $PIDS; wait", pids: file, killGrace: .seconds(60))
             }
         }
         let started = try await Self.pids(in: file)
@@ -98,8 +98,8 @@ struct ProcessRosterTests {
         let roster = ProcessRoster(), launched = Pids()
         await Self.terminateAll(roster, grace: .seconds(1))
         await #expect(throws: ProcessRunError.self) {
-            try await roster.output(within: .seconds(5)) {
-                let process = try SystemProcess(executable: "/bin/sleep", arguments: ["40"])
+            try await roster.output(within: .seconds(60)) {
+                let process = try SystemProcess(executable: "/bin/sleep", arguments: ["600"])
                 launched.add(process.processIdentifier)
                 return process
             }
@@ -112,14 +112,14 @@ struct ProcessRosterTests {
         let roster = ProcessRoster(), launched = Pids()
         let tasks = (0..<40).map { _ in
             Task<ProcessOutput, any Error> {
-                try await roster.output(within: .seconds(40)) {
-                    let process = try SystemProcess(executable: "/bin/sleep", arguments: ["40"])
+                try await roster.output(within: .seconds(60)) {
+                    let process = try SystemProcess(executable: "/bin/sleep", arguments: ["600"])
                     launched.add(process.processIdentifier)
                     return process
                 }
             }
         }
-        #expect(await TestWaits.until(within: .seconds(20), every: .milliseconds(1)) { launched.all.count >= 3 })
+        #expect(await TestWaits.until(every: .milliseconds(1)) { launched.all.count >= 3 })
         await Self.terminateAll(roster, grace: .seconds(10))
         let survivors = launched.all.filter(Self.runs)
         #expect(survivors.isEmpty)

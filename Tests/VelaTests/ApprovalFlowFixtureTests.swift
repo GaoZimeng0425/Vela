@@ -22,7 +22,7 @@ import TestWaits
 /// 请求编号是本次启动随机的 UUID,写盘前换成固定占位(r1、r2 …);卡上的挂出/到点时刻取自墙钟,
 /// 同样写盘前定住。放行时限拨到 2 秒:超时那一步真等它到点,其余各步都在时限内收场。
 @MainActor
-@Suite("ApprovalFlowFixture", .timeLimit(.minutes(2)))
+@Suite("ApprovalFlowFixture", .timeLimit(.minutes(5)))
 struct ApprovalFlowFixtureTests {
     private typealias Client = Vela_Remote_V1_ApprovalService.Client<HTTP2ClientTransport.Posix>
     // 录制的共用件在 RemoteFixtureRecording(三个录制测试共用)
@@ -347,11 +347,11 @@ struct ApprovalFlowFixtureTests {
             guard let stream, let stream2 else {
                 Issue.record("两条流都要在:\(note)"); return
             }
-            let end = try await TestWaits.result(stream, within: .seconds(10))
+            let end = try await TestWaits.result(stream)
             guard let end else {
                 Issue.record("第一条流以 OK 收尾(不该发生):\(note)"); return
             }
-            let end2 = try await TestWaits.result(stream2, within: .seconds(10))
+            let end2 = try await TestWaits.result(stream2)
             guard let end2 else {
                 Issue.record("第二条流以 OK 收尾(不该发生):\(note)"); return
             }

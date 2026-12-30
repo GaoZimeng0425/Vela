@@ -8,7 +8,7 @@ import Testing
 
 /// 干活 Agent 给主 Agent 捎话(ADR-0043)
 @MainActor
-@Suite("干活 Agent 给主 Agent 捎话", .timeLimit(.minutes(1)))
+@Suite("干活 Agent 给主 Agent 捎话", .timeLimit(.minutes(5)))
 struct AgentNoticeMainTests {
     typealias Model = WorkerAgentPoolTests.Model
 

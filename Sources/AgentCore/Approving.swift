@@ -10,7 +10,7 @@ public enum Approval: Sendable, Equatable {
     case allowed
     /// 始终允许:写进清单,以后同类都不再问
     case always
-    /// 用户说了新的话,撤下:这个调用没有执行,这一轮不停
+    /// 挂卡之前插队格里已有没读的用户的话:不挂卡,这个调用没有执行,这一轮不停,接着读新话(卡挂出来之后不再因新话撤下,ADR-0060)
     case withdrawn
     /// 超时或运行被停,不算拒绝
     case expired

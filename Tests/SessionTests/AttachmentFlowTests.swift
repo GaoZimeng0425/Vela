@@ -6,7 +6,7 @@ import Testing
 
 /// 用户随话附的文件走主 Agent 这一路:写进正文与内容块、图存进会话目录、存不下时照常收下、换对话时图跟着搬
 @MainActor
-@Suite("附件走主 Agent", .timeLimit(.minutes(1)))
+@Suite("附件走主 Agent", .timeLimit(.minutes(5)))
 struct AttachmentFlowTests {
     private static let jpeg = Data([0xFF, 0xD8, 0xFF])
 

@@ -1,12 +1,13 @@
 import AgentCore
 import Foundation
 import Testing
+import TestWaits
 @testable import Session
 @testable import Vela
 
 /// 卡上写的家谱那几句(ADR-0044)
 @MainActor
-@Suite("卡上的家谱", .timeLimit(.minutes(1)))
+@Suite("卡上的家谱", .timeLimit(.minutes(5)))
 struct TaskKinshipTests {
     private typealias Entry = ChatFeed.TaskEntry
 
@@ -64,8 +65,7 @@ struct TaskKinshipTests {
         #expect(stacked.unicodeScalars.count <= 6 && stacked.hasSuffix("b"))
         let huge = entry("a", String(repeating: "长", count: 100_000))
         #expect(TaskKinship.fullName(huge).count == 500 && TaskKinship.name(huge).count == TaskKinship.nameLimit)
-        let clock = ContinuousClock()
-        let spent = clock.measure { for _ in 0..<100 { _ = TaskKinship.name(huge) } }
+        let spent = TestWaits.cpuTime { for _ in 0..<100 { _ = TaskKinship.name(huge) } }
         print("十万字说明取 100 次名字:\(spent)")
         #expect(spent < .seconds(1))
     }

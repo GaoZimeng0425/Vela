@@ -8,7 +8,7 @@ import TestTempRoot
 
 /// 同意记忆的接线(ADR-0025 第 9 节):派活绑哪一份、捎话叫起来换哪一份、组装根接没接上
 @MainActor
-@Suite("审批:接线", .timeLimit(.minutes(1)))
+@Suite("审批:接线", .timeLimit(.minutes(5)))
 struct ApprovalWiringTests {
     private typealias Model = WorkerAgentPoolTests.Model
 

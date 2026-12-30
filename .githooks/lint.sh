@@ -63,7 +63,7 @@ vela_format() {
 # 代价是多拷一遍本次提交的文件;白名单里都是单文件规则,看不到别的文件不影响结果。
 # 在子 shell 里跑,临时目录随子 shell 退出删掉。
 vela_swift_staged() (
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/vela-lint.XXXXXX") || exit 1
+  tmp=$(vela_mktemp "$1" vela-lint -d) || exit 1
   trap 'rm -rf "$tmp"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM HUP
@@ -99,7 +99,7 @@ vela_swift_staged() (
 # vela_swift_branch <worktree> <base>:分支改过 .swift 就查改过的那些;
 # 改过某个工具的配置,那个工具就查全部。该查而没装工具算没过。
 vela_swift_branch() (
-  list=$(mktemp "${TMPDIR:-/tmp}/vela-lint.XXXXXX") || exit 1
+  list=$(vela_mktemp "$1" vela-lint) || exit 1
   trap 'rm -f "$list"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM HUP
@@ -171,7 +171,7 @@ vela_spotless_fix() {
 # vela_kotlin_staged <worktree>:只查排版(热启动约一秒)。同 Swift,查暂存内容:把构建
 # 脚本与要提交的 Kotlin 文件导出到临时目录,在那里跑 Spotless,没改的文件不在里面。
 vela_kotlin_staged() (
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/vela-lint.XXXXXX") || exit 1
+  tmp=$(vela_mktemp "$1" vela-lint -d) || exit 1
   trap 'rm -rf "$tmp"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM HUP

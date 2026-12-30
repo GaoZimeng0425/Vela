@@ -3,6 +3,7 @@ import CommonTools
 import Foundation
 import SecretVault
 import Testing
+import TestTempRoot
 import WebAccess
 @testable import Vela
 
@@ -10,7 +11,7 @@ import WebAccess
 struct WebSettingsTests {
     @Test("默认能用;换成 Exa 要先填 key,填了下一次就有,删了又没有")
     func switching() throws {
-        let name = "vela.test.web.\(UUID().uuidString)"
+        let name = TestTempRoot.suiteName("web")
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let settings = WebSettings(defaults: defaults, keychain: MemoryKeychain())

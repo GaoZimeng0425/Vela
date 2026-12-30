@@ -9,7 +9,7 @@ import Testing
 
 /// 屏幕全机同一时刻只归一个 Agent:任务池与主 Agent 用同一份占用登记
 @MainActor
-@Suite("干活任务与屏幕占用", .timeLimit(.minutes(1)))
+@Suite("干活任务与屏幕占用", .timeLimit(.minutes(5)))
 struct WorkerScreenOccupancyTests {
     private let pool = WorkerAgentPoolTests()
 

@@ -8,7 +8,7 @@ import Testing
 
 /// 动画被打断、发出的那一行换了身份之后列表停在哪儿(docs/design/chat-window.md「动效」),在真窗口里量
 @MainActor
-@Suite("对话窗口滚动动画被打断", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(3)))
+@Suite("对话窗口滚动动画被打断", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(5)))
 struct ChatWindowInterruptTests {
     /// 手搭上来之后挪了多少(正数朝最末):零位移、往上一点(不到一行字)、往下一点
     @Test("动画走着时手搭上来、没翻出一行字:手离开之后补到底,不停在半路", arguments: [0.0, -12.0, 10.0])

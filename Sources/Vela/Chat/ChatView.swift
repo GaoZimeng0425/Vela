@@ -58,10 +58,11 @@ struct ChatView: View {
         .environment(\.attachmentGallery, gallery)
         .modifier(ComposerSelectorHookup(menu: $selectorMenu, permissions: permissions, modelInfo: modelInfo, input: input))
         .modifier(ComposerMenuHookup(model: composerMenu, permissionMenuOpen: permissions.map { _ in $selectorMenu.open.isOpen(.permission) }))
-        .modifier(ApprovalCoverHookup(approvals: taskActions.approvals, tasks: feed.tasks, voice: voice, overhang: $coverOverhang) {
-            composerMenu?.close()
-            selectorMenu.open = nil
-        })
+        .modifier(ApprovalCoverHookup(approvals: taskActions.approvals, tasks: feed.tasks, voice: voice,
+                                      parkedWords: { parkedWords() }, overhang: $coverOverhang) {
+                composerMenu?.close()
+                selectorMenu.open = nil
+            })
         .overlay {
             if input.isDropTargeted { DropHint().transition(.opacity) }
         }
@@ -73,6 +74,17 @@ struct ChatView: View {
         .frame(minWidth: 360, minHeight: 360)
         .ignoresSafeArea() // 内容铺进隐藏的标题栏区域,卡片顶边贴窗口顶边
         // 计时归共享对象(TurnClockMonitor)管:它订阅列表自己 track,这里只读;窗口不开也照常量
+    }
+
+    /// 卡挂着时还没读的用户的话(最近一句),给审批卡的提示行(ADR-0060:卡只能按掉):从消息列表倒着找
+    /// 第一条还标着「待处理」的用户的话,没有就 nil。包成闭包传给 ApprovalCoverHookup——
+    /// 只在审批卡真的挂着时才算,不在 body 每次刷新都遍历消息
+    private func parkedWords() -> String? {
+        for message in feed.messages.reversed() {
+            guard message.mark == .pending, case .user(let text, _) = message.kind else { continue }
+            return text
+        }
+        return nil
     }
 
     // MARK: - 顶部身份栏

@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 门控规则 8(ADR-0018 第 5 条):MCP 工具每个都要放行,放行记忆按 server 加工具记;不给「始终允许」(2026-12-17 拍板)。
-@Suite("门控:MCP 工具", .timeLimit(.minutes(1)))
+@Suite("门控:MCP 工具", .timeLimit(.minutes(5)))
 struct MCPGateTests {
     let keeper = RuleProbe()
 

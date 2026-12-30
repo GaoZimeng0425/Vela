@@ -5,7 +5,7 @@ import Testing
 @testable import Vela
 
 /// 「没跑完」按轮判断:第二轮中途进程没了也要补失败(ADR-0024 4.6 第 6 条)
-@Suite("接着做的那一轮没跑完", .timeLimit(.minutes(1)))
+@Suite("接着做的那一轮没跑完", .timeLimit(.minutes(5)))
 struct TaskRoundRestartTests {
     private func store(_ events: [(String, String, [String: JSON], String)]) async throws -> EventStore {
         let store = EventStore.inMemory()

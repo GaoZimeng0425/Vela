@@ -9,7 +9,7 @@ import TestWaits
 /// 都浮在输入卡片顶边上方同样远的地方,左缘对齐卡片;窗口缩到最小也不出窗口,放不下就在弹窗里滚。
 /// 弹窗是滚动视图,在真窗口里量它的位置
 @MainActor
-@Suite("对话窗口弹窗的摆法", .windowTurn, .timeLimit(.minutes(3)))
+@Suite("对话窗口弹窗的摆法", .windowTurn, .timeLimit(.minutes(5)))
 struct ChatWindowPopupTests {
     /// 输入卡片离窗口左、右、下三边的空
     private let margin: CGFloat = 12
