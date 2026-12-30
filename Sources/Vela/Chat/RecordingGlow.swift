@@ -183,9 +183,9 @@ struct RecordingGlowCanvas: View {
     static func shader(time: Date, energy: Float, additive: Bool) -> Shader {
         let args = arguments(at: time, energy: energy, inks: SurfaceColors.recordingGlow, additive: additive)
         // 变参的数组展开(args…)这套编译器不收,只能按下标逐个传;个数由 arguments 定死,这里是 2 + 5 × 2 个
-        library.recordingGlow(args[0], args[1], args[2], args[3], args[4],
-                              args[5], args[6], args[7], args[8], args[9],
-                              args[10], args[11], args[12], args[13], args[14])
+        return library.recordingGlow(args[0], args[1], args[2], args[3], args[4],
+                                     args[5], args[6], args[7], args[8], args[9],
+                                     args[10], args[11], args[12], args[13], args[14])
     }
 
     /// 一帧变成着色器的参数,顺序照 RecordingGlow.metal 的形参:先画布边界(SwiftUI 填)与发亮与否,
