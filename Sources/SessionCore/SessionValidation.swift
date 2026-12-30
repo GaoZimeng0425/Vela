@@ -8,9 +8,9 @@ import Foundation
 // 在 Swift 里改成这些函数的运行时校验,追加与种子/恢复两条路都跑。
 
 /// surface 事件载荷里,模型可见消息的公共检查(五种产消息事件)。
-/// // DSH core/session/src/validation.ts:289-339
+/// // DSH core/session/src/validation.ts:290-340
 public func assertMessageEventShape(_ event: SessionEvent, subject: String) throws {
-    // 角色与事件的类型绑死、来源的种类与角色绑死(validation.ts:303-306、317-335):TS 里由字面量类型钉住;
+    // 角色与事件的类型绑死、来源的种类与角色绑死(validation.ts:305-308、318-336):TS 里由字面量类型钉住;
     // Swift 的 role 与 kind 存的是普通字符串,解码进来的外来值要在这里复核——否则一条 user/message
     // 能带着 role:"assistant" 进日志,再经消息层编码时被悄悄改写。
     func requireRole(_ actual: String, _ expected: String) throws {
@@ -61,7 +61,7 @@ public func assertMessageEventShape(_ event: SessionEvent, subject: String) thro
         message = .tool(d.message)
     default: return
     }
-    // 图片块的 offloaded 是只写 true 的标记(DSH llm/llm/src/types.ts:497 `offloaded?: true`)。
+    // 图片块的 offloaded 是只写 true 的标记(DSH llm/llm/src/types.ts:507 `offloaded?: true`)。
     for block in message.content {
         if case .image(let image) = block, let offloaded = image.offloaded, !offloaded {
             throw SessionError.invalidPayload("\(subject) has an invalid offloaded image marker")
@@ -97,7 +97,7 @@ public func assertMessageEventShape(_ event: SessionEvent, subject: String) thro
 /// system 来源的段归属校验:complete/reset 标记只许 true;有 reset 必须带 sections;
 /// 带 sections 时内容必须全是文本块;段名唯一非空;active 段的 contentIndex 与 noticeIndex
 /// 都要落在内容范围内且两两不重。
-/// // DSH core/session/src/validation.ts:225-281
+/// // DSH core/session/src/validation.ts:226-282
 func assertSystemSectionMetadata(_ source: SystemPromptMessageSource, content: [ContentBlock], subject: String) throws {
     if let complete = source.complete, complete != true {
         throw SessionError.invalidPayload("\(subject) has invalid complete system prompt marker")
@@ -184,7 +184,7 @@ public func validateSessionEventData(_ event: SessionEvent, subject: String) thr
         if let defaults = data.header.adapterDefaults, defaults.isEmpty {
             throw SessionError.invalidPayload("\(subject) must omit empty adapterDefaults")
         }
-    // header.system 是退役字段(types.ts:268-271):EpochHeader 没有这个字段,类型已挡。
+    // header.system 是退役字段(types.ts:249-252):EpochHeader 没有这个字段,类型已挡。
     default:
         break
     }
@@ -193,8 +193,8 @@ public func validateSessionEventData(_ event: SessionEvent, subject: String) thr
         throw SessionError.invalidPayload("\(subject) error requires message.isError === true")
     }
     // 只写 true 的标记:出现即必须为 true。TS 里这些字段的类型是字面量 `true`;Swift 存成 `Bool?`,
-    // 调用方传 false 或解码进来 false 都要在运行时拒(DSH core/session/src/types.ts:368、414、447,
-    // validation.ts:164-171)。不拒的后果不只形状:同一条事件追加时放行、做种子(分叉、恢复)时被拒,
+    // 调用方传 false 或解码进来 false 都要在运行时拒(DSH core/session/src/types.ts:331、395、428,
+    // validation.ts:165-172)。不拒的后果不只形状:同一条事件追加时放行、做种子(分叉、恢复)时被拒,
     // 子会话的构造直接抛错。
     func requireTrueIfPresent(_ value: Bool?, _ marker: String) throws {
         if let value, !value {
@@ -219,7 +219,7 @@ public func validateSessionEventData(_ event: SessionEvent, subject: String) thr
         }
     case .compactionSummary(let data):
         try requireTrueIfPresent(data.llmStreamCall, "llmStreamCall")
-        // 标了 llmStreamCall 的摘要必带完整的提供方输出(DSH compaction/compaction/src/types.ts:53-67 的和类型)。
+        // 标了 llmStreamCall 的摘要必带完整的提供方输出(DSH compaction/compaction/src/types.ts:74-88 的和类型)。
         if data.llmStreamCall == true, data.rawOutput == nil {
             throw SessionError.invalidPayload("\(subject) marked llmStreamCall requires rawOutput")
         }
@@ -237,7 +237,7 @@ private func rejectToolChangeBlocks(in content: [ContentBlock], subject: String)
 }
 
 /// 种子/恢复边界的「当前 LLM 形状」校验:拒绝旧式请求头与畸形结算字段。
-/// // DSH core/session/src/validation.ts:137-208
+/// // DSH core/session/src/validation.ts:138-209
 func assertCurrentLlmShape(_ event: SessionEvent, index: Int) throws {
     let subject = "seed \(event.type) at index \(index)"
     switch event.data {

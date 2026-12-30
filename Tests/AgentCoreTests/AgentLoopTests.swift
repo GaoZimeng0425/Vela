@@ -47,6 +47,19 @@ struct AgentLoopTests {
         }
     }
 
+    /// 接口回报了用量与结束原因的流(文字 → 用量 → 结束原因 → 完成)
+    struct ReportingModel: LanguageModel {
+        func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+            AsyncThrowingStream { continuation in
+                continuation.yield(.textDelta("写了一半"))
+                continuation.yield(.usage(TokenUsage(input: 12, output: 4)))
+                continuation.yield(.finished(.length))
+                continuation.yield(.done(AssistantMessage(text: "写了一半")))
+                continuation.finish()
+            }
+        }
+    }
+
     final class RecordingTools: ToolExecuting, @unchecked Sendable {
         private let lock = NSLock()
         private var calls: [ToolCall] = []
@@ -96,6 +109,26 @@ struct AgentLoopTests {
         #expect(!outcome.hitStepLimit)
         #expect(tools.executed.isEmpty)
         #expect(sensor.count == 1)
+    }
+
+    @Test("逐字流的结束块与用量块照 DSH 的线上形状(ADR-0033 第 13 节)")
+    func streamRecordsFinishAndUsage() async throws {
+        let session = try makeSession()
+        _ = try await loop(ReportingModel(), RecordingTools(), CountingSensor()).run(session, opening: Self.opening)
+        let reply = try #require(session.snapshotEvents().last { if case .assistantMessage = $0.data { return true } else { return false } })
+        guard case .assistantMessage(let data) = reply.data else { return }
+        let chunks = data.stream.compactMap { record -> JSONValue? in
+            if case .chunk(_, let chunk) = record { return chunk }
+            return nil
+        }
+        // 结束块带原因:输出被截断写成 DSH 的 max-tokens;用量块带用量(DSH 的键名,合计是输入加输出)
+        let finish = try #require(chunks.first { $0["type"] == .string("finish") })
+        #expect(finish["reason"] == .object(["kind": .string("max-tokens")]))
+        let usage = try #require(chunks.first { $0["type"] == .string("usage") })
+        let reported = SessionCore.TokenUsage(inputTokens: 12, outputTokens: 4, totalTokens: 16)
+        #expect(usage["usage"] == .object(["inputTokens": .number(12), "outputTokens": .number(4), "totalTokens": .number(16)]))
+        // 回复上的用量照旧记一份
+        #expect(data.usage == reported)
     }
 
     @Test("多步:每轮重采观察,工具结果按 callID 回喂,最后收口")

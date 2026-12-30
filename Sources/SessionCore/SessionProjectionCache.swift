@@ -9,7 +9,7 @@ import Foundation
 // 同一份内存状态:落盘成功之后才改内存表(写链先落盘、后动内存,index.ts 文件头),所以读
 // 绝不会看到盘上有而内存没有的值。每条写路径都是 fail-soft:丢一次写只让下次冷读多折一段。
 // 三个强制写点照 DSH:建会话、`turn/end`、会话处置;其间由条数阈值与间隔窗口节流
-// (index.ts:69-86 的两个节流参数是部署选择,这里给构造参数,出厂组合的值是 200 条 / 5000 毫秒,
+// (index.ts:59-76 的两个节流参数是部署选择,这里给构造参数,出厂组合的值是 200 条 / 5000 毫秒,
 // 见 README.zh.md 的最小配置)。写失败照 DSH 交警告口子(logger.warn 的对应物),事件路径无恙。
 // 与 DSH 的语言差异(详见各处注释):
 // - DSH 的存储域带着内存表,读是零 I/O 的;这里把「打开时 loadAll + 写成功后改内存」的语义
@@ -23,7 +23,7 @@ import Foundation
 
 // MARK: - 文档形状(spec.ts 逐键)
 
-/// 文档里的一行(DSH `checkpointRow`,spec.ts:29-34):单元内部状态(纯 JSON)、折到的最后
+/// 文档里的一行(DSH `checkpointRow`,spec.ts:15-21):单元内部状态(纯 JSON)、折到的最后
 /// 一条事件序号(空日志 -1,裸数字)、产出的 stateVersion。行绝不是权威:`seq` 说它多旧,
 /// `ver` 与活单元的 stateVersion 不一致时读的一方丢掉它,从不迁移。
 public struct ProjectionCacheRow: Sendable, Equatable, Codable {
@@ -41,10 +41,10 @@ public struct ProjectionCacheRow: Sendable, Equatable, Codable {
     }
 }
 
-/// 记录绑定的日志身份(DSH `checkpointIdentity`,spec.ts:52-58):会话 id 只是一个槽位,不是
+/// 记录绑定的日志身份(DSH `checkpointIdentity`,spec.ts:61-67):会话 id 只是一个槽位,不是
 /// 一条生命周期——删除后重建的 id、或缓存活着而存储根被换掉,都不能让旧记录给从无关日志折出的
 /// 状态垫底。可选字段是给「先于这些字段存在的准入记录」留的:缺 `formatVersion` 永远不可用
-/// (证明不了折叠语义);缺血统字段在读的一方按未分叉解读(spec.ts:36-51)。
+/// (证明不了折叠语义);缺血统字段在读的一方按未分叉解读(spec.ts:45-60)。
 public struct ProjectionCacheIdentity: Sendable, Equatable, Codable {
     /// 折这份记录时的会话格式代(`SessionHeader.version`)。
     public var formatVersion: Int?
@@ -70,7 +70,7 @@ public struct ProjectionCacheIdentity: Sendable, Equatable, Codable {
     }
 }
 
-/// 一场会话的存量记录(DSH `checkpointRecord`,spec.ts:69-75):日志身份加按投影键索引的
+/// 一场会话的存量记录(DSH `checkpointRecord`,spec.ts:78-84):日志身份加按投影键索引的
 /// 检查点行。每次写整份替换(整值纪律——登记处的检查点永远是完整的每会话切口)。
 public struct ProjectionCacheRecord: Sendable, Equatable, Codable {
     public var identity: ProjectionCacheIdentity
@@ -81,7 +81,7 @@ public struct ProjectionCacheRecord: Sendable, Equatable, Codable {
         self.rows = rows
     }
 
-    /// zod 模式的值域(Int 已是安全整数,只剩非负与 -1 下限;spec.ts:30-31、53、57)。
+    /// zod 模式的值域(Int 已是安全整数,只剩非负与 -1 下限;spec.ts:27-28、62-66)。
     func isValid() -> Bool {
         guard identity.createdAt >= 0,
               identity.formatVersion.map({ $0 >= 0 }) ?? true,
@@ -91,7 +91,7 @@ public struct ProjectionCacheRecord: Sendable, Equatable, Codable {
     }
 }
 
-/// 盘上的一份文档(json 后端 `serializeRecord` 的包装,format.ts:93-102)。
+/// 盘上的一份文档(json 后端 `serializeRecord` 的包装,format.ts:92-103)。
 struct ProjectionCacheDocument: Sendable, Equatable, Codable {
     var version: Int
     var record: ProjectionCacheRecord
@@ -130,12 +130,12 @@ public struct ProjectionCacheWallClock: ProjectionCacheClock {
 
 // MARK: - 缓存服务
 
-/// 持久化的投影缓存(DSH `SessionProjectionCache` 服务,index.ts:105-403):构造时打开目录、
+/// 持久化的投影缓存(DSH `SessionProjectionCache` 服务,index.ts:109-317):构造时打开目录、
 /// 装载存量记录、接上 store 的三条线(建会话、每条事件、会话处置),读一律走内存表(零盘读),
 /// 写走串行写链(先落盘、后改内存)。每个公开类型都是 Sendable。
 public final class SessionProjectionCache: Sendable {
     /// 文档格式的版本戳:与 Vela 会话日志的第一版对齐取 1。过期版本戳的文档读作不存在,
-    /// 从不迁移(DSH 域的 version + per-record 版本门,spec.ts:100-107)。
+    /// 从不迁移(DSH 域的 version + per-record 版本门,spec.ts:110-117)。
     private static let documentVersion = 1
 
     private let registry: SessionProjectionRegistry
@@ -151,14 +151,14 @@ public final class SessionProjectionCache: Sendable {
     /// 去调日志、登记处或 store 的方法(要用的先在锁外取好),避免与热驱动互相等锁。
     private let lock = NSLock()
     private nonisolated(unsafe) var records: [SessionId: ProjectionCacheRecord]
-    /// 按会话对象存(DSH 的 `Map<Session, DirtyState>`,index.ts:111):同 id 移除后重建的新会话
+    /// 按会话对象存(DSH 的 `Map<Session, DirtyState>`,index.ts:115):同 id 移除后重建的新会话
     /// 与旧会话的收尾写各记各的,旧会话晚到的写不会清掉新会话的计数与计时器。
     private nonisolated(unsafe) var dirty: [ObjectIdentifier: DirtyState] = [:]
     private nonisolated(unsafe) var warningHandler: (@Sendable (String) -> Void)?
     /// 缓存行值自由文本的抹除器(构造参数);nil 原样
     private let textRedactor: (@Sendable (String) -> String)?
 
-    /// 每会话的写 behind 簿记(只给活会话;处置时清掉;DSH DirtyState,index.ts:89-94)。
+    /// 每会话的写 behind 簿记(只给活会话;处置时清掉;DSH DirtyState,index.ts:93-98)。
     private struct DirtyState {
         /// 这份簿记属于哪个会话对象;地址被别的新对象复用时算没有。
         weak var session: SessionLog?
@@ -211,17 +211,17 @@ public final class SessionProjectionCache: Sendable {
             warning(message)
         }
 
-        // 建会话是第一个强制点(index.ts:333-340):从不开口的会话(分叉的孩子带着祖先派生的
+        // 建会话是第一个强制点(index.ts:247-254):从不开口的会话(分叉的孩子带着祖先派生的
         // 种子值,比如标题)也要有第一行,否则崩溃或被 store 留活着的分叉,种子值在冷列表上读不到。
         _ = store.addCreationHandler { [weak self] session in
             self?.scheduleFlush(session, trigger: "create")
         }
         // 每条已提交事件推进脏计数;turn/end 是强制点(多数读想要的那份耐久值是轮终值),
-        // 条数与间隔节流轮内的流(index.ts:312-318)。
+        // 条数与间隔节流轮内的流(index.ts:226-232)。
         _ = store.addEventObserver { [weak self] session, event in
             self?.noteEvent(session, event)
         }
-        // 处置是最后一个强制点(live-to-cold,index.ts:342-350):最后一次落盘后清掉脏簿记。
+        // 处置是最后一个强制点(live-to-cold,index.ts:256-264):最后一次落盘后清掉脏簿记。
         _ = store.addDisposalHandler { [weak self] session in
             guard let self else { return }
             self.scheduleFlush(session, trigger: "detach")
@@ -237,10 +237,11 @@ public final class SessionProjectionCache: Sendable {
 
     // MARK: - 读(全部走内存表,零盘读)
 
-    /// 零 I/O 的列举读(DSH `cachedSnapshot`,index.ts:162-170):只凭会话头对身份——列举面
+    /// 零 I/O 的列举读(DSH `getProjectionsFromCache`,session-projection/index.ts:628-647):只凭会话头对身份——列举面
     /// 拿到的身份就是头能作证的那份(格式代 + createdAt + cwd + isSeeded),不含继承切点:同一
     /// 格式代内切点在分叉时写死,区分不了其他字段区分不了的生命周期,而视图从不播种折叠
-    /// (index.ts:143-160)。`asOfSeq` 是被服务各行里最低的水位;没有任何可用行时 nil。
+    /// (index.ts:147-157)。`asOfSeq` 是被服务各行里最低的水位;没有任何可用行时 nil(DSH 的这条规矩在
+    /// session-data/state.ts:296-312 的 `decodeCheckpoint`)。
     public func cachedSnapshot(_ meta: SessionHeader, keys: Set<String>? = nil) -> ProjectionSnapshot? {
         let expected = Self.lifecycleIdentityOf(meta)
         guard let record = lock.withLock({ records[meta.id] }),
@@ -248,10 +249,10 @@ public final class SessionProjectionCache: Sendable {
         return viewRecord(record, id: meta.id, keys: keys)
     }
 
-    /// 把选中的行折成一个绑在最低服务水位上的块(DSH `viewRecord`,index.ts:201-212):
+    /// 把选中的行折成一个绑在最低服务水位上的块(DSH `getProjectionsFromCache` 里折行的那段,session-projection/index.ts:633-646):
     /// 版本与模式都过得去的键才进块;水位是这份存量记录自己的位置。视图函数自己抛错
-    /// (程序错误)时兜成「无可用行」并发警告——DSH 在这里把异常一路抛给列举的调用方
-    /// (index.ts:675-681 的 `viewSchema.parse` 没有 try);缓存不是权威,错误仍会在登记处的
+    /// (程序错误)时兜成「无可用行」并发警告——DSH 算视图时不兜(index.ts:661-700:
+    /// `viewSchema.parse` 的失败只在 finally 里先把已收集的变更发出去,然后照抛);缓存不是权威,错误仍会在登记处的
     /// 权威读路径上冒出来,这里不让列举读因为一份派生数据而失败。
     private func viewRecord(_ record: ProjectionCacheRecord,
                             id: SessionId,
@@ -271,14 +272,14 @@ public final class SessionProjectionCache: Sendable {
         return ProjectionSnapshot(asOfSeq: asOfSeq, values: values)
     }
 
-    /// 冷读(DSH `coldSnapshot`,index.ts:274-307 的读法):身份核对过的缓存行垫底,从
+    /// 冷读(DSH 的 `restoreFromCheckpoint`,session-data/state.ts:316-345,同一个读法):身份核对过的缓存行垫底,从
     /// `restoreFloor` 给的起点读存档日志的尾部接着折——「缓存状态 + 尾部重放 + view」的那一条
     /// 读配方(session-projection README 的 read recipe)。缓存从不自己读日志:`readTail(from)`
     /// 由调用方供给,必须返回从 seq `from` 起、连续的事件切片。刷新出的检查点写回(fail-soft、
     /// fire-and-forget),第一次冷读造出行、以后的冷读有行可垫。日志缩水到行水位之下(排空有遗漏、
     /// 存量日志被截短)时行不可用,登记处在 `baseSeq > 0` 下抛错:这里从头整段重读一遍——行可用性
     /// 在整段日志上逐行判定,越过日志尾的行丢弃、该单元从初态整段重折,这正是 DSH 恒以整段日志
-    /// 冷读的语义(index.ts:288-307,它的注释把这条叫作 anchored floor 兜住的预期情形);回写照常,
+    /// 冷读的语义(session-data/state.ts:318-327,它的注释把这条叫作 anchored floor 兜住的预期情形);回写照常,
     /// 领先的坏行就此自愈。
     public func coldSnapshot(meta: SessionHeader,
                              inheritedEventCount: SessionLogOffset,
@@ -302,14 +303,14 @@ public final class SessionProjectionCache: Sendable {
             do {
                 try await put(id, identity: identity, rows: writeBack)
             } catch {
-                // DSH index.ts:301-305:写回失败只发警告,缓存保持陈旧,下次冷读多折一段。
+                // DSH index.ts:284-291:写回失败只发警告,缓存保持陈旧,下次冷读多折一段。
                 warning("session projection cache: cold-read write-back for \"\(id)\" failed (cache stays stale): \(error)")
             }
         }
         return restored.snapshot
     }
 
-    /// 给备好的会话装投影格,不再读一次持久化(DSH `hydratePrepared`,index.ts:215-246):
+    /// 给备好的会话装投影格,不再读一次持久化(DSH 的 `restoreFromCheckpoint`,session-data/state.ts:316-345):
     /// 身份核对过的行垫底,供给的精确日志把每个单元推到观测切口;行坏了从精确日志重折——
     /// 缓存行是一次性的派生数据,陈旧的模式不能让有效的会话读不出来。逻辑观测里可能含还没
     /// 落盘的恢复事件,所以这里不写检查点。
@@ -326,7 +327,7 @@ public final class SessionProjectionCache: Sendable {
         }
     }
 
-    /// 身份核对通过的存量记录;不匹配(或没有)当不存在(DSH `recordFor`,index.ts:125-141)。
+    /// 身份核对通过的存量记录;不匹配(或没有)当不存在(DSH `recordFor`,index.ts:129-145)。
     private func recordFor(_ id: SessionId, expected: ProjectionCacheIdentity) -> ProjectionCacheRecord? {
         guard let record = lock.withLock({ records[id] }) else { return nil }
         return Self.identityMatches(record.identity, expected) ? record : nil
@@ -334,7 +335,7 @@ public final class SessionProjectionCache: Sendable {
 
     // MARK: - 写
 
-    /// 立刻给一场活会话落一次检查点(DSH `write`,index.ts:249-273)。不是 fail-soft——
+    /// 立刻给一场活会话落一次检查点(DSH `write`,index.ts:186-222)。不是 fail-soft——
     /// fail-soft 的路径(`flushSoft`)自己兜住。切口在本调用里现取(状态是活引用,取的就是
     /// 此刻的完整切口),然后:
     /// 1. 清脏簿记(写已在路上,排着的重复写没有意义);
@@ -350,7 +351,7 @@ public final class SessionProjectionCache: Sendable {
         try await put(session.id, identity: identityOf(session.header, session.inheritedEventCount), rows: rows)
     }
 
-    /// 一次 fail-soft 的落盘(DSH `flushSoft`,index.ts:365-376):失败只发警告,缓存保持
+    /// 一次 fail-soft 的落盘(DSH `flushSoft`,index.ts:279-290):失败只发警告,缓存保持
     /// 陈旧,下一次写自愈;错误绝不沿事件路径上抛。
     private func flushSoft(_ session: SessionLog, trigger: String) async {
         do {
@@ -369,7 +370,7 @@ public final class SessionProjectionCache: Sendable {
         }
     }
 
-    /// 清一场会话的脏簿记(DSH `markClean`,index.ts:378-387):它的检查点正在写,计数归零、
+    /// 清一场会话的脏簿记(DSH `markClean`,index.ts:292-301):它的检查点正在写,计数归零、
     /// 已武装的间隔计时器撤掉。只动这个会话对象自己的簿记。
     private func markClean(_ session: SessionLog) {
         lock.withLock {
@@ -428,7 +429,7 @@ public final class SessionProjectionCache: Sendable {
         }
     }
 
-    /// 整份替换一场会话的存量记录(DSH `put`,index.ts:389-396):经写链先落盘、后改内存。
+    /// 整份替换一场会话的存量记录(DSH `put`,index.ts:303-310):经写链先落盘、后改内存。
     /// 行进文档前已是无损 JSON(登记处的检查点把状态编码成 JSONValue,做不到当场抛)。
     private func put(_ id: SessionId, identity: ProjectionCacheIdentity, rows: ProjectionCheckpoint) async throws {
         // 缓存文档与日志同一套抹除(ADR-0033 第 12 节):折好的状态里的自由文本按键名替换;
@@ -478,9 +479,9 @@ public final class SessionProjectionCache: Sendable {
 
     /// 打开时把存量文档全部装进内存表(per-record-unit.ts 的 `loadAll`:目录就是状态,坏掉或
     /// 过期的文档读作不存在,一份牵连不了别的)。键必须路径安全(`[a-zA-Z0-9_-]+`,
-    /// per-record-unit.ts:40);未接受的版本戳丢弃不迁移(format.ts parseRecord 的合同);
+    /// per-record-unit.ts:19);未接受的版本戳丢弃不迁移(format.ts parseRecord 的合同);
     /// 结构过不了模式校验的记录挪到 `<id>.json.bak.<时间戳>` 之外、发警告,本场会话按未缓存
-    /// 服务——冷读会重建并重写(spec.ts:94-98 的 backup-and-skip)。
+    /// 服务——冷读会重建并重写(spec.ts:104-108 的 backup-and-skip)。
     private static func loadAll(into records: inout [SessionId: ProjectionCacheRecord],
                                 warnings: inout [String],
                                 directory: URL) {
@@ -505,7 +506,7 @@ public final class SessionProjectionCache: Sendable {
         }
     }
 
-    /// 文档的版本戳是不是当前这一版(json 后端 format.ts:126 只做类型与成员判断):直接比数字,
+    /// 文档的版本戳是不是当前这一版(json 后端 format.ts:127 只做类型与成员判断):直接比数字,
     /// 不经整数转换——坏掉的文档里什么数都可能有,`1e19`、无穷这类转整数会让进程当场崩;
     /// 小数、NaN、别的版本一律不接受。
     private static func isCurrentDocumentVersion(_ stamped: JSONValue) -> Bool {
@@ -514,7 +515,7 @@ public final class SessionProjectionCache: Sendable {
     }
 
     /// 把一份模式过不了的存量记录挪出可读集,字节留在盘上供查看;同名备份盖旧
-    /// (per-record-unit.ts:299-312,rename 盖写,更新的字节才值得留)。挪不动就当它不存在,
+    /// (per-record-unit.ts:273-286,rename 盖写,更新的字节才值得留)。挪不动就当它不存在,
     /// 警告照发。
     private static func backupAndSkip(key: SessionId, file: URL, error: Error, warnings: inout [String]) {
         let backup = file.path + ".bak.\(backupStamp())"
@@ -526,14 +527,14 @@ public final class SessionProjectionCache: Sendable {
         warnings.append("session projection cache: invalid record for \"\(key)\" moved to \"\(backup)\" (cache stays stale): \(error)")
     }
 
-    /// 本地时间 `yyyyMMddHHmm` 的备份后缀(per-record-unit.ts:368-372)。
+    /// 本地时间 `yyyyMMddHHmm` 的备份后缀(per-record-unit.ts:342-346)。
     private static func backupStamp() -> String {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMddHHmm"
         return formatter.string(from: Date())
     }
 
-    /// 一场会话的文档路径;键必须是路径安全的段(per-record-unit.ts:374-379)。
+    /// 一场会话的文档路径;键必须是路径安全的段(per-record-unit.ts:348-353)。
     private static func recordPath(directory: URL, id: SessionId) throws -> URL {
         guard isPathSafe(id) else {
             throw SessionError.invalidPayload("session projection cache: record key '\(id)' is not path-safe (must match [a-zA-Z0-9_-]+)")
@@ -541,7 +542,7 @@ public final class SessionProjectionCache: Sendable {
         return directory.appendingPathComponent("\(id).json")
     }
 
-    /// 原子整份替换(storage-json/src/atomic.ts:24-40):同目录临时文件(0600)写全、fsync、
+    /// 原子整份替换(storage-json/src/atomic.ts:18-34):同目录临时文件(0600)写全、fsync、
     /// `rename` 盖掉目标——同会话单写者,last-write-wins 是这里的本意——最后 fsync 父目录把
     /// 目录项也落定;失败清掉临时文件再抛。
     private static func writeAtomic(path: String, data: Data) throws {
@@ -555,7 +556,7 @@ public final class SessionProjectionCache: Sendable {
         let fd = Darwin.open(temporary, O_WRONLY | O_CREAT | O_EXCL, 0o600)
         if fd < 0 { throw posixError("open temporary file") }
         defer { Darwin.close(fd) }
-        // 改名成功之前的任何失败都清掉临时文件(atomic.ts:36-38),不留 `.tmp` 垃圾。
+        // 改名成功之前的任何失败都清掉临时文件(atomic.ts:30-32),不留 `.tmp` 垃圾。
         var renamed = false
         defer { if !renamed { try? FileManager.default.removeItem(atPath: temporary) } }
         let written = data.withUnsafeBytes { buffer -> Int in
@@ -572,7 +573,7 @@ public final class SessionProjectionCache: Sendable {
         if Darwin.fsync(directoryFD) != 0 { throw posixError("fsync record directory") }
     }
 
-    /// 文档序列化:人能读的整份净态,带缩进与尾随换行(format.ts:1-10、100-102)。
+    /// 文档序列化:人能读的整份净态,带缩进与尾随换行(format.ts:1-9、101-103)。
     private static func encodeDocument(_ document: ProjectionCacheDocument) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -581,22 +582,22 @@ public final class SessionProjectionCache: Sendable {
         return data
     }
 
-    /// 键的路径安全集:每个 OS 上都安全的 ASCII 段(per-record-unit.ts:40 的 SAFE_KEY_RE)。
+    /// 键的路径安全集:每个 OS 上都安全的 ASCII 段(per-record-unit.ts:19 的 SAFE_KEY_RE)。
     private static func isPathSafe(_ key: String) -> Bool {
         !key.isEmpty && key.allSatisfy { character in
             (character.isASCII && (character.isLetter || character.isNumber)) || character == "_" || character == "-"
         }
     }
 
-    // MARK: - 身份(DSH index.ts:405-470)
+    // MARK: - 身份(DSH index.ts:319-391)
 
-    /// 头单独能作证的身份字段(lifecycleIdentityOf,index.ts:405-413)。
+    /// 头单独能作证的身份字段(lifecycleIdentityOf,index.ts:319-327)。
     private static func lifecycleIdentityOf(_ header: SessionHeader) -> ProjectionCacheIdentity {
         ProjectionCacheIdentity(formatVersion: header.version, createdAt: header.createdAt,
                                 cwd: header.cwd, isSeeded: header.isSeeded, inheritedEventCount: nil)
     }
 
-    /// 完整的折叠身份:头加精确继承切点(identityOf,index.ts:415-425)。未分叉的会话切点必是 0。
+    /// 完整的折叠身份:头加精确继承切点(identityOf,index.ts:329-339)。未分叉的会话切点必是 0。
     private func identityOf(_ header: SessionHeader, _ inheritedEventCount: SessionLogOffset) throws -> ProjectionCacheIdentity {
         if !header.isSeeded && inheritedEventCount.value != 0 {
             throw SessionError.invalidPayload("unseeded projection-cache identity inherited event count must be 0")
@@ -607,7 +608,7 @@ public final class SessionProjectionCache: Sendable {
     }
 
     /// 存量记录能否给调用方的折叠垫底:当前格式代、同一条生命周期、同一个继承切点
-    /// (identityMatches,index.ts:436-439)。另一个切点折出的记录把切点编在单元状态里,
+    /// (identityMatches,index.ts:350-353)。另一个切点折出的记录把切点编在单元状态里,
     /// 混进续折会一路带进下一份检查点;缺血统字段按未分叉解读:对未分叉调用方精确,对分叉
     /// 调用方过不去比对。
     private static func identityMatches(_ stored: ProjectionCacheIdentity, _ expected: ProjectionCacheIdentity) -> Bool {
@@ -616,13 +617,13 @@ public final class SessionProjectionCache: Sendable {
     }
 
     /// 存量记录是否是当前格式代里调用方那条生命周期折出来的(currentLifecycleMatches,
-    /// index.ts:447-450)。缺格式代证明不了折叠语义,永不匹配;这是头单独能查的全部身份,
+    /// index.ts:361-364)。缺格式代证明不了折叠语义,永不匹配;这是头单独能查的全部身份,
     /// 也是视图需要的全部身份。
     private static func currentLifecycleMatches(_ stored: ProjectionCacheIdentity, _ expected: ProjectionCacheIdentity) -> Bool {
         stored.formatVersion == expected.formatVersion && lifecycleIdentityMatches(stored, expected)
     }
 
-    /// 区分一条生命周期与另一条的格式无关字段(lifecycleIdentityMatches,index.ts:462-470)。
+    /// 区分一条生命周期与另一条的格式无关字段(lifecycleIdentityMatches,index.ts:383-391)。
     private static func lifecycleIdentityMatches(_ stored: ProjectionCacheIdentity, _ expected: ProjectionCacheIdentity) -> Bool {
         stored.createdAt == expected.createdAt
             && stored.cwd == expected.cwd

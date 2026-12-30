@@ -1,6 +1,6 @@
 import Foundation
 
-// 序号与偏移量:对应 DSH core/session/src/types.ts:32-60。
+// 序号与偏移量:对应 DSH core/session/src/types.ts:35-63。
 // DSH 用品牌数字(number brand)只加编译期标记,运行时校验放在 SessionSeq()/SessionLogOffset()
 // 两个构造函数里:只接纳非负安全整数,拒绝负数与负零。Swift 的 Int 在 64 位平台上就是
 // 安全整数,所以这里保留同样的非负校验,构造失败抛错;序列化成一个普通数字,线上形状不变。

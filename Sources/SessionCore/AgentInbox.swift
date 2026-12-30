@@ -2,20 +2,20 @@ import Foundation
 
 // 收件口:对应 DSH core/agent-loop/src/inbox.ts(inboxProjectionDefinition:94-129 与它用到的
 // spliceQueue、foldInboxSplice:31-86,ReactLoopInbox:138-318)与 core/agent/src/types.ts 的收件口契约(InboxTarget:40、
-// InboxState:43-46、agent/inbox/spliced:110-116)与实时通知(runtime-types.ts:311-337)。
+// InboxState:43-46、agent/inbox/spliced:110-116)与实时通知(runtime-types.ts:376-402)。
 // 名字沿用 Vela 的 AgentInbox(ADR-0033 5.5)。
 // 收件口本身就是一个投影:状态是两格队列(next-turn / next-step)加两份名单(pending:读走了、
-// 这一步还没开;interrupted:被打断的轮留下的)。四条规矩照 inbox.ts:101-123,详见 apply。
+// 这一步还没开;interrupted:被打断的轮留下的)。四条规矩照 inbox.ts:222-244,详见 apply。
 // 对外是命令外壳:每次改动都是往日志追加一条 agent/inbox/spliced 事件(经 session.append),
 // 自己不另存状态;claimed / discarded / inserted 三个实时通知是 Agent 内的通知,不进日志,
-// 发出顺序照 DSH:一条改动先逐条 discarded 后逐条 inserted(inbox.ts:309-315)。
+// 发出顺序照 DSH:一条改动先逐条 discarded 后逐条 inserted(inbox.ts:478-484)。
 // DSH 的 dispatch 是 agent 作用域的播报总线;这里收成三个可设置的闭包,由接线方给。
 
 // MARK: - 投影状态
 
-/// 收件口的两格队列(DSH InboxState / inboxProjectionSchema,inbox.ts:23-26)。线上键名
+/// 收件口的两格队列(DSH InboxState / inboxProjectionSchema,inbox.ts:42-45)。线上键名
 /// 与 DSH 相同(next-turn / next-step);它也是收件口投影的客户端视图(DSH InboxWireState,
-/// types.ts:54-57——Swift 的 UserMessage 本身可无损转 JSON,不需要另立 JSON 安全形状)。
+/// types.ts:63-66——Swift 的 UserMessage 本身可无损转 JSON,不需要另立 JSON 安全形状)。
 public struct InboxQueues: Sendable, Equatable, Codable {
     /// 等下一轮的提示。
     public var nextTurn: [UserMessage]
@@ -46,11 +46,11 @@ public struct InboxQueues: Sendable, Equatable, Codable {
     }
 }
 
-/// DSH 的线上收件口值(types.ts:54-57)与这里的视图是同一个形状。
+/// DSH 的线上收件口值(types.ts:63-66)与这里的视图是同一个形状。
 public typealias InboxWireState = InboxQueues
 
 /// 为一个未开的步记下的两份批:当前读走的,与被打断的轮留下的
-/// (DSH inboxClaimSchema,inbox.ts:28-32)。
+/// (DSH inboxClaimSchema,inbox.ts:57-61)。
 public struct InboxClaimLists: Sendable, Equatable, Codable {
     /// 读走了、这一步还没开的批。
     public var pending: [UserMessage]
@@ -63,7 +63,7 @@ public struct InboxClaimLists: Sendable, Equatable, Codable {
     }
 }
 
-/// 收件口投影的状态:两格队列加两份名单(DSH inboxStateSchema,inbox.ts:34-41)。
+/// 收件口投影的状态:两格队列加两份名单(DSH inboxStateSchema,inbox.ts:63-76)。
 public struct InboxProjectionState: Sendable, Equatable, Codable {
     public var queues: InboxQueues
     public var claim: InboxClaimLists
@@ -77,7 +77,7 @@ public struct InboxProjectionState: Sendable, Equatable, Codable {
 // MARK: - 投影定义
 
 /// 对一份队列应用已归一化的 splice,并跨两格查消息身份;返回(移除的, 新队列)
-/// (DSH spliceQueue,inbox.ts:46-59)。重复身份抛错。投影折叠与命令外壳共用同一份实现。
+/// (DSH spliceQueue,inbox.ts:84-97)。重复身份抛错。投影折叠与命令外壳共用同一份实现。
 func spliceQueue(_ inbox: InboxQueues, _ splice: InboxSplice, removedCount: Int) throws -> (removed: [UserMessage], queues: InboxQueues) {
     var queue = inbox[splice.target]
     let removed = Array(queue[splice.start..<(splice.start + removedCount)])
@@ -93,7 +93,7 @@ func spliceQueue(_ inbox: InboxQueues, _ splice: InboxSplice, removedCount: Int)
     return (removed, queues)
 }
 
-/// 收件口投影定义:照 DSH core/agent-loop/src/inbox.ts:94-129 的 inboxProjectionDefinition。
+/// 收件口投影定义:照 DSH core/agent-loop/src/inbox.ts:215-250 的 inboxProjectionDefinition。
 /// key "inbox"、stateVersion 3,与 DSH 一致。
 public struct InboxProjection: SessionProjectionDefinition {
     public static let key = "inbox"
@@ -105,7 +105,7 @@ public struct InboxProjection: SessionProjectionDefinition {
         InboxProjectionState()
     }
 
-    /// 折算的四条规矩,逐条照 inbox.ts:101-123:
+    /// 折算的四条规矩,逐条照 inbox.ts:222-244:
     /// - `agent/inbox/spliced`:先校验位置与条数,再改队列。只移除、没带 `outcome` 的是
     ///   「读走」,移除的进 pending;带 `outcome: canceled` 的是作废,把这些 id 从两份名单里
     ///   去掉(同一条又插回来的除外)。两格出现重复 id 抛错。
@@ -137,18 +137,18 @@ public struct InboxProjection: SessionProjectionDefinition {
             next.claim = InboxClaimLists()
             return next
         default:
-            // 其余会话事件不动收件口(inbox.ts:119-121)。
+            // 其余会话事件不动收件口(inbox.ts:240-242)。
             return state
         }
     }
 
-    /// 应用一条已持久化的 splice 并结算 claim(DSH foldInboxSplice,inbox.ts:61-86)。
+    /// 应用一条已持久化的 splice 并结算 claim(DSH foldInboxSplice,inbox.ts:148-162)。
     private func foldSplice(_ state: InboxProjectionState, _ splice: InboxSplice, seq: Int) throws -> InboxProjectionState {
         do {
             let removedCount = splice.removedCount ?? 0
             let length = state.queues[splice.target].count
             // Swift 的 Int 恒为整数且无 NaN,DSH 的 isSafeInteger/trunc 检查只剩非负与越界两条
-            // (inbox.ts:67-69)。
+            // (inbox.ts:108-110)。
             if splice.start < 0 || splice.start > length
                 || removedCount < 0 || splice.start + removedCount > length {
                 throw SessionError.invalidPayload("invalid inbox splice")
@@ -158,11 +158,11 @@ public struct InboxProjection: SessionProjectionDefinition {
             next.queues = queues
             if removed.isEmpty { return next }
             if splice.outcome != .canceled {
-                // 只移除、没带结局:读走,记一笔 claim(inbox.ts:74-76)。
+                // 只移除、没带结局:读走,记一笔 claim(inbox.ts:153-155)。
                 next.claim.pending += removed
                 return next
             }
-            // 作废:这些 id 从两份名单去掉;同一条又插回来的除外(inbox.ts:78-82)。
+            // 作废:这些 id 从两份名单去掉;同一条又插回来的除外(inbox.ts:158-161)。
             var discarded = Set(removed.map(\.id))
             for message in splice.inserted {
                 discarded.remove(message.id)
@@ -172,14 +172,14 @@ public struct InboxProjection: SessionProjectionDefinition {
             return next
         } catch {
             // 折叠期的坏 splice 都带会话序号上下文;DSH 把原错误挂在 cause 上
-            // (inbox.ts:83-85),这里并进消息文本。
+            // (inbox.ts:113-115),这里并进消息文本。
             throw SessionError.invalidPayload("invalid persisted inbox splice at session seq \(seq): \(error)")
         }
     }
 }
 
 extension InboxProjection: SessionProjectionWiring {
-    /// 客户端视图就是两格队列;claim 名单不出主机(DSH wire.view,inbox.ts:124-127)。
+    /// 客户端视图就是两格队列;claim 名单不出主机(DSH wire.view,inbox.ts:245-248)。
     public typealias View = InboxQueues
 
     /// 队列对象按内容比较:claim-only 的变化(如 step/start 清 pending)不产生视图变更,
@@ -194,7 +194,7 @@ extension InboxProjection: SessionProjectionWiring {
 // MARK: - 命令外壳
 
 /// 收件口的实时通知(Agent 内的通知,不进日志;DSH 的 agent/inbox/{inserted,claimed,discarded},
-/// runtime-types.ts:311-337)。DSH 的 dispatch 是 agent 作用域的播报总线,这里收成三个
+/// runtime-types.ts:376-402)。DSH 的 dispatch 是 agent 作用域的播报总线,这里收成三个
 /// 可设置的闭包,由接线方给;不设的省略。
 public struct AgentInboxNotifications: Sendable {
     /// 一条消息进了活收件口。
@@ -213,14 +213,14 @@ public struct AgentInboxNotifications: Sendable {
     }
 }
 
-/// 驱动方持有的持久收件口命令外壳:照 DSH core/agent-loop/src/inbox.ts:138-318 的
+/// 驱动方持有的持久收件口命令外壳:照 DSH core/agent-loop/src/inbox.ts:307-487 的
 /// ReactLoopInbox,实现 core/agent/src/types.ts 的 Inbox 契约。每次改动都是往日志追加一条
 /// `agent/inbox/spliced` 事件(经 session.append),自己不另存状态;读状态一律走 readState
 /// 闭包(接线方给它投影的当前状态)。mutate 对 start / deleteCount 的归一化照 DSH
-/// (inbox.ts:289-298):负数 start 从队尾数、夹到 0,越界 start 夹到队尾,deleteCount 夹到
+/// (inbox.ts:458-467):负数 start 从队尾数、夹到 0,越界 start 夹到队尾,deleteCount 夹到
 /// [0, 余下长度];Swift 的 Int 没有 NaN 与小数,DSH 的 trunc 两步不复存在。
 public final class AgentInbox: Sendable {
-    /// clear() 是否作废了最近一次 claim 读走的批(inbox.ts:140)。
+    /// clear() 是否作废了最近一次 claim 读走的批(inbox.ts:309)。
     private let stateLock = NSLock()
     private nonisolated(unsafe) var claimDiscarded = false
 
@@ -258,17 +258,17 @@ public final class AgentInbox: Sendable {
 
     // MARK: 读
 
-    /// 等下一轮的提示(inbox.ts:149-151)。
+    /// 等下一轮的提示(inbox.ts:318-320)。
     public var nextTurn: [UserMessage] {
         get throws { try readState().queues.nextTurn }
     }
 
-    /// 等下一步边界的输入(inbox.ts:154-156)。
+    /// 等下一步边界的输入(inbox.ts:323-325)。
     public var nextStep: [UserMessage] {
         get throws { try readState().queues.nextStep }
     }
 
-    /// 两格里是否还有活(inbox.ts:183-186)。
+    /// 两格里是否还有活(inbox.ts:352-355)。
     public var hasPending: Bool {
         get throws {
             let queues = try readState().queues
@@ -280,19 +280,19 @@ public final class AgentInbox: Sendable {
 
     /// 把为未开步读走的批放回 next-turn 队首——轮在 step/start 之前就结束的场合;
     /// clear() 作废过就不放。调它要在 turn/end 结算 claim 之前
-    /// (inbox.ts:158-166)。
+    /// (inbox.ts:327-335)。
     public func returnClaims() throws {
         if !isClaimDiscarded() {
             try returnClaim(.pending)
         }
     }
 
-    /// 把被打断的轮留下的批放回队首;正常结束的轮之后是无操作(inbox.ts:168-171)。
+    /// 把被打断的轮留下的批放回队首;正常结束的轮之后是无操作(inbox.ts:337-340)。
     public func restoreInterrupted() throws {
         try returnClaim(.interrupted)
     }
 
-    /// 按顺序前插一份名单,已在队列里的跳过(inbox.ts:174-180);已经入过账的也跳过。
+    /// 按顺序前插一份名单,已在队列里的跳过(inbox.ts:343-349);已经入过账的也跳过。
     /// 后一条是 Vela 多出来的对账:DSH 在 step/start 之前读走,由 step/start 结算,读走到结算之间不入账;
     /// 这里步开了才读插队格(步边界先问挂钩,收了口就不读),读走的批在步里入账——入账之后进程退出,
     /// 补收尾把这批记成被打断的轮留下的,不核对就放回去,同一句会再入账一次
@@ -313,7 +313,7 @@ public final class AgentInbox: Sendable {
     }
 
     /// 作废全部待处理输入,先清 next-step 再清 next-turn;作废过的批不再被 returnClaims
-    /// 放回(inbox.ts:189-193)。
+    /// 放回(inbox.ts:358-362)。
     public func clear() throws {
         try session.withExclusiveAccess {
             setClaimDiscarded(true)
@@ -323,7 +323,7 @@ public final class AgentInbox: Sendable {
     }
 
     /// 读走为一步提议的完整批:全部 next-step,加上 target 为 next-turn 时的 next-turn 队首
-    /// 一条;逐条发 claimed(inbox.ts:201-207)。读队列与两次读走在同一把日志锁内,中间插不进别的改动。
+    /// 一条;逐条发 claimed(inbox.ts:370-376)。读队列与两次读走在同一把日志锁内,中间插不进别的改动。
     @discardableResult
     public func claim(_ target: InboxTarget, turn: Int) throws -> [UserMessage] {
         try session.withExclusiveAccess {
@@ -339,17 +339,17 @@ public final class AgentInbox: Sendable {
         }
     }
 
-    /// 往一份待处理名单追加一条(inbox.ts:214-216)。
+    /// 往一份待处理名单追加一条(inbox.ts:383-385)。
     public func append(_ target: InboxTarget, _ message: UserMessage) throws {
         try splice(target, try readState().queues[target].count, 0, [message])
     }
 
-    /// 往一份待处理名单前插一条(inbox.ts:223-225)。
+    /// 往一份待处理名单前插一条(inbox.ts:392-394)。
     public func prepend(_ target: InboxTarget, _ message: UserMessage) throws {
         try splice(target, 0, 0, [message])
     }
 
-    /// 原位替换一条待处理消息;不在队列里返回 false(inbox.ts:233-238)。
+    /// 原位替换一条待处理消息;不在队列里返回 false(inbox.ts:402-407)。
     @discardableResult
     public func replace(messageId: MessageId, newMessage: UserMessage) throws -> Bool {
         guard let location = try locate(messageId) else { return false }
@@ -357,7 +357,7 @@ public final class AgentInbox: Sendable {
         return true
     }
 
-    /// 移除一条待处理消息;不在队列里返回 false(inbox.ts:245-250)。
+    /// 移除一条待处理消息;不在队列里返回 false(inbox.ts:414-419)。
     @discardableResult
     public func remove(messageId: MessageId) throws -> Bool {
         guard let location = try locate(messageId) else { return false }
@@ -366,7 +366,7 @@ public final class AgentInbox: Sendable {
     }
 
     /// 标准 splice 语义,归一化结果记进日志;带移除时记作废并逐条发 discarded,插入逐条发
-    /// inserted;返回被移除的消息(inbox.ts:260-267)。
+    /// inserted;返回被移除的消息(inbox.ts:429-436)。
     @discardableResult
     public func splice(_ target: InboxTarget, _ start: Int, _ deleteCount: Int, _ inserted: [UserMessage]) throws -> [UserMessage] {
         try mutate(target, start, deleteCount, inserted, discardRemoved: true)
@@ -374,7 +374,7 @@ public final class AgentInbox: Sendable {
 
     // MARK: 内部
 
-    /// 跨两份名单定位一个身份,next-turn 先、next-step 后(inbox.ts:270-277)。
+    /// 跨两份名单定位一个身份,next-turn 先、next-step 后(inbox.ts:439-446)。
     private func locate(_ messageId: MessageId) throws -> (target: InboxTarget, index: Int)? {
         let queues = try readState().queues
         for target in [InboxTarget.nextTurn, .nextStep] {
@@ -385,7 +385,7 @@ public final class AgentInbox: Sendable {
         return nil
     }
 
-    /// 提交一条归一化改动并发布实时通知(inbox.ts:280-317):先在本地位上算 removed 并查
+    /// 提交一条归一化改动并发布实时通知(inbox.ts:449-486):先在本地位上算 removed 并查
     /// 重复身份(坏改动在落日志之前就拒),再经 session.append 落一条事件,然后按 DSH 的
     /// 顺序发通知——先逐条 discarded,后逐条 inserted。
     /// 整段在日志的锁内跑:读状态、查、追加要一气呵成(DSH 靠 JS 单线程保证)。不这样的后果不只是
@@ -399,7 +399,7 @@ public final class AgentInbox: Sendable {
         try session.withExclusiveAccess {
             let queues = try readState().queues
             let inbox = queues[target]
-            // 归一化照 DSH(inbox.ts:289-298);Swift Int 无 NaN,trunc 两步并入取值。
+            // 归一化照 DSH(inbox.ts:458-467);Swift Int 无 NaN,trunc 两步并入取值。
             let actualStart = start < 0 ? max(inbox.count + start, 0) : min(start, inbox.count)
             let actualDeleteCount = min(max(deleteCount, 0), inbox.count - actualStart)
             if actualDeleteCount == 0 && inserted.isEmpty { return [] }
