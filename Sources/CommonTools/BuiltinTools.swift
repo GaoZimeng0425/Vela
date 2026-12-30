@@ -1,6 +1,7 @@
 import AgentCore
 import CoreGraphics
 import Foundation
+import ScreenContext
 
 // MARK: - 动作工具共用的小件(ADR-0011:ref 语义定位优先,坐标兜底;各工具各占一个文件)
 
@@ -38,6 +39,14 @@ func nonEmpty(_ s: String?) -> String? {
 }
 
 /// ref 查不到 = 屏幕已变、快照已换代(未投递,换法重试安全)。
+/// 补一句自救的路(ADR-0057,DashScope 同款「错误消息里写清下一步」):用选择器重新指一次就能拿到新 ref
 func staleRef(_ ref: String) -> ToolResult {
-    ToolResult(effect: .rejected, detail: "\(ref) 已失效(屏幕已变),请按最新屏幕观察里的编号重试")
+    ToolResult(effect: .rejected, detail: "\(ref) 已失效(屏幕已变),请按最新屏幕观察里的编号重试,或用选择器对着它重新指一次")
+}
+
+/// 成功回执的标注(ADR-0057 决定 3):句柄是按特征重找到的(ref 改绑过)时追加,
+/// 让模型知道这个 ref 已接回新元素。失败的回执不标注(没执行成功)
+func notingRefound(_ result: ToolResult, handle: (any UIElementHandle)?) -> ToolResult {
+    guard let handle, handle.refoundByFingerprint, result.ok else { return result }
+    return ToolResult(ok: result.ok, detail: result.detail + "(按特征重找到)", image: result.image, effect: result.effect)
 }

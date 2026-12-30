@@ -21,7 +21,7 @@ struct ComposerModelInfoTests {
 
     /// 一份自带 UserDefaults 的(用完删掉那个域)
     private func withInfo(_ body: (ComposerModelInfo, UserDefaults) throws -> Void) throws {
-        let suite = TestTempRoot.suiteName("modelMenu")
+        let suite = TestTempRoot.suiteName("model-menu") // 名字落在测试共用的临时目录根里,不进 ~/Library/Preferences
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let info = ComposerModelInfo(defaults: defaults)

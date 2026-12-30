@@ -214,10 +214,10 @@ struct ObservationBatchTests {
 
     // MARK: - 批量读属性顺序锁(read() 按下标提取,顺序错 = 静默读错属性;评审 P2-5)
 
-    @Test("LiveAXReader.attributes 顺序锁定:children=9/subrole=10/selected=11/visible=12/rows=13/contents=14")
+    @Test("LiveAXReader.attributes 顺序锁定:children=9/subrole=10/selected=11/visible=12/rows=13/contents=14/identifier=15")
     func attributeOrderLocked() {
         let attrs = LiveAXReader.attributes
-        #expect(attrs.count == 15)
+        #expect(attrs.count == 16)
         #expect(attrs[0] == kAXRoleAttribute)
         #expect(attrs[9] == kAXChildrenAttribute)
         #expect(attrs[10] == kAXSubroleAttribute)
@@ -225,5 +225,6 @@ struct ObservationBatchTests {
         #expect(attrs[12] == kAXVisibleChildrenAttribute)
         #expect(attrs[13] == kAXRowsAttribute)
         #expect(attrs[14] == kAXContentsAttribute)
+        #expect(attrs[15] == kAXIdentifierAttribute) // ADR-0057:指纹重找
     }
 }

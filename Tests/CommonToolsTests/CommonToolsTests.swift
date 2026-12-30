@@ -64,6 +64,8 @@ struct CommonToolsTests {
         let isTextInput: Bool
         var pressOutcome = PressOutcome.pressed
         var focusOK = true
+        /// 句柄被按特征重找到(ADR-0057):成功回执要追加标注
+        var refoundByFingerprint = false
         var frame: CGRect? = CGRect(x: 100, y: 200, width: 40, height: 20)
         func currentFrame() -> CGRect? { frame }
         func press() -> PressOutcome { log.add("press:\(summary)"); return pressOutcome }
@@ -300,6 +302,59 @@ struct CommonToolsTests {
         let reg = registry(log: log, elements: ["e1": FakeHandle(log: log, summary: "list「消息」", isTextInput: false)])
         _ = await reg.execute(ToolCall(name: "scroll", args: ["ref": "e1", "dy": "-5"]))
         #expect(log.all == ["tscroll:120,210:-5"])
+    }
+
+    // MARK: - 重找改绑的回执(ADR-0057 决定 3)
+
+    @Test("重找到的句柄:click 成功回执带「(按特征重找到)」;没重找的不带")
+    func clickRefoundNote() async {
+        let log = Recorder()
+        var refound = FakeHandle(log: log, summary: "button「重找后的」", isTextInput: false)
+        refound.refoundByFingerprint = true
+        let reg = registry(log: log, elements: ["e1": refound, "e2": FakeHandle(log: log, summary: "button「没重找的」", isTextInput: false)])
+        let result = await reg.execute(ToolCall(name: "click", args: ["ref": "e1"]))
+        #expect(result.ok && result.detail.contains("(按特征重找到)"))
+        #expect(log.all == ["press:button「重找后的」"])
+        let plain = await reg.execute(ToolCall(name: "click", args: ["ref": "e2"]))
+        #expect(plain.ok && !plain.detail.contains("(按特征重找到)"))
+    }
+
+    @Test("重找到的句柄:失败的回执不标注(没执行成功);落到坐标点击的那条,回执里的标注跟到底")
+    func refoundNoteOnlyOnSuccess() async {
+        let log = Recorder()
+        var gone = FakeHandle(log: log, summary: "button「重找后的」", isTextInput: false)
+        gone.refoundByFingerprint = true
+        gone.pressOutcome = .unsupported
+        gone.frame = nil // 已不在屏幕上:失败路径
+        let reg = registry(log: log, elements: ["e1": gone])
+        let result = await reg.execute(ToolCall(name: "click", args: ["ref": "e1"]))
+        #expect(!result.ok && !result.detail.contains("(按特征重找到)"))
+        // 坐标兜底那条:press 不支持、元素还在屏幕上(frame 用默认值)→ 落到定向投递,回执里的 target 带标注
+        var stubborn = FakeHandle(log: log, summary: "button「重找后的」", isTextInput: false)
+        stubborn.refoundByFingerprint = true
+        stubborn.pressOutcome = .unsupported
+        let fallback = registry(log: log, elements: ["e1": stubborn])
+        let delivered = await fallback.execute(ToolCall(name: "click", args: ["ref": "e1"]))
+        #expect(delivered.ok && delivered.detail.contains("(按特征重找到)"))
+        #expect(log.all.contains("targeted:120,210:left")) // 真的走到了坐标点击(元素框中心),不是提前返回
+    }
+
+    @Test("重找到的句柄:scroll 与 type_text 的成功回执追加标注;聚焦失败等拒绝不标")
+    func scrollAndTypeRefoundNote() async {
+        let log = Recorder()
+        var refound = FakeHandle(log: log, summary: "list「消息」", isTextInput: false)
+        refound.refoundByFingerprint = true
+        var input = FakeHandle(log: log, summary: "textfield「a」", isTextInput: true)
+        input.refoundByFingerprint = true
+        let reg = registry(log: log, elements: ["e1": refound, "e2": input])
+        let scrolled = await reg.execute(ToolCall(name: "scroll", args: ["ref": "e1", "dy": "-5"]))
+        #expect(scrolled.ok && scrolled.detail.contains("(按特征重找到)"))
+        let typed = await reg.execute(ToolCall(name: "type_text", args: ["text": "你好", "ref": "e2"]))
+        #expect(typed.ok && typed.detail.contains("(按特征重找到)"))
+        // 失败的(没滚得动之类)不标:用没有滚动条的假发射器照旧 delivered;换个失败路径——没有设备控制权限
+        let denied = registry(log: Recorder(), canPost: false, elements: ["e1": refound])
+        let refused = await denied.execute(ToolCall(name: "scroll", args: ["ref": "e1", "dy": "-5"]))
+        #expect(!refused.ok && !refused.detail.contains("(按特征重找到)"))
     }
 
     @Test("无设备控制权限:输入类工具失败且不发事件")
