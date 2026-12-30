@@ -105,7 +105,7 @@ fun ChatScreen(
     answeringIds: Set<String> = emptySet(),
     approvalNotice: ApprovalNotice? = null,
     highlightId: String? = null,
-    /** 点开「做完了」的推送通知回来要滚到的那一轮(首行行号,ADR-0059);null = 没有要滚去的 */
+    /** 点开「做完了」的推送通知回来要滚到的那一轮(首行行号,ADR-0061);null = 没有要滚去的 */
     locateRowId: Long? = null,
     onAnswer: (String, ApprovalDecision) -> Unit = { _, _ -> },
     onDismissApprovalNotice: () -> Unit = {},
@@ -193,7 +193,7 @@ fun ChatScreen(
     // 大图是盖满整屏的 Dialog:新来一张放行卡、点放行通知回来,让开。早就挂着的卡不拦着开图
     OnNewApproval(approvals.pending.map { it.requestId }.toSet()) { viewing = null }
     LaunchedEffect(highlightId, locateRowId) { if (highlightId != null || locateRowId != null) viewing = null }
-    // 点开「做完了」的推送通知回来(ADR-0059):滚到那一轮。列表里还没画出这一行(刚打开、还在连)就等,最多等 [LOCATE_WAIT_MS];
+    // 点开「做完了」的推送通知回来(ADR-0061):滚到那一轮。列表里还没画出这一行(刚打开、还在连)就等,最多等 [LOCATE_WAIT_MS];
     // 等不到(换了一场对话、那一轮翻不到了)就停在最新,不报错
     LaunchedEffect(locateRowId) {
         val rowId = locateRowId ?: return@LaunchedEffect

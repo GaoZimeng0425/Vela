@@ -142,7 +142,7 @@ class ApprovalWatchTest {
             awaitUntil { notifier.progressed.lastOrNull()?.title == "在做 1 件" }
         }
 
-    /** 推送(ADR-0059):同一条连接上多挂一条;后台来了弹一条,回前台全撤,再回后台同一条(重连补来的)不重弹 */
+    /** 推送(ADR-0061):同一条连接上多挂一条;后台来了弹一条,回前台全撤,再回后台同一条(重连补来的)不重弹 */
     @Test
     fun pushesFollowTheForegroundToo() =
         runBlocking {

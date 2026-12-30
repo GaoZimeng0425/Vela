@@ -522,7 +522,7 @@ class AppViewModelTest {
             assertNull(model.highlight.value)
         }
 
-    /** 点开了「做完了」的推送通知(ADR-0059):不管停在哪页都回对话页,记下要滚到的那一轮;过一会儿就清 */
+    /** 点开了「做完了」的推送通知(ADR-0061):不管停在哪页都回对话页,记下要滚到的那一轮;过一会儿就清 */
     @Test
     fun aTappedPushReturnsToChatAndLocatesTheTurnForAWhile() =
         runTest {

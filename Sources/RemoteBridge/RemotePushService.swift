@@ -3,7 +3,7 @@ import GRPCCore
 import GRPCProtobuf
 import RemoteBridgeProto
 
-/// 契约的推送服务(ADR-0059):只有一条推送流(Watch)。数据源由组装根适配(``RemotePushSource``):
+/// 契约的推送服务(ADR-0061):只有一条推送流(Watch)。数据源由组装根适配(``RemotePushSource``):
 /// 首条 snapshot(最近几分钟内推的),之后新推的(posted)逐条推。全机一份:每个监听地址各起一个服务端,注册同一个实例。
 /// 停机经 ``RemoteServiceLifecycle``:在途的流以 `UNAVAILABLE`(stream_cancelled)收尾;流都不以 OK 收尾
 /// (客户端把正常结束当终态、不再重开)。

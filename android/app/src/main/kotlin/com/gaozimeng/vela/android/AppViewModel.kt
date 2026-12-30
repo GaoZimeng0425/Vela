@@ -161,7 +161,7 @@ class AppViewModel(
 
     private var highlightJob: Job? = null
 
-    /** 点开推送通知要滚到的那一轮(首行行号;ADR-0059);0 = 不知道哪一轮,只回对话页。过一会儿就清 */
+    /** 点开推送通知要滚到的那一轮(首行行号;ADR-0061);0 = 不知道哪一轮,只回对话页。过一会儿就清 */
     private val _locate = MutableStateFlow<Long?>(null)
     val locate: StateFlow<Long?> = _locate.asStateFlow()
 
@@ -326,7 +326,7 @@ class AppViewModel(
         connectIfWanted()
     }
 
-    /** 点开了「做完了」的推送通知(ADR-0059):不管停在哪一页都回到对话页,让列表滚到那一轮;过了一会儿就不再滚 */
+    /** 点开了「做完了」的推送通知(ADR-0061):不管停在哪一页都回到对话页,让列表滚到那一轮;过了一会儿就不再滚 */
     fun onPushTapped(turnRowId: Long) {
         Log.i(PAIR_TAG, "点开推送通知,回对话页滚到那一轮")
         backToChat()

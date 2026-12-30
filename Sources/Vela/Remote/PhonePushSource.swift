@@ -3,7 +3,7 @@ import GRPCCore
 import RemoteBridge
 import RemoteBridgeProto
 
-/// 手机推送的数据源(ADR-0059):记最近 [replayWindow] 内推的(断线重连的手机补拿),新推的经 `onPost` 给推送流。
+/// 手机推送的数据源(ADR-0061):记最近 [replayWindow] 内推的(断线重连的手机补拿),新推的经 `onPost` 给推送流。
 /// 活在进程全程(组装根持有):没手机连着时推的也记着,窗口内连上来就拿得到;过了窗口的丢掉(那是历史,打开 App 就看得到)。
 /// 与 `PhoneApprovalSource` 同一种分工:RemoteBridge 只认 `RemotePushSource`,Vela 的东西在这里折算
 @MainActor

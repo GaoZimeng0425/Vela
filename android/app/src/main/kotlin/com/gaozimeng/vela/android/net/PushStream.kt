@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
 
 /**
- * 推送流(ADR-0059):在连接的会话([RemoteSession])上开一条 `PushService.Watch`。跟着前台服务自己的连接走,
+ * 推送流(ADR-0061):在连接的会话([RemoteSession])上开一条 `PushService.Watch`。跟着前台服务自己的连接走,
  * 不随界面进退。首条必为整份(snapshot,Mac 上最近 10 分钟内推的),之后是新推的(posted);每一条都经 [pushes]
  * 送出去——整份里的也送:弹没弹过由听的一方([com.gaozimeng.vela.android.service.PushWatch])按编号认。
  *

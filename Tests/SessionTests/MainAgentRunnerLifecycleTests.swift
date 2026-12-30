@@ -162,7 +162,7 @@ struct MainAgentRunnerLifecycleTests {
         #expect(settled == [["event:1", "event:2"]])
     }
 
-    @Test("一轮收尾时报一份(ADR-0059):这一轮的输入与它们的根、没人插话、怎么收的尾、最终回复")
+    @Test("一轮收尾时报一份(ADR-0061):这一轮的输入与它们的根、没人插话、怎么收的尾、最终回复")
     func turnEndReported() async throws {
         let model = ControlledModel([ControlledModel.say("周报写好了")])
         let main = runner(model)

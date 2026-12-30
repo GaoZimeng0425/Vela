@@ -54,7 +54,7 @@ class ApprovalWatchService : Service() {
                 },
                 streamFactory = { watchScope, link -> ApprovalStream(scope = watchScope, link = link) },
                 progressFactory = { watchScope, link -> taskProgress(watchScope, link) },
-                // 推送(ADR-0059):同一条连接上多挂一条推送流,来了且 App 在后台就弹系统通知
+                // 推送(ADR-0061):同一条连接上多挂一条推送流,来了且 App 在后台就弹系统通知
                 pushFactory = { watchScope, link -> PushStream(scope = watchScope, link = link) },
                 pushNotifier = AndroidPushNotifier(this),
             )
@@ -106,7 +106,7 @@ class ApprovalWatchService : Service() {
         const val CHANNEL_WATCHER = "watcher"
         const val CHANNEL_PROGRESS = "progress"
 
-        /** 推送(做完了)的通知走这一路(ADR-0059) */
+        /** 推送(做完了)的通知走这一路(ADR-0061) */
         const val CHANNEL_PUSHES = "pushes"
 
         const val WATCHER_NOTIFICATION_ID = 1

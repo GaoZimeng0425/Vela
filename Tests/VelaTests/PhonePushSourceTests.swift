@@ -4,7 +4,7 @@ import RemoteBridgeProto
 import Testing
 @testable import Vela
 
-/// 推送的数据源(ADR-0059):推一条叫一次订阅方、窗口内的留给重连的手机、过了窗口的与超条的丢掉
+/// 推送的数据源(ADR-0061):推一条叫一次订阅方、窗口内的留给重连的手机、过了窗口的与超条的丢掉
 @Suite(.timeLimit(.minutes(1)))
 @MainActor
 struct PhonePushSourceTests {

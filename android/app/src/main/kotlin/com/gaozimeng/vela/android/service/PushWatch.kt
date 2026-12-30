@@ -17,7 +17,7 @@ interface PushNotifier {
 }
 
 /**
- * 推送的常驻逻辑(前台服务 [ApprovalWatchService] 在它那条连接上多挂的一条,ADR-0059;不依赖 Android 框架,好做 JVM 单元测试)。
+ * 推送的常驻逻辑(前台服务 [ApprovalWatchService] 在它那条连接上多挂的一条,ADR-0061;不依赖 Android 框架,好做 JVM 单元测试)。
  * 听着推送流送来的每一条:按编号认——重连后整份里补来的、弹过的不重弹;App 在前台不弹(那一轮已经在眼前)。
  * 前台时收到的不弹也不记「弹过」之外的东西:回到前台把已弹的全撤,由 [ApprovalWatch] 一并做。
  * 记得的编号有上限:进程里收到的推送不多,够用。

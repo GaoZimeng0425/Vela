@@ -123,7 +123,7 @@ final class MainAgentPort {
     }
 
     /// 事件 → 主 Agent 的输入;不该叫醒主 Agent 的(已停止的失败)返回 nil。
-    /// 根(ADR-0059):自己是根就是自己;否则查根事件的类型——念不念也按它(根是语音的才念)
+    /// 根(ADR-0061):自己是根就是自己;否则查根事件的类型——念不念也按它(根是语音的才念)
     private func input(for event: SubscriberEvent) async throws -> MainAgentInput? {
         let id = "event:\(event.seq)"
         let body = Self.fields(event.body)

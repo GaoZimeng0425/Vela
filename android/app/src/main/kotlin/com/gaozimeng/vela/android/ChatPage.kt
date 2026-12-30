@@ -40,7 +40,7 @@ internal fun ChatPage(
     val answering by approvals.answering.collectAsStateWithLifecycle()
     val approvalNotice by approvals.notice.collectAsStateWithLifecycle()
     val highlight by model.highlight.collectAsStateWithLifecycle()
-    // 点开「做完了」的推送通知回来:滚到那一轮(ADR-0059)
+    // 点开「做完了」的推送通知回来:滚到那一轮(ADR-0061)
     val locate by model.locate.collectAsStateWithLifecycle()
     val health by chat.health.collectAsStateWithLifecycle()
     // 对话列表里的任务卡按任务号到这里取:与「现在」面板同一份数据

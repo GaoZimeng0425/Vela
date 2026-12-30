@@ -4,7 +4,7 @@ import SessionCore
 import Speaker
 import StatusSurface
 
-/// 一条事件输入的根(ADR-0059):根事件的类型与序号。入口事件自己是根;它开的那一轮里派出去的任务,
+/// 一条事件输入的根(ADR-0061):根事件的类型与序号。入口事件自己是根;它开的那一轮里派出去的任务,
 /// 完成回来的事件根仍是那条入口事件(`rootSeq`,ADR-0023 第 7 节)。判「这一串事情是谁起的」看它,不看来源标签
 public struct InputRoot: Sendable, Equatable, Hashable {
     public let type: String
@@ -31,7 +31,7 @@ public struct MainAgentInput: Sendable, Equatable {
     public let attachments: [PreparedAttachment]
     /// 这条输入带着「用户指了」(ADR-0051):入口只在带指向时给带指点的写法(`said`),开轮时据此叫醒观察
     public let pointed: Bool
-    /// 事件的根(ADR-0059);人说的话与读不出根的是 nil
+    /// 事件的根(ADR-0061);人说的话与读不出根的是 nil
     public let root: InputRoot?
 
     public init(id: String, text: String, display: String, source: ChatFeed.Source, speaks: Bool,
@@ -80,7 +80,7 @@ public struct MainAgentInput: Sendable, Equatable {
     public static let skillHeader = "用户指定的 skill"
 
     /// 事件(任务结果、Webhook、定时):入账写成来源标签 + 正文,是资料不是指令;消息列表出一行标签。
-    /// `root`:事件的根(ADR-0059),节点适配器按 `rootSeq` 算好交进来
+    /// `root`:事件的根(ADR-0061),节点适配器按 `rootSeq` 算好交进来
     public static func event(id: String, source: ChatFeed.Source, title: String, body: String, speaks: Bool,
                              root: InputRoot? = nil) -> MainAgentInput {
         MainAgentInput(id: id, text: EventInputLabel.render(source: source, title: title, body: body),
@@ -112,7 +112,7 @@ public struct TurnUserInput: Sendable, Equatable {
     }
 }
 
-/// 一轮收尾(ADR-0059):运行器每收尾一轮报一份,组装根据此判「定时开的那一串事情做完了」、推给手机
+/// 一轮收尾(ADR-0061):运行器每收尾一轮报一份,组装根据此判「定时开的那一串事情做完了」、推给手机
 public struct MainTurnEnd: Sendable, Equatable {
     /// 这一轮读进账的输入(开头的与轮中插队的),按读进先后
     public let inputs: [String]
@@ -237,7 +237,7 @@ public final class MainAgentRunner {
     private var turnInputIDs: [String] = []
     /// 这一轮里读进账的输入有没有要念的
     private var turnSpeaks = false
-    /// 这一轮读进账的事件输入的根(去重,按读进先后;ADR-0059)
+    /// 这一轮读进账的事件输入的根(去重,按读进先后;ADR-0061)
     private var turnRoots: [InputRoot] = []
     /// 这一轮读进了对话窗口里打的字(出错时让读屏念;手机发来的不算,人不在这台 Mac 前)
     private var turnTyped = false
@@ -262,7 +262,7 @@ public final class MainAgentRunner {
     public var onRunningChanged: (@MainActor (Bool) -> Void)?
     /// 输入那一轮结束(读进账的那一轮收尾,或被手动停止作废):组装根据此释放它的产出句柄
     public var onInputsSettled: (@MainActor ([String]) -> Void)?
-    /// 一轮收尾(ADR-0059):这一轮读了什么、根是什么、怎么收的尾、最终回复。组装根据此判要不要推给手机。
+    /// 一轮收尾(ADR-0061):这一轮读了什么、根是什么、怎么收的尾、最终回复。组装根据此判要不要推给手机。
     /// 在 `onInputsSettled` 之后、下一轮开始之前调
     public var onTurnEnded: (@MainActor (MainTurnEnd) -> Void)?
     /// 检查点入账之后(ADR-0024 4.8 第 6 条、4.9 第 2 条):组装根据此留一份进记忆
@@ -615,7 +615,7 @@ public final class MainAgentRunner {
                              images: sessions.images, events: events, persistedText: sessions.redacted)
         let ending: ChatFeed.Ending
         let reason: String?
-        // 没出错时最终回复的那句(ADR-0059 报给组装根;出错时用原因)
+        // 没出错时最终回复的那句(ADR-0061 报给组装根;出错时用原因)
         var finalReply: String?
         do {
             // 这一轮开头的输入由循环入账(ADR-0028 第 1 节第 11 条)
@@ -780,7 +780,7 @@ public final class MainAgentRunner {
         refreshAnsweringPerson()
     }
 
-    /// 这一轮读进账的一条输入的根记下(去重;ADR-0059)
+    /// 这一轮读进账的一条输入的根记下(去重;ADR-0061)
     private func rememberRoot(of input: MainAgentInput) {
         if let root = input.root, !turnRoots.contains(root) { turnRoots.append(root) }
     }

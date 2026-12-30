@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * 推送的系统通知(ADR-0059):标题与正文照 Mac 发来的显示、走「做完了」这一路、点开带着那一轮首行的行号;
+ * 推送的系统通知(ADR-0061):标题与正文照 Mac 发来的显示、走「做完了」这一路、点开带着那一轮首行的行号;
  * 同一条重发是替换不是再弹一条;全撤只撤推送自己的。
  */
 @RunWith(RobolectricTestRunner::class)

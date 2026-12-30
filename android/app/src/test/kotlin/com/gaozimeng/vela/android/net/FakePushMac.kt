@@ -12,7 +12,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 进程内的假 Mac,给推送流的测试当服务端(ADR-0059):`scripts` 按 Watch 的次数排每一次流要做的事,
+ * 进程内的假 Mac,给推送流的测试当服务端(ADR-0061):`scripts` 按 Watch 的次数排每一次流要做的事,
  * 没排到的次挂着不回。`watchMode` 为 Unimplemented 时整个推送服务当没接上(旧 Mac)。
  */
 class FakePushMac : PushServiceGrpc.PushServiceImplBase() {

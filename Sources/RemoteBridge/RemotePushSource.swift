@@ -1,7 +1,7 @@
 import Foundation
 import RemoteBridgeProto
 
-/// 推送服务的数据源(ADR-0059:RemoteBridge 不依赖任何 Vela 模块,具体实现由组装根适配)。
+/// 推送服务的数据源(ADR-0061:RemoteBridge 不依赖任何 Vela 模块,具体实现由组装根适配)。
 /// 首条快照问 `recentPushes()`(最近几分钟内推的,给断线重连的补拿);之后新推的经 `onPost` 逐条推。
 /// 「取快照」与「登记这条流」在主线程的同一拍里做完,中间不会漏也不会重:登记之前推的在快照里,之后推的经 `onPost`。
 @MainActor

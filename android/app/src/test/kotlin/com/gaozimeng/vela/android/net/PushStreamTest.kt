@@ -24,7 +24,7 @@ import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * 推送流的走向,对着进程内的假 Mac 钉住(ADR-0059):首条整份里的按先后送,之后新推的送;断了退避重开,重开后整份再来一遍
+ * 推送流的走向,对着进程内的假 Mac 钉住(ADR-0061):首条整份里的按先后送,之后新推的送;断了退避重开,重开后整份再来一遍
  * (弹没弹过由听的一方按编号认);Mac 太旧(UNIMPLEMENTED)不重开。时间参数都调小(首条闸门 300 毫秒、退避 50 毫秒起)。
  */
 class PushStreamTest {

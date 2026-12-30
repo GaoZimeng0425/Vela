@@ -15,7 +15,7 @@ import java.io.File
 import java.util.Base64
 
 /**
- * 跨端对账(proto/vela/remote/v1/testdata/pushes.json,ADR-0059):夹具是 Mac 端用真的数据源、真的服务端与客户端
+ * 跨端对账(proto/vela/remote/v1/testdata/pushes.json,ADR-0061):夹具是 Mac 端用真的数据源、真的服务端与客户端
  * 录下来的(那边的 PushFlowFixtureTests 生成,不手改)——推送流会下发的全部内容(首条整份、新推的、第二条流中途打开、
  * 停机收尾),每一步还带后台里的手机此刻记得的编号。这里把同一条流喂给 [PushWatch],逐步比。
  * 夹具里每条消息有两份写法,这里读 base64 那一份(`*_b64`;工程的依赖里没有 proto3 JSON 的解析库)。

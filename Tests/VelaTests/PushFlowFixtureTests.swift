@@ -8,7 +8,7 @@ import Testing
 import TestWaits
 @testable import Vela
 
-/// 推送流的跨端对账夹具(ADR-0059,做法照 `ApprovalFlowFixtureTests`):Mac 端用真的数据源、真的服务端与
+/// 推送流的跨端对账夹具(ADR-0061,做法照 `ApprovalFlowFixtureTests`):Mac 端用真的数据源、真的服务端与
 /// 真的客户端(只绑回环),把推送流会下发的全部内容(首条整份、新推的、第二条流中途打开、停机收尾)存成
 /// `proto/vela/remote/v1/testdata/pushes.json`;Android 端的测试读同一份,喂给它的 `PushWatch`、与每一步的
 /// `after` 比对。时钟与编号都写死,录出来逐字节稳定。带 `VELA_WRITE_PUSH_FIXTURE=1` 时重写文件。

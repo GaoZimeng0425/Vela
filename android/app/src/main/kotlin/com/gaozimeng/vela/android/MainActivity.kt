@@ -102,7 +102,7 @@ class MainActivity : ComponentActivity() {
         openFromNotification(intent)
     }
 
-    /** 点通知进来带的两样:放行通知带请求编号(亮那张卡),推送通知带那一轮首行的行号(滚到那一轮,ADR-0059) */
+    /** 点通知进来带的两样:放行通知带请求编号(亮那张卡),推送通知带那一轮首行的行号(滚到那一轮,ADR-0061) */
     private fun openFromNotification(intent: Intent?) {
         intent?.getStringExtra(ApprovalWatchService.EXTRA_APPROVAL_ID)?.let(model::onApprovalTapped)
         if (intent?.hasExtra(ApprovalWatchService.EXTRA_PUSH_ROW_ID) == true) {

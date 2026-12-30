@@ -387,7 +387,7 @@ struct MainAgentNodeTests {
                         recordedAt: recordedAt, hops: 0, rootSeq: rootSeq ?? seq)
     }
 
-    @Test("输入的根(ADR-0059):定时事件自己是根;它链上派出去的任务完成回来,根仍是那条定时;人说的话没有根")
+    @Test("输入的根(ADR-0061):定时事件自己是根;它链上派出去的任务完成回来,根仍是那条定时;人说的话没有根")
     func inputRootFollowsTheEventChain() async throws {
         let main = MainAgentRunner(model: Model([WorkerAgentPoolTests.say("好"), WorkerAgentPoolTests.say("好"), WorkerAgentPoolTests.say("好")]),
                                    tools: MainAgentTools(kinds: [], board: TaskLedger(), port: nil), status: Panel())

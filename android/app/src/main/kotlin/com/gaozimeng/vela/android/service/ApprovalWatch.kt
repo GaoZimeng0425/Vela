@@ -47,7 +47,7 @@ interface ApprovalsNotifier {
  * 通知跟着 [ApprovalCenter.state] 走:来一张卡且 [foreground] 为假时弹一张;卡撤了撤通知;
  * 回前台把已弹的全撤(卡已经在眼前)。App 里点过放行(含还能撤回的)的那张不弹。
  * 常驻那条跟着任务流写进度([progress])。
- * 同一条连接上还挂着一条推送流(ADR-0059):Mac 推来「定时的事做完了」,App 在后台就弹通知,回前台也全撤([PushWatch])。
+ * 同一条连接上还挂着一条推送流(ADR-0061):Mac 推来「定时的事做完了」,App 在后台就弹通知,回前台也全撤([PushWatch])。
  */
 class ApprovalWatch(
     private val scope: CoroutineScope,
@@ -62,7 +62,7 @@ class ApprovalWatch(
     private val streamFactory: (CoroutineScope, RemoteLink) -> ApprovalStream,
     /** 同一条连接上的任务进度(已经限过频) */
     private val progressFactory: (CoroutineScope, RemoteLink) -> Flow<WatcherProgress?> = { _, _ -> emptyFlow() },
-    /** 同一条连接上的推送流(ADR-0059);null = 不挂(测试、没接) */
+    /** 同一条连接上的推送流(ADR-0061);null = 不挂(测试、没接) */
     private val pushFactory: ((CoroutineScope, RemoteLink) -> PushStream)? = null,
     /** 推送弹的通知;[pushFactory] 为 null 时不用 */
     private val pushNotifier: PushNotifier? = null,
@@ -72,7 +72,7 @@ class ApprovalWatch(
         val cardsJob: Job,
         /** 任务流与进度的作用域:换连接时一起收 */
         val progressScope: CoroutineScope,
-        /** 这条连接上挂着的推送(ADR-0059);没接是 null */
+        /** 这条连接上挂着的推送(ADR-0061);没接是 null */
         val pushWatch: PushWatch? = null,
     )
 
@@ -115,7 +115,7 @@ class ApprovalWatch(
         Log.i(TAG, "配对着${pairing.macName?.let { " $it" } ?: " Mac"},放行流接进了放行中心")
         val progressScope = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext[Job]))
         progressScope.launch { progressFactory(progressScope, link).collect(notifier::progress) }
-        // 推送(ADR-0059):同一条连接上多挂一条推送流,来了且 App 在后台就弹系统通知
+        // 推送(ADR-0061):同一条连接上多挂一条推送流,来了且 App 在后台就弹系统通知
         var pushWatch: PushWatch? = null
         if (pushFactory != null && pushNotifier != null) {
             pushWatch =
