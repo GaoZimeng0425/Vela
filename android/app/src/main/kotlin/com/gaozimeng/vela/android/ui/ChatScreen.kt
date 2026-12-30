@@ -2,6 +2,7 @@ package com.gaozimeng.vela.android.ui
 
 import android.content.ClipData
 import android.os.Build
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -71,6 +72,7 @@ import com.gaozimeng.vela.android.ui.theme.VelaType
 import com.gaozimeng.vela.android.ui.theme.velaEffects
 import com.gaozimeng.vela.android.voice.DictationController
 import com.gaozimeng.vela.android.voice.SystemDictationEngine
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -103,6 +105,8 @@ fun ChatScreen(
     answeringIds: Set<String> = emptySet(),
     approvalNotice: ApprovalNotice? = null,
     highlightId: String? = null,
+    /** 点开「做完了」的推送通知回来要滚到的那一轮(首行行号,ADR-0061);null = 没有要滚去的 */
+    locateRowId: Long? = null,
     onAnswer: (String, ApprovalDecision) -> Unit = { _, _ -> },
     onDismissApprovalNotice: () -> Unit = {},
     /** 列表里的任务卡按任务号从这里取数据(任务流手里的卡);没接(预览)就只写出是哪一件 */
@@ -188,7 +192,17 @@ fun ChatScreen(
     LaunchedEffect(covered) { if (covered) viewing = null }
     // 大图是盖满整屏的 Dialog:新来一张放行卡、点放行通知回来,让开。早就挂着的卡不拦着开图
     OnNewApproval(approvals.pending.map { it.requestId }.toSet()) { viewing = null }
-    LaunchedEffect(highlightId) { if (highlightId != null) viewing = null }
+    LaunchedEffect(highlightId, locateRowId) { if (highlightId != null || locateRowId != null) viewing = null }
+    // 点开「做完了」的推送通知回来(ADR-0061):滚到那一轮。列表里还没画出这一行(刚打开、还在连)就等,最多等 [LOCATE_WAIT_MS];
+    // 等不到(换了一场对话、那一轮翻不到了)就停在最新,不报错
+    LaunchedEffect(locateRowId) {
+        val rowId = locateRowId ?: return@LaunchedEffect
+        val keys = listOf("h$rowId", "r$rowId")
+        fun drawn() = keys.firstOrNull { key -> scroll.entries.any { it.key == key } }
+        val deadline = SystemClock.uptimeMillis() + LOCATE_WAIT_MS
+        while (drawn() == null && SystemClock.uptimeMillis() < deadline) delay(LOCATE_POLL_MS)
+        drawn()?.let { scroll.jumpTo(it) }
+    }
     viewing?.let { id -> thumbnails?.let { PictureViewer(id, it, onClose = { viewing = null }) } }
     val today = rememberToday(clock)
 
@@ -376,3 +390,7 @@ private val TalkConversationRoom = TouchTarget * 2
 
 /** 换挡的小卡开着时,身后的页压暗多少 */
 private const val PICKER_BACKDROP_ALPHA = 0.5f
+
+/** 点开推送通知后等列表画出那一轮,最多等这么久、多久看一次(刚打开时要先连上、等首条整份) */
+private const val LOCATE_WAIT_MS = 8_000L
+private const val LOCATE_POLL_MS = 100L

@@ -4,6 +4,18 @@ import SessionCore
 import Speaker
 import StatusSurface
 
+/// 一条事件输入的根(ADR-0061):根事件的类型与序号。入口事件自己是根;它开的那一轮里派出去的任务,
+/// 完成回来的事件根仍是那条入口事件(`rootSeq`,ADR-0023 第 7 节)。判「这一串事情是谁起的」看它,不看来源标签
+public struct InputRoot: Sendable, Equatable, Hashable {
+    public let type: String
+    public let seq: Int
+
+    public init(type: String, seq: Int) {
+        self.type = type
+        self.seq = seq
+    }
+}
+
 /// 进主 Agent 的一条输入(ADR-0024 4.3 第 2–5 条):一条事件一条。由主 Agent 的节点适配器从事件转来。
 public struct MainAgentInput: Sendable, Equatable {
     /// 事件 id(`event:<序号>`):收件口里那条的消息 id,入账的 `user/message` 也用它
@@ -19,9 +31,11 @@ public struct MainAgentInput: Sendable, Equatable {
     public let attachments: [PreparedAttachment]
     /// 这条输入带着「用户指了」(ADR-0051):入口只在带指向时给带指点的写法(`said`),开轮时据此叫醒观察
     public let pointed: Bool
+    /// 事件的根(ADR-0061);人说的话与读不出根的是 nil
+    public let root: InputRoot?
 
     public init(id: String, text: String, display: String, source: ChatFeed.Source, speaks: Bool,
-                attachments: [PreparedAttachment] = [], pointed: Bool = false) {
+                attachments: [PreparedAttachment] = [], pointed: Bool = false, root: InputRoot? = nil) {
         self.id = id
         self.text = text
         self.display = display
@@ -29,6 +43,7 @@ public struct MainAgentInput: Sendable, Equatable {
         self.speaks = speaks
         self.attachments = attachments
         self.pointed = pointed
+        self.root = root
     }
 
     /// 运行中来时进哪一格(4.4 第 1 条):人说的插队(next-step,下一个步边界读到),其余排队(next-turn,这一轮做完一条开一轮)
@@ -65,9 +80,11 @@ public struct MainAgentInput: Sendable, Equatable {
     public static let skillHeader = "用户指定的 skill"
 
     /// 事件(任务结果、Webhook、定时):入账写成来源标签 + 正文,是资料不是指令;消息列表出一行标签。
-    public static func event(id: String, source: ChatFeed.Source, title: String, body: String, speaks: Bool) -> MainAgentInput {
+    /// `root`:事件的根(ADR-0061),节点适配器按 `rootSeq` 算好交进来
+    public static func event(id: String, source: ChatFeed.Source, title: String, body: String, speaks: Bool,
+                             root: InputRoot? = nil) -> MainAgentInput {
         MainAgentInput(id: id, text: EventInputLabel.render(source: source, title: title, body: body),
-                       display: title, source: source, speaks: speaks)
+                       display: title, source: source, speaks: speaks, root: root)
     }
 
     /// 系统插话的写法(2026-12-21,MCP 出了问题让主 Agent 知道):首行「〔系统 · 标题〕」,下面是事实,
@@ -92,6 +109,31 @@ public struct TurnUserInput: Sendable, Equatable {
         self.ledgerSeq = ledgerSeq
         self.inputID = inputID
         self.said = said
+    }
+}
+
+/// 一轮收尾(ADR-0061):运行器每收尾一轮报一份,组装根据此判「定时开的那一串事情做完了」、推给手机
+public struct MainTurnEnd: Sendable, Equatable {
+    /// 这一轮读进账的输入(开头的与轮中插队的),按读进先后
+    public let inputs: [String]
+    /// 其中事件输入的根(去重,按读进先后)
+    public let roots: [InputRoot]
+    /// 这一轮读了人说的话(开头的或轮中插队的):回复是回给人的
+    public let answeredPerson: Bool
+    public let ending: ChatFeed.Ending
+    /// 出错、被打断、放行被拒时 Mac 写的那一句原因
+    public let reason: String?
+    /// 最终回复(没写出什么按结局给一句,同念出来的那句;出错时是原因)
+    public let reply: String
+
+    public init(inputs: [String], roots: [InputRoot], answeredPerson: Bool, ending: ChatFeed.Ending,
+                reason: String?, reply: String) {
+        self.inputs = inputs
+        self.roots = roots
+        self.answeredPerson = answeredPerson
+        self.ending = ending
+        self.reason = reason
+        self.reply = reply
     }
 }
 
@@ -195,6 +237,8 @@ public final class MainAgentRunner {
     private var turnInputIDs: [String] = []
     /// 这一轮里读进账的输入有没有要念的
     private var turnSpeaks = false
+    /// 这一轮读进账的事件输入的根(去重,按读进先后;ADR-0061)
+    private var turnRoots: [InputRoot] = []
     /// 这一轮读进了对话窗口里打的字(出错时让读屏念;手机发来的不算,人不在这台 Mac 前)
     private var turnTyped = false
     private var streamedText = ""
@@ -218,6 +262,9 @@ public final class MainAgentRunner {
     public var onRunningChanged: (@MainActor (Bool) -> Void)?
     /// 输入那一轮结束(读进账的那一轮收尾,或被手动停止作废):组装根据此释放它的产出句柄
     public var onInputsSettled: (@MainActor ([String]) -> Void)?
+    /// 一轮收尾(ADR-0061):这一轮读了什么、根是什么、怎么收的尾、最终回复。组装根据此判要不要推给手机。
+    /// 在 `onInputsSettled` 之后、下一轮开始之前调
+    public var onTurnEnded: (@MainActor (MainTurnEnd) -> Void)?
     /// 检查点入账之后(ADR-0024 4.8 第 6 条、4.9 第 2 条):组装根据此留一份进记忆
     public var onCheckpointRecorded: (@MainActor (CheckpointRecord) -> Void)?
     /// 在回应用户的话:当前这一轮读进账的输入里有语音或打字,或收下了还没轮到的用户的话(收下那一刻就算)。
@@ -542,6 +589,8 @@ public final class MainAgentRunner {
         refreshAnsweringPerson()
         turnInputIDs = inputs.map(\.id)
         turnUserInputs = []
+        turnRoots = []
+        for input in inputs { rememberRoot(of: input) }
         turnOpeners = Dictionary(inputs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         currentInputID = inputs.last { !$0.id.hasPrefix(MainAgentInput.systemNoticeIDPrefix) }?.id
         streamedText = ""
@@ -566,6 +615,8 @@ public final class MainAgentRunner {
                              images: sessions.images, events: events, persistedText: sessions.redacted)
         let ending: ChatFeed.Ending
         let reason: String?
+        // 没出错时最终回复的那句(ADR-0061 报给组装根;出错时用原因)
+        var finalReply: String?
         do {
             // 这一轮开头的输入由循环入账(ADR-0028 第 1 节第 11 条)
             let outcome = try await scoped(profile) {
@@ -577,6 +628,7 @@ public final class MainAgentRunner {
             // 消息列表的「未处理」标记见下面的 catch 分支——只有按出错收尾的一轮才标
             ending = outcome.truncated ? .truncated : outcome.hitStepLimit ? .stepLimit : outcome.stuck ? .stuck : .done
             reason = nil
+            finalReply = Self.spokenText(for: outcome)
             endScreen(screen) // 念回复的时间不占屏幕
             await conclude(outcome)
         } catch let aborted as LoopAborted where aborted.underlying is GateDenied {
@@ -618,9 +670,12 @@ public final class MainAgentRunner {
         // 到步数上限、原地打转提前收口:两格不清,插队格里没读的挪到排队格末尾,各开新一轮(4.4 第 8 条)
         if ending == .stepLimit || ending == .stuck { moveSteersToQueue(inbox) }
         feed?.endTurn(ending, reason: reason)
+        let turnEnd = MainTurnEnd(inputs: turnInputIDs, roots: turnRoots, answeredPerson: turnAnswersPerson,
+                                  ending: ending, reason: reason, reply: finalReply ?? reason ?? "")
         turnAnswersPerson = false
         refreshAnsweringPerson()
         onInputsSettled?(turnInputIDs)
+        onTurnEnded?(turnEnd)
         turnInputIDs = []
     }
 
@@ -707,8 +762,11 @@ public final class MainAgentRunner {
         guard let id = event.id else { return }
         if !turnInputIDs.contains(id) { turnInputIDs.append(id) }
         let input = turnOpeners[id] ?? queued.removeValue(forKey: id)
-        if let input, input.source.isPerson {
-            turnUserInputs.append(TurnUserInput(ledgerSeq: event.seq, inputID: id, said: input.display))
+        if let input {
+            rememberRoot(of: input)
+            if input.source.isPerson {
+                turnUserInputs.append(TurnUserInput(ledgerSeq: event.seq, inputID: id, said: input.display))
+            }
         }
         if input?.speaks == true { turnSpeaks = true }
         if input?.source == .text { turnTyped = true }
@@ -720,6 +778,11 @@ public final class MainAgentRunner {
         if input?.pointed == true { await turnScreen?.requestObservation() }
         waitingPersonInputIDs.remove(id)
         refreshAnsweringPerson()
+    }
+
+    /// 这一轮读进账的一条输入的根记下(去重;ADR-0061)
+    private func rememberRoot(of input: MainAgentInput) {
+        if let root = input.root, !turnRoots.contains(root) { turnRoots.append(root) }
     }
 
     private func thought() {

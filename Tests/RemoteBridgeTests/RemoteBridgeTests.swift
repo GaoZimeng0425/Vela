@@ -140,7 +140,7 @@ struct RemoteBridgeTests {
             try await meta.getVersion(request: self.versionRequest(token: token), options: self.options)
         }
         #expect(reply.appVersion == "1.2.3" && reply.build == "99")
-        #expect(reply.contract == "vela.remote.v1" && reply.contractRevision == 2)
+        #expect(reply.contract == "vela.remote.v1" && reply.contractRevision == 3)
         await bridge.setListening(false)
     }
 

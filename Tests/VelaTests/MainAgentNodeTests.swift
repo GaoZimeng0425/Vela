@@ -381,9 +381,35 @@ struct MainAgentNodeTests {
         })
     }
 
-    private func subscriberEvent(seq: Int, type: String, body: JSON, summary: String = "", recordedAt: TimeInterval = 0) -> SubscriberEvent {
-        SubscriberEvent(SourceEvent(id: "e\(seq)", type: type, summary: summary, body: body), source: "test", seq: seq,
-                        recordedAt: recordedAt, hops: 0, rootSeq: seq)
+    private func subscriberEvent(seq: Int, type: String, body: JSON, summary: String = "", recordedAt: TimeInterval = 0,
+                                 subject: String? = nil, rootSeq: Int? = nil) -> SubscriberEvent {
+        SubscriberEvent(SourceEvent(id: "e\(seq)", type: type, subject: subject, summary: summary, body: body), source: "test", seq: seq,
+                        recordedAt: recordedAt, hops: 0, rootSeq: rootSeq ?? seq)
+    }
+
+    @Test("输入的根(ADR-0061):定时事件自己是根;它链上派出去的任务完成回来,根仍是那条定时;人说的话没有根")
+    func inputRootFollowsTheEventChain() async throws {
+        let main = MainAgentRunner(model: Model([WorkerAgentPoolTests.say("好"), WorkerAgentPoolTests.say("好"), WorkerAgentPoolTests.say("好")]),
+                                   tools: MainAgentTools(kinds: [], board: TaskLedger(), port: nil), status: Panel())
+        var ends: [MainTurnEnd] = []
+        main.onTurnEnded = { ends.append($0) }
+        let hub = EventHub(store: .inMemory(), routes: BuiltinRoutes.table)
+        // 日志里 7 号是条定时事件(任务结果那条的根)
+        let port = MainAgentPort(runner: main, startupBoundary: 0) { seq in seq == 7 ? "schedule.morning" : nil }
+
+        let schedule = subscriberEvent(seq: 7, type: "schedule.morning", body: .object([:]), summary: "早报")
+        try await port.receive(schedule, emit: EmitHandle(nodeID: "main", event: schedule, hub: hub))
+        await main.settle()
+        let done = subscriberEvent(seq: 9, type: "task.completed", body: .object(["conclusion": .string("好了")]), subject: "t-1", rootSeq: 7)
+        try await port.receive(done, emit: EmitHandle(nodeID: "main", event: done, hub: hub))
+        await main.settle()
+        let typed = subscriberEvent(seq: 11, type: "input.typed", body: .object(["text": .string("等等")]))
+        try await port.receive(typed, emit: EmitHandle(nodeID: "main", event: typed, hub: hub))
+        await main.settle()
+
+        let root = InputRoot(type: "schedule.morning", seq: 7)
+        #expect(ends.map(\.roots) == [[root], [root], []])
+        #expect(ends.map(\.answeredPerson) == [false, false, true])
     }
 
     @Test("适配器回 hub 之前输入已落盘:空闲时开场那条、运行中插队那条都是")
