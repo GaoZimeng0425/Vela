@@ -178,6 +178,7 @@ enum TaskCardTransition {
             var created = TaskCard(taskID: taskID, kind: kind, instruction: body.instruction,
                                    column: .dispatched, dispatchedAt: event.recordedAt)
             created.dispatchedBy = body.by
+            created.todoNumber = Self.todoNumber(from: body.todo)
             created.handlings.append(handling(event, .moved(to: .dispatched)))
             return created
         case .notice(TaskEventType.mainKind):
@@ -319,6 +320,12 @@ enum TaskCardTransition {
             ended.note = why
             return ended
         }
+    }
+
+    /// 派活事件体的 `todo` 短号 → 待办编号:「t5」→ 5,裸数字也认;认不出为 nil(读不出当没有,不为它丢卡)
+    private static func todoNumber(from written: String?) -> Int? {
+        guard let written else { return nil }
+        return Int(written.hasPrefix("t") ? written.dropFirst() : written[...])
     }
 
     /// 结果事件来了却没有卡:照样建一张,任务说明写「读不出」(4.6 第 9 条)

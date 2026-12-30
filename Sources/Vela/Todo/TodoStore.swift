@@ -42,10 +42,29 @@ struct TodoItem: Codable, Equatable, Sendable {
     var completedAt: Date?
     /// 「今天做」标记
     var doToday: Bool
+    /// 交给 Vela 的交接(ADR-0056 第 9 条);没交出去为 nil。程序记,不靠模型转述
+    var handoff: TodoHandoff?
 
     /// 对话里用的短号
     var number: String { "t\(id)" }
     var isDone: Bool { completedAt != nil }
+}
+
+extension TodoBook {
+    /// 删掉一条:整条移进 deleted(新删的排前面),编号不复用。没有这条的不动
+    mutating func remove(_ id: Int, at time: Date) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        deleted.insert(DeletedTodo(item: items.remove(at: index), deletedAt: time), at: 0)
+    }
+
+    /// 撤销删除(ADR-0056 第 7 条):最近删掉的那条**原条**放回,编号不变、交接字段原样(放回后的收尾由交接协调器看板补)。
+    /// 没有可放回的为 nil
+    mutating func restore(_ id: Int) -> TodoItem? {
+        guard let index = deleted.firstIndex(where: { $0.item.id == id }) else { return nil }
+        let item = deleted.remove(at: index).item
+        items.append(item)
+        return item
+    }
 }
 
 /// 删掉的待办:整条加删掉的时刻。`todo_remove` 的结果带原文、恢复用 `todo_add` 原样再加,这是第一版的「删除能撤销」
@@ -79,8 +98,14 @@ final class TodoFileStore: TodoStoring, @unchecked Sendable {
     private let lock = NSLock()
     private var cache: TodoBook
     private let redact: @Sendable (String) -> String
-    /// 写盘成功后叫一次,带着改后的整份(在锁外;ADR-0054):到点提醒靠它知道账变了。写不了盘时不叫
-    var onCommit: (@Sendable (TodoBook) -> Void)?
+    /// 写盘成功后逐个叫(在锁外、按登记先后,ADR-0056 第 6 条把单个闭包改成了小广播):到点提醒的重排与面板刷新都接这里。
+    /// 写不了盘不叫(与现在一致)
+    private var commitObservers: [@Sendable (TodoBook) -> Void] = []
+
+    /// 订阅账的变化(多个订阅方各自一条,按登记先后叫);不做退订:订阅方与 store 同寿
+    func addCommitObserver(_ observer: @escaping @Sendable (TodoBook) -> Void) {
+        lock.withLock { commitObservers.append(observer) }
+    }
 
     init(url: URL, redact: @escaping @Sendable (String) -> String = SecretRedactor.redact) {
         self.url = url
@@ -107,7 +132,8 @@ final class TodoFileStore: TodoStoring, @unchecked Sendable {
             cache = draft
             return draft
         }
-        onCommit?(committed)
+        let observers = lock.withLock { commitObservers } // 锁内快照,锁外逐个叫
+        observers.forEach { $0(committed) }
         return committed
     }
 

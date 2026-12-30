@@ -41,6 +41,13 @@ struct HotkeySettingsPage: View {
                 SectionFooter("按一下打开文字对话窗口,再按一下收起。")
             }
             Section {
+                TodoPanelHotkeyRecorder { env.hotkeyComboChanged() } // 与别的录制控件同一个收口:没录过的指点工具键跟着让路
+            } header: {
+                Text("待办面板")
+            } footer: {
+                SectionFooter("按一下打开待办面板,再按一下收起。不设默认组合,录了才生效。")
+            }
+            Section {
                 thresholdSlider
             } header: {
                 Text("按住多久才算")

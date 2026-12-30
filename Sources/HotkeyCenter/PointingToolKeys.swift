@@ -153,7 +153,7 @@ public final class PointingToolKeys {
         }
     }
 
-    /// `candidate` 已经是哪个热键的组合:三个主热键、对话窗口热键、另一个**用户亲手录过的**工具键。
+    /// `candidate` 已经是哪个热键的组合:三个主热键、对话窗口热键、待办面板热键、另一个**用户亲手录过的**工具键。
     /// 只跟着默认走的兄弟键不算(录完它会自己让路);重录自己不算
     static func taken(
         by candidate: KeyboardShortcuts.Shortcut, recording key: PointingToolKey, defaults: UserDefaults = .standard
@@ -162,6 +162,7 @@ public final class PointingToolKeys {
             return main.displayName
         }
         if KeyboardShortcuts.getShortcut(for: .velaChatWindow) == candidate { return ChatWindowHotkey.displayName }
+        if KeyboardShortcuts.getShortcut(for: .velaTodoPanel) == candidate { return TodoPanelHotkey.displayName }
         return PointingToolKey.allCases.first {
             $0 != key && defaults.bool(forKey: recordedKey($0)) && KeyboardShortcuts.getShortcut(for: $0.name) == candidate
         }?.displayName
