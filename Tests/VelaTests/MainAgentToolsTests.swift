@@ -1,3 +1,4 @@
+import EventCore
 import Foundation
 import Testing
 import TestTempRoot
@@ -116,5 +117,157 @@ struct MainAgentToolsTests {
         let text = await InFlightTasksContext(board: board).render()
         let ids = text.split(separator: "\n").dropFirst().dropLast().map { String($0.split(separator: " ")[0]) }
         #expect(ids == ["t-2", "t-1", "t-4", "t-3"])
+    }
+
+    // MARK: - 交给 Vela(ADR-0056 第 9、12 条)
+
+    /// 一条待办进账
+    private func todo(_ store: InMemoryTodoStore, _ id: Int, title: String = "买牛奶",
+                      handoff: TodoHandoff? = nil) throws {
+        _ = try store.modify { book in
+            book.items.append(TodoItem(id: id, title: title, note: nil, priority: nil, due: nil, dueHasTime: false,
+                                       createdAt: Date(timeIntervalSince1970: 1), completedAt: nil, doToday: false,
+                                       handoff: handoff))
+            book.nextID = max(book.nextID, id + 1)
+        }
+    }
+
+    /// 派活工具(带待办账);产出句柄走真的 hub(内存日志库 + 默认路由表),说话的用户输入由测试给。
+    /// 返回的工具、hub 与那句话在日志库里的序号(要从库里翻事件体时用)
+    private func hubTools(_ store: InMemoryTodoStore, board: TaskLedger,
+                          said: [String] = []) async throws -> (MainAgentTools, EventHub, Int) {
+        let eventStore = EventStore.inMemory(textRedactor: { $0 }, programFields: TaskRouteRules.programFields)
+        let hub = EventHub(store: eventStore, routes: BuiltinRoutes.defaultTable(workers: ["desktop"]))
+        let input = SourceEvent(id: "in-\(UUID().uuidString)", type: "input.typed",
+                                body: .object(["text": .string("把手头的事办了")]))
+        let recorded = try #require(await hub.submit(input, from: BuiltinRoutes.keyboardEntry).recorded)
+        let handle = try #require(await hub.deliveryHandle(node: TaskRouteRules.mainNodeID, eventSeq: recorded.seq))
+        let tools = MainAgentTools(kinds: [(id: "desktop", summary: "操作电脑")], board: board, port: nil, todo: store)
+        tools.attachHandle { handle }
+        tools.userInputs = { said.map { TurnUserInput(ledgerSeq: 1, inputID: "i", said: $0) } }
+        return (tools, hub, recorded.seq)
+    }
+
+    /// 从日志库里把派活那条事件翻出来(发出方 main、收件 taskID)
+    private func dispatchedRow(_ hub: EventHub, after seq: Int, taskID: String) async throws -> SubscriberEvent? {
+        guard let store = await hub.store else { return nil }
+        return try store.events(in: seq...(seq + 300)).events
+            .first { $0.source == TaskRouteRules.mainNodeID && $0.subject == taskID }
+    }
+
+    private func dispatchCall(todoID: String? = nil) -> ToolCall {
+        var args: [String: JSONValue] = ["kind": .string("desktop"), "instruction": .string("去买牛奶")]
+        if let todoID { args["todo_id"] = .string(todoID) }
+        return ToolCall(id: "c", name: TaskDispatchReceipt.toolName, arguments: .object(args))
+    }
+
+    @Test("带 todo_id 派活:两笔都记上——事件体带程序写的 todo 短号,待办写上交接")
+    func todoIDRecordsBothSides() async throws {
+        let store = InMemoryTodoStore()
+        try todo(store, 5)
+        let (tools, hub, inputSeq) = try await hubTools(store, board: TaskLedger())
+        let result = try await tools.execute(dispatchCall(todoID: "t5"))
+        #expect(result.ok)
+        let taskID = try #require(TaskDispatchReceipt.taskID(in: result.detail))
+        let row = try #require(await dispatchedRow(hub, after: inputSeq, taskID: taskID))
+        guard case .object(let fields) = row.body else {
+            Issue.record("事件体不是对象")
+            return
+        }
+        let expected: JSON = .string("t5")
+        #expect(fields["todo"] == expected) // 程序写的字段:看板按它记来自哪条待办
+        let handoff = try #require(store.read().items.first { $0.id == 5 }?.handoff)
+        #expect(handoff.taskID == taskID && handoff.isOpen) // 待办写上了交接
+    }
+
+    @Test("模型忘带 todo_id:面板那句固定话兜底补上编号;用户自己打的同样算;句式认不出不记关联、任务照派")
+    func sentenceFallback() async throws {
+        let store = InMemoryTodoStore()
+        try todo(store, 5)
+        let phrase = TodoHandoffSentence.render(number: 5, title: "买牛奶")
+        let (tools, hub, inputSeq) = try await hubTools(store, board: TaskLedger(), said: [phrase])
+        let result = try await tools.execute(dispatchCall()) // 没带 todo_id
+        #expect(result.ok)
+        let taskID = try #require(TaskDispatchReceipt.taskID(in: result.detail))
+        let row = try #require(await dispatchedRow(hub, after: inputSeq, taskID: taskID))
+        guard case .object(let fields) = row.body else {
+            Issue.record("事件体不是对象")
+            return
+        }
+        let expected: JSON = .string("t5")
+        #expect(fields["todo"] == expected) // 兜底补上的编号进了事件体
+        #expect(store.read().items.first { $0.id == 5 }?.handoff?.taskID == taskID)
+
+        // 用户自己打同样的话也算(同一意图)
+        let again = InMemoryTodoStore()
+        try todo(again, 3, title: "交房租")
+        let (tools2, _, _) = try await hubTools(again, board: TaskLedger(), said: ["把待办 t3 交给 Vela 办:交房租"])
+        let result2 = try await tools2.execute(dispatchCall())
+        #expect(again.read().items.first { $0.id == 3 }?.handoff != nil)
+
+        // 句式认不出:不记关联,任务照派
+        let plain = InMemoryTodoStore()
+        try todo(plain, 5)
+        let (tools3, hub3, plainSeq) = try await hubTools(plain, board: TaskLedger(),
+                                                          said: ["帮我把待办 t5 交给 Vela 办:买牛奶"])
+        let result3 = try await tools3.execute(dispatchCall())
+        #expect(result3.ok)
+        let plainTaskID = try #require(TaskDispatchReceipt.taskID(in: result3.detail))
+        let plainRow = try #require(await dispatchedRow(hub3, after: plainSeq, taskID: plainTaskID))
+        guard case .object(let plainFields) = plainRow.body else {
+            Issue.record("事件体不是对象")
+            return
+        }
+        #expect(plainFields["todo"] == nil) // 句式认不出:不带 todo,不记关联
+        #expect(plain.read().items.first { $0.id == 5 }?.handoff == nil)
+    }
+
+    @Test("开着交接再交:回「已有一件任务在办」;那件已结束的可以再交,新关联替换旧的")
+    func doubleHandoffRefused() async throws {
+        let store = InMemoryTodoStore()
+        try todo(store, 5, handoff: TodoHandoff(taskID: "t-open", dispatchedAt: Date(timeIntervalSince1970: 1),
+                                                outcome: nil, settledAt: nil))
+        let board = TaskLedger()
+        try card(board, 1, "t-open", instruction: "在办")
+        let tools = MainAgentTools(kinds: [(id: "desktop", summary: "操作电脑")], board: board, port: nil, todo: store)
+        let result = try await tools.execute(dispatchCall(todoID: "t5"))
+        #expect(!result.ok)
+        #expect(result.detail.contains("已有一件任务在办(t-open)"))
+        #expect(store.read().items.first { $0.id == 5 }?.handoff?.taskID == "t-open") // 没被改
+
+        // 结局已记下的(任务结束):可以再交——真的派一次,新的交接替换旧的
+        let settled = InMemoryTodoStore()
+        try todo(settled, 5, handoff: TodoHandoff(taskID: "t-done", dispatchedAt: Date(timeIntervalSince1970: 1),
+                                                  outcome: .failed, settledAt: Date(timeIntervalSince1970: 2)))
+        let board2 = TaskLedger()
+        try card(board2, 1, "t-done", instruction: "旧的")
+        try board2.apply(TaskBoardEvent(seq: 2, type: "task.failed", subject: "t-done", source: "desktop", recordedAt: 2,
+                                        body: try JSONEncoder().encode(["reason": "error"])))
+        let (tools2, _, _) = try await hubTools(settled, board: board2)
+        let again = try await tools2.execute(dispatchCall(todoID: "t5"))
+        #expect(again.ok)
+        let newTaskID = try #require(TaskDispatchReceipt.taskID(in: again.detail))
+        let handoff = try #require(settled.read().items.first { $0.id == 5 }?.handoff)
+        #expect(handoff.taskID == newTaskID && handoff.isOpen)
+    }
+
+    @Test("todo_id 认不出与没有这条:当场回绝,不派")
+    func badTodoIDRefused() async throws {
+        let store = InMemoryTodoStore()
+        try todo(store, 5)
+        let tools = MainAgentTools(kinds: [(id: "desktop", summary: "操作电脑")], board: TaskLedger(), port: nil, todo: store)
+        let unparseable = try await tools.execute(dispatchCall(todoID: "abc"))
+        #expect(!unparseable.ok && unparseable.detail.contains("todo_id 要是待办编号"))
+        let missing = try await tools.execute(dispatchCall(todoID: "t9"))
+        #expect(!missing.ok && missing.detail.contains("没有待办 t9"))
+        #expect(store.read().items.allSatisfy { $0.handoff == nil })
+    }
+
+    @Test("派活说明带 todo_id 那一句,参数表有 todo_id")
+    func dispatchSpecMentionsTodo() {
+        let spec = MainAgentTools.specs(kinds: [(id: "desktop", summary: "操作电脑")]).first { $0.name == TaskDispatchReceipt.toolName }
+        #expect(spec?.description.contains("交给 Vela 办") == true)
+        #expect(spec?.description.contains("todo_id") == true)
+        #expect(spec?.parameters.contains { $0.name == "todo_id" } == true)
     }
 }

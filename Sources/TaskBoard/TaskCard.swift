@@ -157,6 +157,9 @@ public struct TaskCard: Sendable, Equatable {
     public internal(set) var worker: String?
     /// 派它的任务号;主 Agent 派的、旧事件里没记的为 nil
     public internal(set) var dispatchedBy: String?
+    /// 这件活来自哪条待办的编号(派活事件体 `todo` 的「t5」→ 5,ADR-0056 第 9 条);不来自待办、旧事件没记的为 nil。
+    /// 待办交接的协调器按它对号(只认待办**现在**的 `handoff.taskID`,旧任务不碰)
+    public internal(set) var todoNumber: Int?
     /// 派出的时刻(任务事件的收到时刻);没有任务事件时为 nil
     public internal(set) var dispatchedAt: TimeInterval?
     /// 开工的时刻

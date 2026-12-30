@@ -94,7 +94,7 @@ final class TodoReminderCoordinator {
 
     var isEnabled: Bool { defaults.bool(forKey: Self.enabledKey) }
 
-    /// 账写了一次盘(组装根接在 `TodoFileStore.onCommit` 上):去抖之后重排。开关没开就什么都不做——
+    /// 账写了一次盘(组装根接在写盘广播上,ADR-0056 起是 `addCommitObserver`):去抖之后重排。开关没开就什么都不做——
     /// 关的那一次已经把排着的撤光了
     func bookChanged() {
         guard isEnabled else { return }

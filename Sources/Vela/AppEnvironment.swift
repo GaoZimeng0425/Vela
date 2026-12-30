@@ -131,6 +131,8 @@ final class AppEnvironment: ObservableObject {
     let modelSettings: ModelSettingsModel
     /// 待办到点提醒(ADR-0054):开关在「通用」页;通知上的按钮直接改待办账
     let todoReminders: TodoReminderCoordinator
+    /// 待办交接的协调器(ADR-0056 第 10 条):看板的卡完成 / 失败 / 停止 → 待办自动勾掉或标「没办成」
+    let todoHandoff: TodoHandoffCoordinator
     /// 对话窗口(菜单栏项与全局热键开关)
     lazy var chatWindow: ChatWindowController = {
         let controller = ChatWindowController(
@@ -506,10 +508,12 @@ final class AppEnvironment: ObservableObject {
                 landingControls: desktop.landingControls, onForeground: desktop.onForeground)
         }
         let workers = workerProfiles.map(makeWorker)
-        // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)
+        // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)。
+        // 待办的账先建:`dispatch_task` 带待办编号时在它上面验与记交接(ADR-0056 第 9 条)
+        let todoStore = TodoFileStore(url: VelaHome.url("todos.json"))
         let mainTools = AgentAssembly.mainTools(routes: initialTable, board: taskBoard, skills: skills.mainAgent,
                                                 memory: MemoryAccess(store: memory, sessions: sessions, history: history),
-                                                profiles: workerProfiles)
+                                                profiles: workerProfiles, todo: todoStore)
         // 主 Agent 与电脑操作干活 Agent 同一套执行工具(带填密钥真值、按有没有视觉模型过滤),外加它自己那几个;
         // 它自己那几个不填真值:派活说明里留着引用,干活 Agent 动手时才换
         mainTools.conversations = permissionState.conversations // 派出去的任务沿用当前这场的同意
@@ -529,12 +533,17 @@ final class AppEnvironment: ObservableObject {
         self.triggerSettings = TriggerSettingsModel.live(triggers: triggers) // 接在启动那一次 report 之前
         // 定时工具只给主 Agent(ADR-0046):建与改经 EventHub 交给定时节点
         let scheduleTools = ScheduleTools(handle: { mainTools.currentHandle }, snapshot: { triggers.scheduleSnapshot() })
-        // 待办工具只给主 Agent(ADR-0052):读写 ~/.vela/todos.json;记、改、删要这一轮有用户的话
-        let todoStore = TodoFileStore(url: VelaHome.url("todos.json"))
-        // 到点提醒(ADR-0054):账每写一次盘,系统通知就整批重排一遍(去抖在协调器里)
+        // 待办工具只给主 Agent(ADR-0052):记、改、删要这一轮有用户的话。账每写一次盘,到点提醒整批重排(去抖在协调器里)、
+        // 面板跟着刷新(两处都接在写盘广播上,ADR-0056 第 6 条)
         let todoReminders = TodoReminderCoordinator(store: todoStore, center: SystemReminderCenter(), defaults: .standard)
-        todoStore.onCommit = { _ in Task { @MainActor in todoReminders.bookChanged() } }
+        todoStore.addCommitObserver { _ in Task { @MainActor in todoReminders.bookChanged() } }
         self.todoReminders = todoReminders
+        // 待办交接的协调器(ADR-0056 第 10 条):看板重放完接上(在 AgentAssembly.start 里),
+        // 卡完成 / 失败 / 停止 → 待办自动勾掉或标「没办成」,在对话里说一声(一行、不多开一轮)
+        let todoHandoff = TodoHandoffCoordinator(store: todoStore, board: taskBoard, say: { [chatFeed] text in
+            Task { @MainActor in chatFeed.addNotice(text) }
+        })
+        self.todoHandoff = todoHandoff
         let todoTools = TodoTools(store: todoStore, userInputs: { mainTools.userInputs() })
         let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools, schedule: scheduleTools, todo: todoTools)
         let plugins = PluginMounting.live(hub: eventHub, secrets: secrets, keychain: configSecrets,
@@ -592,7 +601,9 @@ final class AppEnvironment: ObservableObject {
                 return FrontmostApp.live(pid: pid)
             },
             clearScreenshots: { [pointingScreenshots] in pointingScreenshots.clear() }, archiver: memoryArchiver,
-            power: PowerAssertionKeeper(asserting: IOKitPowerAssertion())))
+            power: PowerAssertionKeeper(asserting: IOKitPowerAssertion()),
+            // 待办交接(ADR-0056 第 10 条):看板的卡完成 / 失败 / 停止 → 待办自动勾掉或标「没办成」,对话里说一声
+            todoHandoff: todoHandoff))
         self.agents = agents
         // MCP 出了问题让该知道的 agent 知道(ADR-0018,2026-12-21):挂了这个 server 的、正在跑的,往插队格捎一句事实;
         // 派出去的活,任务结果带上这段时间的问题
