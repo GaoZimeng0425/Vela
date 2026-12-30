@@ -177,10 +177,11 @@ final class AgentAssembly {
     }
 
     /// 主 Agent 在本机的工具目录:它自己那几个 + 定时工具(只给主 Agent,ADR-0046)+ 待办工具(只给主 Agent,ADR-0052)
-    /// + 与干活 Agent 同一套执行工具(MCP 的由组装根接在后面)
+    /// + 日程工具(只给主 Agent,用户打开了「读取系统日历」才有,ADR-0055)+ 与干活 Agent 同一套执行工具(MCP 的由组装根接在后面)
     static func mainLocalTools(own: MainAgentTools, execution: any ToolExecuting,
-                               schedule: (any ToolExecuting)? = nil, todo: (any ToolExecuting)? = nil) -> any ToolExecuting {
-        CombinedTools([own] + (schedule.map { [$0] } ?? []) + (todo.map { [$0] } ?? []) + [execution])
+                               schedule: (any ToolExecuting)? = nil, todo: (any ToolExecuting)? = nil,
+                               calendar: (any ToolExecuting)? = nil) -> any ToolExecuting {
+        CombinedTools([own] + (schedule.map { [$0] } ?? []) + (todo.map { [$0] } ?? []) + (calendar.map { [$0] } ?? []) + [execution])
     }
 
     /// 主 Agent 的工具(能派的活取自路由表里的干活 Agent,4.5 第 7 条)。

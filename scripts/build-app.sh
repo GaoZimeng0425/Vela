@@ -48,7 +48,10 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
     <key>NSMicrophoneUsageDescription</key>
     <string>Vela 需要使用麦克风来听写你的语音。</string>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>Vela 使用系统语音识别把你说的话实时转成文字。</string>
+    <string>Vela 使用系统语音识别把你说的话实时转写为文字。</string>
+    <!-- 读系统日历(设置「日程」页,ADR-0055):macOS 14 起要这一项,缺了系统不弹授权窗、直接当拒绝 -->
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Vela 读取你系统「日历」里的日程,用来回答「明天有什么安排」、找空档和发晨报。</string>
 </dict>
 </plist>
 EOF

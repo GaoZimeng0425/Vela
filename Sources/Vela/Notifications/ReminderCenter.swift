@@ -124,8 +124,8 @@ enum ReminderDelivery {
     static func install() {
         let delegate = ReminderDelegate()
         delegate.onOpen = { identifier in
-            // 只认待办的提醒:点开回到对话窗口,不替用户填话、不开一轮
-            guard TodoReminderPlanner.itemID(from: identifier) != nil else { return }
+            // 只认待办的提醒与晨报:点开回到对话窗口,不替用户填话、不开一轮
+            guard TodoReminderPlanner.itemID(from: identifier) != nil || identifier.hasPrefix(MorningBrief.prefix) else { return }
             AppEnvironment.shared.chatWindow.show()
         }
         delegate.onAction = { action, identifier in
