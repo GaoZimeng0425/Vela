@@ -4,9 +4,11 @@
 
     <!-- 放行的通知(文案放这里,好换语言):
          卡通知 = 任务说明 + 问的话与原命令 + 拒绝、允许两粒;任务说明读不出时用「读不出」。
-         常驻那条是前台服务自己的:有任务写进度,没任务最低调。 -->
+         常驻那条是前台服务自己的:有任务写进度,没任务最低调。
+         推送(ADR-0059)是 Mac 写好标题与正文发来的(如「定时「晨间整理」做完了」),手机只管弹,这里只有渠道名。 -->
     <string name="notification_channel_approvals">有要放行的</string>
     <string name="notification_channel_watcher">守放行</string>
+    <string name="notification_channel_pushes">做完了</string>
     <string name="notification_task_unknown">读不出</string>
     <string name="notification_channel_progress">在做的事</string>
     <string name="notification_approval_allow">允许</string>

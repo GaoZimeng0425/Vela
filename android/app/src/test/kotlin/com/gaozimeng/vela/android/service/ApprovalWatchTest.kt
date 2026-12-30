@@ -7,16 +7,23 @@ import com.gaozimeng.vela.android.data.PairingStore
 import com.gaozimeng.vela.android.net.ApprovalStream
 import com.gaozimeng.vela.android.net.FakeApprovalMac
 import com.gaozimeng.vela.android.net.FakeMeta
+import com.gaozimeng.vela.android.net.FakePushMac
 import com.gaozimeng.vela.android.net.GrpcRemoteLink
 import com.gaozimeng.vela.android.net.LinkState
+import com.gaozimeng.vela.android.net.PushStream
 import com.gaozimeng.vela.android.net.approvalRequest
 import com.gaozimeng.vela.android.net.pendingEvent
+import com.gaozimeng.vela.android.net.postedEvent
+import com.gaozimeng.vela.android.net.push
+import com.gaozimeng.vela.android.net.pushSnapshotEvent
 import com.gaozimeng.vela.android.net.resolvedEvent
 import com.gaozimeng.vela.android.net.snapshotEvent
 import com.gaozimeng.vela.android.net.stopClientsThenServer
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalEvent
 import com.gaozimeng.vela.android.proto.ApprovalRequest
+import com.gaozimeng.vela.android.proto.Push
+import com.gaozimeng.vela.android.proto.PushEvent
 import io.grpc.Server
 import io.grpc.Status
 import io.grpc.inprocess.InProcessChannelBuilder
@@ -45,16 +52,32 @@ class ApprovalWatchTest {
     private val live = InProcessServerBuilder.generateName()
 
     private val mac = FakeApprovalMac()
+    private val pushMac = FakePushMac()
     private lateinit var server: Server
     private lateinit var scope: CoroutineScope
     private lateinit var store: FakeStore
     private lateinit var foreground: MutableStateFlow<Boolean>
     private lateinit var notifier: FakeNotifier
+    private lateinit var pushNotifier: FakePushNotifier
     private lateinit var center: ApprovalCenter
     private lateinit var watch: ApprovalWatch
 
     /** 起过的连接:解除配对后看它停没停 */
     private val links = CopyOnWriteArrayList<GrpcRemoteLink>()
+
+    /** 推送通知的替身:记下弹了哪些、全撤了几次 */
+    private class FakePushNotifier : PushNotifier {
+        val shown = mutableListOf<String>()
+        var withdrawnAll = 0
+
+        override fun show(push: Push) {
+            shown += push.pushId
+        }
+
+        override fun withdrawAll() {
+            withdrawnAll += 1
+        }
+    }
 
     @Before
     fun startTheMac() {
@@ -62,6 +85,7 @@ class ApprovalWatchTest {
             InProcessServerBuilder
                 .forName(live)
                 .addService(mac)
+                .addService(pushMac)
                 .addService(FakeMeta())
                 .build()
                 .start()
@@ -69,6 +93,7 @@ class ApprovalWatchTest {
         store = FakeStore()
         foreground = MutableStateFlow(false)
         notifier = FakeNotifier()
+        pushNotifier = FakePushNotifier()
         center = ApprovalCenter(scope)
         watch =
             ApprovalWatch(
@@ -100,6 +125,10 @@ class ApprovalWatchTest {
                     )
                 },
                 progressFactory = { _, _ -> flowOf(WatcherProgress("在做 1 件", "整理下载")) },
+                pushFactory = { pushScope, link ->
+                    PushStream(pushScope, link, firstEventTimeoutMs = 300, reopenBackoffMs = 50, maxReopenBackoffMs = 100)
+                },
+                pushNotifier = pushNotifier,
             )
         watch.start()
     }
@@ -111,6 +140,31 @@ class ApprovalWatchTest {
             pairUp()
 
             awaitUntil { notifier.progressed.lastOrNull()?.title == "在做 1 件" }
+        }
+
+    /** 推送(ADR-0059):同一条连接上多挂一条;后台来了弹一条,回前台全撤,再回后台同一条(重连补来的)不重弹 */
+    @Test
+    fun pushesFollowTheForegroundToo() =
+        runBlocking {
+            var pushObserver: StreamObserver<PushEvent>? = null
+            pushMac.scripts += { o ->
+                pushObserver = o
+                o.onNext(pushSnapshotEvent())
+                pushMac.held += o
+            }
+            pairUp()
+            awaitUntil { pushObserver != null }
+
+            pushObserver!!.onNext(postedEvent(push("p-1")))
+            awaitUntil { pushNotifier.shown == listOf("p-1") }
+
+            foreground.value = true
+            awaitUntil { pushNotifier.withdrawnAll >= 1 }
+            foreground.value = false
+            // 重连后整份里补来的同一条:不重弹
+            pushObserver!!.onNext(postedEvent(push("p-1")))
+            delay(200)
+            assertEquals(listOf("p-1"), pushNotifier.shown)
         }
 
     @After

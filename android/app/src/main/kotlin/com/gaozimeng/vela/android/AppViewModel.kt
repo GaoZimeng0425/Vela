@@ -161,6 +161,12 @@ class AppViewModel(
 
     private var highlightJob: Job? = null
 
+    /** 点开推送通知要滚到的那一轮(首行行号;ADR-0059);0 = 不知道哪一轮,只回对话页。过一会儿就清 */
+    private val _locate = MutableStateFlow<Long?>(null)
+    val locate: StateFlow<Long?> = _locate.asStateFlow()
+
+    private var locateJob: Job? = null
+
     init {
         // 配对读出来、或者换了一份:在前台就连。冷启动时「回到前台」的回调先于配对读出来,
         // 光靠 onForeground 会漏掉这一次,真机上就是停在一次也不发的「连接中」(2026-12-21 真机实测)。
@@ -320,6 +326,20 @@ class AppViewModel(
         connectIfWanted()
     }
 
+    /** 点开了「做完了」的推送通知(ADR-0059):不管停在哪一页都回到对话页,让列表滚到那一轮;过了一会儿就不再滚 */
+    fun onPushTapped(turnRowId: Long) {
+        Log.i(PAIR_TAG, "点开推送通知,回对话页滚到那一轮")
+        backToChat()
+        closeScanner()
+        _locate.value = turnRowId
+        locateJob?.cancel()
+        locateJob =
+            viewModelScope.launch {
+                delay(LOCATE_MS)
+                if (_locate.value == turnRowId) _locate.value = null
+            }
+    }
+
     /**
      * 断开:配对留着,但停掉连接与放行服务,不再自己连回去,直到 [connect]。
      * 停连接由上面守着配对的那一段做,放行服务由应用那头跟着配对停([VelaApplication])
@@ -366,5 +386,8 @@ class AppViewModel(
 
         /** 点开通知亮出的那张卡,亮多久(测试按 6 秒推进时钟) */
         const val HIGHLIGHT_MS = 6_000L
+
+        /** 点开推送通知后多久内列表还可以滚到那一轮(刚打开时要等连上、等列表画出来) */
+        const val LOCATE_MS = 15_000L
     }
 }

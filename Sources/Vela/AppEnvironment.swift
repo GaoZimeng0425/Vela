@@ -63,6 +63,8 @@ final class AppEnvironment: ObservableObject {
     let phoneConversation: PhoneConversationSource
     /// 手机遥控的命令数据源(ADR-0036 第 4 节):配置重读后作废它手里的 skill 候选
     let phoneCommands: PhoneCommandSource
+    /// 定时的事做完后推给手机(ADR-0059):听主 Agent 每一轮收尾,判定了经推送流给各台手机;Mac 上不加系统通知
+    let schedulePush: SchedulePushCoordinator
     /// 任务看板(ADR-0024 4.6):路由表上的 board 节点,状态由事件日志重放算出
     let taskBoard: TaskLedger
     /// 看板的启动流程(补发失败事件 → 从头重放 → 等重放完成)。第 6 步两类 agent 的适配器要 await 它的 value 之后再接上
@@ -446,6 +448,8 @@ final class AppEnvironment: ObservableObject {
         let approvals = TaskCardApprover(status: statusArbiter.presenter(for: .approval)) // 放行挂任务卡;恰好一件在等时浮窗也出按钮
         // 手机遥控的放行服务(ADR-0036 第 3.5 节):挂出的卡经放行器的 onPending / onSettled 推给各台手机,回答按请求编号、先到者生效
         let phoneApprovals = PhoneApprovalSource.wired(approvals: approvals, ledger: taskBoard)
+        // 手机推送的数据源(ADR-0059):定时的事做完后推一条;判谁做完在下面主 Agent 建好之后接
+        let phonePush = PhonePushSource.wired()
         permissionMode.follow(permissionState)
         let permissionOptions = PermissionOptions(state: permissionState, store: permissionStore)
         permissionOptions.onProblem = { [chatFeed, statusArbiter] text in
@@ -686,15 +690,23 @@ final class AppEnvironment: ObservableObject {
                 return true
             },
             stepDetail: { await taskActions.stepDetail($0, $1)?.detail }, stepUsage: taskActions.stepUsage, backfill: agents.backfill)
+        // 推送(ADR-0059):定时开的那一串事情做完了,经推送流给各台手机。链上还有没有在跑的任务按根查事件日志、再问看板
+        let schedulePush = SchedulePushCoordinator(
+            main: main, feed: chatFeed,
+            eventsUnderRoot: { [eventHub] root in (try? await eventHub.store?.events(rootSeq: root).events) ?? [] },
+            unfinished: { [taskBoard] taskID in taskBoard.card(taskID: taskID).map { !$0.column.isFinished } ?? false },
+            push: { [phonePush] in phonePush.source.post($0) })
+        self.schedulePush = schedulePush
         // 服务实例全机一份,每次起服务端时算一遍清单:每个监听地址各起一个服务端,注册的是同一份
         let conversationServices = phoneConversation.services
         let commandServices = phoneCommands.services
         let taskServices = phoneTasks.services
         let approvalServices = phoneApprovals.services
+        let pushServices = phonePush.services
         let remote = RemoteBridge(
             version: .runningApp, tokenURL: VelaHome.url("remote-token"),
             deviceName: Host.current().localizedName ?? "Mac",
-            extraServices: { conversationServices() + commandServices() + taskServices() + approvalServices() })
+            extraServices: { conversationServices() + commandServices() + taskServices() + approvalServices() + pushServices() })
         self.remote = remote
         self.phoneConversation = phoneConversation.source
         self.phoneCommands = phoneCommands.source

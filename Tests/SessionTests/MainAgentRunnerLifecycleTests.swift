@@ -162,6 +162,42 @@ struct MainAgentRunnerLifecycleTests {
         #expect(settled == [["event:1", "event:2"]])
     }
 
+    @Test("一轮收尾时报一份(ADR-0059):这一轮的输入与它们的根、没人插话、怎么收的尾、最终回复")
+    func turnEndReported() async throws {
+        let model = ControlledModel([ControlledModel.say("周报写好了")])
+        let main = runner(model)
+        var ends: [MainTurnEnd] = []
+        main.onTurnEnded = { ends.append($0) }
+        let root = InputRoot(type: "schedule.weekly", seq: 7)
+        main.receive(.event(id: "event:7", source: .schedule, title: "周报", body: "任务说明:写周报", speaks: false, root: root))
+        await main.settle()
+        #expect(ends.count == 1)
+        let end = try #require(ends.first)
+        #expect(end.inputs == ["event:7"])
+        #expect(end.roots == [root])
+        #expect(!end.answeredPerson)
+        #expect(end.ending == .done && end.reason == nil)
+        #expect(end.reply == "周报写好了")
+    }
+
+    @Test("轮中插队读进一句用户的话:收尾那份里记着人插了话,输入与插队的一起报;人说的话没有根")
+    func turnEndSeesInterjection() async throws {
+        let model = ControlledModel([ControlledModel.call("click"), ControlledModel.say("好")], holding: [1])
+        let main = runner(model)
+        var ends: [MainTurnEnd] = []
+        main.onTurnEnded = { ends.append($0) }
+        let root = InputRoot(type: "schedule.weekly", seq: 7)
+        main.receive(.event(id: "event:7", source: .schedule, title: "周报", body: "写周报", speaks: false, root: root))
+        await model.waitForRequests(1)
+        main.receive(Self.typed(2, "等等"))
+        model.release(1)
+        await main.settle()
+        let end = try #require(ends.first)
+        #expect(end.inputs == ["event:7", "event:2"])
+        #expect(end.roots == [root])
+        #expect(end.answeredPerson)
+    }
+
     @Test("收件口里有、却没登记的输入:认不出标签的按资料,不当成用户的话")
     func fallbackIsData() {
         let unknown = MainAgentRunner.fallbackInput(userMessage(id: "x", text: "随便一段文字"))

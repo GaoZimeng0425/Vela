@@ -522,6 +522,27 @@ class AppViewModelTest {
             assertNull(model.highlight.value)
         }
 
+    /** 点开了「做完了」的推送通知(ADR-0059):不管停在哪页都回对话页,记下要滚到的那一轮;过一会儿就清 */
+    @Test
+    fun aTappedPushReturnsToChatAndLocatesTheTurnForAWhile() =
+        runTest {
+            useTestMain()
+            val model = AppViewModel(FakeStore(pairing), FakeLink())
+
+            model.openBoard()
+            model.onPushTapped(42)
+            assertEquals(Page.Chat(pairing), model.page.value)
+            assertEquals(42L, model.locate.value)
+
+            // 15 秒内还在(刚打开时要先连上、等列表画出来)
+            advanceTimeBy(15_000 - 1)
+            assertEquals(42L, model.locate.value)
+
+            advanceTimeBy(1)
+            advanceUntilIdle()
+            assertNull(model.locate.value)
+        }
+
     /** 任务看板:从对话页顶栏进,返回回对话页 */
     @Test
     fun theBoardOpensFromTheChatTopBarAndClosesBack() =
