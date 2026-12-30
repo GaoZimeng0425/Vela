@@ -22,10 +22,14 @@ public struct ReadImageTool: AgentTool {
 
     private let vision: any LanguageModel
     private let load: @Sendable (URL) -> ImageFileLoader.Load
+    /// 读一张图的总时限:本地图毫秒级,只兜网络盘挂读
+    private let loadLimit: Duration
 
-    public init(vision: any LanguageModel, load: @escaping @Sendable (URL) -> ImageFileLoader.Load = ImageFileLoader.jpeg) {
+    public init(vision: any LanguageModel, load: @escaping @Sendable (URL) -> ImageFileLoader.Load = ImageFileLoader.jpeg,
+                loadLimit: Duration = .seconds(30)) {
         self.vision = vision
         self.load = load
+        self.loadLimit = loadLimit
     }
 
     public func execute(_ call: ToolCall) async -> ToolResult {
@@ -35,9 +39,16 @@ public struct ReadImageTool: AgentTool {
         case .file(let resolved): url = resolved
         }
         let jpeg: Data
-        switch load(url) {
-        case .failed(let reason): return .failure("\(reason):\(url.path)")
-        case .jpeg(let data): jpeg = data
+        do {
+            // 读盘挪到一条自己的线程(OwnThread):同步解码取消不掉,不能占协作线程干等它
+            switch try await OwnThread.run(within: loadLimit, { load(url) }) {
+            case .failed(let reason): return .failure("\(reason):\(url.path)")
+            case .jpeg(let data): jpeg = data
+            }
+        } catch is CancellationError {
+            return .failure("已取消")
+        } catch {
+            return .failure("读得太久,没读出这张图:\(url.path)")
         }
         let asked = call.string("question")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let question = asked.isEmpty ? Self.defaultQuestion : asked
