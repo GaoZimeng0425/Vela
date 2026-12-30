@@ -131,6 +131,10 @@ struct CalendarWriteTests {
         _ = await run(tools, MainAgentToolName.calendarUpdate, ["id": "e2", "start": "明天 10:00"])
         let timed = try #require(store.items.first { $0.id == "e2" })
         #expect(!timed.allDay && timed.start == day(1, 10) && timed.end == day(1, 11))
+        // 换了一天又给了 HH:mm:算新开始那一天,不是原来那一天
+        _ = await run(tools, MainAgentToolName.calendarUpdate, ["id": "e2", "start": "后天 15:00", "end": "17:30"])
+        let elsewhere = try #require(store.items.first { $0.id == "e2" })
+        #expect(elsewhere.start == day(2, 15) && elsewhere.end == day(2, 17, 30))
     }
 
     @Test("改:没给要改的字段;没有这条;不在勾选的日历里;重复的;有参会人的——都不动")

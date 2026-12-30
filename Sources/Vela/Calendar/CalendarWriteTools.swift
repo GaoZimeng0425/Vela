@@ -117,16 +117,15 @@ struct CalendarWriteTools: ToolExecuting {
         var draft = EventDraft(title: text(call, "title") ?? old.title, start: old.start, end: old.end, allDay: old.allDay,
                                location: text(call, "location") ?? old.location, notes: text(call, "notes") ?? old.notes,
                                calendarID: old.calendarID)
-        let newEnd = try end(call, after: draft.start)
-        guard newEnd != nil || text(call, "start") != nil || text(call, "title") != nil || text(call, "location") != nil
+        let wantsEnd = text(call, "end") != nil
+        guard wantsEnd || text(call, "start") != nil || text(call, "title") != nil || text(call, "location") != nil
             || text(call, "notes") != nil else { throw CalendarStoreProblem.nothingToChange }
-        if let newEnd { draft.end = newEnd }
         if text(call, "start") != nil {
             let beginning = try beginning(call)
             let sameDay = calendar.startOfDay(for: beginning.date) == calendar.startOfDay(for: old.start)
             draft.start = beginning.date
             draft.allDay = !beginning.hasTime
-            if newEnd == nil {
+            if !wantsEnd {
                 if draft.allDay != old.allDay {
                     draft.end = draft.allDay ? old.end : draft.start.addingTimeInterval(Self.defaultLength)
                 } else if sameDay, draft.start < old.end {
@@ -136,6 +135,8 @@ struct CalendarWriteTools: ToolExecuting {
                 }
             }
         }
+        // end 放在 start 之后算:写了 HH:mm 的算新开始那一天(与 calendar_add 的说明一致)
+        if wantsEnd, let newEnd = try end(call, after: draft.start) { draft.end = newEnd }
         draft = Self.settled(draft, calendar: calendar)
         try check(draft)
         return draft
