@@ -177,4 +177,7 @@ private final class SourcePresenter: StatusPresenting {
     func showHeard(_ text: String?) { arbiter?.showHeard(text) }
 
     func announceError(_ message: String) { arbiter?.announceError(message) }
+
+    /// 告知不按来源记,交给浮窗那一层排:哪一路说的都一样让位于放行、收音、出错
+    func inform(_ text: String) { arbiter?.inform(text) }
 }

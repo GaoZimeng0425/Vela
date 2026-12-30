@@ -242,6 +242,8 @@ public final class MainAgentRunner {
     /// 这一轮读进了对话窗口里打的字(出错时让读屏念;手机发来的不算,人不在这台 Mac 前)
     private var turnTyped = false
     private var streamedText = ""
+    /// 这一轮的工具目录里声明了 toast 的(工具名 → 写法;ADR-0062),开轮时按工具目录定一次
+    private var turnToasts: [String: String] = [:]
 
     /// 当前这一轮最近读进账的那条输入(工具发事件时按它推深度与根序号)
     public private(set) var currentInputID: String?
@@ -601,6 +603,8 @@ public final class MainAgentRunner {
         let profile = self.profile
         let tools = self.tools
         await tools.prepare()
+        turnToasts = Dictionary(tools.specs.compactMap { spec in spec.toast.map { (spec.name, $0) } },
+                                uniquingKeysWith: { first, _ in first })
         let parts = await systemPrompt(for: profile, tools: tools)
         let screen = await beginScreen(for: profile)
         defer { endScreen(screen) }
@@ -799,6 +803,10 @@ public final class MainAgentRunner {
     }
 
     private func executing(_ event: Executing) {
+        // 声明了 toast 的工具:浮窗出一句,不看这一轮念不念(用户没看着对话窗口时也要知道 Vela 在做什么,ADR-0062)
+        if let written = turnToasts[event.call.name] {
+            status.inform(ToolSpec.toastText(written, for: event.call))
+        }
         guard turnSpeaks else { return }
         // 还是思考中的样子,只换那一行:动作名与说明,和消息列表、任务卡同一套
         let doing = [ToolActivity.action(of: ToolActivity.name(of: event.call)), ToolActivity.line(ToolActivity.detail(of: event.call))]

@@ -242,7 +242,7 @@ struct ScheduleTools: ToolExecuting {
             ToolParam(type: "string", name: "name", description: "短英文名(小写字母、数字、-、_,最长 32),以后改和删用它"),
             ToolParam(type: "string", name: "title", description: "给人看的名字"),
             ToolParam(type: "string", name: "instruction", description: instructionNote),
-        ] + timeParameters, needsFreshObservation: false),
+        ] + timeParameters, needsFreshObservation: false, toast: "建定时:{title}"),
         ToolSpec(name: MainAgentToolName.scheduleList, description: "列出全部定时;第一行是现在的日期、时刻与时区。",
                  parameters: [], needsFreshObservation: false),
         ToolSpec(name: MainAgentToolName.scheduleView, description: "看一条定时的全部,含任务说明全文。", parameters: [

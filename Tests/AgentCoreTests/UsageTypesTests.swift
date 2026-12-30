@@ -58,17 +58,19 @@ struct UsageTypesTests {
         #expect(old.usage == nil && !old.interrupted)
     }
 
-    @Test("工具上的两个声明:默认值落盘时不写,旧请求配置里的工具清单读回按默认;声明了的才写")
+    @Test("工具上的三个声明:默认值落盘时不写,旧请求配置里的工具清单读回按默认;声明了的才写")
     func toolSpecCodec() throws {
         let defaults = ToolSpec(name: "click", description: "点", parameters: [ToolParam(type: "number", name: "x", description: "")])
-        // 与加这两个字段之前一个样(对照样本靠它逐字相同)
+        // 与加这三个字段之前一个样(对照样本靠它逐字相同)
         #expect(try json(defaults) == #"{"description":"点","name":"click","parameters":[{"description":"","name":"x","required":true,"type":"number"}]}"#)
         let old = try JSONDecoder().decode(ToolSpec.self, from: Data(#"{"name":"look","description":"看","parameters":[]}"#.utf8))
-        #expect(old.needsFreshObservation && !old.runsConcurrently)
-        let declared = ToolSpec(name: "look", description: "看", parameters: [], needsFreshObservation: false, runsConcurrently: true)
+        #expect(old.needsFreshObservation && !old.runsConcurrently && old.toast == nil)
+        let declared = ToolSpec(name: "look", description: "看", parameters: [], needsFreshObservation: false, runsConcurrently: true,
+                                toast: "记待办:{title}")
         #expect(try roundTrip(declared) == declared)
         #expect(try json(declared).contains(#""needsFreshObservation":false"#))
         #expect(try json(declared).contains(#""runsConcurrently":true"#))
+        #expect(try json(declared).contains(#""toast":"记待办:{title}""#))
     }
 
     @Test("结局:默认没有截断、没有丢调用、没有原地打转的原因;步边界上收的原地打转带着原因")
