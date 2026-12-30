@@ -139,11 +139,12 @@ final class PhoneApprovalSource: RemoteApprovalSource {
         case .answered(_, .mac): .answeredOnMac
         case .timedOut: .timedOut
         case .runStopped: .runStopped
-        case .withdrawn, .covered: .withdrawn
+        // 契约里没有「不用再答」这个结局,沿用 WITHDRAWN 这个号(ADR-0060 后撤下不再产生)
+        case .covered: .withdrawn
         }
     }
 
-    /// 结局 → 答的是哪一个;超时、运行被停与撤下没有答案(UNSPECIFIED,客户端照拒绝画)
+    /// 结局 → 答的是哪一个;超时与运行被停没有答案(UNSPECIFIED,客户端照拒绝画)
     private static func protoDecision(_ outcome: TaskCardApprover.Outcome) -> Vela_Remote_V1_ApprovalDecision {
         switch outcome {
         case .answered(let decision, _):
@@ -151,9 +152,10 @@ final class PhoneApprovalSource: RemoteApprovalSource {
             case .denied: .deny
             case .allowed: .allow
             case .always: .always
+            // 卡不再因新话撤下(ADR-0060),answered 里不会再带来它;穷举要这一行
             case .withdrawn, .expired, .recheck: .unspecified
             }
-        case .timedOut, .runStopped, .withdrawn, .covered: .unspecified
+        case .timedOut, .runStopped, .covered: .unspecified
         }
     }
 
@@ -169,7 +171,8 @@ final class PhoneApprovalSource: RemoteApprovalSource {
         case .timedOut, .answered(.expired, _): "超时按拒绝"
         case .runStopped: "任务被停止,按拒绝"
         case .covered, .answered(.recheck, _): "这件不用再答了"
-        case .withdrawn, .answered(.withdrawn, _): "你说了新的话,已撤下,没有执行"
+        // 卡不再因新话撤下(ADR-0060),这个分支只剩旧记录里认回来的 Approval.withdrawn
+        case .answered(.withdrawn, _): "你说了新的话,已撤下,没有执行"
         }
     }
 

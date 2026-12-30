@@ -17,7 +17,7 @@ import StatusSurface
 /// 「始终允许」(ADR-0025):高危以外的,卡上与浮窗上多一个按钮;它也算放行,只是回答里带一句「始终」,
 /// 清单由执行器去写(它拿着权限设置)。高危的不出这个按钮。
 /// 按请求编号寻址(ADR-0036 第 3.5 节):每挂一张卡发一个编号(UUID,小写),回答、推给手机都按编号,
-/// Mac 的审批卡与任务卡、状态浮窗与各台手机先到者生效;每张挂出的卡结束(答了、超时、运行被停、撤下)带结局推一次。
+/// Mac 的审批卡与任务卡、状态浮窗与各台手机先到者生效;每张挂出的卡结束(答了、超时、运行被停)带结局推一次。
 @MainActor
 public final class TaskCardApprover: ObservableObject {
     /// 一件在等放行的请求(挂出去的那张卡;`id` 是请求编号)
@@ -57,8 +57,6 @@ public final class TaskCardApprover: ObservableObject {
         case runStopped
         /// 卡上各类都已在别处同意,收掉重新裁决
         case covered
-        /// 等的时候用户说了新的话,撤下,没有执行
-        case withdrawn
     }
 
     /// 按编号答一次的结果
@@ -142,11 +140,6 @@ public final class TaskCardApprover: ObservableObject {
         if decision == .always && card.alwaysScope == nil { return .alwaysNotOffered }
         settle(taskID: card.taskID, decision: decision, outcome: .answered(decision, from: origin))
         return .answered
-    }
-
-    /// 撤下这件任务挂出来的与排着的放行请求:用户有话要先读,那些动作不执行、这一轮不停。不记超时
-    public func withdraw(taskID: String) {
-        close(taskID, decision: .withdrawn, outcome: .withdrawn)
     }
 
     /// 别处同意过之后:挂着的与排着的里,各类都已同意的收掉,让它们重新裁决。记住的拒绝不触发
