@@ -9,6 +9,7 @@ macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(22
 | 要做什么 | 去哪看 |
 |---|---|
 | 改任何文件:分级、提交、测试、合并、推送、Android | 技能 `vela-workflow`(`.claude/skills/vela-workflow/SKILL.md`) |
+| 写代码、改代码 | 技能 `ub-mode`(`.claude/skills/ub-mode/SKILL.md`),开发时一律遵循,见下面「开发遵循 ub-mode」 |
 | 改界面 | 技能 `vela-ui`,以及 `DESIGN.md`、`docs/design/`;Mac 界面再加技能 `apple-hig`,与 `DESIGN.md` 冲突时以它为准 |
 | 写 Mac 端代码 | 窗口、菜单、权限、录屏、AppKit、签名公证看技能 `axiom-macos`;SwiftUI 看 `swiftui-specialist`、`swiftui-whats-new-27`;卡顿、占用高看 `xctrace` |
 | 写 Android 端代码 | Kotlin 看技能 `kotlin-concurrency-and-flow`(协程与 Flow)、`kotlin-control-flow`、`kotlin-api-design`;Compose 看 `compose-state-and-effects`、`compose-component-design`、`compose-animations`、`compose-ui-testing-patterns`、`jetpack-compose-performance`;长什么样仍照 `vela-ui` 与 `DESIGN.md` |
@@ -30,6 +31,7 @@ macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(22
   - DSH = DeepSeek Harness,本机在 `~/Learn/agents/coding-agents/deepseek-harness`。先在 `docs/subsystems/README.zh.md` 找到对应的那篇(循环在 `core.zh.md`),再读 `packages/` 里的源码,不凭印象说。
   - harness 领域的需求,方案写明:DSH 怎么做(到文件和函数)、Vela 现在怎么做、照搬哪些、哪里有意不同和为什么、系统自带或别家有没有更简单的做法、大概多少代码。DSH 没有的也写一句。没有这样一份方案不写代码(改错字、一两行的明显修复除外)。
 - 需求进入方式:用户只说人话提事,agent 负责路由与落地,用户不碰 git。
+- **开发遵循 ub-mode**(2026-12-30 用户定,原话「以后开发的时候要遵循 ub-mode」):写或改代码前先加载技能 `ub-mode`,照它的次序做——先做成、再做对、再照惯例。要点:动手前想清数据形状;交解决问题的最小改动;先写会红的测试再改代码(测不了就不写坏测试);按能验证的小步推进;修根因不糊表面;加东西之前先减;测行为不测实现;做完留一份「做了什么、为什么」的日志。它的三个配套工具(crapper、dryer、mutator)本机没装,对应三条按原则人工做(函数小而单一、不重复、测得到行为),不为此停工。与别处冲突时以本文件为准:提交只进 worktree 的分支、经 `git feat-done` 合并并推送 develop、不动 `main`;测试只跑牵连到的;日志并进收尾汇报,不单列。
 - 新功能、改 3 个以上文件、跨模块重构、改公开接口、涉及安全或性能:按 `vela-workflow` 里的 Ruflo 官方流程组队,不一个人闷头做。
 - 不在主检出提交:`git feat <name>` 开工,在 `.worktree/<name>` 里改,回主检出 `git feat-done <name>` 合并。
 - 合并进 develop 会自动构建并重启 Vela。`git feat-done` 合并后会自动推送 develop,汇报时照它列出的提交写;不动 `main`。
