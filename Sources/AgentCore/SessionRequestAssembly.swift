@@ -457,6 +457,25 @@ public enum SessionRequestAssembly {
                    reasoningOutput: usage.reasoningTokens, total: usage.totalTokens)
     }
 
+    /// 结束原因在逐字流的结束块里的写法:照 DSH `FinishReason`(`{kind}`)——正常结束是 `stop`、停在工具调用上是
+    /// `tool-calls`、输出被截断是 `max-tokens`。DSH 的表可合并扩展,接口自有的三种(内容过滤、安全策略、推理中断)
+    /// 照接口的原词写;DSH 的 `max-tokens` 可带 `maxTokens`,Vela 不压低上限,不带(ADR-0033 第 13 节)。
+    public static func finishReason(_ reason: ModelFinishReason) -> JSONValue {
+        .object(["kind": .string(finishKind(reason))])
+    }
+
+    private static func finishKind(_ reason: ModelFinishReason) -> String {
+        switch reason {
+        case .stop: "stop"
+        case .toolCalls: "tool-calls"
+        case .length: "max-tokens"
+        case .contentFilter: "content_filter"
+        case .sensitive: "sensitive"
+        case .networkError: "network_error"
+        case .unknown(let wire): wire
+        }
+    }
+
     /// 工具声明在日志里的形状(与旧记录转换器同一个形状):参数是 JSON Schema 对象。
     public static func schema(of spec: ToolSpec) -> ToolSchema {
         var properties: [String: JSONValue] = [:]

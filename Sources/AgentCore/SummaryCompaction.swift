@@ -178,7 +178,7 @@ public struct SummaryCompaction: Compacting {
         }
         do {
             let shadowed = try shadowed(region, in: session)
-            // 逐字照 region.ts:512-515:sourceEventSeqs 是 [compaction/start, compaction/summary, …被盖的节点]。
+            // 逐字照 region.ts:766-769:sourceEventSeqs 是 [compaction/start, compaction/summary, …被盖的节点]。
             let summary = try session.append(.compactionSummary(CompactionSummaryData(
                 compactionId: compactionId, summary: [.text(TextBlock(text: checkpoint))],
                 shadowedRange: ShadowedRange(start: first, end: last), shadowedSeqs: shadowed,

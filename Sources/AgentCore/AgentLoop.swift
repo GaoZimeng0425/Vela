@@ -617,8 +617,9 @@ public struct AgentLoop: Sendable {
 
         /// 发一次请求,收完这条流:文字增量边收边攒(`spoken`,被打断时入账)、边播报;结束原因与用量在 `done` 之前到。
         /// 出错的流没有 `done`,以抛错结束;流没给 `done` 就断了,是取消就报取消,否则算断流。
-        /// 逐字流记进 `stream`:文字增量按到达间隔打包成一段,结束原因与用量各一条原始块。发完为止的记录随回复入账;
-        /// 中途断掉的留在 `stream` 里,随被打断的半句或没产出消息的尝试入账。
+        /// 逐字流记进 `stream`:文字增量按到达间隔打包成一段,结束原因与用量各一条原始块——照 DSH 的写法
+        /// (`StreamChunk`:结束块 `{type: finish, reason}`、用量块 `{type: usage, usage}`,ADR-0033 第 13 节)。
+        /// 发完为止的记录随回复入账;中途断掉的留在 `stream` 里,随被打断的半句或没产出消息的尝试入账。
         /// 发给模型之前过一个检查点:排不出去就不发(fail-closed)。
         func ask(_ request: ModelRequest, spoken: inout String, stream: inout [AssistantStreamRecord]) async throws -> Replied {
             var reply = Replied()
@@ -645,10 +646,14 @@ public struct AgentLoop: Sendable {
                         try await events.emit(TextDelta(text))
                     case .finished(let reason):
                         reply.finish = reason
-                        reply.stream.append(.chunk(time: now, chunk: .object(["type": .string("finished")])))
+                        reply.stream.append(.chunk(time: now, chunk: .object([
+                            "type": .string("finish"), "reason": SessionRequestAssembly.finishReason(reason),
+                        ])))
                     case .usage(let usage):
                         reply.usage = usage
-                        reply.stream.append(.chunk(time: now, chunk: .object(["type": .string("usage")])))
+                        reply.stream.append(.chunk(time: now, chunk: .object([
+                            "type": .string("usage"), "usage": HookWire.json(SessionRequestAssembly.usage(usage)),
+                        ])))
                     case .done(let message):
                         reply.message = message
                         reasoningFirst = !(message.reasoning ?? "").isEmpty

@@ -7,10 +7,10 @@ import Foundation
 // 事件立刻折全部投影,晚注册的用 initialState 加整段日志从头折构建,冷读(没有活日志)
 // 用同一对函数折文件尾并可用检查点行垫底。
 // 与 DSH 的语言差异(决策约定,详见各处注释):
-// - DSH 的「不关心的事件必须返回同一个引用,同引用等于零下游工作」(Object.is,index.ts:96-101)
+// - DSH 的「不关心的事件必须返回同一个引用,同引用等于零下游工作」(Object.is,index.ts:88-93)
 //   在 Swift 值语义下是:不关心时原样返回传入的状态;登记处用 == 判断状态没变,没变就是零下游
 //   工作——不发变更通知、不挪视图比较值。State: Equatable 就是为此。
-// - DSH 的视图以 Object.is 比较原始结果、靠对象复用引用来抑制发布(index.ts:109-112 的注释);
+// - DSH 的视图以 Object.is 比较原始结果、靠对象复用引用来抑制发布(index.ts:101-104 的注释);
 //   这里改为比较视图编码出的 JSONValue,值相等即未变,不需要引用复用的技巧。
 // - DSH 靠 Cordis 订阅 session/event、WeakMap 存每会话的格;这些是框架机制,不搬:这里经
 //   SessionStore.addEventObserver 接上热驱动,格按会话 id 存,处置通知时清掉。登记处在会话
@@ -27,7 +27,7 @@ import Foundation
 // MARK: - 定义契约
 
 /// 一个领域的状态折算单元:一对纯同步函数加声明,可选带客户端视图——绝不是不透明的读取器
-/// (DSH ProjectionDefinition,index.ts:83-133)。框架对每条已提交事件驱动 apply;领域自己
+/// (DSH ProjectionDefinition,index.ts:75-125)。框架对每条已提交事件驱动 apply;领域自己
 /// 不持任何订阅。全部函数必须同步(异步单元会撕裂读取的一致切口);State 必须是纯 JSON
 /// (持久化投影缓存的前提)。
 public protocol SessionProjectionDefinition: Sendable {
@@ -36,22 +36,22 @@ public protocol SessionProjectionDefinition: Sendable {
     /// 这个单元拥有的投影键。
     static var key: String { get }
     /// 持久化缓存的失效版本。状态字段或折算语义变化时递增;只加可选字段且旧检查点后续重放
-    /// 与全量重放一致的加法可以不增(index.ts:126-132)。
+    /// 与全量重放一致的加法可以不增(index.ts:118-124)。
     static var stateVersion: Int { get }
-    /// 空日志与其不可变会话元数据的初态(index.ts:88-94)。
+    /// 空日志与其不可变会话元数据的初态(index.ts:80-86)。
     static func initialState(header: SessionHeader, inheritedEventCount: SessionLogOffset) -> State
     /// 纯转换:上一状态 + 一条已提交事件 → 下一状态。不关心的事件必须原样返回传入的状态:
     /// 登记处用 == 判断状态没变,没变就是零下游工作(Swift 值语义下 DSH `Object.is`
-    /// 同引用规矩的对应物,index.ts:96-101)。
+    /// 同引用规矩的对应物,index.ts:88-93)。
     func apply(_ state: State, event: SessionEvent) throws -> State
 }
 
-/// 客户端视图(DSH 的 wire,index.ts:104-125):主机内投影不实现它,不参与 snapshot;
+/// 客户端视图(DSH 的 wire,index.ts:96-117):主机内投影不实现它,不参与 snapshot;
 /// 实现了它才进 snapshot 与摘要键集合。
 public protocol SessionProjectionWiring: SessionProjectionDefinition {
     /// 线上视图值的类型:可无损转 JSON 的整值。
     associatedtype View: Sendable, Codable
-    /// 会话摘要是否携带这个单元;声明 false 的键不进 summaryKeys(index.ts:117-124)。
+    /// 会话摘要是否携带这个单元;声明 false 的键不进 summaryKeys(index.ts:109-116)。
     static var summary: Bool { get }
     /// 状态 → 线上视图(读侧投影)。实时的驱动只在视图的 JSON 与上一次不同时发布
     /// (DSH 用 Object.is 比较原始结果,这里是比较编码值,见文件头)。
@@ -59,13 +59,13 @@ public protocol SessionProjectionWiring: SessionProjectionDefinition {
 }
 
 extension SessionProjectionWiring {
-    /// 缺省进摘要(DSH `wire.summary` 省略即 true,index.ts:118-119)。
+    /// 缺省进摘要(DSH `wire.summary` 省略即 true,index.ts:110-111)。
     public static var summary: Bool { true }
 }
 
 // MARK: - 读侧值类型
 
-/// 单键变更(change feed 的一行;DSH ProjectionChangeListener 的 value + key,index.ts:140-145)。
+/// 单键变更(change feed 的一行;DSH ProjectionChangeListener 的 value + key,index.ts:133-138)。
 public struct ProjectionChange: Sendable, Equatable {
     /// 发生变更的投影键。
     public let key: String
@@ -83,10 +83,10 @@ public struct ProjectionChange: Sendable, Equatable {
 public typealias ProjectionChangeListener = @Sendable (SessionLog, String, JSONValue, SessionSeq) -> Void
 
 /// 事件级变更监听:一条已提交事件让至少一个带视图的单元变了。`changes` 按登记顺序每单元
-/// 一行;`seq` 是引发变更的事件 seq(DSH ProjectionEventChangeListener,index.ts:154-158)。
+/// 一行;`seq` 是引发变更的事件 seq(DSH ProjectionEventChangeListener,index.ts:148-152)。
 public typealias ProjectionEventChangeListener = @Sendable (SessionLog, [ProjectionChange], SessionSeq) -> Void
 
-/// 一次一致读取的切口(DSH ProjectionSnapshot,index.ts:186-191)。`asOfSeq` 是共享水位:
+/// 一次一致读取的切口(DSH ProjectionSnapshot,index.ts:199-204)。`asOfSeq` 是共享水位:
 /// 全部值都反映到这条事件为止;空日志是 -1(DSH SessionSeqCursor 的裸数字形状)。
 public struct ProjectionSnapshot: Sendable, Equatable {
     public let asOfSeq: Int
@@ -100,7 +100,7 @@ public struct ProjectionSnapshot: Sendable, Equatable {
 }
 
 /// 一个单元的检查点行:内部状态(纯 JSON)、折到的最后一条事件序号、产出的 stateVersion
-/// (DSH ProjectionCheckpointRow,index.ts:201-208)。行绝不是权威,只是折算捷径:
+/// (DSH CheckpointRow,projection-cache/spec.ts:21)。行绝不是权威,只是折算捷径:
 /// restore 在版本不匹配或行水位越过日志尾时丢弃它。
 public struct ProjectionCheckpointRow: Sendable, Equatable {
     /// 折出这份状态的单元的 stateVersion。
@@ -117,11 +117,12 @@ public struct ProjectionCheckpointRow: Sendable, Equatable {
     }
 }
 
-/// 检查点行按投影键索引(一场会话的持久化缓存值;DSH ProjectionCheckpoint,index.ts:211)。
+/// 检查点行按投影键索引(一场会话的持久化缓存值;DSH ProjectionCheckpoint,session-data/data.ts:109)。
 public typealias ProjectionCheckpoint = [String: ProjectionCheckpointRow]
 
-/// 冷读的结果:供给日志尾的快照切口,加上该切口的刷新检查点行(可直接写回持久缓存;
-/// DSH restore 的返回形状,index.ts:717-718)。
+/// 冷读的结果:供给日志尾的快照切口,加上该切口的刷新检查点行(可直接写回持久缓存)。
+/// DSH 现在拆成两步、不返回这个形状:`decodeCheckpoint` 只解行(session-data/state.ts:303),
+/// `restoreFromCheckpoint` 把行装进格再折到日志末尾(session-data/state.ts:329)。
 public struct ProjectionRestoreResult: Sendable, Equatable {
     public let snapshot: ProjectionSnapshot
     public let checkpoint: ProjectionCheckpoint
@@ -153,7 +154,7 @@ enum ProjectionJSON {
 
 // MARK: - 类型擦除
 
-/// 擦除后的视图盒(DSH 的 `ErasedDefinition.wire`,index.ts:214-226):登记处的机器只认这份,
+/// 擦除后的视图盒(DSH 的 `ErasedDefinition.wire`,index.ts:216-225):登记处的机器只认这份,
 /// 具体类型在登记时已经证明过。
 private protocol AnyWiring: Sendable {
     /// 是否进会话摘要(DSH `wire.summary`;无视图投影没有这个概念,不进摘要键集合)。
@@ -175,13 +176,13 @@ private struct AnyWiringBox<D: SessionProjectionWiring>: AnyWiring {
     }
 }
 
-/// 擦除后的定义(DSH `ErasedDefinition`,index.ts:214-226):登记契约已证明过具体类型,
+/// 擦除后的定义(DSH `ErasedDefinition`,index.ts:216-225):登记契约已证明过具体类型,
 /// 机器只经这份工作。状态装在 Any 里,进出都由本盒做类型检查。
 private protocol AnyDefinition: Sendable {
     var key: String { get }
     var stateVersion: Int { get }
     /// 摘要成员标记:有视图的投影是它的 `summary`;无视图投影是 nil(DSH 的 `wire?.summary`,
-    /// 是 undefined,index.ts:397-399)——同 key 共享时要和 false 区分开。
+    /// 是 undefined,index.ts:412-414)——同 key 共享时要和 false 区分开。
     var summary: Bool? { get }
     var hasView: Bool { get }
     func initialState(_ header: SessionHeader, _ inheritedEventCount: SessionLogOffset) -> Any
@@ -240,7 +241,7 @@ private struct AnyDefinitionBox<D: SessionProjectionDefinition>: AnyDefinition {
 
 // MARK: - 登记处内部结构
 
-/// 每会话每单元的水位格(DSH UnitCell,index.ts:229-235)。全部访问都在登记处锁内。
+/// 每会话每单元的水位格(DSH UnitCell,index.ts:231-237)。全部访问都在登记处锁内。
 private struct UnitCell {
     /// 折到 observedSeq 为止的状态(具体类型已由定义证明,装在 Any 里)。
     var state: Any
@@ -248,7 +249,7 @@ private struct UnitCell {
     var observedSeq: Int
     /// 上一次已发布的视图的 JSON,作下次变更的比较基准;nil 表示没有可比较的上一次视图
     /// (DSH 的 `views: [previous, current]` 两槽缓冲收成这一个值:状态没变时不挪它,
-    /// 无人监听期间的变更把它清空,下一次有人监听的变更必然发布——照 index.ts:870-874、
+    /// 无人监听期间的变更把它清空,下一次有人监听的变更必然发布——照 index.ts:676-691、
     /// 919-938 的行为)。
     var lastViewJSON: JSONValue?
 }
@@ -260,7 +261,7 @@ private func summaryText(_ summary: Bool?) -> String {
 
 /// 一个共享单元与它的每会话格。同 key 的多次登记共享同一单元并计数;最后一次释放撤出实时
 /// 驱动、restore 与客户端快照,检查点照读最后一格,留住的手柄读仍按原定义补折
-/// (DSH Registration,index.ts:250-259)。全部访问都在登记处锁内。
+/// (DSH Registration,index.ts:243-252)。全部访问都在登记处锁内。
 private final class Registration: @unchecked Sendable {
     let definition: AnyDefinition
     private struct Entry {
@@ -268,7 +269,7 @@ private final class Registration: @unchecked Sendable {
         var cell: UnitCell
     }
 
-    /// 每场会话一格,按会话对象存(DSH 用 WeakMap 按对象存,index.ts:252):同 id 的两份独立日志
+    /// 每场会话一格,按会话对象存(DSH 用 WeakMap 按对象存,session-data/state.ts:77):同 id 的两份独立日志
     /// (活着的、回放用的、临时构造的)各折各的,一份日志的状态不会折进另一份。
     private nonisolated(unsafe) var cells: [ObjectIdentifier: Entry] = [:]
     /// 活登记数;0 表示已释放的前身。
@@ -323,7 +324,7 @@ private struct SessionFacts {
 
 // MARK: - 登记处
 
-/// 投影单元表与其驱动(DSH SessionProjectionRegistry,index.ts:282-956):一个实例对应一个
+/// 投影单元表与其驱动(DSH SessionProjectionRegistry,index.ts:294-712):一个实例对应一个
 /// SessionStore,构造时接上该 store 的每场会话。每条已提交事件立刻过全部活单元的 apply
 /// (热驱动);状态变了才算视图,视图变了才发变更通知。格懒构建:登记晚于事件流的单元、
 /// 或比登记处更老的会话,第一次触碰(事件或读)时用 initialState 加整段日志从头折。
@@ -333,7 +334,7 @@ public final class SessionProjectionRegistry: Sendable {
     /// 键 → 单元;DSH 的 Map 保插入序,这里另存一份键序驱动遍历与通知顺序。
     private nonisolated(unsafe) var registrations: [String: Registration] = [:]
     private nonisolated(unsafe) var registrationOrder: [String] = []
-    /// 稳定的摘要键集合;键表一变就作废(index.ts:285)。
+    /// 稳定的摘要键集合;键表一变就作废(index.ts:299)。
     private nonisolated(unsafe) var summaryKeySet: Set<String>?
     private nonisolated(unsafe) var listeners: [(id: UInt64, handler: ProjectionChangeListener)] = []
     private nonisolated(unsafe) var eventListeners: [(id: UInt64, handler: ProjectionEventChangeListener)] = []
@@ -375,7 +376,7 @@ public final class SessionProjectionRegistry: Sendable {
     // MARK: 登记
 
     /// 登记一个只在主机内的投影:状态不进客户端快照,检查点照折照存
-    /// (DSH register 的 host-only 重载,index.ts:334-336)。
+    /// (DSH register 的 host-only 重载,index.ts:349-351)。
     /// - Returns: 可留住的读手柄;注销撤一次引用,留住的手柄注销后仍可读。
     @discardableResult
     public func register<D: SessionProjectionDefinition>(_ definition: D) throws -> SessionProjectionHandle<D> {
@@ -383,14 +384,14 @@ public final class SessionProjectionRegistry: Sendable {
     }
 
     /// 登记一个带客户端视图的投影:参与 snapshot、摘要键集合与变更通知
-    /// (DSH register 的 wire 重载,index.ts:322-326)。
+    /// (DSH register 的 wire 重载,index.ts:337-341)。
     @discardableResult
     public func register<D: SessionProjectionWiring>(_ definition: D) throws -> SessionProjectionHandle<D> {
         try registerErased(definition, wiring: AnyWiringBox(base: definition))
     }
 
     private func registerErased<D: SessionProjectionDefinition>(_ definition: D, wiring: AnyWiring?) throws -> SessionProjectionHandle<D> {
-        // stateVersion 必须是非负整数;Swift Int 恒为安全整数,只剩非负一条(index.ts:402-404)。
+        // stateVersion 必须是非负整数;Swift Int 恒为安全整数,只剩非负一条(index.ts:417-419)。
         guard D.stateVersion >= 0 else {
             throw SessionError.invalidPayload("session projection \"\(D.key)\" stateVersion must be a non-negative integer, got \(D.stateVersion)")
         }
@@ -398,18 +399,18 @@ public final class SessionProjectionRegistry: Sendable {
         return try lock.withLock {
             let key = D.key
             if let existing = registrations[key], existing.refs > 0 {
-                // 同 key 共享:stateVersion 与 summary 必须一致,否则拒(index.ts:413-419)。
+                // 同 key 共享:stateVersion 与 summary 必须一致,否则拒(index.ts:421-427)。
                 if existing.definition.stateVersion != box.stateVersion {
                     throw SessionError.invalidPayload("session projection key \"\(key)\" is already registered at stateVersion \(existing.definition.stateVersion); refusing to share it with stateVersion \(box.stateVersion)")
                 }
-                // 无视图是 undefined,和 false 不是一回事(index.ts:417-418):无视图的单元不与
+                // 无视图是 undefined,和 false 不是一回事(index.ts:425-426):无视图的单元不与
                 // 「有视图但不进摘要」的单元共享同一个 key。
                 if existing.definition.summary != box.summary {
                     throw SessionError.invalidPayload("session projection key \"\(key)\" is already registered with summary=\(summaryText(existing.definition.summary)); refusing to share it with summary=\(summaryText(box.summary))")
                 }
                 existing.refs += 1
             } else {
-                // 新单元,或已释放前身的替换;键位沿用,不重排遍历序(index.ts:409-412)。
+                // 新单元,或已释放前身的替换;键位沿用,不重排遍历序(index.ts:431-434)。
                 registrations[key] = Registration(definition: box)
                 if !registrationOrder.contains(key) {
                     registrationOrder.append(key)
@@ -426,7 +427,7 @@ public final class SessionProjectionRegistry: Sendable {
     // MARK: 读
 
     /// 读一个当前登记单元的状态,先把全部活单元补到会话当前水位;无关单元的视图不算
-    /// (DSH stateOf,index.ts:456-465)。键未登记(或已释放)返回 nil。返回的是状态的
+    /// (DSH stateOf,index.ts:473-482)。键未登记(或已释放)返回 nil。返回的是状态的
     /// JSON——登记处级擦除读的形状;要具体类型走 `SessionProjectionHandle.stateOf`。
     public func state(of session: SessionLog, key: String) throws -> JSONValue? {
         let facts = SessionFacts(session)
@@ -439,7 +440,7 @@ public final class SessionProjectionRegistry: Sendable {
     }
 
     /// 每个带视图的活单元的一次一致切口;只算被选中的单元——没选的、无视图的既不折也不推进
-    /// (DSH snapshot,index.ts:514-528)。`keys` 省略算全部带视图单元;键未登记的省略。
+    /// (DSH getProjections,index.ts:540-558)。`keys` 省略算全部带视图单元;键未登记的省略。
     public func snapshot(_ session: SessionLog, keys: Set<String>? = nil) throws -> ProjectionSnapshot {
         let facts = SessionFacts(session)
         return try lock.withLock {
@@ -456,7 +457,7 @@ public final class SessionProjectionRegistry: Sendable {
     }
 
     /// 会话摘要携带的键:每个带视图且未声明 `summary: false` 的活单元。集合在键表变化前
-    /// 稳定;把它传给 snapshot / viewCheckpoint 的 keys 用(DSH summaryKeys,index.ts:570-584)。
+    /// 稳定;把它传给 snapshot / viewCheckpoint 的 keys 用(DSH summaryKeys,index.ts:594-608)。
     public func summaryKeys() -> Set<String> {
         lock.withLock {
             if let cached = summaryKeySet { return cached }
@@ -475,7 +476,7 @@ public final class SessionProjectionRegistry: Sendable {
     // MARK: 变更订阅
 
     /// 订阅单键变更:每个带视图单元的视图变化各通知一次,随后是事件级监听
-    /// (DSH onChanged,index.ts:473-481)。回调在登记处锁内同步跑。
+    /// (DSH onChanged,index.ts:495-503)。回调在登记处锁内同步跑。
     public func onChanged(_ listener: @escaping ProjectionChangeListener) -> SessionStoreRegistration {
         lock.withLock {
             let id = nextListenerID
@@ -490,7 +491,7 @@ public final class SessionProjectionRegistry: Sendable {
 
     /// 订阅事件级变更:每条让至少一个带视图单元变化的事件通知一次,在该事件全部单元驱动完、
     /// 全部单键监听发完之后;单元或单键监听抛错时,抛错前收集到的变更照发
-    /// (DSH onEventChanged,index.ts:493-501)。
+    /// (DSH onEventChanged,index.ts:516-524)。
     public func onEventChanged(_ listener: @escaping ProjectionEventChangeListener) -> SessionStoreRegistration {
         lock.withLock {
             let id = nextListenerID
@@ -505,7 +506,7 @@ public final class SessionProjectionRegistry: Sendable {
 
     // MARK: 检查点与冷读
 
-    /// 一场会话全部单元的状态级检查点,格缺就懒构建(DSH checkpoint,index.ts:605-619)。
+    /// 一场会话全部单元的状态级检查点,格缺就懒构建(DSH checkpoint,session-data/state.ts:266-302)。
     /// `val` 是状态的 JSON——Swift 值类型天然 detached,不存在 DSH 防的活引用外漏。
     /// 已释放的单元出这场会话的最后一格,没有格就不出行。
     public func checkpoint(_ session: SessionLog) throws -> ProjectionCheckpoint {
@@ -534,7 +535,8 @@ public final class SessionProjectionRegistry: Sendable {
 
     /// restore 的尾读该从 stored log 的哪条开始:比全部活单元的最低可用水位低一条。
     /// 行可用指 `ver` 与活单元的 stateVersion 一致;缺行或版本不匹配把该键的起点拉回 0,
-    /// 整段重折(DSH restoreFloor,index.ts:637-648)。低一条是承重设计:尾读由此能证明
+    /// 整段重折(DSH 原先的 restoreFloor;12-07 拆进状态登记处后没有这个名字,越过日志尾的行直接跳过,
+    /// session-data/state.ts:320-323)。低一条是承重设计:尾读由此能证明
     /// stored log 还伸到哪,restore 才能识破缩水到行水位之下的日志。没有活单元时 nil。
     public func restoreFloor(_ checkpoint: ProjectionCheckpoint) -> SessionLogOffset? {
         lock.withLock {
@@ -553,7 +555,7 @@ public final class SessionProjectionRegistry: Sendable {
 
     /// 零日志读的视图梯级:检查点里 `ver` 匹配的行,状态解开后直接出视图;版本不匹配、解不开
     /// 或缺行的键缺席——调用方当作「暂无可用值」,要新的走完整读路径
-    /// (DSH viewCheckpoint,index.ts:661-683)。
+    /// (DSH getProjectionsFromCache,index.ts:628-647)。
     public func viewCheckpoint(_ checkpoint: ProjectionCheckpoint, keys: Set<String>? = nil) throws -> [String: JSONValue] {
         try lock.withLock {
             var values: [String: JSONValue] = [:]
@@ -571,7 +573,7 @@ public final class SessionProjectionRegistry: Sendable {
     }
 
     /// 冷读:每个活单元折一段 stored log 尾,行可用就从行水位之后接着折——没有活日志也能折,
-    /// 用与热驱动同一对函数(DSH restore,index.ts:711-757)。行可用当且仅当 `ver` 与活单元的
+    /// 用与热驱动同一对函数(DSH restore,session-data/state.ts:381)。行可用当且仅当 `ver` 与活单元的
     /// stateVersion 一致、不早于 `baseSeq`(`seq >= baseSeq - 1`)且不越过供给的日志尾
     /// (`seq <= endSeq`);不可用的行丢弃、该键从 initialState 重折——这只对整段日志成立,
     /// 所以 `baseSeq > 0` 时行不可用直接抛错(调用方从 seq 0 重读,例如崩溃修复截短了日志)。
@@ -598,7 +600,7 @@ public final class SessionProjectionRegistry: Sendable {
     }
 
     /// 恢复一个精确切口并把状态装到备好的会话上;之后的发布复用这些格,普通的活读与事件驱动
-    /// 只把构造期自带的尾段精确推进一次(DSH hydrate,index.ts:769-816)。全部活单元已在
+    /// 只把构造期自带的尾段精确推进一次(DSH restoreFromCheckpoint,session-data/state.ts:303-329)。全部活单元已在
     /// 供给切口的水位上就直接出视图,不重折。
     public func hydrate(_ session: SessionLog,
                         checkpoint: ProjectionCheckpoint,
@@ -638,7 +640,7 @@ public final class SessionProjectionRegistry: Sendable {
 
     // MARK: 驱动(模块内)
 
-    /// 热驱动(DSH drive,index.ts:887-947):一条已提交事件过全部活单元;状态变的单元算视图,
+    /// 热驱动(DSH drive,index.ts:657-703):一条已提交事件过全部活单元;状态变的单元算视图,
     /// 视图变的先逐键发通知,最后发一次事件级通知。apply 或单键监听抛错时,抛错前收集到的
     /// 变更照发给事件级监听,错误向上抛。
     func drive(_ session: SessionLog, _ event: SessionEvent) throws {
@@ -673,20 +675,20 @@ public final class SessionProjectionRegistry: Sendable {
                 }
             }
         }
-        // 有人听才算视图(DSH `observed`,index.ts:888)。
+        // 有人听才算视图(DSH `observed`,index.ts:658)。
         let observed = !listeners.isEmpty || !eventListeners.isEmpty
         for (_, registration) in live {
             let definition = registration.definition
-            // 这条事件已折过(并发读路径推进过)→ 整个单元跳过(index.ts:894)。
+            // 这条事件已折过(并发读路径推进过)→ 整个单元跳过(session-data/state.ts:246-250)。
             if let cell = registration.cell(for: session), cell.observedSeq >= eventSeq { continue }
             var cell = registration.cell(for: session)
             if cell == nil {
                 // 流中途的晚构建:本事件之前的历史从头折(seq 即日志下标,前缀切片精确),
-                // 再走正常路径吃这条事件(index.ts:895-905)。
+                // 再走正常路径吃这条事件(session-data/state.ts:224)。
                 cell = try Self.buildCell(definition, session.header, session.inheritedEventCount,
                                           facts.map { $0.events(upTo: eventSeq) } ?? [])
             } else if var existing = cell, existing.observedSeq < eventSeq - 1, let facts {
-                // 落后的格先静默补折到位(index.ts:906-912)。
+                // 落后的格先静默补折到位(session-data/state.ts:236)。
                 try Self.advanceCell(definition, &existing, facts: facts, throughSeq: eventSeq - 1)
                 cell = existing
             }
@@ -698,7 +700,7 @@ public final class SessionProjectionRegistry: Sendable {
             cellNow.state = next
             cellNow.observedSeq = eventSeq
             if changed && definition.hasView {
-                // 挪比较值;有人听才算新视图并逐键通知(index.ts:919-936)。
+                // 挪比较值;有人听才算新视图并逐键通知(index.ts:675-692)。
                 let previous = cellNow.lastViewJSON
                 if observed {
                     let current = try definition.viewJSON(next)
@@ -711,18 +713,18 @@ public final class SessionProjectionRegistry: Sendable {
                         }
                     }
                 } else {
-                    // 无人听期间的变更清掉比较值:下一次有人监听的变更必然发布(index.ts:933-934)。
+                    // 无人听期间的变更清掉比较值:下一次有人监听的变更必然发布(index.ts:689-690)。
                     cellNow.lastViewJSON = nil
                 }
             }
-            // 状态没变:上一次视图仍是下一次状态变化的合法比较值(index.ts:937-938)。
+            // 状态没变:上一次视图仍是下一次状态变化的合法比较值(index.ts:693-694)。
             registration.setCell(cellNow, for: session)
         }
         return true
     }
 
     /// 事件级通知在全部单元驱动完、全部单键通知发完之后发一次;抛错路径也照发已收集的变更
-    /// (DSH finally,index.ts:940-946)。
+    /// (DSH finally,index.ts:696-702)。
     private func notifyEventListeners(_ session: SessionLog, seq: SessionSeq, changes: [ProjectionChange]) {
         guard !changes.isEmpty else { return }
         // 名单在锁内取快照再出锁逐个调:本方法在锁外跑,监听的登记与注销却在别的线程上改同一份名单。
@@ -735,7 +737,7 @@ public final class SessionProjectionRegistry: Sendable {
     // MARK: 格的构建与推进(锁内)
 
     /// 从 initialState 折整段事件前缀,产出水位停在最后一个折过事件的格
-    /// (DSH buildCell,index.ts:827-836)。不碰登记处自身状态,做成静态给手柄共用。
+    /// (DSH buildCell,session-data/state.ts:377)。不碰登记处自身状态,做成静态给手柄共用。
     fileprivate static func buildCell(_ definition: AnyDefinition,
                                       _ header: SessionHeader,
                                       _ inheritedEventCount: SessionLogOffset,
@@ -748,7 +750,7 @@ public final class SessionProjectionRegistry: Sendable {
     }
 
     /// 读(或懒构建)一个单元的格;已有的格静默补折到当前水位
-    /// (DSH cellFor,index.ts:839-854)。调用方必须已捕捉 facts。
+    /// (DSH cellFor,session-data/state.ts:224)。调用方必须已捕捉 facts。
     fileprivate static func cellFor(_ registration: Registration, facts: SessionFacts) throws -> UnitCell {
         if var cell = registration.cell(for: facts.session) {
             try advanceCell(registration.definition, &cell, facts: facts, throughSeq: facts.seq - 1)
@@ -760,7 +762,7 @@ public final class SessionProjectionRegistry: Sendable {
         return cell
     }
 
-    /// 把一个已有的格沿连续前缀推进(DSH advanceCell,index.ts:857-879)。静默推进不发通知;
+    /// 把一个已有的格沿连续前缀推进(DSH advanceCell,session-data/state.ts:415)。静默推进不发通知;
     /// 状态变化时作废视图比较值,下一次有人监听的状态变化必然发布。
     fileprivate static func advanceCell(_ definition: AnyDefinition,
                                         _ cell: inout UnitCell,
@@ -784,7 +786,8 @@ public final class SessionProjectionRegistry: Sendable {
         }
     }
 
-    /// 把全部活单元的格补到会话当前水位(DSH materializeCells,index.ts:819-824)。
+    /// 把全部活单元的格补到会话当前水位(DSH 已没有 materializeCells:格在读的时候推进,
+    /// session-data/state.ts:218-257;只在会话新建、日志还空时逐个取一次,index.ts:311-319)。
     private func materializeCells(_ facts: SessionFacts) throws {
         for key in registrationOrder {
             guard let registration = registrations[key], registration.refs > 0 else { continue }
@@ -837,7 +840,7 @@ public final class SessionProjectionRegistry: Sendable {
 
     // MARK: 杂项
 
-    /// 偏移量转它之前的那条游标:0 → -1,其余 seq-1(DSH cursorBefore,index.ts:262-264)。
+    /// 偏移量转它之前的那条游标:0 → -1,其余 seq-1(DSH cursorBefore,index.ts:268-270)。
     private static func cursorBefore(_ offset: Int) -> Int {
         offset == 0 ? -1 : offset - 1
     }
@@ -855,7 +858,7 @@ public final class SessionProjectionRegistry: Sendable {
         lock.withLock { summaryKeySet = nil }
     }
 
-    /// 清掉会话对象已经释放的格(对应 DSH 的 WeakMap 随对象回收,index.ts:252)。会话从 store 里移除
+    /// 清掉会话对象已经释放的格(对应 DSH 的 WeakMap 随对象回收,session-data/state.ts:77)。会话从 store 里移除
     /// 的时候**不**清它的格:处置通知里排在前面的清掉,排在后面的缓存就拿不到活格做最后一次检查点
     /// (DSH 里格随对象回收,没有这个先后问题)。处置只是顺手扫一遍;地址被新对象复用的情况由
     /// `Registration.cell(for:)` 的身份核对挡住。
@@ -871,7 +874,7 @@ public final class SessionProjectionRegistry: Sendable {
 // MARK: - 登记手柄
 
 /// 一次登记的注销凭据。手柄是值类型,拷贝出来的每一份共用同一个凭据:`release` 只有第一次生效
-/// (DSH 的手柄是单个对象,dispose 恰一次,index.ts:434-437)。
+/// (DSH 的手柄是单个对象,dispose 恰一次,index.ts:452-455)。
 private final class RegistrationLease: @unchecked Sendable {
     private let lock = NSLock()
     private var released = false
@@ -886,7 +889,7 @@ private final class RegistrationLease: @unchecked Sendable {
 }
 
 /// 一个登记的手柄:注销独立于读取,注销后仍可按原定义折新事件读状态
-/// (DSH ProjectionHandle,index.ts:51-73)。值类型,持登记单元、登记处与注销凭据的引用。
+/// (DSH ProjectionHandle,index.ts:40-65)。值类型,持登记单元、登记处与注销凭据的引用。
 public struct SessionProjectionHandle<D: SessionProjectionDefinition>: Sendable {
     private let registration: Registration
     private let registry: SessionProjectionRegistry
@@ -898,7 +901,7 @@ public struct SessionProjectionHandle<D: SessionProjectionDefinition>: Sendable 
     }
 
     /// 读当前状态,含注销之后:按本手柄的原始定义折会话的已提交事件到当前水位。
-    /// 返回的是值的拷贝,不要当成活引用去改(index.ts:53-60)。
+    /// 返回的是值的拷贝,不要当成活引用去改(index.ts:42-52)。
     public func stateOf(_ session: SessionLog) throws -> D.State {
         let facts = SessionFacts(session)
         return try registry.lock.withLock {
@@ -911,20 +914,20 @@ public struct SessionProjectionHandle<D: SessionProjectionDefinition>: Sendable 
     }
 
     /// 为一场会话造一个同步读器:不读状态、不做准备,调用时才有同 stateOf 的状态与失败
-    /// (index.ts:62-67)。
+    /// (index.ts:54-59)。
     public func readerFor(_ session: SessionLog) -> @Sendable () throws -> D.State {
         { try self.stateOf(session) }
     }
 
     /// 撤一次登记引用;最后一次释放撤出实时驱动、restore 与客户端快照,检查点照读最后一格,
-    /// 本手柄的读取仍可用(index.ts:69-72)。手柄的拷贝共用这一次:多调不重复撤。
+    /// 本手柄的读取仍可用(index.ts:61-64)。手柄的拷贝共用这一次:多调不重复撤。
     public func cancel() {
         lease.release {
             registry.lock.withLock {
                 if registration.refs > 0 {
                     registration.refs -= 1
                     if registration.refs == 0 {
-                        // 键表变了,摘要键集合作废(index.ts:426-428)。
+                        // 键表变了,摘要键集合作废(index.ts:443-445)。
                         registry.invalidateSummaryKeys()
                     }
                 }

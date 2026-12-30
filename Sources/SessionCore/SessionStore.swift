@@ -4,15 +4,15 @@ import Foundation
 // Cordis 的插件框架管线(enter、announce、Scoped、服务注入)不搬;搬它们的语义:
 // 活着的日志的登记与移除通知、创建播报对创建的否决、消息投影的登记、flush 转调持久化
 // (持久化是第 3 步,这里只留处理器口子,不落盘)。
-// 每场活会话一条 store 条目;被移除的日志永久只读(DSH index.ts:653-655)。
+// 每场活会话一条 store 条目;被移除的日志永久只读(DSH session-store/index.ts:463-465)。
 
-/// 分叉的来源:活日志对象,或它在 store 里的 id(index.ts:813)。
+/// 分叉的来源:活日志对象,或它在 store 里的 id(拆包前的 core/session/src/index.ts:813;12-01 拆包后 DSH 的 store 不再收分叉来源,分叉从 core/session/src/fork.ts:21-30 的 buildForkSeed 起)。
 public enum SessionForkSource: Sendable {
     case log(SessionLog)
     case id(SessionId)
 }
 
-/// 分叉种子(fork.ts:17-38):取含边界事件的前缀,在切点标记 `session/end-seed { inherited: true }`,
+/// 分叉种子(fork.ts:21-30):取含边界事件的前缀,在切点标记 `session/end-seed { inherited: true }`,
 /// 再用 `forked` 原因关上开放尾(合成的工具错误结果、step/end、turn/end)。已关闭的步与轮
 /// 原样保留,含已经缺结果的失败调用。调用方保证边界是已存在的连续 seq。
 public func buildForkSeed(_ events: [SessionEvent], boundary: SessionSeq) throws -> [SessionEvent] {
@@ -41,13 +41,13 @@ public struct SessionStoreRegistration: Sendable {
     }
 }
 
-/// 内存里的会话登记处(index.ts:815-822)。持久化不在这里实现:agent 生命周期把日志写入器
+/// 内存里的会话登记处(session-store/index.ts:611-618)。持久化不在这里实现:agent 生命周期把日志写入器
 /// 挂到每场已发布会话的 flush 处理器上,不经生命周期发布的会话不落盘。
 public final class SessionStore: Sendable {
     private struct Entry {
         let session: SessionLog
         /// 创建播报已经开始(包括正在播报、播报失败);离开登记处时才发 disposed(DSH detachEntered,
-        /// index.ts:1021:`announcement !== 'pending'`)。播报从没开始过的条目只删不发。
+        /// session-store/index.ts:718:`announcement !== 'pending'`)。播报从没开始过的条目只删不发。
         var announcementStarted: Bool
         /// 创建播报已完成。
         var announced: Bool
@@ -76,7 +76,7 @@ public final class SessionStore: Sendable {
 
     public init() {}
 
-    // MARK: - 消息投影的登记(index.ts:827-847)
+    // MARK: - 消息投影的登记(session-store/index.ts:622-634)
 
     /// 已登记的纯解释器;独立回放与分叉用这份借来的定义。
     public var messageProjections: [SessionMessageProjection] {
@@ -84,7 +84,7 @@ public final class SessionStore: Sendable {
     }
 
     /// 登记一个消息投影定义;一种事件类型只有一个定义,重复登记抛错。
-    /// 注销后,用过这个定义的会话再读派生历史会拒绝(surface.ts:763-776)。
+    /// 注销后,用过这个定义的会话再读派生历史会拒绝(session-store/surface.ts:432-445)。
     public func registerMessageProjection(_ projection: SessionMessageProjection) throws -> SessionStoreRegistration {
         try lock.withLock {
             if projections.contains(where: { $0.type == projection.type }) {
@@ -103,7 +103,7 @@ public final class SessionStore: Sendable {
     // MARK: - 生命周期处理器
 
     /// 创建播报的监听者:同步按注册先后调用;抛错否决创建并回滚登记
-    /// (DSH `session/created`,index.ts:50-62)。
+    /// (DSH `session/created`,index.ts:40-52)。
     public func addCreationHandler(_ handler: @escaping @Sendable (SessionLog) throws -> Void) -> SessionStoreRegistration {
         lock.withLock {
             let id = nextHandlerID
@@ -116,7 +116,7 @@ public final class SessionStore: Sendable {
         }
     }
 
-    /// 移除通知的监听者,失败被包含(DSH `session/disposed`,index.ts:63-71)。
+    /// 移除通知的监听者,失败被包含(DSH `session/disposed`,index.ts:53-61)。
     public func addDisposalHandler(_ handler: @escaping @Sendable (SessionLog) -> Void) -> SessionStoreRegistration {
         lock.withLock {
             let id = nextHandlerID
@@ -130,7 +130,7 @@ public final class SessionStore: Sendable {
     }
 
     /// store 级事件观察者:登记时已经活着的会话和之后创建的会话都接。DSH 的 `session/event` 监听在每次
-    /// append 现场解析(index.ts:148-150、594-606),注册晚也收得到已活会话的事件;这里照它。注销两头都摘。
+    /// append 现场解析(session-store/index.ts:57-59、404-416),注册晚也收得到已活会话的事件;这里照它。注销两头都摘。
     public func addEventObserver(_ handler: @escaping @Sendable (SessionLog, SessionEvent) -> Void) -> SessionStoreRegistration {
         let (id, existing) = lock.withLock { () -> (UInt64, [SessionLog]) in
             let id = nextHandlerID
@@ -181,7 +181,7 @@ public final class SessionStore: Sendable {
         }
     }
 
-    /// 持久化检查点的口子(DSH `session/flush`,index.ts:87-93):flush 时并行叫起全部
+    /// 持久化检查点的口子(DSH `session/flush`,index.ts:77-83):flush 时并行叫起全部
     /// 处理器,全部结算后才抛第一个错误;返回是否有处理器参与。第 3 步的 JSONL 后端从这里接入。
     public func addFlushHandler(_ handler: @escaping @Sendable (SessionLog) async throws -> Void) -> SessionStoreRegistration {
         lock.withLock {
@@ -197,7 +197,7 @@ public final class SessionStore: Sendable {
 
     // MARK: - 创建与查询
 
-    /// 建一场 store 持有的活日志:构造、登记、跑创建播报、放开写入(index.ts:884-895)。
+    /// 建一场 store 持有的活日志:构造、登记、跑创建播报、放开写入(session-store/index.ts:666-707、721)。
     /// id 省略时按 `session-<n>` 现造,跳过已占用的;id 已存在抛错。
     /// 创建处理器抛错时回滚:条目删除、会话永久只读,错误原样抛出。
     /// - Parameters:
@@ -239,7 +239,7 @@ public final class SessionStore: Sendable {
             throw SessionError.storeGate("session \"\(sessionId)\" already exists")
         }
         session.beginStoreAnnouncement()
-        // 播报:同步抛错否决创建(DSH announce,index.ts:1033-1062)。
+        // 播报:同步抛错否决创建(DSH announce,session-store/index.ts:721-750)。
         let handlers = lock.withLock { () -> [(id: UInt64, handler: @Sendable (SessionLog) throws -> Void)] in
             entries[sessionId]?.announcementStarted = true
             return creationHandlers
@@ -249,8 +249,8 @@ public final class SessionStore: Sendable {
                 try handler.handler(session)
             }
         } catch {
-            // 回滚照 DSH(index.ts:1041-1062 → 1013-1022):条目删除、会话永久只读,并且发处置通知——
-            // 「发布回滚」也算离开登记处(session/disposed 的合同,index.ts:71-72);只有播报从没开始过的条目才不发。
+            // 回滚照 DSH(session-store/index.ts:729-750 → 1013-1022):条目删除、会话永久只读,并且发处置通知——
+            // 「发布回滚」也算离开登记处(session/disposed 的合同,index.ts:61-62);只有播报从没开始过的条目才不发。
             lock.withLock {
                 entries.removeValue(forKey: sessionId)
                 creationOrder.removeAll { $0 == sessionId }
@@ -270,7 +270,7 @@ public final class SessionStore: Sendable {
         return session
     }
 
-    /// 发处置通知(index.ts:71-72:监听器的失败被包含)。
+    /// 发处置通知(index.ts:61-62:监听器的失败被包含)。
     private func emitDisposed(_ session: SessionLog) {
         let handlers = lock.withLock { disposalHandlers }
         for handler in handlers {
@@ -278,18 +278,18 @@ public final class SessionStore: Sendable {
         }
     }
 
-    /// 查一场活日志(index.ts:1121-1123)。
+    /// 查一场活日志(session-store/index.ts:795-797)。
     public func get(_ id: SessionId) -> SessionLog? {
         lock.withLock { entries[id]?.session }
     }
 
-    /// 全部活日志,按创建顺序;返回新数组,改动不影响登记处(index.ts:1129-1131)。
+    /// 全部活日志,按创建顺序;返回新数组,改动不影响登记处(session-store/index.ts:799-801)。
     public func list() -> [SessionLog] {
         lock.withLock { creationOrder.compactMap { entries[$0]?.session } }
     }
 
     /// 移除一场活日志:会话永久只读,播报 disposed(失败被包含)。
-    /// 创建播报开始过(正在播报、播报失败都算)才发;从没开始过的条目只删不发(DSH detachEntered,index.ts:1021)。
+    /// 创建播报开始过(正在播报、播报失败都算)才发;从没开始过的条目只删不发(DSH detachEntered,session-store/index.ts:718)。
     public func remove(_ id: SessionId) {
         let (session, started, handles) = lock.withLock { () -> (SessionLog?, Bool, [SessionLog.EventObserverHandle]) in
             guard let entry = entries.removeValue(forKey: id) else { return (nil, false, []) }
@@ -315,14 +315,14 @@ public final class SessionStore: Sendable {
         }
     }
 
-    // MARK: - flush(index.ts:1088-1105)
+    // MARK: - flush(session-store/index.ts:767-784)
 
     /// THE flush 入口:检查点的每请求栅栏、空闲时排空、拆除前排空、读存储前的自清,都从这里走。
     /// 活着才 flush;返回是否有处理器参与,全部结算后抛失败里注册最早的那一个(DSH `results.find`)。
     @discardableResult
     public func flush(_ session: SessionLog) async throws -> Bool {
         let handlers = try lock.withLock { () -> [(id: UInt64, handler: @Sendable (SessionLog) async throws -> Void)] in
-            // 核对的是实例,不只是 id(DSH liveEntryFor,index.ts:1108-1114):同 id 移除后重建,旧实例不能顶着新条目 flush。
+            // 核对的是实例,不只是 id(DSH liveEntryFor,session-store/index.ts:787-793):同 id 移除后重建,旧实例不能顶着新条目 flush。
             guard let entry = entries[session.id], entry.session === session else {
                 throw SessionError.storeGate("session \"\(session.id)\" is not live in this store")
             }
@@ -354,7 +354,7 @@ public final class SessionStore: Sendable {
         return true
     }
 
-    // MARK: - 分叉(index.ts:1149-1216)
+    // MARK: - 分叉(session-data/data.ts:355)
 
     /// 从一场活日志的精确前缀造一场独立的活子会话。`boundary` 是含边的源事件序号;省略取
     /// 源日志当前最后一条(空源分出空孩子)。开着的尾轮由 `forked` 原因的合成工具结果与
@@ -377,7 +377,7 @@ public final class SessionStore: Sendable {
                           inheritedEventCount: SessionLogOffset(unvalidated: (resolved?.value ?? -1) + 1))
     }
 
-    /// 边界校验(index.ts:1168-1201)。非负安全整数由 SessionSeq 类型保证;
+    /// 边界校验(session-data/data.ts:332)。非负安全整数由 SessionSeq 类型保证;
     /// 越界与不匹配连续 seq 都按 INVALID_BOUNDARY 拒。
     private func forkBoundary(_ sessionId: SessionId,
                               _ events: [SessionEvent],
@@ -401,7 +401,7 @@ public final class SessionStore: Sendable {
         return boundary
     }
 
-    /// 解析分叉来源(index.ts:1203-1216):id 必须在 store 里;对象必须就是 store 的活实例。
+    /// 解析分叉来源(index.ts:1203-1216,同上已移走):id 必须在 store 里;对象必须就是 store 的活实例。
     private func resolveForkSource(_ source: SessionForkSource) throws -> SessionLog {
         switch source {
         case .id(let id):

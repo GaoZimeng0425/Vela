@@ -6,7 +6,7 @@ import Foundation
 // `delegationDepth` 恒写(DSH 的必填键,缺省 0);Vela 的自有头字段 `vela` 并列附加(ADR-0033 5.2)。
 // 压缩(zstd 帧)、世代文件名(vN)、迁移链与 projectDir/sessionDir 的目录层级都不搬:
 // Vela 第一版格式只有一个版本,会话 id 直接当文件名(不安全当场拒,见后端)。
-// 撕裂尾的规矩(recovery: 'recoverable',format.ts:480-540):最后一行没有换行是撕裂尾;
+// 撕裂尾的规矩(recovery: 'recoverable',format.ts:481-541):最后一行没有换行是撕裂尾;
 // 完整行解不开时,首个问题记下、继续扫,后面的行只在出现 `turn/end` 哨兵时把问题当场抛出
 // (硬失败),否则前缀照常返回、从坏行起的字节由写路径截掉——细节见 scanLog。
 
@@ -61,7 +61,7 @@ enum SessionFileFormat {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// 解析首行的 JSON 值成会话头。版本门先于形状校验(format.ts:336-348 的 refuseForeignFormatVersion):
+    /// 解析首行的 JSON 值成会话头。版本门先于形状校验(format.ts:337-349 的 refuseForeignFormatVersion):
     /// 未来的格式连形状都不保证满足,用户必须看到「升级 harness」,绝不能是「损坏」。比较照 DSH
     /// 是「不等于」而不是「取整后不等于」——`1.5`、`1e300` 都要被拒;拒绝文本拿原始数字直接进
     /// 模板,不做可能 trap 的整数转换。
@@ -76,7 +76,7 @@ enum SessionFileFormat {
                 message: sessionFormatVersionRefusal(idText, rawVersion), location: nil)
         }
         let notHeader = SessionPersistenceError.corruption("first line is not a session header")
-        // isHeaderLine(format.ts:160-188):必填键齐全、键集合封闭、逐个值域查。
+        // isHeaderLine(format.ts:160-189):必填键齐全、键集合封闭、逐个值域查。
         let allowedKeys: Set<String> = [
             "type", "version", "id", "createdAt", "isSeeded", "delegationDepth",
             "cwd", "parentSession", "origin", "agentPreset", "vela",
@@ -150,7 +150,7 @@ enum SessionFileFormat {
 
     // MARK: - 事件行
 
-    /// 一批事件序列化成 JSONL 行,行间以换行连接、末尾带换行(format.ts:309-317 的 eventLines
+    /// 一批事件序列化成 JSONL 行,行间以换行连接、末尾带换行(format.ts:310-318 的 eventLines
     /// 加写入方补的终换行)。空批次编成空数据。
     static func encodeEventBatch(_ events: [SessionEvent]) throws -> Data {
         let encoder = JSONEncoder()
@@ -165,11 +165,11 @@ enum SessionFileFormat {
 
     // MARK: - 扫描
 
-    /// 解析完整或撕裂的 JSONL 缓冲成保留的事件前缀(format.ts:534-540 的 scanLog),行级规矩
-    /// 照 consumeEventLine 的 recovery: 'recoverable'(format.ts:480-523)逐行移植:
+    /// 解析完整或撕裂的 JSONL 缓冲成保留的事件前缀(format.ts:535-541 的 scanLog),行级规矩
+    /// 照 consumeEventLine 的 recovery: 'recoverable'(format.ts:481-524)逐行移植:
     /// - 完整行 JSON 解不开:首个问题记下(issue,文本照 DSH 带「unparsable committed event at
     ///   line N」),这行不计入前缀,继续扫后面的完整行;
-    /// - 词表门(不认识又没标 `ignorable`)照旧当场抛,先于可恢复尾巴(format.ts:493-499);
+    /// - 词表门(不认识又没标 `ignorable`)照旧当场抛,先于可恢复尾巴(format.ts:494-500);
     /// - 已有问题时,后面的完整行只当哨兵看:是 `turn/end` 就把记下的问题当场抛出(硬失败,
     ///   一个字节不动),别的跳过;
     /// - 行解得开 JSON 但过不了信封/载荷解码:记成新的问题(文本照 DSH 的「invalid committed
@@ -191,14 +191,14 @@ enum SessionFileFormat {
         var committedBytes = buffer.index(after: headerNewline)
         var scanOffset = committedBytes
         var eventLine = 0
-        // 首个记下的问题;记下之后,后面的完整行只当 turn/end 哨兵看(format.ts:484-505)。
+        // 首个记下的问题;记下之后,后面的完整行只当 turn/end 哨兵看(format.ts:485-506)。
         var issue: SessionPersistenceError?
         while scanOffset < buffer.count {
             guard let newline = buffer[scanOffset...].firstIndex(of: 0x0A) else { break }
             eventLine += 1
             let line = buffer[scanOffset..<newline]
             let endByte = buffer.index(after: newline)
-            // JSON 解不开:记首个问题,继续扫(format.ts:484-490)。
+            // JSON 解不开:记首个问题,继续扫(format.ts:485-491)。
             guard let value = JSONValue.parse(String(decoding: line, as: UTF8.self)) else {
                 if issue == nil {
                     issue = SessionPersistenceError.corruption(
@@ -207,9 +207,9 @@ enum SessionFileFormat {
                 scanOffset = endByte
                 continue
             }
-            // 词表门照旧当场抛,先于可恢复尾巴(format.ts:493-499)。
+            // 词表门照旧当场抛,先于可恢复尾巴(format.ts:494-500)。
             try refuseUnknownVocabulary(value, expectedId: expectedId, location: location)
-            // 已有问题:后面的完整行只当哨兵看(format.ts:501-505)。
+            // 已有问题:后面的完整行只当哨兵看(format.ts:502-506)。
             if let recorded = issue {
                 if value["type"]?.stringValue == "turn/end" {
                     throw recorded
@@ -217,7 +217,7 @@ enum SessionFileFormat {
                 scanOffset = endByte
                 continue
             }
-            // 信封与载荷解码:失败记成新的问题;这行本身是 turn/end 就当场抛(format.ts:506-520)。
+            // 信封与载荷解码:失败记成新的问题;这行本身是 turn/end 就当场抛(format.ts:507-521)。
             do {
                 events.append(try decoder.decode(SessionEvent.self, from: Data(line)))
             } catch {
@@ -230,12 +230,12 @@ enum SessionFileFormat {
                 scanOffset = endByte
                 continue
             }
-            // 成功的行推进 committedBytes(format.ts:521-522)。
+            // 成功的行推进 committedBytes(format.ts:522-523)。
             scanOffset = endByte
             committedBytes = endByte
         }
         // 精确继承切点在最后一个带标记的 `session/end-seed` 上,标记坐在切点位置
-        // (validation.ts:429-457 的读法)。seeding 的头必须有它,没有就是损坏。
+        // (validation.ts:425-453 的读法)。seeding 的头必须有它,没有就是损坏。
         let marker = events.last(where: { event in
             if case .sessionEndSeed(let data) = event.data { return data.inherited == true }
             return false
@@ -251,7 +251,7 @@ enum SessionFileFormat {
     }
 
     /// 词表门:目录之外又没标 `ignorable` 的类型拒绝解读。结构性拒绝先于可恢复尾巴
-    /// (format.ts:493-499),消息与 validateStoredEvents(storage-contract.ts:69-104)逐字一致。
+    /// (format.ts:494-500),消息与 validateStoredEvents(storage-contract.ts:69-104)逐字一致。
     private static func refuseUnknownVocabulary(_ value: JSONValue, expectedId: SessionId, location: SessionLocation) throws {
         let type = value["type"]?.stringValue
         let ignorable = value["ignorable"] == .bool(true)

@@ -2,25 +2,25 @@ import Darwin
 import Foundation
 
 // JSONL 持久化后端:对应 DSH session-persistence-jsonl/src/index.ts 的 JsonlSessionPersistence
-// 与 JsonlBackendTracker(storage.ts:381-584),compression 固定 'none',布局收成扁平的
+// 与 JsonlBackendTracker(storage.ts:382-640),compression 固定 'none',布局收成扁平的
 // `<root>/<id>.jsonl`(ADR-0033 5.4:一场会话一个文件;DSH 的 projectDir/sessionDir 层级、
 // 世代文件与迁移机制只服务多格式版本共存,见 generation.ts:1-8,不搬)。
-// 会话懒物化(index.ts:318-324):created 之刻起本进程立即可见,第一次 append 或 flush 才到
+// 会话懒物化(index.ts:347-352):created 之刻起本进程立即可见,第一次 append 或 flush 才到
 // 磁盘;崩溃前从未物化的会话等于从未存在。
-// 单写者两道闸:进程内的写者登记(tracker,storage.ts:389-513)+ 跨进程的 flock 租约
+// 单写者两道闸:进程内的写者登记(tracker,storage.ts:390-560)+ 跨进程的 flock 租约
 // (SessionWriteLease)。写 open 先原子认领进程内席位,再拿内核锁;created 的句柄在第一条
-// 日志字节发布之前才拿锁——未物化的会话不留任何文件系统足迹(index.ts:453-457)。
+// 日志字节发布之前才拿锁——未物化的会话不留任何文件系统足迹(index.ts:506-510)。
 // 不搬:zstd 压缩与全部解码器、win32.ts、迁移验证与目录迁移、coldLogMemo(冷读与紧随其后的
-// resume 之间复用一次解析结果的交接缓存,index.ts:75-80,是优化不是合同)、listing 限流器
+// resume 之间复用一次解析结果的交接缓存,index.ts:81-86,是优化不是合同)、listing 限流器
 // (并发列目录的并发上限,Swift 侧顺序扫描)。
 
-/// 活跃事件写 behind 批窗口的最长有意等待(storage.ts:37):首条待写事件开启固定窗口,
+/// 活跃事件写 behind 批窗口的最长有意等待(storage.ts:38):首条待写事件开启固定窗口,
 /// 后来的事件加入但不重置截止时间。
 public let LIVE_WRITE_BATCH_MAX_DELAY_MS: Int64 = 200
 
 // MARK: - 调度与选项
 
-/// 写 behind 窗口的调度口(storage.ts:281-285 的 setTimeout 对应物):「等多久」由窗口时长定,
+/// 写 behind 窗口的调度口(storage.ts:282-286 的 setTimeout 对应物):「等多久」由窗口时长定,
 /// 「怎么等」可注入——测试用虚拟调度器手动触发,不真等 200 毫秒。
 public protocol SessionWriteWindowScheduler: Sendable {
     /// 在 delay 毫秒后执行 fire。同一时刻至多一个窗口在等(排队由调用方保证)。
@@ -44,7 +44,7 @@ public struct TaskSleepWindowScheduler: SessionWriteWindowScheduler {
 public struct JSONLSessionPersistenceOptions: Sendable {
     public init() {}
 
-    /// 写 behind 批窗口的时长(毫秒);缺省 200(storage.ts:37)。
+    /// 写 behind 批窗口的时长(毫秒);缺省 200(storage.ts:38)。
     public var liveWriteBatchMaxDelayMilliseconds: Int64 = LIVE_WRITE_BATCH_MAX_DELAY_MS
     /// 窗口到期怎么等;缺省真等。
     public var windowScheduler: any SessionWriteWindowScheduler = TaskSleepWindowScheduler()
@@ -52,7 +52,7 @@ public struct JSONLSessionPersistenceOptions: Sendable {
     /// 注入方负责失败时留下部分字节,后端在其外层做回滚截断。
     public var batchAppender: (@Sendable (_ path: String, _ content: Data) async throws -> Void)?
     /// 警告的去处(名字与投影缓存那边一致):截撕裂尾之类的可恢复事件报在这里,
-    /// 对应 DSH 的 logger.warn(index.ts:1030)。nil 时吞掉。
+    /// 对应 DSH 的 logger.warn(index.ts:1191)。nil 时吞掉。
     public var warningHandler: (@Sendable (String) -> Void)?
     /// 写得慢的报告(ADR-0024 4.7 第 8 条的「计时」):一批事件从进缓冲到落盘超过阈值时报一行;缺省只带钟、不报。
     public var writeTiming = SessionWriteTiming()
@@ -72,7 +72,7 @@ struct FileIdentity: Equatable, Sendable {
     let mtimeNs: Int64
     let ctimeNs: Int64
 
-    /// 由文件元数据派生的尽力而为修订令牌(index.ts:219-228):dev、ino、size、mtime、ctime。
+    /// 由文件元数据派生的尽力而为修订令牌(index.ts:225-234):dev、ino、size、mtime、ctime。
     var revisionToken: String { "\(dev):\(ino):\(size):\(mtimeNs):\(ctimeNs)" }
 }
 
@@ -136,7 +136,7 @@ enum Posix {
     }
 
     /// 关描述符并传播 close(2) 的失败:lease 的释放路径用这个,释放失败要与原错误并报
-    /// (DSH 的 release 会抛,lease.ts:124-134)。
+    /// (DSH 的 release 会抛,lease.ts:102-112)。
     static func closeFDThrowing(_ fd: Int32) throws {
         try validate(Darwin.close(fd), "close(fd \(fd))")
     }
@@ -216,7 +216,7 @@ enum Posix {
             attributes: [.posixPermissions: Int(mode)])
     }
 
-    /// fsync 一个 POSIX 目录,新建的目录项才崩溃持久(index.ts:1512-1522)。
+    /// fsync 一个 POSIX 目录,新建的目录项才崩溃持久(index.ts:1671-1681)。
     static func syncDir(_ path: String) throws {
         let fd = Darwin.open(path, O_RDONLY)
         try validate(fd, "open(\(path), O_RDONLY) for fsync")
@@ -237,7 +237,7 @@ enum Posix {
         }
     }
 
-    /// 读文件的第一行,有界分块(index.ts:1583-1612):大日志只花头一行读的代价。
+    /// 读文件的第一行,有界分块(index.ts:1742-1771):大日志只花头一行读的代价。
     /// 空文件或没有完整首行返回 nil。
     static func readFirstLine(_ path: String) throws -> String? {
         let fd = try openRead(path)
@@ -256,7 +256,7 @@ enum Posix {
         }
     }
 
-    /// 追加一批字节并 fsync(index.ts:1529-1557 的写入半边):open O_APPEND → 写全量 → fsync。
+    /// 追加一批字节并 fsync(index.ts:1688-1716 的写入半边):open O_APPEND → 写全量 → fsync。
     static func appendDurable(_ path: String, _ content: Data) throws {
         let fd = try openAppend(path)
         defer { closeFD(fd) }
@@ -264,7 +264,7 @@ enum Posix {
         try fsyncFD(fd)
     }
 
-    /// 回滚截断到旧长度并 fsync(index.ts:1559-1567):不变的光标会重试这一批,
+    /// 回滚截断到旧长度并 fsync(index.ts:1718-1726):不变的光标会重试这一批,
     /// 留下部分字节会产生重复的序号。
     static func rollbackAppend(_ path: String, to size: Int64) throws {
         let fd = try openReadWrite(path)
@@ -273,7 +273,7 @@ enum Posix {
         try fsyncFD(fd)
     }
 
-    /// 截断日志文件到 offset 字节并 fsync(丢弃崩溃尾,index.ts:1569-1579)。
+    /// 截断日志文件到 offset 字节并 fsync(丢弃崩溃尾,index.ts:1728-1738)。
     static func repair(_ path: String, to offset: Int64) throws {
         try truncateFile(path, offset)
         let fd = try openReadWrite(path)
@@ -300,7 +300,7 @@ enum Posix {
         (path as NSString).deletingLastPathComponent
     }
 
-    /// 随机十六进制令牌,临时文件名用(index.ts:1477-1478)。
+    /// 随机十六进制令牌,临时文件名用(index.ts:1636-1637)。
     static func randomHexToken(_ byteCount: Int) -> String {
         var rng = SystemRandomNumberGenerator()
         var bytes = [UInt8](repeating: 0, count: byteCount)
@@ -314,11 +314,11 @@ enum Posix {
 /// 跨进程写所有权锁(lease.ts 的对应物):会话文件旁边的内核锁文件 `<id>.jsonl.lock`,
 /// POSIX 用非阻塞 flock(2)。争用映射成 `SessionAlreadyOwnedError`;内核在持有者的描述符
 /// 关闭时释放锁(含任何进程死亡),崩溃的持有者绝不挡后来者。刻意没有过期机制:活着的卡死
-/// 持有者保留锁直到进程退出——过期会抢走一个停滞写者,它恢复后的追加会把日志撕开(lease.ts:8-13)。
+/// 持有者保留锁直到进程退出——过期会抢走一个停滞写者,它恢复后的追加会把日志撕开(lease.ts:2-4)。
 /// POSIX 锁认 inode 不认路径:锁住后核对被锁的 inode 还是锁路径上的那个文件,否则重试
-/// (lease.ts:88-114)——被解链重建的锁文件带着新 inode,锁在孤儿 inode 上证明不了什么。
+/// (lease.ts:66-92)——被解链重建的锁文件带着新 inode,锁在孤儿 inode 上证明不了什么。
 /// 锁文件永不删除:每个锁属于已物化或物化中的会话,留下文件保住后来者核对的稳定 inode
-/// (lease.ts:21-24)。读者从不碰锁。
+/// (lease.ts:3-4)。读者从不碰锁。
 /// DSH 把锁放进会话目录里的 `session.lock`;Vela 的扁平布局没有会话目录,锁文件用
 /// `<id>.jsonl.lock`——它不以 `.jsonl` 结尾,不会被 list 当成会话。
 final class SessionWriteLease: Sendable {
@@ -330,10 +330,10 @@ final class SessionWriteLease: Sendable {
         "\(root)/\(id).jsonl.lock"
     }
 
-    /// 拿会话的内核写锁(lease.ts:70-116)。
+    /// 拿会话的内核写锁(lease.ts:48-94)。
     /// - Throws: 争用与其他进程持锁时抛 `SessionAlreadyOwnedError`。
     static func acquire(root: String, id: SessionId) throws -> SessionWriteLease {
-        // 锁可能先建出根目录,目录权限与实体化一致(lease.ts:71-74)。
+        // 锁可能先建出根目录,目录权限与实体化一致(lease.ts:49-52)。
         try Posix.mkdirP(root, 0o700)
         let path = lockPath(root: root, id: id)
         // 有界重试:锁一个刚被释放的创建者解链的 inode 时重新开新文件;稳态只要一轮。
@@ -390,7 +390,7 @@ private extension Posix {
 
 // MARK: - 后端
 
-/// 一份解析、校验过的已存储日志(index.ts:137-146 的 StoredLogBase):正文读与写 open 共用。
+/// 一份解析、校验过的已存储日志(index.ts:143-152 的 StoredLogBase):正文读与写 open 共用。
 /// 撕裂尾不进 events,`tornTruncateTo` 记下它的起点,写路径在第一次新追加前截掉。
 struct StoredLog: Sendable {
     let header: SessionHeader
@@ -404,21 +404,21 @@ struct StoredLog: Sendable {
 /// 语义见 `SessionPersistence` 的契约注释;物化与追加的文件机制:
 /// - 实体化:临时文件写好、fsync、用 `link()` 发布——不用 `rename()`,link 对已存在的终点抛
 ///   EEXIST,两个进程并发实体化同一个 id 不可能互相覆盖;再 fsync 父目录,新目录项才崩溃持久
-///   (index.ts:1400-1440)。
+///   (index.ts:1559-1599)。
 /// - 追加:O_APPEND 写全量加 fsync;部分写或 sync 失败先回滚截断到旧长度再抛——不变的光标会
-///   重试这一批,留下部分字节会产生重复的序号(index.ts:1524-1567)。
-/// - 撕裂尾:第一次新追加之前持久截掉(index.ts:1022-1031)。
+///   重试这一批,留下部分字节会产生重复的序号(index.ts:1683-1726)。
+/// - 撕裂尾:第一次新追加之前持久截掉(index.ts:1183-1192)。
 public final class JSONLSessionPersistence: SessionPersistence, @unchecked Sendable {
-    /// 后端标签:进内存修订令牌与聚合错误文本(storage.ts:403)。
+    /// 后端标签:进内存修订令牌与聚合错误文本(storage.ts:406)。
     static let backendName = "session-persistence-jsonl"
 
-    /// 进程内的写者席位(storage.ts:389-513):`constructing` 是正在构造句柄的认领。
+    /// 进程内的写者席位(storage.ts:390-560):`constructing` 是正在构造句柄的认领。
     enum WriterSlot {
         case constructing
         case handle(JSONLSessionHandle)
     }
 
-    /// 本进程登记的已创建未物化会话(storage.ts:381-387):它让 created 的会话在实体化之前
+    /// 本进程登记的已创建未物化会话(storage.ts:382-388):它让 created 的会话在实体化之前
     /// 就能被 `stat`/`list`/`open` 看到。
     struct PendingSession: Sendable {
         let header: SessionHeader
@@ -435,17 +435,17 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
 
     /// - Parameters:
     ///   - root: 全部会话文件的根目录。必给、没有缺省:缺省 cwd 会随着进程的 cwd 变化把会话
-    ///     文件撒得到处都是(index.ts:107-115)。已存在的根必须是可读目录;不存在的根在第一次
+    ///     文件撒得到处都是(index.ts:113-121)。已存在的根必须是可读目录;不存在的根在第一次
     ///     实体化时创建。
     ///   - options: 写 behind 窗口与可注入的调度、落盘原语。
     public init(root: URL, options: JSONLSessionPersistenceOptions = JSONLSessionPersistenceOptions()) throws {
-        // 解析一次,之后进程 cwd 的变化不会把一个后端劈成两个根(index.ts:375-376)。
+        // 解析一次,之后进程 cwd 的变化不会把一个后端劈成两个根(index.ts:409-410)。
         self.root = root.standardizedFileURL.path
         self.options = options
         try assertUsableRoot()
     }
 
-    /// 已配置的根必须已是可读目录(index.ts:1708-1716);不存在留给第一次实体化。
+    /// 已配置的根必须已是可读目录(index.ts:1856-1864);不存在留给第一次实体化。
     private func assertUsableRoot() throws {
         do {
             _ = try FileManager.default.contentsOfDirectory(atPath: root)
@@ -456,7 +456,7 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
     }
 
     /// 扁平布局直接把 id 当文件名,不能安全当文件名的 id 当场拒(DSH 用 encodeSegment 逐字转义,
-    /// format.ts:201-216;Vela 不改写文件名)。空、`.`、`..`、含 `/` 或 NUL 的都拒。
+    /// format.ts:202-217;Vela 不改写文件名)。空、`.`、`..`、含 `/` 或 NUL 的都拒。
     private func assertUsableFileId(_ id: SessionId) throws {
         if id.isEmpty || id == "." || id == ".." || id.contains("/") || id.contains("\0") {
             throw SessionPersistenceError.invalidSessionId(id)
@@ -472,7 +472,7 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
     }
 
     /// 一场会话的日志文件在不在磁盘上:在,给出路径;不在,返回 nil。只有 ENOENT 算不存在,
-    /// 其余 I/O 失败必须浮出来(index.ts:1881-1902 的 exists)。调用方先过 assertUsableFileId。
+    /// 其余 I/O 失败必须浮出来(index.ts:2065-2086 的 exists)。调用方先过 assertUsableFileId。
     private func findLog(_ id: SessionId) throws -> String? {
         let path = logPath(id)
         do {
@@ -486,12 +486,12 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
     // MARK: - SessionPersistence
 
     public func create(header: SessionHeader, inheritedEventCount: SessionLogOffset?) async throws -> any SessionHandle {
-        // 头的快败校验(materializeCreateHeader,storage-contract.ts:112-121):createdAt 必须是
+        // 头的快败校验(materializeCreateHeader,storage-contract.ts:141-150):createdAt 必须是
         // 非负整数。Swift 的值类型天然满足「检查过的值就是要存储的值」,不再深快照。
         if header.createdAt < 0 {
             throw SessionPersistenceError.corruption("session metadata createdAt must be a non-negative safe integer")
         }
-        // 头行编码会在物化时强制的规矩,create 时先快败(index.ts:444-446):
+        // 头行编码会在物化时强制的规矩,create 时先快败(index.ts:493-495):
         // seeded 必须带精确继承数,unseeded 必须为 0 或缺省(format.ts:124-130)。
         if header.isSeeded && inheritedEventCount == nil {
             throw SessionPersistenceError.corruption("seeded session header requires an inherited event count")
@@ -502,11 +502,11 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
         let sessionId = header.id
         try assertUsableFileId(sessionId)
         let inherited = try SessionLogOffset(inheritedEventCount?.value ?? 0)
-        // 原子认领:检查与登记在同一个临界区里,锁内复查(storage.ts:418-436 的 registerCreated)。
+        // 原子认领:检查与登记在同一个临界区里,锁内复查(storage.ts:421-439 的 registerCreated)。
         // 两个并发 create 同一个 id,只有先占上席位的那次往下走,后来者当场 alreadyExists;
         // 认领与磁盘检查之间不再有缝。实体化之前这份登记是唯一的守卫:会话 id 不跨进程碰撞,
         // 磁盘上也没有可供另一进程打开的产物;句柄在第一次物化写时拿跨进程锁
-        // (storage.ts:410-414 的规矩)。
+        // (storage.ts:413-417 的规矩)。
         let entry: PendingSession = try stateLock.withLock {
             if writers[sessionId] != nil || pending[sessionId] != nil {
                 throw SessionPersistenceError.alreadyExists(sessionId: sessionId)
@@ -519,7 +519,7 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
             return entry
         }
         do {
-            // 磁盘检查在认领之后:撞上已存在的日志同样按占用拒(index.ts:450-452),
+            // 磁盘检查在认领之后:撞上已存在的日志同样按占用拒(index.ts:503-505),
             // 认领在回滚里放掉。
             if try findLog(sessionId) != nil {
                 throw SessionPersistenceError.alreadyExists(sessionId: sessionId)
@@ -556,7 +556,7 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
     public func open(_ id: SessionId, access: SessionAccess) async throws -> any SessionHandle {
         try assertUsableFileId(id)
         if access == .read {
-            // 等在途的写关闭完成再读(index.ts:483、651):读到最后一次排空后的状态。
+            // 等在途的写关闭完成再读(index.ts:563、809):读到最后一次排空后的状态。
             if case .handle(let writer)? = stateLock.withLock({ writers[id] }), let task = writer.closeCompletion {
                 try await task.value
             }
@@ -579,8 +579,8 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
                 windowScheduler: options.windowScheduler,
                 writeTiming: options.writeTiming)
         }
-        // 写:先原子认领进程内席位(storage.ts:428-436);此后无论怎么失败都回滚认领,
-        // 保留原始诊断(index.ts:539-557)。
+        // 写:先原子认领进程内席位(storage.ts:431-439);此后无论怎么失败都回滚认领,
+        // 保留原始诊断(index.ts:634-656)。
         try stateLock.withLock {
             if writers[id] != nil {
                 throw SessionPersistenceError.alreadyOwned(sessionId: id)
@@ -620,7 +620,7 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
                 }
                 return handle
             } catch {
-                // 释放失败与原错误并报,不吞(index.ts:543-556);认领在外层回滚。
+                // 释放失败与原错误并报,不吞(index.ts:640-653);认领在外层回滚。
                 do {
                     try lease.release()
                 } catch let releaseFailure {
@@ -638,7 +638,7 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
         }
     }
 
-    /// 一个持久化屏障排空本实例的全部活跃写句柄(storage.ts:515-536):每个句柄路由的活跃事件
+    /// 一个持久化屏障排空本实例的全部活跃写句柄(storage.ts:562-583):每个句柄路由的活跃事件
     /// 持久排空、各自物化;并发关闭的句柄算已 flush(close 自己排空过);其余失败聚合上报,
     /// 剩下的句柄照常 flush。
     public func flush() async throws {
@@ -666,7 +666,7 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
 
     public func stat(_ id: SessionId) async throws -> SessionPersistenceSnapshot? {
         try assertUsableFileId(id)
-        // 未物化的 pending 会话:头加内存修订令牌,没有物理产物可报(index.ts:583-586)。
+        // 未物化的 pending 会话:头加内存修订令牌,没有物理产物可报(index.ts:681-684)。
         if let entry = stateLock.withLock({ pending[id] }) {
             return SessionPersistenceSnapshot(header: entry.header, revision: entry.revision)
         }
@@ -686,7 +686,7 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
     }
 
     public func list() async throws -> [SessionPersistenceSnapshot] {
-        // 先快照 pending 再扫盘(index.ts:619-622):首次追加落在扫描中途的会话仍在快照里,
+        // 先快照 pending 再扫盘(index.ts:717-720):首次追加落在扫描中途的会话仍在快照里,
         // create 到 list 的可见性没有洞。
         let pendingEntries = stateLock.withLock { Array(pending) }
         var snapshots: [SessionPersistenceSnapshot] = []
@@ -709,7 +709,7 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
             } catch let error as POSIXError where error.isENOENT {
                 continue
             }
-            // 不可读为一场会话的产物跳过,不fail整个列表(index.ts:1273-1286 的 readListedHeader)。
+            // 不可读为一场会话的产物跳过,不fail整个列表(index.ts:1432-1445 的 readListedHeader)。
             let header: SessionHeader?
             do {
                 header = try readHeaderRecord(path: path, expectedId: nil)
@@ -734,18 +734,18 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
     // MARK: - 句柄面后的存储内部
 
     /// 解析一场会话的当前日志路径;扁平布局下就是那一个文件,不存在返回 nil。
-    /// (DSH 在这里拒绝未来版本,index.ts:973-985;本实现的版本门在读正文时落,
+    /// (DSH 在这里拒绝未来版本,index.ts:1132-1144;本实现的版本门在读正文时落,
     /// 对 read 的最终效果相同。)
     func resolveCurrentLog(_ id: SessionId) throws -> String? {
         try findLog(id)
     }
 
-    /// 本进程是否还登记着一场已创建未物化的会话(storage.ts:455-461)。
+    /// 本进程是否还登记着一场已创建未物化的会话(storage.ts:476-482)。
     func hasPendingSession(_ id: SessionId) -> Bool {
         stateLock.withLock { pending[id] != nil }
     }
 
-    /// 读、解析、校验一份已存储日志(index.ts:884-955 的 'none' 路,不带 coldLogMemo):
+    /// 读、解析、校验一份已存储日志(index.ts:1043-1114 的 'none' 路,不带 coldLogMemo):
     /// 解析失败按损坏包一句上下文;格式拒绝补上原始日志路径(还没带时);身份与词表在解码之后查。
     /// 撕裂尾不进 events,tornTruncateTo 记下它的起点。
     func readStoredLog(path: String, expectedId: SessionId) throws -> StoredLog {
@@ -755,7 +755,7 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
         do {
             scan = try SessionFileFormat.scanLog(stable.bytes, expectedId: expectedId, location: location)
         } catch let error as SessionPersistenceError {
-            // 还没带路径的拒绝在这里补上(index.ts:935-937);已带的不再重复。
+            // 还没带路径的拒绝在这里补上(index.ts:1094-1096);已带的不再重复。
             if case .formatUnsupported(let message, let errorLocation) = error, errorLocation == nil {
                 throw SessionPersistenceError.formatUnsupported(
                     message: "\(message) (raw log: \(path))",
@@ -798,7 +798,7 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
         }
     }
 
-    /// 只读头行,不碰正文(index.ts:1288-1345 的 readGenerationHeader,expectedId 可空)。
+    /// 只读头行,不碰正文(index.ts:1447-1504 的 readGenerationHeader,expectedId 可空)。
     /// ENOENT、空文件、解不开的头都返回 nil;版本拒绝与身份不符上抛。
     private func readHeaderRecord(path: String, expectedId: SessionId?) throws -> SessionHeader? {
         let first: String?
@@ -825,7 +825,7 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
         return header
     }
 
-    /// 拒绝指向别的身份的存储元数据(index.ts:1718-1746 的扁平版):请求 id 对不上、或头的 id
+    /// 拒绝指向别的身份的存储元数据(index.ts:1866-1894 的扁平版):请求 id 对不上、或头的 id
     /// 与 cwd 解不出这份文件本身,都按损坏拒。
     private func assertStoredIdentity(path: String, meta: SessionHeader, expectedId: SessionId?) throws {
         if let expectedId, meta.id != expectedId {
@@ -844,7 +844,7 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
     }
 
     /// 两种路径拼法是否落到同一个物理文件:大小写不敏感的文件系统上的别名不算错,
-    /// 大小写敏感的存储上的身份检查不放松(index.ts:1766-1784)。
+    /// 大小写敏感的存储上的身份检查不放松(index.ts:1914-1932)。
     private func sameFile(_ path: String, _ expectedPath: String) -> Bool {
         guard let actual = Posix.realpath(path), let expected = Posix.realpath(expectedPath) else {
             return false
@@ -852,7 +852,7 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
         return actual == expected
     }
 
-    /// 持久追加一批校验过的事件,首次写时物化(index.ts:987-1008)。
+    /// 持久追加一批校验过的事件,首次写时物化(index.ts:1146-1167)。
     func persistBatch(header: SessionHeader, events: [SessionEvent], isMaterialized: Bool, inheritedEventCount: SessionLogOffset) async throws {
         // 只在落盘这一处抹(ADR-0033 第 12 节):首批物化、追加、撕裂尾重写三种写入都汇到这里,
         // 内存里的日志不动;没接抹除器时一个字节都不变
@@ -870,15 +870,15 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
         }
     }
 
-    /// 给显式 flush 的空会话物化一个只有头行的产物(index.ts:1010-1020)。
+    /// 给显式 flush 的空会话物化一个只有头行的产物(index.ts:1170-1180)。
     func persistHeader(header: SessionHeader, inheritedEventCount: SessionLogOffset) async throws {
         try await materialize(header: header, inheritedEventCount: inheritedEventCount, events: [])
         _ = stateLock.withLock { pending.removeValue(forKey: header.id) }
     }
 
-    /// 在这场会话的第一次新追加之前把撕裂的物理尾持久截掉(index.ts:1022-1031)。截掉的字节
+    /// 在这场会话的第一次新追加之前把撕裂的物理尾持久截掉(index.ts:1183-1192)。截掉的字节
     /// 数与会话 id 经 warningHandler 报出去——DSH 在这里打 logger.warn:恢复是值得知道的
-    /// 事件,但绝不能让追加失败(index.ts:1030)。
+    /// 事件,但绝不能让追加失败(index.ts:1191)。
     func truncateTornTail(header: SessionHeader, truncateTo: Int) throws {
         let path = logPath(header.id)
         let before = try Posix.fileSize(atPath: path)
@@ -889,13 +889,13 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
         }
     }
 
-    /// 给物化中的创建句柄拿跨进程写锁(index.ts:1063-1074):第一条日志字节发布之前。
+    /// 给物化中的创建句柄拿跨进程写锁(index.ts:1224-1235):第一条日志字节发布之前。
     /// 对立编码产物的拒绝不搬——扁平布局只有一种编码。
     func acquireWriteLease(header: SessionHeader) throws -> SessionWriteLease {
         try SessionWriteLease.acquire(root: root, id: header.id)
     }
 
-    /// 句柄关闭时的后端簿记(storage.ts:503-513):写句柄放下进程内的所有权席位;
+    /// 句柄关闭时的后端簿记(storage.ts:550-560):写句柄放下进程内的所有权席位;
     /// 从未物化的创建者什么都不留——这场会话从未存在。
     func releaseHandle(_ handle: JSONLSessionHandle, materialized: Bool) {
         stateLock.withLock {
@@ -907,39 +907,39 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
         }
     }
 
-    // MARK: - 实体化 / 追加 / 修复(index.ts:1378-1579)
+    // MARK: - 实体化 / 追加 / 修复(index.ts:1537-1738)
 
-    /// 原子写头行与第一批(temp-write、fsync、link 发布,index.ts:1381-1440 的扁平版)。
+    /// 原子写头行与第一批(temp-write、fsync、link 发布,index.ts:1540-1599 的扁平版)。
     private func materialize(header: SessionHeader, inheritedEventCount: SessionLogOffset, events: [SessionEvent]) async throws {
         let finalPath = logPath(header.id)
         // 绝不在一份已提交的日志上发布:materialize 是「后端以为全新」的会话的第一次写;这里已有
-        // 文件意味着另一个会话共用这个 id——响亮拒绝(index.ts:1465-1475;create 已在 create 路
+        // 文件意味着另一个会话共用这个 id——响亮拒绝(index.ts:1624-1634;create 已在 create 路
         // 上守过,这里是碰上竞态的兜底)。
         if try findLog(header.id) != nil {
             throw SessionPersistenceError.corruption(
                 "refusing to materialize \"\(header.id)\": a log already exists on disk (open it instead)")
         }
         let content = try encodeMaterialization(header, inheritedEventCount, events)
-        // 建根目录并让目录项崩溃持久:mkdir 0700,fsync 父目录(index.ts:1407-1412)。
+        // 建根目录并让目录项崩溃持久:mkdir 0700,fsync 父目录(index.ts:1566-1571)。
         try Posix.mkdirP(root, 0o700)
         try Posix.syncDir(Posix.dirname(root))
         let tmp = try writeSyncedTempFile(finalPath, content)
         do {
             // link() 发布而不是 rename():link 对已存在的终点抛 EEXIST,两个进程并发实体化同一个
-            // id 不可能互相覆盖;rename() 会静默覆盖(index.ts:1416-1419)。
+            // id 不可能互相覆盖;rename() 会静默覆盖(index.ts:1575-1578)。
             try Posix.link(tmp, finalPath)
         } catch {
-            // 未发布的临时文件清掉(index.ts:1422-1427)。
+            // 未发布的临时文件清掉(index.ts:1581-1586)。
             try? Posix.unlink(tmp)
             throw error
         }
-        // link 成功——日志已发布。fsync 父目录,新目录项才崩溃持久(index.ts:1428-1431)。
+        // link 成功——日志已发布。fsync 父目录,新目录项才崩溃持久(index.ts:1587-1590)。
         try Posix.syncDir(root)
-        // 发布后的临时清理尽力而为:日志已持久,清不掉绝不能让追加抛错(index.ts:1433-1439)。
+        // 发布后的临时清理尽力而为:日志已持久,清不掉绝不能让追加抛错(index.ts:1592-1598)。
         try? Posix.unlink(tmp)
     }
 
-    /// 临时文件写全量并 fsync(index.ts:1477-1487):`wx` 独占创建,0600。
+    /// 临时文件写全量并 fsync(index.ts:1636-1646):`wx` 独占创建,0600。
     private func writeSyncedTempFile(_ finalPath: String, _ content: Data) throws -> String {
         let tmp = "\(finalPath).\(Posix.randomHexToken(6)).tmp"
         let fd = try Posix.openExclusiveWrite(tmp)
@@ -949,7 +949,7 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
         return tmp
     }
 
-    /// 头行加第一批的完整字节(index.ts:1489-1504 的 'none' 路):头行以换行结束;有事件时
+    /// 头行加第一批的完整字节(index.ts:1648-1663 的 'none' 路):头行以换行结束;有事件时
     /// 事件行也以换行结束,两种行的边界不合并。
     private func encodeMaterialization(_ header: SessionHeader, _ inheritedEventCount: SessionLogOffset, _ events: [SessionEvent]) throws -> Data {
         var data = Data(try SessionFileFormat.encodeHeaderLine(header, inheritedEventCount: inheritedEventCount).utf8)
@@ -960,7 +960,7 @@ public final class JSONLSessionPersistence: SessionPersistence, @unchecked Senda
         return data
     }
 
-    /// 追加并 fsync 一批事件行(index.ts:1529-1557):落盘原语可注入(选项里的 batchAppender);
+    /// 追加并 fsync 一批事件行(index.ts:1688-1716):落盘原语可注入(选项里的 batchAppender);
     /// 部分写或 sync 失败先回滚截断到旧长度再抛,回滚也失败时两个错一起报。
     private func appendLines(header: SessionHeader, events: [SessionEvent]) async throws {
         let content = try SessionFileFormat.encodeEventBatch(events)

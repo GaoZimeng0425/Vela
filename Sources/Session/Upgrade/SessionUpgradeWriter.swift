@@ -15,7 +15,7 @@ import SessionCore
 enum UpgradeWire {
     static func event(from plan: UpgradePlannedEvent, seq: Int) throws -> SessionEvent {
         var ignorable: Bool?
-        if case .plugin = plan.data { ignorable = true } // 开放口子的事件一律可忽略(index.ts:635-644)
+        if case .plugin = plan.data { ignorable = true } // 开放口子的事件一律可忽略(session-store/index.ts:445-454)
         let envelope = Envelope(type: plan.data.type, seq: seq, time: plan.time,
                                 ignorable: ignorable, surfaceOp: plan.surfaceOp,
                                 sourceEventSeqs: plan.sourceEventSeqs?.map(\.value),
