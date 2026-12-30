@@ -5,6 +5,7 @@ import RemoteBridge
 import RemoteBridgeProto
 import Session
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Vela
 
@@ -250,8 +251,7 @@ struct PhoneCommandSourceTests {
         let wired = PhoneCommandSource.wired(
             main: main, permissions: permissions,
             reload: { "已重新加载" },
-            loadSkills: { SkillLibrary.Loaded() },
-            setEffort: { _ in })
+            loadSkills: { SkillLibrary.Loaded() })
         let first = wired.services()
         let second = wired.services()
         #expect(first.count == 1 && second.count == 1)
@@ -268,17 +268,16 @@ struct PhoneCommandSourceTests {
         #expect(await wired.source.reload() == "已重新加载")
     }
 
-    @Test("装配:思考强度的缺省写入口与设置页同一个键(写了要还原,别脏了别的测试)")
+    @Test("装配:思考强度的写入口与设置页同一个键")
     func wiredDefaultEffortWrite() async throws {
         let panel = AgentCommandsTests.Panel()
         let main = MainAgentRunner(model: WorkerAgentPoolTests.Model([WorkerAgentPoolTests.say("好")]),
                                    tools: WorkerAgentPoolTests.Tools(), status: panel)
+        let defaults = try #require(UserDefaults(suiteName: TestTempRoot.url.appendingPathComponent("phone-\(UUID().uuidString)").path))
         let wired = PhoneCommandSource.wired(
             main: main, permissions: PermissionState(),
-            reload: { "" }, loadSkills: { SkillLibrary.Loaded() })
-        let before = UserDefaults.standard.string(forKey: ModelPreferences.effortKey)
+            reload: { "" }, loadSkills: { SkillLibrary.Loaded() }, defaults: defaults)
         await wired.source.setEffort(.high)
-        #expect(UserDefaults.standard.string(forKey: ModelPreferences.effortKey) == "high")
-        UserDefaults.standard.set(before, forKey: ModelPreferences.effortKey) // 还原
+        #expect(defaults.string(forKey: ModelPreferences.effortKey) == "high")
     }
 }

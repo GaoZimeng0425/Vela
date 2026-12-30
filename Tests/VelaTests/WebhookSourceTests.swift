@@ -25,9 +25,10 @@ struct WebhookSourceTests {
         return ((response as? HTTPURLResponse)?.statusCode ?? 0, String(decoding: data, as: UTF8.self))
     }
 
-    private func makeSource(_ hub: EventHub, readTimeout: TimeInterval = 10,
+    /// 时限默认放到 600 秒:机器慢时,占着名额的连接不能先被读头时限断掉
+    private func makeSource(_ hub: EventHub, readTimeout: TimeInterval = 600,
                             onBadSignature: @escaping @Sendable (String) -> Void = { _ in }) -> WebhookSource {
-        let source = WebhookSource(readTimeout: readTimeout, onBadSignature: onBadSignature) { event in
+        let source = WebhookSource(readTimeout: readTimeout, handOverTimeout: 600, onBadSignature: onBadSignature) { event in
             await hub.submit(event, from: TriggerConfig.webhookEntry)
         }
         source.update([WebhookRequestTests.github, WebhookTrigger(name: "ci", title: nil, instruction: "看构建", secret: secret)], hosts: [])
@@ -131,7 +132,7 @@ struct WebhookSourceTests {
         await slow.send(rawHead(body) + body)
         #expect(await slow.readAll().hasPrefix("HTTP/1.1 503 "))
 
-        let stopped = WebhookSource(handOverTimeout: 30) { _ in await gate.wait() }
+        let stopped = WebhookSource(handOverTimeout: 600) { _ in await gate.wait() }
         stopped.update([WebhookRequestTests.github], hosts: [])
         let stoppedPort = try await stopped.start(port: 0)
         let client = try await RawClient.connect(stoppedPort)

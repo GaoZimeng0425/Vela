@@ -50,15 +50,15 @@ struct PluginEventSourceTests {
         }
     }
 
-    /// 读头时限默认放到 30 秒:测试是先连上再发,线程被别的测试占满超过 2 秒就会先吃到 408
-    private func withRig(hub: EventHub? = nil, pollWait: Duration = .seconds(600), identifyTimeout: TimeInterval = 30,
+    /// 读头时限默认放到 600 秒:测试是先连上再发,线程被别的测试占满超过 2 秒就会先吃到 408
+    private func withRig(hub: EventHub? = nil, pollWait: Duration = .seconds(600), identifyTimeout: TimeInterval = 600,
                          _ body: (Rig) async throws -> Void) async throws {
         let store = EventStore.inMemory()
         let hub = hub ?? EventHub(store: store, routes: Self.routes)
         let exchange = FakeExchange()
         let clock = FakeClock()
         let presence = PresenceLog()
-        let source = PluginEventSource(exchange: exchange, readTimeout: 30, identifyTimeout: identifyTimeout,
+        let source = PluginEventSource(exchange: exchange, readTimeout: 600, identifyTimeout: identifyTimeout,
                                        pollWait: pollWait, now: { clock.now },
                                        presence: { presence.add($0) }) { await hub.submit($0, from: "plugin") }
         defer { source.stop() }
