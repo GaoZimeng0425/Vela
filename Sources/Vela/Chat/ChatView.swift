@@ -47,6 +47,8 @@ struct ChatView: View {
     @State var coverOverhang: CGFloat = 0
     /// 底排的下拉单(权限档、模型):开着哪一张、键盘高亮在第几行。单子本身挂在这一层(见 ComposerSelectorHookup)
     @State private var selectorMenu = SelectorMenuState()
+    /// 点开着哪一条回复的本轮用量明细(ADR-0059 第二批b);明细浮层挂在这一层(见 usageDetailLayer)
+    @State private var usageDetail = TurnUsageDetail()
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -54,6 +56,12 @@ struct ChatView: View {
             messageList(proxy)
                 .overlayPreferenceValue(ComposerCardAnchorKey.self) { railLayer($0, proxy: proxy) }
                 .overlayPreferenceValue(ComposerCardAnchorKey.self) { latestLayer($0, proxy: proxy) }
+                .overlayPreferenceValue(TurnUsageAnchorKey.self) { usageAnchor in
+                    // 明细按那一粒和输入卡片两个位置摆:两把锚各在一层里读,底下垫一张透明的是为了不再把整个自己包进去
+                    Color.clear.overlayPreferenceValue(ComposerCardAnchorKey.self) { inputCard in
+                        usageDetailLayer(usageAnchor, inputCard: inputCard)
+                    }
+                }
         }
         .environment(\.attachmentGallery, gallery)
         .modifier(ComposerSelectorHookup(menu: $selectorMenu, permissions: permissions, modelInfo: modelInfo, input: input))
@@ -209,9 +217,19 @@ struct ChatView: View {
             ChatRow(kind: message.kind, mark: message.mark, time: message.time, isDraft: message.id == feed.draftID,
                     interrupted: message.interrupted,
                     attachments: attachments(of: message),
-                    actions: MessageActions.forRow(message, isPinned: message.id == pinnedID))
+                    actions: MessageActions.forRow(message, isPinned: message.id == pinnedID),
+                    turn: message.turn, messageID: message.id, usageDetail: usageDetail)
                 .modifier(SentEntranceEffect(entrance: scrollScratch.glide.entrance, messageID: message.id))
                 .id(message.id)
+        }
+    }
+
+    /// 本轮用量的明细浮层:点开着的那一粒报上来的位置有、那一条消息还在、还带着一轮合计才画
+    @ViewBuilder
+    private func usageDetailLayer(_ anchor: Anchor<CGRect>?, inputCard: Anchor<CGRect>?) -> some View {
+        if let anchor, let id = usageDetail.openID, let summary = feed.messages.first(where: { $0.id == id })?.turn {
+            TurnUsageDetailLayer(anchor: anchor, inputCard: inputCard, rows: TurnUsageText.detail(summary, contextWindow: feed.contextWindow),
+                                 detail: usageDetail)
         }
     }
 

@@ -20,13 +20,20 @@ struct ChatRow: View {
     var days: DayClock = .shared
     /// 用户这句话带的附件,排在气泡上方
     var attachments: [MessageAttachmentDisplay] = []
-    /// 这条消息的动作(第一批只有复制,ADR-0059);别的行不给
+    /// 这条消息的动作(第一批只有复制,ADR-0059);别的行不给。给动作的行才出本轮用量那一粒
     var actions: MessageActions?
+    /// 一轮的合计(ADR-0059 第二批b):只在这一轮最后一条回复行上有;有用量才出那一粒
+    var turn: TurnSummary?
+    var messageID = 0
+    /// 点开着哪一条的明细(窗口一份);不给就不出那一粒
+    var usageDetail: TurnUsageDetail?
 
     /// 鼠标停在这条消息上(整行都算):动作才亮。状态记在这一行自己的视图里,不进 ChatView 的状态
     @State private var hovering = false
     /// 附注那一行的宽:复制按钮挂在时间之后隔 8pt,量出来才知道挂在哪儿
     @State private var footnoteWidth: CGFloat = 0
+    /// 本轮用量那一粒的宽:复制按钮挂在它后面
+    @State private var pillWidth: CGFloat = 0
 
     var body: some View {
         switch kind {
@@ -121,15 +128,34 @@ struct ChatRow: View {
             Spacer(minLength: ChatStyle.sideGap)
         }
         .accessibilityElement(children: .combine)
-        // 复制按钮挂在「念成一项」的范围外(overlay 在 combine 之后接,不属于里面):读屏把它单独挪到、单独按,
-        // 不并进消息里。按钮叠在行的外侧、时间之后隔 8pt,上下各超出约 3 点,出与不出这一行的高度不变
+        // 本轮用量那一粒与复制按钮都挂在「念成一项」的范围外(overlay 在 combine 之后接,不属于里面):读屏把它们单独挪到、单独按。
+        // 都叠在行的外侧、附注那一行之后各隔 8pt(ADR-0059「动手前定下的几条」第 8 条:动作在时间与用量之后),
+        // 上下各超出约 3 点,出与不出这一行的高度不变
+        .overlay(alignment: .bottomLeading) { usagePill }
         .overlay(alignment: .bottomLeading) {
             if showsActions {
                 CopyActionButton { copyMessage() }
-                    .offset(x: footnoteWidth + DesignTokens.Spacing.sm, y: MessageActions.overhang)
+                    .offset(x: footnoteWidth + DesignTokens.Spacing.sm + (showsPill ? pillWidth + DesignTokens.Spacing.sm : 0),
+                            y: MessageActions.overhang)
             }
         }
         .onHover { hovering = $0 }
+    }
+
+    /// 本轮用量那一粒出不出现:写完的回复、这一轮带用量(ADR-0059 第二批b),亮法与复制按钮同一套——
+    /// 停上去、列表里最后一条写完的常显;点开着明细的那一条也亮着,不然明细浮着、入口没了
+    private var showsPill: Bool {
+        guard !isDraft, time != nil, usageDetail != nil, turn?.usage != nil else { return false }
+        return showsActions || usageDetail?.openID == messageID
+    }
+
+    @ViewBuilder
+    private var usagePill: some View {
+        if showsPill, let turn, let usageDetail {
+            TurnUsagePill(messageID: messageID, summary: turn, detail: usageDetail)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { pillWidth = $0 }
+                .offset(x: footnoteWidth + DesignTokens.Spacing.sm, y: -MessageActions.overhang)
+        }
     }
 }
 
