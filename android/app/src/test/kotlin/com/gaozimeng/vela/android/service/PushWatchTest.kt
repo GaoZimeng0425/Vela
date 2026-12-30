@@ -2,6 +2,7 @@ package com.gaozimeng.vela.android.service
 
 import com.gaozimeng.vela.android.net.push
 import com.gaozimeng.vela.android.proto.Push
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,6 +12,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /** 推送怎么弹(ADR-0061):后台时来一条弹一条;重连后整份里补来的不重弹;前台时不弹;记得的编号有上限;听着流直到被取消 */
+@OptIn(ExperimentalCoroutinesApi::class)
 class PushWatchTest {
     private class FakeNotifier : PushNotifier {
         val shown = mutableListOf<String>()
