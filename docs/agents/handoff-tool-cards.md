@@ -6,13 +6,14 @@
 
 1. 先读 `AGENTS.md`、`.zcode/skills/vela-workflow/SKILL.md`;改界面再读 `.zcode/skills/vela-ui/SKILL.md` 与 `DESIGN.md`。与自带说明冲突时以它们为准。
 2. 再读 `docs/roadmap.md` 第 9 节、`docs/adr/0060-approval-card-press-only.md`、`CONTEXT.md`「确认门控」与「对话窗口」两条。
-3. 第 2、3、5 批都落在 Mac 端 harness(工具、审批与权限)或界面上:**动手前先对照 DSH**(本机 `~/Learn/agents/coding-agents/deepseek-harness`),方案写明「DSH 怎么做(到文件与函数)、Vela 现在怎么做、照搬哪些、哪里有意不同、系统自带或别家有没有更简单的做法、大概多少代码」。DSH 的行号会漂,按符号名找。没有这份方案不写代码。
+3. 第 2、3、5 批都有一半落在 Mac 端 harness(工具、审批与权限)上:**动手前先对照 DSH**(本机 `~/Learn/agents/coding-agents/deepseek-harness`),方案写明「DSH 怎么做(到文件与函数)、Vela 现在怎么做、照搬哪些、哪里有意不同、系统自带或别家有没有更简单的做法、大概多少代码」。对照只写 harness 那一半,界面那一半不必硬凑。DSH 的行号会漂,按符号名找。没有这份方案不写代码。
 4. 每批一个工作树:`git feat <name>` → 在 `.worktree/<name>` 里改 → `git feat-done <name>`。主检出不提交。
 5. 重活排队:`swift build` / `swift test` / `git feat-test` / `git feat-done` 自己排,ZCode 里直接敲 `swift` 要加 `git queue`;外面别套 `timeout`。
 6. 临时文件一律放所在工作树的 `.build/tmp/`;测试的临时目录走 `TestTempRoot`(`Tests/TestTempRoot/`),不写 `/tmp` 与系统临时目录。
 7. 每个改动都要评审,只有「必须修」拦合并(丢数据、泄露、崩溃、主要用法不能用、越权),最多两轮;从动手算两小时还没合并就砍到最小可用版。
 8. 决策记录(`docs/adr/`)的编号:选号前先查各在跑分支占了哪些(`git ls-tree --name-only <分支> docs/adr/`),合并前再查一次 develop;撞号按「先提交的留着、后提交的改号」。写这份时 develop 上最大是 0061。
 9. 用中文交流;对用户说功能名和人话,汇报带「现状 → 改后」。
+10. 开工前用 Ruflo 的 `memory_search` 查记忆;收尾把非显而易见的结论用 `memory_store` 写回(namespace `patterns`)。
 
 ## 1. 已经定了的(不要重新讨论)
 
@@ -50,7 +51,7 @@
 - `Sources/Vela/MainAgentTools.swift`:`MainAgentTools`(`init(kinds:board:port:memory:skills:todo:makeTaskID:)`),`specs` 在 `SpecBox` 里;待办工具的注入方式是现成的样板(`let todo: (any TodoStoring)?`)。
 - 工具名都在 `Sources/Session/MainAgentPrompt.swift` 的 `enum MainAgentToolName`(一串静态字符串 + `all: Set<String>`);系统提示词正文也在这个文件(`static let text`、`mountedNote`、`calendarNote`)。
 - 拼装:`Sources/Vela/AgentAssembly.swift` 的 `mainLocalTools(own:execution:schedule:todo:calendar:)` 用 `CombinedTools` 把它们合起来;各块在 `Sources/Vela/AppEnvironment.swift`(约 557–578 行:`scheduleTools`、`todoTools`)与 `Sources/Vela/Calendar/CalendarAssembly.swift` 里建。运行中换配置走 `MainAgentRunner.replace(_:makeTools:)`,新增的工具块要在这条路上也接上。
-- 规则链(「拦截·放行」):`Sources/AgentCore/Rules/*Rule.swift` + `GateChain` / `GatedExecutor`;主 Agent 的执行器链在 `Sources/Session/MainAgentRunner+Desktop.swift` 的 `executorChain`,`approver(for:yields:)` 就在这里给。
+- 规则链(「拦截·放行」):`Sources/AgentCore/Rules/*Rule.swift` + `GateChain` / `GatedExecutor`;主 Agent 的执行器链在 `Sources/Session/MainAgentRunner+Desktop.swift` 的 `executorChain`;它调 `approver(for:yields:)`(定义在 `Sources/Session/TaskCardApprover.swift`)。
 
 ### 2.3 审批这一路(第 1 批之后的样子;问卡要沿用)
 
@@ -64,12 +65,12 @@
 
 - `Sources/Session/ChatFeed.swift`:`ChatFeed.Kind`(user / assistant / tool(callID, name, summary, status) / notice / eventLabel / task),`InputMark`(pending / unprocessed / unsent),`Message`。
 - `Sources/Session/ChatProjection.swift`:从会话事件折出消息——`tool/call` 来了加一行 `.tool`(summary 取调用参数),`tool/result` 来了改状态。`ChatFeed.Kind` 是 Codable(投影缓存会落盘),给它加字段要保证旧缓存读得回。
-- `Sources/Vela/Chat/ActivityLine.swift`:`ActivityText`(动作、说明、图标表 `symbols`——日程、待办、定时、联网都还没有专门图标)与 `ActivityLine`(一行)。`Sources/Vela/Chat/TaskStepLine.swift`:`TaskStepLine`(点开用 `actions.stepDetail(journalID, callID)` 读 `TaskStepRecord`)、`TaskStepList`。`Sources/Vela/Chat/ChatToolGroups.swift`(连着的调用合组)、`ChatTurns.swift`(按轮排;跑完过程收起只留最终回复)。`Sources/Vela/Chat/TaskCardRow.swift` 开头的 `ChatTaskActions`(对话窗口拿到放行中心、停止、读步骤全文、读用量的动作包)。
+- `Sources/Vela/Chat/ActivityLine.swift`:`ActivityText`(动作、说明、图标表 `symbols`——日程、待办、定时还没有专门图标,联网的搜索与读网页已有)与 `ActivityLine`(一行)。`Sources/Vela/Chat/TaskStepLine.swift`:`TaskStepLine`(点开用 `actions.stepDetail(journalID, callID)` 读 `TaskStepRecord`)、`TaskStepList`。`Sources/Vela/Chat/ChatToolGroups.swift`(连着的调用合组)、`ChatTurns.swift`(按轮排;跑完过程收起只留最终回复)。`Sources/Vela/Chat/TaskCardRow.swift` 开头的 `ChatTaskActions`(对话窗口拿到放行中心、停止、读步骤全文、读用量的动作包)。
 - `Sources/Vela/Chat/ChatView.swift` 的 `row(_:)`:`.tool` 走 `toolRow` → `TaskStepLine`;有卡的工具调用要从这里分出去画卡。
 
 ### 2.5 状态浮窗与语音
 
-- `Sources/StatusSurface/PublicAPI.swift`:`SessionPhase`(idle / dictating / thinking / awaitingApproval(ApprovalWait) / speaking / error / notice)、`ApprovalWait`、`GateChoices`、`StatusPresenting` 协议(`show(_:)`、`gateChoices`、`showHeard`、`announceError`)。实现与来源排序在 `StatusPanelController.swift`、`CaptionSurface.swift`、`StatusArbiter.swift`(「放行 > 收音 > 主 Agent > 空闲」)。
+- `Sources/StatusSurface/PublicAPI.swift`:`SessionPhase`(idle / dictating / thinking / awaitingApproval(ApprovalWait) / speaking / error / notice)、`ApprovalWait`、`GateChoices`、`StatusPresenting` 协议(`show(_:)`、`gateChoices`、`showHeard`、`announceError`)。实现与来源排序在 `StatusPanelController.swift`、`CaptionSurface.swift`、`StatusArbiter.swift`(「放行 > 收音 > 主 Agent > 干活 Agent 重试 > 空闲」)。
 - 语音开的轮念回复:`Sources/Session/MainAgentRunner.swift` 的 `conclude(_:)` → `status.show(.speaking(text:))` + `tts.speak(...)`;`turnSpeaks` 只在用户语音开的轮为真。读屏只念一次的地方:`Sources/Vela/TaskPanel/ApprovalAnnouncer.swift`。
 
 ### 2.6 手机(第 4 批)
@@ -90,7 +91,7 @@
 - 问答词汇:`packages/interaction/user-questions/src/index.ts`(`UserQuestionService.ask` / `askTimed`,答案 `selected: [String]` + `custom`)、`src/types.ts`(`AskUserQuestionItem`、`AskUserQuestionAnswerItem`、`AskUserQuestionIntent`——审批这一种写明「固定动作、不收自由文字」)、`src/projection.ts`。
 - 客户端:`packages/client/ui-user-questions/src/client/QuestionComposer.tsx`(`QuestionComposer` 是接管路由,`QuestionFlow` 是卡片:单选点一下进下一题、多选打勾、「其他」、跳过、翻页、推荐项预选 `parseRecommendedLabel`、可缩成一条)、`draft-store.ts`;输入框位置 `conversation.composer` 是 chain 插槽(`packages/client/ui-conversation/src/client/apply.ts`,`'conversation.composer': { kind: 'chain' }`),审批注册在 `packages/client/ui-approval/src/client/contract/slots.ts`(`PendingApproval`)。接管期间没有输入框。
 - 回答下方的操作卡:`packages/interaction/action-cards/src/{index,projection,fence,types}.ts` + `packages/client/ui-action-cards`。
-- 工具展示卡:`docs/subsystems/tools.zh.md`「工具展示 UI 词汇」、`packages/core/tools/src/presentation.ts`(`presentCall` / `presentResult`,带类型标签,只展示不带按钮)。
+- 工具展示卡:`docs/subsystems/tools.zh.md`「工具展示 UI 词汇」。`presentCall` / `presentResult` 是 `ToolDefinition` 上的可选钩子,定义在 `packages/core/tools/src/schema.ts`(声明在 `contracts.ts`);`packages/core/tools/src/presentation.ts` 负责把卡渲染成视图。带类型标签,只展示不带按钮。
 - 内嵌网页与选目录它各有、但不在提问通道上:`packages/client/ui-sidebar-browser`(右侧栏浏览器)、`packages/client/ui-directory-picker-native` / `-browse`。没有的:问人式的网页面板、指点面板、语音这一路。
 
 ## 3. 第 2 批:问人的工具与选择卡
@@ -128,7 +129,7 @@
 
 **怎么到界面**:两条路——`ChatProjection` 从 `tool/result` 把 `card` 放进 `ChatFeed.Kind.tool`(加关联值;`Kind` 是 Codable,旧缓存缺字段要能读回),或者照 `stepDetail` 的路子点开再读。推荐第一条(卡要一直露着),实现者核过投影缓存的兼容再定,ADR 里写理由。
 
-**画面**:`ChatView.row` 的 `.tool` 分支——有卡画 `ToolCardView`,没卡照旧 `ActivityLine`。卡上的按钮:「取消这条日程」「勾掉待办」点了等于替用户发一句对应的话给主 Agent(走对话窗口的发送入口,不直接调工具、不绕过审批);「在日历中打开」怎么从事件标识打开系统日历,实现时查 EventKit,查不到就换成「复制标题与时间」。`ActivityText.symbols` 补上日程、待办、定时、联网的图标。这一轮跑完过程收起时卡跟着收(先这样,看过样子再定要不要留在外面)。
+**画面**:`ChatView.row` 的 `.tool` 分支——有卡画 `ToolCardView`,没卡照旧 `ActivityLine`。卡上的按钮:「取消这条日程」「勾掉待办」点了等于替用户发一句对应的话给主 Agent(走对话窗口的发送入口,不直接调工具、不绕过审批);「在日历中打开」怎么从事件标识打开系统日历,实现时查 EventKit,查不到就换成「复制标题与时间」。`ActivityText.symbols` 补上日程、待办、定时的图标。这一轮跑完过程收起时卡跟着收(先这样,看过样子再定要不要留在外面)。
 
 **手机**:第 3 批不动契约,手机照旧一行;第 4 批再给 `conversation.proto` 的 `ToolCall` 加字段。
 
@@ -151,7 +152,7 @@
 - `git feat-test` 按调用关系圈测试,可能漏掉改动最终形态的那条;提交前把改过的测试文件单独跑一遍。
 - 评审代理可能往工作树里插临时探针;改同一个文件前先 `git status`。
 - 停掉排队里的命令后,600 秒内同一工作树重排会回到原位。
-- 合并前用 `git merge-tree --write-tree develop <分支>` 模拟三方合并;别的会话在并行往 develop 合。只动文档的 `git feat-done` 不排队不跑测试,但照样重建、装机、重启 Vela。
+- 合并前用 `git merge-tree --write-tree develop <分支>` 模拟三方合并;别的会话在并行往 develop 合。只动文档的 `git feat-done` 测试不跑,但收尾照样排全机队、重建、装机、重启 Vela(只有干跑 `VELA_HOOK_DEBUG=1` 且只动文档时才免排队,见 `.githooks/feat-done.sh` 的 `needs_queue`)。
 - 子代理撞上 ZCode 的用量上限会突然停,工作树里的改动都在:接手核过 diff 再继续,评审仍可发给原代理续。
 - DSH 引用按符号名找,行号对着旧提交。
 
