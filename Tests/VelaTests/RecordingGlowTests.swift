@@ -199,10 +199,10 @@ struct RecordingGlowTests {
 
     @Test("画法编进资源包、按 colorEffect 编得过:函数找不到或参数对不上时 SwiftUI 只会静默不画,这里把它变成红的")
     func glowShaderCompilesAsColorEffect() async throws {
-        // 个数与类型有 compile(as:) 守着(2 + 5 × 2 个,对不上 metal 的形参就编不过);顺序全是向量,
+        // 个数与类型有 compile(as:) 守着(2 + 5 + 5 个,对不上 metal 的形参就编不过);顺序全是向量,
         // 编译器看不出错位,arguments 只照形参的顺序来
         #expect(RecordingGlowCanvas.arguments(at: GlowField.restingMoment, energy: 0,
-                                              inks: SurfaceColors.recordingGlow, additive: true).count == 15)
+                                              inks: SurfaceColors.recordingGlow, additive: true).count == 12)
         let shader = RecordingGlowCanvas.shader(time: GlowField.restingMoment, energy: 0, additive: true)
         try await shader.compile(as: .colorEffect)
     }
