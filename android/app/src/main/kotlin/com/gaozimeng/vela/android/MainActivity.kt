@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity() {
         // 点开通知(冷启动):带着请求编号进来,对话页把那张卡亮出来。
         // 转屏之类的重建还带着原来的 intent,那不是又点了一次;应用开着时点的走 onNewIntent
         if (savedInstanceState == null) {
-            intent?.getStringExtra(ApprovalWatchService.EXTRA_APPROVAL_ID)?.let(model::onApprovalTapped)
+            openFromNotification(intent)
         }
         setContent {
             VelaTheme {
@@ -95,11 +95,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** 点开通知(App 还开着):带着新的请求编号进来 */
+    /** 点开通知(App 还开着):带着新的请求编号或行号进来 */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.getStringExtra(ApprovalWatchService.EXTRA_APPROVAL_ID)?.let(model::onApprovalTapped)
+        openFromNotification(intent)
+    }
+
+    /** 点通知进来带的两样:放行通知带请求编号(亮那张卡),推送通知带那一轮首行的行号(滚到那一轮,ADR-0061) */
+    private fun openFromNotification(intent: Intent?) {
+        intent?.getStringExtra(ApprovalWatchService.EXTRA_APPROVAL_ID)?.let(model::onApprovalTapped)
+        if (intent?.hasExtra(ApprovalWatchService.EXTRA_PUSH_ROW_ID) == true) {
+            model.onPushTapped(intent.getLongExtra(ApprovalWatchService.EXTRA_PUSH_ROW_ID, 0L))
+        }
     }
 
     /** 切到后台、锁屏、关掉之前:还能撤回的放行立刻发出(转屏不算离开) */

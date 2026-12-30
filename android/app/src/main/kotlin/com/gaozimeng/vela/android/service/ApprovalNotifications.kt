@@ -199,11 +199,12 @@ internal fun askedText(request: ApprovalRequest): String = request.command.ifBla
 /** 命令或问的话里有看不见、会打乱顺序的字符 */
 internal fun ApprovalRequest.hasHiddenChars(): Boolean = command.hasHiddenChars() || question.hasHiddenChars()
 
-/** 三路通知:要放行的是高优先级;常驻那条有任务时用低优先级写进度,没任务时最低调 */
+/** 四路通知:要放行的是高优先级;推送(做完了)是普通级别;常驻那条有任务时用低优先级写进度,没任务时最低调 */
 internal fun openChannels(context: Context) {
     val manager = context.getSystemService(NotificationManager::class.java)
     listOf(
         Triple(ApprovalWatchService.CHANNEL_APPROVALS, R.string.notification_channel_approvals, NotificationManager.IMPORTANCE_HIGH),
+        Triple(ApprovalWatchService.CHANNEL_PUSHES, R.string.notification_channel_pushes, NotificationManager.IMPORTANCE_DEFAULT),
         Triple(ApprovalWatchService.CHANNEL_PROGRESS, R.string.notification_channel_progress, NotificationManager.IMPORTANCE_LOW),
         Triple(ApprovalWatchService.CHANNEL_WATCHER, R.string.notification_channel_watcher, NotificationManager.IMPORTANCE_MIN),
     ).forEach { (id, name, importance) ->
