@@ -97,6 +97,8 @@ final class AppEnvironment: ObservableObject {
     let snapshotter: AXSnapshotter
     /// 主 Agent(ADR-0024 4.3):全机一份长期会话,用户唯一对话的那个;能自己动手,重活派出去
     let main: MainAgentRunner
+    /// 念字:主 Agent 收尾时念的那一个,对话窗口「朗读这条」也用它(ADR-0059 第三批)——同一个,念新的那句时旧的自动停
+    let speech = AVSpeechSynthesizerAdapter()
     /// 两类 Agent 的组装:干活 Agent 池、放行中心、入口、看板到消息列表的转交
     let agents: AgentAssembly
     /// 按住 Agent 热键:只管收音识别,说出的话作为事件进主 Agent
@@ -148,7 +150,8 @@ final class AppEnvironment: ObservableObject {
             commands: composerCommands, modelInfo: composerModel,
             attachmentImage: { [sessions] name, session in sessions.imageURL(name: name, session: session) },
             pointing: pointing, // 草稿批走同一路收指向(ADR-0049):胶囊浮出、工具键不启用
-            nextOwner: { [weak self] in self?.agents.pins.nextOwner() ?? 0 }) { [weak self] text, attachments, pointed in
+            nextOwner: { [weak self] in self?.agents.pins.nextOwner() ?? 0 },
+            speak: { [speech] text in Task { await speech.speak(text) } }) { [weak self] text, attachments, pointed in // 「朗读这条」(ADR-0059 第三批)
                 self?.sendTyped(text, attachments: attachments, pointed: pointed)
             }
         // 胶囊的摆法(ADR-0049 第二轮真机反馈):窗口收起前所在屏的底部中央,离屏底与状态浮窗同距
@@ -592,7 +595,7 @@ final class AppEnvironment: ObservableObject {
             // 与干活 Agent 同一个接法:配置里挂了 MCP server 的,工具目录后面接上它的 MCP 工具,每轮开头按需拉起
             model: brainModel, tools: mcp.tools(for: mainProfile, local: mainCatalog(mainProfile)),
             status: statusArbiter.presenter(for: .mainAgent), sound: sound,
-            tts: AVSpeechSynthesizerAdapter(),
+            tts: speech,
             sessions: sessions, // 会话核心;重启后从这里接回上一场对话(ADR-0033 第 11.6 节)
             modelName: models.decisionModelName, feed: chatFeed,
             context: PermissionAwareContext( // 请求尾部现画在途任务(4.3 第 6 条)与今天的待办(ADR-0052);不是标准档时再带一句权限档(ADR-0025)

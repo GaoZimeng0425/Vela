@@ -2,7 +2,7 @@ import Foundation
 
 // 轮与步的边界投影:对应 DSH core/agent/src/projection.ts 的 turnBoundaryProjectionDefinition
 // (projection.ts:1-56)。只在主机内、不出视图:`lastTurn` 给重启续轮号(下一轮 = lastTurn + 1,
-// loop-index.ts:567),`openTurnStartSeq` 非空表示有一轮开着,`lastStepBoundary` 是最后一次步的
+// index.ts:312),`openTurnStartSeq` 非空表示有一轮开着,`lastStepBoundary` 是最后一次步的
 // 开或关。键名、stateVersion、状态字段逐字照 DSH——投影缓存的行按这个键存。
 
 /// 一步的边界标记:那条 `step/start` 或 `step/end` 的序号(DSH `TurnBoundaryProjection.lastStepBoundary`)。

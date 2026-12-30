@@ -1,8 +1,8 @@
 import Foundation
 
 // 消息模型:对应 DSH llm/llm/src/message.ts(五种角色、MessageSource、构造助手)与
-// llm/llm/src/types.ts:47-157(ContentBlockMap 及各块)、assistant-stream.ts:17-46(AssistantStreamRecord)、
-// attachment/attachment/src/types.ts:11-45(附件引用)。
+// llm/llm/src/types.ts:51-163(ContentBlockMap 及各块)、assistant-stream.ts:18-46(AssistantStreamRecord)、
+// attachment/attachment/src/types.ts:11-47(附件引用)。
 // DSH 的 Message 是按 role 判别的联合,每个角色一个接口、source 类型各不相同;
 // Swift 里选了「每个角色一个结构体 + 一个枚举」的形状,比单个大结构体更贴近 DSH 的判别联合:
 // system/assistant/tool 的 source 是强类型,`SessionMessage` 枚举负责按角色分发与编解码。
@@ -159,7 +159,7 @@ public struct ToolRemovalBlock: Sendable, Equatable, Codable {
     }
 }
 
-/// 消息内容块:case 照 DSH `ContentBlockMap`(llm/llm/src/types.ts:144-152)。
+/// 消息内容块:case 照 DSH `ContentBlockMap`(llm/llm/src/types.ts:150-158)。
 /// 工具增删块只属于 developer 消息。线上形状是平铺的对象:判别键在 "type" 字段里。
 /// DSH 的块表可合并扩展,运行时不校验块类型;本构建不认识的块照它放行,整个对象原样留在 `unknown` 里
 /// (怎么解读交给模型接口那一层;本构建的校验只认得出它不是文本块)。
@@ -772,7 +772,7 @@ public func createToolResultMessage(_ input: ToolResultMessageInput) -> ToolResu
                       isError: input.isError)
 }
 
-// MARK: - 助手逐字流(对应 assistant-stream.ts:17-46)
+// MARK: - 助手逐字流(对应 assistant-stream.ts:18-46)
 
 /// 一段打包的文本/推理增量:time0 起按 dt(毫秒)逐个到达的 texts(DSH 两种 chunks 记录)。
 public struct AssistantTextChunkRun: Sendable, Equatable, Codable {
@@ -816,8 +816,8 @@ public struct AssistantToolCallChunkRun: Sendable, Equatable, Codable {
 
 /// 持久助手事件里内嵌的无损紧凑流记录(DSH `AssistantStreamRecord`)。
 /// 前三种是打包的增量段;`chunk` 是一条不打包的原始流块(usage、finish 等),
-/// DSH 里它是 StreamChunk 联合 —— 那是适配器词表,会话层从不解读它(index.ts:381
-/// 「Embedded Assistant streams remain opaque」),这里收成 JSONValue:
+/// DSH 里它是 StreamChunk 联合 —— 那是适配器词表,会话层不解读它(core/session/src/surface.ts:161:
+/// 校验只看恢复要用的字段,不重放内嵌的流),这里收成 JSONValue:
 /// 不认识的新块类型也能无损读回,不把整个流子系统的类型拖进本模块。
 public enum AssistantStreamRecord: Sendable, Equatable {
     case textChunks(AssistantTextChunkRun)

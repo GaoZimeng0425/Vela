@@ -17,15 +17,15 @@ public enum SessionError: Error, Sendable, CustomStringConvertible {
     case unknownEventType(String)
     /// 信封字段非法(seq、time、ignorable 等)。
     case invalidEnvelope(String)
-    /// seq 不连续(DSH surface.ts:525-527)。
+    /// seq 不连续(DSH session-store/surface.ts:194-196)。
     case notContiguous(expected: Int, found: Int)
     /// surface 合同违例(标记形状、资格、替换定位、sourceEventSeqs、system 头保护等)。
     case surfaceContract(String)
-    /// 一个追加还在发布期又被重入(DSH index.ts:659-661)。
+    /// 一个追加还在发布期又被重入(DSH session-store/index.ts:469-471)。
     case reentrantAppend(sessionId: String)
-    /// 存储门禁:store 持有的日志在创建播报完成前/移除后不接受写入(DSH index.ts:651-663)。
+    /// 存储门禁:store 持有的日志在创建播报完成前/移除后不接受写入(DSH session-store/index.ts:461-473)。
     case storeGate(String)
-    /// 消息投影的定义被移除或替换后,缓存的消息不能再读(DSH surface.ts:763-776)。
+    /// 消息投影的定义被移除或替换后,缓存的消息不能再读(DSH session-store/surface.ts:432-445)。
     case projectionMissing(String)
 
     public var description: String {

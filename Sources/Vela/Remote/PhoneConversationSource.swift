@@ -126,13 +126,13 @@ final class PhoneConversationSource: RemoteConversationSource {
                         }
                     }
                 }
-                // 轮首行带组头(没有过程行的轮照样带,手机决定出不出):label 跑完的才有,计时读共享的那份
+                // 轮首行带组头(没有过程行的轮照样带,手机决定出不出):label 跑完的才有,时长先看账上记的、再看共享的计时器
                 if let index = rows.lastIndex(where: { $0.id == Int64(turn.firstID) }) {
                     rows[index].grouping.turn = Vela_Remote_V1_TurnHeader.with {
                         $0.running = turn.isRunning
                         $0.hasFinalReply_p = turn.hasFinalReply
-                        $0.label = turn.isRunning ? "" : ChatTurns.historyLabel(
-                            workedSeconds: clocks.workedSeconds(of: turn.firstID, isLive: turn.isRunning, now: .now))
+                        $0.label = turn.isRunning ? "" : ChatTurns.historyLabel(workedSeconds: turn.duration
+                            ?? clocks.workedSeconds(of: turn.firstID, isLive: turn.isRunning, now: .now))
                         $0.startedAtMs = clocks.startedAtMs(of: turn.firstID)
                     }
                 }

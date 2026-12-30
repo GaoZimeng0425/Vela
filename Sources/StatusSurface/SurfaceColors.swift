@@ -52,6 +52,8 @@ public enum SurfaceColors {
     public static let recordingGlow = [DesignTokens.Colors.Mac.glowIndigo, DesignTokens.Colors.Mac.glowTeal,
                                        DesignTokens.Colors.Mac.glowSky, DesignTokens.Colors.Mac.glowRose,
                                        DesignTokens.Colors.Mac.glowCoral]
+    /// 滑块那一粒圆钮:两种外观都是白的,同系统的滑块(压在填充上靠投影分得开)
+    public static let knob = DesignTokens.Colors.primary
 
     // MARK: 淡底:同一个颜色降不透明度
 

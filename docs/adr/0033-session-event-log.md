@@ -523,6 +523,39 @@ Vela 把同一场对话记了四遍,各有各的读法:
 - **没有密钥的记录内容不变**是硬要求:抹除器对无密钥文本是恒等,同一条事件接与不接抹除器、读回的事件逐条相同(测试钉住)。注:JSONEncoder 没开 `.sortedKeys`,键名顺序每次写入随机,「文件逐字节相同」在现有落盘层本就不成立,这条钉的是内容逐字相同。
 - 旧数据不回溯:升级前已落盘的明文保留期内还在盘上,到期随保留期删除;投影缓存的文档版本不动,旧缓存与旧日志的内容一致(都未抹),该会话下一次写入自愈成抹过的。转换器写新文件走自己的 `JSONLSessionPersistence` 实例、有意不接抹除器(内容都是升级前录的,接了会把核对用的模型历史抹乱),`SessionUpgradeWriter.stage` 的注释写明别当漏洞修。
 
+## 13. 修订:对照 DSH 一个月来的变动(2026-12-30)
+
+起因:用户问会话核心的概念与实现是不是都跟 DSH 一样,要求先更新本机 DSH 再改我们的。本节的行号以 DSH `c66d095128`(2026-12-29 的 master)为准;第 3 节与 `Sources/` 注释里的行号原来对着 `841f76d3c5`(2026-11-28),期间上游进了 3160 个提交。
+
+### 13.1 没变的(逐项 diff 核过)
+
+事件信封的键与校验、`seq = 日志长度` 的契约、`Session.append` 的校验顺序与重入检测、surface 的追加与替换规则、事件词表(只多了 `environment/change`)、收尾原因七种、`agent/inbox/spliced` 的载荷、收件口投影的折法与 `claim` / `returnClaims` / `restoreInterrupted` / `clear`、轮界投影(`stateVersion` 仍是 2)、`interruptedTurnClosers`、写 behind 与三个强制落盘点、检查点策略、消息模型与五种来源、`AssistantStreamRecord`、`createUserMessage`、压缩的 start 与 end 载荷。其中轮界投影、崩溃修复、检查点策略、消息模型、逐字流、钩子协议六个文件与基线零差异。
+
+行号对不上的主因是 DSH 2026-12-01 拆包(早于 Vela 复刻):`core/session/src/index.ts` 的 Session 类与追加进了 `core/session-store/src/index.ts`,surface 管家进 `core/session-store/src/surface.ts`,投影登记处的状态折进 `core/session-data/src/state.ts`(`SessionStateRegistry`),视图遍留在 `session/session-projection/src/index.ts`。
+
+### 13.2 跟进的
+
+1. **引用重新指向**:`Sources/` 下 503 处「DSH 文件:行号」,按被引那一行的内容在最新 DSH 里重新定位(脚本做 477 处;26 处那一行已被 DSH 改掉,逐处手查)。搬去别的包的写成「包名/文件.ts:行」(如 `session-store/index.ts:360-380`),同目录的只换行号。被引的说法变了的,注释跟着改:修订令牌的可比范围(见 13.3)、投影恢复不再返回快照(拆成只解与装格两步)、投影缓存的三段读法挪进状态登记处、store 不再收分叉来源、租约的说明并成一段、投影检查点改从 `getStates` 取。
+2. **会话头的来源加 `rewind`**(`SessionHeader.swift`):DSH 2026-12-01 为「回退」功能加的子会话分类(`core/session/src/types.ts` 的 `SessionOrigin`)。Vela 不产出它,加上是为了词表一致、读得懂这个词。
+3. **逐字流的结束块与用量块照 DSH 的线上形状**(`AgentLoop.ask`):DSH 的原始流块是 `{type:'finish', reason}` 与 `{type:'usage', usage}`(`llm/llm/src/types.ts` 的 `StreamChunk`);Vela 原先只写了两个空标记 `{type:'finished'}`、`{type:'usage'}`,类型名也不对。现在结束块带结束原因——`stop`、`tool-calls`,输出被截断写成 DSH 的 `max-tokens`,Vela 自己认得的三种(内容被拦、被安全策略拦下、推理中断)照接口原词写——用量块带用量。旧记录里的空标记照旧读得出(这一块对会话层不透明)。
+
+### 13.3 有意不同的
+
+| DSH 现在怎么做 | Vela 怎么做 | 为什么不跟 |
+|---|---|---|
+| 收件口拆成 `inbox` 与 `admitting` 两个投影(12-28):后者记「已读进这一步、还没落成 `user/message` 的话」与最近 16 条结算,给浏览器提示框的 RPC 对账 | 收件口投影不变;「待处理」标记由 `chat` 投影的 `recordedInputs` 与收件口的两份名单算 | Vela 的循环在步边界读走后当场入账,没有中间窗口;也没有要对账的 RPC |
+| 投影分两遍驱动:状态折在 `SessionStateRegistry`(每键记出错,出错的键停在已接受的前缀,恢复按键回退),视图遍在登记处 | 一遍驱动:出错的格留在原水位,下一条事件到来时补折,报给 `driveErrorHandler` | Vela 的投影全是自己的;按键隔离是为多家插件共存设计的,现在没有这个压力 |
+| 投影缓存只给行;解码、取最低水位、装格再折到日志末尾都在状态登记处(`decodeCheckpoint`、`restoreFromCheckpoint`) | `SessionProjectionCache` 自己做三段读法:零盘读列举、冷读(行垫底加尾部重放)、装格 | 行为等价,三段都有测试;为了分层去重写 650 行不值 |
+| 修订令牌:有 `persistenceId` 的后端跨实例、跨重启可比 | 令牌从文件身份派生,本来跨实例可比;还没落盘的那段用实例内计数器 | 已经是 DSH 说的情况,加一个没人读的 `persistenceId` 没有意义;注释改成 DSH 现在的说法 |
+| `compaction/summary` 多两个可选字段 `omittedSeqs`、`toolResultLimits` | 不写 | Vela 的摘要在入账前先把长工具结果换成短版(瘦身),不在摘要请求里截中段、也不省略节点,两个字段恒为空 |
+| `max-tokens` 结束原因可带 `maxTokens`(运行时为了塞进上下文窗口压低上限时,记实际发出的上限) | 不带 | Vela 不压低上限,发出去的就是请求里的 |
+| 删除预约(`reserveDeletion`)、分叉的存储契约、flush 的合并节流、回退子会话、`environment/change` 事件、退役的 workflow 四种事件 | 没有 | 都属于 Vela 没有的子系统(回退、工作流、环境、多进程分叉) |
+| 消息列表:客户端的装配器(`ui-conversation`)把事件窗口折成按 `(kind, id)` 的节点,助手节点的身份是「轮号:步号」,轮与步的位置从边界事件推;流式中的片段是不进日志的 `assistant/live-chunk`,用小数 seq 插在持久事件之间;核心约一万行 TypeScript | 主机侧的 `chat` 投影折成带行号的行;界面从消息列表现切「轮」(ADR-0021 第 9 条,2026-12-16 用户定,照 ZCode) | 概念相同(按 seq 排、流式不进日志、一轮的过程折起来只露最终回复);机制是 DSH 为远程网页客户端设计的(小数 seq、按动画帧发布、依赖注入),SwiftUI 自带的按身份 diff 加主机侧投影是更简单的做法,手机那份列表也靠它下发。DSH 自己的界面也是从 `turn/start`、`turn/end` 定一轮的折叠,要借的只有这一个概念:让 `chat` 投影在行上记下轮号,界面不必从行的形状去猜;这会动「插队的话算不算开了一轮」的现行表现,没有用户的话不动 |
+
+### 13.4 代码量
+
+代码两处约 30 行(`SessionOrigin` 一个 case;`ask` 里两个块的形状与一个映射),新增测试一组;其余是注释与文档。下次再对照:`Sources/` 里引 DSH 的写法都是「文件:行」或「包名/文件:行」,按被引那一行的内容重新定位即可,只有 DSH 改了说法的要人看。
+
 ## Consequences
 
 - 四套词表收成一套;状态只记一处,界面与收件口从同一条日志折出,不再有对照表和散着的改标记入口。

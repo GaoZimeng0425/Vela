@@ -71,6 +71,8 @@ struct SelectorMenuRow<Label: View>: View {
     @Binding var highlighted: Int
     let pointed: PointedRow<Int>
     var alignment: VerticalAlignment = .center
+    /// 读屏念这一行的一句;不给就用标签里的字
+    var accessibilityLabel: String?
     let pick: () -> Void
     @ViewBuilder let label: Label
 
@@ -89,6 +91,7 @@ struct SelectorMenuRow<Label: View>: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
+        .modifier(StatedAccessibilityLabel(text: accessibilityLabel))
         .background(MenuRowHighlight(isOn: highlighted == index))
         .onHover { over in
             guard over else { return }
@@ -97,5 +100,14 @@ struct SelectorMenuRow<Label: View>: View {
         }
         .id(index)
         .scrollFadeTarget(index)
+    }
+}
+
+/// 给了句子才改读屏念的;不给,保留 SwiftUI 从标签里拼出来的
+private struct StatedAccessibilityLabel: ViewModifier {
+    let text: String?
+
+    func body(content: Content) -> some View {
+        if let text { content.accessibilityLabel(text) } else { content }
     }
 }

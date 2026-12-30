@@ -109,12 +109,14 @@ struct ChatWindowScrollTests {
         defer { stage.close() }
         let before = try await stage.shot()
         let count = feed.messages.count
-        // 对照一:空对话里只有这一句——它就是对话的第一句。对照二:一打开就是「这一句加两段回复」的对话。与正主同时记
-        let fresh = try Script(), filled = try Script()
-        for each in [script, fresh, filled] { try each.queue("sent-1", "新的一句") }
+        // 对照一:空对话里只有这一句——它就是对话的第一句。对照二:一打开就是「这一句加一段短回复」。对照三:一打开就是「这一句加两段回复」的对话。
+        // 与正主同时记。对照二要有:最后一条写完的话常显复制按钮(ADR-0059),短回复来了按钮从这一句挪到回复上,
+        // 跟只有这一句的对照一比,脚注那一行就不一样了
+        let fresh = try Script(), answered = try Script(), filled = try Script()
+        for each in [script, fresh, answered, filled] { try each.queue("sent-1", "新的一句") }
         #expect(await TestWaits.untilOnMain { feed.messages.count == count + 1 })
         let atTop = try await stage.shot()
-        for each in [script, filled] { try each.reply("好的。") }
+        for each in [script, answered, filled] { try each.reply("好的。") }
         #expect(await TestWaits.untilOnMain { feed.messages.count == count + 2 })
         let afterShortReply = try await stage.shot()
         // 回复写满一屏:这一轮高出可视范围,列表跟着底走
@@ -123,11 +125,12 @@ struct ChatWindowScrollTests {
         let afterLongReply = try await stage.shot()
 
         let firstEver = try await withStage(feed: followed(fresh)) { try await $0.shot() }
+        let afterShortReplyEver = try await withStage(feed: followed(answered)) { try await $0.shot() }
         let atEnd = try await withStage(feed: followed(filled)) { try await $0.shot() }
 
         // 发出的话(气泡加「待处理」)占可视范围顶上五十来点;短回复的气泡从 134 上下起,不进前一条比的那一带
         #expect(atTop.differs(from: firstEver, rows: belowHeader..<144) == 0)
-        #expect(afterShortReply.differs(from: firstEver, rows: belowHeader..<128) == 0)
+        #expect(afterShortReply.differs(from: afterShortReplyEver, rows: belowHeader..<128) == 0)
         // 发出之前那里是更早的内容:证明上面两条不是空比空
         #expect(before.differs(from: firstEver, rows: belowHeader..<144) > 0)
         // 写满之后停在底,与一打开就这样长的对话一模一样;发出的话被顶出了可视范围(证明比的是变化过的画面)
@@ -253,17 +256,28 @@ struct ChatWindowScrollTests {
             scale = CGFloat(image.pixelsWide) / host.bounds.width
         }
 
-        /// 这几行(单位是点)里,与另一帧不一样的像素数。左右各去掉 16 点,避开滚动条;横向隔一个像素取一个
+        /// 这几行(单位是点)里,与另一帧不一样的像素数。左右各去掉 16 点,避开滚动条;横向隔一个像素取一个。
+        /// 一个像素要有一路的值差过 `tolerance` 才算不一样:同一幅画在两个窗口里过的是不一样的合成路径,
+        /// 抗锯齿的边缘会差几个色阶,按字节硬比会把这种看不出来的差别算成「挪了」
+        /// (2026-12-30 在复制按钮的图标上量到:不透明度逐行一样,只差颜色通道)
         func differs(from other: Shot, rows: Range<CGFloat>) -> Int {
             var count = 0
             for pixelRow in pixelRows(rows) {
-                for x in stride(from: inset, to: pixelsWide - inset, by: 2) {
-                    let offset = pixelRow * bytesPerRow + x * (bitsPerPixel / 8)
-                    let width = bitsPerPixel / 8
-                    if bytes[offset..<offset + width] != other.bytes[offset..<offset + width] { count += 1 }
+                for x in stride(from: inset, to: pixelsWide - inset, by: 2) where differs(from: other, pixelRow: pixelRow, x: x) {
+                    count += 1
                 }
             }
             return count
+        }
+
+        /// 色阶差不到这个数算一样:字挪了一个像素、多了一块少了一块,边缘的差都在一百阶上下,不会被它盖住
+        private static let tolerance = 24
+
+        private func differs(from other: Shot, pixelRow: Int, x: Int) -> Bool {
+            let width = bitsPerPixel / 8
+            let offset = pixelRow * bytesPerRow + x * width
+            for i in 0..<width where abs(Int(bytes[offset + i]) - Int(other.bytes[offset + i])) > Self.tolerance { return true }
+            return false
         }
 
         /// 与另一帧不一样的最下面一行像素的下沿(单位是点);整幅都一样返回 nil
@@ -275,12 +289,7 @@ struct ChatWindowScrollTests {
         }
 
         private func row(_ pixelRow: Int, differsFrom other: Shot) -> Bool {
-            let width = bitsPerPixel / 8
-            for x in stride(from: inset, to: pixelsWide - inset, by: 2) {
-                let offset = pixelRow * bytesPerRow + x * width
-                if bytes[offset..<offset + width] != other.bytes[offset..<offset + width] { return true }
-            }
-            return false
+            stride(from: inset, to: pixelsWide - inset, by: 2).contains { differs(from: other, pixelRow: pixelRow, x: $0) }
         }
 
         private var inset: Int { Int(16 * scale) }

@@ -16,6 +16,8 @@
 #
 # 时限:编译与全部跑各 VELA_SWIFT_TEST_LIMIT 秒(默认 2700),找测试 120 秒,每个模块 900 秒;到点停下并说明停在哪。
 # 开跑前排全机的重活队(queue.pl);排队时间不算在上面这些时限里。
+# 每次跑完往 worktree 的 .build/test-summary.log 追加几行:挑中多少条、几个模块,或改成全部跑的原因,以及通过没通过
+# (2026-12-30 加:此前不记,事后查不出哪次跑了全量)。
 # 不被 install.sh 复制,从主检出的源目录直接执行。Android 的测试不归它管。
 set -u
 
@@ -53,11 +55,19 @@ trap 'rm -rf "$tmp"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 
+# 记一行摘要,事后能查出每次挑了几条、为什么全部跑
+note() {
+  printf '%s\t%s\n' "$(date '+%F %T')" "$*" >>.build/test-summary.log
+}
+
 run_all() {
   [ -z "${1:-}" ] || echo "🧪 跑全部 Swift 测试:$1"
   [ "$mode" != list ] || exit 0
+  [ -z "${1:-}" ] || note "全部跑:$1"
   vela_limit "$limit" "swift test" swift test --skip-build --quiet
-  exit $?
+  rc=$?
+  note "结果 $([ "$rc" = 0 ] && echo 通过 || echo "没过(退出码 $rc)")"
+  exit $rc
 }
 
 vela_limit "$limit" "swift build(含测试)" swift build --build-tests --quiet || {
@@ -111,8 +121,10 @@ while IFS="$(printf '\t')" read -r kind module filter; do
   printf '%s\t%s\t%s\t%s\n' "$kind" "$module" "$filter" "$count" >>"$tmp/plan"
 done <"$tmp/chosen"
 [ "$total" -gt 0 ] || run_all "挑出来的一条都对不上"
-echo "🧪 改动牵连到 $total 条测试,在 $(cut -f 2 "$tmp/plan" | sort -u | wc -l | tr -d ' ') 个模块里"
+modules=$(cut -f 2 "$tmp/plan" | sort -u | wc -l | tr -d ' ')
+echo "🧪 改动牵连到 $total 条测试,在 $modules 个模块里"
 [ "$mode" != list ] || exit 0
+note "挑中 $total 条测试,$modules 个模块"
 
 failed=0
 rm -f .build/feat-test-*.log
@@ -145,4 +157,5 @@ while IFS="$(printf '\t')" read -r kind module filter count; do
     tail -n "$ending" "$tmp/log" | cut -c 1-400 >&2
   fi
 done <"$tmp/plan"
+[ "$failed" = 0 ] && note "结果 通过" || note "结果 没过(完整输出在 .build/feat-test-<模块>.log)"
 exit "$failed"

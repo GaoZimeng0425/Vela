@@ -118,7 +118,7 @@ public struct SessionSurfaceSnapshot: Sendable, Equatable {
 
 // MARK: - 折叠状态与计划
 
-/// 完整折叠与增量折叠共享的可变状态(surface.ts:263-270)。
+/// 完整折叠与增量折叠共享的可变状态(session-store/surface.ts:35-42)。
 struct SurfaceFoldState {
     var nodes: [SessionSeq] = []
     var replaceGeneration = 0
@@ -128,7 +128,7 @@ struct SurfaceFoldState {
     var usedProjections: [ObjectIdentifier: SessionMessageProjection] = [:]
 }
 
-/// 一个已校验、还没落进折叠状态的变换(surface.ts:272-283)。
+/// 一个已校验、还没落进折叠状态的变换(session-store/surface.ts:44-55)。
 enum SurfacePlan {
     case append(seq: SessionSeq)
     case replace(seq: SessionSeq,
@@ -141,7 +141,7 @@ enum SurfacePlan {
 }
 
 /// 事件本地的 surface 资格与标记校验,返回操作;未知但可忽略的记录保留不透明元数据、
-/// 不影响历史(surface.ts:310-336)。
+/// 不影响历史(surface.ts:283-309)。
 func surfaceOpOf(_ event: SessionEvent) throws -> SurfaceOp? {
     if !SessionEventData.isSurfaceEligibleType(event.type) {
         if !SessionEventData.knownEventTypes.contains(event.type) && event.ignorable == true { return nil }
@@ -159,7 +159,7 @@ func surfaceOpOf(_ event: SessionEvent) throws -> SurfaceOp? {
     return op
 }
 
-/// 引用的 sourceEventSeqs 对照更早的日志条目与替换区间(surface.ts:338-374)。
+/// 引用的 sourceEventSeqs 对照更早的日志条目与替换区间(surface.ts:316-352)。
 /// assistant/message 嵌入自己的流,禁带引用;引用必须非空、唯一、都早于本事件;
 /// 替换时必须覆盖全部被遮蔽节点。
 func assertSourceEventReferences(_ event: SessionEvent, shadowedSeqs: [SessionSeq]) throws {
@@ -191,7 +191,7 @@ func assertSourceEventReferences(_ event: SessionEvent, shadowedSeqs: [SessionSe
     }
 }
 
-/// 工具新增对着它引用的不可变历史请求头解析(surface.ts:376-403)。
+/// 工具新增对着它引用的不可变历史请求头解析(session-store/surface.ts:62-89)。
 func assertDeveloperHeader(_ event: SessionEvent, read: (Int) -> SessionEvent?) throws {
     guard case .developerMessage(let data) = event.data else { return }
     guard let headerSeq = data.headerSeq else { return }
@@ -217,7 +217,7 @@ func assertDeveloperHeader(_ event: SessionEvent, read: (Int) -> SessionEvent?) 
 }
 
 /// tool/result 的替换只许改内容:single 节点、目标是当前 tool/result,且除 message.content
-/// 外逐字段相等(surface.ts:463-492)。两边的消息把 content 换成同一哨兵后比较,等价于
+/// 外逐字段相等(session-store/surface.ts:132-161)。两边的消息把 content 换成同一哨兵后比较,等价于
 /// DSH 把 content 置 null 再做深层 JSON 相等。
 func assertToolResultRewrite(_ event: SessionEvent, shadowedSeqs: [SessionSeq], read: (Int) -> SessionEvent?) throws {
     guard case .toolResult = event.data else { return }
@@ -241,7 +241,7 @@ func assertToolResultRewrite(_ event: SessionEvent, shadowedSeqs: [SessionSeq], 
 
 /// 保护 surface 第 0 号节点的系统提示词:替换盖住节点 0 且它是 system/message 时,
 /// 替换者必须是 system/message 且恰好盖那一个节点;之后的 system 节点没有这层保护
-/// (surface.ts:494-513)。
+/// (session-store/surface.ts:163-182)。
 func assertSystemHeadRewrite(_ event: SessionEvent, nodes: [SessionSeq], startIdx: Int, shadowedSeqs: [SessionSeq], read: (Int) -> SessionEvent?) throws {
     if startIdx != 0 { return }
     guard let head = read(nodes[0].value), case .systemMessage = head.data else { return }
@@ -250,7 +250,7 @@ func assertSystemHeadRewrite(_ event: SessionEvent, nodes: [SessionSeq], startId
     }
 }
 
-/// 定位一个替换区间,不改当前折叠状态(surface.ts:422-443)。
+/// 定位一个替换区间,不改当前折叠状态(session-store/surface.ts:91-112)。
 private func replacementRange(_ nodes: [SessionSeq], _ op: SurfaceOp) throws -> (startIdx: Int, endIdx: Int, shadowedSeqs: [SessionSeq]) {
     guard case .replace(let startSeq, let endSeq) = op else { return (0, 0, []) }
     guard let startIdx = nodes.firstIndex(of: startSeq) else {
@@ -265,7 +265,7 @@ private func replacementRange(_ nodes: [SessionSeq], _ op: SurfaceOp) throws -> 
     return (startIdx, endIdx, Array(nodes[startIdx...endIdx]))
 }
 
-/// 事件本地的标记校验,不查它在日志或 surface 里的成员(surface.ts:405-420)。
+/// 事件本地的标记校验,不查它在日志或 surface 里的成员(surface.ts:354-369)。
 func validateSurfaceMetadata(_ event: SessionEvent) throws -> SurfaceOp? {
     let op = try surfaceOpOf(event)
     if case .replace(let startSeq, let endSeq) = op, startSeq >= event.seq || endSeq >= event.seq {
@@ -277,7 +277,7 @@ func validateSurfaceMetadata(_ event: SessionEvent) throws -> SurfaceOp? {
     return op
 }
 
-/// 在回放边界上校验一条事件并准备原子变换(surface.ts:515-562)。
+/// 在回放边界上校验一条事件并准备原子变换(session-store/surface.ts:184-231)。
 /// `events` 是连续事件窗口,`candidates` 是已校验未提交的候选(批量构造种子时同窗可读)。
 func planSurfaceEvent(state: SurfaceFoldState,
                       projections: [SessionMessageProjection],
@@ -324,7 +324,7 @@ func planSurfaceEvent(state: SurfaceFoldState,
                     startIdx: range.startIdx, endIdx: range.endIdx, shadowedSeqs: range.shadowedSeqs)
 }
 
-/// 提交一个此前已校验的变换;替换时返回替换元数据(surface.ts:564-600)。
+/// 提交一个此前已校验的变换;替换时返回替换元数据(session-store/surface.ts:233-269)。
 func applySurfacePlan(_ state: inout SurfaceFoldState, _ plan: SurfacePlan?) -> SurfaceFoldReplacement? {
     switch plan {
     case .append(let seq):
@@ -344,7 +344,7 @@ func applySurfacePlan(_ state: inout SurfaceFoldState, _ plan: SurfacePlan?) -> 
     return nil
 }
 
-/// 把一段完整的会话日志回放进规范的 surface 折叠(surface.ts:602-624)。
+/// 把一段完整的会话日志回放进规范的 surface 折叠(session-store/surface.ts:271-293)。
 /// 冷读(没有运行中的日志)也走这同一对纯函数。
 public func foldSurface(_ events: [SessionEvent],
                         projections: [SessionMessageProjection] = []) throws -> SurfaceFoldResult {
@@ -363,7 +363,7 @@ public func foldSurface(_ events: [SessionEvent],
 
 // MARK: - 增量 surface
 
-/// 增量的有序 surface 视图与追加边界校验器(surface.ts:626-777)。
+/// 增量的有序 surface 视图与追加边界校验器(session-store/surface.ts:295-446)。
 /// 只在 `SessionLog` 的锁内使用;校验与接纳由日志驱动(plan 然后 apply)。
 final class SurfaceManager: @unchecked Sendable {
     private var state = SurfaceFoldState()
@@ -374,7 +374,7 @@ final class SurfaceManager: @unchecked Sendable {
         self.projectionsProvider = projectionsProvider
     }
 
-    /// 校验下一条候选,不改动已提交的 surface(surface.ts:648-661)。
+    /// 校验下一条候选,不改动已提交的 surface(session-store/surface.ts:317-330)。
     /// 事件还没有进日志,读窗口只含已提交事件;候选互读(种子批量)由种子路径直接调
     /// planSurfaceEvent 完成。
     func validateNext(_ event: SessionEvent, expectedSeq: SessionSeq, log: [SessionEvent]) throws -> SurfacePlan? {
@@ -384,13 +384,13 @@ final class SurfaceManager: @unchecked Sendable {
                                     events: log, baseSeq: try SessionLogOffset(0), candidates: [])
     }
 
-    /// 接纳一条已校验的候选(surface.ts:578-600 的接纳半边)。
+    /// 接纳一条已校验的候选(session-store/surface.ts:247-269 的接纳半边)。
     @discardableResult
     func accept(_ plan: SurfacePlan?) -> SurfaceFoldReplacement? {
         applySurfacePlan(&state, plan)
     }
 
-    /// 缓存的消息不能活得比解释它日志的定义更久(surface.ts:763-776)。
+    /// 缓存的消息不能活得比解释它日志的定义更久(session-store/surface.ts:432-445)。
     func assertProjectionsUsable() throws {
         let live = projectionsProvider()
         for used in state.usedProjections.values where !live.contains(where: { ObjectIdentifier($0) == ObjectIdentifier(used) }) {

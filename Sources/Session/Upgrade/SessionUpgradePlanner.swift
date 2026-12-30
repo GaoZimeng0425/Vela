@@ -629,7 +629,7 @@ enum SessionUpgradePlanner {
                 surfaceOp = .replace(startSeq: try SessionSeq(firstShadowed), endSeq: try SessionSeq(lastShadowed))
                 var sources = try shadowed.map { try SessionSeq($0) }
                 if inCompaction, let context = compactionContext {
-                    // 逐字照 region.ts:512-515:[compaction/start, compaction/summary, …shadowed]。
+                    // 逐字照 region.ts:766-769:[compaction/start, compaction/summary, …shadowed]。
                     sources.insert(try SessionSeq(context.startEventSeq), at: 0)
                     if let summarySeq, let summaryEvent = pendingSummaries[summarySeq]?.eventSeq {
                         sources.insert(try SessionSeq(summaryEvent), at: 1)
@@ -681,7 +681,7 @@ enum SessionUpgradePlanner {
                         stream: [])),
                     surfaceOp: surfaceOp, sourceEventSeqs: sourceEventSeqs, time: time, ledgerSeq: ledgerSeq)
             case .toolResult(let callID, let name, let result):
-                // 瘦身短版只许改内容(surface.ts:463-492):turn/step 与 meta 都取被盖节点的,
+                // 瘦身短版只许改内容(session-store/surface.ts:132-161):turn/step 与 meta 都取被盖节点的,
                 // 否则追加期校验(assertToolResultRewrite)会拒。
                 let turnStep = covered.first.flatMap { turnStepOfEntry[$0] } ?? currentTurnStep()
                 if let ledgerSeq { turnStepOfEntry[ledgerSeq] = turnStep }

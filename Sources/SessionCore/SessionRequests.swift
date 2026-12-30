@@ -1,9 +1,9 @@
 import Foundation
 
-// 请求侧的词表与折叠:对应 DSH llm/llm/src/types.ts:47-66(LlmFailure)、:182-196(TokenUsage)、
+// 请求侧的词表与折叠:对应 DSH llm/llm/src/types.ts:51-72(LlmFailure)、:182-196(TokenUsage)、
 // :443-451(SystemPromptUpdate)、:517-528(ToolSchema)、:541-552(ToolHistory),
 // llm/llm/src/call-config.ts(LlmCallConfig、LlmCallConfigAdapterDefaults),
-// core/session/src/types.ts:261-294(EpochHeader、RequestContext、RequestHeaderReason),
+// core/session/src/types.ts:242-275(EpochHeader、RequestContext、RequestHeaderReason),
 // core/session/src/request-header.ts(canonicalHeader、headerEquals、foldRequestHeader)
 // 与 core/session/src/tool-history.ts(ToolHistoryProjection)。
 
@@ -250,7 +250,7 @@ final class ToolHistoryProjection: @unchecked Sendable {
     private var history = ToolHistory(tools: [], updates: [])
 
     /// 消费下一条已提交事件(日志顺序;恢复时含继承的事件)。
-    /// // DSH core/session/src/tool-history.ts:30-70
+    /// // DSH core/session-store/src/tool-history.ts:195-240
     func apply(_ event: SessionEvent) throws {
         switch event.data {
         case .requestHeader(let data):
@@ -299,7 +299,7 @@ final class ToolHistoryProjection: @unchecked Sendable {
 
     /// 读一份不可变快照;后续事件不会改动它。
     /// 工具更新出现之前的会话,头没有配套的更新,此时按「完整声明、无更新」给。
-    /// // DSH core/session/src/tool-history.ts:76-83
+    /// // DSH core/session-store/src/tool-history.ts:322
     func snapshot() -> ToolHistory {
         if active.count != available.count || active.contains(where: { !available.contains($0.name) }) {
             return ToolHistory(tools: active, updates: [])

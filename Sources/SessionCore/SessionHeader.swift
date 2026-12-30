@@ -1,18 +1,20 @@
 import Foundation
 
-// 会话头:对应 DSH core/session/src/types.ts:62-159(SessionHeader、SessionHeaderMeta、
-// SESSION_FORMAT_VERSION)与 validation.ts:558-570 的 buildSessionHeader。
+// 会话头:对应 DSH core/session/src/types.ts:65-171(SessionHeader、SessionHeaderMeta、
+// SESSION_FORMAT_VERSION)与 validation.ts:535-547 的 buildSessionHeader。
 // 会话头是存储元数据,不进事件日志:版本、id、创建时刻、cwd、父会话、来源、委托深度等。
 // 字段与 DSH 相同;`version` 是 Vela 自己的第一版格式(取 1,不用 DSH 的 4)。
 
 /// 当前逻辑格式的版本号,写进每个新建的会话头(DSH `SESSION_FORMAT_VERSION`,Vela 第一版取 1)。
 public let SESSION_FORMAT_VERSION = 1
 
-/// 非普通顶层会话的持久化分类(DSH `SessionOrigin`):`subagent` 是子代理,`side` 是旁支会话。
+/// 非普通顶层会话的持久化分类(DSH `SessionOrigin`):`subagent` 是子代理,`side` 是旁支会话,
+/// `rewind` 是「回退」后顶替来源的那种子会话(DSH 2026-12-01 加的;Vela 不产出,只为读得懂)。
 /// 缺省就是普通会话。这只是呈现元数据,不代表会话可以续写。
 public enum SessionOrigin: String, Sendable, Codable, Equatable {
     case subagent
     case side
+    case rewind
 }
 
 /// Vela 自有的一场会话的属性。这是核心类型里唯一的 Vela 字段:决策记录 ADR-0033 5.3 定了
@@ -137,7 +139,7 @@ public struct SessionHeaderMeta: Sendable, Equatable, Codable {
 
 /// 组一个新会话的头:当前格式版本、`createdAt`(缺省取当前时间)、`isSeeded`(缺省 false)与
 /// 其余给定字段。结果不再校验,由构造 `SessionLog` 的人校验。
-/// // DSH core/session/src/validation.ts:558-570
+/// // DSH core/session/src/validation.ts:535-547
 public func buildSessionHeader(_ id: SessionId, _ meta: SessionHeaderMeta? = nil) -> SessionHeader {
     SessionHeader(
         version: SESSION_FORMAT_VERSION,

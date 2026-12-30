@@ -31,6 +31,22 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     /// 会话附件目录里一张图的位置(名字、会话编号);气泡的缩略图用
     private let attachmentImage: (String, String) -> URL?
     private let taskActions: ChatTaskActions
+    /// 消息上复制以外的动作(ADR-0059 第三批):填回输入框、再答一遍、在会话记录中查看在这里接,念字由组装根接进来。
+    /// 用到才建:里面要抓自己,初始化完之前抓不了
+    private lazy var messageActions = ChatMessageActions(
+        // 填回输入框是改草稿、要焦点;再答一遍走发送那条路,与打字发出去的一样(运行中就插队);
+        // 在会话记录中查看是这场对话的记录文件
+        refill: { [input] text in
+            input.draft = input.draft.isEmpty ? text : input.draft + "\n" + text
+            input.focusToken += 1
+        },
+        answerAgain: { [onSend] text in onSend(text, [], nil) },
+        speak: speak,
+        showRecord: { [weak self] in self?.revealRecord(self?.feed.conversationID) })
+    /// 念字那一路(组装根接);没接就不出「朗读这条」
+    private let speak: (@MainActor (String) -> Void)?
+    /// 在访达中显示会话记录的那一步;测试换掉,不真开访达
+    var revealRecord: @MainActor (String?) -> Void = ChatWindowController.showRecordInFinder
     /// 输入框下方的权限档菜单(ADR-0025);nil = 不出
     private let permissions: PermissionOptions?
     /// 置顶开关(ADR-0021 第 7 条):卡片右上角的置顶按钮切换它,层级由这里的回调落到窗口上
@@ -48,6 +64,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
          modelInfo: ComposerModelInfo? = nil,
          attachmentImage: @escaping (String, String) -> URL? = { _, _ in nil },
          pointing: PointingController? = nil, nextOwner: @escaping @MainActor () -> UInt64 = { 0 },
+         speak: (@MainActor (String) -> Void)? = nil,
          onSend: @escaping (String, [InputAttachment], DraftPointingBatch?) -> Void) {
         self.attachmentImage = attachmentImage
         self.feed = feed
@@ -60,6 +77,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         self.pointing = pointing
         self.pin = ChatPinModel(defaults: pinDefaults) // 自己造:一个开关只归这一扇窗口
         self.onSend = onSend
+        self.speak = speak
         self.composerMenu = ComposerMenuModel(actions: commands)
         let viewer = ImageViewerCenter()
         self.viewer = viewer
@@ -287,6 +305,13 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         input.clearPointing()
     }
 
+    /// 在访达中显示这场对话的会话记录(数据目录下 `sessions/<编号>.jsonl`);没接上对话就什么都不做
+    static func showRecordInFinder(_ conversationID: String?) {
+        guard let conversationID, !conversationID.isEmpty else { return }
+        let file = VelaHome.url("sessions").appendingPathComponent("\(conversationID).jsonl")
+        NSWorkspace.shared.activateFileViewerSelecting([file])
+    }
+
     /// 建窗并记住(已经建过就返回那一扇)。内部可见是给测试:不调 show() 窗口不上屏,查得到层级与桌面规则。
     func makeWindow() -> NSWindow {
         if let existing = window { return existing }
@@ -308,7 +333,8 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         let content = ChatView(feed: feed, input: input, pin: pin, voice: voice, onSend: onSend,
-                               taskActions: taskActions, permissions: permissions, composerMenu: composerMenu, modelInfo: modelInfo, clocks: clocks,
+                               taskActions: taskActions, messageActions: messageActions, permissions: permissions,
+                               composerMenu: composerMenu, modelInfo: modelInfo, clocks: clocks,
                                attachmentImage: attachmentImage, gallery: gallery)
         let host = ChatHostingView(rootView: CardWindowRoot(in: window, minSize: NSSize(width: 360, height: 392)) { content })
         host.drop = AttachmentDrop(input: input)

@@ -61,13 +61,23 @@ public final class ChatFeed: ObservableObject {
         public let time: Date?
         /// 用户的话带的附件
         public let attachments: [ChatAttachment]
+        /// 被打断的半句回复(ADR-0059 第二批):下面标「已打断」
+        public let interrupted: Bool
+        /// 工具行:这次调用从下达到结果落地用了几毫秒(ADR-0059 第二批);还在跑、读不到时刻的为 nil
+        public let durationMs: Int64?
+        /// 一轮的合计(ADR-0059 第二批):只在这一轮最后一条回复行上
+        public let turn: TurnSummary?
 
-        init(id: Int, kind: Kind, mark: InputMark?, time: Date? = nil, attachments: [ChatAttachment] = []) {
+        init(id: Int, kind: Kind, mark: InputMark?, time: Date? = nil, attachments: [ChatAttachment] = [],
+             interrupted: Bool = false, durationMs: Int64? = nil, turn: TurnSummary? = nil) {
             self.attachments = attachments
             self.id = id
             self.kind = kind
             self.mark = mark
             self.time = kind.showsTime ? time : nil
+            self.interrupted = interrupted
+            self.durationMs = durationMs
+            self.turn = turn
         }
 
         /// 界面自己的行
@@ -165,7 +175,8 @@ public final class ChatFeed: ObservableObject {
         for row in board.rows {
             if !hidden.contains(row.id), showsDividers || row.kind != .notice(Self.compactedDivider) {
                 next.append(Message(id: row.id, kind: row.kind, mark: mark(for: row), time: row.time.map(Self.date),
-                                    attachments: row.attachments ?? []))
+                                    attachments: row.attachments ?? [], interrupted: row.interrupted == true,
+                                    durationMs: row.durationMs, turn: row.turn))
             }
             if let anchored = after.removeValue(forKey: row.id) { next += anchored.map { Message($0) } }
         }

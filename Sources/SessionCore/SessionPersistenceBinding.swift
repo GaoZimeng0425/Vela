@@ -6,12 +6,13 @@ import Foundation
 // - 创建处理器(DSH 的 session/created):向持久化层要写句柄。这一步是异步的,而创建处理器是
 //   同步的——照 DSH 的活缓冲:句柄就绪前先把事件排进绑定缓冲,就绪后按序交给句柄;种子事件
 //   (分叉/回放的前缀)在句柄就绪时作为第一批 append(对应 DSH create 的 parentSource 落盘,
-//   index.ts:460-464)。
+//   index.ts:1648)。
 // - 事件观察者(DSH 的 session/event):把每条已提交的事件按序交给缓冲,不阻塞日志的 append。
-// - flush 处理器(DSH 的 session/flush):排空活跃缓冲再落盘(storage.ts:567-574)。
-// - 处置处理器(DSH 的 session/disposed):最后排空并关闭句柄,失败经回调报告(storage.ts:575-581)。
+// - flush 处理器(DSH 的 session/flush):排空活跃缓冲再落盘(storage.ts:623-630)。
+// - 处置处理器(DSH 的 session/disposed):最后排空并关闭句柄,失败经回调报告(storage.ts:631-637)。
 // 挂接点之前创建的会话不归这里管(DSH:没有写者的路由是空操作);要持久化谁,先把绑定挂上。
-// 第五条口子是 `attach`:接着写盘上已有的一场(DSH 的 resumeWith,agent-loop/index.ts:789-820)。
+// 第五条口子是 `attach`:接着写盘上已有的一场(DSH 的 resume,core/agent/src/index.ts:390-396;存储那半在
+// session-data-persisted/index.ts:79、111)。
 // DSH 的路由只按 id 找写者,续写是「先 open(id, 'write') 占住写者,再发布会话」;这里的新建
 // 会话向持久化要的是新句柄,所以续写必须是显式的一步,建活会话也由它来做。
 
@@ -20,7 +21,7 @@ import Foundation
 /// FIFO 缓冲保证:观察者只进缓冲,泵只从缓冲出,句柄就绪的转换也在同一把锁内完成。
 public final class SessionPersistenceBinding: @unchecked Sendable {
     /// 后台失败(到期的排空失败、处置时的最终排空失败、建句柄失败)的报告口;DSH 经 logger
-    /// 报警告(storage.ts:563-565、579-581)。nil 时吞掉。
+    /// 报警告(storage.ts:619-621、635-637)。nil 时吞掉。
     public typealias BackgroundFailureHandler = @Sendable (SessionId, Error) -> Void
 
     /// 一场会话的路由状态。@unchecked:全部字段都在 binding 的 stateLock 之下访问。
@@ -148,7 +149,7 @@ public final class SessionPersistenceBinding: @unchecked Sendable {
 
     // MARK: - 接续:接着写盘上已有的一场
 
-    /// 接着写盘上已有的一场会话,次序照 DSH 的 resumeWith(agent-loop/index.ts:789-820):先
+    /// 接着写盘上已有的一场会话,次序照 DSH 的 resume(core/agent/src/index.ts:390-396、session-data-persisted/index.ts:79):先
     /// `open(id, .write)` 抢到写所有权(同一 id 的并发续写、还活着的同 id 会话都在这一步被拒),
     /// 读全量,`repair` 补的事件(崩溃留下的收尾)经同一个句柄落盘,然后才在 store 里建活会话——
     /// 种子是盘上事件加补写的收尾,头与继承前缀长度取盘上存的。盘上已有的那一段不再重写;活会话
@@ -225,7 +226,7 @@ public final class SessionPersistenceBinding: @unchecked Sendable {
                     header: route.header, inheritedEventCount: route.inheritedEventCount)
             }
             do {
-                // 种子作为第一批落盘(index.ts:460-464);空种子什么都不做——空会话等到第一条
+                // 种子作为第一批落盘(index.ts:1648);空种子什么都不做——空会话等到第一条
                 // 事件或显式 flush 才实体化(与 DSH `seed === undefined` 的可见性一致)。
                 if !route.seed.isEmpty {
                     try await handle.append(route.seed)
@@ -282,7 +283,7 @@ public final class SessionPersistenceBinding: @unchecked Sendable {
                 return nil
             }
             // 没有在途的泵且缓冲空:直接交句柄,窗口此刻开启——与 DSH 的同步路由同速
-            // (storage.ts:562-565)。句柄就绪的转换与泵的排空都在这把锁内完成,直接路径只在
+            // (storage.ts:618-621)。句柄就绪的转换与泵的排空都在这把锁内完成,直接路径只在
             // 「缓冲空、无泵」时走,先后次序不会乱;其余场合先进 FIFO 缓冲,由泵按序交给句柄。
             if route.buffer.isEmpty, !route.pumpScheduled {
                 return handle
