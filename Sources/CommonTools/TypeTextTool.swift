@@ -43,10 +43,13 @@ public struct TypeTextTool: AgentTool {
         let ref = nonEmpty(call.string("ref"))
         var handle: (any UIElementHandle)?
         if let ref {
-            guard let found = elements.element(for: ref) else { return staleRef(ref) }
+            // ADR-0057:解析 ref 走 operationalElement——钉住的句柄死了且带指纹时现场重找(唯一命中才改绑)
+            guard let found = elements.operationalElement(for: ref) else { return staleRef(ref) }
             handle = found
         }
-        if ForegroundRequest.isRequested(call) { return await typeInForeground(text, ref: ref, handle: handle) }
+        if ForegroundRequest.isRequested(call) {
+            return notingRefound(await typeInForeground(text, ref: ref, handle: handle), handle: handle)
+        }
         switch await foreground.route(owner: handle?.ownerPID) {
         case .refused(let refusal):
             return refusal
@@ -55,10 +58,10 @@ public struct TypeTextTool: AgentTool {
                 if let refusal = await focus(handle, ref: ref, pid: handle.ownerPID) { return refusal }
                 await settle(on: handle.ownerPID)
             }
-            return await typeIfStillFront(text, owner: handle?.ownerPID)
+            return notingRefound(await typeIfStillFront(text, owner: handle?.ownerPID), handle: handle)
         case .background(let app):
             if let ref, let handle, let refusal = await focus(handle, ref: ref, pid: app.pid) { return refusal }
-            return await typeBehind(text, app: app, noteExisting: ref == nil)
+            return notingRefound(await typeBehind(text, app: app, noteExisting: ref == nil), handle: handle)
         }
     }
 

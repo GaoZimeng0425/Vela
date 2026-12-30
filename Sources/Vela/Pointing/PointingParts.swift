@@ -9,6 +9,9 @@ struct PointingMarker {
     let ordinal: Int
     let gesture: PointingGesture
     let target: PointedElement?
+    /// 记号的落点(屏幕点;nil = 用手势的代表点):框选(ADR-0057 决定 2)一个手势钉多处,
+    /// 每处记号锚在各元素框右下角(截图同款,胶囊不盖元素),不叠在一处
+    var anchor: CGPoint?
 }
 
 /// 覆盖窗 + 工具栏合起来:有批在收指向时浮在屏上、收手势的那一面。真实现是 `PointingSurface`;

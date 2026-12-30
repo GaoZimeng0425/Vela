@@ -48,4 +48,35 @@ struct PointedTargetTests {
     func noPointedUsesRecent() {
         #expect(target(recent: slack, pointed: nil).resolve().app == slack)
     }
+
+    // MARK: - 落点解析不走重找(ADR-0057 决定 3)
+
+    /// 「重找就有不同属主」的探针:operationalElement 若被调,属主会变成 refound.pid,断言立刻红
+    private struct RefoundSpy: ElementResolving {
+        let normal: (any UIElementHandle)?
+        let refound: (any UIElementHandle)?
+        func element(for ref: String) -> (any UIElementHandle)? { normal }
+        func operationalElement(for ref: String) -> (any UIElementHandle)? { refound }
+    }
+
+    /// 死句柄也带属主 pid 的替身(重找与否只差 pid)
+    private struct Owned: UIElementHandle {
+        let pid: pid_t
+        var summary = "button「x」"
+        var isTextInput = false
+        var refoundByFingerprint = false
+        var ownerPID: pid_t? { pid }
+        func currentFrame() -> CGRect? { nil } // 故意死:证明属主解析不看活不活
+        func press() -> PressOutcome { .unsupported }
+        func focus() -> Bool { false }
+    }
+
+    @Test("ActionTarget.resolve(for:) 用 element(for:):死句柄的属主 pid 还在,不冒重找的 AX 预算")
+    func landingResolvesWithoutRefind() {
+        let spy = RefoundSpy(normal: Owned(pid: 111), refound: Owned(pid: 222, refoundByFingerprint: true))
+        let live = FrontmostApp(pid: 111, localizedName: "甲", bundleID: "com.example.a")
+        let target = ActionTarget(recent: { nil }, running: { $0 == 111 ? live : nil })
+        let landing = target.resolve(for: ToolCall(name: "click", args: ["ref": "e1"]), elements: spy)
+        #expect(landing.app?.pid == 111) // element(for:) 的属主;走了 operationalElement 会是 222
+    }
 }
