@@ -9,6 +9,7 @@ import androidx.core.app.ServiceCompat
 import com.gaozimeng.vela.android.VelaApplication
 import com.gaozimeng.vela.android.net.ApprovalStream
 import com.gaozimeng.vela.android.net.GrpcRemoteLink
+import com.gaozimeng.vela.android.net.PushStream
 import com.gaozimeng.vela.android.net.RemoteLink
 import com.gaozimeng.vela.android.net.TaskStream
 import com.gaozimeng.vela.android.net.defaultNetworkChanges
