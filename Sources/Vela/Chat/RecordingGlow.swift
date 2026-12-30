@@ -25,7 +25,8 @@ struct GlowBlob {
 /// 每团左右一轮不超过 8 秒、最左到最右摆开不少于卡片宽的一成——再慢再小就看不出在动(2026-12-29 第一版就是这样被打回的)
 enum GlowField {
     // 参数都写在这一处,上屏后再调(2026-12-29 照参考图定的第二版;2026-12-30 从铺满整张卡收拢到正中,颜色彼此叠着融)。
-    /// 没人说话时每团的不透明度;说满了的时候。收拢之后相邻的团叠在一起、加起来更亮,所以比铺开时淡一些
+    /// 没人说话时每团的不透明度;说满了的时候。收拢之后相邻的团叠在一起、加起来更亮,这两档是按「聚在正中」那版定的;
+    /// 2026-12-30 用户说光点还小、再大点融得更好,横半径放大到 0.22 后叠得更多、中间更亮——他明确要这个,不跟着调淡(调淡会露出透明的区域)
     static let baseOpacity: Float = 0.17
     static let peakOpacity: Float = 0.40
     /// 明暗一喘一喘的幅度:在上面两个值上下各差这么多
@@ -33,9 +34,9 @@ enum GlowField {
     /// 团中心的静止高度(高的比例,在下排按钮那一带),说满了升这么多
     private static let restHeight: Float = 0.22
     private static let lift: Float = 0.06
-    /// 半径:横是宽的比例,竖是高的比例。横半径(0.16)比相邻两团的间距(0.085)大,相邻的团才叠得进彼此、颜色才融;
+    /// 半径:横是宽的比例,竖是高的比例。横半径(0.22)是相邻两团间距(0.10)的两倍多,相邻的团大半叠在一起、颜色才融;
     /// 说满了竖的再涨四分之一
-    private static let radiusX: Float = 0.16
+    private static let radiusX: Float = 0.22
     private static let radiusY: Float = 0.46
     /// 整片一起左右游的幅度(宽的比例)与一轮的秒数:五团挨得近,各游各的会互相穿过、看着又散开
     private static let togetherSway: Float = 0.09
@@ -43,7 +44,7 @@ enum GlowField {
 
     /// 一团光怎么游
     private struct Drift {
-        /// 横中心(宽的比例)。五团聚在卡片正中,从左到右 0.33…0.67,间距 0.085
+        /// 横中心(宽的比例)。五团聚在卡片正中,从左到右 0.30…0.70,间距 0.10
         let x: Float
         /// 自己左右小幅晃、上下浮动的幅度(各是宽、高的比例);大幅度的左右游是整片一起的(togetherSway)
         let sway: Float, bob: Float
@@ -55,11 +56,11 @@ enum GlowField {
 
     /// 五团,从左到右。上下、呼吸、明暗各按一轮乘一个不长整的数,五团又各错开相位,谁也不同步
     private static let drifts = [
-        Drift(x: 0.33, sway: 0.025, bob: 0.07, breath: 0.20, period: 6.1, phase: 0.0),
-        Drift(x: 0.415, sway: 0.02, bob: 0.10, breath: 0.24, period: 4.7, phase: 1.7),
+        Drift(x: 0.30, sway: 0.025, bob: 0.07, breath: 0.20, period: 6.1, phase: 0.0),
+        Drift(x: 0.40, sway: 0.02, bob: 0.10, breath: 0.24, period: 4.7, phase: 1.7),
         Drift(x: 0.50, sway: 0.03, bob: 0.06, breath: 0.18, period: 7.3, phase: 3.4),
-        Drift(x: 0.585, sway: 0.02, bob: 0.09, breath: 0.22, period: 5.3, phase: 4.9),
-        Drift(x: 0.67, sway: 0.025, bob: 0.08, breath: 0.20, period: 6.7, phase: 2.6),
+        Drift(x: 0.60, sway: 0.02, bob: 0.09, breath: 0.22, period: 5.3, phase: 4.9),
+        Drift(x: 0.70, sway: 0.025, bob: 0.08, breath: 0.20, period: 6.7, phase: 2.6),
     ]
 
     /// 静止的那张画布用的时刻:游动停在同一处,重画也不挪

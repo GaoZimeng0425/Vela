@@ -76,12 +76,12 @@ struct RecordingGlowTests {
                     #expect(SurfaceColors.recordingGlow.indices.contains(blob.ink), "\(blob)")
                     #expect(blob.opacity >= 0 && blob.opacity <= GlowField.strongest, "\(blob)")
                     #expect(blob.rx > 0 && blob.ry > 0, "\(blob)")
-                    // 团心一直在卡内;五团聚在卡片正中、不铺到两边(2026-12-30 用户定):团心都在卡片宽的 0.2…0.8 之间
-                    #expect((0.2...0.8).contains(blob.x), "第 \(blob.ink) 团团心到了 \(blob.x)")
+                    // 团心一直在卡内;五团聚在卡片正中、不铺到两边(2026-12-30 用户定):团心都在卡片宽的 0.15…0.85 之间
+                    #expect((0.15...0.85).contains(blob.x), "第 \(blob.ink) 团团心到了 \(blob.x)")
                 }
-                // 相邻两团始终挨着(间距不超过横半径 0.16),才叠得进彼此、颜色才融;左右顺序也不换
+                // 相邻两团始终挨着(间距不超过横半径 0.22),才叠得进彼此、颜色才融;左右顺序也不换
                 for (left, right) in zip(blobs, blobs.dropFirst()) {
-                    #expect(right.x - left.x <= 0.16, "第 \(left.ink) 团到第 \(right.ink) 团隔了 \(right.x - left.x)")
+                    #expect(right.x - left.x <= 0.22, "第 \(left.ink) 团到第 \(right.ink) 团隔了 \(right.x - left.x)")
                 }
                 for height in stride(from: Float(0.65), through: 0.85, by: 0.04) {
                     for x in stride(from: 0.0, through: 1, by: 0.02) {
@@ -92,10 +92,10 @@ struct RecordingGlowTests {
                 }
             }
         }
-        // 字的那一行:没人说话时几乎不沾(12 秒里最浓的一下约 0.07),说满了也只到四成(约 0.40)
+        // 字的那一行:没人说话时几乎不沾(12 秒里最浓的一下约 0.07),说满了也只到四成多(约 0.42)
         #expect(restingText < 0.15, "\(restingText)")
         #expect(speakingText < 0.6, "\(speakingText)")
-        // 没人说话时卡底一带最亮处留得住三成上下(12 秒里最淡的一下约 0.30);说满了至少提亮 0.2(最少约 0.29)
+        // 没人说话时卡底一带最亮处留得住三成上下(12 秒里最淡的一下约 0.33);说满了至少提亮 0.2(最少约 0.30)
         #expect(faintestBand >= 0.2, "\(faintestBand)")
         #expect(smallestRise >= 0.2, "\(smallestRise)")
     }
@@ -167,7 +167,8 @@ struct RecordingGlowTests {
                 return (dr * dr + dg * dg + db * db).squareRoot()
             }
             // 每团的中心上:与没有光时的差指着它那种颜色的方向,深浅两种外观都看得出;说满了更浓。
-            // 五团叠着融成一片,团心处的颜色掺了邻居,色相容许偏到 50 度(实测最大 44 度:浅色说满了时中间那团)
+            // 五团叠着融成一片,团心处的颜色掺了邻居。这条只量没人说话的那张(离线复算色相最多偏约 31 度);
+            // 容差给到 50 度是给说满了的那张留的余量(它不做色相检查,复算最多约 51 度)
             for blob in GlowField.blobs(at: GlowField.restingMoment, energy: 0) {
                 let point = CGPoint(x: CGFloat(blob.x) * size.width, y: (1 - CGFloat(blob.y)) * size.height)
                 let base = try channels(plain, at: point), lit = try channels(resting, at: point)
