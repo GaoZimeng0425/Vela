@@ -20,7 +20,7 @@ struct ComposerModelInfoTests {
 
     /// 一份自带 UserDefaults 的(用完删掉那个域)
     private func withInfo(_ body: (ComposerModelInfo, UserDefaults) throws -> Void) throws {
-        let suite = "vela.tests.modelMenu.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("modelMenu")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let info = ComposerModelInfo(defaults: defaults)
