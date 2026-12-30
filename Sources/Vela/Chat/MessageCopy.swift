@@ -323,6 +323,10 @@ struct CopyActionButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(CapsuleButtonStyle())
+        // 不进键盘焦点:系统开着「全键盘操作」时按钮是可聚焦的,窗口一建出来它就可能拿到焦点、画出一圈焦点环,
+        // 还会把键盘焦点从输入框手里抢走。第一批「键盘聚焦到它才亮」这一路没做(ADR-0059 实施记录),
+        // 只用键盘或读屏的人走右键菜单;读屏照样挪得到、按得下,不经键盘焦点
+        .focusable(false)
         .help(title)
         .accessibilityLabel(title)
         .task(id: copyCount) {
