@@ -142,12 +142,19 @@ extension MainAgentRunner {
             feed?.addNotice("没能另开一条对话:对话照旧接着")
             return .notSaved
         }
-        // 新的那场先写完盘:/resume 的清单、重启接回都按盘上的算;当前这场写完盘再搁下
+        // 当前这场先写完盘再搁下;它写不进就什么都不换(新那场这时还没写过盘,撤掉不留文件)
         do {
-            try await sessions.store.flush(child)
             try await sessions.store.flush(source)
         } catch {
-            sessions.store.remove(child.id) // 新的那场没接上任何东西,撤掉不落盘
+            sessions.store.remove(child.id)
+            feed?.addNotice("没能写入会话记录,没有另开:对话照旧接着")
+            return .notSaved
+        }
+        // 新的那场也写完盘:/resume 的清单、重启接回都按盘上的算。写不进就把它放下(文件若已写了一半,留给保留期清理)
+        do {
+            try await sessions.store.flush(child)
+        } catch {
+            await sessions.retire(child)
             feed?.addNotice("没能写入会话记录,没有另开:对话照旧接着")
             return .notSaved
         }
