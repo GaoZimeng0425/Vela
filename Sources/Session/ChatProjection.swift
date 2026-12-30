@@ -68,8 +68,9 @@ public struct TurnSummary: Sendable, Equatable, Codable {
 struct ChatOpenTurn: Sendable, Equatable, Codable {
     /// 开轮的时刻(Unix 毫秒);读不到为 nil
     var startedAt: Int64?
-    /// 累加起来的用量;`unreported` 记有几条回复没带用量
-    var usage = AgentCore.TokenUsage(input: 0, output: 0)
+    /// 几次调用加起来的用量(有数的相加,不拿一份「0 用量」当底:它的缓存、思考两项是空的,一加就把真数据抹掉);
+    /// `unreported` 记有几条回复没带用量
+    var usage: AgentCore.TokenUsage?
     var unreported = 0
     var calls = 0
     var retries = 0
@@ -81,7 +82,7 @@ struct ChatOpenTurn: Sendable, Equatable, Codable {
     /// 一条回复落地
     mutating func record(usage: AgentCore.TokenUsage?, model: String, effort: String?, replyRowID: Int?) {
         calls += 1
-        if let usage { self.usage = self.usage + usage } else { unreported += 1 }
+        if let usage { self.usage = self.usage.map { $0 + usage } ?? usage } else { unreported += 1 }
         self.model = model
         self.effort = effort
         if let replyRowID { lastReplyRowID = replyRowID }
@@ -89,7 +90,7 @@ struct ChatOpenTurn: Sendable, Equatable, Codable {
 
     /// 关轮时结账
     func summary(endedAt: Int64?) -> TurnSummary {
-        TurnSummary(usage: unreported == 0 && calls > 0 ? usage : nil, calls: calls, retries: retries,
+        TurnSummary(usage: unreported == 0 ? usage : nil, calls: calls, retries: retries,
                     durationMs: Self.duration(from: startedAt, to: endedAt), model: model, effort: effort)
     }
 
