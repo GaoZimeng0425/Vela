@@ -16,8 +16,8 @@ struct WriteSandboxTests {
     func devicesDenied() throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: WriteSandbox.executable)
-        // 打出一行才算规则已经套上;自己 10 秒后退
-        process.arguments = ["-p", WriteSandbox.profile(home: home), "/bin/sh", "-c", "echo ready; exec /bin/sleep 10"]
+        // 打出一行才算规则已经套上;自己 600 秒后退
+        process.arguments = ["-p", WriteSandbox.profile(home: home), "/bin/sh", "-c", "echo ready; exec /bin/sleep 600"]
         let output = Pipe()
         process.standardOutput = output
         try process.run()

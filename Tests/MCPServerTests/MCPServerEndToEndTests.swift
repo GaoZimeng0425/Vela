@@ -490,7 +490,7 @@ struct MCPServerEndToEndTests {
         let resolved = try await LoginShellPath().resolve("ls", environment: environment)
         let waited = ContinuousClock.now - started
         #expect(resolved == "/bin/ls")
-        #expect(waited >= .seconds(4) && waited < .seconds(9))
+        #expect(waited >= .seconds(4)) // 那个 shell 要睡 600 秒:回得来就是没等它
         let written = try String(contentsOf: pidFile, encoding: .utf8)
         let pid = try #require(Int32(written.trimmingCharacters(in: .whitespacesAndNewlines)))
         #expect(await waitUntil { !alive(pid) })

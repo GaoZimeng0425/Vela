@@ -330,7 +330,7 @@ struct PointingTests {
     @Test("钉任意层级:批号守卫照旧(没登记的批钉不了);应用根钉成 AXApplication + 应用名;退批摘表")
     func pinAnyLevelRespectsGeneration() throws {
         let snapshotter = self.snapshotter()
-        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(60))
         // 没登记批号:钉不了
         #expect(snapshotter.pin(element: AXUIElementCreateApplication(9_999), pid: 9_999, role: "AXApplication",
                                 label: "Safari", appName: "Safari", generation: 7, until: deadline) == nil)

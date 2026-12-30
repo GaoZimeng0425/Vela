@@ -238,6 +238,6 @@ struct RecordingGlowTests {
         window.orderBack(nil)
         defer { window.close() }
         window.isSeen = true
-        #expect(await TestWaits.untilOnMain { reads >= 5 }, "2 秒只读了 \(reads) 次")
+        #expect(await TestWaits.untilOnMain { reads >= 5 }, "等到上限只读了 \(reads) 次")
     }
 }

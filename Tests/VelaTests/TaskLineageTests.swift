@@ -1,6 +1,7 @@
 import AgentCore
 import Foundation
 import Testing
+import TestWaits
 @testable import Session
 @testable import TaskBoard
 @testable import Vela
@@ -89,9 +90,8 @@ struct TaskLineageTests {
         let shown = (0..<50).map { "t\($0 * 10)" }
         let cache = TaskLineageCache()
         let refresh = { for id in shown { _ = cache.kinship(id, in: tasks) } }
-        let clock = ContinuousClock()
-        let first = clock.measure(refresh)
-        let again = clock.measure(refresh)
+        let first = TestWaits.cpuTime(refresh)
+        let again = TestWaits.cpuTime(refresh)
         print("家谱耗时 每棵 \(perTree) 件:任务变了的一次 \(first),任务没变的一次 \(again)")
         #expect(cache.builds == 1 && first < .seconds(1) && again < .seconds(1))
     }

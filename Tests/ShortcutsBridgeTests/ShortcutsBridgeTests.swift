@@ -182,7 +182,7 @@ import TestWaits
     func interruptionTerminates() async {
         let fake = FakeLauncher { _ in FakeProcess(nil) }
         defer { fake.processes.forEach { $0.finish() } }
-        let runner = makeRunner(fake, timeout: .seconds(30))
+        let runner = makeRunner(fake, timeout: .seconds(600))
         let running = Task { try await runner.run(name: "长", input: nil) }
         await fake.waitForLaunch()?.waitUntilWaiting() // 子进程起来了、有界等待已经在等它退出,再打断(等不到已在上一步报红)
         running.cancel()

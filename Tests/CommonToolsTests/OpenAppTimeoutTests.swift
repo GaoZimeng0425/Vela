@@ -90,7 +90,7 @@ struct OpenAppTimeoutTests {
     @Test("会话被打断(open -a 等待中取消):按已打开返回,不再走回退,子进程不留尸")
     func openCancelledAsOpened() async throws {
         let stuck = RecordingSpawn(executable: "/bin/sleep", arguments: ["600"])
-        let task = Task { await OpenAppTool.open("卡住的应用", spawn: stuck.spawn, timeout: .seconds(60)) }
+        let task = Task { await OpenAppTool.open("卡住的应用", spawn: stuck.spawn, timeout: .seconds(600)) }
         try await Task.sleep(for: .milliseconds(150)) // 先让它起进程、进等待;取消早到也同理(onCancel 立即触发终止)
         task.cancel()
         let result = await TestWaits.bounded { await task.value }
@@ -105,7 +105,7 @@ struct OpenAppTimeoutTests {
         let echo = RecordingSpawn(executable: "/bin/echo",
                                   arguments: ["/Applications/Fake.app\n/Users/Shared/NotAnApp\n/trailing/word"])
         let result = await TestWaits.bounded {
-            await OpenAppTool.spotlightAppPath(named: "无关名字", spawn: echo.spawn, timeout: .seconds(5))
+            await OpenAppTool.spotlightAppPath(named: "无关名字", spawn: echo.spawn, timeout: .seconds(60))
         }
         #expect(result == "/Applications/Fake.app")
     }

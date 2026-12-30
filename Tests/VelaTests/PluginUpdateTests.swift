@@ -106,11 +106,11 @@ struct PluginUpdateTests {
     func removedWhileFetching() async throws {
         let remote = try await Remote()
         try await remote.commit(note: "1")
-        // 替身 git:flag 在就先等着(最多 10 秒)
+        // 替身 git:flag 在就先等着(最多 150 秒)
         let (git, flag) = (remote.url.appendingPathComponent("slow-git"), remote.url.appendingPathComponent("flag"))
         let script = """
         #!/bin/sh
-        i=0; while [ -f "\(flag.path)" ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done
+        i=0; while [ -f "\(flag.path)" ] && [ $i -lt 3000 ]; do sleep 0.05; i=$((i+1)); done
         exec /usr/bin/git "$@"
         """
         try Data(script.utf8).write(to: git)

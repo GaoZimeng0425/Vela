@@ -343,7 +343,7 @@ struct PluginMountingTests {
         try fixture.install(script: "cat > /dev/null")
         let stale = Process()
         stale.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        stale.arguments = ["30"]
+        stale.arguments = ["600"]
         try stale.run()
         defer { stale.terminate() }
         PluginLeftovers(file: fixture.root.appendingPathComponent(".running.json")).record(stale.processIdentifier, plugin: "old")
@@ -503,9 +503,10 @@ struct PluginMountingTests {
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         let (leader, output) = (Process(), Pipe())
         leader.executableURL = URL(fileURLWithPath: "/bin/sh")
-        leader.arguments = ["-c", "(trap '' TERM; exec sleep 30) >/dev/null 2>&1 & echo $!; exec sleep 30"]
+        leader.arguments = ["-c", "(trap '' TERM; exec sleep 600) >/dev/null 2>&1 & echo $!; exec sleep 600"]
         leader.standardOutput = output
         try leader.run()
+        defer { leader.terminate() }
         let line = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
         let child = try #require(pid_t(line.trimmingCharacters(in: .whitespacesAndNewlines)))
         defer { kill(child, SIGKILL) }
@@ -526,7 +527,7 @@ struct PluginMountingTests {
         let sleepers = (0..<2).map { _ in Process() }
         for sleeper in sleepers {
             sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep")
-            sleeper.arguments = ["30"]
+            sleeper.arguments = ["600"]
             try sleeper.run()
         }
         defer { sleepers.forEach { $0.terminate() } }

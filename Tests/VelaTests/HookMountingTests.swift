@@ -258,7 +258,7 @@ struct HookMountingTests {
     @Test("被停止:钩子的调用跟着停,不当失败")
     func cancel() async throws {
         let kit = try make(reachable: ["lab"], reply: { _ in
-            try await Task.sleep(for: .seconds(5))
+            try await Task.sleep(for: .seconds(3600))
             return (Self.block, nil)
         })
         defer { clean(kit) }
@@ -276,7 +276,7 @@ struct HookMountingTests {
     @Test("规则里的时限接到调用上:到点没回话按失败交回,不等底层那次")
     func ruleTimeout() async throws {
         let kit = try make(reachable: ["lab"], reply: { _ in
-            try await Task.sleep(for: .seconds(30))
+            try await Task.sleep(for: .seconds(3600))
             return (Self.block, nil)
         })
         defer { clean(kit) }

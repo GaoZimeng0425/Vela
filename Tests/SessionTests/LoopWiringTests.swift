@@ -107,7 +107,7 @@ struct LoopWiringTests {
                 case .hold(let text):
                     let task = Task {
                         continuation.yield(.textDelta(text))
-                        try? await Task.sleep(for: .seconds(60))
+                        try? await Task.sleep(for: .seconds(3600))
                         continuation.finish(throwing: CancellationError())
                     }
                     continuation.onTermination = { _ in task.cancel() }

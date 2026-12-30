@@ -15,13 +15,13 @@ struct OwnThreadTests {
     }
 
     /// 慢活挡在一条自己的线程上,等的这一方照常往前走。
-    /// 慢活停在闸门上,测完才放:不放行就永远做不完,到点先走不跟机器快慢赛跑
+    /// 慢活停在闸门上,测完才放:到点先走不跟机器快慢赛跑(时限坏了的话,闸门两分钟后自己放开,拿到的是结果,照样红)
     @Test("到点等的一方先走:抛 TimedOut,不是活本身的错")
     func waiterLeavesAtDeadline() async throws {
         let gate = DispatchSemaphore(value: 0)
         defer { gate.signal() }
         await #expect(throws: OwnThread.TimedOut.self) {
-            try await OwnThread.run(within: .milliseconds(100)) { gate.wait() }
+            try await OwnThread.run(within: .milliseconds(100)) { _ = gate.wait(timeout: .now() + 120) }
         }
     }
 
@@ -31,7 +31,7 @@ struct OwnThreadTests {
         let gate = DispatchSemaphore(value: 0)
         defer { gate.signal() }
         await #expect(throws: OwnThread.TimedOut.self) {
-            try await OwnThread.run(within: .milliseconds(100)) { gate.wait() }
+            try await OwnThread.run(within: .milliseconds(100)) { _ = gate.wait(timeout: .now() + 120) }
         }
         let value = try await OwnThread.run(within: .seconds(60)) { "快" }
         #expect(value == "快")
@@ -41,7 +41,7 @@ struct OwnThreadTests {
     func cancelledCallerLeavesEarly() async throws {
         let gate = DispatchSemaphore(value: 0)
         defer { gate.signal() }
-        let slow = Task { try await OwnThread.run(within: .seconds(600)) { gate.wait(); return 1 } }
+        let slow = Task { try await OwnThread.run(within: .seconds(600)) { _ = gate.wait(timeout: .now() + 120); return 1 } }
         try await Task.sleep(for: .milliseconds(100)) // 让它起线程、进入读
         slow.cancel()
         await #expect(throws: CancellationError.self) {

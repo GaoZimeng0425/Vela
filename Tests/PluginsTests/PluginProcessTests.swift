@@ -35,9 +35,10 @@ struct PluginProcessTests {
     @Test("停:不理 SIGTERM 的连子孙一起收掉", arguments: [false, true])
     func stop(forExit: Bool) async throws {
         let (lines, exits) = (Lines(), Lines())
-        let process = try start(#"trap '' TERM; sleep 30 & echo $!; i=0; while [ $i -lt 60 ]; do i=$((i+1)); sleep 1; done"#, lines: lines, exits: exits)
+        let process = try start(#"trap '' TERM; sleep 600 & echo $!; i=0; while [ $i -lt 600 ]; do i=$((i+1)); sleep 1; done"#, lines: lines, exits: exits)
         #expect(await TestWaits.until { !lines.all.isEmpty })
         let child = try #require(lines.all.first)
+        defer { if let pid = pid_t(child) { kill(pid, SIGKILL) } } // 没收掉时不留到它自己退
         #expect(isAlive(child))
         if forExit { PluginProcess.terminate([process]) } else { await process.stop() }
         #expect(await TestWaits.until { !isAlive(child) && !isAlive(String(process.processID)) })
@@ -46,9 +47,10 @@ struct PluginProcessTests {
     @Test("停:组长自己退得快,它留下的子孙也收掉")
     func stopKillsWhatTheLeaderLeaves() async throws {
         let (lines, exits) = (Lines(), Lines())
-        let process = try start("trap '' TERM; sleep 30 >/dev/null 2>&1 & echo $!; cat >/dev/null", lines: lines, exits: exits)
+        let process = try start("trap '' TERM; sleep 600 >/dev/null 2>&1 & echo $!; cat >/dev/null", lines: lines, exits: exits)
         #expect(await TestWaits.until { !lines.all.isEmpty })
         let child = try #require(lines.all.first)
+        defer { if let pid = pid_t(child) { kill(pid, SIGKILL) } }
         #expect(isAlive(child))
         await process.stop()
         #expect(await TestWaits.until { !isAlive(child) })

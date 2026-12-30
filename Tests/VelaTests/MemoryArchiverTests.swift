@@ -160,7 +160,7 @@ struct MemoryArchiverTests {
         let archiver = MemoryArchiver(store: store)
         archiver.saveCheckpointLater(CheckpointRecord(journalID: "j-1", ledgerSeq: 5, text: "检查点", recordedAt: Self.now))
         await archiver.waitUntilDrained() // 先等写完,再看等待接口在队列空闲时返回 true
-        #expect(archiver.waitForPendingWrites(timeout: .seconds(5)))
+        #expect(archiver.waitForPendingWrites(timeout: .seconds(60)))
         #expect(store.hasCheckpoint(journalID: "j-1", ledgerSeq: 5))
         // 用闸门占住队列:等不完就按上限返回
         let gate = DispatchSemaphore(value: 0)

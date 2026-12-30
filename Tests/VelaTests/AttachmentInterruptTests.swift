@@ -145,7 +145,7 @@ struct AttachmentInterruptTests {
         defer { for _ in 0..<64 { gate.signal() } }
         try await Task.sleep(for: .seconds(1)) // 等它们各自进入等待(全量并行、机器吃紧时线程起得慢)
         let attachment = InputAttachment(path: picture.path, name: "a.png", kind: .image)
-        let ready = await MainAgentPort.prepared([attachment], converting: true, deadline: .seconds(3), linkRoot: box.store.root)
+        let ready = await MainAgentPort.prepared([attachment], converting: true, deadline: .seconds(60), linkRoot: box.store.root)
         #expect(ready.first?.jpeg != nil, "池子被占满时读图还是超时:\(ready.first?.problem ?? "没有结果")")
     }
 

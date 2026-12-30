@@ -123,10 +123,10 @@ struct ReadImageToolTests {
         let file = dir.appendingPathComponent("slow.png")
         try Data("占位".utf8).write(to: file) // resolve 要文件真的存在;读图本身是替换掉的,内容无关
         let vision = FakeVision()
-        // 读图停在闸门上,测完才放:不放行就永远读不完,到点报错不跟机器快慢赛跑
+        // 读图停在闸门上,测完才放:到点报错不跟机器快慢赛跑(时限坏了的话,闸门两分钟后自己放开,照样红)
         let gate = DispatchSemaphore(value: 0)
         defer { gate.signal() }
-        let tool = ReadImageTool(vision: vision, load: { _ in gate.wait(); return .jpeg(Data()) },
+        let tool = ReadImageTool(vision: vision, load: { _ in _ = gate.wait(timeout: .now() + 120); return .jpeg(Data()) },
                                  loadLimit: .milliseconds(200))
         let result = await tool.execute(ToolCall(name: "read_image", args: ["file": file.path]))
         #expect(!result.ok && result.detail.contains("读得太久"), "detail:\(result.detail)")

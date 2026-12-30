@@ -147,7 +147,7 @@ struct MCPLoginTests {
         rig.world.quirks.before = { if $0.path == step, turn.isFirst() { _ = gate.wait(timeout: .now() + 300) } }
         let before = rig.world.server.requests(step).count + rig.world.service.requests(step).count
         let server = try #require(rig.mounting.loadConfig().server(named: "lab")), connector = await rig.mounting.client.remote
-        let start = Task { try await connector.connect(server, timeout: .seconds(30), onClosed: {}) }
+        let start = Task { try await connector.connect(server, timeout: .seconds(600), onClosed: {}) }
         #expect(await TestWaits.until { rig.world.server.requests(step).count + rig.world.service.requests(step).count > before })
         start.cancel()
         // 等连接拆完再放行:续期回来时,那条连接的会话已经作废了

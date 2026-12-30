@@ -86,7 +86,7 @@ struct LoopBatchTests {
             AsyncThrowingStream { continuation in
                 let task = Task {
                     continuation.yield(.textDelta("我先"))
-                    try? await Task.sleep(for: .seconds(60))
+                    try? await Task.sleep(for: .seconds(3600))
                     continuation.finish(throwing: CancellationError())
                 }
                 continuation.onTermination = { _ in task.cancel() }

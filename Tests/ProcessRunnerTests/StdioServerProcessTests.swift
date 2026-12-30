@@ -48,7 +48,7 @@ struct LineBufferTests {
 struct StdioServerProcessTests {
     @Test("一个进程不出声,别的进程的输出照样读得到")
     func quietOneDoesNotStallOthers() async throws {
-        let quiet = try (0..<24).map { _ in try start("exec sleep 20", into: Count()) }
+        let quiet = try (0..<24).map { _ in try start("exec sleep 600", into: Count()) }
         let count = Count()
         let chatty = try start("/usr/bin/seq 20000", into: count)
         #expect(await TestWaits.until { count.all.count == 20000 })

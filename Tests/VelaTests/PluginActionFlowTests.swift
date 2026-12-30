@@ -27,7 +27,7 @@ struct PluginActionFlowTests {
       # hold:等测试放行才回,最多等 60 秒
       case "$job" in
         *fast*) ;;
-        *hold*) k=0; while [ ! -e "${0%/*}/release" ] && [ $k -lt 200 ]; do k=$((k+1)); sleep 0.1; done ;;
+        *hold*) k=0; while [ ! -e "${0%/*}/release" ] && [ $k -lt 600 ]; do k=$((k+1)); sleep 0.1; done ;;
         *slow*|*list_files*) sleep 1 ;;
       esac
       case "$job" in *bad*) ok=false ;; esac
