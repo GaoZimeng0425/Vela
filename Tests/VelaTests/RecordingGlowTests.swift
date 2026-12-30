@@ -76,8 +76,12 @@ struct RecordingGlowTests {
                     #expect(SurfaceColors.recordingGlow.indices.contains(blob.ink), "\(blob)")
                     #expect(blob.opacity >= 0 && blob.opacity <= GlowField.strongest, "\(blob)")
                     #expect(blob.rx > 0 && blob.ry > 0, "\(blob)")
-                    // 团心一直在卡内
-                    #expect((0...1).contains(blob.x), "\(blob)")
+                    // 团心一直在卡内;五团聚在卡片正中、不铺到两边(2026-12-30 用户定):团心都在卡片宽的 0.2…0.8 之间
+                    #expect((0.2...0.8).contains(blob.x), "第 \(blob.ink) 团团心到了 \(blob.x)")
+                }
+                // 相邻两团始终挨着(间距不超过横半径 0.16),才叠得进彼此、颜色才融;左右顺序也不换
+                for (left, right) in zip(blobs, blobs.dropFirst()) {
+                    #expect(right.x - left.x <= 0.16, "第 \(left.ink) 团到第 \(right.ink) 团隔了 \(right.x - left.x)")
                 }
                 for height in stride(from: Float(0.65), through: 0.85, by: 0.04) {
                     for x in stride(from: 0.0, through: 1, by: 0.02) {
@@ -88,15 +92,15 @@ struct RecordingGlowTests {
                 }
             }
         }
-        // 字的那一行:没人说话时几乎不沾(12 秒里最浓的一下约 0.08),说满了也染不到四成(约 0.38)
+        // 字的那一行:没人说话时几乎不沾(12 秒里最浓的一下约 0.07),说满了也只到四成(约 0.40)
         #expect(restingText < 0.15, "\(restingText)")
         #expect(speakingText < 0.6, "\(speakingText)")
-        // 没人说话时卡底一带最亮处留得住五分之一上下(12 秒里最淡的一下约 0.25);说满了至少提亮 0.2
+        // 没人说话时卡底一带最亮处留得住三成上下(12 秒里最淡的一下约 0.30);说满了至少提亮 0.2(最少约 0.29)
         #expect(faintestBand >= 0.2, "\(faintestBand)")
         #expect(smallestRise >= 0.2, "\(smallestRise)")
     }
 
-    @Test("看得出在动:每团一轮不超过 8 秒就左右摆一个来回,最左到最右摆开不少于卡片宽的一成")
+    @Test("看得出在动:整片一轮不超过 8 秒就左右摆一个来回,每团最左到最右摆开不少于卡片宽的一成")
     func glowVisiblyWanders() {
         for ink in SurfaceColors.recordingGlow.indices {
             let xs = Self.moments.map { GlowField.blobs(at: $0, energy: 0)[ink].x }
@@ -150,7 +154,7 @@ struct RecordingGlowTests {
         return degrees
     }
 
-    @Test("像素:卡底一带五团各是各的颜色,说满了更浓;字那一行(上面 35% 高)染得浅")
+    @Test("像素:卡底正中一片五色、每团的颜色都看得出,说满了更浓;字那一行(上面 35% 高)染得浅")
     func glowShowsFiveColorsAndStaysLightAtTheText() throws {
         let size = Self.cardSize
         for scheme in [ColorScheme.dark, .light] {
@@ -162,7 +166,8 @@ struct RecordingGlowTests {
                 let dr = after.r - before.r, dg = after.g - before.g, db = after.b - before.b
                 return (dr * dr + dg * dg + db * db).squareRoot()
             }
-            // 每团的中心上:与没有光时的差指着它那种颜色的方向,深浅两种外观都看得出;说满了更浓
+            // 每团的中心上:与没有光时的差指着它那种颜色的方向,深浅两种外观都看得出;说满了更浓。
+            // 五团叠着融成一片,团心处的颜色掺了邻居,色相容许偏到 50 度(实测最大 44 度:浅色说满了时中间那团)
             for blob in GlowField.blobs(at: GlowField.restingMoment, energy: 0) {
                 let point = CGPoint(x: CGFloat(blob.x) * size.width, y: (1 - CGFloat(blob.y)) * size.height)
                 let base = try channels(plain, at: point), lit = try channels(resting, at: point)
@@ -171,7 +176,7 @@ struct RecordingGlowTests {
                 let litHue = hue(lit.r - base.r, lit.g - base.g, lit.b - base.b)
                 var apart = abs(litHue - inkHue)
                 if apart > 180 { apart = 360 - apart }
-                #expect(apart <= 40, "第 \(blob.ink) 团 \(scheme == .dark ? "深色" : "浅色"):墨 \(inkHue)°,画出来 \(litHue)°")
+                #expect(apart <= 50, "第 \(blob.ink) 团 \(scheme == .dark ? "深色" : "浅色"):墨 \(inkHue)°,画出来 \(litHue)°")
                 let rest = try gap(plain, resting, point), peak = try gap(plain, speaking, point)
                 #expect(rest >= 8, "第 \(blob.ink) 团没人说话时只差 \(rest)")
                 #expect(peak >= rest + 6, "第 \(blob.ink) 团说满了 \(peak),没人说话时 \(rest)")
