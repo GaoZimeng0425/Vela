@@ -79,7 +79,7 @@ struct PluginEventSourceTests {
             }
             return event
         })
-        let source = PluginEventSource(exchange: FakeExchange(), handOverTimeout: 0.5) {
+        let source = PluginEventSource(exchange: FakeExchange(), readTimeout: 600, identifyTimeout: 600, handOverTimeout: 0.5) {
             await hub.submit($0, from: "plugin", lane: $0.type)
         }
         defer { source.stop() }
