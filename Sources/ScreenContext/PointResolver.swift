@@ -34,15 +34,18 @@ public struct ProbedChain: Sendable, Equatable {
     /// 指针所在的那扇他应用窗口的框(应用级高亮落在这扇窗口上;nil = 没查到)
     public let windowFrame: CGRect?
     public let appName: String
+    /// 该点最上层是不是菜单级窗口(ADR-0057 决定 1):悬停读回时据此把覆盖窗提到菜单之上
+    public let topmostIsMenu: Bool
 
     public init(frames: [CGRect], roles: [String], labels: [String], defaultIndex: Int,
-                windowFrame: CGRect?, appName: String) {
+                windowFrame: CGRect?, appName: String, topmostIsMenu: Bool = false) {
         self.frames = frames
         self.roles = roles
         self.labels = labels
         self.defaultIndex = defaultIndex
         self.windowFrame = windowFrame
         self.appName = appName
+        self.topmostIsMenu = topmostIsMenu
     }
 
     /// 应用根(末位)的下标;空链不可能(命中节点总在)
@@ -183,7 +186,8 @@ enum PointResolver {
         title: (R.Node, String) -> String,
         appRoot: () -> R.Node?,
         same: (R.Node, R.Node) -> Bool,
-        shouldStop: () -> Bool = { false }
+        shouldStop: () -> Bool = { false },
+        topmostIsMenu: Bool = false
     ) -> (nodes: [R.Node], chain: ProbedChain)? {
         guard !shouldStop(), let (controlNode, _) = control(from: hit, reader: reader, shouldStop: shouldStop) else { return nil }
         // 父链走到头(应用根没有父);中途断了(超预算、父属性读不到)由下面的应用根兜底补上
@@ -213,7 +217,7 @@ enum PointResolver {
         }
         guard let defaultIndex = nodes.firstIndex(where: { same($0, controlNode) }) else { return nil }
         return (nodes, ProbedChain(frames: frames, roles: roles, labels: labels, defaultIndex: defaultIndex,
-                                   windowFrame: windowFrame, appName: appName))
+                                   windowFrame: windowFrame, appName: appName, topmostIsMenu: topmostIsMenu))
     }
 
     /// 向上找包住它的输入框(只读角色,不读任何文字)。
@@ -239,19 +243,55 @@ enum PointResolver {
 public enum LivePointHitTest {
     static let messagingTimeout: Float = 0.1
 
+    /// 菜单级窗口的两级(ADR-0057 决定 1,窗口服务层级口径照 Loupe 收窄):
+    /// 主菜单栏 24、弹出菜单 101。状态项 25、Dock、tooltip(200)都不算——放宽只认这两级
+    static let menuLevels: Set<Int> = [24, 101]
+
     /// `selfWindowBlocks`:自家窗口盖住该点时返回 nil(坐标点击用);默认越过(指点的覆盖层就是自家窗口)。
     /// 自家「对点击不存在」的窗口(`ClickThroughWindows`,指点的覆盖窗)两条路都越过:
-    /// 它平时全穿透,挡住这一点的其实是它下面的窗口
-    static func topmostForeignPID(at point: CGPoint, selfWindowBlocks: Bool = false) -> pid_t? {
+    /// 它平时全穿透,挡住这一点的其实是它下面的窗口。
+    /// `allowMenu`:最上层是菜单级窗口(24/101)也认(ADR-0057)——只在选择器的取链与钉住上打开
+    /// (悬停读链与点一下钉),坐标点击等其余调用方不传,守卫原样保留
+    static func topmostForeignPID(at point: CGPoint, selfWindowBlocks: Bool = false,
+                                  allowMenu: Bool = false) -> pid_t? {
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
         return topmostForeignPID(at: point, in: windows, selfWindowBlocks: selfWindowBlocks,
-                                 clickThrough: ClickThroughWindows.current)
+                                 clickThrough: ClickThroughWindows.current, allowMenu: allowMenu)
     }
 
     /// 纯函数(测试喂合成的窗口清单):清单前到后。`clickThrough`:对点击不存在的自家窗口号
     static func topmostForeignPID(at point: CGPoint, in windows: [[String: Any]], selfWindowBlocks: Bool,
-                                  clickThrough: Set<CGWindowID>) -> pid_t? {
+                                  clickThrough: Set<CGWindowID>, allowMenu: Bool = false) -> pid_t? {
+        guard let entry = topmostForeignEntry(at: point, in: windows,
+                                              selfWindowBlocks: selfWindowBlocks, clickThrough: clickThrough)
+        else { return nil }
+        // 最上层盖住该点的是普通窗口(层 0)才查;allowMenu 时菜单级(24/101)也查;
+        // 其余(Dock、浮动面板、tooltip、悬浮覆盖层)→ nil,走坐标兜底——不越过它去钉下面那个应用的元素(会钉错)
+        return entry.layer == 0 || (allowMenu && Self.menuLevels.contains(entry.layer ?? -1)) ? entry.pid : nil
+    }
+
+    /// 该点最上层的他应用窗口是不是菜单级(ADR-0057):选择器悬停读链带回,
+    /// 悬停据此把覆盖窗提到菜单之上(真实现走窗口清单,与 `topmostForeignPID` 同一张表)
+    static func topmostIsMenuWindow(at point: CGPoint) -> Bool {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return false }
+        return topmostIsMenuWindow(at: point, in: windows, clickThrough: ClickThroughWindows.current)
+    }
+
+    /// 纯函数(测试喂合成的窗口清单):清单前到后,第一个盖住该点的他应用窗口的层级是菜单级
+    static func topmostIsMenuWindow(at point: CGPoint, in windows: [[String: Any]],
+                                    clickThrough: Set<CGWindowID>) -> Bool {
+        guard let entry = topmostForeignEntry(at: point, in: windows,
+                                              selfWindowBlocks: false, clickThrough: clickThrough)
+        else { return false }
+        return Self.menuLevels.contains(entry.layer ?? -1)
+    }
+
+    /// 两个判定的共用遍历:盖住该点的最上层他应用窗口(pid 与层级)。清单前到后
+    private static func topmostForeignEntry(
+        at point: CGPoint, in windows: [[String: Any]], selfWindowBlocks: Bool, clickThrough: Set<CGWindowID>
+    ) -> (pid: pid_t, layer: Int?)? {
         for window in windows { // 前到后
             guard let pid = window[kCGWindowOwnerPID as String] as? pid_t,
                   (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
@@ -263,9 +303,7 @@ public enum LivePointHitTest {
                 if selfWindowBlocks, number.map({ clickThrough.contains($0) }) != true { return nil }
                 continue
             }
-            // 最上层盖住该点的是普通窗口(层 0)才查;菜单栏、Dock、浮动面板、悬浮覆盖层 → nil,
-            // 走坐标兜底——不越过它去钉下面那个应用的元素(会钉错)
-            return (window[kCGWindowLayer as String] as? Int) == 0 ? pid : nil
+            return (pid, window[kCGWindowLayer as String] as? Int)
         }
         return nil
     }

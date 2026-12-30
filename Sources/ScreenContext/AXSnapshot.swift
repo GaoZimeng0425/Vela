@@ -12,6 +12,8 @@ public struct AXNodeInfo: Sendable, Equatable {
     public var value: String
     /// kAXPlaceholderValue(空输入框的提示文字)
     public var placeholder: String
+    /// kAXIdentifier(开发者标识;ADR-0057 指纹重找用,系统生成的会在存指纹时过滤)
+    public var identifier: String
     /// 屏幕坐标(点,左上原点;与 CGEvent 坐标同系)
     public var frame: CGRect
     public var enabled: Bool
@@ -23,14 +25,15 @@ public struct AXNodeInfo: Sendable, Equatable {
 
     public init(
         role: String, title: String = "", desc: String = "", value: String = "", placeholder: String = "",
-        frame: CGRect = .zero, enabled: Bool = true, focused: Bool = false, selected: Bool = false,
-        pressable: Bool = false
+        identifier: String = "", frame: CGRect = .zero, enabled: Bool = true, focused: Bool = false,
+        selected: Bool = false, pressable: Bool = false
     ) {
         self.role = role
         self.title = title
         self.desc = desc
         self.value = value
         self.placeholder = placeholder
+        self.identifier = identifier
         self.frame = frame
         self.enabled = enabled
         self.focused = focused

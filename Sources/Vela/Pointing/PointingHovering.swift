@@ -93,16 +93,20 @@ extension PointingOverlayView {
     }
 
     /// 读回来了:换元素回到默认层级,同一元素保持用户滚轮换过的层级;
-    /// 读期间卸了装填的结果丢弃;还有新的点接着读
+    /// 读期间卸了装填的结果丢弃;还有新的点接着读。
+    /// 该点最上层是菜单级窗口时把覆盖窗提到菜单之上(ADR-0057 决定 1),
+    /// 挪回普通窗口、菜单收起(下一次读到普通链)或读不到链时落回
     func hoverRead(finished chain: ProbedChain?) {
         hoverTask = nil
         guard loadedTool?() == .selector else { return }
         if let chain {
             if chain != hoverChain { hoverLevel = chain.defaultIndex }
             hoverChain = chain
+            onMenuRaised?(chain.topmostIsMenu)
         } else {
             hoverChain = nil
             hoverLevel = nil
+            onMenuRaised?(false) // 读不到链:照旧落回
         }
         needsDisplay = true
         if hoverPending != nil { startHoverRead() }
@@ -122,12 +126,14 @@ extension PointingOverlayView {
         }
     }
 
-    /// 清掉悬停(卸装填、换了工具):高亮与卡一并收;在飞的读回来了也不落(见 `hoverRead`)
+    /// 清掉悬停(卸装填、换了工具):高亮与卡一并收,提过的层级落回(ADR-0057);
+    /// 在飞的读回来了也不落(见 `hoverRead`)
     func clearHover() {
         hoverChain = nil
         hoverLevel = nil
         hoverPending = nil
         wheelRest = 0
+        onMenuRaised?(false)
         needsDisplay = true
     }
 }

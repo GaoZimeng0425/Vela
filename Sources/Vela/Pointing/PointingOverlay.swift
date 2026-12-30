@@ -13,6 +13,9 @@ protocol OverlayWindowing: AnyObject {
     var overlayWindowID: CGWindowID { get }
     var ignoresMouseEvents: Bool { get set }
     var contentView: NSView? { get set }
+    /// 窗口层级(读写;ADR-0057 决定 1):选择器悬停读到菜单级窗口时覆盖窗提到菜单之上,
+    /// 落回建窗时的层级。NSWindow 天然满足;测试的假窗记账
+    var level: NSWindow.Level { get set }
     /// 呈现:置前但绝不夺焦点
     func show()
     func orderOut()
@@ -70,6 +73,9 @@ final class PointingOverlay {
     private weak var gesturingView: PointingOverlayView?
     /// 有批在收指向才有覆盖窗:`endAll` 之后 `setLoaded` 不把窗口建回来
     private var active = false
+    /// 覆盖窗正提在菜单之上(ADR-0057 决定 1):悬停读到菜单级窗口时为 true;
+    /// 挪回普通窗口、菜单收起、清悬停、开新批都落回
+    private(set) var menuRaised = false
 
     init(
         screens: @escaping @MainActor () -> [NSScreen] = { NSScreen.screens },
@@ -229,6 +235,7 @@ final class PointingOverlay {
         view.primaryHeight = { [weak self] in self?.currentPrimaryHeight() ?? 0 }
         view.pointingOwner = { [weak self] in self?.batchOwner }
         view.hoverProbe = hoverProbe
+        view.onMenuRaised = { [weak self] in self?.setMenuRaised($0) }
         view.onPressBegan = { [weak self, weak view] in
             if let self, let view { self.pressDidBegin(in: view) }
         }
@@ -246,7 +253,7 @@ final class PointingOverlay {
     /// 的右上角居中骑上小窗。记号二次出现(认出元素后胶囊变宽)同窗挪框
     private func placeCloseWindow(for marker: PointingMarker) {
         guard let height = Self.primaryHeight(of: screens()) else { return }
-        let anchor = Self.appKitPoint(fromScreen: marker.gesture.anchor, primaryHeight: height)
+        let anchor = Self.appKitPoint(fromScreen: marker.anchor ?? marker.gesture.anchor, primaryHeight: height)
         let capsule = PointingOverlayView.capsuleRect(for: marker, at: anchor)
         let frame = PointingMarkerClose.frame(onCapsule: capsule)
         let window: any OverlayWindowing
@@ -278,6 +285,7 @@ final class PointingOverlay {
         layers = []
         for window in closeWindows.values { window.orderOut() }
         closeWindows = [:]
+        menuRaised = false // 层重建后都在建窗层级:提层级的状态一并复位
         ClickThroughWindows.replace(with: [])
     }
 
@@ -307,6 +315,25 @@ final class PointingOverlay {
         }
     }
 
+    // MARK: - 菜单提层级(ADR-0057 决定 1)
+
+    /// 覆盖窗建窗时的层级:floating − 1(状态浮窗与工具栏之下、普通窗口之上)。
+    /// `makeWindow` 与「落回」同一个泉源:落回就是它,不动别人的层级
+    static let baseOverlayLevel = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
+
+    /// 菜单开着时提到的层级:弹出菜单(101)再高一级,主菜单栏(24)也在其下(Loupe 口径)。
+    /// 全仓第一次用菜单级:只有覆盖窗本体这几扇,记号 x 小窗不跟着提(被菜单压住是已接受的代价)
+    static let menuRaisedLevel = NSWindow.Level(rawValue: 101 + 1)
+
+    /// 选择器悬停读到菜单级窗口(true)或挪回普通窗口 / 菜单收起 / 清悬停(false):各层覆盖窗
+    /// 提到菜单之上或落回建窗时的层级。幂等(状态没变不重写);开新批重建层后状态复位
+    func setMenuRaised(_ raised: Bool) {
+        guard raised != menuRaised else { return }
+        menuRaised = raised
+        let level = raised ? Self.menuRaisedLevel : Self.baseOverlayLevel
+        for layer in layers { layer.window.level = level }
+    }
+
     /// 主显示器整块高度(不是 visibleFrame):AppKit 坐标 ↔ 屏幕点换算的锚
     private func currentPrimaryHeight() -> CGFloat {
         Self.primaryHeight(of: screens()) ?? 0
@@ -327,7 +354,7 @@ final class PointingOverlay {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false // 全透明层:留着阴影会把整块屏圈出一圈矩形边
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
+        panel.level = baseOverlayLevel
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         // NSWindow 默认不分发 mouseMoved:跟踪区开着 .mouseMoved 也收不到(Loupe 同一处显式打开)。
         // 没装填时窗口本来 ignoresMouseEvents,不会因此多收事件;装填着本来就全接管
@@ -352,13 +379,19 @@ final class PointingOverlay {
     }
 
     /// 手势判定:按**按下那一刻**装填的工具交出手势。图钉钉在按下处(按住拖走也算);
-    /// 选择器按「点 + 悬停链上选中的层级」(`hoverLevel` nil = 悬停没读到链,按没认出兜底);
+    /// 选择器拖出去超过框选门槛是矩形(松手结算,ADR-0057),不到门槛按「点 + 悬停链上选中的层级」
+    /// (`hoverLevel` nil = 悬停没读到链,按没认出兜底);
     /// 圈选交整笔,只点了一下没拖就是只有一个点的圈(首尾自动闭合由消费方处理);
     /// 截图拖出去够远是矩形(往哪边拖都行),只点一下、或拖不到门槛(手抖)按单击——取点下窗口的整窗
     static func gesture(tool: PointingTool, pressedAt: CGPoint, stroke: [CGPoint], hoverLevel: Int? = nil) -> PointingGesture {
         switch tool {
         case .pin: .pin(pressedAt)
-        case .selector: .select(point: pressedAt, level: hoverLevel)
+        case .selector:
+            if isDrag(from: pressedAt, stroke: stroke, threshold: selectorDragThreshold) {
+                .selectBox(frame(from: pressedAt, to: stroke.last ?? pressedAt))
+            } else {
+                .select(point: pressedAt, level: hoverLevel)
+            }
         case .lasso: .lasso(stroke.isEmpty ? [pressedAt] : stroke)
         case .screenshot:
             if isDrag(from: pressedAt, stroke: stroke) {
@@ -372,10 +405,14 @@ final class PointingOverlay {
     /// 拖出去多远才算「拖了一个框」:不到这个距离按单击处理——手抖不该变成一条细缝
     static let dragThreshold: CGFloat = 12
 
-    /// 最后一笔离按下处够远才算拖
-    static func isDrag(from pressedAt: CGPoint, stroke: [CGPoint]) -> Bool {
+    /// 选择器的框选门槛(ADR-0057 决定 2,8 点):比截图(12)紧——截图单击有「取点下窗口整窗」兜底,
+    /// 门槛可以宽;选择器单击就是钉住,门槛要收得快
+    static let selectorDragThreshold: CGFloat = 8
+
+    /// 最后一笔离按下处够远才算拖(门槛由调用方给:截图 12、选择器 8)
+    static func isDrag(from pressedAt: CGPoint, stroke: [CGPoint], threshold: CGFloat = dragThreshold) -> Bool {
         guard let last = stroke.last else { return false }
-        return hypot(last.x - pressedAt.x, last.y - pressedAt.y) >= dragThreshold
+        return hypot(last.x - pressedAt.x, last.y - pressedAt.y) >= threshold
     }
 
     /// 两个对角点 → 正矩形(往哪边拖都行)

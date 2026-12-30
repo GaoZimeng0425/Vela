@@ -132,3 +132,52 @@
 - 框选门槛 8 点(任务原话「约 8」),与截图的 12 分开;收元素用树遍历,不用网格取点。
 - 上限 9 是新设的(现状无上限),连点式不设限。
 - 重找预算 500ms、只搜焦点窗口、不唯一就不绑;钉的时候多读一次标识属性。
+
+## 实施记录
+
+2026-12-30 实现,分支 `feature/pointing-selector-rest`(提交见 `git log`),未合并。`git feat-test` 全绿,原文:
+
+```
+🧪 改动牵连到 560 条测试,在 9 个模块里
+   AgentCoreTests:Test run with 21 tests in 1 suite passed after 0.015 seconds.
+   CommonToolsTests:Test run with 62 tests in 14 suites passed after 0.192 seconds.
+   EventCoreTests:Test run with 1 test in 1 suite passed after 0.008 seconds.
+   RemoteBridgeProtoTests:Test run with 2 tests in 1 suite passed after 0.004 seconds.
+   ScreenContextTests:Test run with 105 tests in 19 suites passed after 0.065 seconds.
+   SessionTests:Test run with 27 tests in 6 suites passed after 0.030 seconds.
+   TaskBoardTests:Test run with 1 test in 1 suite passed after 0.004 seconds.
+   TestTempRootTests:Test run with 1 test in 1 suite passed after 4.387 seconds.
+   VelaTests:Test run with 340 tests in 67 suites passed after 100.049 seconds.
+```
+
+打分表变异验证(「标识不同仍加分」「同分也绑」)各红过一次,原文已记在任务报告里,已还原。真机要验的清单(上一节 ①–⑥)原样保留,未上屏验证。
+
+**行数实况**(产品 388 行新增/改动,测试约 560 行;估算 470 + 400):
+
+| 文件 | 实况 | 内容 |
+|---|---|---|
+| `Sources/ScreenContext/ElementFingerprint.swift`(新) | 101 | 指纹值 + 打分 + 唯一性 + 标识稳定化(纯函数) |
+| `Sources/ScreenContext/PointResolver.swift` | +55 | `ProbedChain.topmostIsMenu`;`menuLevels`(24/101);`topmostForeignPID(allowMenu:)`;`topmostIsMenuWindow`;遍历抽成 `topmostForeignEntry` |
+| `Sources/ScreenContext/AXSnapshotter+Pointing.swift` | 297(原 147) | 取链放宽并带回标记;`pin` 存指纹(锁外单读标识);`pinElements`;`boxCaught`(纯函数);`operationalElement` + 重找 DFS + 改绑 + 负缓存 |
+| `Sources/ScreenContext/PointingPinTable.swift` | 69 | `PinnedEntry.fingerprint`;`handle` 可换;`rebind` |
+| `Sources/ScreenContext/AXSnapshot.swift` | +4 | `AXNodeInfo.identifier` |
+| `Sources/ScreenContext/AXSnapshotter.swift` | +40 | 批量读带 identifier(下标 15);`builder`/`reader`/`focusedWindow` 放宽 internal;`refindFailures`;`operationalElement` 默认实现;`UIElementHandle.refoundByFingerprint`;`AXElementHandle` 字段 |
+| `Sources/Session/Pointing.swift` | +6 | `.selectBox(CGRect)` |
+| `Sources/Vela/Pointing/PointingParts.swift` | +3 | `PointingMarker.anchor` |
+| `Sources/Vela/Pointing/PointingOverlay.swift` | +51 | 手势分支与 8 点门槛(`selectorDragThreshold`);`baseOverlayLevel`/`menuRaisedLevel`;`setMenuRaised`;`OverlayWindowing.level` |
+| `Sources/Vela/Pointing/PointingOverlayView.swift` | +20 | 拖框画矩形(与截图同一支);滚轮按住守卫;drawMarkers 用 `marker.anchor` |
+| `Sources/Vela/Pointing/PointingHovering.swift` | +10 | `hoverRead` 提/落层级;`clearHover` 落回 |
+| `Sources/Vela/Pointing/PointingController.swift` | 501(原 ~450) | `ResolvedTarget`/`ResolvedPointing.targets`;框选在途不发号;settled 多处连号;`PointingResolving` 各口 |
+| `Sources/CommonTools/{Click,Scroll,TypeText,BuiltinTools}.swift` | +25 | 三处换 `operationalElement`;回执标注(`notingRefound`);`staleRef` 补「或用选择器对着它重新指一次」 |
+
+**与方案的出入**:
+
+1. **手势只带框,取链点用框左上角**。方案正文说「按下点现读一条链拿窗口节点」,但公开入口按方案定为 `pinElements(in:generation:budget:)`,框(归一正矩形)表达不了按下点;内部用 `box.origin` 取链,框跨两个应用时收的是左上角所在窗口的那棵(方案「没做的」本就只收一棵树)。要按下点得给手势加关联值,偏离方案的 `.selectBox(CGRect)`,没做。
+2. **`PointingMarker` 加了可选 `anchor`**。方案要「每处一根记号,锚在各元素框右下角」,同一手势的多处记号锚各不相同,而 `PointingMarker` 的锚原来自 `gesture.anchor`(一个手势一个值);加 `anchor: CGPoint?`(nil = 手势代表点),点选路径不变。
+3. **框选钉的指纹不带父链角色**。父链角色取自悬停链(方案「链上现成的 roles 反转」),框选的树遍历没有现成父链;框选钉的 `pathRoles` 为空(后缀比较不加分),重找只靠标识与标签——宁缺勿错。
+4. **顺手修了一个 ADR-0050 的隐性 bug**:覆盖窗滚轮入口的 `event.momentumPhase == .none` 恒为假(`momentumPhase` 的类型是 `NSEventPhase`,`.none` 被解析成 `Optional.none`,真滚轮事件根本进不了换层级)。改成 `== []`,ADR-0057 的滚轮按住守卫才能落在真的滚轮事件上;真机上滚轮换层级是否一直靠这条入口,合并后请留意。
+5. **测试小名堂**:滚轮测试用 `CGEvent(scrollWheelEvent2Source:)` 包 `NSEvent`(AppKit 没有滚轮便捷构造器);`bindingIndex` 对「只有一个过线候选」直接绑(没有第二名可比),不是「不绑」。
+
+**没做的**(同方案「没做的与已知限制」,无新增):跨窗口框选、9 个截满的「可能还有」标注、多窗口重找、提层级期间 x 小窗仍被菜单压住。
+
+

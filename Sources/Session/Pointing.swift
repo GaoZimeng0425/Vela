@@ -39,6 +39,8 @@ public enum PointingGesture: Sendable, Equatable {
     /// 单击一处(选择器,ADR-0050):钉「点 + 层级」——`level` 是悬停链上的下标(滚轮换过的算数;
     /// nil = 悬停没读到链,按没认出兜底)
     case select(point: CGPoint, level: Int?)
+    /// 按下拖出一个矩形(选择器,ADR-0057 决定 2):松手结算,一次钉住框内最多 9 个可操作元素
+    case selectBox(CGRect)
     /// 一笔自由笔画,首尾自动闭合
     case lasso([CGPoint])
     /// 拖出的矩形(截图,ADR-0019 决策 4)
@@ -49,18 +51,19 @@ public enum PointingGesture: Sendable, Equatable {
     public var tool: PointingTool {
         switch self {
         case .pin: .pin
-        case .select: .selector
+        case .select, .selectBox: .selector
         case .lasso: .lasso
         case .screenshot, .screenshotWindow: .screenshot
         }
     }
 
-    /// 代表这一处指点的那个点:图钉与选择器是那一点,圈选是笔画各点的重心,拖的框是它的右下角(记号在框外、不盖住框),点窗口是那一点
+    /// 代表这一处指点的那个点:图钉与选择器是那一点,圈选是笔画各点的重心,拖的框是它的右下角(记号在框外、不盖住框),点窗口是那一点。
+    /// 框选(ADR-0057)每处记号另有自己的锚(元素框右下角,`PointingMarker.anchor`),这里只是兜底
     public var anchor: CGPoint {
         switch self {
         case .pin(let point), .select(let point, _): point
         case .lasso(let loop): LassoSampling.centroid(of: loop) ?? .zero
-        case .screenshot(let rect): CGPoint(x: rect.maxX, y: rect.maxY)
+        case .screenshot(let rect), .selectBox(let rect): CGPoint(x: rect.maxX, y: rect.maxY)
         case .screenshotWindow(let point): point
         }
     }

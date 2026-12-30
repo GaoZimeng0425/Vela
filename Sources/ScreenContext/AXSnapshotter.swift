@@ -42,6 +42,8 @@ public protocol UIElementHandle: Sendable {
     /// 角色与标签(门控认控件名用)
     var role: String { get }
     var label: String { get }
+    /// 句柄被按特征重找到(ADR-0057 决定 3):工具的成功回执据此追加标注
+    var refoundByFingerprint: Bool { get }
     /// 自己与上面两级,由近到远(门控用)
     func gateControls() -> [GateControl]
 }
@@ -50,6 +52,7 @@ extension UIElementHandle {
     public var ownerPID: pid_t? { nil }
     public var role: String { "" }
     public var label: String { "" }
+    public var refoundByFingerprint: Bool { false }
     public func gateControls() -> [GateControl] {
         [GateControl(role: role, label: label, isTextInput: isTextInput)]
     }
@@ -74,6 +77,11 @@ extension ElementResolving {
     public func controls(at point: CGPoint, in pid: pid_t) -> [GateControl] { [] }
     public func focusedControl(in pid: pid_t) -> GateControl? { nil }
     public func defaultButton(in pid: pid_t) -> GateControl? { nil }
+    /// 用 ref 拿「还能操作的」元素(ADR-0057 决定 3):默认 = `element(for:)`;
+    /// `AXSnapshotter` 覆盖它——钉住的句柄死了且带指纹时现场重找,唯一命中才改绑。
+    /// 会动屏幕的工具(click / scroll / type_text)解析 ref 走这一口;落点解析
+    /// (`ActionTarget.resolve(for:)`)与快照、find_control 照旧 `element(for:)`
+    public func operationalElement(for ref: String) -> (any UIElementHandle)? { element(for: ref) }
 }
 
 /// 票 D1:定向查询结果——命中元素 + 「可能不全」标注(收满上限/预算截断,评审 P1-1)。
@@ -106,21 +114,27 @@ public final class AXSnapshotter: ElementResolving, @unchecked Sendable {
     var liveGenerations: Set<UInt64> = []
     var lastCapturedRefs: Set<String> = []
     /// 票 D1:搜索命中的句柄——换表保活(评审 P0-1:每步工具调用前都 observe→整表替换,
-    /// 搜索句柄活不过下一步 click 就是必败死循环);指点全收尾时随 releasePointing 清空。
+    /// 搜索句柄活不过下一步 click 就是必败死循环);指点全收尾时随同一口径清空。
     /// 每次搜索 ≤10 条,同一个元素只占一格;运行没有步数上限,只随搜到过的不同元素增长。
     var searched: [String: AXElementHandle] = [:]
+    /// 重找的负缓存(ADR-0057 决定 3):按指纹重找失败过的 ref,不再反复烧 AX 预算;
+    /// 解钉(releasePointing)或重钉(同 ref 再钉)时清
+    var refindFailures: Set<String> = []
     /// 票 C5:pid → 启动代;同 pid 不同代 = 回收,视为没 prime 过(值是 Optional:记录时
     /// 进程已死存 nil,读不到代的死 pid 保持旧语义「每 pid 一次」)
     private var primedPIDs: [pid_t: UInt64?] = [:]
     private let processToken: @Sendable (pid_t) -> UInt64?
-    private let builder: SnapshotBuilder
+    /// 下面三个「重找」一节(AXSnapshotter+Pointing.swift 的 extension)也要用:
+    /// builder 的护栏与 reader 的批量读、focusedWindow 的注入——放宽到模块内
+    /// (同 module 跨文件共享的最窄写法,先例与文件头「指点」一节相同)
+    let builder: SnapshotBuilder
+    let reader: ClosureAXReader
+    /// 应用的焦点窗口(测试注入点:核对 find_control 搜的是哪个进程)
+    let focusedWindow: @Sendable (pid_t) -> AXUIElement?
     private let wallBudget: Duration
-    private let reader: ClosureAXReader
     private let frontmost: @Sendable () -> FrontmostApp?
     /// 看谁:动作目标(任务目标优先,否则 Vela 以外最近在前台的应用;观察与 find_control 用)
     private let target: ActionTarget
-    /// 应用的焦点窗口(测试注入点:核对 find_control 搜的是哪个进程)
-    private let focusedWindow: @Sendable (pid_t) -> AXUIElement?
     /// 票 B2:Chromium AX 开关设置器(测试注入点)。默认设 Manual + Enhanced 两个属性,
     /// 任一 set 成功 = 该 app 认了开关(原生 app 拒绝这两个属性,零副作用)。
     private let chromiumPrimer: @Sendable (AXUIElement) -> Bool
@@ -445,6 +459,8 @@ struct AXElementHandle: UIElementHandle, @unchecked Sendable {
     let isTextInput: Bool
     var role = ""
     var label = ""
+    /// 句柄是按特征重找到的(ADR-0057):改绑时构造 true,工具回执据此标注
+    var refoundByFingerprint = false
     var ownerPID: pid_t? { pid }
 
     func gateControls() -> [GateControl] {
@@ -503,6 +519,7 @@ struct LiveAXReader: AXTreeReading {
         kAXVisibleChildrenAttribute, // 票 B4:子节点回退链(大列表只吐可见行)
         kAXRowsAttribute, // 票 B4:Outline/Table 的行常挂这里而不是 AXChildren
         kAXContentsAttribute, // 票 B4:滚动区内容
+        kAXIdentifierAttribute, // ADR-0057:指纹重找(一次批量 IPC 带上,钉与重找不用再单读)
     ]
     /// 只对这些「可能可点」的容器角色额外查 action(每查一次多一次 IPC)
     private static let pressProbeRoles: Set<String> = ["AXGroup", "AXImage", "AXCell", "AXRow", "AXStaticText"]
@@ -528,7 +545,8 @@ struct LiveAXReader: AXTreeReading {
         var info = AXNodeInfo(
             role: role, title: string(1), desc: string(2),
             value: secure || Self.isAXValue(values[3]) ? "" : string(3),
-            placeholder: string(4), frame: Self.frame(position: values[5], size: values[6]),
+            placeholder: string(4), identifier: string(15),
+            frame: Self.frame(position: values[5], size: values[6]),
             enabled: bool(7, default: true), focused: bool(8, default: false),
             selected: bool(11, default: false)) // 票 D3:选中态进表(菜单项/标签页当前项)
         if Self.pressProbeRoles.contains(role), !(info.title.isEmpty && info.desc.isEmpty) {

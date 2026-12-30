@@ -3,15 +3,32 @@ import Foundation
 import ScreenContext
 import Session
 
-/// 一个手势查出来的结果:认出的元素(没认出是 nil;圈选不再认元素,恒为 nil)与代表这一处指点的屏幕点;
+/// 一处解析出来的指向(ADR-0057 决定 2:框选一个手势钉多处,这里是其中一处):
+/// 元素(nil = 没认出)与这一处的记号锚点(元素框右下角;点选 = 那一点,没认出的兜底 = 框中心)
+struct ResolvedTarget: Equatable, Sendable {
+    var element: PointedElement?
+    var anchor: CGPoint
+}
+
+/// 一个手势查出来的结果:认出的指向(一数组——框选多处、其余一处)与取到的范围与图;
 /// 截图与圈选带取到的范围与那张图(ADR-0049 第三轮真机反馈)
 struct ResolvedPointing: Equatable, Sendable {
-    var target: PointedElement?
-    var point: CGPoint
+    var targets: [ResolvedTarget]
     /// 截图、圈选:取到的屏幕范围(屏幕点;nil = 范围没定下来)
     var region: CGRect?
     /// 截图、圈选:截出的区域图(nil = 没截到)
     var imageJPEG: Data?
+
+    init(targets: [ResolvedTarget], region: CGRect? = nil, imageJPEG: Data? = nil) {
+        self.targets = targets
+        self.region = region
+        self.imageJPEG = imageJPEG
+    }
+
+    /// 点选路径(恰好一处)的便利构造:与旧的单 target 形状同形
+    init(target: PointedElement?, point: CGPoint, region: CGRect? = nil, imageJPEG: Data? = nil) {
+        self.init(targets: [ResolvedTarget(element: target, anchor: point)], region: region, imageJPEG: imageJPEG)
+    }
 }
 
 /// 一批待发的指向(ADR-0019 P2)的调度,`PointingCollecting` 的实现:谁要收指向谁开批——
@@ -284,9 +301,16 @@ final class PointingController: PointingCollecting {
         loader.gestureEnded(with: gesture.tool)
         apply()
         guard batch.collecting else { batches[owner] = batch; return }
-        ordinal += 1
-        let order = ordinal
-        surface.show(marker: PointingMarker(owner: owner, ordinal: order, gesture: gesture, target: nil))
+        // 框选(ADR-0057 决定 2):在途时不发号也不放占位记号(收齐才知道有几处),
+        // 序号在落定时按排序连号;在途的账记 0(真序号从 1 起,撞不上)
+        let order: Int
+        if case .selectBox = gesture {
+            order = 0
+        } else {
+            ordinal += 1
+            order = ordinal
+            surface.show(marker: PointingMarker(owner: owner, ordinal: order, gesture: gesture, target: nil))
+        }
         let resolver = self.resolver
         if !batch.ownsPins, gesture.tool.pinsElement {
             batch.ownsPins = true
@@ -303,13 +327,33 @@ final class PointingController: PointingCollecting {
     private func settled(_ owner: UInt64, _ order: Int, _ gesture: PointingGesture, _ resolved: ResolvedPointing) {
         // 作废的批(账已摘走)、已经收走的批(收集关了):结果到了也不收,记号也不放,也不报;
         // 被撤掉的序号(查找在途时那一处被 x 掉了):同样不收
-        guard var batch = batches[owner], batch.collecting, !batch.removed.contains(order) else { return }
-        let input = PointingInput(tool: gesture.tool, point: resolved.point, target: resolved.target,
-                                  region: resolved.region, imageJPEG: resolved.imageJPEG)
-        batch.inputs.append((order, input))
-        batches[owner] = batch
-        surface.show(marker: PointingMarker(owner: owner, ordinal: order, gesture: gesture, target: resolved.target))
-        onPointed?(owner, order, input)
+        guard batches[owner]?.collecting == true, order == 0 || !(batches[owner]?.removed.contains(order) ?? true)
+        else { return }
+        // 一手势 = 一到多处(ADR-0057 框选):每处一条「用户指了」输入与一根记号,序号连号
+        // (点选路径第一处沿用 gestureDone 发的号,占位记号同号换掉;框选在途没发号,从新号起)。
+        // 每处先换记号、写账再报——onPointed 的回调里可能撤这一处(指向块的 x),账先在它才撤得掉
+        for (index, resolvedTarget) in resolved.targets.enumerated() {
+            let ordinal: Int
+            if index == 0, order > 0 {
+                ordinal = order
+            } else {
+                ordinal = self.nextOrdinal()
+            }
+            let input = PointingInput(tool: gesture.tool, point: resolvedTarget.anchor, target: resolvedTarget.element,
+                                      region: resolved.region, imageJPEG: resolved.imageJPEG)
+            surface.show(marker: PointingMarker(owner: owner, ordinal: ordinal, gesture: gesture,
+                                                target: resolvedTarget.element, anchor: resolvedTarget.anchor))
+            guard var batch = batches[owner], batch.collecting else { return } // 报上一处时批没了:不再收
+            batch.inputs.append((ordinal, input))
+            batches[owner] = batch
+            onPointed?(owner, ordinal, input)
+        }
+    }
+
+    /// 发下一个序号(框选的多处在结算时连号;调用点都在主线程)
+    private func nextOrdinal() -> Int {
+        ordinal += 1
+        return ordinal
     }
 
     // MARK: - 胶囊与撤一处
@@ -379,7 +423,7 @@ extension PointingController.Resolver {
                 case .lasso(let loop):
                     // 圈选只取图、不认元素(2026-12-29 用户定):外接矩形走截图同一条取图路
                     return await PointingResolving.resolveLassoCrop(loop, capture: captureRegion)
-                case .pin, .select:
+                case .pin, .select, .selectBox:
                     // 只有选择器(和旧图钉)查元素(同步 AX IPC 由它自己挪到后台线程)
                     return await Task.detached { PointingResolving.resolve(gesture, generation: generation, with: snapshotter) }.value
                 }
@@ -387,8 +431,8 @@ extension PointingController.Resolver {
     }
 }
 
-/// 手势 → 元素与图(ADR-0019 第 1、4 条):选择器按「点 + 层级」钉(ADR-0050),没认出按坐标兜底;
-/// 旧图钉查那一点,落点就是它;圈选只取图(ADR-0049 第三轮真机反馈,元素交给选择器),截图取图不查元素
+/// 手势 → 元素与图(ADR-0019 第 1、4 条):选择器按「点 + 层级」钉(ADR-0050),拖框一次钉多处(ADR-0057),
+/// 没认出按坐标兜底;旧图钉查那一点,落点就是它;圈选只取图(ADR-0049 第三轮真机反馈,元素交给选择器),截图取图不查元素
 enum PointingResolving {
     static func resolve(_ gesture: PointingGesture, generation: UInt64, with snapshotter: AXSnapshotter) -> ResolvedPointing {
         switch gesture {
@@ -398,6 +442,15 @@ enum PointingResolving {
             guard let level else { return ResolvedPointing(target: nil, point: point) } // 悬停没读到链:按没认出兜底
             let target = snapshotter.pinChainLevel(at: point, level: level, generation: generation)
             return ResolvedPointing(target: target, point: point)
+        case .selectBox(let box):
+            // 框选多选(ADR-0057 决定 2):树遍历收框内元素逐个钉,按阅读顺序连号
+            let found = snapshotter.pinElements(in: box, generation: generation)
+            guard !found.isEmpty else {
+                // 一个都没收到:一条没认出的输入,落点框中心(渲染沿用「没认出元素」行)
+                return ResolvedPointing(targets: [ResolvedTarget(element: nil,
+                                                                 anchor: CGPoint(x: box.midX, y: box.midY))])
+            }
+            return ResolvedPointing(targets: found.map { ResolvedTarget(element: $0.element, anchor: $0.anchor) })
         case .lasso, .screenshot, .screenshotWindow:
             return ResolvedPointing(target: nil, point: gesture.anchor) // 圈选走 `resolveLassoCrop`、截图走 `resolveScreenshot`;这里到不了
         }
@@ -436,7 +489,7 @@ enum PointingResolving {
         case .screenshotWindow(let tapped):
             point = tapped
             rect = windowBounds(tapped) ?? displayFrame(tapped)
-        case .pin, .select, .lasso:
+        case .pin, .select, .selectBox, .lasso:
             return ResolvedPointing(target: nil, point: gesture.anchor) // 只有截图手势会到这里
         }
         guard let rect else { return ResolvedPointing(target: nil, point: point) }

@@ -1,10 +1,20 @@
 import Foundation
 
-/// 钉住的元素:句柄 + 钉时读到的角色与标签(已按隐私规则清洗)。
+/// 钉住的元素:句柄 + 钉时读到的角色与标签(已按隐私规则清洗)+ 指纹(ADR-0057,可 nil)。
 struct PinnedEntry {
-    let handle: AXElementHandle
+    /// 句柄可换:ref 失效按特征重找到唯一命中时改绑(钉表与表的句柄同换,摘要沿用第一次的)
+    var handle: AXElementHandle
     let role: String
     let label: String
+    /// 指纹(nil = 不重找:菜单角色是瞬态的,或没存成——路径角色与标识只在部分钉法里有)
+    let fingerprint: ElementFingerprint?
+
+    init(handle: AXElementHandle, role: String, label: String, fingerprint: ElementFingerprint? = nil) {
+        self.handle = handle
+        self.role = role
+        self.label = label
+        self.fingerprint = fingerprint
+    }
 }
 
 /// 指点钉住表(ADR-0019,纯数据):ref → 钉住的条目 + 还钉着它的批。
@@ -13,7 +23,8 @@ struct PinnedEntry {
 /// 测试直接打它;`AXSnapshotter` 本体要真 AX,测不动
 struct PointingPinTable {
     struct Entry {
-        let brief: PinnedEntry
+        /// brief 可换(句柄):重找改绑时同换(ADR-0057)
+        var brief: PinnedEntry
         var owners: Set<UInt64>
     }
 
@@ -42,6 +53,13 @@ struct PointingPinTable {
             }
         }
         return dropped
+    }
+
+    /// 重找改绑(ADR-0057 决定 3):句柄同换,归属与指纹不动;还在钉着才换(返回 false)
+    mutating func rebind(ref: String, handle: AXElementHandle) -> Bool {
+        guard entries[ref] != nil else { return false }
+        entries[ref]?.brief.handle = handle
+        return true
     }
 
     /// 换表合并用:ref → 钉住的条目(不看归属——只要还有一批钉着,它就进表与观察)

@@ -48,11 +48,14 @@ public struct ScrollTool: AgentTool {
         }
         var point: CGPoint?
         var owner: pid_t?
+        var handle: (any UIElementHandle)?
         if let ref = nonEmpty(call.string("ref")) {
-            guard let handle = elements.element(for: ref) else { return staleRef(ref) }
-            guard let frame = handle.currentFrame() else { return ToolResult(effect: .rejected, detail: "\(ref) 已不在屏幕上") }
+            // ADR-0057:解析 ref 走 operationalElement——钉住的句柄死了且带指纹时现场重找(唯一命中才改绑)
+            guard let found = elements.operationalElement(for: ref) else { return staleRef(ref) }
+            handle = found
+            guard let frame = found.currentFrame() else { return ToolResult(effect: .rejected, detail: "\(ref) 已不在屏幕上") }
             point = CGPoint(x: frame.midX, y: frame.midY)
-            owner = handle.ownerPID
+            owner = found.ownerPID
         } else if let x = call.number("x"), let y = call.number("y") {
             point = CGPoint(x: x, y: y)
         }
@@ -64,20 +67,20 @@ public struct ScrollTool: AgentTool {
             }
         }
         guard poster.canPostEvents else { return ToolResult(effect: .rejected, detail: "没有设备控制权限") }
-        if ForegroundRequest.isRequested(call) { return await scrollInForeground(dy, point: point, owner: owner) }
+        if ForegroundRequest.isRequested(call) { return notingRefound(await scrollInForeground(dy, point: point, owner: owner), handle: handle) }
         switch await foreground.route(owner: owner) {
         case .refused(let refusal):
             return refusal
         case .front:
             var pid = owner ?? point.flatMap(pointOwnerPID)
             if pid == nil { pid = await frontmostPID() }
-            return await scrollQuietly(dy, point: point, pid: pid)
+            return notingRefound(await scrollQuietly(dy, point: point, pid: pid), handle: handle)
         case .background(let app):
             if let point, !windowCovers(app.pid, point) {
                 return ToolResult(effect: .rejected,
                                   detail: "没有执行:(\(Int(point.x)),\(Int(point.y))) 不在目标应用自己的窗口里——窗口可能最小化、在别的桌面或已经挪走;重新 look 或用 ref,确实只能前台做才带 foreground=true")
             }
-            return await scrollQuietly(dy, point: point, pid: app.pid)
+            return notingRefound(await scrollQuietly(dy, point: point, pid: app.pid), handle: handle)
         }
     }
 

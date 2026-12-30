@@ -24,6 +24,20 @@ struct PointingHoveringTests {
             appName: "Safari")
     }
 
+    /// 菜单链(ADR-0057 决定 1):菜单项 › 菜单 › 应用,带「最上层是菜单」的标记
+    private func menuChain() -> ProbedChain {
+        ProbedChain(
+            frames: [CGRect(x: 10, y: 30, width: 120, height: 22),
+                     CGRect(x: 8, y: 24, width: 200, height: 200),
+                     CGRect(x: 0, y: 0, width: 800, height: 600)],
+            roles: ["AXMenuItem", "AXMenu", "AXApplication"],
+            labels: ["拷贝", "编辑", "备忘录"],
+            defaultIndex: 0,
+            windowFrame: nil,
+            appName: "备忘录",
+            topmostIsMenu: true)
+    }
+
     // MARK: - 卡
 
     @Test("卡:角色「标题」;面包屑从外到内最多三级(「›」连,中文角色名);应用级写应用「名」、没有面包屑、高亮落在那扇窗口上")
@@ -141,6 +155,48 @@ struct PointingHoveringTests {
         view.primaryHeight = { 600 }
         view.hoverProbe = probe
         return view
+    }
+
+    /// 提/落层级记账:视图每次报的方向按先后记下(overlay 的 setMenuRaised 收到什么这里记什么)
+    @MainActor
+    private final class MenuRaisedLog {
+        private(set) var entries: [Bool] = []
+        func record(_ raised: Bool) { entries.append(raised) }
+        var last: Bool? { entries.last }
+    }
+
+    @Test("菜单链的层级切换(ADR-0057):读到菜单链提层级;挪回普通窗口落回;读不到链落回;清悬停落回;卸装填不回落(结果丢弃)")
+    func hoverMenuLevelSwitch() async {
+        let gate = ProbeGate()
+        let normal = chain()
+        let menu = menuChain()
+        gate.chain = menu
+        let view = makeView(probe: { gate.probe($0) })
+        let log = MenuRaisedLog()
+        view.onMenuRaised = { log.record($0) }
+        // 指针悬在菜单上:读回菜单链 → 提(读卡在门上,放行才回)
+        view.hoverMoved(to: CGPoint(x: 10, y: 10))
+        gate.release()
+        await TestWaits.untilOnMain { log.last == true }
+        #expect(view.hoverChain?.topmostIsMenu == true)
+        // 挪回普通窗口:读到普通链 → 落回
+        gate.chain = normal
+        view.hoverMoved(to: CGPoint(x: 30, y: 30))
+        gate.release()
+        await TestWaits.untilOnMain { view.hoverChain == normal && log.last == false }
+        #expect(log.last == false)
+        // 再到菜单、然后指针挪出(读不到链):照旧落回
+        gate.chain = menu
+        view.hoverMoved(to: CGPoint(x: 40, y: 40))
+        gate.release()
+        await TestWaits.untilOnMain { log.last == true }
+        gate.chain = nil
+        view.hoverMoved(to: CGPoint(x: 50, y: 50))
+        gate.release()
+        await TestWaits.untilOnMain { view.hoverChain == nil && log.last == false }
+        // 清悬停(卸装填/换工具走它):再报一次 false 落回(幂等在 overlay,视图只管报)
+        view.clearHover()
+        #expect(log.last == false)
     }
 
     @Test("悬停:一次只挂一个读任务,读期间的移动只记最新点,回来接着读;换元素回默认层级,同一元素保持滚轮换过的层级")

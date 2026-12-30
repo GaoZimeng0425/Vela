@@ -29,6 +29,9 @@ final class PointingOverlayView: NSView {
     var pointingOwner: (() -> UInt64?)?
     /// 选择器悬停的读链口(ADR-0050):由 `PointingOverlay` 接线;状态与滚轮在 `PointingHovering.swift` 的扩展
     var hoverProbe: (@Sendable (CGPoint) -> ProbedChain?)?
+    /// 悬停读到 / 挪出菜单级窗口(ADR-0057 决定 1):overlay 据此把覆盖窗提到菜单之上或落回;
+    /// 清悬停也带 false 落回。由 `PointingOverlay` 接线
+    var onMenuRaised: ((Bool) -> Void)?
     /// 悬停状态:最新读到的链、链上选中的层级(滚轮换过算数)、在飞读任务的最新点
     var hoverChain: ProbedChain?
     var hoverLevel: Int?
@@ -98,8 +101,8 @@ final class PointingOverlayView: NSView {
             finishedLoops.append((owner, loop)) // 圈的轮廓留到这一批收尾,用户看得到自己圈了什么
         case .screenshot(let frame):
             finishedFrames.append((owner, frame)) // 截过的框留到这一批收尾,用户看得到自己截了哪块
-        case .pin, .select, .screenshotWindow:
-            break // 没有轮廓可留;记号由记号那步放
+        case .pin, .select, .selectBox, .screenshotWindow:
+            break // 没有轮廓可留;框选的记号按收到的元素各放一处(ADR-0057)
         }
         needsDisplay = true
         onGestureDone?(gesture)
@@ -111,10 +114,13 @@ final class PointingOverlayView: NSView {
         hoverMoved(to: PointingOverlay.screenPoint(fromAppKit: appKitPoint(of: event), primaryHeight: height))
     }
 
-    /// 滚轮:只在装填着选择器时接(覆盖窗装填着本来就接管鼠标;其余工具穿透,应用照常收到滚动)。
-    /// 触控板的惯性(momentumPhase)不计——免得一甩冲到顶(ADR-0050)
+    /// 滚轮:只在装填着选择器且没有一笔按着时接(覆盖窗装填着本来就接管鼠标;其余工具穿透,
+    /// 应用照常收到滚动;按住期间滚轮不参与——拖框手滑带滚轮不该把悬停层级换掉,ADR-0057)。
+    /// 触控板的惯性(momentumPhase)不计——免得一甩冲到顶(ADR-0050)。惯性判定用空集比较:
+    /// `momentumPhase` 的类型是 `NSEventPhase`,写成 `== .none` 会被解析成与 `Optional.none` 比较
+    /// 而恒为假(2026-12-30 插桩证实,惯性从此根本挡不住也放不进——ADR-0050 的隐性 bug,顺手修正)
     override func scrollWheel(with event: NSEvent) {
-        guard loadedTool?() == .selector, event.momentumPhase == .none else { return }
+        guard loadedTool?() == .selector, event.momentumPhase == [], !isPressing else { return }
         wheel(levelMovedBy: event.deltaY, precise: event.hasPreciseScrollingDeltas)
     }
 
@@ -136,7 +142,7 @@ final class PointingOverlayView: NSView {
         switch gesture {
         case .lasso(let loop): finishedLoops.removeAll { $0.points == loop }
         case .screenshot(let rect): finishedFrames.removeAll { $0.rect == rect }
-        case .pin, .select, .screenshotWindow: break // 没有轮廓可收
+        case .pin, .select, .selectBox, .screenshotWindow: break // 没有轮廓可收
         }
         needsDisplay = true
     }
@@ -174,8 +180,8 @@ final class PointingOverlayView: NSView {
         for frame in finishedFrames {
             rectOutline(frame.rect, alpha: InkAlpha.finishedLoop, width: Self.finishedWidth)
         }
-        if pressTool == .screenshot, let start = pressedAt, let last = stroke.last {
-            // 截图拖框:画的是按下点到最后一笔的矩形,不是笔迹
+        if pressTool == .screenshot || pressTool == .selector, let start = pressedAt, let last = stroke.last {
+            // 截图与选择器拖框(ADR-0057):画的是按下点到最后一笔的矩形,不是笔迹(同一支画法)
             rectOutline(PointingOverlay.frame(from: start, to: last), alpha: InkAlpha.inFlightStroke, width: Self.inFlightWidth)
         } else if stroke.count > 1 {
             strokeOutline(stroke, alpha: InkAlpha.inFlightStroke, width: Self.inFlightWidth, closed: false)
@@ -310,7 +316,7 @@ final class PointingOverlayView: NSView {
     private func drawMarkers() {
         guard !markers.isEmpty, let window, let height = primaryHeight?() else { return }
         for marker in markers.values.sorted(by: { $0.ordinal < $1.ordinal }) {
-            let appKit = PointingOverlay.appKitPoint(fromScreen: marker.gesture.anchor, primaryHeight: height)
+            let appKit = PointingOverlay.appKitPoint(fromScreen: marker.anchor ?? marker.gesture.anchor, primaryHeight: height)
             guard window.frame.contains(appKit) else { continue } // 别的屏的记号由那块屏的层画
             let base = window.convertFromScreen(NSRect(origin: appKit, size: .zero)).origin
             drawMarker(marker, at: convert(base, from: nil))

@@ -63,7 +63,9 @@ public struct ClickTool: AgentTool {
         let target: String
         var owner: pid_t?
         if let ref = nonEmpty(call.string("ref")) {
-            guard let handle = elements.element(for: ref) else { return staleRef(ref) }
+            // ADR-0057:解析 ref 走 operationalElement——钉住的句柄死了且带指纹时现场重找(唯一命中才改绑)
+            guard let handle = elements.operationalElement(for: ref) else { return staleRef(ref) }
+            let refound = handle.refoundByFingerprint ? "(按特征重找到)" : ""
             // 应用级的指向(ADR-0050 选择器)= 用户要在这个应用里干活:不能点,也别退到点屏幕中央
             if handle.role == "AXApplication" {
                 return ToolResult(effect: .rejected,
@@ -72,14 +74,14 @@ public struct ClickTool: AgentTool {
             // 语义通道:左键单击优先 AXPress / 聚焦(不动鼠标,不怕坐标偏;不经前台,不切)
             // 要了前台的不走语义通道:要的就是真鼠标
             if button == "left", count == 1, !wantForeground {
-                if handle.isTextInput, handle.focus() { return ToolResult(effect: .confirmed, detail: "已聚焦 \(ref) \(handle.summary)") }
+                if handle.isTextInput, handle.focus() { return ToolResult(effect: .confirmed, detail: "已聚焦 \(ref) \(handle.summary)\(refound)") }
                 if !handle.isTextInput {
                     switch handle.press() {
                     case .pressed:
-                        return ToolResult(effect: .delivered, detail: "已点击 \(ref) \(handle.summary)")
+                        return ToolResult(effect: .delivered, detail: "已点击 \(ref) \(handle.summary)\(refound)")
                     case .uncertain:
                         // 绝不补坐标点击:动作可能已入队,补一次就是双击
-                        return ToolResult(effect: .uncertain, detail: "已触发 \(ref) \(handle.summary)(应用响应慢,请看下一轮观察确认是否生效)")
+                        return ToolResult(effect: .uncertain, detail: "已触发 \(ref) \(handle.summary)\(refound)(应用响应慢,请看下一轮观察确认是否生效)")
                     case .unsupported:
                         break // 落到坐标点击
                     }
@@ -87,7 +89,7 @@ public struct ClickTool: AgentTool {
             }
             guard let frame = handle.currentFrame() else { return ToolResult(effect: .rejected, detail: "\(ref) 已不在屏幕上") }
             point = CGPoint(x: frame.midX, y: frame.midY)
-            target = "\(ref) \(handle.summary)"
+            target = "\(ref) \(handle.summary)\(refound)"
             owner = handle.ownerPID // 退回坐标点击:切到元素属主
         } else if let x = call.number("x"), let y = call.number("y") {
             point = CGPoint(x: x, y: y)

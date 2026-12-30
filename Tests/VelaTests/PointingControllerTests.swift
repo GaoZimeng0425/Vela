@@ -146,7 +146,7 @@ struct PointingControllerTests {
         case .pin(let point): ResolvedPointing(target: PointedElement(ref: "e1", role: "AXButton", label: "删除", appName: "备忘录"), point: point)
         case .select(let point, _): ResolvedPointing(target: PointedElement(ref: "e9", role: "AXWindow", label: "未命名", appName: "备忘录"), point: point)
         case .lasso(let loop): ResolvedPointing(target: nil, point: LassoSampling.centroid(of: loop) ?? .zero)
-        case .screenshot, .screenshotWindow: ResolvedPointing(target: nil, point: gesture.anchor)
+        case .selectBox, .screenshot, .screenshotWindow: ResolvedPointing(target: nil, point: gesture.anchor)
         }
     }
 
@@ -178,6 +178,104 @@ struct PointingControllerTests {
         #expect(reported.last?.target == nil && probes.begun == [1]) // 没认出兜底;代号不再登记第二次
         let inputs = await controller.finish(owner: 1)
         #expect(inputs.count == 2 && inputs.first?.point == at)
+    }
+
+    // MARK: - 框选多选(ADR-0057 决定 2)
+
+    /// 框选解析替身:按排序返回 N 处(锚在各元素框右下角,与 pinElements 的产物同形)
+    private static func boxResolved(_ targets: [ResolvedTarget]) -> @Sendable (PointingGesture) async -> ResolvedPointing {
+        { gesture in
+            guard case .selectBox = gesture else { return await Self.resolved(gesture) }
+            return ResolvedPointing(targets: targets)
+        }
+    }
+
+    @Test("框选:一个手势钉 N 处、序号连号按排序;每处一条「用户指了」输入与一根记号(锚各元素右下角);在途不占序号不放占位;做完不卸装填")
+    func selectBoxPinsManyInOrder() async {
+        let first = PointedElement(ref: "e1", role: "AXButton", label: "删除", appName: "备忘录")
+        let second = PointedElement(ref: "e2", role: "AXButton", label: "发送", appName: "备忘录")
+        let anchors = [CGPoint(x: 130, y: 32), CGPoint(x: 250, y: 32)]
+        let surface = Surface()
+        let probes = Probes()
+        let controller = make(surface, Keys(), probes: probes,
+                              resolve: Self.boxResolved([
+                                  ResolvedTarget(element: first, anchor: anchors[0]),
+                                  ResolvedTarget(element: second, anchor: anchors[1]),
+                              ]))
+        var reported: [(ordinal: Int, input: PointingInput)] = []
+        controller.onPointed = { _, ordinal, input in reported.append((ordinal, input)) }
+        await controller.begin(.voice(owner: 1))
+        surface.onToolbarTap?(.selector)
+        surface.onGestureBegan?()
+        surface.onGesture?(.selectBox(CGRect(x: 10, y: 10, width: 260, height: 40)))
+        await TestWaits.untilOnMain { reported.count == 2 }
+        // 在途时不放占位记号;落定一次放两处,序号连号(1、2),记号锚各元素右下角不叠在一处
+        #expect(surface.markerLog.map(\.ordinal) == [1, 2])
+        #expect(surface.markerLog.map(\.anchor) == anchors)
+        #expect(surface.markerLog.map { $0.target?.ref } == ["e1", "e2"])
+        #expect(reported.map(\.ordinal) == [1, 2])
+        #expect(reported.map { $0.input.point } == anchors) // 每处的输入点 = 它的锚
+        #expect(reported.map { $0.input.target?.ref } == ["e1", "e2"])
+        #expect(probes.begun == [1]) // 框选查元素:第一处之前登记一次
+        #expect(surface.loadedLog.last == "loaded=1") // 做完不卸装填
+        let inputs = await controller.finish(owner: 1)
+        #expect(inputs.map { $0.target?.ref } == ["e1", "e2"])
+        #expect(inputs.allSatisfy { $0.tool == .selector && $0.region == nil })
+        #expect(inputs.allSatisfy { $0.imageJPEG == nil })
+    }
+
+    @Test("框选一个都没收到:一条 target = nil 的输入(落点框中心),渲染沿用「没认出元素」行,记号一处")
+    func selectBoxEmptyFallsBackToOne() async {
+        let box = CGRect(x: 10, y: 10, width: 260, height: 40)
+        let surface = Surface()
+        let controller = make(surface, Keys(), resolve: Self.boxResolved([
+            ResolvedTarget(element: nil, anchor: CGPoint(x: box.midX, y: box.midY)),
+        ]))
+        var reported: [PointingInput] = []
+        controller.onPointed = { _, _, input in reported.append(input) }
+        await controller.begin(.draft(owner: 1))
+        surface.onToolbarTap?(.selector)
+        surface.onGestureBegan?()
+        surface.onGesture?(.selectBox(box))
+        await TestWaits.untilOnMain { reported.count == 1 }
+        #expect(reported.first?.target == nil && reported.first?.point == CGPoint(x: 140, y: 30))
+        #expect(surface.markerLog.map(\.ordinal) == [1]) // 一处记号
+        let inputs = await controller.finish(owner: 1)
+        #expect(inputs.count == 1 && inputs.first?.target == nil)
+        // 渲染零改动:没认出的行照旧
+        let line = PointingMessage.render(transcript: "试试", pointed: inputs)
+        #expect(line.contains("没认出元素 @(140,30)"))
+    }
+
+    @Test("框选的两批序号接着连号;框选与点选混批:点选占位记号照旧、序号不撞")
+    func selectBoxOrdinalsContinueAcrossGestures() async {
+        let first = PointedElement(ref: "e1", role: "AXButton", label: "甲", appName: "备忘录")
+        let second = PointedElement(ref: "e2", role: "AXButton", label: "乙", appName: "备忘录")
+        let surface = Surface()
+        let controller = make(surface, Keys()) { gesture in
+            switch gesture {
+            case .selectBox:
+                return ResolvedPointing(targets: [ResolvedTarget(element: first, anchor: CGPoint(x: 50, y: 20)),
+                                                  ResolvedTarget(element: second, anchor: CGPoint(x: 90, y: 20))])
+            case .select(let point, _):
+                return ResolvedPointing(target: PointedElement(ref: "e3", role: "AXButton", label: "丙", appName: "备忘录"), point: point)
+            default:
+                return await Self.resolved(gesture)
+            }
+        }
+        var ordinals: [Int] = []
+        controller.onPointed = { _, ordinal, _ in ordinals.append(ordinal) }
+        await controller.begin(.voice(owner: 1))
+        surface.onToolbarTap?(.selector)
+        surface.onGestureBegan?()
+        surface.onGesture?(.selectBox(CGRect(x: 0, y: 0, width: 100, height: 40)))
+        await TestWaits.untilOnMain { ordinals.count == 2 }
+        surface.onGestureBegan?()
+        surface.onGesture?(.select(point: CGPoint(x: 10, y: 60), level: 0)) // 混批:点选接着框选
+        await TestWaits.untilOnMain { ordinals.count == 3 }
+        #expect(ordinals == [1, 2, 3]) // 连号不撞:框选两处 1、2,点选 3(占位记号 3 同号换掉)
+        #expect(surface.markerLog.map(\.ordinal) == [1, 2, 3, 3]) // 点选在途的占位 3,落定同号换上
+        _ = await controller.finish(owner: 1)
     }
 
     @Test("开批:工具栏按选项浮、工具键跟 enablesToolKeys 走,没装填。交出:卸下、作废手势、收起、停用;没指点就交空的")
@@ -774,15 +872,15 @@ struct PointingControllerTests {
         // 拖矩形:取那一块,锚点是右下角
         let drag = await PointingResolving.resolveScreenshot(
             .screenshot(region), windowBounds: { _ in nil }, displayFrame: { _ in nil }, capture: capture)
-        #expect(drag.region == region && drag.imageJPEG == jpeg && drag.target == nil)
-        #expect(drag.point == CGPoint(x: region.maxX, y: region.maxY))
+        #expect(drag.region == region && drag.imageJPEG == jpeg && drag.targets.first?.element == nil)
+        #expect(drag.targets.first?.anchor == CGPoint(x: region.maxX, y: region.maxY))
         #expect(await seen.last == region)
         // 单击点下窗口:取整窗
         let tap = await PointingResolving.resolveScreenshot(
             .screenshotWindow(CGPoint(x: 100, y: 100)), windowBounds: { _ in windowFrame },
             displayFrame: { _ in wholeScreen }, capture: capture)
         #expect(tap.region == windowFrame && tap.imageJPEG == jpeg)
-        #expect(tap.point == CGPoint(x: 100, y: 100)) // 点窗口的锚点还是那一点
+        #expect(tap.targets.first?.anchor == CGPoint(x: 100, y: 100)) // 点窗口的锚点还是那一点
         #expect(await seen.last == windowFrame)
         // 点不到窗口:取整屏(显示器帧)
         let miss = await PointingResolving.resolveScreenshot(
@@ -797,7 +895,7 @@ struct PointingControllerTests {
         let nothing = await PointingResolving.resolveScreenshot(
             .screenshotWindow(CGPoint(x: 100, y: 100)), windowBounds: { _ in nil },
             displayFrame: { _ in nil }, capture: capture)
-        #expect(nothing.region == nil && nothing.imageJPEG == nil && nothing.point == CGPoint(x: 100, y: 100))
+        #expect(nothing.region == nil && nothing.imageJPEG == nil && nothing.targets.first?.anchor == CGPoint(x: 100, y: 100))
     }
 
     // MARK: - 圈选只取图(ADR-0049 第三轮真机反馈)
@@ -811,22 +909,22 @@ struct PointingControllerTests {
             return self.jpeg
         })
         #expect(await seen.last == CGRect(x: 0, y: 0, width: 300, height: 200)) // 外接矩形原样
-        #expect(cropped.target == nil && cropped.region == CGRect(x: 0, y: 0, width: 300, height: 200))
+        #expect(cropped.targets.first?.element == nil && cropped.region == CGRect(x: 0, y: 0, width: 300, height: 200))
         #expect(cropped.imageJPEG == jpeg)
-        #expect(cropped.point == CGPoint(x: 150, y: 100)) // 环的重心
+        #expect(cropped.targets.first?.anchor == CGPoint(x: 150, y: 100)) // 环的重心
         // 太小的圈:撑到 64 点见方再截(重心是环各点的平均)
         let tiny = [CGPoint(x: 100, y: 100), CGPoint(x: 110, y: 100), CGPoint(x: 110, y: 110), CGPoint(x: 100, y: 110)]
         let grown = await PointingResolving.resolveLassoCrop(tiny, capture: { _ in self.jpeg })
         #expect(grown.region == CGRect(x: 105 - 32, y: 105 - 32, width: 64, height: 64))
-        #expect(grown.point == CGPoint(x: 105, y: 105))
+        #expect(grown.targets.first?.anchor == CGPoint(x: 105, y: 105))
     }
 
     @Test("圈选截不出图(capture 返回 nil):带范围不带图,不崩;空笔画只有重心")
     func resolveLassoCropWithoutImage() async {
         let loop = [CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 0), CGPoint(x: 100, y: 100), CGPoint(x: 0, y: 100)]
         let failed = await PointingResolving.resolveLassoCrop(loop, capture: { _ in nil })
-        #expect(failed.target == nil && failed.region == CGRect(x: 0, y: 0, width: 100, height: 100))
-        #expect(failed.imageJPEG == nil && failed.point == CGPoint(x: 50, y: 50))
+        #expect(failed.targets.first?.element == nil && failed.region == CGRect(x: 0, y: 0, width: 100, height: 100))
+        #expect(failed.imageJPEG == nil && failed.targets.first?.anchor == CGPoint(x: 50, y: 50))
         let empty = await PointingResolving.resolveLassoCrop([], capture: { _ in self.jpeg })
         #expect(empty.region == nil && empty.imageJPEG == nil)
     }

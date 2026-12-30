@@ -32,6 +32,10 @@ extension AXSnapshotter {
 
     // MARK: 选择器(ADR-0050)
 
+    /// 框选一批最多钉几处(ADR-0057 决定 2):对齐旧圈选取点投票的记忆数字与「记号 + 「用户指了」行」
+    /// 的可读性,也是按特征重找等成本的护栏;连点式指向不设限
+    static let boxSelectionLimit = 9
+
     /// 屏幕点 → 指针下的节点链(最深在前,末位是应用根;默认层级 = 原爬级规则会选的那级)。
     /// 悬停用:同步 AX IPC,须在后台线程调用;超预算、命中窗口/应用本体(爬不出控件)→ nil,
     /// 这一次不高亮、不报错(Loupe 同款:读不到就当那个应用没响应)
@@ -53,17 +57,65 @@ extension AXSnapshotter {
         else { return nil }
         return pin(element: found.nodes[level], pid: found.pid,
                    role: found.chain.roles[level], label: found.chain.labels[level],
-                   appName: found.chain.appName, generation: generation, until: deadline)
+                   appName: found.chain.appName, generation: generation, until: deadline,
+                   pathRoles: Array(found.chain.roles[0...level].reversed()))
+    }
+
+    /// 选择器的拖框多选(ADR-0057 决定 2):在按下点现读一条链(与悬停同口,含菜单放宽)拿到窗口节点,
+    /// 对该窗口做一次带预算的树遍历(复用 `SnapshotBuilder.build` 的全套护栏),收「与框相交且中心在框内」
+    /// 的可操作元素,按 (minY, minX) 排序(从上到下、从左到右)截前 9 个,逐个钉(批号守卫照旧)。
+    /// 返回各处钉住的元素与它的记号锚点(元素框右下角,胶囊不盖元素);一个都没收到 → 空数组。
+    /// 同步 AX IPC,须在后台线程调用
+    public func pinElements(
+        in box: CGRect, generation: UInt64, budget: Duration = .milliseconds(250)
+    ) -> [(element: PointedElement, anchor: CGPoint)] {
+        let deadline = ContinuousClock.now.advanced(by: budget)
+        let expired = { ContinuousClock.now > deadline }
+        // 按下点现读一条链(与悬停同口):拿 pid、应用名与遍历根(链里从深到浅的第一个窗口;
+        // 菜单链没有窗口级,退到菜单或应用根)
+        guard let found = probeChainElements(at: box.origin, expired: expired) else { return [] }
+        let roles = found.chain.roles
+        let root = zip(found.nodes, roles).first { $1 == "AXWindow" }?.0
+            ?? zip(found.nodes, roles).first { $1 == "AXMenu" || $1 == "AXMenuBar" }?.0
+            ?? found.nodes.last
+        guard let windowNode = root, !expired() else { return [] }
+        // 带预算的树遍历(与快照同一套护栏:节点/深度/子上限/环检测;ref 不用真号,本地假号足够)
+        let result = builder.build(
+            root: windowNode, reader: reader,
+            shouldStop: expired,
+            identity: { Int(bitPattern: CFHash($0)) })
+        // 框内可操作元素:与框相交且中心在框内,按阅读顺序排,截前 9 个,逐个钉
+        var pinned: [(element: PointedElement, anchor: CGPoint)] = []
+        for element in Self.boxCaught(result.elements, in: box) {
+            guard let node = result.handles[element.ref] else { continue }
+            guard let target = pin(element: node, pid: found.pid, role: element.role, label: element.label,
+                                   appName: found.chain.appName, generation: generation, until: deadline)
+            else { continue } // 批号无效等:这一处钉不上,按没收到算
+            pinned.append((element: target, anchor: CGPoint(x: element.frame.maxX, y: element.frame.maxY)))
+        }
+        return pinned
+    }
+
+    /// 框内收什么(纯函数,单测直接打):与框相交且中心在框内的元素,按 (minY, minX) 排
+    /// (从上到下、从左到右),截前 `boxSelectionLimit` 个
+    static func boxCaught(_ elements: [AXSnapshot.Element], in box: CGRect) -> [AXSnapshot.Element] {
+        Array(elements
+            .filter { box.intersects($0.frame) && box.contains($0.center) }
+            .sorted { ($0.frame.minY, $0.frame.minX) < ($1.frame.minY, $1.frame.minX) }
+            .prefix(boxSelectionLimit))
     }
 
     /// 取链的真身:窗口清单找 pid → hit-test 取最深节点 → 沿父链读到应用根。
+    /// 只服务选择器(ADR-0057 决定 1):取链放宽到菜单级(`allowMenu`),链带回「最上层是菜单」的
+    /// 标记,悬停读回时据此提/落覆盖窗层级;坐标点击等其余调用方的守卫原样保留。
     /// 返回节点本体(钉任意层级要用)与链信息、pid
     private func probeChainElements(
         at point: CGPoint, expired: @escaping () -> Bool
     ) -> (nodes: [AXUIElement], chain: ProbedChain, pid: pid_t)? {
-        guard let pid = LivePointHitTest.topmostForeignPID(at: point), !expired(),
+        guard let pid = LivePointHitTest.topmostForeignPID(at: point, allowMenu: true), !expired(),
               let hit = LivePointHitTest.element(at: point, pid: pid)
         else { return nil }
+        let isMenu = LivePointHitTest.topmostIsMenuWindow(at: point)
         let reader = LivePointReader(expired: expired)
         guard let found = PointResolver.chain(
             from: hit,
@@ -77,7 +129,8 @@ extension AXSnapshotter {
                 return reader.role(app) == "AXApplication" ? app : nil
             },
             same: { CFEqual($0, $1) },
-            shouldStop: expired)
+            shouldStop: expired,
+            topmostIsMenu: isMenu)
         else { return nil }
         return (nodes: found.nodes, chain: found.chain, pid: pid)
     }
@@ -100,9 +153,15 @@ extension AXSnapshotter {
     }
 
     /// 钉任意一个节点(ADR-0050 选择器放宽:原图钉只收 hit-test 的结果,机制本就对任意节点可用)。
-    /// internal 是给「钉链上某级」的测试口;批号守卫照旧:没登记的批钉不了
+    /// internal 是给「钉链上某级」的测试口;批号守卫照旧:没登记的批钉不了。
+    /// 钉的时候存指纹(ADR-0057 决定 3):对钉住的节点单读一次 kAXIdentifierAttribute(一次 IPC,锁外读,
+    /// 不拖长快照遍历期间的锁);菜单角色不存指纹不重找(瞬态,菜单收起就该报失效)
     func pin(element: AXUIElement, pid: pid_t, role: String, label: String, appName: String,
-             generation: UInt64, until deadline: ContinuousClock.Instant) -> PointedElement? {
+             generation: UInt64, until deadline: ContinuousClock.Instant, pathRoles: [String] = []) -> PointedElement? {
+        let fingerprint: ElementFingerprint? = ElementFingerprint.isMenuRole(role)
+            ? nil
+            : ElementFingerprint(role: role, identifier: Self.copyString(element, kAXIdentifierAttribute),
+                                 label: label, pathRoles: pathRoles)
         // 快照遍历期间持锁(最长墙钟预算):等锁也计入指点预算,等不到按无结果处理
         guard lock.lock(before: Date().addingTimeInterval(Self.seconds(until: deadline))) else { return nil }
         defer { lock.unlock() }
@@ -115,9 +174,10 @@ extension AXSnapshotter {
                 summary: AXSnapshot.Element.displayText(role: role, label: label, appName: appName),
                 isTextInput: SnapshotBuilder.textInputRoles.contains(role),
                 role: role, label: label),
-            role: role, label: label)
+            role: role, label: label, fingerprint: fingerprint)
         pinnedTable.pin(ref: ref, owner: generation, brief: brief)
         table[ref] = brief.handle // 立即可用,不等下一次快照
+        _ = refindFailures.remove(ref) // 重钉(同 ref 再钉):负缓存清掉,再失效可以再找
         return PointedElement(ref: ref, role: role, label: label, appName: appName)
     }
 
@@ -136,11 +196,102 @@ extension AXSnapshotter {
             for (ref, brief) in dropped {
                 if !lastCapturedRefs.contains(ref) { table.removeValue(forKey: ref) }
                 refs.unpin(of: brief.handle.element)
+                _ = refindFailures.remove(ref) // 解钉:负缓存一并清(ADR-0057)
             }
             if pinnedTable.isEmpty, liveGenerations.isEmpty {
                 for ref in searched.keys where !lastCapturedRefs.contains(ref) { table.removeValue(forKey: ref) }
                 searched = [:]
             }
         }
+    }
+
+    // MARK: ref 失效按特征重找(ADR-0057 决定 3)
+
+    /// 重找的墙钟预算:一次性兜底,比悬停的 250ms 宽、比观察的 600ms 紧
+    static let refindBudget: Duration = .milliseconds(500)
+
+    /// 用 ref 拿「还能操作的」元素(ADR-0057 决定 3;`ElementResolving` 的覆盖)。
+    /// 快路径零额外开销:非钉住的 ref(快照、find_control)与没存指纹的钉住(菜单角色)原样返回;
+    /// 钉住的句柄活着(实时 frame 读得出)也原样返回。句柄死了且带指纹 → 现场重找(属主应用的焦点窗口,
+    /// DFS 带路径角色),唯一过线才改绑;失败一次记负缓存,不再反复烧预算。
+    /// 同步 AX IPC(判活一次 frame 读、重找一次 DFS),须在后台线程调用
+    public func operationalElement(for ref: String) -> (any UIElementHandle)? {
+        guard let handle: AXElementHandle = lock.withLock({ table[ref] }) else { return nil }
+        guard let entry = lock.withLock({ pinnedTable.entries[ref] }), let fingerprint = entry.brief.fingerprint
+        else { return handle }
+        guard handle.currentFrame() == nil else { return handle } // 活着:原样返回
+        guard !lock.withLock({ refindFailures.contains(ref) }) else { return handle } // 失败过:照旧报失效
+        guard let rebound = refindByFingerprint(ref: ref, fingerprint: fingerprint, pid: handle.pid)
+        else { return handle }
+        return rebound
+    }
+
+    /// 按指纹重找:焦点窗口树上 DFS,角色与钉住指纹相同的节点逐个打分,唯一过线的那个改绑
+    /// (钉表与表的句柄同换,摘要沿用第一次的,与「同 ref 再钉」同口径);不过线或不唯一 → nil 并记负缓存。
+    /// 同步 AX IPC,须在后台线程调用
+    private func refindByFingerprint(ref: String, fingerprint: ElementFingerprint, pid: pid_t) -> AXElementHandle? {
+        guard !FrontmostApp.isSelf(pid), let window = focusedWindow(pid) else {
+            lock.withLock { _ = refindFailures.insert(ref) }
+            return nil
+        }
+        let deadline = ContinuousClock.now.advanced(by: Self.refindBudget)
+        var nodes: [AXUIElement] = []
+        var scores: [Int?] = []
+        var stack: [(node: AXUIElement, depth: Int, path: [String])] = [(window, 0, [])]
+        var seen = Set<Int>()
+        while let (node, depth, path) = stack.popLast() {
+            guard ContinuousClock.now < deadline else { break } // 预算到收手:已读的照样打分
+            if !seen.insert(Int(bitPattern: CFHash(node))).inserted { continue } // 环/共享子树
+            guard depth <= builder.maxDepth else { continue }
+            let (info, children) = reader.read(node)
+            let pathRoles = info.role.isEmpty ? path : path + [info.role]
+            if info.role == fingerprint.role {
+                nodes.append(node)
+                scores.append(ElementFingerprint.matchScore(
+                    fingerprint, candidateRole: info.role, candidateIdentifier: info.identifier,
+                    candidateLabels: Self.candidateLabels(from: info), candidatePathRoles: pathRoles))
+            }
+            stack.append(contentsOf: children.prefix(builder.childCap).reversed()
+                .map { ($0, depth + 1, pathRoles) })
+        }
+        guard let winner = ElementFingerprint.bindingIndex(of: scores), nodes.indices.contains(winner)
+        else {
+            lock.withLock { _ = refindFailures.insert(ref) }
+            return nil
+        }
+        let found = nodes[winner]
+        // 改绑:钉表与表的句柄同换(摘要沿用第一次的);重找期间钉已解走 → 按失败收场
+        let rebound = lock.withLock { () -> AXElementHandle? in
+            guard let entry = pinnedTable.entries[ref] else { return nil }
+            let old = entry.brief.handle
+            let handle = AXElementHandle(
+                element: found, pid: pid, summary: old.summary, isTextInput: old.isTextInput,
+                role: old.role, label: old.label, refoundByFingerprint: true)
+            _ = pinnedTable.rebind(ref: ref, handle: handle)
+            table[ref] = handle
+            return handle
+        }
+        if rebound == nil { lock.withLock { _ = refindFailures.insert(ref) } }
+        return rebound
+    }
+
+    /// 候选节点的全部标签口径(ADR-0057):钉的路径不同、标签口径不同——链钉是 PointLabel 口径
+    /// (title → desc → 值级角色的 value → placeholder,折行截 60),框选钉是元素表口径
+    /// (title → desc → placeholder,截 80)。同一次 DFS 读都拿得到,零额外 IPC
+    static func candidateLabels(from info: AXNodeInfo) -> [String] {
+        var pointTexts: [String] = []
+        for attribute in PointNodeInfo.labelAttributes(forRole: info.role) {
+            switch attribute {
+            case kAXTitleAttribute: pointTexts.append(info.title)
+            case kAXDescriptionAttribute: pointTexts.append(info.desc)
+            case kAXValueAttribute: pointTexts.append(info.value)
+            case kAXPlaceholderValueAttribute: pointTexts.append(info.placeholder)
+            default: break
+            }
+        }
+        let isTextInput = SnapshotBuilder.textInputRoles.contains(info.role)
+        let tableLabel = String(([info.title, info.desc, info.placeholder].first { !$0.isEmpty }
+                ?? (isTextInput ? "" : String(info.value.prefix(40)))).prefix(80))
+        return Set([PointLabel.first(of: pointTexts), tableLabel]).filter { !$0.isEmpty }
     }
 }
