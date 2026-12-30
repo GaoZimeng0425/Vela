@@ -82,7 +82,7 @@
 
 **右键**:整条消息可右键,菜单是系统菜单,第一批里只有「复制」。选中文字时右键照旧是系统的编辑菜单。
 
-**复制什么**:回复是 Markdown 原文(纯文本口味)加富文本口味,一起放进剪贴板——贴到备忘录、邮件里带格式,贴到终端、编辑器里是 Markdown 原文。富文本由 swift-markdown 的语法树转(标题、强调、行内代码、代码块、列表、引用、链接;表格按制表符分列),不引新依赖、不走网页引擎。用户的话只有原话纯文本;代码块只有代码本身,不带 ```。剪贴板只由用户点的那一下写,与主 Agent 打字时「写了再还原」的那套(`Sources/ComputerUse/Injection/Pasteboard.swift`)无关。
+**复制什么**:回复是 Markdown 原文(纯文本口味)加富文本口味,一起放进剪贴板——贴到备忘录、邮件里带格式,贴到终端、编辑器里是 Markdown 原文。富文本由 cmark 的语法树转(标题、强调、行内代码、代码块、列表、引用、链接;表格按制表符分列),不引新依赖、不走网页引擎:cmark 就是 swift-markdown-ui 屏上渲染用的解析器(它的依赖图里没有 apple/swift-markdown),`Package.swift` 只把这个已在依赖图里的库写成显式依赖,`Package.resolved` 不动。用户的话只有原话纯文本;代码块只有代码本身,不带 ```。剪贴板只由用户点的那一下写,与主 Agent 打字时「写了再还原」的那套(`Sources/ComputerUse/Injection/Pasteboard.swift`)无关。
 
 **剪贴板怎么写**:写的那一步抽成一个可换的闭包,默认写 `NSPasteboard.general`;测试换成年表的,不碰用户真的剪贴板。
 
@@ -117,3 +117,17 @@
 7. 字面量扫描测试照旧绿:颜色只从 `SurfaceColors` 取,字号、圆角只从 `DesignTokens` 取。
 
 上屏的样子由用户看:靠系统合成的改动先在分支上装机给他看(本机没法替他上屏核对)。
+
+## 实施记录:第一批(2026-12-30)
+
+分支 `feature/message-copy`,提交 d1633a37。新文件 `Sources/Vela/Chat/MessageCopy.swift`(剪贴板写入、什么时候给动作、复制的内容、Markdown 转富文本、复制按钮)与 `Tests/VelaTests/MessageCopyTests.swift`;`ChatView.swift`、`UserMessageRow.swift`、`MessageFootnote.swift`、`MessageFootnoteTests.swift` 接线与改来源;`Package.swift` 把 cmark 写成显式依赖。
+
+测试:新套件 7 条(两种口味的内容与字形、用户的话只有纯文本、写剪贴板的一步可换、什么时候出动作、常显落在最后一条写完的话上、「手机」标记与「语音」同款同行高、读屏里复制按钮单独一项);`MessageFootnoteTests`、`DesignLiteralScanTests`、`AppearanceSnapshotTests` 照旧绿。「什么时候出动作」与「用户的话只有纯文本」两条做过变异验证(改坏一行、亲眼看红、对称还原)。动了 `Package.swift`,这一批的门禁跑全量测试。
+
+写的时候定下的三处:
+
+- 悬停的热区是整行宽,连对侧 44pt 的空当也算:指针从气泡挪向按钮的路上按钮不消失。
+- 代码块上的复制按钮在读屏里仍并进消息那一项,没有单独成项(要单独成项得连消息的读屏结构一起动,留到以后)。
+- 行内 HTML 与 HTML 块不进剪贴板。
+
+上屏没核、由用户看的:右键选中文字时系统的编辑菜单优先;代码块上的按钮在深浅两种外观下清不清楚;贴进备忘录、邮件后的排版。
