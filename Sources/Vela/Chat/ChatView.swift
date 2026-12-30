@@ -195,11 +195,15 @@ struct ChatView: View {
             toolRow(message, text).id(message.id)
         } else {
             ChatRow(kind: message.kind, mark: message.mark, time: message.time, isDraft: message.id == feed.draftID,
-                    attachments: attachments(of: message))
+                    attachments: attachments(of: message),
+                    actions: MessageActions.forRow(message, isPinned: message.id == pinnedID))
                 .modifier(SentEntranceEffect(entrance: scrollScratch.glide.entrance, messageID: message.id))
                 .id(message.id)
         }
     }
+
+    /// 列表里最后一条写完的话(带时刻的那条):它的复制常显,其余悬停才出(ADR-0059 第一批)
+    private var pinnedID: Int? { MessageActions.pinnedID(in: feed.messages, draftID: feed.draftID) }
 
     private func attachments(of message: ChatFeed.Message) -> [MessageAttachmentDisplay] {
         message.attachments.enumerated().map { index, attachment in
@@ -467,7 +471,7 @@ enum ChatStyle {
         .heading2 { ReplyHeading(label: $0.label, size: .em(1.5)) }
         .heading6 { ReplyHeading(label: $0.label, size: .em(0.85), tint: SurfaceColors.secondaryText, ruled: false) }
         .blockquote { ReplyQuote(label: $0.label) }
-        .codeBlock { ReplyCodeBlock(label: $0.label) }
+        .codeBlock { ReplyCodeBlock(label: $0.label, content: $0.content) }
         .table { ReplyTable(label: $0.label) }
         .taskListMarker { ReplyTaskMarker(isCompleted: $0.isCompleted) }
         .thematicBreak { ReplyRule() }
@@ -528,9 +532,14 @@ private struct ReplyQuote: View {
     }
 }
 
-/// 回复里的代码块:圆角浅底,长了横向滚动
+/// 回复里的代码块:圆角浅底,长了横向滚动。停到块上时右上角浮出一枚复制,只复制代码本身
+/// (不带 ```;ADR-0059 第一批)
 private struct ReplyCodeBlock: View {
     let label: CodeBlockConfiguration.Label
+    /// 代码原文,复制按钮只复制它
+    var content: String
+    /// 停到块上:复制按钮才浮出。状态记在块自己的视图里
+    @State private var hovering = false
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -547,6 +556,15 @@ private struct ReplyCodeBlock: View {
         .background(SurfaceColors.fillHover) // 比气泡底(fill)再实一档,才看得出是独立的一块
         .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous))
         .markdownMargin(top: 0, bottom: 16)
+        .overlay(alignment: .topTrailing) {
+            if hovering {
+                CodeBlockCopyButton(code: content)
+                    .padding(DesignTokens.Spacing.xs)
+                    .transition(.opacity)
+            }
+        }
+        .microInteractionAnimation(value: hovering)
+        .onHover { hovering = $0 }
     }
 }
 
@@ -637,11 +655,18 @@ struct ChatRow: View {
     var days: DayClock = .shared
     /// 用户这句话带的附件,排在气泡上方
     var attachments: [MessageAttachmentDisplay] = []
+    /// 这条消息的动作(第一批只有复制,ADR-0059);别的行不给
+    var actions: MessageActions?
+
+    /// 鼠标停在这条消息上(整行都算):动作才亮。状态记在这一行自己的视图里,不进 ChatView 的状态
+    @State private var hovering = false
+    /// 附注那一行的宽:复制按钮挂在时间之后隔 8pt,量出来才知道挂在哪儿
+    @State private var footnoteWidth: CGFloat = 0
 
     var body: some View {
         switch kind {
         case .user(let text, let source):
-            UserMessageRow(text: text, source: source, attachments: attachments, mark: mark, time: time, days: days)
+            UserMessageRow(text: text, source: source, attachments: attachments, mark: mark, time: time, days: days, actions: actions)
         case .assistant(let text) where isDraft:
             assistantBubble(
                 Text(text)
@@ -697,6 +722,18 @@ struct ChatRow: View {
         }
     }
 
+    /// 复制按钮此刻亮不亮:给了动作,而且悬停着或常显(最后一条写完的)。正在写的回复没有
+    private var showsActions: Bool {
+        guard let actions, !isDraft, time != nil else { return false }
+        return actions.pinned || hovering
+    }
+
+    /// 复制整条消息:回复是 Markdown 原文加富文本两种口味,一起放进剪贴板(ADR-0059 第一批)
+    private func copyMessage() {
+        guard let actions, let payload = MessageCopy.payload(for: kind) else { return }
+        actions.write(payload.plain, payload.rich)
+    }
+
     /// 助手一侧的气泡:靠左,内容短就贴着内容,长了最宽到给对侧留出空当为止;时间在下面靠左,没写完先占着位置
     private func assistantBubble(_ content: some View) -> some View {
         HStack(alignment: .top, spacing: 0) {
@@ -709,11 +746,27 @@ struct ChatRow: View {
                     MessageFootnote.placeholder
                 } else if time != nil {
                     MessageFootnote(time: time, days: days)
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { footnoteWidth = $0 }
                 }
             }
             Spacer(minLength: ChatStyle.sideGap)
         }
         .accessibilityElement(children: .combine)
+        // 复制按钮挂在「念成一项」的范围外(overlay 在 combine 之后接,不属于里面):读屏把它单独挪到、单独按,
+        // 不并进消息里。按钮叠在行的外侧、时间之后隔 8pt,上下各超出约 3 点,出与不出这一行的高度不变
+        .overlay(alignment: .bottomLeading) {
+            if showsActions {
+                CopyActionButton { copyMessage() }
+                    .offset(x: footnoteWidth + DesignTokens.Spacing.sm, y: MessageActions.overhang)
+            }
+        }
+        .onHover { hovering = $0 }
+        // 右键整条消息出系统菜单,里面是同一组动作;选中文字时照旧是系统的编辑菜单
+        .contextMenu {
+            if actions != nil {
+                Button { copyMessage() } label: { Label("复制", systemImage: "doc.on.doc") }
+            }
+        }
     }
 }
 

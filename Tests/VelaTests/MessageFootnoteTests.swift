@@ -78,7 +78,7 @@ struct MessageFootnoteTests {
         let plain = height(row(.user("整理桌面", .text)))
         #expect(plain > height(row(.user("整理桌面", .text), time: nil)) + 10)
         for mark in [Mark.pending, .unprocessed, .unsent, nil] {
-            for source in [ChatFeed.Source.voice, .text] {
+            for source in [ChatFeed.Source.voice, .phone, .text] {
                 for daysAgo in [0.0, 1, 2, 400] {
                     #expect(height(row(.user("整理桌面", source), mark: mark, time: Self.afternoon.addingTimeInterval(-daysAgo * 86_400))) == plain,
                             "\(String(describing: mark)) \(source) \(daysAgo) 天前")
@@ -98,7 +98,7 @@ struct MessageFootnoteTests {
             #expect(edge.contrast >= 4.5, "\(source) \(String(describing: mark)):右边 7 点里没有字,\(edge.contrast)")
         }
         // 两个字的宽加上图标,不会比这还窄
-        let extra = width(MessageFootnote(isVoice: true, time: Self.afternoon, days: days)) - width(MessageFootnote(time: Self.afternoon, days: days))
+        let extra = width(MessageFootnote(source: .voice, time: Self.afternoon, days: days)) - width(MessageFootnote(time: Self.afternoon, days: days))
         let word = width(Text("语音").font(DesignTokens.Typography.caption))
         let icon = width(Text(Image(systemName: "mic.fill")).font(DesignTokens.Typography.caption))
         #expect(extra > word + icon)
