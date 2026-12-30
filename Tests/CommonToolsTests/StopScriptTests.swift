@@ -57,7 +57,8 @@ struct StopScriptTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let pids = folder.appendingPathComponent("pids")
         let go = folder.appendingPathComponent("go")
-        let jobs = ScriptJobs(runner: ShellScriptRunner(shell: "/bin/zsh", home: folder))
+        let sandbox = ScriptSandbox(home: folder, temporary: [ScriptSandbox.canonicalPath(of: folder.path)])
+        let jobs = ScriptJobs(runner: ShellScriptRunner(shell: "/bin/zsh", home: folder, sandbox: sandbox))
         // 第一条:shell 自己 + 它起的子进程,两个进程号写完再改名,读到的一定是全的;两边都自己有上限(40 秒)
         let first = await jobs.start("sleep 40 & echo $$ $! > pids.part; mv pids.part pids; wait")
         // 第二条:等到测试放行才往下走,放行在第一条停掉之后

@@ -22,7 +22,8 @@ struct ScriptExitTests {
 
         /// 每次新建一个:真机上前台、后台各用各的 runner,名册是同一份
         var runner: ShellScriptRunner {
-            ShellScriptRunner(shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(environment: [:], home: home), roster: roster)
+            ShellScriptRunner(shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(
+                environment: [:], home: home, temporary: [ScriptSandbox.canonicalPath(of: home.path)]), roster: roster)
         }
 
         /// 命令写下的进程号:先写旁边再改名,读到的一定是全的
