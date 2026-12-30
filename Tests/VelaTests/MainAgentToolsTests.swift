@@ -121,6 +121,14 @@ struct MainAgentToolsTests {
 
     // MARK: - 交给 Vela(ADR-0056 第 9、12 条)
 
+    /// 派出后自查收到的待办编号(锁着写)
+    private final class SettledBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var ids: [Int] = []
+        var values: [Int] { lock.withLock { ids } }
+        func add(_ id: Int) { lock.withLock { ids.append(id) } }
+    }
+
     /// 一条待办进账
     private func todo(_ store: InMemoryTodoStore, _ id: Int, title: String = "买牛奶",
                       handoff: TodoHandoff? = nil) throws {
@@ -135,7 +143,7 @@ struct MainAgentToolsTests {
     /// 派活工具(带待办账);产出句柄走真的 hub(内存日志库 + 默认路由表),说话的用户输入由测试给。
     /// 返回的工具、hub 与那句话在日志库里的序号(要从库里翻事件体时用)
     private func hubTools(_ store: InMemoryTodoStore, board: TaskLedger,
-                          said: [String] = []) async throws -> (MainAgentTools, EventHub, Int) {
+                          said: [String] = [], inputID: String = "i") async throws -> (MainAgentTools, EventHub, Int) {
         let eventStore = EventStore.inMemory(textRedactor: { $0 }, programFields: TaskRouteRules.programFields)
         let hub = EventHub(store: eventStore, routes: BuiltinRoutes.defaultTable(workers: ["desktop"]))
         let input = SourceEvent(id: "in-\(UUID().uuidString)", type: "input.typed",
@@ -144,7 +152,7 @@ struct MainAgentToolsTests {
         let handle = try #require(await hub.deliveryHandle(node: TaskRouteRules.mainNodeID, eventSeq: recorded.seq))
         let tools = MainAgentTools(kinds: [(id: "desktop", summary: "操作电脑")], board: board, port: nil, todo: store)
         tools.attachHandle { handle }
-        tools.userInputs = { said.map { TurnUserInput(ledgerSeq: 1, inputID: "i", said: $0) } }
+        tools.userInputs = { said.map { TurnUserInput(ledgerSeq: 1, inputID: inputID, said: $0) } }
         return (tools, hub, recorded.seq)
     }
 
@@ -261,6 +269,52 @@ struct MainAgentToolsTests {
         let missing = try await tools.execute(dispatchCall(todoID: "t9"))
         #expect(!missing.ok && missing.detail.contains("没有待办 t9"))
         #expect(store.read().items.allSatisfy { $0.handoff == nil })
+    }
+
+    @Test("派出后自查:交接刚记上、卡已结束的话当场补收尾(评审建议 6)")
+    func settlesHandoffRightAfterDispatch() async throws {
+        let store = InMemoryTodoStore()
+        try todo(store, 5)
+        let board = TaskLedger()
+        let (tools, _, _) = try await hubTools(store, board: board)
+        let settled = SettledBox()
+        tools.settleHandoffAfterDispatch = { settled.add($0) } // 组装根接的是真协调器(效果见 TodoHandoffTests.settleAfterRestore)
+        let result = try await tools.execute(dispatchCall(todoID: "t5"))
+        #expect(result.ok)
+        #expect(settled.values == [5]) // 交接一记上就自查一次
+        // 没交给待办的派活不触发
+        let plain = try await tools.execute(dispatchCall())
+        #expect(plain.ok)
+        #expect(settled.values == [5])
+    }
+
+    @Test("句式兜底同一轮只补第一笔:后面的派活不补号、也不被「已有一件任务在办」拒(评审建议 8);换轮重新生效")
+    func sentenceFallbackOnlyFirstDispatch() async throws {
+        let store = InMemoryTodoStore()
+        try todo(store, 5)
+        let phrase = TodoHandoffSentence.render(number: 5, title: "买牛奶")
+        let (tools, hub, inputSeq) = try await hubTools(store, board: TaskLedger(), said: [phrase])
+        // 第一笔:兜底补上 t5
+        let first = try await tools.execute(dispatchCall())
+        #expect(first.ok)
+        let firstTaskID = try #require(TaskDispatchReceipt.taskID(in: first.detail))
+        #expect(store.read().items.first { $0.id == 5 }?.handoff?.taskID == firstTaskID)
+        // 同一轮第二笔:不补号、不因 t5 开着交接被拒,照常派
+        let second = try await tools.execute(dispatchCall())
+        #expect(second.ok)
+        let secondTaskID = try #require(TaskDispatchReceipt.taskID(in: second.detail))
+        #expect(secondTaskID != firstTaskID)
+        #expect(store.read().items.first { $0.id == 5 }?.handoff?.taskID == firstTaskID) // 关联仍是第一件
+        let secondRow = try #require(await dispatchedRow(hub, after: inputSeq, taskID: secondTaskID))
+        guard case .object(let secondFields) = secondRow.body else {
+            Issue.record("事件体不是对象")
+            return
+        }
+        #expect(secondFields["todo"] == nil) // 不带 todo
+        // 换轮(新的用户输入):兜底重新生效——t5 已开着交接,当场被拒
+        tools.userInputs = { [TurnUserInput(ledgerSeq: 2, inputID: "i2", said: phrase)] }
+        let third = try await tools.execute(dispatchCall())
+        #expect(!third.ok && third.detail.contains("已有一件任务在办"))
     }
 
     @Test("派活说明带 todo_id 那一句,参数表有 todo_id")

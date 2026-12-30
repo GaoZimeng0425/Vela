@@ -66,7 +66,7 @@
 
 ## 实施记录(第二、三步)
 
-2026-12-30 实施完成(方案与十四条取舍全在 ADR-0056;分支 `feature/todo-panel-step2`,逻辑层 `dd97496a`、面板与接线 `c2c9666b`)。面板照任务面板的壳(不夺焦、浮最前、首击放行、位置 autosave),三种看法与排序抽成 `TodoQuery` 一份纯函数与 `todo_list` 共用;`TodoFileStore.onCommit` 改成 `addCommitObserver` 小广播,到点提醒的重排与面板刷新都接在它上面;删除的撤销条把原条整条放回(编号不变),放回那一刻查一眼看板补收尾。「交给 Vela」经对话发起:面板代用户发那句固定话,`dispatch_task` 加 `todo_id`,程序在待办账上验三样、事件体写 `todo` 字段,看板建卡记 `todoNumber`;协调器照 `MemoryArchiver.follow(board)` 接在看板重放完之后,卡完成自动勾、失败与停止标「没办成」,各在对话里说一声。
+2026-12-30 实施完成(方案与十四条取舍全在 ADR-0056;分支 `feature/todo-panel-step2`,逻辑层 `dd97496a`、面板与接线 `90c1dc55`、文档 `489c0dbd`(评审加固在文档提交之后;合并进 develop 时提交号都会变,以合并说明列出的为准))。面板照任务面板的壳(不夺焦、浮最前、首击放行、位置 autosave),三种看法与排序抽成 `TodoQuery` 一份纯函数与 `todo_list` 共用;`TodoFileStore.onCommit` 改成 `addCommitObserver` 小广播,到点提醒的重排与面板刷新都接在它上面;删除的撤销条把原条整条放回(编号不变),放回那一刻查一眼看板补收尾。「交给 Vela」经对话发起:面板代用户发那句固定话,`dispatch_task` 加 `todo_id`,程序在待办账上验三样、事件体写 `todo` 字段,看板建卡记 `todoNumber`;协调器照 `MemoryArchiver.follow(board)` 接在看板重放完之后,卡完成自动勾、失败与停止标「没办成」,各在对话里说一声。
 
 牵连到的测试 1051 条全绿(`git feat-test`:VelaTests 824、SessionTests 176、TaskBoardTests 26 等 7 个模块);新写的:TodoQueryTests 5 条、TodoHandoffTests 10 条(真 `TaskLedger` 喂合成事件)、TodoPanelControllerTests 7 条(假面板工厂,不拉起真窗口)、TodoStoreTests 增 3、MainAgentToolsTests 增 5、AppMenuTests 增 2。与方案不同的落地细节:
 

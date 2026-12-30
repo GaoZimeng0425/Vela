@@ -142,5 +142,10 @@ struct AppMenuTests {
         KeyboardShortcuts.setShortcut(nil, for: .velaChatWindow)
         #expect(TodoPanelHotkey.conflictName(with: combo) == nil)
         #expect(TodoPanelHotkey.conflictName(with: KeyboardShortcuts.Shortcut(.m, modifiers: [.command])) == nil)
+        // 反向(评审必须修 1):待办面板录了的组合,指点工具键也录不进(taken 认得出待办面板)
+        KeyboardShortcuts.setShortcut(combo, for: .velaTodoPanel)
+        #expect(PointingToolKeys.taken(by: combo, recording: .selector) == "待办面板")
+        KeyboardShortcuts.setShortcut(nil, for: .velaTodoPanel)
+        #expect(PointingToolKeys.taken(by: combo, recording: .selector) == nil)
     }
 }

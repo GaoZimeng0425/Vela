@@ -104,7 +104,7 @@ final class TodoFileStore: TodoStoring, @unchecked Sendable {
 
     /// 订阅账的变化(多个订阅方各自一条,按登记先后叫);不做退订:订阅方与 store 同寿
     func addCommitObserver(_ observer: @escaping @Sendable (TodoBook) -> Void) {
-        commitObservers.append(observer)
+        lock.withLock { commitObservers.append(observer) }
     }
 
     init(url: URL, redact: @escaping @Sendable (String) -> String = SecretRedactor.redact) {
@@ -132,7 +132,8 @@ final class TodoFileStore: TodoStoring, @unchecked Sendable {
             cache = draft
             return draft
         }
-        commitObservers.forEach { $0(committed) }
+        let observers = lock.withLock { commitObservers } // 锁内快照,锁外逐个叫
+        observers.forEach { $0(committed) }
         return committed
     }
 

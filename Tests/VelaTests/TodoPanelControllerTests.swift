@@ -20,6 +20,7 @@ struct TodoPanelControllerTests {
         var level: NSWindow.Level = .normal
         var collectionBehavior: NSWindow.CollectionBehavior = []
         var contentView: NSView?
+        var frame = NSRect(x: 500, y: 300, width: 380, height: 520)
         var onClose: (@MainActor () -> Void)?
 
         init(size: NSSize) { self.size = size }
@@ -48,6 +49,31 @@ struct TodoPanelControllerTests {
         func send(_ line: String) { lock.withLock { lines.append(line) } }
     }
 
+    /// 假「挑日期」小面板:记开、关与回调;`pick` / `clear` 模拟点日子、点清除
+    final class FakeDatePanel: DatePanelShowing {
+        private(set) var showCount = 0
+        private(set) var closeCount = 0
+        var isVisible = false
+        var frame = NSRect(x: 900, y: 300, width: 300, height: 300)
+        var onPick: (@MainActor (Date) -> Void)?
+        var onClear: (@MainActor () -> Void)?
+
+        func show(rightOf anchor: NSRect) {
+            showCount += 1
+            isVisible = true
+            frame.origin.x = anchor.maxX + 8
+        }
+
+        func close() {
+            closeCount += 1
+            isVisible = false
+        }
+
+        func pick(_ date: Date) { onPick?(date) }
+
+        func clear() { onClear?() }
+    }
+
     /// 撤销放回之后补收尾的那几个待办编号
     private final class SettledBox: @unchecked Sendable {
         private let lock = NSLock()
@@ -62,6 +88,7 @@ struct TodoPanelControllerTests {
         let store: TodoFileStore
         let board: TaskLedger
         let windows: Box<[FakeWindow]>
+        let datePanels: Box<[FakeDatePanel]>
         let sent: SentBox
         let settled: SettledBox
         let defaults: UserDefaults
@@ -77,6 +104,7 @@ struct TodoPanelControllerTests {
         let store = TodoFileStore(url: url)
         _ = try store.modify(items)
         let windows = Box<[FakeWindow]>([])
+        let datePanels = Box<[FakeDatePanel]>([])
         let sent = SentBox()
         let settled = SettledBox()
         let board = TaskLedger()
@@ -86,16 +114,23 @@ struct TodoPanelControllerTests {
             store: store, board: board,
             handoffSend: { sent.send($0) },
             settleAfterRestore: { settled.add($0) },
-            settings: settings) { size in
+            settings: settings,
+            makeWindow: { size in
                 let window = FakeWindow(size: size)
                 windows.value.append(window)
                 return window
-            }
+            },
+            makeDatePanel: { initial in
+                let panel = FakeDatePanel()
+                _ = initial // 假件不画日历;initial 的落账走 onPick
+                datePanels.value.append(panel)
+                return panel
+            })
         // 与组装根同一条接线:账写一次盘就重读(ADR-0056 第 6 条)
         store.addCommitObserver { [weak controller] _ in Task { @MainActor in controller?.refresh() } }
         controller.refresh()
         return Rig(suite: suite, controller: controller, store: store, board: board, windows: windows,
-                   sent: sent, settled: settled, defaults: defaults)
+                   datePanels: datePanels, sent: sent, settled: settled, defaults: defaults)
     }
 
     private final class Box<Value> { var value: Value; init(_ value: Value) { self.value = value } }
@@ -227,5 +262,85 @@ struct TodoPanelControllerTests {
         #expect(rig.controller.handoffStatus(of: items[2]) == nil) // 已勾掉的不出
         #expect(rig.controller.isHandingOff(items[0])) // 开着交接:「⋯」里那一项变灰的依据(第 12 条)
         #expect(!rig.controller.isHandingOff(items[1]))
+    }
+
+    // MARK: - 「挑日期」的小面板(评审意见 3)与关掉回「今天」(评审建议 4)
+
+    @Test("关掉再开回「今天」的看法")
+    func viewResetsOnClose() throws {
+        let rig = try rig(open: true)
+        defer { rig.cleanup() }
+        rig.controller.apply()
+        rig.controller.view = .done
+        rig.controller.settings.setOpen(false)
+        rig.controller.settings.setOpen(true)
+        #expect(rig.controller.view == .today)
+    }
+
+    @Test("挑日期:选了日子 → 写账 → 关窗;清除到期 → 清账 → 关窗")
+    func datePanelPickWritesAndCloses() throws {
+        let rig = try rig(items: { book in book.items = [item(5)] }, open: true)
+        defer { rig.cleanup() }
+        rig.controller.apply()
+        rig.controller.openDatePicker(for: 5)
+        #expect(rig.controller.isDatePickerVisible)
+        let panel = try #require(rig.datePanels.value.last)
+        #expect(panel.showCount == 1)
+        #expect(panel.frame.origin.x == FakeWindow(size: .zero).frame.maxX + 8) // 摆在待办面板窗右沿
+        let due = Calendar.current.date(byAdding: .day, value: 4, to: Calendar.current.startOfDay(for: Date()))!
+        panel.pick(due)
+        #expect(rig.store.read().items.first { $0.id == 5 }?.due == due) // 写账
+        #expect(rig.controller.isDatePickerVisible == false) // 关窗
+        #expect(panel.closeCount >= 1)
+
+        // 清除到期:清账、关窗
+        rig.controller.openDatePicker(for: 5)
+        let second = try #require(rig.datePanels.value.last)
+        #expect(second !== panel)
+        second.clear()
+        #expect(rig.store.read().items.first { $0.id == 5 }?.due == nil)
+        #expect(rig.controller.isDatePickerVisible == false)
+    }
+
+    @Test("挑日期:点小面板与待办面板之外 → 关窗、不写账;点两扇窗里不关")
+    func datePanelOutsideClickCloses() throws {
+        let rig = try rig(items: { book in book.items = [item(5)] }, open: true)
+        defer { rig.cleanup() }
+        rig.controller.apply()
+        rig.controller.openDatePicker(for: 5)
+        let panel = try #require(rig.datePanels.value.last)
+        // 小面板 frame(右沿)之内:不关
+        let insideDatePanel = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
+        rig.controller.outsideClick(at: insideDatePanel)
+        #expect(rig.controller.isDatePickerVisible)
+        // 待办面板窗之内:不关
+        let insidePanel = NSPoint(x: 600, y: 400)
+        rig.controller.outsideClick(at: insidePanel)
+        #expect(rig.controller.isDatePickerVisible)
+        // 之外:关窗、不写账
+        rig.controller.outsideClick(at: NSPoint(x: 0, y: 0))
+        #expect(rig.controller.isDatePickerVisible == false)
+        #expect(rig.store.read().items.first { $0.id == 5 }?.due == nil)
+        // 再点外面:没有开着的小面板,无事
+        rig.controller.outsideClick(at: NSPoint(x: 0, y: 0))
+    }
+
+    @Test("面板关掉、删除出撤销条:小面板跟着关")
+    func datePanelClosesWithPanelAndRemove() throws {
+        let rig = try rig(items: { book in book.items = [item(5), item(6, title: "还书")] }, open: true)
+        defer { rig.cleanup() }
+        rig.controller.apply()
+        rig.controller.openDatePicker(for: 5)
+        #expect(rig.controller.isDatePickerVisible)
+        // 面板关掉:小面板跟着关
+        rig.controller.settings.setOpen(false)
+        #expect(rig.controller.isDatePickerVisible == false)
+        // 再开,删除(撤销条出现):小面板跟着关
+        rig.controller.settings.setOpen(true)
+        rig.controller.openDatePicker(for: 5)
+        #expect(rig.controller.isDatePickerVisible)
+        rig.controller.remove(5)
+        #expect(rig.controller.isDatePickerVisible == false)
+        #expect(rig.controller.lastRemoved?.id == 5)
     }
 }

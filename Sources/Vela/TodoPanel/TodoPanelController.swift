@@ -19,6 +19,10 @@ final class TodoPanelController: NSObject, ObservableObject {
     let settleAfterRestore: @MainActor (Int) -> Void
     private let makeWindow: @MainActor (NSSize) -> any TodoPanelWindowing
     private var window: (any TodoPanelWindowing)?
+    /// 「挑日期」的小面板与它的本地事件监视器(点小面板与待办面板之外即收)
+    private let makeDatePanel: @MainActor (Date) -> any DatePanelShowing
+    private var datePanel: (any DatePanelShowing)?
+    private var datePanelMonitor: Any?
     /// 跟看板走的订阅(开着时才订:交接状态那一小字跟着卡的列走)
     private var boardWatching: Task<Void, Never>?
 
@@ -35,12 +39,16 @@ final class TodoPanelController: NSObject, ObservableObject {
          settings: TodoPanelSettings = TodoPanelSettings(),
          makeWindow: @escaping @MainActor (NSSize) -> any TodoPanelWindowing = { size in
              TodoPanelWindow(size: size, autosave: TodoPanelWindow.autosaveName)
+         },
+         makeDatePanel: @escaping @MainActor (Date) -> any DatePanelShowing = { initial in
+             TodoDatePickerPanel(initial: initial)
          }) {
         self.store = store
         self.board = board
         self.handoffSend = handoffSend
         self.settleAfterRestore = settleAfterRestore
         self.makeWindow = makeWindow
+        self.makeDatePanel = makeDatePanel
         self.settings = settings
         super.init()
         settings.onChange = { [weak self] in self?.apply() }
@@ -52,7 +60,9 @@ final class TodoPanelController: NSObject, ObservableObject {
         guard settings.isOpen else {
             boardWatching?.cancel()
             boardWatching = nil
+            closeDatePicker()
             closeWindow()
+            view = .today // 关掉再开回「今天」(docs/design/todo-panel.md;评审建议 4)
             lastRemoved = nil // 撤销条只活在面板开着的时候(第 7 条)
             refresh()
             return
@@ -84,8 +94,56 @@ final class TodoPanelController: NSObject, ObservableObject {
     var isWindowVisible: Bool { window?.isVisible ?? false }
     var windowLevel: NSWindow.Level? { window?.level }
     var windowCollectionBehavior: NSWindow.CollectionBehavior? { window?.collectionBehavior }
+    var isDatePickerVisible: Bool { datePanel?.isVisible ?? false }
     /// 模拟用户点外框上的关闭
     func closeByUser() { window?.closeByUser() }
+
+    // MARK: - 「挑日期」的小面板(评审意见 3:不挂在菜单项上,面板自己弹,绝不夺焦)
+
+    /// 「⋯ → 挑日期…」:菜单自然收起,由面板弹一扇自己的小 DatePicker 面板,摆在待办面板窗的右沿
+    func openDatePicker(for id: Int) {
+        guard let window, let item = book.items.first(where: { $0.id == id }) else { return }
+        closeDatePicker()
+        let panel = makeDatePanel(item.due ?? Calendar.current.startOfDay(for: Date()))
+        panel.onPick = { [weak self] date in
+            self?.setDueDate(id, date)
+            self?.closeDatePicker()
+        }
+        panel.onClear = { [weak self] in
+            self?.setDueDate(id, nil)
+            self?.closeDatePicker()
+        }
+        datePanel = panel
+        panel.show(rightOf: window.frame)
+        // 本地事件监视器:点小面板与待办面板之外就收(小面板关时撤掉;评审意见 3)
+        datePanelMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self, let eventWindow = event.window else {
+                self?.outsideClick(at: NSPoint(x: -10_000, y: -10_000))
+                return event
+            }
+            let screenPoint = eventWindow.convertToScreen(NSRect(origin: event.locationInWindow, size: .zero)).origin
+            self.outsideClick(at: screenPoint)
+            return event
+        }
+    }
+
+    /// 点了小面板与待办面板之外的任何地方(监视器调;测试直接调):关小面板、不写账
+    func outsideClick(at point: NSPoint) {
+        guard let panel = datePanel else { return }
+        if panel.frame.contains(point) || (window?.frame.contains(point) ?? false) { return }
+        closeDatePicker()
+    }
+
+    /// 收掉小面板与它的监视器
+    func closeDatePicker() {
+        guard datePanel != nil else { return }
+        if let monitor = datePanelMonitor {
+            NSEvent.removeMonitor(monitor)
+            datePanelMonitor = nil
+        }
+        datePanel?.close()
+        datePanel = nil
+    }
 
     // MARK: - 面板改账(程序直接改,不过主 Agent、不开一轮;ADR-0056 第 6 条)
 
@@ -121,10 +179,11 @@ final class TodoPanelController: NSObject, ObservableObject {
         }
     }
 
-    /// 「⋯ → 删除」:整条移进 `deleted`(编号不复用),撤销条出这条
+    /// 「⋯ → 删除」:整条移进 `deleted`(编号不复用),撤销条出这条;挑日期的小面板一并收掉
     func remove(_ id: Int) {
         guard let removed = book.items.first(where: { $0.id == id }) else { return }
         lastRemoved = removed
+        closeDatePicker()
         modify { $0.remove(id, at: Date()) }
     }
 
@@ -213,6 +272,8 @@ protocol TodoPanelWindowing: AnyObject {
     var level: NSWindow.Level { get set }
     var collectionBehavior: NSWindow.CollectionBehavior { get set }
     var contentView: NSView? { get set }
+    /// 屏幕坐标的窗框(「挑日期」小面板靠它摆在右沿)
+    var frame: NSRect { get }
     /// 控制器接的「用户关了」回调(真窗口经 `windowWillClose` 转;测试直接叫 `closeByUser`)
     var onClose: (@MainActor () -> Void)? { get set }
     /// 置前(绝不 makeKey)
@@ -277,6 +338,7 @@ extension TodoPanelWindow {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
+        contentMinSize = NSSize(width: 300, height: 260) // 与 docs/design/todo-panel.md 承诺的最小尺寸一致
         isMovableByWindowBackground = true // 整块背景都能拖
         hidesOnDeactivate = false // Vela 平时不在前台,面板要一直看得见
         becomesKeyOnlyIfNeeded = true
@@ -287,5 +349,57 @@ extension TodoPanelWindow {
             if !setFrameUsingName(autosave) { center() }
             setFrameAutosaveName(autosave)
         }
+    }
+}
+
+/// 「挑日期」小面板要会的事(测试给假件:开、关、选了日子三条都可断言;评审意见 3)
+@MainActor
+protocol DatePanelShowing: AnyObject {
+    var isVisible: Bool { get }
+    var frame: NSRect { get }
+    /// 选了日子(鼠标点日历上的那天):写账由控制器做
+    var onPick: (@MainActor (Date) -> Void)? { get set }
+    /// 清除到期
+    var onClear: (@MainActor () -> Void)? { get set }
+    /// 摆到待办面板窗(anchor)的右沿
+    func show(rightOf anchor: NSRect)
+    func close()
+}
+
+/// 「挑日期」的小面板:无边框、不夺焦(`canBecomeKey / canBecomeMain` 都 false)、失焦不收——
+/// 面板不夺焦(ADR-0056 第 2 条),所以不挂 NSPopover(它的内容窗要成为 key,点日历会把 Vela 顶到前台)。
+/// 内容是鼠标可操作的 graphical DatePicker:点月箭头、点日子全程鼠标;选了日子经 `onPick` 回控制器写账
+final class TodoDatePickerPanel: NSPanel {
+    var onPick: (@MainActor (Date) -> Void)?
+    var onClear: (@MainActor () -> Void)?
+    private let initial: Date
+
+    /// `initial` 是打开时草稿上的日子(那条的到期,没有就今天);回调由控制器在建好后接
+    init(initial: Date) {
+        self.initial = initial
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 300, height: 300),
+                   styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        hidesOnDeactivate = false // Vela 平时不在前台,小面板要一直看得见
+        isReleasedWhenClosed = false
+        level = .floating // 待办面板(.normal 或置顶一档)之上
+        contentView = NSHostingView(rootView: TodoDatePickerPanelContent(initial: initial, panel: self))
+    }
+}
+
+extension TodoDatePickerPanel: DatePanelShowing {
+    /// 摆到待办面板窗(anchor)的右沿,垂直居中对齐,不越出屏幕可见框
+    func show(rightOf anchor: NSRect) {
+        var origin = NSPoint(x: anchor.maxX + 8, y: anchor.midY - frame.height / 2)
+        if let visible = NSScreen.main?.visibleFrame {
+            origin.x = min(max(origin.x, visible.minX + 8), visible.maxX - frame.width - 8)
+            origin.y = min(max(origin.y, visible.minY + 8), visible.maxY - frame.height - 8)
+        }
+        setFrameOrigin(origin)
+        orderFrontRegardless() // 不夺焦
+        DispatchQueue.main.async { self.invalidateShadow() }
     }
 }

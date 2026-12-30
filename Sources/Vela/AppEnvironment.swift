@@ -559,6 +559,8 @@ final class AppEnvironment: ObservableObject {
             Task { @MainActor in chatFeed.addNotice(text) }
         })
         self.todoHandoff = todoHandoff
+        // 任务极快结束的窄缝:派出后交接刚记上,卡已结束的话当场补一次收尾(评审建议 6)
+        mainTools.settleHandoffAfterDispatch = { [todoHandoff] id in todoHandoff.settleAfterRestore(itemID: id) }
         let todoTools = TodoTools(store: todoStore, userInputs: { mainTools.userInputs() })
         let mainLocal = AgentAssembly.mainLocalTools(own: mainTools, execution: workerTools, schedule: scheduleTools, todo: todoTools)
         let plugins = PluginMounting.live(hub: eventHub, secrets: secrets, keychain: configSecrets,

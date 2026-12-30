@@ -106,7 +106,11 @@ final class TodoHandoffCoordinator: Sendable {
             DebugLog.write("待办交接没记上(卡 \(card.taskID)):\(error)") // 账没动,也不说「已勾掉」
             return
         }
-        targets.forEach { say(Self.announcement(number: $0.number, title: $0.title, taskID: card.taskID, outcome: outcome)) }
+        // 只对实际结清的念(评审建议 7):写完后重读,结局与时刻对上的才是这次动的
+        let settled = store.read().items.filter {
+            $0.handoff?.taskID == card.taskID && $0.handoff?.outcome == outcome && $0.handoff?.settledAt == ended
+        }
+        settled.forEach { say(Self.announcement(number: $0.number, title: $0.title, taskID: card.taskID, outcome: outcome)) }
     }
 
     /// 撤销放回之后的补收尾(第 7、11 条):放回的那条若有交接、看板上那件已结束,补一次勾掉或标「没办成」(规则同 `settle`)

@@ -74,6 +74,8 @@ struct TodoPanelRoot: View {
                     TodoPanelUndoBar(removed: removed) { controller.undoRemove() }
                 }
             }
+            // 撤销条的出入有个动画容器,`.transition(.opacity)` 才真的淡入淡出({motion.state-change})
+            .animation(DesignTokens.Motion.stateChange, value: controller.lastRemoved)
         }
     }
 }
@@ -111,12 +113,11 @@ struct TodoPanelList: View {
 }
 
 /// 一行:圆圈(勾掉 / 重开)、标题(备注悬停看全)、优先级与「今天做」的小标、到期文字、交接状态;行尾「⋯」。
-/// 面板不夺焦、没有键盘:改用菜单,不点开行内编辑区(ADR-0056 第 5 条;SwiftUI 的 Menu 弹的是鼠标操作的 NSMenu)
+/// 面板不夺焦、没有键盘:改动走鼠标菜单,不点开行内编辑区(ADR-0056 第 5 条;SwiftUI 的 Menu
+/// 弹的是鼠标操作的 NSMenu,在不成 key 的面板里照常工作)
 struct TodoPanelRow: View {
     let item: TodoItem
     @ObservedObject var controller: TodoPanelController
-    @State private var pickingDate = false
-    @State private var draftDate = Date()
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -201,7 +202,7 @@ struct TodoPanelRow: View {
         .accessibilityLabel("\(item.number) 的更多操作")
     }
 
-    /// 优先级:高 / 中 / 低 / 清除,现在选的打勾(与任务面板菜单里的样式 Picker 同一路)
+    /// 优先级:高 / 中 / 低 / 清除,现在选的打勾
     private var priorityPicker: some View {
         Picker("优先级", selection: Binding(get: { item.priority }, set: { controller.setPriority(item.id, $0) })) {
             Text("高").tag(Optional(TodoPriority.high))
@@ -214,7 +215,7 @@ struct TodoPanelRow: View {
         .labelsHidden()
     }
 
-    /// 到期日:今天 / 明天 / 后天 / 下周一…周日 / 挑日期…(鼠标操作的 DatePicker 小浮层,不夺焦)/ 清除
+    /// 到期日:今天 / 明天 / 后天 / 下周一…周日 / 挑日期…(面板自己弹一扇不夺焦的小面板)/ 清除
     private var dueMenu: some View {
         Menu {
             ForEach([0, 1, 2], id: \.self) { offset in
@@ -225,31 +226,12 @@ struct TodoPanelRow: View {
                 Button("下\(Self.weekdayNames[weekday])") { controller.setDueDate(item.id, nextWeekday(weekday)) }
             }
             Divider()
-            Button("挑日期…") {
-                draftDate = item.due ?? Calendar.current.startOfDay(for: Date())
-                pickingDate = true
-            }
+            Button("挑日期…") { controller.openDatePicker(for: item.id) }
             if item.due != nil {
                 Button("清除到期") { controller.setDueDate(item.id, nil) }
             }
         } label: {
             Label("到期日", systemImage: "calendar")
-        }
-        .popover(isPresented: $pickingDate, arrowEdge: .trailing) {
-            VStack(spacing: 8) {
-                DatePicker("到期日", selection: $draftDate, displayedComponents: [.date])
-                    .datePickerStyle(.graphical)
-                    .labelsHidden()
-                    .onChange(of: draftDate) { _, new in
-                        controller.setDueDate(item.id, new)
-                        pickingDate = false
-                    }
-                Button("清除到期") {
-                    controller.setDueDate(item.id, nil)
-                    pickingDate = false
-                }
-            }
-            .padding(DesignTokens.Spacing.md)
         }
     }
 
@@ -310,5 +292,30 @@ struct TodoPanelUndoBar: View {
         .padding(.horizontal, TodoPanelMetrics.listInset)
         .padding(.bottom, TodoPanelMetrics.bottomInset)
         .transition(.opacity)
+    }
+}
+
+/// 「挑日期」小面板的内容:graphical DatePicker + 清除;第 2 层浮层(浮在待办面板的玻璃上,DESIGN.md「Elevation & Depth」)
+struct TodoDatePickerPanelContent: View {
+    @State private var draft: Date
+    /// 面板本体:选了日子 / 清除从这转给控制器接的回调
+    let panel: TodoDatePickerPanel
+
+    init(initial: Date, panel: TodoDatePickerPanel) {
+        _draft = State(initialValue: initial)
+        self.panel = panel
+    }
+
+    var body: some View {
+        VStack(spacing: DesignTokens.Spacing.sm) {
+            DatePicker("到期日", selection: $draft, displayedComponents: [.date])
+                .datePickerStyle(.graphical)
+                .labelsHidden()
+                .onChange(of: draft) { _, new in panel.onPick?(new) }
+            Button("清除到期") { panel.onClear?() }
+                .font(DesignTokens.Typography.label)
+        }
+        .padding(DesignTokens.Spacing.md)
+        .modifier(RaisedGlassCard())
     }
 }

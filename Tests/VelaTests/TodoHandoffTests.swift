@@ -141,6 +141,22 @@ struct TodoHandoffTests {
         #expect(say.said.isEmpty) // 手动勾的不说,删掉的静默
     }
 
+    @Test("对话里那一声只念实际结清的:一条手动先勾、一条自动结,只说后者(评审建议 7)")
+    func announcesOnlySettled() throws {
+        let board = TaskLedger()
+        let (coordinator, store, say) = rig(board: board) { book in
+            book.items = [item(5, done: Date(timeIntervalSince1970: 5), handoff: handoff(taskID: "t-abc")),
+                          item(6, title: "还书", handoff: handoff(taskID: "t-abc"))]
+        }
+        coordinator.follow()
+        try dispatch(board, seq: 1, taskID: "t-abc")
+        try finish(board, seq: 2, taskID: "t-abc", type: "task.completed")
+        #expect(state(store, 5).done && state(store, 5).handoff?.outcome == nil) // 手动勾的不动
+        let after = state(store, 6)
+        #expect(after.done && after.handoff?.outcome == .completed) // 自动结的才动
+        #expect(say.said == ["待办 t6「还书」已随任务 t-abc 完成勾掉"]) // 只念实际结清的
+    }
+
     @Test("重放幂等:已结过局的不重复动、时刻不换、不重复说")
     func replayIdempotent() throws {
         let board = TaskLedger()

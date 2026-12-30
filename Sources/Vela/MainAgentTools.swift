@@ -25,6 +25,11 @@ final class MainAgentTools: ToolExecuting {
     private var makeHandle: @MainActor () -> EmitHandle? = { nil }
     /// 待办账(ADR-0056 第 9 条):`dispatch_task` 带 `todo_id` 时在这验三样、派出后记交接;nil = 没接(不给关联)
     let todo: (any TodoStoring)?
+    /// 句式兜底的记账(评审建议 8):同一轮只补第一笔——指纹是本轮用户输入的样子,换轮自动失效
+    private var sentenceFallbackUsed: (fingerprint: String, number: Int)?
+    /// 派出后自查(评审建议 6):任务极快结束时卡在交接记上之前就已结束,协调器没赶上,补一次收尾
+    /// (组装根接交接协调器的 `settleAfterRestore(itemID:)`;nil = 不自查,测试)
+    var settleHandoffAfterDispatch: (@MainActor (Int) -> Void)?
     /// 记忆与干活 Agent 的会话记录;nil = 没接记忆(翻记录只查看板与会话记录原文,记不了笔记)
     let memory: MemoryAccess?
     /// 这一轮读进账的用户的话(记笔记核对照抄、定出处)。主 Agent 建好后由组装根接上
@@ -135,15 +140,21 @@ final class MainAgentTools: ToolExecuting {
         }
         guard let instruction else { return .failure("缺 instruction(任务说明)") }
         // 交给待办的(ADR-0056 第 9 条):编号认得出、有这条待办、还没开着交接。模型忘带 todo_id 时,
-        // 按面板那句固定话的句式把编号补上(用户自己打同样的话也算);兜底只补编号,句式认不出就不记关联、任务照派
+        // 按面板那句固定话的句式把编号补上(用户自己打同样的话也算);同一轮只补第一笔(评审建议 8),
+        // 后面的派活不补号、也不因此被「已有一件任务在办」拒掉;兜底只补编号,句式认不出就不记关联、任务照派
+        let fingerprint = userInputs().map(\.inputID).joined(separator: ",")
         let todoNumber: Int?
         if let written = todoID {
             guard let number = TodoTools.itemID(written) else {
                 return .failure("todo_id 要是待办编号(如 t5;用 todo_list 看有哪些)")
             }
             todoNumber = number
+        } else if sentenceFallbackUsed?.fingerprint == fingerprint {
+            todoNumber = nil // 这一轮的兜底已经用掉
         } else {
-            todoNumber = userInputs().compactMap { TodoHandoffSentence.number(in: $0.said) }.first
+            let fallback = userInputs().compactMap { TodoHandoffSentence.number(in: $0.said) }.first
+            todoNumber = fallback
+            if let fallback { sentenceFallbackUsed = (fingerprint, fallback) }
         }
         if let number = todoNumber {
             guard let todoStore = todo else { return .failure("现在没接待办,记不了交接;不带 todo_id 可照常派") }
@@ -185,6 +196,8 @@ final class MainAgentTools: ToolExecuting {
             } catch {
                 note += "\n待办 t\(number) 的交接没记上:\(error)" // 任务已经派出去了,照常回执
             }
+            // 任务极快结束的窄缝(评审建议 6):卡在交接记上之前就结束了,协调器的观察没赶上,补一次收尾
+            settleHandoffAfterDispatch?(number)
         }
         return .success(TaskDispatchReceipt.render(taskID: taskID, kind: kind, note: note))
     }
