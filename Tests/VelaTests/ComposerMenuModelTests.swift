@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import Foundation
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Vela
 
@@ -61,7 +62,7 @@ struct ComposerMenuModelTests {
     }
 
     private func freshDefaults() -> UserDefaults {
-        let name = "ComposerMenuModelTests.\(UUID().uuidString)"
+        let name = TestTempRoot.suiteName("ComposerMenuModelTests")
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
         return defaults

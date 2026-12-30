@@ -273,7 +273,7 @@ struct PhoneCommandSourceTests {
         let panel = AgentCommandsTests.Panel()
         let main = MainAgentRunner(model: WorkerAgentPoolTests.Model([WorkerAgentPoolTests.say("好")]),
                                    tools: WorkerAgentPoolTests.Tools(), status: panel)
-        let defaults = try #require(UserDefaults(suiteName: TestTempRoot.url.appendingPathComponent("phone-\(UUID().uuidString)").path))
+        let defaults = try #require(UserDefaults(suiteName: TestTempRoot.suiteName("phone")))
         let wired = PhoneCommandSource.wired(
             main: main, permissions: PermissionState(),
             reload: { "" }, loadSkills: { SkillLibrary.Loaded() }, defaults: defaults)

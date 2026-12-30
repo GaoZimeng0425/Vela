@@ -3,6 +3,7 @@ import Foundation
 import Session
 import SwiftUI
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Vela
 
@@ -28,7 +29,7 @@ struct ComposerResumePickerTests {
         var actions = ComposerCommandActions()
         actions.listResumable = { log.list ?? [] }
         actions.resume = { log.resumed.append($0) }
-        let name = "ComposerResumePickerTests.\(UUID().uuidString)"
+        let name = TestTempRoot.suiteName("ComposerResumePickerTests")
         return ComposerMenuModel(actions: actions, defaults: UserDefaults(suiteName: name)!,
                                  loadSkills: { SkillLibrary.Loaded() }, yieldEscape: { _ in }, nextTick: { _ in },
                                  isShiftDown: { log.shift }, announce: { _ in })

@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Session
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Vela
 
@@ -71,7 +72,7 @@ struct ComposerCommandWiringTests {
     }
 
     private func model(for target: FakeTarget) -> ComposerMenuModel {
-        let name = "ComposerCommandWiringTests.\(UUID().uuidString)"
+        let name = TestTempRoot.suiteName("ComposerCommandWiringTests")
         return ComposerMenuModel(actions: .wired(to: target), defaults: UserDefaults(suiteName: name)!,
                                  loadSkills: { SkillLibrary.Loaded() }, yieldEscape: { _ in }, nextTick: { _ in },
                                  announce: { _ in })

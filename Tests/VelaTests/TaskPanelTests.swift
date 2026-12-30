@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Session
 @testable import TaskBoard
@@ -17,7 +18,7 @@ struct TaskPanelTests {
     }
 
     private func withDefaults(_ body: (UserDefaults) throws -> Void) rethrows {
-        let suite = "vela.tests.taskPanel.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("taskPanel")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         try body(defaults)
@@ -133,7 +134,7 @@ struct TaskPanelTests {
     @Test("启动:早已结束的、上次没做完被补发失败的旧任务都不开窗;之后新派的才开")
     func startupOpensNothingForOldTasks() async throws {
         _ = NSApplication.shared
-        let suite = "vela.tests.taskPanel.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("taskPanel")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var script = PhoneTaskSourceTests.TaskScript()

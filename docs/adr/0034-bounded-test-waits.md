@@ -94,6 +94,19 @@
 - 代价:真挂住时,一处等待要 60 秒才报红(原来 5 秒)。
 - 本节改了第 2 节的 5 秒、第 7 节的 1 分钟,文中其他地方写的「5 秒」「1 分钟」以本节为准。
 
+## 11. 补记(2026-12-30):临时目录根搬进 worktree
+
+用户 2026-12-30 定的原则:「所有的临时文件, 不管是测试还是什么, 都应该在 .worktree 里, 销毁的时候一起删除」。第 8 节里与此不同的,以本节为准。
+
+- **根换了地方**:从系统临时目录换到所在检出的 `.build/tmp/`,按源码位置算。进程正常退出照旧自己删;崩了、被强行终止留下的,拆 worktree 时随 `.build/` 删掉。
+- **设置仓也进来**:测试给 `UserDefaults(suiteName:)` 的名字一律从 `TestTempRoot.suiteName` 要,是绝对路径。原来用普通名字,文件落在 `~/Library/Preferences`,`removePersistentDomain` 只清内容不删文件,清点时攒了三千多个空 plist。
+- **本机干跑的两份报告**改放 `.build/tmp/`,进程退出后还在。扫描测试同时查设置仓的名字(只比处数,防手误)。
+- **有意留在外面的两处**:`SandboxEscapeTests` 的套接字目录在 `/tmp`(套接字路径上限约 104 字节);`ScriptSandboxTests` 验「默认放开系统临时目录」那条只能真往那里写,写完当场删。
+- **还没搬的**:Android 的 `ComposerPlusTest` 两处 `File.createTempFile`;`.kit/` 两个脚本的 `mktemp`(要在 `macos-playbook/kit` 源头改)。
+- **主检出不会被拆**:在主检出跑测试又被强行终止的,残留要自己删。
+- **钩子脚本**:`lint.sh`、`feat-test.sh` 用 `vela_mktemp`,`.githooks/tests/` 的临时仓库也建在 `.build/tmp/` 里,并设 `GIT_CEILING_DIRECTORIES`,临时仓库没建成时 git 不会往上找到真仓库。
+- **没管的**:装好的 Vela 自己运行时的临时文件(钩子命令的载荷,用完即删);SwiftPM、Xcode 自己写在系统临时目录里的。
+
 ## Consequences
 
 - 实现退化时,门禁从「挂住」变成「到上限报红,失败落在等的那一行」。

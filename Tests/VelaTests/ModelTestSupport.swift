@@ -6,8 +6,7 @@ import TestTempRoot
 
 /// 每个用例一套独立的偏好,用完清掉
 final class TempDefaults: @unchecked Sendable {
-    /// 套件名给绝对路径:偏好文件落在临时目录,不进 ~/Library/Preferences
-    let name = TestTempRoot.url.appending(path: "vela-test-\(UUID().uuidString)").path
+    let name = TestTempRoot.suiteName("vela-test")
     let defaults: UserDefaults
 
     init() { defaults = UserDefaults(suiteName: name)! }

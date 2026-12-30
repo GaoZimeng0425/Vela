@@ -2,6 +2,7 @@ import AgentCore
 import Foundation
 import Session
 import Testing
+import TestTempRoot
 @testable import Vela
 
 /// 这一轮用户说的话(可拨)
@@ -213,7 +214,7 @@ struct CalendarWriteTests {
 
     @Test("「新建的日程放进」:只列勾选了的、可写的;选的那个后来不让写了,工具那头就当没选")
     func newEventCalendar() async {
-        let name = "vela.tests.calendarWrite.\(UUID().uuidString)"
+        let name = TestTempRoot.suiteName("calendarWrite")
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
         let store = FakeCalendarStore(lists: [

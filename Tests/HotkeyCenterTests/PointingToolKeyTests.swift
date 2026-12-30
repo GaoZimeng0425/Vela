@@ -1,6 +1,7 @@
 import Foundation
 import KeyboardShortcuts
 import Testing
+import TestTempRoot
 @testable import HotkeyCenter
 
 /// 指点的工具键(ADR-0019 第 3 条):默认组合跟着 Agent 键的修饰键走;录过的不再跟着变;与别的热键不重复。
@@ -9,7 +10,7 @@ import Testing
 @Suite("PointingToolKey", .serialized, .timeLimit(.minutes(5)))
 struct PointingToolKeyTests {
     /// 录没录过的记号放这里,不碰真实的用户默认值
-    private let flags = UserDefaults(suiteName: "vela-tests.pointing-tool-key.\(UUID().uuidString)")!
+    private let flags = UserDefaults(suiteName: TestTempRoot.suiteName("pointing-tool-key"))!
 
     private var all: [KeyboardShortcuts.Name] {
         [.velaAgent, .velaDictation, .velaChatWindow] + KeyboardShortcuts.Name.pointingToolKeys

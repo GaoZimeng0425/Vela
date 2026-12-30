@@ -2,6 +2,7 @@ import AppKit
 import KeyboardShortcuts
 import SwiftUI
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import HotkeyCenter
 @testable import Session
@@ -73,7 +74,7 @@ struct AppMenuTests {
 
     @Test("「任务面板」子菜单:开关打着勾、点一下就关;三种样式选哪个就换哪个")
     func taskPanelMenu() async throws {
-        let suite = "vela.tests.appMenu.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("appMenu")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = TaskPanelSettings(defaults: defaults)
@@ -97,7 +98,7 @@ struct AppMenuTests {
 
     @Test("「待办面板」子菜单:开关与置顶都打着勾、点一下就换;默认关")
     func todoPanelMenu() async throws {
-        let suite = "vela.tests.appMenu.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("appMenu")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = TodoPanelSettings(defaults: defaults)

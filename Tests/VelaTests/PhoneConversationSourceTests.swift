@@ -50,7 +50,7 @@ struct PhoneConversationSourceTests {
         let services: [any RegistrableRPCService]
 
         init(clock: TestClock? = nil, sandbox: AttachmentSandbox? = nil) throws {
-            defaults = try #require(UserDefaults(suiteName: TestTempRoot.url.appendingPathComponent("phone-\(UUID().uuidString)").path))
+            defaults = try #require(UserDefaults(suiteName: TestTempRoot.suiteName("phone")))
             registry = SessionProjectionRegistry(store: store)
             chat = try registry.register(ChatProjection())
             inboxHandle = try registry.register(InboxProjection())

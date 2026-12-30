@@ -1,6 +1,7 @@
 import AgentCore
 import AppKit
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Session
 @testable import Vela
@@ -14,7 +15,7 @@ struct TaskPanelAnnouncementTests {
     /// 任务面板的控制器启动时就建好;只建控制器,不调 apply(),什么窗也不开
     private func withPanel(_ body: @MainActor (TaskCardApprover, Heard) async throws -> Void) async throws {
         _ = NSApplication.shared
-        let suite = "vela.tests.announce.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("announce")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let heard = Heard()

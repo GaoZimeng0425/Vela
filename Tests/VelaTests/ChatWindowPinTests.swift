@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import SwiftUI
 import Testing
+import TestTempRoot
 @testable import Session
 @testable import Vela
 
@@ -11,7 +12,7 @@ import Testing
 struct ChatWindowPinTests {
     /// 一套只给这次测试用的设置,用完清掉
     private func withDefaults(_ body: (UserDefaults) throws -> Void) rethrows {
-        let suite = "vela.tests.chatPin.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("chatPin")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         try body(defaults)

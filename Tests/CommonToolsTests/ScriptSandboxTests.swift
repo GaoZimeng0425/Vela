@@ -8,7 +8,7 @@ import TestWaits
 @testable import CommonTools
 
 /// 跑脚本子进程的 Seatbelt 沙箱(ADR-0025 第 6 节):默认哪儿都不许写,只放开目录表;读与联网照旧。
-/// 临时主目录本身就在系统临时目录里,所以这里的沙箱默认不放开临时目录。真起 sandbox-exec + 临时主目录,绝不碰真实的 ~/.vela ~/.ssh。
+/// 这里的沙箱默认不放开临时目录,要用的那条自己传。真起 sandbox-exec + 临时主目录,绝不碰真实的 ~/.vela ~/.ssh。
 /// (这里一次要起几十个真进程:曾暴露 SystemProcess 用 waitUntilExit 偶发不返回的毛病,
 /// 修法见 SystemProcess.waitForExit 的注释;与本套件的沙箱断言无关。)
 @Suite(.timeLimit(.minutes(5)))
@@ -182,9 +182,9 @@ struct ScriptSandboxTests {
     func onlyListedFolders() async throws {
         let (home, base) = try makeTempHome()
         defer { try? FileManager.default.removeItem(at: base) }
-        let scratch = TestTempRoot.url.appendingPathComponent("vela-scratch-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: scratch) }
-        let temporary = try await run("touch \(scratch.path)", on: ShellScriptRunner(
+        // 验的就是默认放开的系统临时目录,只能真往那里写;写完在同一条命令里删掉
+        let scratch = "\"$(getconf DARWIN_USER_TEMP_DIR)vela-scratch-\(UUID().uuidString)\""
+        let temporary = try await run("touch \(scratch) && rm \(scratch)", on: ShellScriptRunner(
             shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(environment: [:], home: home)))
         #expect(temporary.exitCode == 0, "\(temporary.output)")
         let work = real(home.appendingPathComponent("work"))
@@ -339,7 +339,7 @@ struct ScriptSandboxTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: check.path)
         let box = ReportBox()
         let runner = ShellScriptRunner(shell: "/bin/zsh", home: home, sandbox: ScriptSandbox(
-            check: check.path, environment: [:], home: home, announce: { box.add($0) }))
+            check: check.path, environment: [:], home: home, temporary: [real(base)], announce: { box.add($0) }))
         let doomed = home.appendingPathComponent(".ssh/doomed")
 
         let first = Task { try await runner.run(command: "echo x >> \(doomed.path)", timeout: .seconds(60)) }
@@ -471,8 +471,8 @@ struct ScriptSandboxTests {
 
     @Test("profile 封的是内核看到的真实路径(/var/… 要写成 /private/var/…),目录用 subpath、启动文件用 literal")
     func profileUsesCanonicalPaths() {
-        let raw = TestTempRoot.url
-            .appendingPathComponent("vela-profile-\(UUID().uuidString)")
+        // 只拿来拼 profile,不建文件;要的就是 /var 这个指向 /private/var 的链接
+        let raw = URL(fileURLWithPath: "/var/tmp/vela-profile-\(UUID().uuidString)")
         let profile = ScriptSandbox.profile(home: raw)
         let root = ScriptSandbox.canonicalPath(of: raw.path)
         for directory in [".ssh", ".gnupg", ".aws", "Library/Keychains", "Library/LaunchAgents"] {
@@ -481,11 +481,9 @@ struct ScriptSandboxTests {
         for file in [".zshenv", ".zshrc", ".profile", ".bash_profile"] {
             #expect(profile.contains("(literal \"\(root)/\(file)\")"))
         }
-        // 这台机器的临时目录在 /var/folders:内核看到的是 /private/var/folders,规范化就该补出这个前缀
-        if raw.path.hasPrefix("/var/") {
-            #expect(profile.contains("(subpath \"/private/var/"))
-            #expect(!profile.contains("(subpath \"\(raw.path)"))
-        }
+        // 内核看到的是 /private/var,规范化就该补出这个前缀
+        #expect(profile.contains("(subpath \"/private/var/"))
+        #expect(!profile.contains("(subpath \"\(raw.path)"))
     }
 
     @Test("profile 里的路径做 SBPL 字面量转义(反斜杠与双引号都是转义字符,不转义会把路径读歪)")

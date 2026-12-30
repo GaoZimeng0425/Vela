@@ -1,5 +1,6 @@
 import AppKit
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Session
 @testable import Vela
@@ -90,7 +91,7 @@ struct TaskStepSnapshotTests {
     @Test("没存过设置时派出两件:两扇小窗;再换成列表、分列", arguments: ["white", "black"])
     func shootFloating(behind: String) async throws {
         _ = NSApplication.shared
-        let suite = "vela.tests.stepShots.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("stepShots")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let feed = ChatFeed()

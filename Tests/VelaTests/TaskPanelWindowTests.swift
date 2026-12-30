@@ -1,6 +1,7 @@
 import AppKit
 import StatusSurface
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Session
 @testable import Vela
@@ -17,7 +18,7 @@ struct TaskPanelWindowTests {
     fileprivate func withPanel(_ tasks: [ChatFeed.TaskEntry], approvals: TaskCardApprover? = nil,
                                _ body: @MainActor (ChatFeed, TaskPanelController) async throws -> Void) async throws {
         _ = NSApplication.shared
-        let suite = "vela.tests.floating.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("floating")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer {
             defaults.removePersistentDomain(forName: suite)

@@ -178,7 +178,7 @@ struct ImageViewerWindowTests {
         try feed.follow(session, chat: chat, inbox: inbox, registry: registry)
 
         try await ChatWindowApprovalProbe.reading {
-            let suite = "vela.tests.viewer.\(UUID().uuidString)"
+            let suite = TestTempRoot.suiteName("viewer")
             defer { UserDefaults().removePersistentDomain(forName: suite) }
             let controller = ChatWindowController(feed: feed, voice: ChatWindowFixture.makeVoice(),
                                                   pinDefaults: UserDefaults(suiteName: suite)!,

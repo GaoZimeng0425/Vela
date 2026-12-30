@@ -5,6 +5,7 @@ import Provider
 import ScreenContext
 import SwiftUI
 import Testing
+import TestTempRoot
 @testable import Session
 @testable import Vela
 
@@ -45,7 +46,7 @@ struct ChatWindowComposerRowTests {
 
     /// 开一扇接着模型信息与语音输入的窗:念完识别成「打开日历」,接进草稿
     private func withRow(width: CGFloat = 440, _ body: @MainActor (Row) async throws -> Void) async throws {
-        let suite = "vela.tests.composerRow.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("composerRow")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let info = ComposerModelInfo(defaults: defaults)
@@ -175,7 +176,7 @@ struct ChatWindowComposerRowTests {
 
     @Test("悬停提示写全:模型、强度、怎么换")
     func modelHint() {
-        let suite = "vela.tests.composerRow.hint.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("composerRow.hint")
         defer { UserDefaults().removePersistentDomain(forName: suite) }
         let info = ComposerModelInfo(defaults: UserDefaults(suiteName: suite)!)
         #expect(info.hint == "还没有模型。点开去设置里添加")

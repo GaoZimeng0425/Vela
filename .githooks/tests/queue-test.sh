@@ -11,7 +11,9 @@
 
 if [ -z "${VELA_TEST_INNER:-}" ]; then
   self=$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/vela-queue-test.XXXXXX") || exit 1
+  here=$(cd "$(dirname "$0")/../.." && pwd -P)/.build/tmp # 临时文件一律在所在检出里,拆 worktree 时一起删
+  mkdir -p "$here" && tmp=$(mktemp -d "$here/vela-queue-test.XXXXXX") || exit 1
+  export GIT_CEILING_DIRECTORIES="$here" # 临时仓库没建成时,git 不许往上找到真仓库
   tmp=$(cd "$tmp" && pwd -P)
   VELA_TEST_INNER="$tmp" perl -e '
     my ($limit, @cmd) = @ARGV;
