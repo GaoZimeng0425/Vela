@@ -1,6 +1,7 @@
 import Foundation
 import Provider
 import Testing
+import TestTempRoot
 @testable import Vela
 
 /// 模型下拉单的数据(docs/design/chat-window.md「模型选择器」):平铺、同名、搜索、强度的设置与步进
