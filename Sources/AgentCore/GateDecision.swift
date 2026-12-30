@@ -17,7 +17,7 @@ public struct GateDecision: Sendable, Equatable, Codable {
         case autoApproved
         /// 对上了「始终允许」清单:没问就过(ADR-0025)
         case alwaysAllowed
-        /// 等放行时用户说了新的话,卡撤下,没有执行
+        /// 话先到、放行卡没挂出来(让路),这个调用没有执行
         case withdrawn
         /// 被这场对话里记住的前台拒绝挡下
         case deniedBefore

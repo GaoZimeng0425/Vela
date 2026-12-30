@@ -6,9 +6,10 @@ import Testing
 import TestWaits
 @testable import Session
 
-/// 主 Agent 停在放行卡上时用户开口:卡撤掉、那个动作没执行、这一轮不停(2026-12-24 用户定)
+/// 放行卡与用户的话(ADR-0060:卡只能按掉)。这里测两件事:话先到、调用后到时不弹卡让路;
+/// 卡挂出来之后来的话不动卡——攒在插队格,等用户在卡上点了允许或拒绝之后再读
 @MainActor
-@Suite("放行卡给用户的话让路", .timeLimit(.minutes(1)))
+@Suite("放行卡与用户的话:先到的让路,挂出来的只能按掉", .timeLimit(.minutes(1)))
 struct ApprovalYieldsTests {
     private typealias Fakes = MainAgentDesktopTests
 
@@ -35,8 +36,8 @@ struct ApprovalYieldsTests {
         return Rig(main: main, tools: tools, approvals: approvals, occupancy: occupancy, feed: feed)
     }
 
-    private func typed(_ n: Int) -> MainAgentInput {
-        .person(id: "event:\(n)", source: .text, transcript: "第 \(n) 句")
+    private func typed(_ n: Int, source: ChatFeed.Source = .text) -> MainAgentInput {
+        .person(id: "event:\(n)", source: source, transcript: "第 \(n) 句")
     }
 
     private func event(_ n: Int, _ source: ChatFeed.Source) -> MainAgentInput {
@@ -78,32 +79,30 @@ struct ApprovalYieldsTests {
         }
     }
 
-    @Test("停在卡上时用户开口:卡撤掉、没执行、不写放行记忆,这一轮接着读到新话;再要做重新弹卡")
-    func wordsWithdrawCard() async {
-        let model = ControlledModel([command("git push"), command("git push", id: "c2"), ControlledModel.say("好")])
+    @Test("卡挂出来后来了话:卡不动;点了允许先执行,这一轮接着读那句话")
+    func wordsAfterCardShownLeaveItAlone() async {
+        let model = ControlledModel([command("git push"), ControlledModel.say("好")])
         let r = rig(model)
         r.main.receive(typed(1))
         #expect(await waitForCard(r.approvals, "git push"))
-        let first = r.approvals.pending.first?.requestID
+        let requestID = r.approvals.pending.first?.requestID
         r.main.receive(typed(2))
-        // 同一条命令重新调用:又弹一张新卡(撤下的那次没记成放行过)
-        #expect(await TestWaits.untilOnMain { r.approvals.pending.first.map { $0.requestID != first } ?? false })
+        // 还是同一张卡:不替用户答卡,模型也没有重新发请求、没有执行
+        #expect(r.approvals.pending.count == 1 && r.approvals.pending.first?.requestID == requestID)
+        #expect(model.requests.count == 1)
         #expect(r.tools.executed.isEmpty)
-        #expect(model.requests.count == 2)
-        let heard = String(describing: model.requests.last.map(\.items))
-        #expect(heard.contains("第 2 句"))
-        let refusal = model.requests.last.flatMap { results($0).last } ?? ""
-        #expect(refusal.hasPrefix("未执行:") && refusal.contains("说了新的话") && refusal.contains("重新调用"))
         decide(r.approvals, .allowed)
         await settle(r.main)
         #expect(r.tools.executed == ["run_script"])
-        #expect(gateOutcomes(r.main) == ["withdrawn", "approved"])
-        // 对话窗口里那一行是没执行,写给用户看的一句,不带给模型的交代
-        let failures = r.feed.messages.compactMap { message -> String? in
+        #expect(model.requests.count == 2)
+        let heard = model.requests.count > 1 ? String(describing: model.requests[1].items) : ""
+        #expect(heard.contains("第 2 句"))
+        #expect(gateOutcomes(r.main) == ["approved"])
+        // 卡没动过,窗口里没有「未执行」的工具行
+        #expect(r.feed.messages.compactMap { message -> String? in
             guard case .tool(_, _, _, .failed(let why)) = message.kind else { return nil }
             return why
-        }
-        #expect(failures == ["未执行:你说了新的话,这个动作没有执行"])
+        }.isEmpty)
     }
 
     @Test("话先到、调用后到:不弹卡")
@@ -124,7 +123,7 @@ struct ApprovalYieldsTests {
         #expect(gateOutcomes(r.main) == ["withdrawn"])
     }
 
-    @Test("事件与系统插话不撤卡;干活 Agent 的卡不受用户说话影响")
+    @Test("事件与系统插话不动卡;用户说话时两张卡都还在,main 的按被拒停、另起一轮读那句话")
     func othersDoNotWithdraw() async {
         let model = ControlledModel([command("git push"), ControlledModel.say("好")])
         let r = rig(model)
@@ -138,11 +137,20 @@ struct ApprovalYieldsTests {
         let worker = Task { await r.approvals.approver(for: "t-1").approve(reason: "干活的卡", alwaysRule: nil) }
         #expect(await waitForCard(r.approvals, "干活的卡", taskID: "t-1"))
         r.main.receive(typed(5))
-        #expect(await TestWaits.untilOnMain { !r.approvals.pending.contains { $0.taskID == "main" } })
-        #expect(r.approvals.pending.map(\.taskID) == ["t-1"])
+        // 两张卡都还在:谁的话都不替用户答卡
+        #expect(r.approvals.pending.map(\.taskID) == ["main", "t-1"])
+        // main 的这一轮按被拒停;紧接着的那一轮把插队格里的第 5 句与系统插话连同排队格队首那件事件一起当开头读走
+        // (读走时整个插队格一起拿、排队格只拿队首一条),后面两件事件各开一轮。等运行收尾再断言:
+        // 这几次新请求在同一拍里连着发出,等「恰好第 2 次」等不到
+        decide(r.approvals, .denied)
+        await settle(r.main)
         decide(r.approvals, .allowed, taskID: "t-1")
         #expect(await worker.value == .allowed)
-        await settle(r.main)
+        #expect(model.requests.count > 1)
+        let afterDeny = model.requests.dropFirst().map { String(describing: $0.items) }
+        #expect(afterDeny.contains { $0.contains("第 5 句") })
+        #expect(r.tools.executed.isEmpty)
+        #expect(gateOutcomes(r.main) == ["denied"])
     }
 
     @Test("没读的话挪进了排队格:前面那件事件开的轮照样弹卡,不会一问就撤")
@@ -163,55 +171,38 @@ struct ApprovalYieldsTests {
         #expect(r.tools.executed == ["list_apps", "run_script"])
     }
 
-    @Test("连着几次撤下(每次都有新话):不算连着被拦,这一轮不收口")
-    func repeatedWithdrawalsNotStuck() async {
+    @Test("卡挂着时连着来了几句话:卡不动,答完读一句,下一次调用照样弹卡")
+    func wordsWaitForEachCardInTurn() async {
         let commands = ["git push a", "git push b", "git push c", "git push d"]
         let model = ControlledModel(commands.enumerated().map { command($1, id: "c\($0)") } + [ControlledModel.say("好")])
         let r = rig(model)
         r.main.receive(typed(1))
-        for (index, text) in commands.dropLast().enumerated() {
+        for (index, text) in commands.enumerated() {
             #expect(await waitForCard(r.approvals, text))
+            let requestID = r.approvals.pending.first(where: { $0.taskID == "main" })?.requestID
             r.main.receive(typed(index + 2))
+            // 话来了卡不动:还是这一张,答完才轮到那句话
+            #expect(r.approvals.pending.count == 1 && r.approvals.pending.first?.requestID == requestID)
+            decide(r.approvals, .allowed)
         }
-        #expect(await waitForCard(r.approvals, "git push d"))
-        decide(r.approvals, .allowed)
         await settle(r.main)
-        #expect(r.tools.executed == ["run_script"])
+        #expect(r.tools.executed == ["run_script", "run_script", "run_script", "run_script"])
         #expect(model.requests.count == 5)
     }
 
-    @Test("前面已经连着两步被拦,第三步撤下:撤下的那步不往上数,这一轮不收口")
+    @Test("前面连着两步被拦,第三步让路:让路那步不往上数,这一轮不收口")
     func withdrawalDoesNotFinishBlockedStreak() async {
         let model = ControlledModel([ControlledModel.call("click", id: "c1"), ControlledModel.call("click", id: "c2"),
-                                     command("git push", id: "c3"), ControlledModel.say("好")])
+                                     command("git push", id: "c3"), ControlledModel.say("好")], holding: [3])
         let r = rig(model)
         _ = r.occupancy.claim(.init(id: "t-1", label: "别的任务")) // click 当场被拦
         r.main.receive(typed(1))
-        #expect(await waitForCard(r.approvals, "git push"))
+        await model.waitForRequests(3) // 卡在第 3 个请求上:让路的调用还没发出,话先收进插队格
         r.main.receive(typed(2))
+        model.release(3)
         await settle(r.main)
         #expect(model.requests.count == 4)
         #expect(r.tools.executed.isEmpty)
-    }
-
-    @Test("撤下:挂出来的与排着的一起收,结局是撤下、不记超时;别的任务那张不动")
-    func withdrawClosesShownAndQueued() async {
-        let center = TaskCardApprover()
-        var outcomes: [TaskCardApprover.Outcome] = []
-        center.onSettled = { outcomes.append($1) }
-        let first = Task { await center.approver(for: "main").approve(reason: "第一张", alwaysRule: nil) }
-        #expect(await waitForCard(center, "第一张"))
-        let second = Task { await center.approver(for: "main").approve(reason: "第二张", alwaysRule: nil) }
-        let other = Task { await center.approver(for: "t-1").approve(reason: "干活的卡", alwaysRule: nil) }
-        #expect(await TestWaits.untilOnMain { center.waitingCount == 3 })
-        center.withdraw(taskID: "main")
-        #expect(await first.value == .withdrawn)
-        #expect(await second.value == .withdrawn)
-        #expect(outcomes == [.withdrawn]) // 排着的那张从没挂出来,不推结局
-        #expect(center.pending.map(\.taskID) == ["t-1"] && center.waitingCount == 1)
-        #expect(!center.takeTimedOut(taskID: "main"))
-        decide(center, .allowed, taskID: "t-1")
-        #expect(await other.value == .allowed)
     }
 
     /// 一条回复里发几个调用:要放行的命令在前,后面是不用放行的
@@ -244,15 +235,16 @@ struct ApprovalYieldsTests {
         }
     }
 
-    @Test("撤下之后,同一步里排在后面的调用一律不执行;下一步照常")
+    @Test("让路之后,同一步里排在后面的调用一律不执行;下一步照常")
     func restOfStepSkippedAfterWithdrawal() async {
         let model = ControlledModel([step(["run_script", "dispatch_task", "list_apps"]),
-                                     step(["list_apps"], id: "n"), ControlledModel.say("好")])
+                                     step(["list_apps"], id: "n"), ControlledModel.say("好")], holding: [1])
         let tools = Declared()
         let r = rig(model, executor: tools)
         r.main.receive(typed(1))
-        #expect(await waitForCard(r.approvals, "git push"))
+        await model.waitForRequests(1) // 卡在第一个请求上:话先收进插队格,调用到的时候让路、不挂卡
         r.main.receive(typed(2))
+        model.release(1)
         await settle(r.main)
         #expect(tools.executed == ["list_apps"]) // 只有下一步那一条
         #expect(model.requests.count == 3)
@@ -307,5 +299,39 @@ struct ApprovalYieldsTests {
             #expect(model.requests.count == 1, "\(ending)")
             #expect(gateOutcomes(r.main) == [ending == "stop" ? "cancelled" : "denied"], "\(ending)")
         }
+    }
+
+    @Test("语音和手机发的话同样不动卡", arguments: [ChatFeed.Source.voice, .phone])
+    func spokenWordsLeaveCardAlone(source: ChatFeed.Source) async {
+        let model = ControlledModel([command("git push"), ControlledModel.say("好")])
+        let r = rig(model)
+        r.main.receive(typed(1))
+        #expect(await waitForCard(r.approvals, "git push"))
+        let requestID = r.approvals.pending.first?.requestID
+        r.main.receive(typed(2, source: source))
+        // 卡还在,模型没有重新发请求
+        #expect(r.approvals.pending.count == 1 && r.approvals.pending.first?.requestID == requestID)
+        #expect(model.requests.count == 1)
+        decide(r.approvals, .allowed)
+        await settle(r.main)
+        #expect(r.tools.executed == ["run_script"])
+        let heard = model.requests.count > 1 ? String(describing: model.requests[1].items) : ""
+        #expect(heard.contains("第 2 句"))
+    }
+
+    @Test("卡挂着时来了话、点了拒绝:这一轮按被拒停,另起一轮读那句话")
+    func deniedThenReadsParkedWords() async {
+        let model = ControlledModel([command("git push"), ControlledModel.say("好")])
+        let r = rig(model)
+        r.main.receive(typed(1))
+        #expect(await waitForCard(r.approvals, "git push"))
+        r.main.receive(typed(2))
+        decide(r.approvals, .denied)
+        #expect(await TestWaits.untilOnMain { model.requests.count == 2 })
+        await settle(r.main)
+        #expect(r.tools.executed.isEmpty)
+        #expect(gateOutcomes(r.main) == ["denied"])
+        let heard = model.requests.count > 1 ? String(describing: model.requests[1].items) : ""
+        #expect(heard.contains("第 2 句"))
     }
 }

@@ -103,7 +103,8 @@ private struct PreviewApprovalCover: View {
             PreviewComposer(samples: samples, isCovered: !waiting.isEmpty)
         }
         .frame(height: 220, alignment: .bottom) // 卡比输入卡片高,往上长的那一截要有地方
-        .modifier(ApprovalCoverHookup(approvals: samples.approvals, tasks: samples.tasks.tasks, voice: samples.voice, overhang: $overhang) {})
+        .modifier(ApprovalCoverHookup(approvals: samples.approvals, tasks: samples.tasks.tasks, voice: samples.voice,
+                                      parkedWords: { nil }, overhang: $overhang) {})
         .task { await samples.askForApproval() }
     }
 }
