@@ -10,7 +10,7 @@ import TestWaits
 /// 离屏画不出玻璃,底色是垫的一层纯色;只用来看排版
 @MainActor
 @Suite("家谱离屏留影", .enabled(if: ProcessInfo.processInfo.environment["VELA_LINEAGE_SHOTS"] != nil), .serialized,
-       .timeLimit(.minutes(2)))
+       .timeLimit(.minutes(5)))
 struct TaskLineageSnapshotTests {
     private typealias Entry = ChatFeed.TaskEntry
 

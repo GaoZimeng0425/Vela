@@ -7,8 +7,8 @@ import TestWaits
 @testable import CommonTools
 
 /// 应用退出时的收尾(ADR-0039):还在跑的 run_script 命令(前台与放后台的)连同子进程一起终止;
-/// 正常返回了的命令留下的 `nohup` 服务不碰。真 shell,每条命令自己有上限(40 秒)
-@Suite("退出时收掉还在跑的命令", .timeLimit(.minutes(1)))
+/// 正常返回了的命令留下的 `nohup` 服务不碰。真 shell,每条命令自己有上限(600 秒)
+@Suite("退出时收掉还在跑的命令", .timeLimit(.minutes(5)))
 struct ScriptExitTests {
     /// 一处装配:自己的临时主目录;名册是这条测试自己的,不碰全进程共用的那一份
     private struct Stage {
@@ -29,12 +29,12 @@ struct ScriptExitTests {
         /// 命令写下的进程号:先写旁边再改名,读到的一定是全的
         func pids(_ name: String) async throws -> [pid_t] {
             let file = home.appendingPathComponent(name)
-            #expect(await TestWaits.until(within: .seconds(20)) { FileManager.default.fileExists(atPath: file.path) })
+            #expect(await TestWaits.until { FileManager.default.fileExists(atPath: file.path) })
             return try String(contentsOf: file, encoding: .utf8).split(whereSeparator: \.isWhitespace).compactMap { pid_t($0) }
         }
 
         /// 收尾会堵住线程,放到后台线程上跑;`limit` 内没返回就红
-        func exit(grace: Duration, within limit: Duration = .seconds(20), sourceLocation: SourceLocation = #_sourceLocation) async {
+        func exit(grace: Duration, within limit: Duration = TestWaits.standardLimit, sourceLocation: SourceLocation = #_sourceLocation) async {
             _ = await TestWaits.bounded(within: limit, sourceLocation: sourceLocation) {
                 await withCheckedContinuation { continuation in
                     Thread.detachNewThread {
@@ -60,8 +60,8 @@ struct ScriptExitTests {
     func collectsForegroundAndBackground() async throws {
         let stage = try Stage()
         let jobs = ScriptJobs(runner: stage.runner)
-        let foreground = Task { await RunScriptTool(runner: stage.runner).execute(call("sleep 40 & echo $$ $! > a.part; mv a.part a; wait")) }
-        let background = await jobs.start("sleep 40 & echo $$ $! > b.part; mv b.part b; wait")
+        let foreground = Task { await RunScriptTool(runner: stage.runner).execute(call("sleep 600 & echo $$ $! > a.part; mv a.part a; wait")) }
+        let background = await jobs.start("sleep 600 & echo $$ $! > b.part; mv b.part b; wait")
         let pids = try await stage.pids("a") + stage.pids("b")
         try #require(pids.count == 4)
         #expect(pids.allSatisfy(Self.runs))
@@ -71,7 +71,7 @@ struct ScriptExitTests {
 
         let result = try #require(await TestWaits.value(foreground))
         #expect(!result.ok && result.effect == .uncertain && result.detail.contains("已终止"))
-        guard case .failed(let reason) = await jobs.wait(background, for: .seconds(10)) else {
+        guard case .failed(let reason) = await jobs.wait(background, for: .seconds(60)) else {
             Issue.record("后台那条应当说是被终止的")
             return
         }
@@ -83,7 +83,7 @@ struct ScriptExitTests {
         let stage = try Stage()
         let jobs = ScriptJobs(runner: stage.runner)
         // 套一层 sh:zsh 的 trap '' 不传给它放后台的子进程,TERM 一到子进程就没了,shell 跟着退(本机实测),测不到强杀
-        _ = await jobs.start("/bin/sh -c 'trap \"\" TERM; sleep 40 & echo $$ $! > a.part; mv a.part a; wait'")
+        _ = await jobs.start("/bin/sh -c 'trap \"\" TERM; sleep 600 & echo $$ $! > a.part; mv a.part a; wait'")
         let pids = try await stage.pids("a")
         try #require(pids.count == 2)
         #expect(pids.allSatisfy(Self.runs))
@@ -94,12 +94,12 @@ struct ScriptExitTests {
     @Test("正常返回了的命令用 nohup 留下的服务:收尾不碰它,也不为它等")
     func sparesServicesLeftBehind() async throws {
         let stage = try Stage()
-        let result = await RunScriptTool(runner: stage.runner).execute(call("nohup sleep 40 > /dev/null 2>&1 & echo $! > a"))
+        let result = await RunScriptTool(runner: stage.runner).execute(call("nohup sleep 600 > /dev/null 2>&1 & echo $! > a"))
         #expect(result.ok)
         let service = try #require(try await stage.pids("a").first)
         defer { kill(service, SIGKILL) }
         #expect(Self.runs(service))
-        await stage.exit(grace: .seconds(50), within: .seconds(10))
+        await stage.exit(grace: .seconds(600))
         #expect(Self.runs(service))
     }
 

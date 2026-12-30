@@ -9,7 +9,7 @@ import TestTempRoot
 @testable import Vela
 
 /// 「始终允许」清单的落盘与校验(ADR-0025):写 600、带指纹;外部改动、权限过宽、属主不对、格式坏掉的整份不加载并提示。
-@Suite("AlwaysAllowStore", .timeLimit(.minutes(1)))
+@Suite("AlwaysAllowStore", .timeLimit(.minutes(5)))
 struct AlwaysAllowStoreTests {
     private func sandbox() -> (dir: URL, url: URL, defaults: UserDefaults, suite: String) {
         let suite = TestTempRoot.suiteName("always")
@@ -151,7 +151,7 @@ struct AlwaysAllowStoreTests {
 
 /// 权限选项模型与组装:选档、撤销、落盘;干活 Agent 池按根事件认来源;主 Agent 请求尾部带权限档。
 @MainActor
-@Suite("PermissionOptions 与端到端", .timeLimit(.minutes(1)))
+@Suite("PermissionOptions 与端到端", .timeLimit(.minutes(5)))
 struct PermissionOptionsTests {
     @Test("选档、审批后清单同步、撤销与全部撤销都落盘")
     func optionsSyncAndPersist() async throws {

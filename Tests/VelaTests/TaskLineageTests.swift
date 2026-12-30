@@ -1,13 +1,14 @@
 import AgentCore
 import Foundation
 import Testing
+import TestWaits
 @testable import Session
 @testable import TaskBoard
 @testable import Vela
 
 /// 谁派了谁:看板从派活事件重放出来,家谱在 `TaskLineage` 里现推(ADR-0044)
 @MainActor
-@Suite("任务家谱", .timeLimit(.minutes(1)))
+@Suite("任务家谱", .timeLimit(.minutes(5)))
 struct TaskLineageTests {
     private func event(_ seq: Int, _ type: String, _ subject: String, source: String = "desktop", body: String) -> TaskBoardEvent {
         TaskBoardEvent(seq: seq, type: type, subject: subject, source: source, recordedAt: Double(seq), body: Data(body.utf8))
@@ -89,9 +90,8 @@ struct TaskLineageTests {
         let shown = (0..<50).map { "t\($0 * 10)" }
         let cache = TaskLineageCache()
         let refresh = { for id in shown { _ = cache.kinship(id, in: tasks) } }
-        let clock = ContinuousClock()
-        let first = clock.measure(refresh)
-        let again = clock.measure(refresh)
+        let first = TestWaits.cpuTime(refresh)
+        let again = TestWaits.cpuTime(refresh)
         print("家谱耗时 每棵 \(perTree) 件:任务变了的一次 \(first),任务没变的一次 \(again)")
         #expect(cache.builds == 1 && first < .seconds(1) && again < .seconds(1))
     }

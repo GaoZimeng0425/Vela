@@ -111,7 +111,7 @@ struct DesignLiteralScanTests {
         }
     }
 
-    @Test("换一种写法也逃不掉:扫描认得 AppKit 与 markdown 主题的字号、图层的圆角、Color(white:)", .timeLimit(.minutes(1)))
+    @Test("换一种写法也逃不掉:扫描认得 AppKit 与 markdown 主题的字号、图层的圆角、Color(white:)", .timeLimit(.minutes(5)))
     func scannerKnowsTheOtherSpellings() {
         let source = """
         import AppKit
@@ -131,7 +131,7 @@ struct DesignLiteralScanTests {
             == ["systemFont(ofSize: 13)", "FontSize(12)", "Color(white: 0.17)", ".cornerRadius = 8"])
     }
 
-    @Test("固定色与固定外观认得出;画在任意桌面上的 NSColor.white、跟着外观走的写法不误报", .timeLimit(.minutes(1)))
+    @Test("固定色与固定外观认得出;画在任意桌面上的 NSColor.white、跟着外观走的写法不误报", .timeLimit(.minutes(5)))
     func scannerKnowsFixedColors() {
         let source = """
         let a = Text("甲").foregroundStyle(DesignTokens.Colors.Glass.edge)

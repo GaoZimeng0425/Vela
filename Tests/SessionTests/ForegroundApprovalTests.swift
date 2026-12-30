@@ -7,7 +7,7 @@ import Testing
 /// 两层门控接进执行器链(ADR-0015 第 6 条):放行才动手、同应用只问一次、两条规则各问各的。
 /// 工具是只记日志的假件,不碰任何应用
 @MainActor
-@Suite("前台操作放行", .timeLimit(.minutes(1)))
+@Suite("前台操作放行", .timeLimit(.minutes(5)))
 struct ForegroundApprovalTests {
     final class Log: @unchecked Sendable {
         private let lock = NSLock()

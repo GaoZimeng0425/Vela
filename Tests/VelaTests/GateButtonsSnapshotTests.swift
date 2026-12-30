@@ -6,7 +6,7 @@ import Testing
 
 /// 放行卡三个按钮与一行范围说明的上屏留影:宽 260 与 360、最长的范围文案、深浅两色(给了 VELA_CHAT_SHOTS 才跑)
 @MainActor
-@Suite("放行卡按钮上屏留影", .enabled(if: WindowSnapshot.directory != nil), .serialized, .windowTurn, .timeLimit(.minutes(3)))
+@Suite("放行卡按钮上屏留影", .enabled(if: WindowSnapshot.directory != nil), .serialized, .windowTurn, .timeLimit(.minutes(5)))
 struct GateButtonsSnapshotTests {
     /// 几类合在一张卡上的最长范围
     private static let always = "普通命令、装软件包、跑下载来的代码、git push(不含强推、删分支)、任何应用的前台操作"

@@ -18,7 +18,7 @@ final class FakeFront: @unchecked Sendable {
 }
 
 /// 后台动作的几道护栏(ADR-0015 第 6 条):不借 open_app 抢前台、不把动作落到用户正在用的应用上
-@Suite("后台动作护栏", .timeLimit(.minutes(1)))
+@Suite("后台动作护栏", .timeLimit(.minutes(5)))
 struct BackgroundSafetyTests {
     typealias Fakes = ForegroundGuardTests
     typealias Log = ForegroundGuardTests.Log

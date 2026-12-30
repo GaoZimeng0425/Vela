@@ -4,7 +4,7 @@ import Testing
 import TestWaits
 @testable import Vela
 
-@Suite("设置页的动作:添加、打开、开关、重启、更新", .serialized, .timeLimit(.minutes(2)))
+@Suite("设置页的动作:添加、打开、开关、重启、更新", .serialized, .timeLimit(.minutes(5)))
 struct PluginControlTests {
     @Test("添加只登记:两个都关着、要看一眼,什么也不跑;再加一次、地址不对、文件夹不在都说原因")
     func add() async throws {

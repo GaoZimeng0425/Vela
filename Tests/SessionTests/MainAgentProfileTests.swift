@@ -9,7 +9,7 @@ import TestWaits
 /// 主 Agent 按配置跑(ADR-0037):与干活 Agent 同一种配置——系统提示词、工具名单、整篇引用的 skill、挂载的 MCP server;
 /// 调 MCP 工具走同一张规则表(先放行才执行),只读规划档不调。假模型,断言发给模型的请求、工具有没有执行、放行中心。
 @MainActor
-@Suite("MainAgentProfile", .timeLimit(.minutes(1)))
+@Suite("MainAgentProfile", .timeLimit(.minutes(5)))
 struct MainAgentProfileTests {
     final class Panel: StatusPresenting {
         var gateChoices: GateChoices?

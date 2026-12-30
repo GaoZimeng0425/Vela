@@ -142,7 +142,7 @@ struct ProviderDraftTests {
     func probeDeadline() async throws {
         let target = ModelTarget(endpoint: .default, key: "k", model: "m")
         let outcome = await ModelProbe.run(target, seesImages: false, limit: .milliseconds(50)) { _ in
-            try await Task.sleep(for: .seconds(20))
+            try await Task.sleep(for: .seconds(20)) // 比默认的 30 秒短:传进去的时限没接上就红
             throw URLError(.badServerResponse)
         }
         #expect(outcome == .failed("等了 30 秒没有回应"))

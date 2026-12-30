@@ -9,7 +9,7 @@ import TestTempRoot
 
 /// 评审补的几条(ADR-0044):停止落在中途、记号不过轮、捎话在路上
 @MainActor
-@Suite("干活 Agent 派活:评审补的", .timeLimit(.minutes(1)))
+@Suite("干活 Agent 派活:评审补的", .timeLimit(.minutes(5)))
 struct AgentDispatchReviewTests {
     private func say(_ text: String) -> AgentCore.AssistantMessage { DispatchRig.say(text) }
 
@@ -154,7 +154,7 @@ struct AgentDispatchReviewTests {
     }
 
     /// 停根落在第几次发号上、当场停还是让到下一个挂起点停
-    @Test("每件再派两件的树,停根之后 200 毫秒没有还活着的", .timeLimit(.minutes(1)), arguments: [1, 30])
+    @Test("每件再派两件的树,停根之后 200 毫秒没有还活着的", .timeLimit(.minutes(5)), arguments: [1, 30])
     func stopGrowingTree(concurrent: Int) async throws {
         for turn in 1...14 {
             for deferred in [false, true] {

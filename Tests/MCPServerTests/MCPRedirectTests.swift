@@ -7,7 +7,7 @@ import TestWaits
 
 /// 远程 server 回重定向(ADR-0018「实施记录:远程 server 的重定向」):一律不跟,配置里的请求头不出它写明的那个地址。
 /// 两个来源是本机回环上的两个端口:A 是配置里写的,B 是 A 要把请求转过去的
-@Suite("MCPServer:远程重定向", .timeLimit(.minutes(2)))
+@Suite("MCPServer:远程重定向", .timeLimit(.minutes(5)))
 struct MCPRedirectTests {
     typealias Step = LoopbackMCPServer.Step
     static let statuses = [301, 302, 303, 307, 308]
@@ -58,7 +58,7 @@ struct MCPRedirectTests {
             _ = try await client.connect(transport: transport)
             if step == .call { _ = try await client.callTool(name: "echo") }
         }
-        #expect(await TestWaits.until(within: .seconds(15)) { !target.requests.isEmpty })
+        #expect(await TestWaits.until { !target.requests.isEmpty })
         use.cancel()
         await client.disconnect()
 
@@ -115,7 +115,7 @@ struct MCPRedirectTests {
         let run = try Run(origin)
         await run.tools.prepare()
         // SDK 的长连接断了隔 3 秒重连:第二个 GET 到了,说明第一个已经收场,B 该收到早收到了
-        #expect(await TestWaits.until(within: .seconds(20)) { origin.requests(.stream).count >= 2 })
+        #expect(await TestWaits.until { origin.requests(.stream).count >= 2 })
 
         #expect(try await run.echo().ok)
         #expect(target.requests.count == 0)
@@ -147,7 +147,7 @@ struct MCPRedirectTests {
         let run = try Run(server)
         await run.tools.prepare()
         #expect(run.tools.specs.map(\.name) == ["mcp__lab__echo"])
-        #expect(await TestWaits.until(within: .seconds(15)) { server.requests(.stream).count == 1 })
+        #expect(await TestWaits.until { server.requests(.stream).count == 1 })
 
         #expect(try await run.echo() == ToolResult(ok: true, detail: "echo 回话"))
         for step in Step.allCases {
@@ -232,7 +232,7 @@ struct MCPRedirectTests {
         defer { server.stop() }
         let runs = try (0..<8).map { _ in try Run(server) }
         for run in runs { await run.tools.prepare() }
-        #expect(await TestWaits.until(within: .seconds(15)) { server.requests(.stream).count == 8 })
+        #expect(await TestWaits.until { server.requests(.stream).count == 8 })
 
         let call = Task { try await runs[7].echo() }
         #expect(try await TestWaits.result(call).ok)

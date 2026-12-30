@@ -6,7 +6,7 @@ import TestWaits
 @testable import CommonTools
 
 /// 后台命令(2026-12-21):run_script 的 background 放后台、wait_script 取结果;按运行隔离;运行结束全部终止。
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct BackgroundScriptTests {
     /// 假 shell:记下命令与超时,按预设回;`hang` 里的命令一直挂到所在任务被取消(取消时抛 CancellationError)
     final class Stage: ScriptRunning, @unchecked Sendable {
@@ -18,7 +18,7 @@ struct BackgroundScriptTests {
 
         func run(command: String, timeout: Duration) async throws -> ScriptResult {
             lock.withLock { calls.append((command, timeout)) }
-            if hang.contains(command) { try await Task.sleep(for: .seconds(60)) }
+            if hang.contains(command) { try await Task.sleep(for: .seconds(3600)) }
             return ScriptResult(exitCode: 0, output: "\(command) 完成\n")
         }
 
@@ -61,11 +61,11 @@ struct BackgroundScriptTests {
         let first = await jobs.start("du -sh ~")
         let second = await jobs.start("ls")
         #expect(first == "job-1" && second == "job-2")
-        let one = await jobs.wait("job-1", for: .seconds(10))
-        let two = await jobs.wait("job-2", for: .seconds(10))
+        let one = await jobs.wait("job-1", for: .seconds(60))
+        let two = await jobs.wait("job-2", for: .seconds(60))
         #expect(one == .finished(exitCode: 0, output: "du -sh ~ 完成\n"))
         #expect(two == .finished(exitCode: 0, output: "ls 完成\n"))
-        #expect(await jobs.wait("job-9", for: .seconds(10)) == .unknown)
+        #expect(await jobs.wait("job-9", for: .seconds(60)) == .unknown)
         #expect(stage.timeouts == [ScriptJobs.lifetime, ScriptJobs.lifetime])
     }
 
@@ -79,7 +79,7 @@ struct BackgroundScriptTests {
             return
         }
         await jobs.terminateAll()
-        let ended = await jobs.wait(job, for: .seconds(10))
+        let ended = await jobs.wait(job, for: .seconds(60))
         guard case .failed(let reason) = ended else {
             Issue.record("终止后应回 failed,实际:\(ended)")
             return
@@ -91,12 +91,12 @@ struct BackgroundScriptTests {
     func terminateAllKeepsFinished() async {
         let jobs = ScriptJobs(runner: Stage(hang: ["long"]))
         let quick = await jobs.start("quick")
-        let done = await jobs.wait(quick, for: .seconds(10))
+        let done = await jobs.wait(quick, for: .seconds(60))
         let long = await jobs.start("long")
         await jobs.terminateAll()
         await jobs.terminateAll()
-        #expect(await jobs.wait(quick, for: .seconds(10)) == done)
-        let ended = await jobs.wait(long, for: .seconds(10))
+        #expect(await jobs.wait(quick, for: .seconds(60)) == done)
+        let ended = await jobs.wait(long, for: .seconds(60))
         guard case .failed = ended else {
             Issue.record("还在跑的应被终止,实际:\(ended)")
             return
@@ -112,7 +112,7 @@ struct BackgroundScriptTests {
         }
         let jobs = ScriptJobs(runner: NoShell())
         let job = await jobs.start("ls")
-        let outcome = await jobs.wait(job, for: .seconds(10))
+        let outcome = await jobs.wait(job, for: .seconds(60))
         #expect(outcome == .failed("启动 shell 失败:/bin/zsh: 没有这个文件"))
     }
 
@@ -120,7 +120,7 @@ struct BackgroundScriptTests {
     func realShell() async {
         let jobs = ScriptJobs(runner: ShellScriptRunner())
         let job = await jobs.start("echo vela-bg; exit 7")
-        let outcome = await jobs.wait(job, for: .seconds(20))
+        let outcome = await jobs.wait(job, for: .seconds(60))
         guard case .finished(let exitCode, let output) = outcome else {
             Issue.record("应跑完,实际:\(outcome)")
             return

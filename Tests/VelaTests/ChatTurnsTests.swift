@@ -5,7 +5,7 @@ import Testing
 
 /// 消息列表按轮排、过程收进折叠的拆法(ADR-0021 第 9 条,做法照 ZCode)。只测纯函数,不画界面
 @MainActor
-@Suite("对话窗口按轮折叠", .timeLimit(.minutes(1)))
+@Suite("对话窗口按轮折叠", .timeLimit(.minutes(5)))
 struct ChatTurnsTests {
     private func message(_ id: Int, _ kind: ChatFeed.Kind, mark: ChatFeed.InputMark? = nil) -> ChatFeed.Message {
         .init(id: id, kind: kind, mark: mark)

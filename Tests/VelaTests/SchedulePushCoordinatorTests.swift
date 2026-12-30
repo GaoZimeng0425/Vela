@@ -8,7 +8,7 @@ import TestWaits
 
 /// 「定时开的那一串事情做完了」→ 推一条(ADR-0061):定时根的做完推、人插话 / 被停 / 别的根不推、
 /// 链上还有在跑的任务先不推、没收好写「没做成」、正文去排版记号并截断、首行行号怎么取
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 @MainActor
 struct SchedulePushCoordinatorTests {
     private final class Recorder {

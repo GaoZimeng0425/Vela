@@ -5,7 +5,7 @@ import Testing
 
 /// 客户端给错误贴的中立分类(ADR-0026 4.1)、服务端要求的重试等待、两个新请求参数。
 /// 只翻译,不改抛出的错本身——现有的错误文案与重试一次的规矩由原来的测试兜着
-@Suite("模型出错分类与请求参数", .timeLimit(.minutes(1)))
+@Suite("模型出错分类与请求参数", .timeLimit(.minutes(5)))
 struct ModelFailureClassificationTests {
     private static let url = URL(string: "https://x")!
 

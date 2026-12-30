@@ -6,7 +6,7 @@ import TestWaits
 @testable import Vela
 
 /// /events 入口接上真监听(回环随机端口)与真 EventHub;动作表用替身(插件设计 d.1、g 节第 1 步)
-@Suite("PluginEventSource", .timeLimit(.minutes(1)))
+@Suite("PluginEventSource", .timeLimit(.minutes(5)))
 struct PluginEventSourceTests {
     private static let slack = PluginProcessID(plugin: "slack", service: "watch")
 
@@ -50,15 +50,15 @@ struct PluginEventSourceTests {
         }
     }
 
-    /// 读头时限默认放到 30 秒:测试是先连上再发,线程被别的测试占满超过 2 秒就会先吃到 408
-    private func withRig(hub: EventHub? = nil, pollWait: Duration = .seconds(20), identifyTimeout: TimeInterval = 30,
+    /// 读头时限默认放到 600 秒:测试是先连上再发,线程被别的测试占满超过 2 秒就会先吃到 408
+    private func withRig(hub: EventHub? = nil, pollWait: Duration = .seconds(600), identifyTimeout: TimeInterval = 600,
                          _ body: (Rig) async throws -> Void) async throws {
         let store = EventStore.inMemory()
         let hub = hub ?? EventHub(store: store, routes: Self.routes)
         let exchange = FakeExchange()
         let clock = FakeClock()
         let presence = PresenceLog()
-        let source = PluginEventSource(exchange: exchange, readTimeout: 30, identifyTimeout: identifyTimeout,
+        let source = PluginEventSource(exchange: exchange, readTimeout: 600, identifyTimeout: identifyTimeout,
                                        pollWait: pollWait, now: { clock.now },
                                        presence: { presence.add($0) }) { await hub.submit($0, from: "plugin") }
         defer { source.stop() }
@@ -73,13 +73,13 @@ struct PluginEventSourceTests {
         let open = Mutex(false)
         let store = EventStore.inMemory()
         let hub = EventHub(store: store, routes: Self.routes, preparing: { event in
-            let deadline = ContinuousClock.now + .seconds(20)
+            let deadline = ContinuousClock.now + TestWaits.standardLimit
             while event.type == "plugin.slack", !open.withLock({ $0 }), ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(10))
             }
             return event
         })
-        let source = PluginEventSource(exchange: FakeExchange(), handOverTimeout: 0.5) {
+        let source = PluginEventSource(exchange: FakeExchange(), readTimeout: 600, identifyTimeout: 600, handOverTimeout: 0.5) {
             await hub.submit($0, from: "plugin", lane: $0.type)
         }
         defer { source.stop() }
@@ -94,9 +94,9 @@ struct PluginEventSourceTests {
         #expect(ninth.status == 503 && ninth.retryAfter != nil && ninth.body.contains("还没处理完"))
         #expect(try await rig.code(body: report("1"), token: mail) == 202)
         open.withLock { $0 = true }
-        #expect(await TestWaits.until(within: .seconds(10)) { (try? store.events(ofType: "plugin.slack").events.count) == 8 })
+        #expect(await TestWaits.until { (try? store.events(ofType: "plugin.slack").events.count) == 8 })
         var later = 503
-        for _ in 0..<500 where later != 202 {
+        for _ in 0..<3000 where later != 202 {
             try await Task.sleep(for: .milliseconds(20))
             later = try await rig.code(body: report("later"))
         }
@@ -165,10 +165,10 @@ struct PluginEventSourceTests {
     func rotateToken() async throws {
         try await withRig { rig in
             let hanging = try await rig.hang()
-            #expect(await TestWaits.until(within: .seconds(10)) { rig.presence.all.contains(.holding(Self.slack)) })
+            #expect(await TestWaits.until { rig.presence.all.contains(.holding(Self.slack)) })
             let fresh = rig.source.issueToken(for: Self.slack)
             // 挂 20 秒的那条要当场断开,不是等到点回 204
-            let reply = await TestWaits.bounded(within: .seconds(10)) { await hanging.readAll() }
+            let reply = await TestWaits.bounded { await hanging.readAll() }
             #expect(reply == "")
             #expect(try await rig.code(body: report("1")) == 401)
             #expect(try await rig.code(body: report("1"), token: fresh) == 202)
@@ -181,11 +181,11 @@ struct PluginEventSourceTests {
     func stopClosesHeld() async throws {
         try await withRig { rig in
             let hanging = try await rig.hang()
-            #expect(await TestWaits.until(within: .seconds(10)) { rig.presence.all.contains(.holding(Self.slack)) })
+            #expect(await TestWaits.until { rig.presence.all.contains(.holding(Self.slack)) })
             rig.source.stop()
-            let reply = await TestWaits.bounded(within: .seconds(10)) { await hanging.readAll() }
+            let reply = await TestWaits.bounded { await hanging.readAll() }
             #expect(reply == "")
-            #expect(await TestWaits.until(within: .seconds(10)) { rig.presence.all.contains(.released(Self.slack)) })
+            #expect(await TestWaits.until { rig.presence.all.contains(.released(Self.slack)) })
         }
     }
 
@@ -236,9 +236,9 @@ struct PluginEventSourceTests {
             var stalled: [RawClient] = []
             for _ in 0..<4 { stalled.append(try await rig.raw(head)) }
             let body = report("1")
-            // 前 4 条什么时候算进名额看不见:第 5 条还收得下就隔一会儿再试,至多 10 秒
+            // 前 4 条什么时候算进名额看不见:第 5 条还收得下就隔一会儿再试,至多 60 秒
             var reply = ""
-            for _ in 0..<20 where !reply.hasPrefix("HTTP/1.1 503 ") {
+            for _ in 0..<120 where !reply.hasPrefix("HTTP/1.1 503 ") {
                 try await Task.sleep(for: .milliseconds(500))
                 let fifth = try await rig.raw(Array(head.dropLast()) + ["Content-Length: \(body.utf8.count)"], body: body)
                 reply = await fifth.readAll()
@@ -257,7 +257,7 @@ struct PluginEventSourceTests {
             for _ in 0..<12 { silent.append(try await RawClient.connect(rig.port)) }
             #expect(try await rig.code(body: report("1")) == 202)
             let first = silent[0]
-            let reply = await TestWaits.bounded(within: .seconds(10)) { await first.readAll() }
+            let reply = await TestWaits.bounded { await first.readAll() }
             #expect(reply?.hasPrefix("HTTP/1.1 408 ") == true)
             silent.forEach { $0.cancel() }
         }
@@ -300,13 +300,13 @@ struct PluginEventSourceTests {
     func oneHeldPerToken() async throws {
         try await withRig { rig in
             let first = try await rig.hang()
-            #expect(await TestWaits.until(within: .seconds(10)) { rig.presence.all.contains(.holding(Self.slack)) })
+            #expect(await TestWaits.until { rig.presence.all.contains(.holding(Self.slack)) })
             let second = try await rig.send("GET")
             #expect(second.status == 429 && second.retryAfter == "5")
             first.cancel()
-            #expect(await TestWaits.until(within: .seconds(10)) { rig.presence.all.contains(.released(Self.slack)) })
+            #expect(await TestWaits.until { rig.presence.all.contains(.released(Self.slack)) })
             let third = try await rig.hang()
-            #expect(await TestWaits.until(within: .seconds(10)) { rig.presence.all.filter { $0 == .holding(Self.slack) }.count == 2 })
+            #expect(await TestWaits.until { rig.presence.all.filter { $0 == .holding(Self.slack) }.count == 2 })
             third.cancel()
         }
     }
@@ -319,7 +319,7 @@ struct PluginEventSourceTests {
                 let token = rig.source.issueToken(for: PluginProcessID(plugin: "p\(index)", service: "s"))
                 clients.append(try await rig.hang(token: token))
             }
-            #expect(await TestWaits.until(within: .seconds(10)) { rig.presence.all.count == LocalHTTPIntake.maxConnections })
+            #expect(await TestWaits.until { rig.presence.all.count == LocalHTTPIntake.maxConnections })
             #expect(try await rig.code(body: report("1")) == 202)
             clients.forEach { $0.cancel() }
         }

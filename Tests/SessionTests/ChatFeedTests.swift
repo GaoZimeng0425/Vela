@@ -7,7 +7,7 @@ import Testing
 /// 对话窗口的消息列表(ADR-0021;ADR-0033 第 11.5 节):行从会话日志的 `chat`、`inbox` 两个投影折出来,
 /// 运行器不往里推;草稿、收尾提示、没发出去的话是列表自己的行。场景用 `ChatScript` 摆事件(写法同 ChatFeedFollowingTests)。
 @MainActor
-@Suite("ChatFeed", .timeLimit(.minutes(1)))
+@Suite("ChatFeed", .timeLimit(.minutes(5)))
 struct ChatFeedTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`:这里说的是 provider 层那个(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage

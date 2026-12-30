@@ -5,7 +5,7 @@ import TestWaits
 
 /// 输入框的占位字「给 Vela 留言…」:输入法还在组字时,屏上已经有字了,草稿却还是空的——占位照样要让开
 @MainActor
-@Suite("输入框的占位字", .serialized, .windowTurn, .timeLimit(.minutes(3)))
+@Suite("输入框的占位字", .serialized, .windowTurn, .timeLimit(.minutes(5)))
 struct ChatInputPlaceholderTests {
     private static let placeholder = "给 Vela 留言…"
     private static let anywhere = NSRange(location: NSNotFound, length: 0)

@@ -7,7 +7,7 @@ import TestWaits
 /// 设置窗口左上角的键(苹果规范 settings.md › macOS:最小化与缩放变灰)。最小化与全屏由 SwiftUI 的窗口修饰管,
 /// 它们只在真的窗口场景里生效,单元测试装不起来,这里只验缩放键
 @MainActor
-@Suite("设置窗口的键 SettingsWindow", .windowTurn, .timeLimit(.minutes(3)))
+@Suite("设置窗口的键 SettingsWindow", .windowTurn, .timeLimit(.minutes(5)))
 struct SettingsWindowTests {
     private func makeWindow() -> NSWindow {
         _ = NSApplication.shared

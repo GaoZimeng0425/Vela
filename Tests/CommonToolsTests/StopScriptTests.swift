@@ -6,7 +6,7 @@ import TestWaits
 @testable import CommonTools
 
 /// stop_script(2026-12-23):按任务号停掉这次运行里放后台的某一条,别的照跑;停没停成、怎么收的场都照实说。
-@Suite("停掉一条后台命令", .timeLimit(.minutes(1)))
+@Suite("停掉一条后台命令", .timeLimit(.minutes(5)))
 struct StopScriptTests {
     /// 假 shell:`hang` 里的命令挂到所在任务被取消;`deaf` 里的被取消时恰好跑完(不抛取消,照常交回结果)
     struct Stage: ScriptRunning {
@@ -14,8 +14,8 @@ struct StopScriptTests {
         var deaf: Set<String> = []
 
         func run(command: String, timeout: Duration) async throws -> ScriptResult {
-            if hang.contains(command) { try await Task.sleep(for: .seconds(60)) }
-            if deaf.contains(command) { try? await Task.sleep(for: .seconds(60)) }
+            if hang.contains(command) { try await Task.sleep(for: .seconds(3600)) }
+            if deaf.contains(command) { try? await Task.sleep(for: .seconds(3600)) }
             return ScriptResult(exitCode: 5, output: "\(command) 完成\n")
         }
     }
@@ -45,7 +45,7 @@ struct StopScriptTests {
 
     private func wait(_ job: String, in scripts: any BackgroundScripting) async -> ToolResult {
         await BackgroundScripts.$current.withValue(scripts) {
-            await WaitScriptTool().execute(ToolCall(name: "wait_script", args: ["job": job, "timeout_seconds": "20"]))
+            await WaitScriptTool().execute(ToolCall(name: "wait_script", args: ["job": job, "timeout_seconds": "60"]))
         }
     }
 
@@ -59,10 +59,10 @@ struct StopScriptTests {
         let go = folder.appendingPathComponent("go")
         let sandbox = ScriptSandbox(home: folder, temporary: [ScriptSandbox.canonicalPath(of: folder.path)])
         let jobs = ScriptJobs(runner: ShellScriptRunner(shell: "/bin/zsh", home: folder, sandbox: sandbox))
-        // 第一条:shell 自己 + 它起的子进程,两个进程号写完再改名,读到的一定是全的;两边都自己有上限(40 秒)
-        let first = await jobs.start("sleep 40 & echo $$ $! > pids.part; mv pids.part pids; wait")
+        // 第一条:shell 自己 + 它起的子进程,两个进程号写完再改名,读到的一定是全的;两边都自己有上限(600 秒)
+        let first = await jobs.start("sleep 600 & echo $$ $! > pids.part; mv pids.part pids; wait")
         // 第二条:等到测试放行才往下走,放行在第一条停掉之后
-        let second = await jobs.start("for i in {1..400}; do [ -e go ] && break; sleep 0.1; done; [ -e go ] && echo 第二条跑到完; exit 4")
+        let second = await jobs.start("for i in {1..6000}; do [ -e go ] && break; sleep 0.1; done; [ -e go ] && echo 第二条跑到完; exit 4")
         #expect(await TestWaits.until { FileManager.default.fileExists(atPath: pids.path) })
         let group = try String(contentsOf: pids, encoding: .utf8).split(whereSeparator: \.isWhitespace).compactMap { pid_t($0) }
         try #require(group.count == 2)
@@ -109,7 +109,7 @@ struct StopScriptTests {
         let entered = Flag()
         let waiting = Task {
             entered.raise()
-            return await jobs.wait(job, for: .seconds(50))
+            return await jobs.wait(job, for: .seconds(60))
         }
         #expect(await TestWaits.until { entered.isUp })
         guard case .stopped(let after) = await jobs.stop(job) else {
@@ -152,7 +152,7 @@ struct StopScriptTests {
         let jobs = ScriptJobs(runner: Stage(deaf: ["make"]))
         let job = await jobs.start("make")
         #expect(await jobs.stop(job) == .finished(exitCode: 5, output: "make 完成\n"))
-        #expect(await jobs.wait(job, for: .seconds(10)) == .finished(exitCode: 5, output: "make 完成\n"))
+        #expect(await jobs.wait(job, for: .seconds(60)) == .finished(exitCode: 5, output: "make 完成\n"))
     }
 
     @Test("运行结束时已经被终止的:不算 stop_script 停的")

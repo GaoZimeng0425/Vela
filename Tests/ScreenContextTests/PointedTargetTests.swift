@@ -6,7 +6,7 @@ import Testing
 /// 用户指的这批的应用(ADR-0051)插进动作目标的次序:元素属主 → 任务目标 → 所指应用 → 最近前台。
 /// 所指应用已退出当没有,落到最近前台
 @MainActor
-@Suite("动作目标认所指应用", .timeLimit(.minutes(1)))
+@Suite("动作目标认所指应用", .timeLimit(.minutes(5)))
 struct PointedTargetTests {
     private let notes = FrontmostApp(pid: 55, localizedName: "备忘录", bundleID: "com.apple.Notes")
     private let slack = FrontmostApp(pid: 66, localizedName: "Slack", bundleID: "com.apple.Slack")

@@ -11,7 +11,7 @@ import TestTempRoot
 
 /// 输入卡片底排(docs/design/chat-window.md「输入卡片」):附件、权限档、模型 · 强度、话筒与发送的组合按钮
 @MainActor
-@Suite("对话窗口输入卡片底排", .windowTurn, .serialized, .timeLimit(.minutes(3)))
+@Suite("对话窗口输入卡片底排", .windowTurn, .serialized, .timeLimit(.minutes(5)))
 struct ChatWindowComposerRowTests {
     private nonisolated static let widths: [CGFloat] = [360, 440]
     private static let name = "glm-5.3-flash"

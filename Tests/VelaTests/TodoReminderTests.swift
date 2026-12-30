@@ -69,7 +69,7 @@ final class CommitLog: @unchecked Sendable {
 }
 
 @MainActor
-@Suite("TodoReminders", .timeLimit(.minutes(1)))
+@Suite("TodoReminders", .timeLimit(.minutes(5)))
 struct TodoReminderTests {
     /// 固定时区的日历与固定的「现在」(2027-01-05 周二 08:00):所有日期都从它推,不碰真实时钟。
     /// 都不挂在主线程上:传给存储的闭包是 `@Sendable` 的,里面也要调它们

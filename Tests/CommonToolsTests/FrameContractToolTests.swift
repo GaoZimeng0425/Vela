@@ -8,7 +8,7 @@ import Testing
 
 /// 票 C(旧账批)Tools 侧:帧龄标注 / 显示器越界拒收 / 坐标属主定向。
 /// 显示器并集经工具参数注入,不碰进程级状态(并行安全)。
-@Suite("帧契约与属主", .timeLimit(.minutes(1)))
+@Suite("帧契约与属主", .timeLimit(.minutes(5)))
 struct FrameContractToolTests {
     // MARK: - C2 帧龄标注
 

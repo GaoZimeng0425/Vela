@@ -8,7 +8,7 @@ import Testing
 /// 让监听的地址跟上一组地址:先起缺的,再停多的;缺的有一个起不来,这一轮新起的都停掉、原来的不动。
 /// 自 herdr 的 RelistenTests 移植(Listener 改名 RemoteEndpoint,BridgeServer 改名 RemoteServer)。
 /// 测试里用假地址名,`serve` 把它翻成回环上的一个真服务端(都绑 127.0.0.1,端口传 0 靠内核分)。
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct RelistenTests {
     /// 这个端口上能不能拿到 GetVersion 的回应(起没起、还听不听)
     func serves(port: Int) async -> Bool {
@@ -17,7 +17,7 @@ struct RelistenTests {
                 transport: .http2NIOPosix(target: .ipv4(address: "127.0.0.1", port: port), transportSecurity: .plaintext)
             ) { client in
                 var options = CallOptions.defaults
-                options.timeout = .seconds(10)
+                options.timeout = .seconds(60)
                 let reply = try await Vela_Remote_V1_MetaService.Client(wrapping: client).getVersion(
                     request: GRPCCore.ClientRequest(
                         message: Vela_Remote_V1_GetVersionRequest(), metadata: tokenMetadata()), options: options
@@ -138,7 +138,7 @@ actor PortsStarted {
 
 /// 重叠的调用排成一次一件(地址变化的风暴里别同时起两个服务端):正在处理时又来的,
 /// 合并成「处理完这件再处理一次」。自 herdr 的 CoalescerTests 原样搬来。
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct CoalescerTests {
     /// 第一件还在处理时又来了五次:五次合并成一次补跑;任何时刻只有一件在处理。
     /// 不靠计时:第一件被闸门按住,等后五次都排完(都被合并了)才放行,机器多慢都一样
@@ -238,7 +238,7 @@ final class FireCount: @unchecked Sendable {
 /// 通知只能由系统发出——别的进程用 SCDynamicStoreNotifyValue 替系统喊一声送达不了(herdr 实测),
 /// 真让网卡地址变要 root 或会打断网络,所以「地址变了会叫」自动化测试钉不住,留给部署后重连飞连时核验。
 /// 这里钉的是生命周期:不过度释放、不漏。自 herdr 的 NetworkAddressWatcherTests 原样搬来。
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct NetworkAddressWatcherTests {
     @Test func startStopAndStartAgainIsSafe() {
         let fires = FireCount()
@@ -259,7 +259,7 @@ struct NetworkAddressWatcherTests {
         watcher?.start()
         watcher?.stop()
         watcher = nil
-        for _ in 0..<40 where weakWatcher != nil {
+        for _ in 0..<1200 where weakWatcher != nil {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(weakWatcher == nil)

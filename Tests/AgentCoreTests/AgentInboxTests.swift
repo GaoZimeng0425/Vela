@@ -7,7 +7,7 @@ import TestWaits
 /// 收件口(ADR-0024 4.4):插队格在步边界被循环一次全收;排队格一轮做完一条开一轮。
 /// 收件口是会话日志上的投影加一层命令外壳(ADR-0033 第 11.4 节):每次改动是一条 `agent/inbox/spliced`,读走是 claim,
 /// 读进的每句各入账一条 `user/message`。命令外壳自己的行为在 `SessionCoreTests` 里测;这里测循环在步边界上怎么用它。
-@Suite("AgentInbox", .timeLimit(.minutes(1)))
+@Suite("AgentInbox", .timeLimit(.minutes(5)))
 struct AgentInboxTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage

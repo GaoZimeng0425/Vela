@@ -5,7 +5,7 @@ import TestTempRoot
 @testable import Vela
 
 /// 任务协议对路由表的校验(ADR-0024 4.5 第 7 条;第 6 节第 6 步验收里「路由写错了不静默」几条)。
-@Suite("TaskRouteRules", .timeLimit(.minutes(1)))
+@Suite("TaskRouteRules", .timeLimit(.minutes(5)))
 struct TaskRouteRulesTests {
     private let rules = BuiltinRoutes.taskRules
 

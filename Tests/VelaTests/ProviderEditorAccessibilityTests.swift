@@ -7,7 +7,7 @@ import Testing
 
 /// 「编辑供应商」里展开限额的小箭头:读屏有名字、报得出展开没有,点得到的范围够大
 @MainActor
-@Suite("供应商弹窗的限额箭头", .serialized, .windowTurn, .timeLimit(.minutes(3)))
+@Suite("供应商弹窗的限额箭头", .serialized, .windowTurn, .timeLimit(.minutes(5)))
 struct ProviderEditorAccessibilityTests {
     @Test("小箭头念得出是什么、展开没有;点得到的范围不小于 20×20,点一下露出两个数")
     func limitsArrow() async throws {

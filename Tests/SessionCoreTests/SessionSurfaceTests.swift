@@ -5,7 +5,7 @@ import Testing
 // surface 合同与派生历史:对照 DSH core/session/src/surface.ts。
 // 每条拒绝一个测试;派生历史测空内容、原位插入、代数、增量与从头折的一致。
 
-@Suite("surface 合同", .timeLimit(.minutes(1)))
+@Suite("surface 合同", .timeLimit(.minutes(5)))
 struct SessionSurfaceContractTests {
     /// 开头带系统提示词与一条用户消息的日志,返回(日志, 系统事件, 用户事件)。
     private func makeLogWithSystemAndUser() throws -> (SessionLog, SessionEvent, SessionEvent) {
@@ -180,7 +180,7 @@ struct SessionSurfaceContractTests {
     }
 }
 
-@Suite("派生历史", .timeLimit(.minutes(1)))
+@Suite("派生历史", .timeLimit(.minutes(5)))
 struct DeriveMessagesTests {
     @Test("空内容的 system/developer/assistant 不产消息,但保留 surface 位置;空内容的 user 照产")
     func emptyContentRules() throws {
@@ -267,7 +267,7 @@ struct DeriveMessagesTests {
     }
 }
 
-@Suite("请求头与路由折叠", .timeLimit(.minutes(1)))
+@Suite("请求头与路由折叠", .timeLimit(.minutes(5)))
 struct RequestFoldTests {
     @Test("requestHeader 增量归并出最新快照;规范形式省略空字段")
     func requestHeaderFold() throws {

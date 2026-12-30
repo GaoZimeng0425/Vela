@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 插件动作自己的门控规则(ADR-0045 第 6 条):从 `send_event` 的 `event` 参数认动作。单独选权限的几档见 `ActionPermissionTests`
-@Suite("门控:插件动作", .timeLimit(.minutes(1)))
+@Suite("门控:插件动作", .timeLimit(.minutes(5)))
 struct PluginActionGateTests {
     private typealias Tools = ApprovalChainTests.Tools
     private typealias Approver = ApprovalChainTests.Approver

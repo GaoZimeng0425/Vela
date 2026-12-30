@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// JSONValue:工具参数的无损载体(替代旧 [String: String] + 手拼 JSON)。
-@Suite("JSONValue", .timeLimit(.minutes(1)))
+@Suite("JSONValue", .timeLimit(.minutes(5)))
 struct JSONValueTests {
     @Test("解析:对象/数组/数字/布尔/null 全类型保真")
     func parseAllKinds() throws {

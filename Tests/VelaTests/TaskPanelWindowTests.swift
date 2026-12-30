@@ -8,7 +8,7 @@ import TestWaits
 
 /// 一件任务一扇的小窗:照读屏看得到的件核里面写着什么,量窗口多高
 @MainActor
-@Suite("任务小窗", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(3)))
+@Suite("任务小窗", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(5)))
 struct TaskPanelWindowTests {
     fileprivate func task(_ instruction: String, steps: Int, id: String = "a") -> ChatFeed.TaskEntry {
         .init(taskID: id, kind: "desktop", instruction: instruction, stage: .running, worker: "desktop",

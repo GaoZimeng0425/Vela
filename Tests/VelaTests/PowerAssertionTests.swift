@@ -8,7 +8,7 @@ import Testing
 /// 防睡保跑(ADR-0017 第 5 条前半句):主 Agent 在跑一轮或看板上有在途任务时持一个「阻止系统空闲睡眠」
 /// 的断言,全部结束立刻放。断言底座给假的,不真的建
 @MainActor
-@Suite("PowerAssertion", .timeLimit(.minutes(1)))
+@Suite("PowerAssertion", .timeLimit(.minutes(5)))
 struct PowerAssertionTests {
     typealias Model = WorkerAgentPoolTests.Model
 

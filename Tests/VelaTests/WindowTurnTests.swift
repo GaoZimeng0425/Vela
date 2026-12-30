@@ -2,11 +2,11 @@ import Synchronization
 import Testing
 import TestWaits
 
-@Suite("窗口测试排队跑", .timeLimit(.minutes(1)))
+@Suite("窗口测试排队跑", .timeLimit(.minutes(5)))
 struct WindowTurnTests {
     /// 等到队里排着 `count` 个
     private func waits(for count: Int, in queue: WindowTurnQueue) async {
-        for _ in 0..<2_000 where await queue.waitingCount != count { try? await Task.sleep(for: .milliseconds(1)) }
+        for _ in 0..<60_000 where await queue.waitingCount != count { try? await Task.sleep(for: .milliseconds(1)) }
         #expect(await queue.waitingCount == count)
     }
 

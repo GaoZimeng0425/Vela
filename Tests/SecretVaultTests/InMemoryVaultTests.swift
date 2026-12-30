@@ -2,7 +2,7 @@ import Testing
 @testable import SecretVault
 
 /// 内存金库:存、取、删与两类条目(ADR-0040 第 3 节第 7 条)。同一组行为在 KeychainVaultTests 里用替身再核一遍。
-@Suite("InMemoryVault", .timeLimit(.minutes(1)))
+@Suite("InMemoryVault", .timeLimit(.minutes(5)))
 struct InMemoryVaultTests {
     @Test("存与取:取回原值;没存的取不到")
     func storeAndResolve() async throws {

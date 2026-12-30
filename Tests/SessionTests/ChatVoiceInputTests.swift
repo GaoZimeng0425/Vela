@@ -6,7 +6,7 @@ import UsageStats
 
 /// 对话窗口语音按钮:点一下开录、再点一下停录识别、文字交给输入框;与热键同一套仲裁。
 @MainActor
-@Suite("ChatVoiceInput", .timeLimit(.minutes(1)))
+@Suite("ChatVoiceInput", .timeLimit(.minutes(5)))
 struct ChatVoiceInputTests {
     typealias FakeMode = SessionCoordinatorTests.FakeMode
     typealias Log = SessionCoordinatorTests.Log

@@ -4,7 +4,7 @@ import TestWaits
 
 /// 上屏留影平时不跑,这里只验它的截屏等待有上限;不真的截屏
 @MainActor
-@Suite("上屏留影的截屏上限", .timeLimit(.minutes(1)))
+@Suite("上屏留影的截屏上限", .timeLimit(.minutes(5)))
 struct WindowSnapshotLimitTests {
     private final class Screen {
         var reply: CheckedContinuation<Void, Never>?

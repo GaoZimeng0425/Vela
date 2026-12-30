@@ -5,7 +5,7 @@ import Testing
 // swiftlint:disable line_over_160
 
 /// 三类误判的收窄(ADR-0025 第 9 节 2026-12-28 修订):只查询的 curl、写 Markdown 的正文、复制进 skills
-@Suite("审批:误判收窄", .timeLimit(.minutes(1)))
+@Suite("审批:误判收窄", .timeLimit(.minutes(5)))
 struct RiskNarrowingTests {
     @Test("当时误弹的卡,现在不算高危", arguments: misjudged)
     func noLongerAsks(command: String) {

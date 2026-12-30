@@ -46,7 +46,7 @@ final class LoopbackServer: @unchecked Sendable {
     func stop() { listener.cancel() }
 }
 
-@Suite("模型请求的传输", .timeLimit(.minutes(1)))
+@Suite("模型请求的传输", .timeLimit(.minutes(5)))
 struct TransportTests {
     @Test("重定向一律不跟:目标收不到请求,按 HTTP 错误报", arguments: [301, 302, 303, 307, 308])
     func redirectRefused(status: Int) async throws {

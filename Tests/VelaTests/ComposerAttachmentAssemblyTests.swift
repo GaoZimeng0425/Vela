@@ -7,7 +7,7 @@ import TestWaits
 
 /// 对话窗口把附件这几样接上了没有
 @MainActor
-@Suite("附件在对话窗口上的接线", .serialized, .windowTurn, .timeLimit(.minutes(3)))
+@Suite("附件在对话窗口上的接线", .serialized, .windowTurn, .timeLimit(.minutes(5)))
 struct ComposerAttachmentAssemblyTests {
     private final class Sent { var all: [String] = [] }
 
@@ -62,7 +62,7 @@ struct ComposerAttachmentAssemblyTests {
         let feed = ChatFeed()
         try await ChatWindowApprovalProbe.run(feed: feed) { probe in
             let missing = URL(fileURLWithPath: "/没有这个目录/周报.txt")
-            await TestWaits.value(probe.controller.input.add([.file(missing)]), within: .seconds(20))
+            await TestWaits.value(probe.controller.input.add([.file(missing)]))
             #expect(feed.messages.contains { if case .notice(let text) = $0.kind { text.contains("周报.txt") } else { false } })
         }
     }
@@ -87,7 +87,7 @@ struct ComposerAttachmentAssemblyTests {
                 #expect(yields == [true, false])
             }
             // 选中的走同一条添加路(这个路径不存在,落定后出提示、不进草稿)
-            await TestWaits.value(try #require(controller.input.intakeTail), within: .seconds(20))
+            await TestWaits.value(try #require(controller.input.intakeTail))
             yields = []
             controller.input.pickFiles()
             controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))

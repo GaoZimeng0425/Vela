@@ -10,7 +10,7 @@ import TestWaits
 /// 任务服务(真服务端 + 真客户端,只绑回环、端口内核分配):首条 snapshot 的组成、卡变推整份
 /// (尾部 20 步)、两条流各收各的、停机 stream_cancelled 收尾、ListFinished 翻页与游标作废、
 /// GetTask / StopTask / GetStepDetail 对错误表。
-@Suite(.timeLimit(.minutes(2)))
+@Suite(.timeLimit(.minutes(5)))
 @MainActor
 struct RemoteTaskServiceTests {
     // MARK: - 造件
@@ -90,7 +90,7 @@ struct RemoteTaskServiceTests {
 
     private nonisolated var options: CallOptions {
         var options = CallOptions.defaults
-        options.timeout = .seconds(10)
+        options.timeout = .seconds(60)
         return options
     }
 

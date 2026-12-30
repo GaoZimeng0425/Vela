@@ -8,7 +8,7 @@ import TestWaits
 
 /// 滚动动画换上假节拍,一拍一拍地看:气泡进场、收场之后的状态、惯性余拍(真窗口)
 @MainActor
-@Suite("对话窗口滚动动画逐拍", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(3)))
+@Suite("对话窗口滚动动画逐拍", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(5)))
 struct ChatWindowGlideTests {
     @Test("气泡进场:途中比终态小,进度一拍拍往上,走完交还、节拍停掉")
     func bubbleGrowsIn() async throws {

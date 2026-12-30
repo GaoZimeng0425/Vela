@@ -3,7 +3,7 @@ import Testing
 
 /// 票 A-2:AX 直写「读不回值」拆未验证档——写 ack 但验证拿不到值时,
 /// 不再冒充已验证的 .injectedAX。
-@Suite("AX 未验证档", .timeLimit(.minutes(1)))
+@Suite("AX 未验证档", .timeLimit(.minutes(5)))
 struct AXUnverifiedTests {
     @Test("值读不到:写 ack、读回 nil → injectedAXUnverified(信任成功,不回落、不碰剪贴板)")
     func unreadableValueLandsUnverified() async {

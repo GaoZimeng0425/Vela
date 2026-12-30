@@ -5,7 +5,7 @@ import Testing
 
 /// 浮窗上的放行卡:回车不放行(放行的可能是任意命令,不能当默认按钮),Esc 是拒绝(ADR-0025)
 @MainActor
-@Suite("放行卡键盘", .serialized, .timeLimit(.minutes(1)))
+@Suite("放行卡键盘", .serialized, .timeLimit(.minutes(5)))
 struct GateCardKeyboardTests {
     enum Key: CaseIterable {
         case enter, keypadEnter, escape

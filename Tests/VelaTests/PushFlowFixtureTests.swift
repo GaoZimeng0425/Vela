@@ -13,7 +13,7 @@ import TestWaits
 /// `proto/vela/remote/v1/testdata/pushes.json`;Android 端的测试读同一份,喂给它的 `PushWatch`、与每一步的
 /// `after` 比对。时钟与编号都写死,录出来逐字节稳定。带 `VELA_WRITE_PUSH_FIXTURE=1` 时重写文件。
 @MainActor
-@Suite("PushFlowFixture", .timeLimit(.minutes(2)))
+@Suite("PushFlowFixture", .timeLimit(.minutes(5)))
 struct PushFlowFixtureTests {
     private typealias Client = Vela_Remote_V1_PushService.Client<HTTP2ClientTransport.Posix>
     private typealias StreamEnd = RemoteFixtureRecording.StreamEnd

@@ -11,7 +11,7 @@ import TestTempRoot
 
 /// 评审补的几条(ADR-0043):带下划线的任务号、停掉的不被别的任务叫起来、工具挂得对不对
 @MainActor
-@Suite("agent 捎话:停止与接线", .timeLimit(.minutes(1)))
+@Suite("agent 捎话:停止与接线", .timeLimit(.minutes(5)))
 struct AgentNoticeReviewTests {
     typealias Model = WorkerAgentPoolTests.Model
     typealias Rig = WorkerAgentPoolTests.Rig

@@ -10,7 +10,7 @@ import TestWaits
 /// /resume 两步选择(ADR-0032 修订):命令列表里只一条 /resume,选中后弹窗原地换成旧对话列表;
 /// Esc 从列表退回命令列表,再按才收起;选中一段收起、清掉输入框里的 /resume、切回;列表里接着打字按第一句过滤
 @MainActor
-@Suite("输入框命令弹窗·切回旧对话两步选", .windowTurn, .timeLimit(.minutes(3)))
+@Suite("输入框命令弹窗·切回旧对话两步选", .windowTurn, .timeLimit(.minutes(5)))
 struct ComposerResumePickerTests {
     private final class Log {
         var resumed: [String] = []

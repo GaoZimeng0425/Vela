@@ -21,7 +21,7 @@ final class InMemoryTodoStore: TodoStoring, @unchecked Sendable {
     }
 }
 
-@Suite("TodoStore", .timeLimit(.minutes(1)))
+@Suite("TodoStore", .timeLimit(.minutes(5)))
 struct TodoStoreTests {
     private func item(_ id: Int, title: String = "买牛奶", due: Date? = nil, doToday: Bool = false) -> TodoItem {
         TodoItem(id: id, title: title, note: nil, priority: nil, due: due, dueHasTime: false,

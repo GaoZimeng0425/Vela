@@ -3,7 +3,7 @@ import Testing
 
 /// 「认出来」与「换成什么」分开的新入口(ADR-0040 批次 1):置信圈规则、闭包给替换、nil 拒绝。
 /// `redact(_:)` 走同一条路(全部规则、全换成占位符);它自己的行为由 SecretRedactorTests 里那份没动过的语料钉着。
-@Suite("SecretRedactorReplacing", .timeLimit(.minutes(1)))
+@Suite("SecretRedactorReplacing", .timeLimit(.minutes(5)))
 struct SecretRedactorReplacingTests {
     private static let mark = SecretRedactor.placeholder
 

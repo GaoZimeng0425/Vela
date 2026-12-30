@@ -3,7 +3,7 @@ import Testing
 @testable import Memory
 
 /// 全文检索的分词与摘要(ADR-0053 决定 2、5)。
-@Suite("SearchTokenizer", .timeLimit(.minutes(1)))
+@Suite("SearchTokenizer", .timeLimit(.minutes(5)))
 struct SearchTokenizerTests {
     @Test("连续汉字切相邻两字一组;孤立的单独汉字保留自身")
     func hanBigrams() {

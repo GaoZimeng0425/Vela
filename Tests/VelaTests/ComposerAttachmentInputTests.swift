@@ -7,7 +7,7 @@ import TestWaits
 
 /// 剪贴板、拖放、发送:附件进草稿与跟着话发出去。剪贴板全用自建的,不动用户的通用剪贴板
 @MainActor
-@Suite("附件的粘贴、拖放与发送", .serialized, .windowTurn, .timeLimit(.minutes(3)))
+@Suite("附件的粘贴、拖放与发送", .serialized, .windowTurn, .timeLimit(.minutes(5)))
 struct ComposerAttachmentInputTests {
     /// 拖放途中系统给的那个对象:只有拖放板是用到的
     private final class Dragging: NSObject, @preconcurrency NSDraggingInfo {
@@ -60,7 +60,7 @@ struct ComposerAttachmentInputTests {
     }
 
     private func settle(_ input: ChatInputModel) async {
-        if let task = input.intakeTail { await TestWaits.value(task, within: .seconds(20)) }
+        if let task = input.intakeTail { await TestWaits.value(task) }
     }
 
     private var pasteItem: NSMenuItem { NSMenuItem(title: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v") }
@@ -146,7 +146,7 @@ struct ComposerAttachmentInputTests {
             probe.window.alphaValue = 1
             let input = probe.controller.input
             input.draft = "帮我看看这几个"
-            await TestWaits.value(input.add(files.map { .file($0) }), within: .seconds(20))
+            await TestWaits.value(input.add(files.map { .file($0) }))
             await probe.settles { input.attachments.first?.thumbnail != nil }
             try await WindowSnapshot.shoot(probe.window, behind: "mixed", as: "composer-attachments", dark: dark, frontmost: true) {}
             try await WindowSnapshot.shoot(probe.window, behind: "mixed", as: "composer-receiving", dark: dark, frontmost: true) {

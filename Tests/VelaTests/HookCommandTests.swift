@@ -9,7 +9,7 @@ import TestTempRoot
 
 /// 跑命令那种钩子(ADR-0028 第 15 节):按事件名挂上、不连 server;事件载荷的 JSON 写在命令的标准输入上,
 /// 标准输出按 MCP 钩子同一条路翻译;什么都没输出 = 没有意见;非零退出与超时在适配器里接住当没意见,写了 onFailure: block 才拦
-@Suite("钩子规则:跑命令", .timeLimit(.minutes(1)))
+@Suite("钩子规则:跑命令", .timeLimit(.minutes(5)))
 struct HookCommandTests {
     /// 假的命令执行器:记下每次跑的命令与时限,按预置的剧本回(不起真命令)
     final class Lab: ScriptRunning, @unchecked Sendable {

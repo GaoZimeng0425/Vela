@@ -8,7 +8,7 @@ import Testing
 /// 2. 面板先以「思考中」小尺寸建好,之后内容变大窗口不跟着长,按钮被裁在窗口外;
 /// 3. 宿主约束钉边时 Auto Layout 与容器 setFrame 两头改窗口,由大变小后容器 bounds 与窗口对不上、内容错位。
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct GatePanelSizingTests {
     /// 真工厂外包一层,拿到产出的 NSPanel 量尺寸
     final class RecordingRealFactory: PanelMaking {

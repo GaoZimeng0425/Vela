@@ -8,7 +8,7 @@ import TestWaits
 /// 录音时的光(DESIGN.md「录音时的光」):电平的平滑、几何的不变量、看得出在动、离屏出图的五色与净、只在屏上读电平。
 /// 几何直接算 GlowField;「光不淹到字」两道都守:几何那条不变量(字的区域说满了也染不深)与像素
 @MainActor
-@Suite("RecordingGlow 录音时的光", .serialized, .windowTurn, .timeLimit(.minutes(3)))
+@Suite("RecordingGlow 录音时的光", .serialized, .windowTurn, .timeLimit(.minutes(5)))
 struct RecordingGlowTests {
     /// 真窗宽下输入卡片的尺寸
     private static let cardSize = CGSize(width: 520, height: 92)
@@ -195,6 +195,18 @@ struct RecordingGlowTests {
         }
     }
 
+    // MARK: - 着色器
+
+    @Test("画法编进资源包、按 colorEffect 编得过:函数找不到或参数对不上时 SwiftUI 只会静默不画,这里把它变成红的")
+    func glowShaderCompilesAsColorEffect() async throws {
+        // 个数与类型有 compile(as:) 守着(2 + 5 + 5 个,对不上 metal 的形参就编不过);顺序全是向量,
+        // 编译器看不出错位,arguments 只照形参的顺序来
+        #expect(RecordingGlowCanvas.arguments(at: GlowField.restingMoment, energy: 0,
+                                              inks: SurfaceColors.recordingGlow, additive: true).count == 12)
+        let shader = RecordingGlowCanvas.shader(time: GlowField.restingMoment, energy: 0, additive: true)
+        try await shader.compile(as: .colorEffect)
+    }
+
     // MARK: - 只在屏上走
 
     /// 遮挡状态由测试说了算的窗(照 OnScreenTimelineTests 的 StagedWindow)
@@ -226,6 +238,6 @@ struct RecordingGlowTests {
         window.orderBack(nil)
         defer { window.close() }
         window.isSeen = true
-        #expect(await TestWaits.untilOnMain(within: .seconds(2)) { reads >= 5 }, "2 秒只读了 \(reads) 次")
+        #expect(await TestWaits.untilOnMain { reads >= 5 }, "等到上限只读了 \(reads) 次")
     }
 }

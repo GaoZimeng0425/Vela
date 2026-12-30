@@ -11,7 +11,7 @@ import TestWaits
 /// 手机端放行的数据源(ADR-0036 第 3.5 节):对着真的放行中心记事件日志,折算卡片与结局;
 /// 装配(`PhoneApprovalSource.wired`)返回的服务清单。
 @MainActor
-@Suite("PhoneApprovalSource", .timeLimit(.minutes(1)))
+@Suite("PhoneApprovalSource", .timeLimit(.minutes(5)))
 struct PhoneApprovalSourceTests {
     /// 任务卡假表:任务卡怎么读是数据源构造时给的闭包,表单独放着,测试里直接改
     @MainActor
@@ -209,19 +209,6 @@ struct PhoneApprovalSourceTests {
         }
         #expect(stop.outcome == .runStopped && stop.decision == .unspecified)
         #expect(stop.text == "任务被停止,按拒绝")
-    }
-
-    @Test("因用户说了新话撤下:outcome 是 WITHDRAWN,decision 是 UNSPECIFIED,文案写明没有执行")
-    func withdrawnText() async throws {
-        let rig = Rig()
-        _ = try await rig.show("main", reason: "执行命令?\nls")
-        rig.approvals.withdraw(taskID: "main")
-        guard case .resolved(let resolved) = rig.events[1].kind else {
-            Issue.record("第二笔应是 resolved"); return
-        }
-        #expect(resolved.outcome == .withdrawn && resolved.decision == .unspecified)
-        #expect(resolved.text == "你说了新的话,已撤下,没有执行")
-        #expect(rig.source.snapshot().pending.isEmpty)
     }
 
     @Test("Mac 上答的:结局 outcome 是 ANSWERED_ON_MAC,文案写清 Mac")

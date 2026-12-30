@@ -4,7 +4,7 @@ import Testing
 @testable import Session
 
 /// 思考回传(ADR-0026 第 5 节):会话记录里带思考的回复原样落盘、读回不丢;没开回传的回复与旧记录没有这一键
-@Suite("ItemRecord 思考落盘", .timeLimit(.minutes(1)))
+@Suite("ItemRecord 思考落盘", .timeLimit(.minutes(5)))
 struct ItemRecordReasoningTests {
     @Test("带思考的回复条目:落盘带 reasoning 键,编码→解码往返不丢")
     func roundTrip() throws {

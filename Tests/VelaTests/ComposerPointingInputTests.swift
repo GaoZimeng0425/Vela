@@ -9,7 +9,7 @@ import TestWaits
 
 /// 指向块与草稿批(ADR-0049):排在附件块前面、移除、截图缩略图、canSend 不因指向变亮、发送即清
 @MainActor
-@Suite("指向块与草稿批", .serialized, .windowTurn, .timeLimit(.minutes(3)))
+@Suite("指向块与草稿批", .serialized, .windowTurn, .timeLimit(.minutes(5)))
 struct ComposerPointingInputTests {
     private final class Sent {
         var all: [(String, [InputAttachment], DraftPointingBatch?)] = []

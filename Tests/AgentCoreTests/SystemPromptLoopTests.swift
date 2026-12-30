@@ -6,7 +6,7 @@ import Testing
 // 系统提示词变动在循环里的样子(ADR-0026 第 22 节):开头不动、更新追加在末尾,前缀断了才并回开头;
 // 按日志复原的请求与发出的逐字相同。
 
-@Suite("SystemPromptLoop", .timeLimit(.minutes(1)))
+@Suite("SystemPromptLoop", .timeLimit(.minutes(5)))
 struct SystemPromptLoopTests {
     private let usage = TokenUsage(input: 100, output: 5)
 

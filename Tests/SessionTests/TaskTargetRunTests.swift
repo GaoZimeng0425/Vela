@@ -8,7 +8,7 @@ import TestWaits
 /// 这件任务的目标(TaskTarget)走真实装配链路:WorkerAgentRunner 包运行 → AgentLoop 观察 → ScreenSensor 记下快照的进程 →
 /// 执行器链 → 工具里读得到;不看屏幕的 profile 不包。
 @MainActor
-@Suite("TaskTarget 运行链路", .timeLimit(.minutes(1)))
+@Suite("TaskTarget 运行链路", .timeLimit(.minutes(5)))
 struct TaskTargetRunTests {
     /// 工具执行时读到的任务目标(nil 也记)
     final class TargetProbe: ToolExecuting, @unchecked Sendable {

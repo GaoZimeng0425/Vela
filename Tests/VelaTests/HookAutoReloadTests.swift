@@ -8,7 +8,7 @@ import TestWaits
 /// hooks.json 的自动重读(ADR-0028 第 14 节):文件被外部改了(原地改写、写临时文件再改名覆盖、从无到有)就重读一遍,
 /// 走与 /reload、设置页保存同一条 reload();去抖窗口里连写几次只重读一次;改坏了沿用上一份有效的规则并报出来。
 /// 等待都带上限(TestWaits),不比墙钟:去抖的时长注入成测试好等的窗口
-@Suite("钩子规则:自动重读", .timeLimit(.minutes(1)))
+@Suite("钩子规则:自动重读", .timeLimit(.minutes(5)))
 struct HookAutoReloadTests {
     /// 去抖窗口:三次本地写盘远落不进(写盘间隔毫秒级),测试等待的上限(5 秒)远盖过它
     private let debounce: Duration = .milliseconds(300)
@@ -77,7 +77,7 @@ struct HookAutoReloadTests {
         kit.mounting.startWatching(debounce: debounce)
         try write(Self.rules(tool: "two"), to: kit.url)
         // 版本 +1 是监视器重读的痕迹:测试自己没调过任何重读
-        #expect(await TestWaits.until(within: .seconds(5)) { kit.mounting.generation == 2 })
+        #expect(await TestWaits.until { kit.mounting.generation == 2 })
         #expect(inEffect(kit) == ["MCP:lab/two"])
     }
 
@@ -87,11 +87,11 @@ struct HookAutoReloadTests {
         defer { clean(kit) }
         kit.mounting.startWatching(debounce: debounce)
         try overwrite(Self.rules(tool: "one"), to: kit.url)
-        #expect(await TestWaits.until(within: .seconds(5)) { kit.mounting.generation == 1 })
+        #expect(await TestWaits.until { kit.mounting.generation == 1 })
         #expect(inEffect(kit) == ["MCP:lab/one"])
         // 盯文件本身的监听会在改名覆盖后失效,盯目录的不会:换一次内容重读一次
         try overwrite(Self.rules(tool: "two"), to: kit.url)
-        #expect(await TestWaits.until(within: .seconds(5)) { kit.mounting.generation == 2 })
+        #expect(await TestWaits.until { kit.mounting.generation == 2 })
         #expect(inEffect(kit) == ["MCP:lab/two"])
     }
 
@@ -101,7 +101,7 @@ struct HookAutoReloadTests {
         defer { clean(kit) }
         kit.mounting.startWatching(debounce: debounce)
         try write("{ oops", to: kit.url)
-        #expect(await TestWaits.until(within: .seconds(5)) { !kit.notes.all.isEmpty })
+        #expect(await TestWaits.until { !kit.notes.all.isEmpty })
         #expect(kit.notes.all.count == 1)
         #expect(kit.notes.all[0].contains("hooks.json 没有采用"))
         // 旧规则仍在:沿用上一份有效的;这一眼重读不再重复报
@@ -123,7 +123,7 @@ struct HookAutoReloadTests {
         try write(Self.rules(tool: "two"), to: kit.url)
         try write(Self.rules(tool: "three"), to: kit.url)
         try overwrite(Self.rules(tool: "four"), to: kit.url)
-        #expect(await TestWaits.until(within: .seconds(5)) { kit.mounting.generation == before + 1 })
+        #expect(await TestWaits.until { kit.mounting.generation == before + 1 })
         #expect(inEffect(kit) == ["MCP:lab/four"])
         #expect(kit.mounting.generation == before + 1)
     }

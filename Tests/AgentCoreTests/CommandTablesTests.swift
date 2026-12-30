@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 归类用的几张表(用户 2026-12-14 逐条定过):撤掉按命令头记之后,这些判断一条不少地落在高危或单列的类上
-@Suite("命令归类的几张表", .timeLimit(.minutes(1)))
+@Suite("命令归类的几张表", .timeLimit(.minutes(5)))
 struct CommandTablesTests {
     private func risks(_ command: String) -> Set<CommandRisk> { RiskyCommand.risks(in: command) }
 

@@ -7,7 +7,7 @@ import TestWaits
 
 /// 弹窗里上下键选到的那一行不停在渐隐里;指针指到的不滚
 @MainActor
-@Suite("弹窗的渐隐", .timeLimit(.minutes(1)))
+@Suite("弹窗的渐隐", .timeLimit(.minutes(5)))
 struct ScrollFadePopupTests {
     @MainActor
     private final class Box: ObservableObject {

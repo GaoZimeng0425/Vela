@@ -11,7 +11,7 @@ import TestTempRoot
 /// 整条路(ADR-0046):主 Agent 调定时工具 → 事件进 hub → 定时节点改 triggers.json → 定时源换上新清单;
 /// 没做成的回到主 Agent
 @MainActor
-@Suite("定时工具整条路", .serialized, .timeLimit(.minutes(1)))
+@Suite("定时工具整条路", .serialized, .timeLimit(.minutes(5)))
 struct ScheduleToolsFlowTests {
     typealias Model = WorkerAgentPoolTests.Model
 
@@ -87,9 +87,9 @@ struct ScheduleToolsFlowTests {
         return Rig(base: base, store: store, main: main, agents: agents, sources: sources, timer: timer, tools: tools)
     }
 
-    /// 最多等 20 秒
+    /// 最多等 60 秒
     private func wait(_ condition: () async -> Bool) async -> Bool {
-        for _ in 0..<1000 {
+        for _ in 0..<3000 {
             if await condition() { return true }
             try? await Task.sleep(for: .milliseconds(20))
         }

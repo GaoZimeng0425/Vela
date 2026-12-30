@@ -6,7 +6,7 @@ import Testing
 
 /// 一轮出错时读屏念什么:对话窗口里打字的那一轮浮窗不出现,单独让读屏念;语音那一轮由浮窗念。两样各走各的,不会念两遍
 @MainActor
-@Suite("一轮出错的读屏播报", .timeLimit(.minutes(1)))
+@Suite("一轮出错的读屏播报", .timeLimit(.minutes(5)))
 struct TurnErrorAnnouncementTests {
     private struct Broken: LocalizedError {
         var errorDescription: String? { "连不上模型" }

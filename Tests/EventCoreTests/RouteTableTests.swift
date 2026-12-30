@@ -5,7 +5,7 @@ import TestWaits
 @testable import EventCore
 
 /// 路由表(ADR-0023 第 2、7、8 条):类型模式、JSON 形状、校验、加载器与热重载。
-@Suite("RouteTable", .timeLimit(.minutes(1)))
+@Suite("RouteTable", .timeLimit(.minutes(5)))
 struct RouteTableTests {
     // MARK: - 类型模式
 

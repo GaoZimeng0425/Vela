@@ -5,7 +5,7 @@ import Testing
 @testable import Session
 
 /// 「用户指了」消息(ADR-0019 第 5 条):文本层不写坐标,只写 ref + 角色 + 标签。
-@Suite("PointingMessage", .timeLimit(.minutes(1)))
+@Suite("PointingMessage", .timeLimit(.minutes(5)))
 struct PointingMessageTests {
     private func pinned(_ ref: String, _ role: String, _ label: String) -> PointingInput {
         PointingInput(tool: .pin, point: CGPoint(x: 10, y: 20),

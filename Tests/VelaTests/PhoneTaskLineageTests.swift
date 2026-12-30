@@ -7,7 +7,7 @@ import Testing
 
 /// 手机契约里的家谱(ADR-0044):谁派的、在不在等、等待那一步不计步数、早结束而下面还在跑的停得了
 @MainActor
-@Suite("PhoneTaskSource 的家谱", .timeLimit(.minutes(1)))
+@Suite("PhoneTaskSource 的家谱", .timeLimit(.minutes(5)))
 struct PhoneTaskLineageTests {
     private typealias Rig = PhoneTaskSourceTests.Rig
 

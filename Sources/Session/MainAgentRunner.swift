@@ -393,8 +393,7 @@ public final class MainAgentRunner {
         if input.source.isPerson {
             waitingPersonInputIDs.insert(input.id)
             refreshAnsweringPerson()
-            // 停在放行卡上的这一轮读不到新话:撤下卡让它往下走。不是按来源分权限,是有没有插话要先读
-            approvals?.withdraw(taskID: profile.id)
+            // 卡挂着时来的话不替他答:攒在插队格,等他在卡上点了允许或拒绝之后读(2026-12-30 用户定,ADR-0060:卡只能按掉)
         }
         startRun(session: session, inbox: inbox)
         return true

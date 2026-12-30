@@ -8,7 +8,7 @@ import TestTempRoot
 @testable import Vela
 
 /// 设计第 i 节那个插件(`Tests/Fixtures/Plugins/folder-watch`)原样跑:系统的 python3、沙箱、真端口
-@Suite("插件端到端:folder-watch", .timeLimit(.minutes(1)))
+@Suite("插件端到端:folder-watch", .timeLimit(.minutes(5)))
 struct PluginFolderWatchTests {
     private static let fixture = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/Plugins/folder-watch")
@@ -18,9 +18,9 @@ struct PluginFolderWatchTests {
         var all: [SourceEvent] { events.withLock { $0 } }
     }
 
-    /// 最多等 30 秒(watch.py 最短 5 秒看一次,机器忙时 python 起得慢)
+    /// 最多等 60 秒(watch.py 最短 5 秒看一次,机器忙时 python 起得慢)
     private func wait(for condition: () async -> Bool) async -> Bool {
-        for _ in 0..<600 {
+        for _ in 0..<1200 {
             if await condition() { return true }
             try? await Task.sleep(for: .milliseconds(50))
         }

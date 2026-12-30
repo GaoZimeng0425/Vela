@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import TestTempRoot
+import TestWaits
 @testable import Plugins
 
 /// 带控制字符与双向控制符的一段字,写进 JSON 用
@@ -32,9 +33,9 @@ struct PluginTemplateSpeedTests {
     @Test func unclosedDefaultsStayLinear() {
         let text = String(repeating: "${a:-", count: PluginDirectory.fileLimit / 5)
         var segments: [PluginTemplate.Segment] = []
-        let spent = ContinuousClock().measure { segments = PluginTemplate.segments(text) }
+        let spent = TestWaits.cpuTime { segments = PluginTemplate.segments(text) }
         #expect(segments == [.literal(text)])
-        // 平方的写法要几十分钟;限得太紧,机器忙时会误报
+        // 平方的写法要几十分钟
         #expect(spent < .seconds(10))
     }
 
@@ -42,11 +43,11 @@ struct PluginTemplateSpeedTests {
     @Test func manyReferencesStayLinear() {
         let text = (0..<60_000).map { "${v\($0)}" }.joined()
         var said: String?
-        let spent = ContinuousClock().measure {
+        let spent = TestWaits.cpuTime {
             said = message(manifest(#"{"name": "p", "services": {"s": {"command": "x", "args": ["\#(text)"]}}}"#))
         }
         #expect(said?.contains("放进文件里") == true, "\(said ?? "")")
-        // 逐个比的写法 8 分钟跑不完;机器忙时调试版要十几秒
+        // 逐个比的写法 8 分钟跑不完
         #expect(spent < .seconds(60), "\(spent)")
     }
 
@@ -284,7 +285,7 @@ struct PluginFinishingTests {
         let arguments = Array(repeating: "\u{24}{user_config.k5999}", count: 20000)
         let spec = PluginProcessSpec(name: "s", command: "x", arguments: arguments, environment: [:], actions: [])
         var found = 0
-        let spent = try ContinuousClock().measure {
+        let spent = try TestWaits.cpuTime {
             found = try PluginParameterParser.withUndeclared(declared, services: [spec]).count
         }
         #expect(found == 6000)

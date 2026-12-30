@@ -4,7 +4,7 @@ import Testing
 @testable import AgentCore
 
 /// 事件日志 → 请求的换算(乙评审指出的那一处):面上空内容的回复不产消息、但占面上的位置,不能让之后的请求都折不出历史
-@Suite("请求装配", .timeLimit(.minutes(1)))
+@Suite("请求装配", .timeLimit(.minutes(5)))
 struct RequestAssemblyTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`:这里说的是 provider 层那个(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage

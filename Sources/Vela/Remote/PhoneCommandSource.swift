@@ -160,7 +160,7 @@ final class PhoneCommandSource: RemoteCommandSource {
         main: MainAgentRunner, permissions: PermissionState,
         reload: @escaping @MainActor () async -> String,
         loadSkills: @escaping @Sendable () async -> SkillLibrary.Loaded = { SkillLibrary.load(from: VelaHome.url("skills")) },
-        setEffort: @escaping @MainActor (String) -> Void = { UserDefaults.standard.set($0, forKey: ModelPreferences.effortKey) }
+        defaults: UserDefaults = .standard
     ) -> (source: PhoneCommandSource, service: RemoteCommandService,
           services: @Sendable () -> [any RegistrableRPCService]) {
         let source = PhoneCommandSource(
@@ -168,7 +168,8 @@ final class PhoneCommandSource: RemoteCommandSource {
             resume: { await main.resume($0) },
             compact: { await main.compact() },
             resumableConversations: { await main.resumableConversations() },
-            reload: reload, permissions: permissions, loadSkills: loadSkills, setEffort: setEffort)
+            reload: reload, permissions: permissions, loadSkills: loadSkills,
+            setEffort: { defaults.set($0, forKey: ModelPreferences.effortKey) })
         let service = RemoteCommandService(source: source)
         return (source, service, { [service] in [service] })
     }

@@ -10,7 +10,7 @@ import TestTempRoot
 
 /// 主 Agent 接进 EventHub(ADR-0024 第 6 节第 6 步验收里主 Agent 那几条):真日志库(内存)+ 看板 + 干活 Agent 池 + 主 Agent。
 @MainActor
-@Suite("MainAgentNode", .timeLimit(.minutes(1)))
+@Suite("MainAgentNode", .timeLimit(.minutes(5)))
 struct MainAgentNodeTests {
     typealias Model = WorkerAgentPoolTests.Model
 

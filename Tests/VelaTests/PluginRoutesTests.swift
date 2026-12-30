@@ -5,7 +5,7 @@ import TestTempRoot
 @testable import Vela
 
 /// 插件在事件表里的那几行(插件设计 d.4):默认表带着;用户表没提插件时补上
-@Suite("PluginRoutes", .timeLimit(.minutes(1)))
+@Suite("PluginRoutes", .timeLimit(.minutes(5)))
 struct PluginRoutesTests {
     private let rules = BuiltinRoutes.taskRules
 

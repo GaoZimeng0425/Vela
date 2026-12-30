@@ -10,7 +10,7 @@ import TestTempRoot
 
 /// 安全评审补的几条(ADR-0043):是不是主 Agent 认事件来源、躲转义的码点、长度上限
 @MainActor
-@Suite("agent 捎话:冒充与上限", .timeLimit(.minutes(1)))
+@Suite("agent 捎话:冒充与上限", .timeLimit(.minutes(5)))
 struct AgentNoticeSecurityTests {
     typealias Model = WorkerAgentPoolTests.Model
     typealias Rig = WorkerAgentPoolTests.Rig

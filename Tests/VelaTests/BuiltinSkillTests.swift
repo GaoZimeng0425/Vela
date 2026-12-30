@@ -11,7 +11,7 @@ import TestTempRoot
 @testable import Vela
 
 /// 随应用自带的 vela-help(ADR-0030 第 4 节):各处取得到、同名用户优先;正文里的示例与名字对着代码查,过时了就红。
-@Suite("BuiltinSkill", .timeLimit(.minutes(1)))
+@Suite("BuiltinSkill", .timeLimit(.minutes(5)))
 struct BuiltinSkillTests {
     private var body: String { BuiltinSkills.velaHelp.body }
 

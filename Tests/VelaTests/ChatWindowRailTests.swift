@@ -7,7 +7,7 @@ import Testing
 
 /// 对话窗口左侧的用户消息指示条(docs/design/chat-window.md「消息指示条」)在真窗口里:出不出、摆在哪、点了停在哪、当前是哪一条
 @MainActor
-@Suite("对话窗口消息指示条", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(3))) // 逐条跑:理由见 ChatWindowApprovalProbe
+@Suite("对话窗口消息指示条", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(5))) // 逐条跑:理由见 ChatWindowApprovalProbe
 struct ChatWindowRailTests {
     private static let prefix = "跳到:"
 

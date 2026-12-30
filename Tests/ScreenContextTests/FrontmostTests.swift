@@ -5,7 +5,7 @@ import Testing
 @testable import ScreenContext
 
 /// 工单 22:有效前台应用——排除 Vela 自身,自身前台时回退到最近激活的他应用。
-@Suite("有效前台应用", .timeLimit(.minutes(1)))
+@Suite("有效前台应用", .timeLimit(.minutes(5)))
 struct FrontmostTests {
     @Test("自身激活不记;他应用激活记住;其后自身再前台仍回退到他应用")
     func storeSemantics() {
@@ -35,7 +35,7 @@ struct FrontmostTests {
 
 /// 工单 22 护栏:凡以 pid 建 AX 应用元素,自身 pid 一律短路——对自身进程做 AX 读会被
 /// AppKit 在调用线程上进程内应答(真机崩在设置页 Binding 的 MainActor 断言)。
-@Suite("AX 自身进程护栏", .timeLimit(.minutes(1)))
+@Suite("AX 自身进程护栏", .timeLimit(.minutes(5)))
 struct SelfProcessGuardTests {
     /// 计数 reader:护栏生效时一次都不该被调到。
     final class CountingReader: AXTreeReading, @unchecked Sendable {

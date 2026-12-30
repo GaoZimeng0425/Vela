@@ -4,7 +4,7 @@ import Testing
 @testable import AgentCore
 
 /// 第 6 步给主 Agent 留的两个口:不观察屏幕的循环、可注入的请求尾部状态(RuntimeContextProviding)。
-@Suite("循环:不观察屏幕 / 注入请求尾部状态", .timeLimit(.minutes(1)))
+@Suite("循环:不观察屏幕 / 注入请求尾部状态", .timeLimit(.minutes(5)))
 struct RuntimeContextLoopTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage

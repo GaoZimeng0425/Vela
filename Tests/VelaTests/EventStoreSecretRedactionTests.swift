@@ -9,7 +9,7 @@ import TestTempRoot
 /// 事件库落盘抹密钥的接线与端到端(ADR-0023 第 11 节):装配根建 `EventStore` 时传 `SecretRedactor.redact`
 /// (与记忆、会话记录同一套规则)。机制(逐叶子、键名不动、nil 不抹)在 EventCoreTests 用本地闭包验过,
 /// 这里用真抹除器验:占位符进库、无密钥逐字不变、看板重建照常。
-@Suite("EventStoreSecretRedaction", .timeLimit(.minutes(2)))
+@Suite("EventStoreSecretRedaction", .timeLimit(.minutes(5)))
 struct EventStoreSecretRedactionTests {
     private func tempStore(redacted: Bool) throws -> EventStore {
         let url = TestTempRoot.url

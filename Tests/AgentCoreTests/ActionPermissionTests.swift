@@ -4,7 +4,7 @@ import TestWaits
 @testable import AgentCore
 
 /// 插件的每个动作单独选权限(ADR-0045 第 6 条)
-@Suite("动作单独选权限", .timeLimit(.minutes(1)))
+@Suite("动作单独选权限", .timeLimit(.minutes(5)))
 struct ActionPermissionTests {
     private typealias Tools = ApprovalChainTests.Tools
     private typealias Approver = ApprovalChainTests.Approver

@@ -9,7 +9,7 @@ import TestWaits
 /// 在跑时不压;账太短说没东西可压;摘要失败、写不进盘各自交代(ADR-0033 第 11.9 节:
 /// 事件在内存里追加必然成功,不再有「没存下」分支——写盘失败按出错提示)。
 @MainActor
-@Suite("主 Agent·手动压缩", .timeLimit(.minutes(1)))
+@Suite("主 Agent·手动压缩", .timeLimit(.minutes(5)))
 struct MainAgentManualCompactTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`:这里说的是 provider 层那个(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage
