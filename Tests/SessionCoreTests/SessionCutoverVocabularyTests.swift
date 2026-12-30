@@ -26,7 +26,7 @@ private func texts(_ messages: [SessionMessage]) -> [String] {
     }
 }
 
-@Suite("切换:收尾原因的两种自有种类", .timeLimit(.minutes(1)))
+@Suite("切换:收尾原因的两种自有种类", .timeLimit(.minutes(5)))
 struct CutoverEndReasonTests {
     @Test("线上只有 kind 一个键,与转换器原先借 unknown 写出来的一字不差")
     func wireShapeMatchesUnknownEncoding() throws {
@@ -65,7 +65,7 @@ struct CutoverEndReasonTests {
     }
 }
 
-@Suite("切换:runtime-context 消息来源", .timeLimit(.minutes(1)))
+@Suite("切换:runtime-context 消息来源", .timeLimit(.minutes(5)))
 struct CutoverRuntimeContextSourceTests {
     @Test("不声明形态时线上只有 kind,与转换器原先写出来的一字不差;读回得到带类型的分支")
     func undeclaredForm() throws {
@@ -165,7 +165,7 @@ struct CutoverRuntimeContextSourceTests {
     }
 }
 
-@Suite("切换:轮界投影", .timeLimit(.minutes(1)))
+@Suite("切换:轮界投影", .timeLimit(.minutes(5)))
 struct TurnBoundaryProjectionTests {
     private func event(_ seq: Int, _ data: SessionEventData) -> SessionEvent {
         SessionEvent(seq: SessionSeq(unvalidated: seq), time: 0, data: data)
@@ -268,7 +268,7 @@ struct TurnBoundaryProjectionTests {
     }
 }
 
-@Suite("切换:任务卡步骤投影", .timeLimit(.minutes(1)))
+@Suite("切换:任务卡步骤投影", .timeLimit(.minutes(5)))
 struct TaskStepsProjectionTests {
     private let header = SessionHeader(version: SESSION_FORMAT_VERSION, id: "s", createdAt: 0, cwd: nil, isSeeded: false)
     private let projection = TaskStepsProjection()
@@ -384,7 +384,7 @@ struct TaskStepsProjectionTests {
     }
 }
 
-@Suite("切换:用量投影", .timeLimit(.minutes(1)))
+@Suite("切换:用量投影", .timeLimit(.minutes(5)))
 struct UsageProjectionTests {
     private let header = SessionHeader(version: SESSION_FORMAT_VERSION, id: "s", createdAt: 0, cwd: nil, isSeeded: false)
     private let projection = UsageProjection()

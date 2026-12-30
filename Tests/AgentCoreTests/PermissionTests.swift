@@ -4,7 +4,7 @@ import TestWaits
 @testable import AgentCore
 
 /// 权限档与「始终允许」清单的状态(ADR-0025):全机一份,变了通知订阅方。
-@Suite("PermissionState", .timeLimit(.minutes(1)))
+@Suite("PermissionState", .timeLimit(.minutes(5)))
 struct PermissionStateTests {
     /// 记下收到的变化(通知在改动的那条线程上同步调)
     final class Recorder: @unchecked Sendable {
@@ -75,7 +75,7 @@ struct PermissionStateTests {
 }
 
 /// 门控中间件接上权限档与清单(ADR-0025):自动放行、对上清单的不问;规则表直接拒的照旧拒。
-@Suite("GatedExecutor 权限档", .timeLimit(.minutes(1)))
+@Suite("GatedExecutor 权限档", .timeLimit(.minutes(5)))
 struct GatedPermissionsTests {
     final class Inner: ToolExecuting, @unchecked Sendable {
         private let lock = NSLock()

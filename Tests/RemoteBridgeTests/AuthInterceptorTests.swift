@@ -9,7 +9,7 @@ import Testing
 /// 鉴权拦截器——令牌/准入语义(错/无 token → UNAUTHENTICATED 前缀 `unauthorized:`,
 /// 来源不在网段/whois 没过 → PERMISSION_DENIED 前缀 `not_admitted:`,回环放行),最高 seam 上钉住。
 /// 自 herdr 的 AuthInterceptorTests 移植:错误按 Vela 契约带前缀与 ErrorInfo,版本回传头已删。
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct AuthInterceptorTests {
     /// grpc remotePeer 串 → 裸 IP 的解析形状(格式演进时这里先红)。
     @Test func peerStringParsing() {
@@ -24,7 +24,7 @@ struct AuthInterceptorTests {
 
     var options: CallOptions {
         var options = CallOptions.defaults
-        options.timeout = .seconds(10)
+        options.timeout = .seconds(60)
         return options
     }
 

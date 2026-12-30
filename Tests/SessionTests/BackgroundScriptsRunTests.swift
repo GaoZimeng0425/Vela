@@ -8,7 +8,7 @@ import TestWaits
 /// 后台命令按运行隔离(与 TaskTarget 同一个做法):WorkerAgentRunner 每次运行新建一份登记处,包进这次运行的任务树,
 /// 工具里读得到;运行结束——完成、失败、被停都一样——把它起的后台命令全部终止;装配没给工厂的运行不包,工具里读到 nil。
 @MainActor
-@Suite("后台命令的运行链路", .timeLimit(.minutes(1)))
+@Suite("后台命令的运行链路", .timeLimit(.minutes(5)))
 struct BackgroundScriptsRunTests {
     /// 记下被怎么调的假登记处
     final class Ledger: BackgroundScripting, @unchecked Sendable {

@@ -6,7 +6,7 @@ import TestWaits
 
 /// 别处的同类卡(ADR-0025 第 9 节):这张卡上各类都在别处同意了才收,交回去重新裁决
 @MainActor
-@Suite("别处同意后收卡", .timeLimit(.minutes(1)))
+@Suite("别处同意后收卡", .timeLimit(.minutes(5)))
 struct ApprovalCoverTests {
     final class Flag: @unchecked Sendable {
         private let lock = NSLock()

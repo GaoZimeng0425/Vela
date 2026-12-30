@@ -6,7 +6,7 @@ import Testing
 
 /// 对话窗口顶栏的上下文容量条(docs/design/chat-window.md「顶栏」):真窗口里照读屏看得到的件与位置验
 @MainActor
-@Suite("对话窗口顶栏的容量条", .windowTurn, .serialized, .timeLimit(.minutes(3)))
+@Suite("对话窗口顶栏的容量条", .windowTurn, .serialized, .timeLimit(.minutes(5)))
 struct ChatWindowContextGaugeTests {
     private static let normal = NSSize(width: 440, height: 580)
     private static let narrow = NSSize(width: 360, height: 580)

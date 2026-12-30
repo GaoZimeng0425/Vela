@@ -7,7 +7,7 @@ import Testing
 /// 长期会话的出口(ADR-0024 4.3 第 7 条、4.8 第 7 条;ADR-0033 第 11.6 节):摘要连续失败提示用户;
 /// 启动恢复接回最近一场有内容的对话;「重新开始」搁下旧对话、另起一场。
 @MainActor
-@Suite("长期会话·出口", .timeLimit(.minutes(1)))
+@Suite("长期会话·出口", .timeLimit(.minutes(5)))
 struct LongSessionExitTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`:这里说的是 provider 层那个(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage

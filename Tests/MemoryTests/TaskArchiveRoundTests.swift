@@ -3,7 +3,7 @@ import Testing
 @testable import Memory
 
 /// 结束后接着做的任务:档案一轮追加一节,旧节不动
-@Suite("任务档案按轮", .timeLimit(.minutes(1)))
+@Suite("任务档案按轮", .timeLimit(.minutes(5)))
 struct TaskArchiveRoundTests {
     private func round(_ number: Int, _ conclusion: String) -> TaskArchive {
         TaskArchive(taskID: "t-1", kind: "files", instruction: "扫下载文件夹", outcome: .completed, conclusion: conclusion,

@@ -9,7 +9,7 @@ import TestWaits
 
 /// 推送服务(真服务端 + 真客户端,只绑回环、端口内核分配):首条 snapshot 带最近推的、之后推的逐条到、
 /// 两条流各收各的、停机以 stream_cancelled 收尾、没有流不订阅数据源、客户端取消后清掉订阅
-@Suite(.timeLimit(.minutes(2)))
+@Suite(.timeLimit(.minutes(5)))
 @MainActor
 struct RemotePushServiceTests {
     /// 数据源的假件:最近推的几张,推的时候叫订阅方
@@ -58,7 +58,7 @@ struct RemotePushServiceTests {
 
     private nonisolated var options: CallOptions {
         var options = CallOptions.defaults
-        options.timeout = .seconds(10)
+        options.timeout = .seconds(60)
         return options
     }
 

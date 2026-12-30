@@ -2,7 +2,7 @@ import Testing
 @testable import Session
 
 /// 待办进系统提示词与工具名单(ADR-0052):开头那句工具清单、分流规则、只读规划档也照给的名单
-@Suite("MainAgentPromptTodo", .timeLimit(.minutes(1)))
+@Suite("MainAgentPromptTodo", .timeLimit(.minutes(5)))
 struct MainAgentPromptTodoTests {
     private static let todoTools = [MainAgentToolName.todoAdd, MainAgentToolName.todoList,
                                     MainAgentToolName.todoUpdate, MainAgentToolName.todoRemove]

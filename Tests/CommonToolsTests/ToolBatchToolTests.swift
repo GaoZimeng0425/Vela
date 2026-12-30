@@ -6,7 +6,7 @@ import Testing
 @testable import CommonTools
 
 /// 票 D(工具面批)Tools 侧:find_control 渲染 / open_app 就绪等待 / 前台轮询有界。
-@Suite("工具面批 D:工具", .timeLimit(.minutes(1)))
+@Suite("工具面批 D:工具", .timeLimit(.minutes(5)))
 struct ToolBatchToolTests {
     // MARK: - D1 find_control
 

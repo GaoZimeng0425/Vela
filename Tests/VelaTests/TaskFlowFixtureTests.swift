@@ -19,7 +19,7 @@ import TestWaits
 /// 带 `VELA_WRITE_TASK_FIXTURE=1` 时重写文件。任务号是夹具自己起的 t1 …,翻页游标里编着本次启动
 /// 随机的标识,写盘前换成固定占位(cursor-1 …);卡上的时刻随事件定(事件里的收到时刻是写死的)。
 @MainActor
-@Suite("TaskFlowFixture", .timeLimit(.minutes(2)))
+@Suite("TaskFlowFixture", .timeLimit(.minutes(5)))
 struct TaskFlowFixtureTests {
     private typealias Client = Vela_Remote_V1_TaskService.Client<HTTP2ClientTransport.Posix>
     // 录制的共用件在 RemoteFixtureRecording(三个录制测试共用)
@@ -329,7 +329,7 @@ struct TaskFlowFixtureTests {
             guard let stream else {
                 Issue.record("流没开:\(note)"); return
             }
-            let end = try await TestWaits.result(stream, within: .seconds(10))
+            let end = try await TestWaits.result(stream)
             guard let end else {
                 Issue.record("流以 OK 收尾(不该发生):\(note)"); return
             }

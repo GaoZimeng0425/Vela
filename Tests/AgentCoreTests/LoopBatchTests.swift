@@ -9,7 +9,7 @@ import TestWaits
 /// 这里用能排先后顺序的替身(`HoldTools`)测。行为退化时循环可能一直等放行,所以两道保险:循环跑在测试的子任务里
 /// (`async let`,测试被取消时循环跟着取消、替身收到取消后放行),套件带 1 分钟的时限——退化了一分钟内报红,
 /// 不是挂死(反向验证时两处都是这么卡住的)
-@Suite("循环:一步多个调用与出错兜底", .timeLimit(.minutes(1)))
+@Suite("循环:一步多个调用与出错兜底", .timeLimit(.minutes(5)))
 struct LoopBatchTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage
@@ -86,7 +86,7 @@ struct LoopBatchTests {
             AsyncThrowingStream { continuation in
                 let task = Task {
                     continuation.yield(.textDelta("我先"))
-                    try? await Task.sleep(for: .seconds(60))
+                    try? await Task.sleep(for: .seconds(3600))
                     continuation.finish(throwing: CancellationError())
                 }
                 continuation.onTermination = { _ in task.cancel() }

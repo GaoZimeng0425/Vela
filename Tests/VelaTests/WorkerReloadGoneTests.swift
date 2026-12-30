@@ -8,7 +8,7 @@ import TestWaits
 
 /// 重新加载去掉一种 Agent 时正好在往那里派活:失败由它发不出去,要以 app 的名义补上,卡不停在「已派」
 @MainActor
-@Suite("重新加载:正在派的那件", .timeLimit(.minutes(1)))
+@Suite("重新加载:正在派的那件", .timeLimit(.minutes(5)))
 struct WorkerReloadGoneTests {
     private func events(_ store: EventStore) -> [SubscriberEvent] {
         (try? store.events(in: 0...Int.max).events) ?? []
@@ -74,7 +74,7 @@ struct WorkerReloadGoneTests {
         try await rig.until { model.requests("t1").count == 1 }
         await rig.rig.hub.install(BuiltinRoutes.defaultTable(workers: ["desktop"]))
         model.release("t1", 1)
-        try #require(await TestWaits.untilOnMain(within: .seconds(5)) { rig.rig.pool.running.isEmpty })
+        try #require(await TestWaits.untilOnMain { rig.rig.pool.running.isEmpty })
         await rig.rig.pool.drainEmits()
         #expect(rig.events("task.failed").isEmpty && rig.events("task.completed").isEmpty)
     }

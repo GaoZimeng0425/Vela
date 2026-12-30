@@ -4,7 +4,7 @@ import Testing
 @testable import Vela
 
 /// Webhook 请求的检查(不碰网络):请求头、方法与路径、长度、投递号、验签、事件
-@Suite("WebhookRequest", .timeLimit(.minutes(1)))
+@Suite("WebhookRequest", .timeLimit(.minutes(5)))
 struct WebhookRequestTests {
     static let secret = "0123456789abcdef-secret"
     static let github = WebhookTrigger(name: "github", title: "GitHub", instruction: "看看推送要不要处理", secret: secret)

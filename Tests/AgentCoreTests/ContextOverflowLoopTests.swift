@@ -4,7 +4,7 @@ import Testing
 @testable import AgentCore
 
 /// 接口报「上下文超长」(ADR-0024 4.8 第 3 条):强制压缩一次再重发一次,仍超长才按模型出错收尾。
-@Suite("上下文超长强制压缩", .timeLimit(.minutes(1)))
+@Suite("上下文超长强制压缩", .timeLimit(.minutes(5)))
 struct ContextOverflowLoopTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage

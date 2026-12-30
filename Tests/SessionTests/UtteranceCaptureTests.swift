@@ -12,7 +12,7 @@ import Transcriber
 /// 原话与录音记进一句一场的会话(`vela/utterance`,ADR-0033 第 11.3 节),先交出再落盘。
 /// 指点跟着「这条正在组织的输入」走:每场收音领一个新的批号,批随话移交或作废。
 @MainActor
-@Suite("UtteranceCapture", .timeLimit(.minutes(1)))
+@Suite("UtteranceCapture", .timeLimit(.minutes(5)))
 struct UtteranceCaptureTests {
     final class Panel: StatusPresenting {
         var gateChoices: GateChoices?

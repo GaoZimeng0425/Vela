@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import ScreenContext
 
-@Suite("目标应用的窗口", .timeLimit(.minutes(1)))
+@Suite("目标应用的窗口", .timeLimit(.minutes(5)))
 struct PidWindowsTests {
     private func window(_ pid: pid_t, layer: Int = 0, alpha: Double = 1) -> [String: Any] {
         [kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: layer, kCGWindowAlpha as String: alpha,

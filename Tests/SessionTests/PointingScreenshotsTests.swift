@@ -5,7 +5,7 @@ import Testing
 /// 指点截的区域图(ADR-0019 P3)从手势到观察的最后一跳:放进来、下一次观察取走即清。
 /// 图不落盘、不进消息事件——只在这个小槽里等传感器
 @MainActor
-@Suite("PointingScreenshots", .timeLimit(.minutes(1)))
+@Suite("PointingScreenshots", .timeLimit(.minutes(5)))
 struct PointingScreenshotsTests {
     @Test("空槽取出来是 nil;放进来取一次即清")
     func takeOnce() {

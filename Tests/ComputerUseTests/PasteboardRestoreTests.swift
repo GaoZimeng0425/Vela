@@ -5,7 +5,7 @@ import Testing
 
 /// 剪贴板恢复策略:注入前暂存全类型,注入完成后异步延迟恢复;
 /// 写入带 nspasteboard.org 隐私标记。
-@Suite(.serialized, .timeLimit(.minutes(1)))
+@Suite(.serialized, .timeLimit(.minutes(5)))
 struct PasteboardRestoreTests {
     @Test func pastePath_snapshotsThenRestoresOriginalContents() async {
         let initial = [

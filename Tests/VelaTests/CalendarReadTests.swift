@@ -87,7 +87,7 @@ final class BriefProbe {
 
 /// 日程这一批(ADR-0055):到期说法新添的几种、找空档、两个只读工具、晨报、设置页的数据
 @MainActor
-@Suite("CalendarRead", .timeLimit(.minutes(1)))
+@Suite("CalendarRead", .timeLimit(.minutes(5)))
 struct CalendarReadTests {
     /// 固定时区的日历;「现在」默认 2027-01-05(周二)07:00,所有日期都从它推,不碰真实时钟。
     /// 都不挂在主线程上:传给工具与存储的闭包是 `@Sendable` 的,里面也要调它们

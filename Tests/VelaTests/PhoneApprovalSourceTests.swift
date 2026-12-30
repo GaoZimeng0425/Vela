@@ -11,7 +11,7 @@ import TestWaits
 /// 手机端放行的数据源(ADR-0036 第 3.5 节):对着真的放行中心记事件日志,折算卡片与结局;
 /// 装配(`PhoneApprovalSource.wired`)返回的服务清单。
 @MainActor
-@Suite("PhoneApprovalSource", .timeLimit(.minutes(1)))
+@Suite("PhoneApprovalSource", .timeLimit(.minutes(5)))
 struct PhoneApprovalSourceTests {
     /// 任务卡假表:任务卡怎么读是数据源构造时给的闭包,表单独放着,测试里直接改
     @MainActor

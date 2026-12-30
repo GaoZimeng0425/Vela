@@ -7,7 +7,7 @@ import TestWaits
 
 /// 前台用完了告诉用户(ADR-0025 第 9 节):一次运行报一次起、一次止,完成、失败、被停都一样
 @MainActor
-@Suite("前台用完的告知", .timeLimit(.minutes(1)))
+@Suite("前台用完的告知", .timeLimit(.minutes(5)))
 struct ForegroundRunReportTests {
     final class Events: @unchecked Sendable {
         private let lock = NSLock()

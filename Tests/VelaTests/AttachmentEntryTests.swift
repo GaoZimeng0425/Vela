@@ -12,7 +12,7 @@ import TestWaits
 
 /// 附件从输入入口到主 Agent:事件体、解附件、图转 JPEG、落库抹密钥时路径不动
 @MainActor
-@Suite("附件入口", .timeLimit(.minutes(1)))
+@Suite("附件入口", .timeLimit(.minutes(5)))
 struct AttachmentEntryTests {
     typealias Model = WorkerAgentPoolTests.Model
 

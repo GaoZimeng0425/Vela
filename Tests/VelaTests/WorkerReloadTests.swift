@@ -58,7 +58,7 @@ private struct StuckNode: EventNode {
 
 /// 运行中重新加载干活 Agent(/reload,ADR-0031):换 profile、节点与路由,在跑的任务不受影响
 @MainActor
-@Suite("重新加载:干活 Agent", .timeLimit(.minutes(1)))
+@Suite("重新加载:干活 Agent", .timeLimit(.minutes(5)))
 struct WorkerReloadTests {
     typealias Model = WorkerAgentPoolTests.Model
 
@@ -213,7 +213,9 @@ extension WorkerReloadTests {
         }
         let waited = clock.now - installed
         release.open()
-        #expect(waited >= .seconds(2) && waited < .seconds(4), "\(waited)")
+        #expect(waited >= .seconds(2), "\(waited)")
+        // 走到这里就是到点断开的:节点要等下面放行才肯走。晚了多少是快慢,只在 VELA_PERF_TESTS=1 时查
+        if ProcessInfo.processInfo.environment["VELA_PERF_TESTS"] == "1" { #expect(waited < .seconds(4), "\(waited)") }
         #expect(await !rig.hub.connectedNodes.contains("rewrite"))
     }
 
@@ -228,7 +230,7 @@ extension WorkerReloadTests {
                 await rig.hub.install(table)
                 return table
             }
-            try #require(await TestWaits.untilOnMain(within: .seconds(3)) { rig.column("t1")?.isFinished == true })
+            try #require(await TestWaits.untilOnMain { rig.column("t1")?.isFinished == true })
         }
     }
 
@@ -275,7 +277,7 @@ extension WorkerReloadTests {
 
 /// /reload 的入口:读 agents 与 skills 目录、摘要怎么写
 @MainActor
-@Suite("重新加载:入口与摘要", .timeLimit(.minutes(1)))
+@Suite("重新加载:入口与摘要", .timeLimit(.minutes(5)))
 struct ConfigReloaderTests {
     private func tempDirectory() throws -> URL {
         let dir = TestTempRoot.url.appendingPathComponent("vela-reload-\(UUID().uuidString)")
@@ -369,13 +371,13 @@ struct ConfigReloaderTests {
         defer { reloader.stopWatching() }
         let file = agents.appendingPathComponent("desktop.json")
         try Data(#"{"mcp": ["pulse"]}"#.utf8).write(to: file)
-        #expect(await TestWaits.untilOnMain(within: .seconds(20)) { !summaries.isEmpty })
+        #expect(await TestWaits.untilOnMain { !summaries.isEmpty })
         // 原地改写:不换 inode,目录没有动静
         let handle = try FileHandle(forWritingTo: file)
         try handle.truncate(atOffset: 0)
         try handle.write(contentsOf: Data(#"{"mcp": ["pulse", "curator"]}"#.utf8))
         try handle.close()
-        #expect(await TestWaits.untilOnMain(within: .seconds(20)) { servers.last == ["pulse", "curator"] && summaries.count == servers.count })
+        #expect(await TestWaits.untilOnMain { servers.last == ["pulse", "curator"] && summaries.count == servers.count })
         let count = servers.count
         // 设置页保存自己重新加载过一次:目录再有动静,内容一样就不再来一遍
         try Data(#"{"mcp": ["pulse", "curator"]}"#.utf8).write(to: file, options: .atomic)

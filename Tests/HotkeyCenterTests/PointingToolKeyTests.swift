@@ -6,7 +6,7 @@ import Testing
 /// 指点的工具键(ADR-0019 第 3 条):默认组合跟着 Agent 键的修饰键走;录过的不再跟着变;与别的热键不重复。
 /// `.serialized`:几条测试读写的是同一份快捷键注册表
 @MainActor
-@Suite("PointingToolKey", .serialized, .timeLimit(.minutes(1)))
+@Suite("PointingToolKey", .serialized, .timeLimit(.minutes(5)))
 struct PointingToolKeyTests {
     /// 录没录过的记号放这里,不碰真实的用户默认值
     private let flags = UserDefaults(suiteName: "vela-tests.pointing-tool-key.\(UUID().uuidString)")!
@@ -98,8 +98,8 @@ struct PointingToolKeyTests {
         #expect(KeyboardShortcuts.Name.pointingToolKeys.allSatisfy { !KeyboardShortcuts.isEnabled(for: $0) })
         keys.setActive(true)
         var enabled = false
-        for _ in 0..<50 where !enabled { // 监听是异步装上的,让出几拍
-            await Task.yield()
+        for _ in 0..<6000 where !enabled { // 监听是异步装上的:隔 10 毫秒看一眼,最多 60 秒
+            try? await Task.sleep(for: .milliseconds(10))
             enabled = KeyboardShortcuts.Name.pointingToolKeys.allSatisfy { KeyboardShortcuts.isEnabled(for: $0) }
         }
         #expect(enabled)

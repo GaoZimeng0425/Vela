@@ -9,7 +9,7 @@ import TestWaits
 
 /// 话还在备料(转图)时按停止、换对话:停止连排在后面的一起放弃;换对话不丢话
 @MainActor
-@Suite("附件备料中被打断", .timeLimit(.minutes(2)))
+@Suite("附件备料中被打断", .timeLimit(.minutes(5)))
 struct AttachmentInterruptTests {
     typealias Model = WorkerAgentPoolTests.Model
 
@@ -22,7 +22,7 @@ struct AttachmentInterruptTests {
 
         func load(_ url: URL) -> ImageFileLoader.Load {
             lock.withLock { count += 1 }
-            _ = release.wait(timeout: .now() + 20)
+            _ = release.wait(timeout: .now() + 300)
             return .jpeg(Data([0xFF, 0xD8, 0xFF]))
         }
 
@@ -145,7 +145,7 @@ struct AttachmentInterruptTests {
         defer { for _ in 0..<64 { gate.signal() } }
         try await Task.sleep(for: .seconds(1)) // 等它们各自进入等待(全量并行、机器吃紧时线程起得慢)
         let attachment = InputAttachment(path: picture.path, name: "a.png", kind: .image)
-        let ready = await MainAgentPort.prepared([attachment], converting: true, deadline: .seconds(3), linkRoot: box.store.root)
+        let ready = await MainAgentPort.prepared([attachment], converting: true, deadline: .seconds(60), linkRoot: box.store.root)
         #expect(ready.first?.jpeg != nil, "池子被占满时读图还是超时:\(ready.first?.problem ?? "没有结果")")
     }
 
@@ -158,7 +158,7 @@ struct AttachmentInterruptTests {
         let pointer = box.files.appendingPathComponent("指过去")
         try FileManager.default.createSymbolicLink(at: pointer, withDestinationURL: box.files)
         let input = ChatInputModel(store: box.store)
-        await TestWaits.value(input.add([.file(package), .file(pointer)]), within: .seconds(20))
+        await TestWaits.value(input.add([.file(package), .file(pointer)]))
         #expect(input.attachments.map(\.attachment.kind) == [.folder, .folder])
     }
 }

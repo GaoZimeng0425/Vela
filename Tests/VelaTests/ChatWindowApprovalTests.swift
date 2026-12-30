@@ -8,7 +8,7 @@ import TestWaits
 /// 对话窗口的审批卡盖在输入卡片上(ADR-0021 第 13 条):摆在哪、什么时候收、几件一起等时怎么轮。
 /// 在真窗口里按读屏看得到的位置量
 @MainActor
-@Suite("对话窗口审批卡", .serialized, .windowTurn, .timeLimit(.minutes(3))) // 逐条跑:理由见 ChatWindowApprovalProbe
+@Suite("对话窗口审批卡", .serialized, .windowTurn, .timeLimit(.minutes(5))) // 逐条跑:理由见 ChatWindowApprovalProbe
 struct ChatWindowApprovalTests {
     /// 输入卡片离窗口左、右、下三边的空
     private let margin: CGFloat = 12

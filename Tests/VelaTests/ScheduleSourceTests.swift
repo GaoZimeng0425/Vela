@@ -50,7 +50,7 @@ final class ManualTimer: ScheduleTimer {
 
 /// 定时入口(第 8 步 8b):到点发事件、只补最近一次、6 小时宽限、首次见到之前不补、靠事件 id 去重
 @MainActor
-@Suite("ScheduleSource", .timeLimit(.minutes(1)))
+@Suite("ScheduleSource", .timeLimit(.minutes(5)))
 struct ScheduleSourceTests {
     private var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)

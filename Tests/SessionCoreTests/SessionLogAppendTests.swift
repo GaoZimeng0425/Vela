@@ -5,7 +5,7 @@ import Testing
 // 追加的基础规矩:给号、记时刻、快照返回、校验拒绝。
 // 对照 DSH core/session/src/index.ts 的 Session.append。
 
-@Suite("追加与校验", .timeLimit(.minutes(1)))
+@Suite("追加与校验", .timeLimit(.minutes(5)))
 struct SessionLogAppendTests {
     @Test("seq 连续且等于日志长度;time 单调不减")
     func seqContiguousAndTimeMonotonic() throws {

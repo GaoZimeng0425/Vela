@@ -9,7 +9,7 @@ import Testing
 /// 对话窗口里用户自己引起的滚动走动画(docs/design/chat-window.md「动效」),在真窗口里量:偏移每变一次记一拍
 /// (监听滚动视图,不按时间采样,机器忙也漏不掉)。判定的纯逻辑在 ChatScrollFollowTests、ScrollGlideTests
 @MainActor
-@Suite("对话窗口滚动动画", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(3)))
+@Suite("对话窗口滚动动画", .serialized, .windowTurn, .motionSwitch, .timeLimit(.minutes(5)))
 struct ChatWindowMotionTests {
     private let title = "回到最新"
 

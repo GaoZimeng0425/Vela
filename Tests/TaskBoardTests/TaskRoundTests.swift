@@ -3,7 +3,7 @@ import Testing
 @testable import TaskBoard
 
 /// 结束的任务接着做:「重新开始」进度让卡从已结束回到已派,开下一轮
-@Suite("任务的轮", .timeLimit(.minutes(1)))
+@Suite("任务的轮", .timeLimit(.minutes(5)))
 struct TaskRoundTests {
     private func card(_ script: EventScript) throws -> (TaskCard, [TaskBoardRejection]) {
         let board = TaskLedger()

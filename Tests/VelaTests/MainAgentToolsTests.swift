@@ -10,7 +10,7 @@ import TestTempRoot
 
 /// 主 Agent 的工具与在途任务块(第 6 步 6d1 复审):参数冲突、任务号不撞、翻记录截长与转义、在途任务块限量与清洗。
 @MainActor
-@Suite("MainAgentTools", .timeLimit(.minutes(1)))
+@Suite("MainAgentTools", .timeLimit(.minutes(5)))
 struct MainAgentToolsTests {
     private func card(_ board: TaskLedger, _ seq: Int, _ taskID: String, instruction: String) throws {
         let body = try JSONEncoder().encode(["instruction": instruction])

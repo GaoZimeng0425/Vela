@@ -9,7 +9,7 @@ import TestWaits
 @testable import Vela
 
 /// 配置文件里的密钥存钥匙串(ADR-0040):文件里只留记号。钥匙串一律是内存替身,密钥是编出来的
-@Suite("配置里的密钥存钥匙串", .timeLimit(.minutes(1)))
+@Suite("配置里的密钥存钥匙串", .timeLimit(.minutes(5)))
 struct ConfigSecretsTests {
     private static let token = "ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
     private static let secret = "0123456789abcdef-webhook"

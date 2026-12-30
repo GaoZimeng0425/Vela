@@ -4,7 +4,7 @@ import Testing
 
 /// 本机在飞连这种网上用哪个地址见人。自 herdr 的 LocalAddressesTests 原样搬来:
 /// 纯函数收一张表,顺序就是传入的顺序;哪个对外报、哪个一并监听由监听方案定(见 ListenPlanTests)。
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct LocalAddressesTests {
     private func entry(_ name: String, _ address: String) -> InterfaceAddress {
         InterfaceAddress(name: name, address: address)

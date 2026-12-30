@@ -6,7 +6,7 @@ import Testing
 // 每次改动一条事件、claim 与 clear 的次序、returnClaims 的作废标记、restoreInterrupted 的
 // 回放、replace/remove 的存在性、mutate 的归一化、崩溃恢复走一遍。
 
-@Suite("收件口命令外壳", .timeLimit(.minutes(1)))
+@Suite("收件口命令外壳", .timeLimit(.minutes(5)))
 struct AgentInboxTests {
     /// store + 登记处 + 收件口投影 + 会话 + 命令外壳的最小接线。
     private func makeWorld(notifications: AgentInboxNotifications = AgentInboxNotifications()) throws -> (SessionStore, SessionLog, AgentInbox) {

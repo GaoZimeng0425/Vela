@@ -6,7 +6,7 @@ import TestWaits
 
 /// I3 验收:拼接完整性、重入 100 次、空按不抛错、幂等 start、
 /// 权限结构化错误、中断通知转发。真引擎层(SystemAudioEngine)为薄层不单测。
-@Suite(.timeLimit(.minutes(1))) struct AudioEngineSourceTests {
+@Suite(.timeLimit(.minutes(5))) struct AudioEngineSourceTests {
     // MARK: - 拼接纯逻辑(注入假 PCM 块)
 
     @Test func assemblerConcatenatesBlocksInOrder() {

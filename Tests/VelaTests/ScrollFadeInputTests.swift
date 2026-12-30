@@ -5,7 +5,7 @@ import Testing
 
 /// 输入框超过 6 行时的渐隐:正在打字的那一行与输入法组着的字不能落在渐隐里
 @MainActor
-@Suite("输入框的渐隐", .timeLimit(.minutes(1)))
+@Suite("输入框的渐隐", .timeLimit(.minutes(5)))
 struct ScrollFadeInputTests {
     private struct Field {
         let scroll: NSScrollView

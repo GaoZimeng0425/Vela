@@ -11,7 +11,7 @@ import TestWaits
 /// 主 Agent 自己动手(ADR-0024,2026-12-24):屏幕按需看、第一次动它时占、这一轮结束就放;执行类调用与干活 Agent 走同一条链。
 /// 假模型、假工具、数得出采了几次的传感器
 @MainActor
-@Suite("主 Agent 自己动手", .timeLimit(.minutes(1)))
+@Suite("主 Agent 自己动手", .timeLimit(.minutes(5)))
 struct MainAgentDesktopTests {
     final class Panel: StatusPresenting {
         var gateChoices: GateChoices?

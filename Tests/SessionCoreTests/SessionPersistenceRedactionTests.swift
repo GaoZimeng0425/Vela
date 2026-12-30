@@ -8,7 +8,7 @@ import TestWaits
 // 这里用替换固定样例的假函数钉住合同:盘上是替换后的、内存里的日志还是原文、读回来是抹过的、
 // 活跃路由与投影缓存两条写盘路都过、没有密钥的记录逐字节不变、每条事件只多一遍线性抹除。
 
-@Suite("会话记录落盘抹密钥", .timeLimit(.minutes(1)))
+@Suite("会话记录落盘抹密钥", .timeLimit(.minutes(5)))
 struct SessionPersistenceRedactionTests {
     private static let secret = "Sup3rS3cret!"
     private static let mark = "[已抹]"

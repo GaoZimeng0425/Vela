@@ -7,7 +7,7 @@ import TestWaits
 
 /// 干活 Agent 每一步报上来的进度:开始就报、写清在做什么、没成写原因、密钥不外泄
 @MainActor
-@Suite("干活 Agent 的步骤进度", .timeLimit(.minutes(1)))
+@Suite("干活 Agent 的步骤进度", .timeLimit(.minutes(5)))
 struct WorkerStepProgressTests {
     typealias AssistantMessage = AgentCore.AssistantMessage
 

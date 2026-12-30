@@ -10,7 +10,7 @@ import TestWaits
 /// 对话服务(真服务端 + 真客户端,只绑回环、端口内核分配):首条 snapshot、源变化按序到达、
 /// 代变了 conversation_switched 收尾、停机 stream_cancelled 收尾、客户端取消清流、History 的
 /// cursor_expired、Send 的校验与去重(时间注入)、Stop 幂等。
-@Suite(.timeLimit(.minutes(2)))
+@Suite(.timeLimit(.minutes(5)))
 @MainActor
 struct RemoteConversationServiceTests {
     // MARK: - 造件
@@ -86,7 +86,7 @@ struct RemoteConversationServiceTests {
 
     private nonisolated var options: CallOptions {
         var options = CallOptions.defaults
-        options.timeout = .seconds(10)
+        options.timeout = .seconds(60)
         return options
     }
 

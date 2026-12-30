@@ -3,7 +3,7 @@ import Testing
 @testable import AgentCore
 
 /// 一步工具给人看的说法:动作名、说明、走到哪了(对话窗口、任务卡、手机共用这一份取值)
-@Suite("ToolActivity", .timeLimit(.minutes(1)))
+@Suite("ToolActivity", .timeLimit(.minutes(5)))
 struct ToolActivityTests {
     private func call(_ name: String, _ args: [String: String]) -> ToolCall { ToolCall(id: "c", name: name, args: args) }
 

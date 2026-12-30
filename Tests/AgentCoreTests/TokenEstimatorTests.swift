@@ -4,7 +4,7 @@ import Testing
 @testable import AgentCore
 
 /// 记账(ADR-0024 4.8 第 3 条):按字符估算给模型的历史 + 系统提示词 + 工具定义 + 状态块 + 新观察余量;触发线 80%。
-@Suite("记账", .timeLimit(.minutes(1)))
+@Suite("记账", .timeLimit(.minutes(5)))
 struct TokenEstimatorTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage

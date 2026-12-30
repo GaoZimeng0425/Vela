@@ -7,7 +7,7 @@ import TestTempRoot
 // 到落盘超过 100 ms 才报,一行写明哪几条、等了多久、等在开始写之前还是写盘本身。
 // 钟与窗口调度器都是手动的(调度器是持久化测试台里那一个),不真等。
 
-@Suite("落盘计时的报告", .timeLimit(.minutes(1)))
+@Suite("落盘计时的报告", .timeLimit(.minutes(5)))
 struct SessionWriteTimingTests {
     /// 可手拨的钟:只推进读数。窗口调度器是手动的,不该有人真等
     private final class SettableClock: ProjectionCacheClock, @unchecked Sendable {

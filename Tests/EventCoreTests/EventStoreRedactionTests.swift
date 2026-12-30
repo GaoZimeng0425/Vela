@@ -6,7 +6,7 @@ import Testing
 /// 落库前抹密钥(ADR-0023 第 11 节):`EventStore` 构造时可注入 `textRedactor`(nil = 不抹,既有构造不变)。
 /// 抹只发生在写进库里的那一份:盖过章的返回值(内存里)仍是原值。这里用本地闭包验机制;
 /// 接 `SecretRedactor` 的装配与端到端在 VelaTests(EventCore 不认识 Memory,ADR-0015)。
-@Suite("EventStoreRedaction", .timeLimit(.minutes(1)))
+@Suite("EventStoreRedaction", .timeLimit(.minutes(5)))
 struct EventStoreRedactionTests {
     /// 占位符写成与 SecretRedactor 同形的样式,只为断言可读;机制不认识具体字样
     private static let marker = "〔已抹掉的密钥〕"

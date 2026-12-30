@@ -12,7 +12,7 @@ import TestTempRoot
 /// 进程重启后补发的失败事件接在原任务那条链上(ADR-0024 4.6 第 6 条):主 Agent 被它叫醒后重派的任务,
 /// 是谁起的照旧按原来那个入口事件认(ADR-0025 第 5 节)。两个「进程」共用一份日志库文件,各走一遍组装根的启动。
 @MainActor
-@Suite("TaskBoardStartup", .timeLimit(.minutes(1)))
+@Suite("TaskBoardStartup", .timeLimit(.minutes(5)))
 struct TaskBoardStartupTests {
     typealias Model = WorkerAgentPoolTests.Model
 

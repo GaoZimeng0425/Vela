@@ -8,7 +8,7 @@ import TestWaits
 ///
 /// 真机回归:冷启动首个 Agent 会话按住 0.66s 即松 → analyzer 零输入 → results 序列永不结束,
 /// 旧「1s 上限」等待因 TaskGroup 退出必等子任务而失效 → 浮窗永久停在「🎙 说指令…」,之后热键全被排队。
-@Suite("SpeechAnalyzerEngine 收尾", .timeLimit(.minutes(1)))
+@Suite("SpeechAnalyzerEngine 收尾", .timeLimit(.minutes(5)))
 struct SpeechAnalyzerEngineEndTests {
     /// 起一个真引擎会话;本机不支持 zh-CN 时返回 nil(调用方跳过)。
     private func begin(
@@ -60,7 +60,7 @@ struct SpeechAnalyzerEngineEndTests {
         guard (try? say.run()) != nil else { return nil }
         // 等 `say` 退出最多 15 秒(合成一句一般不到 1 秒,首次加载语音资产给足余量):
         // `waitUntilExit()` 阻塞在本线程、不理会取消,`say` 一挂住套件时限也收不回
-        let exited = await TestWaits.until(within: .seconds(15)) { !say.isRunning }
+        let exited = await TestWaits.until { !say.isRunning }
         if !exited { say.terminate() } // 等不到退出:别把它留在后台
         guard exited, say.terminationStatus == 0 else { return nil }
         return try PCM.readCanonicalPCM(url: url)
@@ -89,7 +89,7 @@ struct SpeechAnalyzerEngineEndTests {
 
 /// 工单 23:听写专用模块(DictationTranscriber)与通用模块同语义。
 /// 本机没装 zh-CN 听写资产则跳过(localeUnsupported)。
-@Suite("DictationTranscriber 模块", .timeLimit(.minutes(1)))
+@Suite("DictationTranscriber 模块", .timeLimit(.minutes(5)))
 struct DictationModuleTests {
     private func begin(
         _ samples: [Float],

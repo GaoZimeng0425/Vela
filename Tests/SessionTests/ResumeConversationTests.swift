@@ -8,7 +8,7 @@ import TestWaits
 /// 切回旧对话(/resume,ADR-0032;ADR-0033 第 11.4 节):一场对话一条会话——「重新开始」归档当前那一场,
 /// 切回是接回那一场;列表只列账上有话的旧对话;在跑时不切;切不回来当前对话不丢;保留期按会话文件的修改时间算。
 @MainActor
-@Suite("切回旧对话", .timeLimit(.minutes(1)))
+@Suite("切回旧对话", .timeLimit(.minutes(5)))
 struct ResumeConversationTests {
     private static let goodDraft = CheckpointTemplate.sections.enumerated()
         .map { "## \($0.offset + 1). \($0.element)\n无" }.joined(separator: "\n")

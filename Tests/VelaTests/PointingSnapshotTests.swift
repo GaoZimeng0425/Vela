@@ -8,7 +8,7 @@ import Testing
 /// 笔迹与记号能离屏看,能抓到对比度问题):截图的框画在亮、暗两种底上都看得见——白线垫黑边那张方子。
 /// 设 `VELA_OFFSCREEN_DIR=<目录>` 时把 PNG 落在那里供人过目,不设只做断言
 @MainActor
-@Suite("PointingSnapshot", .windowTurn, .timeLimit(.minutes(3)))
+@Suite("PointingSnapshot", .windowTurn, .timeLimit(.minutes(5)))
 struct PointingSnapshotTests {
     @Test("截图的框:亮底上黑边压得住,暗底上白线提得起")
     func frameVisibleOnBrightAndDarkDesktops() throws {

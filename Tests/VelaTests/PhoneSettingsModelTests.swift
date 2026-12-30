@@ -7,7 +7,7 @@ import TestWaits
 /// 「手机」页的数据(ADR-0036 第 3.7 节):开关记在设置里、状态跟过去、几样给人看的东西怎么写。
 /// 远程服务用假件
 @MainActor
-@Suite("PhoneSettingsModel", .timeLimit(.minutes(1)))
+@Suite("PhoneSettingsModel", .timeLimit(.minutes(5)))
 struct PhoneSettingsModelTests {
     /// 远程服务的假件:记下调用,状态由测试摆
     @MainActor

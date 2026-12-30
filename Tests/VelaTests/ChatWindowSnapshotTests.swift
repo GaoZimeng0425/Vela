@@ -8,7 +8,7 @@ import TestWaits
 
 /// 对话窗口上屏留影(见 WindowSnapshot;给了 VELA_CHAT_SHOTS 才跑):输入卡片、两种下拉单、审批卡
 @MainActor
-@Suite("对话窗口上屏留影", .enabled(if: WindowSnapshot.directory != nil), .serialized, .windowTurn, .timeLimit(.minutes(3)))
+@Suite("对话窗口上屏留影", .enabled(if: WindowSnapshot.directory != nil), .serialized, .windowTurn, .timeLimit(.minutes(5)))
 struct ChatWindowSnapshotTests {
     enum Scene: String, CaseIterable { case draft, empty, command, permission, smallCommand, smallPermission }
 

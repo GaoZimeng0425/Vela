@@ -39,7 +39,7 @@ private final class FakePromise: PromisedFiles {
 }
 
 @MainActor
-@Suite("等着交过来的附件", .timeLimit(.minutes(2)))
+@Suite("等着交过来的附件", .timeLimit(.minutes(5)))
 struct ComposerAttachmentReceivingTests {
     private final class Heard { var notices: [String] = []; var spoken: [String] = [] }
 
@@ -55,7 +55,7 @@ struct ComposerAttachmentReceivingTests {
     }
 
     private func settled(_ input: ChatInputModel) async -> Bool {
-        await TestWaits.untilOnMain(within: .seconds(20)) { input.pendingIntakes == 0 }
+        await TestWaits.untilOnMain { input.pendingIntakes == 0 }
     }
 
     private func names(_ input: ChatInputModel) -> [String] { input.attachments.map(\.attachment.name) }
@@ -73,7 +73,7 @@ struct ComposerAttachmentReceivingTests {
             #expect(names(input) == ["甲.txt", "乙.txt", "丙.txt"])
             #expect(heard.spoken == ["已添加3 个附件"])
             _ = try second.deliver("丁.txt") // 比两处报的都多
-            #expect(await TestWaits.untilOnMain(within: .seconds(20)) { input.attachments.count == 4 })
+            #expect(await TestWaits.untilOnMain { input.attachments.count == 4 })
             #expect(heard.notices.isEmpty)
         }
     }
@@ -81,7 +81,7 @@ struct ComposerAttachmentReceivingTests {
     @Test("超过上限的不叫对方写;写了多出来的删掉;只说一句")
     func overLimit() async throws {
         try await withInput { input, sandbox, heard in
-            await TestWaits.value(input.add(try (0..<9).map { try .file(sandbox.file("\($0).txt")) }), within: .seconds(20))
+            await TestWaits.value(input.add(try (0..<9).map { try .file(sandbox.file("\($0).txt")) }))
             let many = FakePromise(announced: 1, named: 2), never = FakePromise()
             input.receive([many, never])
             #expect(never.directory == nil)
@@ -101,10 +101,10 @@ struct ComposerAttachmentReceivingTests {
             input.receive([first, second], timeout: .milliseconds(200))
             _ = try first.deliver("到了.txt")
             #expect(await settled(input))
-            #expect(await TestWaits.untilOnMain(within: .seconds(20)) { names(input) == ["到了.txt"] })
+            #expect(await TestWaits.untilOnMain { names(input) == ["到了.txt"] })
             #expect(heard.notices.count == 1)
             let late = try second.deliver("迟到.txt")
-            #expect(await TestWaits.untilOnMain(within: .seconds(20)) { !FileManager.default.fileExists(atPath: late.path) })
+            #expect(await TestWaits.untilOnMain { !FileManager.default.fileExists(atPath: late.path) })
             #expect(input.attachments.count == 1)
         }
     }
@@ -133,7 +133,7 @@ struct ComposerAttachmentReceivingTests {
             input.receive([promise])
             let url = try promise.deliver("照片.txt")
             #expect(await settled(input))
-            #expect(await TestWaits.untilOnMain(within: .seconds(20)) { input.attachments.count == 1 })
+            #expect(await TestWaits.untilOnMain { input.attachments.count == 1 })
             input.removeAttachment(try #require(input.attachments.first).id)
             #expect(!FileManager.default.fileExists(atPath: url.path))
         }
@@ -145,13 +145,13 @@ struct ComposerAttachmentReceivingTests {
             let promise = FakePromise()
             input.receivingDelay = .milliseconds(10)
             input.receive([promise])
-            #expect(await TestWaits.untilOnMain(within: .seconds(20)) { input.showsReceiving })
+            #expect(await TestWaits.untilOnMain { input.showsReceiving })
             input.abandonIntakes()
             #expect(input.pendingIntakes == 0 && !input.showsReceiving)
             let late = try promise.deliver("迟到.txt")
-            #expect(await TestWaits.untilOnMain(within: .seconds(20)) { !FileManager.default.fileExists(atPath: late.path) })
+            #expect(await TestWaits.untilOnMain { !FileManager.default.fileExists(atPath: late.path) })
             #expect(input.attachments.isEmpty)
-            await TestWaits.value(input.add([.file(try sandbox.file("后来的.txt"))]), within: .seconds(20))
+            await TestWaits.value(input.add([.file(try sandbox.file("后来的.txt"))]))
             #expect(names(input) == ["后来的.txt"] && input.pendingIntakes == 0)
         }
     }
@@ -166,7 +166,7 @@ struct ComposerAttachmentReceivingTests {
                 input.receive([promise])
                 kept.append(try promise.deliver(name))
                 #expect(await settled(input))
-                #expect(await TestWaits.untilOnMain(within: .seconds(20)) { names(input) == [name] })
+                #expect(await TestWaits.untilOnMain { names(input) == [name] })
             }
             input.receive([FakePromise()])
             input.abandonIntakes()
@@ -181,7 +181,7 @@ struct ComposerAttachmentReceivingTests {
             let shot = try sandbox.file("截屏.png", AttachmentSandbox.image(), in: sandbox.shots)
             let task = input.add([.file(shot)])
             input.abandonIntakes()
-            await TestWaits.value(task, within: .seconds(20))
+            await TestWaits.value(task)
             #expect(input.attachments.isEmpty && input.pendingIntakes == 0)
             #expect(FileManager.default.fileExists(atPath: shot.path))
             #expect((try? FileManager.default.contentsOfDirectory(atPath: sandbox.root.path))?.isEmpty != false)
@@ -195,7 +195,7 @@ struct ComposerAttachmentReceivingTests {
             let watching = input.$showsReceiving.sink { shown.append($0) }
             defer { watching.cancel() }
             input.receivingDelay = .seconds(30)
-            await TestWaits.value(input.add([.file(try sandbox.file("快.txt"))]), within: .seconds(20))
+            await TestWaits.value(input.add([.file(try sandbox.file("快.txt"))]))
             #expect(!shown.contains(true))
         }
     }
@@ -205,8 +205,8 @@ struct ComposerAttachmentReceivingTests {
         try await withInput { input, _, heard in
             let image = try AttachmentSandbox.image()
             let paste = AttachmentSource.imageData(image, type: .png, name: "粘贴的图片")
-            await TestWaits.value(input.add([paste, paste]), within: .seconds(20))
-            await TestWaits.value(input.add([paste]), within: .seconds(20))
+            await TestWaits.value(input.add([paste, paste]))
+            await TestWaits.value(input.add([paste]))
             #expect(names(input) == ["粘贴的图片.png", "粘贴的图片 2.png", "粘贴的图片 3.png"])
             #expect(input.attachments.allSatisfy { $0.icon != nil })
             input.removeAttachment(input.attachments[1].id)

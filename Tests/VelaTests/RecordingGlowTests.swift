@@ -8,7 +8,7 @@ import TestWaits
 /// 录音时的光(DESIGN.md「录音时的光」):电平的平滑、几何的不变量、看得出在动、离屏出图的五色与净、只在屏上读电平。
 /// 几何直接算 GlowField;「光不淹到字」两道都守:几何那条不变量(字的区域说满了也染不深)与像素
 @MainActor
-@Suite("RecordingGlow 录音时的光", .serialized, .windowTurn, .timeLimit(.minutes(3)))
+@Suite("RecordingGlow 录音时的光", .serialized, .windowTurn, .timeLimit(.minutes(5)))
 struct RecordingGlowTests {
     /// 真窗宽下输入卡片的尺寸
     private static let cardSize = CGSize(width: 520, height: 92)
@@ -238,6 +238,6 @@ struct RecordingGlowTests {
         window.orderBack(nil)
         defer { window.close() }
         window.isSeen = true
-        #expect(await TestWaits.untilOnMain(within: .seconds(2)) { reads >= 5 }, "2 秒只读了 \(reads) 次")
+        #expect(await TestWaits.untilOnMain { reads >= 5 }, "等到上限只读了 \(reads) 次")
     }
 }

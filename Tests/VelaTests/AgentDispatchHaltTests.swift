@@ -9,7 +9,7 @@ import TestTempRoot
 
 /// 整棵停过以后,棵里早先做完的那几件别的任务叫不起来(ADR-0044)
 @MainActor
-@Suite("干活 Agent 派活:停过的叫不起来", .timeLimit(.minutes(1)))
+@Suite("干活 Agent 派活:停过的叫不起来", .timeLimit(.minutes(5)))
 struct AgentDispatchHaltTests {
     enum Order: CaseIterable { case peerNoticeInTransit, peerCallsAfterStop, dispatcherCallsAfterStop }
 

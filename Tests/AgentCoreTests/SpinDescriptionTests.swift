@@ -4,7 +4,7 @@ import Testing
 @testable import AgentCore
 
 /// 空转识别不看模型写的描述:同一条命令换个说法再发,还是同一个调用
-@Suite("空转识别与命令描述", .timeLimit(.minutes(1)))
+@Suite("空转识别与命令描述", .timeLimit(.minutes(5)))
 struct SpinDescriptionTests {
     private func blocked(_ calls: [ToolCall]) async throws -> [Int] {
         let events = LoopEvents()

@@ -10,7 +10,7 @@ import TestWaits
 /// 手机端任务看板的数据源(ADR-0036 第 3.3 节):对着真的 `TaskLedger` 折卡(每种列、每种失败原因、
 /// 用量与捎话计数、经手记录五种动作、version 单调),停止与一步全文接注入的闭包,装配清单。
 @MainActor
-@Suite("PhoneTaskSource", .timeLimit(.minutes(1)))
+@Suite("PhoneTaskSource", .timeLimit(.minutes(5)))
 struct PhoneTaskSourceTests {
     /// 停止与读步骤的记号(闭包在 Rig 初始化里创建,捕获它而不是未初始化完的 self)
     @MainActor

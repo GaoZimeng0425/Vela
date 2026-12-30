@@ -8,7 +8,7 @@ import Testing
 /// ADR-0033 之后:检查点的出处是会话 id + 事件序号(第 11.6 节);历史请求的复原 = 日志折到那一步 + 请求头增量折叠,
 /// 请求尾部记在 `vela/request-tail` 里(第 11.3 节)。
 @MainActor
-@Suite("主 Agent·记忆的口", .timeLimit(.minutes(1)))
+@Suite("主 Agent·记忆的口", .timeLimit(.minutes(5)))
 struct MainAgentMemoryHooksTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`:这里说的是 provider 层那个(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage

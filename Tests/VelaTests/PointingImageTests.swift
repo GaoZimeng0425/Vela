@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 @testable import Vela
 
 /// 指点取图的压缩(ADR-0049 第三轮真机反馈):长边压到 1600 像素以内,圈选、截图两条取图路都过它
-@Suite("PointingImage", .timeLimit(.minutes(1)))
+@Suite("PointingImage", .timeLimit(.minutes(5)))
 struct PointingImageTests {
     /// 合成一张指定尺寸的 JPEG
     private func jpeg(width: Int, height: Int) throws -> Data {

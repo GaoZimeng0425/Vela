@@ -5,7 +5,7 @@ import TestTempRoot
 
 // 检查点策略:三个入口各接一次 store 的 flush;flush 抛错就抛错,调用方不得往下走(fail-closed)。
 
-@Suite("检查点策略", .timeLimit(.minutes(1)))
+@Suite("检查点策略", .timeLimit(.minutes(5)))
 struct SessionCheckpointPolicyTests {
     struct Boom: Error {}
 

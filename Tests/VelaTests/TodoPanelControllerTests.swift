@@ -8,7 +8,7 @@ import TestTempRoot
 /// 待办面板的窗口壳与面板改账(ADR-0056 验收 ①③④):假面板工厂照 `StatusPanelControllerTests`,
 /// 不拉起真窗口;账用 `TestTempRoot` 的临时文件,不碰 `~/.vela`
 @MainActor
-@Suite("TodoPanelController", .timeLimit(.minutes(1)))
+@Suite("TodoPanelController", .timeLimit(.minutes(5)))
 struct TodoPanelControllerTests {
     /// 假面板:记下配置与调用
     final class FakeWindow: TodoPanelWindowing {

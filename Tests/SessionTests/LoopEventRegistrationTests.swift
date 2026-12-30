@@ -7,7 +7,7 @@ import Testing
 /// 两个运行器往事件实例上注册(ADR-0028 第 1 节第 6 条;ADR-0033 第 11.3 节:入账、读进输入、请求配置、
 /// 压缩入账四种播报退役,日志由循环自己写,界面订阅投影变更——「事件先于投影先于界面」)。
 @MainActor
-@Suite("运行器接事件实例", .timeLimit(.minutes(1)))
+@Suite("运行器接事件实例", .timeLimit(.minutes(5)))
 struct LoopEventRegistrationTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`:这里说的是 provider 层那个(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage

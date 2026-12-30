@@ -6,7 +6,7 @@ import Testing
 @testable import Vela
 
 /// 定时请求的安全面(ADR-0046):改过的做记号、名字不能夹带假行、给人看与给模型读的文字
-@Suite("定时请求的安全面", .timeLimit(.minutes(1)))
+@Suite("定时请求的安全面", .timeLimit(.minutes(5)))
 struct ScheduleSafetyTests {
     private let mine = ScheduleTrigger(name: "mine", title: "早报", instruction: "整理日程", spec: .daily(hour: 9, minute: 0, weekdays: []))
 

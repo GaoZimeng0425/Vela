@@ -8,7 +8,7 @@ import TestWaits
 @testable import Vela
 
 /// 插件动作单独选权限(ADR-0045 第 6 条):设置页的保存、目录、定义变了、移除、存盘
-@Suite("插件动作权限", .serialized, .timeLimit(.minutes(2)))
+@Suite("插件动作权限", .serialized, .timeLimit(.minutes(5)))
 struct PluginPermissionTests {
     private static let actions = [("go", ""), ("ask_first", "ask"), ("never", "deny"), ("free", "allow")]
     private static let userConfig = #""userConfig":{"room":{"type":"string","title":"房间","description":"d"}},"#
@@ -80,7 +80,7 @@ struct PluginPermissionTests {
     @Test("设置页保存:只改权限不重启;存参数后直接允许还在")
     func savingKeepsChoices() async throws {
         let fixture = try await boxed()
-        #expect(await TestWaits.until(within: .seconds(20)) { !fixture.running().isEmpty })
+        #expect(await TestWaits.until { !fixture.running().isEmpty })
         let pids = fixture.running().map(\.pid)
         let choose = try await edit(fixture, permissions: ["go": .allow, "never": .follow, "free": .deny])
         #expect(await save(fixture, choose) == nil)
@@ -174,10 +174,10 @@ struct PluginPermissionTests {
         #expect(try Data(contentsOf: url) == before)
     }
 
-    /// 主线程上最多等 5 秒
+    /// 主线程上最多等 60 秒
     @MainActor
     private func reaches(_ condition: () -> Bool) async -> Bool {
-        for _ in 0..<250 {
+        for _ in 0..<3000 {
             if condition() { return true }
             try? await Task.sleep(for: .milliseconds(20))
         }

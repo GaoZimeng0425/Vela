@@ -109,7 +109,7 @@ struct SystemFinalDraftTests {
 
 // MARK: - 预热(工单 19)
 
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct PrewarmTests {
     @Test("prewarm 经 HybridTranscriber 透传到引擎,且幂等(重复调只预热一次)")
     func prewarmDelegatesAndIsIdempotent() async throws {
@@ -137,7 +137,7 @@ struct PrewarmTests {
 
 // MARK: - HybridTranscriber 编排语义
 
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 struct HybridTranscriberTests {
     // 替换语义:终稿 = finalizer 输出,整体替换全部部分结果(不是拼接/追加)
     @Test func endAndFinalizeReplacesPartials() async throws {

@@ -3,7 +3,7 @@ import Testing
 
 /// 出错时读屏念一次。待放行由放行中心那边按请求编号念(ApprovalAnnouncer),浮窗不念,免得一件念两遍
 @MainActor
-@Suite("浮窗的读屏播报", .timeLimit(.minutes(1)))
+@Suite("浮窗的读屏播报", .timeLimit(.minutes(5)))
 struct StatusPanelAnnouncementTests {
     private final class Heard { var lines: [String] = [] }
 

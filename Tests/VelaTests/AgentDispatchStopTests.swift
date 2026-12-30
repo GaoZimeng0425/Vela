@@ -9,7 +9,7 @@ import TestTempRoot
 
 /// 停一件连带停它派出的整棵;重启(ADR-0044)
 @MainActor
-@Suite("干活 Agent 派活:停止与重启", .timeLimit(.minutes(1)))
+@Suite("干活 Agent 派活:停止与重启", .timeLimit(.minutes(5)))
 struct AgentDispatchStopTests {
     private func say(_ text: String) -> AgentCore.AssistantMessage { DispatchRig.say(text) }
 

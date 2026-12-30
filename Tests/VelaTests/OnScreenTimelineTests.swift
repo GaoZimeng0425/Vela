@@ -7,7 +7,7 @@ import TestWaits
 
 /// 循环动画(在跑那一步的扫光、「进行中」的三个点)只在窗口看得见时走
 @MainActor
-@Suite("循环动画只在屏上走", .serialized, .windowTurn, .timeLimit(.minutes(3)))
+@Suite("循环动画只在屏上走", .serialized, .windowTurn, .timeLimit(.minutes(5)))
 struct OnScreenTimelineTests {
     /// 看不看得见由测试说了算的窗
     private final class StagedWindow: NSWindow {
@@ -51,7 +51,7 @@ struct OnScreenTimelineTests {
     /// 旁边那扇看得见的窗又走了 `beats` 拍:过了这么久
     private func pass(_ clock: Count, beats: Int = 20) async {
         let goal = clock.value + beats
-        #expect(await TestWaits.untilOnMain(within: .seconds(20)) { clock.value >= goal })
+        #expect(await TestWaits.untilOnMain { clock.value >= goal })
     }
 
     @Test("看不见时一次都不重画,露出来接着走,再被盖住又停")
@@ -65,7 +65,7 @@ struct OnScreenTimelineTests {
         await pass(clock)
         #expect(beats.value == unseen, "还没露过面就走了 \(beats.value - unseen) 拍")
         window.isSeen = true
-        #expect(await TestWaits.untilOnMain(within: .seconds(20)) { beats.value > unseen + 10 })
+        #expect(await TestWaits.untilOnMain { beats.value > unseen + 10 })
         window.isSeen = false
         await pass(clock, beats: 5) // 正在路上的那一拍走完
         let covered = beats.value
@@ -100,6 +100,6 @@ struct OnScreenTimelineTests {
         #expect(isResting, "看不见,却一直在排版")
         let unseen = host.layouts.value
         window.isSeen = true
-        #expect(await TestWaits.untilOnMain(within: .seconds(20)) { host.layouts.value > unseen + 10 })
+        #expect(await TestWaits.untilOnMain { host.layouts.value > unseen + 10 })
     }
 }

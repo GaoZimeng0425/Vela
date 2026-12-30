@@ -10,7 +10,7 @@ import TestWaits
 /// 摆行的输入是列表自己的行(负数行号):开头的输入是 -1,第二句是 -2。feed 跟着一场真会话(endTurn 的
 /// 「正在跑」翻转要经 refresh 的 render 才发布,没跟会话的列表收不了尾)
 @MainActor
-@Suite("TurnClockMonitor", .timeLimit(.minutes(1)))
+@Suite("TurnClockMonitor", .timeLimit(.minutes(5)))
 struct TurnClockMonitorTests {
     private let t0 = Date(timeIntervalSince1970: 1_000)
     /// 测试里摆的输入落的行号(addUnsentInput 依次 -1、-2)

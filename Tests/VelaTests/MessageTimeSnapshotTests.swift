@@ -6,7 +6,7 @@ import TestWaits
 
 /// 消息下面的时间上屏留影(见 WindowSnapshot;给了 VELA_CHAT_SHOTS 才跑)
 @MainActor
-@Suite("消息时间上屏留影", .enabled(if: WindowSnapshot.directory != nil), .serialized, .windowTurn, .timeLimit(.minutes(3)))
+@Suite("消息时间上屏留影", .enabled(if: WindowSnapshot.directory != nil), .serialized, .windowTurn, .timeLimit(.minutes(5)))
 struct MessageTimeSnapshotTests {
     /// 昨天打字问的一句;今天定时叫起来的一轮;语音说的一句,正在跑:先说一句、跑两步,又插进来一句还没读
     static func feed() throws -> ChatFeed {

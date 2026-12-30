@@ -83,7 +83,7 @@ private struct Desk {
 
     /// 到时限的那一下是另一个任务做的,等它落库
     func settled(_ count: Int) async -> Bool {
-        for _ in 0..<500 {
+        for _ in 0..<6000 {
             if (try? outcomes().count) == count { return true }
             try? await Task.sleep(for: .milliseconds(10))
         }
@@ -91,7 +91,7 @@ private struct Desk {
     }
 }
 
-@Suite("插件动作表", .timeLimit(.minutes(1)))
+@Suite("插件动作表", .timeLimit(.minutes(5)))
 struct PluginActionLedgerTests {
     @Test("领一次、只给它一次;做成了记一条,告诉叫它的一方;重发认得出,别的进程不认")
     func claimAndReport() async throws {

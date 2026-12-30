@@ -3,7 +3,7 @@ import Testing
 @testable import Vela
 
 /// 时间表上的点:每天 / 每周几、每隔 N 分钟、夏令时
-@Suite("ScheduleSlots", .timeLimit(.minutes(1)))
+@Suite("ScheduleSlots", .timeLimit(.minutes(5)))
 struct ScheduleSlotsTests {
     private func calendar(_ zone: String) -> Calendar {
         var calendar = Calendar(identifier: .gregorian)

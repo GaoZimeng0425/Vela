@@ -158,7 +158,7 @@ let package = Package(
         .testTarget(name: "AgentCoreTests", dependencies: ["AgentCore", "SessionCore", "TestWaits", "TestTempRoot"], exclude: ["Fixtures"]),
         .testTarget(name: "EventCoreTests", dependencies: ["EventCore", "TestWaits", "TestTempRoot", .product(name: "GRDB", package: "GRDB.swift")]),
         .testTarget(name: "TaskBoardTests", dependencies: ["TaskBoard", "TestWaits"]),
-        .testTarget(name: "MemoryTests", dependencies: ["Memory", "TestTempRoot"]),
+        .testTarget(name: "MemoryTests", dependencies: ["Memory", "TestTempRoot", "TestWaits"]),
         .testTarget(name: "SecretVaultTests", dependencies: ["SecretVault"]),
         .testTarget(name: "MCPServerTests", dependencies: ["MCPServer", "MCPLabServer", "TestWaits", "TestTempRoot"]),
         // Fixtures 是官方插件清单的原文,测试按路径读

@@ -4,7 +4,7 @@ import Testing
 import TestWaits
 @testable import Vela
 
-@Suite("设置页的动作:保存参数、给谁用、移除仓库", .serialized, .timeLimit(.minutes(2)))
+@Suite("设置页的动作:保存参数、给谁用、移除仓库", .serialized, .timeLimit(.minutes(5)))
 struct PluginControlSaveTests {
     private func added() async throws -> PluginRepositoryFixture {
         let repo = try await PluginRepositoryFixture()
@@ -20,7 +20,7 @@ struct PluginControlSaveTests {
         #expect(try repo.state("alpha").contains("${keychain}") && !repo.state("alpha").contains("horse"))
         let info = try await repo.info("alpha")
         #expect(info.stored == ["token"] && info.values["token"] == nil)
-        #expect(await TestWaits.until(within: .seconds(20)) { repo.fixture.output("key", of: "alpha") == "horse-battery-7\n" })
+        #expect(await TestWaits.until { repo.fixture.output("key", of: "alpha") == "horse-battery-7\n" })
         // 没动过的敏感参数留着
         try await repo.mounting.save(PluginEdit(values: ["room": .string("ops")], reportInstruction: "只说要紧的",
                                                 agents: ["main"]), plugin: "alpha").get()

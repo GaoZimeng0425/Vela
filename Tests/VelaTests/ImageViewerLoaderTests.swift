@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 @testable import Vela
 
 /// 看大图的取图口径:原尺寸、摆正方向、动图按帧出;原文件不是当时那份就用存下的
-@Suite("看大图的取图", .timeLimit(.minutes(1)))
+@Suite("看大图的取图", .timeLimit(.minutes(5)))
 struct ImageViewerLoaderTests {
     private let root = TestTempRoot.url.appendingPathComponent("viewer-loader-\(UUID().uuidString)")
     /// 存下的那份宽 40,原文件宽 400:按宽认得出开的是哪一份

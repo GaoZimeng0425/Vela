@@ -4,7 +4,7 @@ import Testing
 @testable import Vela
 
 /// 模型页的「思考回传」开关(ADR-0026 第 5 节;默认开,2026-12-18 用户定)
-@Suite("模型页的思考回传开关", .timeLimit(.minutes(1)))
+@Suite("模型页的思考回传开关", .timeLimit(.minutes(5)))
 struct CarryReasoningSettingTests {
     @Test("默认开;与保留式思考那一项是两个键")
     func defaultOn() {

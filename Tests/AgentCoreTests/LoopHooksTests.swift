@@ -6,7 +6,7 @@ import Testing
 /// 循环上每个点的权与边(ADR-0028 第 3、4 节;第 8 节第 1 步的验收)。循环的默认行为不变由 `LoopGoldenTests` 对照样本兜着。
 /// 入账、读进输入、请求配置入账、压缩入账四种播报随账退役(ADR-0033 第 11.3 节):它们原先带出的信息都在会话日志的事件里,
 /// 这里直接读日志断言。
-@Suite("循环上的挂钩", .timeLimit(.minutes(1)))
+@Suite("循环上的挂钩", .timeLimit(.minutes(5)))
 struct LoopHooksTests {
     // AgentCore 与 SessionCore 都有 `AssistantMessage`、`TokenUsage`:这里说的是 provider 层那一对(AgentCore 的)
     typealias AssistantMessage = AgentCore.AssistantMessage

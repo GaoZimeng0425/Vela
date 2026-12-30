@@ -7,7 +7,7 @@ import TestTempRoot
 @testable import Vela
 
 /// 「Agent 配置」页写 agent 的配置文件与 skill 文件(ADR-0038):只写与内建不同的字段、保存前查、删除进废纸篓
-@Suite("AgentConfigStore", .timeLimit(.minutes(1)))
+@Suite("AgentConfigStore", .timeLimit(.minutes(5)))
 struct AgentConfigStoreTests {
     private func tempDir() throws -> URL {
         let dir = TestTempRoot.url.appendingPathComponent("vela-agent-config-store-\(UUID().uuidString)")

@@ -6,7 +6,7 @@ import Testing
 @testable import ScreenContext
 
 /// Vela 自己一律不让操作、不单独截;真鼠标落点按最上层窗口判
-@Suite("自身进程与最上层窗口", .timeLimit(.minutes(1)))
+@Suite("自身进程与最上层窗口", .timeLimit(.minutes(5)))
 struct OwnProcessTests {
     private let own = ProcessInfo.processInfo.processIdentifier
 

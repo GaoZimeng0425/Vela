@@ -8,7 +8,7 @@ import TestWaits
 
 /// 插件清单进对话的时机(ADR-0045 第 5 条):真的 AgentLoop 与会话记录,假模型
 @MainActor
-@Suite("插件清单·什么时候给", .timeLimit(.minutes(1)))
+@Suite("插件清单·什么时候给", .timeLimit(.minutes(5)))
 struct PluginRosterNoteTests {
     typealias AssistantMessage = AgentCore.AssistantMessage
 

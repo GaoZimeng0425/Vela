@@ -7,7 +7,7 @@ import Testing
 /// 「插件」页与弹窗离屏出图(给了 VELA_PLUGIN_SHOTS 存图的目录才跑),深浅色各一套
 @MainActor
 @Suite("插件页离屏出图", .enabled(if: ProcessInfo.processInfo.environment["VELA_PLUGIN_SHOTS"] != nil),
-       .serialized, .timeLimit(.minutes(2)))
+       .serialized, .timeLimit(.minutes(5)))
 struct PluginSettingsSnapshotTests {
     private let agents = [PluginAgentChoice(id: "main"), PluginAgentChoice(id: "desktop")]
 

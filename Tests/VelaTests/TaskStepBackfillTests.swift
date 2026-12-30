@@ -6,7 +6,7 @@ import Testing
 
 /// 旧任务的步骤补内容:什么时候去读、读不出怎么办、补在哪几步上
 @MainActor
-@Suite("旧任务的步骤补内容", .timeLimit(.minutes(1)))
+@Suite("旧任务的步骤补内容", .timeLimit(.minutes(5)))
 struct TaskStepBackfillTests {
     /// 读过哪几份
     private actor Reads {

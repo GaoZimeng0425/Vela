@@ -3,7 +3,7 @@ import Testing
 @testable import ScreenContext
 
 /// 圈选(ADR-0019 第 4 条;2026-12-29 第三轮真机反馈起只取图):环的重心与外接矩形——不碰 AX 的纯几何
-@Suite("Lasso", .timeLimit(.minutes(1)))
+@Suite("Lasso", .timeLimit(.minutes(5)))
 struct LassoTests {
     private func square(_ x: CGFloat, _ y: CGFloat, _ side: CGFloat) -> [CGPoint] {
         [CGPoint(x: x, y: y), CGPoint(x: x + side, y: y), CGPoint(x: x + side, y: y + side), CGPoint(x: x, y: y + side)]

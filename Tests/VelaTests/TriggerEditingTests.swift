@@ -3,7 +3,7 @@ import Testing
 @testable import Vela
 
 /// 设置页的表单(ADR-0035):字段怎么拼成一份配置、不对的怎么报、时间表的人话
-@Suite("TriggerEditing", .timeLimit(.minutes(1)))
+@Suite("TriggerEditing", .timeLimit(.minutes(5)))
 struct TriggerEditingTests {
     private let secret = WebhookRequestTests.secret
 

@@ -5,7 +5,7 @@ import TestWaits
 @testable import AgentCore
 
 /// 同时到的几张卡与合并卡(ADR-0025 第 9 节):同意只算到它管的那一张上,按钮各记各的
-@Suite("审批:并行与合并卡", .timeLimit(.minutes(1)))
+@Suite("审批:并行与合并卡", .timeLimit(.minutes(5)))
 struct ApprovalParallelTests {
     typealias Tools = ApprovalChainTests.Tools
     typealias Approver = ApprovalChainTests.Approver

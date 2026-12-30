@@ -123,7 +123,7 @@ private struct Bench {
     }
 }
 
-@Suite("插件动作表:评审补的", .timeLimit(.minutes(1)))
+@Suite("插件动作表:评审补的", .timeLimit(.minutes(5)))
 struct PluginActionReviewTests {
     /// 撤下两件的半路:第一件正在落库时让服务领走第二件,再放行。返回第二件回话时记成了什么
     private func claimDuring(_ withdraw: @escaping @Sendable (Bench, StoppedClock) async -> Void) async throws

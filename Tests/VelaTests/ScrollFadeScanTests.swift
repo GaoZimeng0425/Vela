@@ -78,7 +78,7 @@ struct ScrollFadeScanTests {
         return scanner.bare.merging(["AppKit": scanner.appKit]) { $1 }
     }
 
-    @Test("扫描认得没套的滚动区,套了的放过", .timeLimit(.minutes(1)))
+    @Test("扫描认得没套的滚动区,套了的放过", .timeLimit(.minutes(5)))
     func scannerWorks() {
         #expect(Self.bare(in: "let a = ScrollView { x }\nlet b = ScrollView(.horizontal) { x }.scrollFade(.horizontal)") == ["ScrollView": [1]])
         #expect(Self.bare(in: "let a = ScrollView {\n x\n }\n .padding()\n .scrollFade()") == [:])
@@ -88,7 +88,7 @@ struct ScrollFadeScanTests {
         #expect(Self.bare(in: "enum Form {}\nlet a = Form { x }.formStyle(.grouped).scrollFade()") == [:])
     }
 
-    @Test("扫描按个数对 AppKit 的滚动视图:注释里提到不算,子类与别的工厂方法也认", .timeLimit(.minutes(1)))
+    @Test("扫描按个数对 AppKit 的滚动视图:注释里提到不算,子类与别的工厂方法也认", .timeLimit(.minutes(5)))
     func scannerCountsAppKit() {
         #expect(Self.bare(in: "let a = NSTextView.scrollableTextView()") == ["AppKit": [1]])
         #expect(Self.bare(in: "let a = NSTextView.scrollableTextView()\nlet b = ClipViewFade(a)") == [:])

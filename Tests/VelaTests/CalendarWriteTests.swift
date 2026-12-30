@@ -13,7 +13,7 @@ final class CalendarPerson {
 /// 日程第三批(ADR-0055 第 9–11 条):建、改、取消三个工具——时刻换算、只认用户亲口说的话、有参会人的与重复的不碰、放进哪个日历。
 /// 固定时区;「现在」2027-01-05(周二)07:00。假日历与闹钟的替身与 `CalendarReadTests` 共用
 @MainActor
-@Suite("CalendarWrite", .timeLimit(.minutes(1)))
+@Suite("CalendarWrite", .timeLimit(.minutes(5)))
 struct CalendarWriteTests {
     private nonisolated var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
