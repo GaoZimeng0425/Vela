@@ -204,3 +204,16 @@
 测试:`LongSessionExitTests` 加两条(以到那一轮为止的记录造新的一场并切过去、下一句只带着第一轮的旧账、原来那场在 `/resume` 清单里且切回去原样还在;写不进盘时不换、分出来的那场连文件一起撤掉、`/resume` 里不多出一场)。界面与接线没写测试。
 
 评审(2026-12-30,只读,一轮,对着 ad56c41f):必须修一条,已修(上面)。留下的建议:分叉头里的模型是源会话建场那一刻的,中途换过模型的话记的是旧的——只是元数据,不影响请求。
+
+## 实施记录:第五批(2026-12-30)
+
+分支 `feature/message-usage-phone`。手机端不在 DSH 对照的范围里(AGENTS.md「对照 DSH」只针对 Mac 端的 agent harness),这批动的是两端共用的契约与两端的界面,不写对照。
+
+- **契约**(`proto/vela/remote/v1/conversation.proto`):`AssistantReply` 加 `TurnUsage usage = 2`,只在跑完的那一轮、最后那条回复上带;`TurnUsage` 是输入、输出(缓存与思考两项可选)、请求与重试次数、用时、模型、强度——与 Mac 明细卡里那几样是同一份数。`scripts/gen-proto.sh` 重生成,Android 构建时自己读仓库根的 `proto/`;两端同一个提交(ADR-0036)。
+- **Mac 下发**:`PhoneConversationSource.row` 在带合计的回复行上填 `assistant.usage`。
+- **手机**:回复下面那一行从「时间」变成「时间 · 输入 86K · 输出 3K」(`ChatFeed.kt` 的 `usageOf`),与 Mac 那一粒同一种写法;token 缩写补了 `tokenShort`(`TokenCount.kt`,照 Mac 的 `TokenCount.short`:一千以上 K、一百万以上 M、一位小数、整数不带小数)。脚注里的字加了 `weight(1f, fill = false)`,字多了折行也让出「复制」的位置。手机没有悬停,用量直接写出来;模型、强度、缓存占比、用时随对话流下发,手机上没有明细卡,这批不显示。
+- **按规范核对的两样**:代码块右上角的「复制」已经有了(`markdown/ReplyCode.kt`,点了写剪贴板、按钮上写「已复制」);来源标签的脚注次序(用户的话是标记、来源、时间;来源标签行是来源、标题、时间)与 DESIGN.md「消息气泡」一致。两样没改。
+- **有意不同**:Mac 那一粒悬停才出、点开明细;手机直接写、不点开。
+- **多少代码**:契约 15 行,Mac 20 行,Android 30 行,加一条 token 写法的测试(`TokenCountTest`)。
+
+上屏没核、由用户看的:长一点的用量(如「昨天 14:32 · 输入 128.5K · 输出 12.3K」)在窄屏上折行后的样子;手机要重新安装才看得到。

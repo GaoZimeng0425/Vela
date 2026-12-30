@@ -163,7 +163,8 @@ private fun RowView(
             ReplyBubble(
                 text = row.assistant.markdown,
                 selectable = true,
-                footnote = timeOf(row),
+                // 跑完的那一轮、最后那条回复的时间后面接这一轮的用量(ADR-0059 第五批)
+                footnote = footnoteLine(timeOf(row), usageOf(row)),
                 copy = row.assistant.markdown,
                 onCopy = onCopy,
                 modifier = modifier,
@@ -317,7 +318,15 @@ private fun Footnote(
         horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (text.isNotEmpty()) Text(text = text, style = VelaType.caption, color = VelaColors.textSecondary)
+        // 字多了(时间接用量)折行也让出「复制」的位置,不把它挤出屏外
+        if (text.isNotEmpty()) {
+            Text(
+                text = text,
+                style = VelaType.caption,
+                color = VelaColors.textSecondary,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+        }
         PressTarget(
             onClick = { copy?.let(onCopy) },
             enabled = copy != null,
@@ -344,6 +353,13 @@ private fun footnoteLine(vararg parts: String?): String = parts.filterNot { it.i
 /** 这一行下面写的时间;Mac 没给(0)就不写 */
 @Composable
 private fun timeOf(row: Row): String? = if (row.timeMs > 0) messageTimeLabel(row.timeMs, LocalToday.current) else null
+
+/** 跑完的一轮,最后那条回复写这一轮的用量「输入 86K · 输出 3K」,与 Mac 那一粒同一种写法;没带用量的回复不写 */
+private fun usageOf(row: Row): String? {
+    if (!row.assistant.hasUsage()) return null
+    val usage = row.assistant.usage
+    return "输入 ${tokenShort(usage.input)} · 输出 ${tokenShort(usage.output)}"
+}
 
 /** 写完的话长按能选、能复制(系统的选择菜单里「全选」再「复制」就是整条);还在写的不给选 */
 @Composable

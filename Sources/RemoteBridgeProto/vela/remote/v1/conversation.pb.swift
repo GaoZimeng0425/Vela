@@ -807,9 +807,83 @@ public nonisolated struct Vela_Remote_V1_AssistantReply: Sendable {
 
   public var markdown: String = String()
 
+  /// 这一轮的用量(ADR-0059 第五批):只在跑完的那一轮、最后那条回复上带;还在写的、没报用量的没有
+  public var usage: Vela_Remote_V1_TurnUsage {
+    get {_usage ?? Vela_Remote_V1_TurnUsage()}
+    set {_usage = newValue}
+  }
+  /// Returns true if `usage` has been explicitly set.
+  public var hasUsage: Bool {self._usage != nil}
+  /// Clears the value of `usage`. Subsequent reads from it will return its default value.
+  public mutating func clearUsage() {self._usage = nil}
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
+
+  fileprivate var _usage: Vela_Remote_V1_TurnUsage? = nil
+}
+
+/// 跑完的一轮合起来的 token 用量(与 Mac 回复下面那一粒「输入 86K · 输出 3K」是同一份数)
+public nonisolated struct Vela_Remote_V1_TurnUsage: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// 输入,含缓存命中的部分
+  public var input: Int64 = 0
+
+  public var output: Int64 = 0
+
+  /// 输入里命中缓存的;模型没报就没有
+  public var cachedInput: Int64 {
+    get {_cachedInput ?? 0}
+    set {_cachedInput = newValue}
+  }
+  /// Returns true if `cachedInput` has been explicitly set.
+  public var hasCachedInput: Bool {self._cachedInput != nil}
+  /// Clears the value of `cachedInput`. Subsequent reads from it will return its default value.
+  public mutating func clearCachedInput() {self._cachedInput = nil}
+
+  /// 输出里是思考的;模型没报就没有
+  public var reasoningOutput: Int64 {
+    get {_reasoningOutput ?? 0}
+    set {_reasoningOutput = newValue}
+  }
+  /// Returns true if `reasoningOutput` has been explicitly set.
+  public var hasReasoningOutput: Bool {self._reasoningOutput != nil}
+  /// Clears the value of `reasoningOutput`. Subsequent reads from it will return its default value.
+  public mutating func clearReasoningOutput() {self._reasoningOutput = nil}
+
+  /// 这一轮请求了几次
+  public var calls: Int32 = 0
+
+  /// 其中重试了几次
+  public var retries: Int32 = 0
+
+  /// 这一轮从开到收尾的毫秒;算不出就没有
+  public var durationMs: Int64 {
+    get {_durationMs ?? 0}
+    set {_durationMs = newValue}
+  }
+  /// Returns true if `durationMs` has been explicitly set.
+  public var hasDurationMs: Bool {self._durationMs != nil}
+  /// Clears the value of `durationMs`. Subsequent reads from it will return its default value.
+  public mutating func clearDurationMs() {self._durationMs = nil}
+
+  /// 模型名;账上没记就是空
+  public var model: String = String()
+
+  /// 思考强度;账上没记就是空
+  public var effort: String = String()
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _cachedInput: Int64? = nil
+  fileprivate var _reasoningOutput: Int64? = nil
+  fileprivate var _durationMs: Int64? = nil
 }
 
 public nonisolated struct Vela_Remote_V1_ToolCall: Sendable {
@@ -1876,7 +1950,7 @@ nonisolated extension Vela_Remote_V1_UserInput: SwiftProtobuf.Message, SwiftProt
 
 nonisolated extension Vela_Remote_V1_AssistantReply: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".AssistantReply"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}markdown\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}markdown\0\u{1}usage\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1885,20 +1959,103 @@ nonisolated extension Vela_Remote_V1_AssistantReply: SwiftProtobuf.Message, Swif
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularStringField(value: &self.markdown) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._usage) }()
       default: break
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
     if !self.markdown.isEmpty {
       try visitor.visitSingularStringField(value: self.markdown, fieldNumber: 1)
     }
+    try { if let v = self._usage {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
   public static func ==(lhs: Vela_Remote_V1_AssistantReply, rhs: Vela_Remote_V1_AssistantReply) -> Bool {
     if lhs.markdown != rhs.markdown {return false}
+    if lhs._usage != rhs._usage {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Vela_Remote_V1_TurnUsage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".TurnUsage"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}input\0\u{1}output\0\u{3}cached_input\0\u{3}reasoning_output\0\u{1}calls\0\u{1}retries\0\u{3}duration_ms\0\u{1}model\0\u{1}effort\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularInt64Field(value: &self.input) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self.output) }()
+      case 3: try { try decoder.decodeSingularInt64Field(value: &self._cachedInput) }()
+      case 4: try { try decoder.decodeSingularInt64Field(value: &self._reasoningOutput) }()
+      case 5: try { try decoder.decodeSingularInt32Field(value: &self.calls) }()
+      case 6: try { try decoder.decodeSingularInt32Field(value: &self.retries) }()
+      case 7: try { try decoder.decodeSingularInt64Field(value: &self._durationMs) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self.model) }()
+      case 9: try { try decoder.decodeSingularStringField(value: &self.effort) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if self.input != 0 {
+      try visitor.visitSingularInt64Field(value: self.input, fieldNumber: 1)
+    }
+    if self.output != 0 {
+      try visitor.visitSingularInt64Field(value: self.output, fieldNumber: 2)
+    }
+    try { if let v = self._cachedInput {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._reasoningOutput {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 4)
+    } }()
+    if self.calls != 0 {
+      try visitor.visitSingularInt32Field(value: self.calls, fieldNumber: 5)
+    }
+    if self.retries != 0 {
+      try visitor.visitSingularInt32Field(value: self.retries, fieldNumber: 6)
+    }
+    try { if let v = self._durationMs {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 7)
+    } }()
+    if !self.model.isEmpty {
+      try visitor.visitSingularStringField(value: self.model, fieldNumber: 8)
+    }
+    if !self.effort.isEmpty {
+      try visitor.visitSingularStringField(value: self.effort, fieldNumber: 9)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Vela_Remote_V1_TurnUsage, rhs: Vela_Remote_V1_TurnUsage) -> Bool {
+    if lhs.input != rhs.input {return false}
+    if lhs.output != rhs.output {return false}
+    if lhs._cachedInput != rhs._cachedInput {return false}
+    if lhs._reasoningOutput != rhs._reasoningOutput {return false}
+    if lhs.calls != rhs.calls {return false}
+    if lhs.retries != rhs.retries {return false}
+    if lhs._durationMs != rhs._durationMs {return false}
+    if lhs.model != rhs.model {return false}
+    if lhs.effort != rhs.effort {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

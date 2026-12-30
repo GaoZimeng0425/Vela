@@ -245,6 +245,8 @@ final class PhoneConversationSource: RemoteConversationSource {
                 $0.user.sourceLabel = source.labelName
             case .assistant(let text):
                 $0.assistant.markdown = text
+                // 跑完的那一轮、最后那条回复带这一轮的用量(ADR-0059 第五批),手机写在时间后面
+                if let turn = message.turn, let usage = Self.proto(turn) { $0.assistant.usage = usage }
             case .tool(let callID, let name, let summary, let status):
                 $0.tool.callID = callID
                 $0.tool.name = name
@@ -324,6 +326,22 @@ final class PhoneConversationSource: RemoteConversationSource {
         case .run: .other // 契约里没有「执行」这一类;主 Agent 也没有这类工具
         case .note: .note
         case .other: .other
+        }
+    }
+
+    /// 一轮的用量:这一轮没报用量就是没有;输入输出照数,缓存与思考、用时、模型、强度有才写
+    private static func proto(_ turn: TurnSummary) -> Vela_Remote_V1_TurnUsage? {
+        guard let usage = turn.usage else { return nil }
+        return .with {
+            $0.input = Int64(usage.input)
+            $0.output = Int64(usage.output)
+            if let cached = usage.cachedInput { $0.cachedInput = Int64(cached) }
+            if let reasoning = usage.reasoningOutput { $0.reasoningOutput = Int64(reasoning) }
+            $0.calls = Int32(turn.calls)
+            $0.retries = Int32(turn.retries)
+            if let duration = turn.durationMs { $0.durationMs = duration }
+            $0.model = turn.model ?? ""
+            $0.effort = turn.effort ?? ""
         }
     }
 
