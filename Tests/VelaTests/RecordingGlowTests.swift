@@ -195,6 +195,17 @@ struct RecordingGlowTests {
         }
     }
 
+    // MARK: - 着色器
+
+    @Test("画法编进资源包、按 colorEffect 编得过:函数找不到或参数对不上时 SwiftUI 只会静默不画,这里把它变成红的")
+    func glowShaderCompilesAsColorEffect() async throws {
+        // 参数的个数与顺序由 arguments 定死(2 + 5 × 2 个),shader 按下标逐个传;对不上 metal 的形参就编不过
+        #expect(RecordingGlowCanvas.arguments(at: GlowField.restingMoment, energy: 0,
+                                              inks: SurfaceColors.recordingGlow, additive: true).count == 15)
+        let shader = RecordingGlowCanvas.shader(time: GlowField.restingMoment, energy: 0, additive: true)
+        try await shader.compile(as: .colorEffect)
+    }
+
     // MARK: - 只在屏上走
 
     /// 遮挡状态由测试说了算的窗(照 OnScreenTimelineTests 的 StagedWindow)

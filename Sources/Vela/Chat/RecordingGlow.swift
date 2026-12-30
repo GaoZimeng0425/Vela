@@ -1,3 +1,4 @@
+import AppKit
 import StatusSurface
 import SwiftUI
 
@@ -83,7 +84,7 @@ enum GlowField {
         }
     }
 
-    /// 一点上叠出来的不透明度:每团按椭圆距离走 falloff。`point` 是 Canvas 的坐标(y 向下)。
+    /// 一点上叠出来的不透明度:每团按椭圆距离走 falloff。`point` 是卡片上的坐标(y 从卡顶往下)。
     /// 普通混合按透明合成(1 − Π(1−α));深色下发亮混合,各团是加在一起的,和就是它(封顶 1)
     static func opacity(at point: CGPoint, size: CGSize, date: Date, energy: Float, additive: Bool) -> Float {
         let x = Float(point.x / size.width)
@@ -104,7 +105,7 @@ enum GlowField {
     static var strongest: Float { peakOpacity * (1 + pulse) }
 
     /// 浓淡沿半径的曲线 (1 − d²)²:中心平、边上软,到边上正好没了。每 0.125 取一点,点与点之间走直线——
-    /// 画的时候就是这几枚梯度停靠点,算出来的与画出来的是同一串数
+    /// 着色器画的时候用同一条曲线的精确式,这里只给 opacity(at:) 算叠加,两者差不到 0.008
     static let falloff: [(d: Float, f: Float)] = (0...8).map { step in
         let d = Float(step) / 8
         return (d, (1 - d * d) * (1 - d * d))
@@ -122,32 +123,13 @@ enum GlowField {
         }
         return 0
     }
-
-    /// 画进 Canvas:每团一枚拉成椭圆的径向渐变——先把坐标平移到团的中心、横竖各缩放一道,再画一个单位圆,
-    /// 圆上的梯度停靠点就是 falloff 的那些点。深色下发亮混合,几团叠到哪里就亮到哪里,像光;浅色下普通混合
-    static func paint(into context: inout GraphicsContext, size: CGSize, date: Date, energy: Float, inks: [Color], additive: Bool) {
-        context.blendMode = additive ? .plusLighter : .normal
-        for blob in blobs(at: date, energy: energy) {
-            guard inks.indices.contains(blob.ink) else { continue }
-            let center = CGPoint(x: CGFloat(blob.x) * size.width, y: (1 - CGFloat(blob.y)) * size.height)
-            var holder = context
-            holder.translateBy(x: center.x, y: center.y)
-            holder.scaleBy(x: CGFloat(blob.rx) * size.width, y: CGFloat(blob.ry) * size.height)
-            // 停靠点 = 衰减 × 这团此刻的亮度,与 opacity(at:) 算的是同一串数
-            let ink = inks[blob.ink]
-            let stops = falloff.map {
-                Gradient.Stop(color: ink.opacity(Double($0.f * blob.opacity)), location: CGFloat($0.d))
-            }
-            let unit = Path(ellipseIn: CGRect(x: -1.001, y: -1.001, width: 2.002, height: 2.002))
-            holder.fill(unit, with: .radialGradient(Gradient(stops: stops), center: .zero, startRadius: 0, endRadius: 1))
-        }
-    }
 }
 
 // MARK: - 视图
 
 /// 录音时的光(DESIGN.md「录音时的光」):录音中输入卡片的底上亮起一片五色的光,集中在卡的下沿一带、
-/// 铺开到大半张卡,最亮处在下面那一排按钮底下;五团各游各的,整片随音量亮起来、升上去。几何与画法见 GlowField。
+/// 铺开到大半张卡,最亮处在下面那一排按钮底下;五团各游各的,整片随音量亮起来、升上去。
+/// 几何见 GlowField,画法是 RecordingGlowCanvas 里的一段着色器(SwiftUI 自己合成,与玻璃、裁剪、淡入同一套)。
 /// 画布一直在视图树里,每拍只换「画哪一刻、多亮」(节拍由 OnScreenBeat 报,窗口看不见就停);
 /// 系统开了「减少动态效果」就不走循环,只留一张静止的画布,停在没人说话时的浓淡——光表示的是状态,不是装饰。
 /// 裁进输入卡片的圆角,读屏不念
@@ -189,10 +171,35 @@ struct RecordingGlowCanvas: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        Canvas { context, size in
-            GlowField.paint(into: &context, size: size, date: time, energy: energy,
-                            inks: SurfaceColors.recordingGlow, additive: colorScheme == .dark)
+        // 底要用黑的不用透明:colorEffect 垫在透明底上整片画不出来(2026-12-30 探针实测)。
+        // 光交出去的是预乘色,没有光的地方 alpha 是 0,黑底透出去
+        Color.black.colorEffect(Self.shader(time: time, energy: energy, additive: colorScheme == .dark))
+    }
+
+    /// 着色器库:SwiftPM 把 RecordingGlow.metal 编进应用的资源包(default.metallib),全应用只加载这一份
+    private static let library = ShaderLibrary.bundle(.module)
+
+    /// 现在这一帧的着色器:参数每拍变,顺序见 arguments
+    static func shader(time: Date, energy: Float, additive: Bool) -> Shader {
+        let args = arguments(at: time, energy: energy, inks: SurfaceColors.recordingGlow, additive: additive)
+        // 变参的数组展开(args…)这套编译器不收,只能按下标逐个传;个数由 arguments 定死,这里是 2 + 5 × 2 个
+        library.recordingGlow(args[0], args[1], args[2], args[3], args[4],
+                              args[5], args[6], args[7], args[8], args[9],
+                              args[10], args[11], args[12], args[13], args[14])
+    }
+
+    /// 一帧变成着色器的参数,顺序照 RecordingGlow.metal 的形参:先画布边界(SwiftUI 填)与发亮与否,
+    /// 然后每团两包——团 (x, y, rx, ry) 与墨 (r, g, b, 此刻的不透明度)。墨按 sRGB 的数直接给,不转线性。
+    /// 参数不许错位:个数或类型对不上时 SwiftUI 画的时候只会整个不画,所以少一团就补一个全零的墨
+    static func arguments(at date: Date, energy: Float, inks: [Color], additive: Bool) -> [Shader.Argument] {
+        var args: [Shader.Argument] = [.boundingRect, .float(additive ? 1 : 0)]
+        for blob in GlowField.blobs(at: date, energy: energy) {
+            let ink = inks.indices.contains(blob.ink) ? NSColor(inks[blob.ink]).usingColorSpace(.sRGB) : nil
+            args.append(.float4(blob.x, blob.y, blob.rx, blob.ry))
+            args.append(.float4(Float(ink?.redComponent ?? 0), Float(ink?.greenComponent ?? 0),
+                                Float(ink?.blueComponent ?? 0), blob.opacity))
         }
+        return args
     }
 }
 
