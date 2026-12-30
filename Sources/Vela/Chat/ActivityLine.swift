@@ -84,6 +84,7 @@ struct ActivityText: Equatable {
         "dispatch_task": "checklist", ToolActivity.noticeStep: "bubble.left",
         ToolActivity.waitStep: "hourglass",
         "stop_task": "stop.circle", "save_note": "square.and.pencil", "load_skill": "book",
+        "ask_user": "questionmark.bubble",
     ]
 }
 

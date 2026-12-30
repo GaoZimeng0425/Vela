@@ -365,8 +365,11 @@ extension ChatState {
 
     /// 没成的原因:没跑就被拦下的以「未执行」开头
     private func reason(of result: ToolResult, callID: String) -> String {
-        // 回喂给模型的那两句里有给它的交代,行上换成说给用户的一句
-        if result.isApprovalWithdrawn {
+        // 回喂给模型的那几句里有给它的交代,行上换成说给用户的一句
+        if result.detail == ToolResult.questionWithdrawn.detail {
+            return "\(ToolActivity.refused):你说了新的话,这个问题没有问出来"
+        }
+        if result.isWithdrawn {
             return "\(ToolActivity.refused):你说了新的话,这个动作没有执行"
         }
         if result.effect == .refused, result.detail == ToolResult.afterWithdrawal.detail {

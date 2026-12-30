@@ -4,11 +4,13 @@ import StatusSurface
 import SwiftUI
 import TaskBoard
 
-/// 任务卡与审批卡上的手动操作(ADR-0024 4.2 第 6、8 条):放行与停止都不经事件,直接作用到那一次运行;
+/// 任务卡、审批卡与问卡上的手动操作(ADR-0024 4.2 第 6、8 条、ADR-0063):放行、停止都不经事件,直接作用到那一次运行;
 /// 点开某一步时按会话记录 id 读出那一步的工具结果全文。由组装根接线;没接时按钮不出现。
 struct ChatTaskActions {
     /// 放行中心:看有没有在等的、替用户作决定
     let approvals: TaskCardApprover?
+    /// 问人中心(ADR-0063):问卡盖住输入卡片,答卡走它
+    let questions: QuestionCenter?
     /// 卡上的停止按钮
     let stop: (@MainActor (String) -> Void)?
     /// 读某次运行某一步的全文(会话记录 id、调用 id);在后台读,读不出为 nil
@@ -19,11 +21,15 @@ struct ChatTaskActions {
     /// 这件任务的卡露出来了:旧任务的步骤没有说明的,去会话记录里补(`TaskStepBackfill`;任务号)
     let backfill: @MainActor (String) -> Void
 
+    /// 席位上有没有卡盖着输入卡片(审批卡或问卡):盖着时发不出消息、大图不开
+    @MainActor var covered: Bool { approvals?.pending.isEmpty == false || questions?.pending != nil }
+
     init(approvals: TaskCardApprover?, stop: (@MainActor (String) -> Void)?,
          stepDetail: @escaping @Sendable (String, String) async -> TaskStepRecord?,
          stepUsage: @escaping @Sendable (String, String) async -> TaskTokenUsage? = { _, _ in nil },
-         backfill: @escaping @MainActor (String) -> Void = { _ in }) {
+         backfill: @escaping @MainActor (String) -> Void = { _ in }, questions: QuestionCenter? = nil) {
         self.approvals = approvals
+        self.questions = questions
         self.stop = stop
         self.stepDetail = stepDetail
         self.stepUsage = stepUsage
@@ -193,12 +199,24 @@ struct RoundMark: View {
     }
 }
 
-/// 状态徽标:一粒胶囊里的一个词。字是主色,状态的颜色只在淡底上(DESIGN.md「任务卡的六种状态徽标」);「已停止」没有底,字用说明文字的灰
+/// 状态徽标:一粒胶囊里的一个词。字是主色,状态的颜色只在淡底上(DESIGN.md「任务卡的六种状态徽标」);「已停止」没有底,字用说明文字的灰。
+/// 问卡这类不在六种状态里的(ADR-0063)自己给字与底色
 struct StageBadge: View {
-    let stage: ChatFeed.TaskEntry.Stage?
+    private let text: String
+    private let tint: Color?
+
+    init(stage: ChatFeed.TaskEntry.Stage?) {
+        text = stage?.title ?? "—"
+        tint = Self.tint(for: stage)
+    }
+
+    init(_ text: String, tint: Color) {
+        self.text = text
+        self.tint = tint
+    }
 
     var body: some View {
-        Text(stage?.title ?? "—")
+        Text(text)
             .font(DesignTokens.Typography.label)
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
@@ -207,7 +225,7 @@ struct StageBadge: View {
     }
 
     /// 状态的淡底;「已停止」与状态未知没有色,不铺底
-    private var tint: Color? {
+    private static func tint(for stage: ChatFeed.TaskEntry.Stage?) -> Color? {
         switch stage {
         case .awaitingApproval: SurfaceColors.amberTint
         case .running, .dispatched: SurfaceColors.blueTint

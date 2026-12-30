@@ -99,11 +99,15 @@ private struct CommandBlock: View {
     }
 }
 
-/// 放得下就照原样排,放不下才在里面滚
-private struct ScrollWhenTall<Content: View>: View {
+/// 放得下就照原样排,放不下才在里面滚(对话窗口里盖住输入卡片的卡都用它:审批卡、问卡)
+public struct ScrollWhenTall<Content: View>: View {
     @ViewBuilder let content: Content
 
-    var body: some View {
+    public init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    public var body: some View {
         ViewThatFits(in: .vertical) {
             content
             ScrollView(.vertical) { content }

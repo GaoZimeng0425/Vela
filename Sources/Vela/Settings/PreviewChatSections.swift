@@ -41,7 +41,10 @@ struct PreviewChatSections: View {
             }
         }
         PreviewSection(title: "审批卡", caption: "有事要你点头时盖住输入框,一次一张,答完收走", ground: .window) {
-            PreviewApprovalCover(samples: samples)
+            PreviewCover(samples: samples) { await samples.askForApproval() }
+        }
+        PreviewSection(title: "问卡", caption: "Vela 拿不准时盖住输入框让你选:单选点一下、多选打勾再确定、也能自己写或跳过", ground: .window) {
+            PreviewCover(samples: samples) { await samples.askQuestion() }
         }
         PreviewSection(title: "输入框", caption: "回车发送;点话筒开始录音,卡片底上亮起一片光", ground: .window) {
             VStack(spacing: DesignTokens.Spacing.md) {
@@ -93,19 +96,20 @@ private struct PreviewComposer: View {
     }
 }
 
-/// 审批卡:盖在输入卡片上,位置与高矮都由对话窗口那一套接线定
-private struct PreviewApprovalCover: View {
+/// 盖在输入卡片上的卡(审批卡或问卡):位置与高矮都由对话窗口那一套接线定;`hang` 把样例的那张卡挂出去
+private struct PreviewCover: View {
     let samples: PreviewSamples
     @State private var overhang: CGFloat = 0
+    let hang: @MainActor () async -> Void
 
     var body: some View {
-        WaitingApprovals(approvals: samples.approvals) { waiting in
-            PreviewComposer(samples: samples, isCovered: !waiting.isEmpty)
+        WaitingCover(approvals: samples.approvals, questions: samples.questions) { covering in
+            PreviewComposer(samples: samples, isCovered: covering != nil)
         }
         .frame(height: 220, alignment: .bottom) // 卡比输入卡片高,往上长的那一截要有地方
-        .modifier(ApprovalCoverHookup(approvals: samples.approvals, tasks: samples.tasks.tasks, voice: samples.voice,
-                                      parkedWords: { nil }, overhang: $overhang) {})
-        .task { await samples.askForApproval() }
+        .modifier(ComposerCoverHookup(approvals: samples.approvals, questions: samples.questions, tasks: samples.tasks.tasks,
+                                      voice: samples.voice, parkedWords: { nil }, overhang: $overhang) {})
+        .task { await hang() }
     }
 }
 

@@ -401,9 +401,10 @@ public final class MainAgentRunner {
         return true
     }
 
-    /// 插队格里有没有还没读的用户的话(系统插话不算):有就不弹放行卡。不能看 `waitingPersonInputIDs`——
-    /// 没读就挪进排队格的话还在那个集合里,这一轮读不到它,会一问就撤、反复打转
-    var hasUnreadUserWords: Bool {
+    /// 插队格里有没有还没读的用户的话(系统插话不算):有就不弹放行卡、不挂问卡。不能看 `waitingPersonInputIDs`——
+    /// 没读就挪进排队格的话还在那个集合里,这一轮读不到它,会一问就撤、反复打转。
+    /// 公开:问用户的工具(组装根建的)挂卡之前也问它(ADR-0063)
+    public var hasUnreadUserWords: Bool {
         ((try? inbox?.nextStep) ?? []).contains { !$0.id.hasPrefix(MainAgentInput.systemNoticeIDPrefix) }
     }
 
@@ -716,8 +717,8 @@ public final class MainAgentRunner {
     }
 
     /// 这一轮的系统提示词各段:配置里的那份、整篇引用的 skill、(挂了 MCP server)一段说明、(工具清单里有 load_skill)skill 目录、
-    /// (设置里打开了读日历)一段日程的说明。后几段各自跟着配置与设置走,没有就是空段——不写配置时发出去的与以前逐字相同。
-    /// 哪段变了只追加那一段,开头不动(ADR-0026 第 22 节)
+    /// (设置里打开了读日历)一段日程的说明、(工具清单里有 ask_user)一段问用户的说明(ADR-0063)。后几段各自跟着配置与设置走,
+    /// 没有就是空段——不写配置时发出去的与以前逐字相同。哪段变了只追加那一段,开头不动(ADR-0026 第 22 节)
     func systemPrompt(for profile: AgentProfile, tools: any ToolExecuting) async -> [SystemPromptPart] {
         let base = WorkerPrompts.fitting(profile.systemPrompt, toolNames: tools.specs.map(\.name))
         let skills = profile.skillNames.isEmpty ? "" : await skillText(profile.skillNames)
@@ -725,11 +726,13 @@ public final class MainAgentRunner {
         let calendar = calendarEnabled() ? MainAgentPrompt.calendarNote : ""
         let loadsSkills = tools.specs.contains { $0.name == MainAgentToolName.loadSkill }
         let catalog = loadsSkills ? await skillCatalog?.render() ?? "" : ""
+        let asking = tools.specs.contains { $0.name == MainAgentToolName.askUser } ? MainAgentPrompt.askingNote : ""
         return [SystemPromptPart(name: AgentLoop.systemPromptPartName, text: base),
                 SystemPromptPart(name: "引用的 skill", text: skills),
                 SystemPromptPart(name: "MCP 说明", text: mounted),
                 SystemPromptPart(name: "skill 目录", text: catalog),
-                SystemPromptPart(name: "日程说明", text: calendar)]
+                SystemPromptPart(name: "日程说明", text: calendar),
+                SystemPromptPart(name: "问用户说明", text: asking)]
     }
 
     // MARK: - 界面态
@@ -828,6 +831,17 @@ public final class MainAgentRunner {
         status.show(.speaking(text: say))
         await tts.speak(say.replacingOccurrences(of: "\n", with: "。"))
         status.show(.idle)
+    }
+
+    /// 问卡挂出来了(ADR-0063):语音开的轮把问句念一次——人不在屏幕前也听得到;念完回到「等你回答」的样子。
+    /// 组装根把问人中心的挂出接到这里。不等念完:卡已经在了,用户随时能答
+    public func questionAsked(_ card: QuestionCenter.Pending) {
+        guard turnSpeaks else { return }
+        Task { @MainActor in
+            status.show(.speaking(text: card.asking.question))
+            await tts.speak(card.asking.question.replacingOccurrences(of: "\n", with: "。"))
+            status.show(.thinking(detail: "等你回答"))
+        }
     }
 
     /// 念出来 / 显示出来的那句话(ADR-0026 第 6 节):到墙与原地打转收了尾的(finalText 非空)就念收尾,
