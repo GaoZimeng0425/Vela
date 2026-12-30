@@ -150,4 +150,82 @@ struct TodoStoreTests {
         try? FileManager.default.removeItem(at: url)
         try? FileManager.default.removeItem(at: TestTempRoot.url.appendingPathComponent(leftovers[0]))
     }
+
+    // MARK: - 撤销放回与交接字段(ADR-0056)
+
+    @Test("撤销放回:原条整条放回、编号与交接字段原样;没有可放回的返回 nil、账不动")
+    func restorePutsOriginalBack() throws {
+        // 纯函数:整条原样(含交接)放回、编号不变;再放没有
+        var book = TodoBook()
+        let original = item(5, title: "买牛奶")
+        book.items = [original]
+        book.nextID = 6
+        book.remove(5, at: Date(timeIntervalSince1970: 10))
+        #expect(book.restore(5) == original)
+        #expect(book.items == [original] && book.deleted.isEmpty)
+        #expect(book.restore(5) == nil && book.items == [original])
+
+        // 走一遍 store:删了再放回,账回到删除前
+        let store = InMemoryTodoStore()
+        _ = try store.modify {
+            $0.items = [original]
+            $0.nextID = 6
+        }
+        _ = try store.modify { $0.remove(5, at: Date(timeIntervalSince1970: 10)) }
+        #expect(store.read().items.isEmpty && store.read().deleted.first?.item.id == 5)
+        let after = try store.modify { _ = $0.restore(5) }
+        #expect(after.items == [original] && after.deleted.isEmpty)
+        let again = try store.modify { _ = $0.restore(5) } // 已放回:没有可放回的,账不动
+        #expect(again == after)
+    }
+
+    @Test("交接字段在文件里活一轮:写盘、重开 store 读回同一份")
+    func handoffSurvivesRoundTrip() throws {
+        let url = TestTempRoot.url.appendingPathComponent("todos-\(UUID().uuidString).json")
+        let store = TodoFileStore(url: url)
+        let dispatchedAt = Date(timeIntervalSince1970: 100)
+        _ = try store.modify {
+            var fresh = item(1, title: "买牛奶")
+            fresh.handoff = TodoHandoff(taskID: "t-abc123", dispatchedAt: dispatchedAt,
+                                        outcome: .failed, settledAt: Date(timeIntervalSince1970: 200))
+            $0.items = [fresh]
+            $0.nextID = 2
+        }
+        let reloaded = TodoFileStore(url: url)
+        let handoff = reloaded.read().items[0].handoff
+        #expect(handoff?.taskID == "t-abc123")
+        #expect(handoff?.dispatchedAt == dispatchedAt)
+        #expect(handoff?.outcome == .failed && handoff?.isOpen == false)
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    @Test("写盘广播:改一次账叫一次,带着改后的整份;写不了盘不叫(内存也不动)")
+    func commitBroadcast() throws {
+        let url = TestTempRoot.url.appendingPathComponent("todos-\(UUID().uuidString).json")
+        let store = TodoFileStore(url: url)
+        let seen = BroadcastBox()
+        store.addCommitObserver { seen.append($0) }
+        _ = try store.modify { $0.items.append(item(1)) }
+        #expect(seen.values.count == 1)
+        #expect(seen.values[0].items.map(\.id) == [1])
+        // 写不了盘(父路径是个文件,建不出临时文件):modify 抛错、账不动、广播不叫(与 TodoReminderTests 同一口径)
+        let blocker = TestTempRoot.url.appendingPathComponent("not-a-dir-\(UUID().uuidString)")
+        try Data().write(to: blocker)
+        let doomed = TodoFileStore(url: blocker.appendingPathComponent("todos.json"))
+        let failedSeen = BroadcastBox()
+        doomed.addCommitObserver { failedSeen.append($0) }
+        #expect(throws: (any Error).self) { try doomed.modify { $0.items.append(item(2)) } }
+        #expect(doomed.read().items.isEmpty)
+        #expect(failedSeen.values.isEmpty)
+        try? FileManager.default.removeItem(at: blocker)
+        try? FileManager.default.removeItem(at: url)
+    }
+}
+
+/// 广播收到的账(@Sendable 闭包里收集,锁着写)
+final class BroadcastBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bookValues: [TodoBook] = []
+    var values: [TodoBook] { lock.withLock { bookValues } }
+    func append(_ book: TodoBook) { lock.withLock { bookValues.append(book) } }
 }

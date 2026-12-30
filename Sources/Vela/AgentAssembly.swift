@@ -45,6 +45,9 @@ final class AgentAssembly {
     private let power: PowerAssertionKeeper?
     /// 跟着看板写任务档案(同步观察看板)
     private var archiving: CardObservation?
+    /// 待办交接的协调器与它的观察(ADR-0056)
+    private let todoHandoff: TodoHandoffCoordinator?
+    private var todoFollowing: CardObservation?
     /// 看板重放完才知道启动界线,池子与主 Agent 的口在那之后建
     private(set) var pool: WorkerAgentPool?
     private var port: MainAgentPort?
@@ -82,6 +85,8 @@ final class AgentAssembly {
         var archiver: MemoryArchiver?
         /// 防睡保跑(ADR-0017 第 5 条前半句):有在跑的事持「阻止空闲睡眠」断言;nil = 不持(测试)
         var power: PowerAssertionKeeper?
+        /// 待办交接的协调器(ADR-0056):任务完成 / 失败 / 停止 → 待办自动勾掉或标「没办成」;nil = 不接(测试)
+        var todoHandoff: TodoHandoffCoordinator?
     }
 
     init(_ parts: Parts) {
@@ -96,6 +101,7 @@ final class AgentAssembly {
         plugins = parts.plugins
         feed = parts.feed
         archiver = parts.archiver
+        todoHandoff = parts.todoHandoff
         clearScreenshots = parts.clearScreenshots
         power = parts.power
         backfill = TaskStepBackfill { [sessions = parts.sessions] in await sessions.taskStepFills(sessionID: $0) }
@@ -187,20 +193,24 @@ final class AgentAssembly {
     /// 主 Agent 的工具(能派的活取自路由表里的干活 Agent,4.5 第 7 条)。
     /// `profiles`:app 认得的全部干活 Agent,内建的加用户定义的(ADR-0016 第 1 条)——能派的类型按它对路由表,
     /// 一句话说明也从它取;默认只有内建的
-    /// `skills`:skill 库(ADR-0030);给了才有 load_skill,主 Agent 的系统提示词与 `$名字` 点名也接它
+    /// `skills`:skill 库(ADR-0030);给了才有 load_skill,主 Agent 的系统提示词与 `$名字` 点名也接它。
+    /// `todo`:待办账(ADR-0056),`dispatch_task` 带待办编号时在它上面验与记;nil = 不接
     static func mainTools(routes: RouteTable, board: TaskLedger, skills: MainAgentSkills? = nil, memory: MemoryAccess? = nil,
-                          profiles: [AgentProfile] = AgentProfile.builtinWorkers) -> MainAgentTools {
+                          profiles: [AgentProfile] = AgentProfile.builtinWorkers,
+                          todo: (any TodoStoring)? = nil) -> MainAgentTools {
         let kinds = BuiltinRoutes.routeRules(for: .empty, workers: profiles.map(\.id)).dispatchableKinds(in: routes).map { kind in
             (id: kind, summary: profiles.first { $0.id == kind }?.summary ?? kind)
         }
-        return MainAgentTools(kinds: kinds, board: board, port: nil, memory: memory, skills: skills)
+        return MainAgentTools(kinds: kinds, board: board, port: nil, memory: memory, skills: skills, todo: todo)
     }
 
     /// 等看板启动流程走完再按顺序接上(在后台任务里跑,不挡启动)
     func start(after boardStartup: Task<TaskBoardStartup.Outcome, Never>) async {
         let outcome = await boardStartup.value
-        // 看板重放完:先跟上看板写任务档案(扫一遍已结束的卡补缺),再接干活 Agent——之后结束的卡一张不漏
+        // 看板重放完:先跟上看板写任务档案(扫一遍已结束的卡补缺),待办交接的协调器同一刻接上(重放里已结束的
+        // 卡当场补勾或标「没办成」,ADR-0056),再接干活 Agent——之后结束的卡一张不漏
         archiving = archiver?.follow(board)
+        todoFollowing = todoHandoff?.follow()
         let hub = self.hub
         let pool = WorkerAgentPool(runners: workers, startupBoundary: outcome.logBoundary, eventsUnderRoot: { root in
             (try? await hub.store?.events(rootSeq: root).events) ?? []

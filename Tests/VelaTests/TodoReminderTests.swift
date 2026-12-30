@@ -57,7 +57,7 @@ struct FailingTodoStore: TodoStoring {
     func modify(_ change: @Sendable (inout TodoBook) -> Void) throws -> TodoBook { throw Refused() }
 }
 
-/// 数 onCommit 叫了几次
+/// 数写盘广播叫了几次(ADR-0056 起是小广播,`addCommitObserver`)
 final class CommitLog: @unchecked Sendable {
     private let lock = NSLock()
     private var books: [TodoBook] = []
@@ -237,12 +237,12 @@ struct TodoReminderTests {
         #expect(center.waitingIDs == ["todo-2", "todo-3"])
     }
 
-    @Test("文件版存取每写一次盘叫一次 onCommit,带着改后的整份;写不了盘不叫")
+    @Test("文件版存取每写一次盘广播一次,带着改后的整份;写不了盘不广播")
     func storeNotifiesOnCommit() throws {
         let url = TestTempRoot.url.appendingPathComponent("todos-\(UUID().uuidString).json")
         let store = TodoFileStore(url: url)
         let commits = CommitLog()
-        store.onCommit = { commits.record($0) }
+        store.addCommitObserver { commits.record($0) }
         _ = try store.modify { $0.items.append(item(1)) }
         _ = try store.modify { $0.items[0].completedAt = now }
         #expect(commits.count == 2)
@@ -254,7 +254,7 @@ struct TodoReminderTests {
         try Data().write(to: blocker)
         let broken = TodoFileStore(url: blocker.appendingPathComponent("todos.json"))
         let refused = CommitLog()
-        broken.onCommit = { refused.record($0) }
+        broken.addCommitObserver { refused.record($0) }
         #expect(throws: (any Error).self) { try broken.modify { $0.items.append(item(1)) } }
         #expect(refused.count == 0)
     }

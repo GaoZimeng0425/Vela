@@ -21,7 +21,15 @@ final class MainAgentTools: ToolExecuting {
     /// 能派的活:路由表里的干活 Agent(4.5 第 7 条),带各自的一句话说明
     private var kinds: [(id: String, summary: String)]
     let board: TaskLedger
-    private weak var port: MainAgentPort?
+    /// 这一轮的产出句柄从哪拿(主 Agent 的口接上后经 `attach`;测试直接给句柄)
+    private var makeHandle: @MainActor () -> EmitHandle? = { nil }
+    /// 待办账(ADR-0056 第 9 条):`dispatch_task` 带 `todo_id` 时在这验三样、派出后记交接;nil = 没接(不给关联)
+    let todo: (any TodoStoring)?
+    /// 句式兜底的记账(评审建议 8):同一轮只补第一笔——指纹是本轮用户输入的样子,换轮自动失效
+    private var sentenceFallbackUsed: (fingerprint: String, number: Int)?
+    /// 派出后自查(评审建议 6):任务极快结束时卡在交接记上之前就已结束,协调器没赶上,补一次收尾
+    /// (组装根接交接协调器的 `settleAfterRestore(itemID:)`;nil = 不自查,测试)
+    var settleHandoffAfterDispatch: (@MainActor (Int) -> Void)?
     /// 记忆与干活 Agent 的会话记录;nil = 没接记忆(翻记录只查看板与会话记录原文,记不了笔记)
     let memory: MemoryAccess?
     /// 这一轮读进账的用户的话(记笔记核对照抄、定出处)。主 Agent 建好后由组装根接上
@@ -41,11 +49,12 @@ final class MainAgentTools: ToolExecuting {
     private nonisolated let specBox: SpecBox
 
     init(kinds: [(id: String, summary: String)], board: TaskLedger, port: MainAgentPort?, memory: MemoryAccess? = nil,
-         skills: MainAgentSkills? = nil,
+         skills: MainAgentSkills? = nil, todo: (any TodoStoring)? = nil,
          makeTaskID: @escaping @MainActor () -> String = MainAgentTools.randomTaskID) {
         self.kinds = kinds
         self.board = board
-        self.port = port
+        if let port { self.makeHandle = { [weak port] in port?.currentHandle } }
+        self.todo = todo
         self.memory = memory
         self.makeTaskID = makeTaskID
         self.skills = skills
@@ -81,10 +90,13 @@ final class MainAgentTools: ToolExecuting {
     var dispatchableKinds: [(id: String, summary: String)] { kinds }
 
     /// 组装根接好主 Agent 的口之后再交进来(工具与口互相引用,先建工具后建口)
-    func attach(_ port: MainAgentPort) { self.port = port }
+    func attach(_ port: MainAgentPort) { makeHandle = { [weak port] in port?.currentHandle } }
+
+    /// 测试直接给一个句柄(不走 MainAgentPort:那要一整个真主 Agent)
+    func attachHandle(_ handle: @escaping @MainActor () -> EmitHandle?) { makeHandle = handle }
 
     /// 这一轮的产出句柄(发插件事件用);还没接上为 nil
-    var currentHandle: EmitHandle? { port?.currentHandle }
+    var currentHandle: EmitHandle? { makeHandle() }
 
     nonisolated func execute(_ call: ToolCall) async throws -> ToolResult {
         await perform(call)
@@ -95,13 +107,15 @@ final class MainAgentTools: ToolExecuting {
         switch call.name {
         case TaskDispatchReceipt.toolName:
             if let taskID = Self.text(args, "task_id") {
-                guard Self.text(args, "kind") == nil, Self.text(args, "instruction") == nil else {
-                    return .failure("参数冲突:捎话只填 task_id 与 notice;派新活只填 kind 与 instruction")
+                guard Self.text(args, "kind") == nil, Self.text(args, "instruction") == nil,
+                      Self.text(args, "todo_id") == nil else {
+                    return .failure("参数冲突:捎话只填 task_id 与 notice;派新活只填 kind 与 instruction(交给待办的另带 todo_id)")
                 }
                 guard TaskDispatchReceipt.isWellFormedTaskID(taskID) else { return .failure("任务号「\(taskID)」写法不对") }
                 return await notice(taskID, text: Self.text(args, "notice"))
             }
-            return await dispatch(kind: Self.text(args, "kind"), instruction: Self.text(args, "instruction"))
+            return await dispatch(kind: Self.text(args, "kind"), instruction: Self.text(args, "instruction"),
+                                  todoID: Self.text(args, "todo_id"))
         case Self.stopToolName:
             guard let taskID = Self.text(args, "task_id") else { return .failure("缺 task_id") }
             guard TaskDispatchReceipt.isWellFormedTaskID(taskID) else { return .failure("任务号「\(taskID)」写法不对") }
@@ -120,15 +134,44 @@ final class MainAgentTools: ToolExecuting {
         }
     }
 
-    private func dispatch(kind: String?, instruction: String?) async -> ToolResult {
+    private func dispatch(kind: String?, instruction: String?, todoID: String?) async -> ToolResult {
         guard let kind, kinds.contains(where: { $0.id == kind }) else {
             return .failure("没有「\(kind ?? "")」这种活;能派的:\(kinds.map(\.id).joined(separator: "、"))")
         }
         guard let instruction else { return .failure("缺 instruction(任务说明)") }
-        guard let handle = port?.currentHandle else { return .failure("现在发不了事件(没有当前输入)") }
+        // 交给待办的(ADR-0056 第 9 条):编号认得出、有这条待办、还没开着交接。模型忘带 todo_id 时,
+        // 按面板那句固定话的句式把编号补上(用户自己打同样的话也算);同一轮只补第一笔(评审建议 8),
+        // 后面的派活不补号、也不因此被「已有一件任务在办」拒掉;兜底只补编号,句式认不出就不记关联、任务照派
+        let fingerprint = userInputs().map(\.inputID).joined(separator: ",")
+        let todoNumber: Int?
+        if let written = todoID {
+            guard let number = TodoTools.itemID(written) else {
+                return .failure("todo_id 要是待办编号(如 t5;用 todo_list 看有哪些)")
+            }
+            todoNumber = number
+        } else if sentenceFallbackUsed?.fingerprint == fingerprint {
+            todoNumber = nil // 这一轮的兜底已经用掉
+        } else {
+            let fallback = userInputs().compactMap { TodoHandoffSentence.number(in: $0.said) }.first
+            todoNumber = fallback
+            if let fallback { sentenceFallbackUsed = (fingerprint, fallback) }
+        }
+        if let number = todoNumber {
+            guard let todoStore = todo else { return .failure("现在没接待办,记不了交接;不带 todo_id 可照常派") }
+            guard let item = todoStore.read().items.first(where: { $0.id == number }) else {
+                return .failure("没有待办 t\(number)(用 todo_list 看有哪些)")
+            }
+            if let handoff = item.handoff, handoff.isOpen,
+               board.card(taskID: handoff.taskID).map({ !$0.column.isFinished }) ?? true {
+                return .failure("待办 t\(number) 已有一件任务在办(\(handoff.taskID));那件结束了可以再交,新的关联会替换旧的")
+            }
+        }
+        guard let handle = currentHandle else { return .failure("现在发不了事件(没有当前输入)") }
         guard let taskID = freshTaskID() else { return .failure("发不出不重复的任务号,稍后再试") }
+        var body: [String: JSON] = ["instruction": .string(instruction)]
+        if let number = todoNumber { body["todo"] = .string("t\(number)") } // 程序写的:卡按它记来自哪条待办(ADR-0056 第 9 条)
         let event = SourceEvent(id: "\(taskID):dispatch", type: "task.\(kind)", subject: taskID,
-                                summary: String(instruction.prefix(80)), body: .object(["instruction": .string(instruction)]))
+                                summary: String(instruction.prefix(80)), body: .object(body))
         conversations.map { $0.bind(taskID, to: $0.current) } // 事件交出之前绑好
         guard let sent = await handle.emit(event) else {
             conversations?.unbind(taskID)
@@ -142,14 +185,28 @@ final class MainAgentTools: ToolExecuting {
             return .failure("没有派出去:路由表里现在没有这条(task.\(kind) → \(kind))")
         }
         dispatchedKinds[taskID] = kind
-        return .success(TaskDispatchReceipt.render(taskID: taskID, kind: kind, note: "结果回来会作为「任务结果」输入叫醒你,不必等。"))
+        var note = "结果回来会作为「任务结果」输入叫醒你,不必等。"
+        if let number = todoNumber {
+            do {
+                let time = Date()
+                try todo?.modify { book in
+                    guard let index = book.items.firstIndex(where: { $0.id == number }) else { return }
+                    book.items[index].handoff = TodoHandoff(taskID: taskID, dispatchedAt: time, outcome: nil, settledAt: nil)
+                }
+            } catch {
+                note += "\n待办 t\(number) 的交接没记上:\(error)" // 任务已经派出去了,照常回执
+            }
+            // 任务极快结束的窄缝(评审建议 6):卡在交接记上之前就结束了,协调器的观察没赶上,补一次收尾
+            settleHandoffAfterDispatch?(number)
+        }
+        return .success(TaskDispatchReceipt.render(taskID: taskID, kind: kind, note: note))
     }
 
     private func notice(_ taskID: String, text: String?) async -> ToolResult {
         guard let text else { return .failure("捎话要带 notice(要带的话)") }
         guard taskID != AgentProfile.mainID else { return .failure("不能给自己捎话") }
         guard let kind = dispatchedKinds[taskID] ?? board.card(taskID: taskID)?.kind else { return .failure("没有任务 \(taskID)") }
-        guard let handle = port?.currentHandle else { return .failure("现在发不了事件(没有当前输入)") }
+        guard let handle = currentHandle else { return .failure("现在发不了事件(没有当前输入)") }
         return await AgentNotice.send(by: AgentProfile.mainID, to: taskID, kind: kind, text: text, handle: handle,
                                       done: "已捎话给任务 \(taskID)(任务已经结束的话会带着原来的对话再开一轮,接不上才回「没送到」)")
     }
@@ -159,7 +216,7 @@ final class MainAgentTools: ToolExecuting {
         guard let kind = dispatchedKinds[taskID] ?? board.card(taskID: taskID)?.kind else {
             return .failure("没有任务 \(taskID)")
         }
-        guard let handle = port?.currentHandle else { return .failure("现在发不了事件(没有当前输入)") }
+        guard let handle = currentHandle else { return .failure("现在发不了事件(没有当前输入)") }
         let event = SourceEvent(id: "\(taskID):\(suffix):\(UUID().uuidString.prefix(8))", type: "task.\(kind).\(suffix)",
                                 subject: taskID, summary: done, body: .object(body))
         guard let sent = await handle.emit(event) else { return .failure("没有发出去(路由表不收 task.\(kind).\(suffix))") }
@@ -199,12 +256,14 @@ final class MainAgentTools: ToolExecuting {
             派活:把一件重活(步数多、要跑很久)、能同时进行的活、或有对口专门 agent 的活交给干活 Agent(几步能做完的小事自己做),\
             返回任务号;结果回来会叫醒你。能派的活(kind):\(list)。\
             给派出去的任务捎话:只填 task_id 与 notice,不填 kind / instruction。在做的是补充或纠正;\
-            已经做完、失败、被停的,带着原来的对话接着做(同一件事不要另派)。
+            已经做完、失败、被停的,带着原来的对话接着做(同一件事不要另派)。\
+            用户让你把某条待办交给 Vela 办(或在待办面板点了交给 Vela),kind 与 instruction 照常给,另带 todo_id(待办编号,如 t5);不是待办来的不填。
             """, parameters: [
                 ToolParam(type: "string", name: "kind", description: "活的类型:\(kinds.map(\.id).joined(separator: " / "))", required: false),
                 ToolParam(type: "string", name: "instruction", description: "任务说明,必须自足(干活 Agent 看不到这段对话,也看不到用户附的图:要用到的文件写绝对路径,命令里路径用单引号包,路径里的单引号写成 '\\'')", required: false),
                 ToolParam(type: "string", name: "task_id", description: "捎话时:要捎给的任务号", required: false),
                 ToolParam(type: "string", name: "notice", description: "捎话时:要带的话(要用到的文件写绝对路径)", required: false),
+                ToolParam(type: "string", name: "todo_id", description: "待办来的活:待办编号(如 t5);不是待办来的不填", required: false),
             ], needsFreshObservation: false),
             ToolSpec(name: stopToolName, description: "停止一件任务(用户说不要做了)。", parameters: [
                 ToolParam(type: "string", name: "task_id", description: "任务号"),

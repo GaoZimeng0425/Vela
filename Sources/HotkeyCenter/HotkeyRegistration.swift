@@ -9,6 +9,8 @@ extension KeyboardShortcuts.Name {
     static let velaSessionEscape = Self("velaSessionEscape", initial: .init(.escape))
     /// 对话窗口开 / 关(ADR-0021):按下即切换,不走按住判定;同样不设初始组合
     public static let velaChatWindow = Self("velaChatWindow")
+    /// 待办面板开 / 关(ADR-0056 第 3 条):按下即开关;不设默认组合(没存过设置不自动生效)
+    public static let velaTodoPanel = Self("velaTodoPanel")
 }
 
 extension HotkeyAction {
@@ -52,6 +54,27 @@ public enum ChatWindowHotkey {
     @MainActor
     static func conflict(with candidate: KeyboardShortcuts.Shortcut) -> HotkeyAction? {
         HotkeyAction.allCases.first { KeyboardShortcuts.getShortcut(for: $0.registrationName) == candidate }
+    }
+}
+
+/// 待办面板热键的显示名与冲突校验(ADR-0056 第 3 条;与三个主热键、对话窗口热键互不重复)。
+public enum TodoPanelHotkey {
+    public static let displayName = "待办面板"
+
+    /// 热键松开时调用 `action`(开关待办面板)。
+    @MainActor
+    public static func onToggle(_ action: @escaping @MainActor () -> Void) {
+        KeyboardShortcuts.onKeyUp(for: .velaTodoPanel) {
+            MainActor.assumeIsolated { action() }
+        }
+    }
+
+    /// `candidate` 已是某个主热键、或对话窗口热键的组合 → 返回那个热键的名字。
+    @MainActor
+    static func conflictName(with candidate: KeyboardShortcuts.Shortcut) -> String? {
+        if let other = ChatWindowHotkey.conflict(with: candidate) { return other.displayName }
+        if KeyboardShortcuts.getShortcut(for: .velaChatWindow) == candidate { return ChatWindowHotkey.displayName }
+        return nil
     }
 }
 
