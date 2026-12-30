@@ -5,13 +5,16 @@ import SwiftUI
 import TaskBoard
 
 /// 一步:一行(见 ActivityLine),点开在后台读它当时说的那句话、真实命令与输出,连同那条回复的用量(按调用 id 找,ADR-0026 第 3 节)。
-/// 任务卡、任务小窗的步骤与对话里主 Agent 自己的工具行都用它。还在跑的时候点开,看到的是命令;走完了再读一遍,补上输出
+/// 任务卡、任务小窗的步骤与对话里主 Agent 自己的工具行都用它。还在跑的时候点开,看到的是命令;走完了再读一遍,补上输出。
+/// 点开的第一行写耗时与用量(有的才写),右边是「复制命令」「复制输出」(ADR-0059 第二批)
 struct TaskStepLine: View {
     let text: ActivityText
     /// 会话记录 id 与调用 id:早先的进度没有调用 id、会话记录还没建出来的点不开
     let journalID: String?
     let callID: String?
     let actions: ChatTaskActions
+    /// 这次调用从下达到结果落地用了几毫秒(ADR-0059 第二批):对话里主 Agent 自己的工具行有,任务卡的步骤没有
+    var durationMs: Int64?
     let open: Bool
     let toggle: () -> Void
 
@@ -34,10 +37,12 @@ struct TaskStepLine: View {
         VStack(alignment: .leading, spacing: ActivityMetrics.rowSpacing) {
             // 点不开的不做成按钮:系统会把禁用的按钮整个压淡,字就看不清了
             if canOpen {
-                DisclosureButton(toggle: toggle) { ActivityLine(text: text, isActive: true) }
-                    .accessibilityLabel(text.spoken(expanded: open))
+                DisclosureButton(toggle: toggle) { ActivityLine(text: text, isActive: true, duration: Self.rowDuration(durationMs)) }
+                    .accessibilityLabel([text.spoken(expanded: open), Self.rowDuration(durationMs).map { "耗时 " + $0 }]
+                        .compactMap(\.self).joined(separator: ","))
             } else {
-                ActivityLine(text: text, isActive: false).accessibilityElement(children: .ignore).accessibilityLabel(text.spoken(expanded: nil))
+                ActivityLine(text: text, isActive: false, duration: Self.rowDuration(durationMs))
+                    .accessibilityElement(children: .ignore).accessibilityLabel(text.spoken(expanded: nil))
             }
             if open {
                 content
@@ -62,16 +67,48 @@ struct TaskStepLine: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let read {
-                let shown = read.record.map(Self.text) ?? AttributedString(["读不出这一步的记录", text.reason].compactMap(\.self).joined(separator: ":"))
+                let record = read.record
+                let meta = [Self.expandedDuration(durationMs), read.usage.map(TaskUsageLine.text)].compactMap(\.self).joined(separator: " · ")
+                if !meta.isEmpty || record?.input != nil || record?.output != nil {
+                    HStack(spacing: DesignTokens.Spacing.sm) {
+                        if !meta.isEmpty { Text(meta) }
+                        Spacer(minLength: 0)
+                        // 命令与输出各复制各的;还在跑的没有输出
+                        if let input = record?.input {
+                            CopyActionButton(title: Self.copyInputTitle(for: text.tool)) {
+                                MessageClipboard.write(input, MessageCopy.codeSnippet(input))
+                            }
+                        }
+                        if let output = record?.output {
+                            CopyActionButton(title: "复制输出") { MessageClipboard.write(output, MessageCopy.codeSnippet(output)) }
+                        }
+                    }
+                }
+                let shown = record.map(Self.text) ?? AttributedString(["读不出这一步的记录", text.reason].compactMap(\.self).joined(separator: ":"))
                 Text(shown).textSelection(.enabled).accessibilityLabel(String(shown.characters))
-                // 没回报用量(旧任务、接口没报)不显示
-                if let usage = read.usage { Text(TaskUsageLine.text(usage)) }
             } else {
                 Text("正在读这一步的记录…")
             }
         }
         .font(DesignTokens.Typography.caption)
         .foregroundStyle(SurfaceColors.secondaryText)
+    }
+
+    /// 行尾的耗时:满 1 秒才写(查看类的调用多是几百毫秒,行行都写是噪音)
+    static func rowDuration(_ milliseconds: Int64?) -> String? {
+        guard let milliseconds, milliseconds >= 1000 else { return nil }
+        return ChatTurns.worked(TimeInterval(milliseconds) / 1000)
+    }
+
+    /// 点开之后那一行写的耗时:不满 1 秒的写毫秒
+    static func expandedDuration(_ milliseconds: Int64?) -> String? {
+        guard let milliseconds else { return nil }
+        return milliseconds < 1000 ? "耗时 \(milliseconds) 毫秒" : "耗时 " + ChatTurns.worked(TimeInterval(milliseconds) / 1000)
+    }
+
+    /// 复制的是「命令」还是「参数」:跑脚本的那几个工具的输入是命令,别的工具是它的参数
+    private static func copyInputTitle(for tool: String) -> String {
+        ["run_script", "wait_script", "stop_script"].contains(tool) ? "复制命令" : "复制参数"
     }
 
     /// 依次是它当时说的那句话、真实命令、输出:一整段,能一次选中复制;没有的不留空行

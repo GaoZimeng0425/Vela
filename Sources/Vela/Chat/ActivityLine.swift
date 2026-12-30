@@ -87,11 +87,13 @@ struct ActivityText: Equatable {
     ]
 }
 
-/// 一步一行:工具图标、动作、说明(放不下截断,悬停看全),没做成的行尾留一个红叉,没找到的写「无结果」。字不染色。
-/// 点得开的行(`isActive`)悬停时字亮到主色,原因点开看;点不开的在下面写原因
+/// 一步一行:工具图标、动作、说明(放不下截断,悬停看全),没做成的行尾留一个红叉,没找到的写「无结果」,
+/// 走完了的行尾可以再带耗时。字不染色。点得开的行(`isActive`)悬停时字亮到主色,原因点开看;点不开的在下面写原因
 struct ActivityLine: View {
     let text: ActivityText
     var isActive = false
+    /// 行尾的耗时(ADR-0059 第二批):走完了才给,不给不写
+    var duration: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -103,6 +105,7 @@ struct ActivityLine: View {
                     .help([text.detail, text.reason ?? ""].filter { !$0.isEmpty }.joined(separator: "\n"))
                 if text.isBad { ActivityFailureMark() }
                 if !text.trailing.isEmpty { Text(text.trailing).fixedSize() }
+                if let duration { Text(duration).fixedSize() }
             }
             if !isActive, let reason = text.reason {
                 Text(reason).lineLimit(3).fixedSize(horizontal: false, vertical: true)

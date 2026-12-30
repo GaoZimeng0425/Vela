@@ -45,12 +45,6 @@ struct UserMessageRow: View {
             }
         }
         .onHover { hovering = $0 }
-        // 右键整条消息出系统菜单,里面是同一组动作(第一批只有复制);选中文字时照旧是系统的编辑菜单
-        .contextMenu {
-            if actions != nil {
-                Button { copy() } label: { Label("复制", systemImage: "doc.on.doc") }
-            }
-        }
     }
 
     /// 附注那一行画不画:语音、手机标来源,标记与时间各有各的理由(与 MessageFootnote 里同一套判据)
@@ -70,6 +64,8 @@ struct UserMessageRow: View {
         actions.write(text, nil)
     }
 
+    /// 话的气泡。右键它出系统菜单,里面是同一组动作(第一批只有复制);选中文字时照旧是系统的编辑菜单。
+    /// 菜单挂在气泡上:只附了文件没打字的话没有气泡、也没有动作,不挂空的
     private var bubble: some View {
         Text(text)
             .font(DesignTokens.Typography.body)
@@ -78,5 +74,8 @@ struct UserMessageRow: View {
             .padding(.horizontal, ChatStyle.bubbleInset)
             .padding(.vertical, ChatStyle.bubbleVerticalInset)
             .background(ChatBubble(fill: SurfaceColors.fillActive))
+            .contextMenu {
+                Button { copy() } label: { Label("复制", systemImage: "doc.on.doc") }
+            }
     }
 }
