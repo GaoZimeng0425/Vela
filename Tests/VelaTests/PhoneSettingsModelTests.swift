@@ -1,6 +1,7 @@
 import AppKit
 import RemoteBridge
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Vela
 
@@ -45,7 +46,7 @@ struct PhoneSettingsModelTests {
 
     /// 一次性的设置仓,不碰用户真实的设置
     private func makeDefaults() -> UserDefaults {
-        let name = "vela-tests.phone-settings.\(UUID().uuidString)"
+        let name = TestTempRoot.suiteName("phone-settings")
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
         return defaults

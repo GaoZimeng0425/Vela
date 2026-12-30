@@ -3,6 +3,7 @@ import AppKit
 import MarkdownUI
 import SwiftUI
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Session
 @testable import StatusSurface
@@ -247,7 +248,7 @@ struct AppearanceSnapshotTests {
     @Test("任务面板的列表与一件任务的小窗", arguments: [false, true], [TaskPanelStyle.list, .floating])
     func taskPanel(dark: Bool, style: TaskPanelStyle) async throws {
         _ = NSApplication.shared
-        let suite = "vela.tests.appearanceShots.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("appearanceShots")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let feed = ChatFeed()

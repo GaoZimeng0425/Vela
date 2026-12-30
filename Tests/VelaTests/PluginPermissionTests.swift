@@ -150,7 +150,7 @@ struct PluginPermissionTests {
     @Test("不敢读的那次启动:作者建议、重扫对账都不写盘,原文件一个字节不动")
     @MainActor
     func unreadableStaysUntouched() async throws {
-        let suite = "vela.test.action.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("action")
         let folder = TestTempRoot.url.appendingPathComponent("action-unreadable-\(UUID().uuidString)")
         let url = folder.appendingPathComponent("always-allow.json")
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -222,7 +222,7 @@ struct PluginPermissionTests {
 
     @Test("存盘再读回来;指纹对不上只留每次都问与不允许,并当场写回去")
     func stored() throws {
-        let suite = "vela.test.action.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("action")
         let folder = TestTempRoot.url.appendingPathComponent("action-permission-\(UUID().uuidString)")
         let url = folder.appendingPathComponent("always-allow.json")
         let defaults = try #require(UserDefaults(suiteName: suite))

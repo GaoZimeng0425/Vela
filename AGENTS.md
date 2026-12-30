@@ -34,6 +34,7 @@ macOS 原生语音 agent 应用(Swift / SwiftPM)。产品代码在 `Sources/`(22
 - 不在主检出提交:`git feat <name>` 开工,在 `.worktree/<name>` 里改,回主检出 `git feat-done <name>` 合并。
 - 合并进 develop 会自动构建并重启 Vela。`git feat-done` 合并后会自动推送 develop,汇报时照它列出的提交写;不动 `main`。
 - 只跑改动牵连到的测试(2026-12-24 用户定):Swift 在 worktree 里用 `git feat-test`,它按调用关系挑出这次改动走得到的测试;`git feat-done` 的门禁用的是同一套,不再每次全量。
+- 临时文件一律放在所在 worktree 的 `.build/tmp/` 里,拆 worktree 时一起删(2026-12-30 用户定,原话「所有的临时文件, 不管是测试还是什么, 都应该在 .worktree 里, 销毁的时候一起删除, 这是原则」):不写 `/tmp`、系统临时目录、`~/Library`。Swift 测试用 `TestTempRoot.url`,设置仓的名字用 `TestTempRoot.suiteName`(直接写会让扫描测试红);钩子脚本用 `vela_mktemp`;agent 自己的草稿、探针、截图也放这里。装好的 Vela 运行时用的临时文件不在此列。
 - 重活(`swift build` / `swift test`、gradle、`git feat-test`、`git feat-done`)全机排队,一次跑一个:在 Claude Code 里照常敲就行,看现状用 `git queue`;外面别再套 `timeout`(时限由排队脚本管),别写 `/usr/bin/swift`、`/usr/bin/timeout` 这种绝对路径,也别用 `xcrun swift`、登录 shell(`zsh -l`)(都会绕过排队);ZCode 里直接敲 `swift` 时前面加 `git queue`。
 - 开工前用 Ruflo 的 `memory_search` 查记忆,有非显而易见的结论用 `memory_store` 写回(namespace `patterns`)。
 - Claude Code 和 ZCode 都在主检出启动。

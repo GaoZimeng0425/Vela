@@ -170,3 +170,9 @@ vela_worktree_path() {
     fi
   done | grep .
 }
+
+# vela_mktemp <worktree> <名字> [-d]:在该 worktree 的 .build/tmp/ 里建临时文件(带 -d 建目录),输出路径。
+# 临时文件一律在 worktree 里(2026-12-30 用户定):用完照旧自己删,被强行终止来不及删的,拆 worktree 时一起没。
+vela_mktemp() {
+  mkdir -p "$1/.build/tmp" && mktemp ${3:+"$3"} "$1/.build/tmp/$2.XXXXXX"
+}

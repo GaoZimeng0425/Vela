@@ -96,7 +96,7 @@ struct TodoReminderTests {
 
     /// 只属于这一次测试的用户默认值(名字与元组一起还回来,测完删掉那个域)
     private func scratchDefaults() -> (defaults: UserDefaults, name: String) {
-        let name = "vela.tests.todoReminders.\(UUID().uuidString)"
+        let name = TestTempRoot.suiteName("todoReminders")
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
         return (defaults, name)

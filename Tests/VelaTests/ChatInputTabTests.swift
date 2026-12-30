@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Vela
 
@@ -54,7 +55,7 @@ struct ChatInputTabTests {
 
     private func withForm(_ body: @MainActor (Draft, ComposerMenuModel, NSWindow, NSTextView) async throws -> Void) async throws {
         _ = NSApplication.shared
-        let suite = "vela.tests.inputTab.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("inputTab")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let menu = ComposerMenuModel(defaults: defaults, loadSkills: { .init(skills: []) }, yieldEscape: { _ in }, announce: { _ in })

@@ -2,6 +2,7 @@ import AgentCore
 import Foundation
 import Session
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Vela
 
@@ -122,7 +123,7 @@ struct CalendarReadTests {
 
     /// 只属于这一次测试的用户默认值
     private func scratchDefaults() -> (defaults: UserDefaults, name: String) {
-        let name = "vela.tests.calendarRead.\(UUID().uuidString)"
+        let name = TestTempRoot.suiteName("calendarRead")
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
         return (defaults, name)

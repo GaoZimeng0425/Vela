@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Session
 @testable import Vela
@@ -82,7 +83,7 @@ struct OnScreenTimelineTests {
         feed.turnBegan()
         feed.messages = [ChatFeed.Message(id: 1, kind: .user("整理桌面", .text), mark: nil),
                          ChatFeed.Message(id: 2, kind: .tool(callID: "c1", name: "look", summary: "桌面", status: .running), mark: nil)]
-        let suite = "vela.tests.onScreen.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("onScreen")
         defer { UserDefaults().removePersistentDomain(forName: suite) }
         let pin = ChatPinModel(defaults: try #require(UserDefaults(suiteName: suite)))
         let host = CountingHost(rootView: Vela.ChatView(feed: feed, input: ChatInputModel(), pin: pin,

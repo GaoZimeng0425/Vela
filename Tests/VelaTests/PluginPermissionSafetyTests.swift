@@ -203,7 +203,7 @@ struct PluginPermissionSafetyTests {
     }
 
     private func withStore(_ body: (AlwaysAllowStore) throws -> Void) throws {
-        let suite = "vela.test.safety.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("safety")
         let folder = TestTempRoot.url.appendingPathComponent("permission-safety-\(UUID().uuidString)")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer {

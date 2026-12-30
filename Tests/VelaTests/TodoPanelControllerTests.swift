@@ -98,7 +98,7 @@ struct TodoPanelControllerTests {
 
     /// 组一套:临时文件的账、真看板、假面板工厂;开关记在独立的用户默认值里(默认关)
     private func rig(items: @escaping @Sendable (inout TodoBook) -> Void = { _ in }, open: Bool? = nil) throws -> Rig {
-        let suite = "vela.tests.todoPanel.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("todoPanel")
         let defaults = try #require(UserDefaults(suiteName: suite))
         let url = TestTempRoot.url.appendingPathComponent("todos-panel-\(UUID().uuidString).json")
         let store = TodoFileStore(url: url)

@@ -2,6 +2,7 @@ import AppKit
 import SessionCore
 import SwiftUI
 import Testing
+import TestTempRoot
 import TestWaits
 @testable import Session
 @testable import Vela
@@ -191,7 +192,7 @@ struct ChatWindowScrollTests {
         private var previous: Shot?
 
         init(feed: ChatFeed, draft: String = "", height: CGFloat = 580) throws {
-            suite = "vela.tests.chatScroll.\(UUID().uuidString)"
+            suite = TestTempRoot.suiteName("chatScroll")
             controller = ChatWindowController(feed: feed, voice: ChatWindowScrollTests.makeVoice(),
                                               pinDefaults: UserDefaults(suiteName: suite)!) { _, _, _ in }
             controller.input.draft = draft

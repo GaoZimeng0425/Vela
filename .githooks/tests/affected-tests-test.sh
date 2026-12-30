@@ -10,7 +10,9 @@
 set -u
 SRC="${VELA_TEST_SRC:-$(cd "$(dirname "$0")/.." && pwd -P)}"
 if [ -z "${VELA_TEST_INNER:-}" ]; then
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/vela-affected.XXXXXX") || exit 1
+  here=$(cd "$(dirname "$0")/../.." && pwd -P)/.build/tmp # 临时文件一律在所在检出里,拆 worktree 时一起删
+  mkdir -p "$here" && tmp=$(mktemp -d "$here/vela-affected.XXXXXX") || exit 1
+  export GIT_CEILING_DIRECTORIES="$here" # 临时仓库没建成时,git 不许往上找到真仓库
   trap 'rm -rf "$tmp"' EXIT
   trap 'exit 130' INT TERM HUP
   . "$SRC/limits.sh"

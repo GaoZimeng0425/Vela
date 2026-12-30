@@ -3,6 +3,7 @@ import AppKit
 import SessionCore
 import SwiftUI
 import Testing
+import TestTempRoot
 @testable import Session
 @testable import StatusSurface
 @testable import Vela
@@ -41,7 +42,7 @@ struct AppearanceFollowTests {
     @Test("任务小窗")
     func taskWindow() throws {
         _ = NSApplication.shared
-        let suite = "vela.tests.appearance.\(UUID().uuidString)"
+        let suite = TestTempRoot.suiteName("appearance")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let feed = ChatFeed()
