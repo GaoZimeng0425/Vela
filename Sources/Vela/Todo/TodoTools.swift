@@ -254,7 +254,7 @@ struct TodoTools: ToolExecuting {
             ToolParam(type: "string", name: "priority", description: "高 / 中 / 低", required: false),
             ToolParam(type: "string", name: "due", description: "到期,写法见说明;没有就不填", required: false),
             ToolParam(type: "boolean", name: "do_today", description: "标「今天做」", required: false),
-        ], needsFreshObservation: false),
+        ], needsFreshObservation: false, toast: "记待办:{title}"),
         ToolSpec(name: MainAgentToolName.todoList, description: """
         列出待办。view:今天(到期在今天或已过期的、标了「今天做」的)/ 全部(没做完的)/ 已完成,不填是全部。\
         编号在每行开头,改、勾、删都要它。

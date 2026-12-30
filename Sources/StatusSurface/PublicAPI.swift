@@ -60,11 +60,15 @@ public protocol StatusPresenting: AnyObject {
     /// 出错了但不上浮窗(对话窗口里打字的那一轮,出错写在窗口里):只让读屏念一次。
     /// 上浮窗的出错由 `show(.error)` 念,同一次出错两个别都调
     func announceError(_ message: String)
+    /// 一句告知(toast):浮窗上停一会儿再重放当前的状态,只让位于放行、收音、出错(见 `StatusArbiter.inform`)。
+    /// 工具声明了 `toast` 的,主 Agent 调用它时经这里出一句(ADR-0062)
+    func inform(_ text: String)
 }
 
 extension StatusPresenting {
     public func showHeard(_ text: String?) {}
     public func announceError(_ message: String) {}
+    public func inform(_ text: String) {}
 }
 
 /// 无 UI 占位实现。真实现见 StatusPanelController(I6);

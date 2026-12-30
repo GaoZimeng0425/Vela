@@ -29,19 +29,24 @@ public struct ToolSpec: Sendable, Equatable, Codable {
     public let needsFreshObservation: Bool
     /// 能不能和别的调用同时跑(ADR-0026 第 7 节)。默认不能;工具显式声明才可以。不下发给模型
     public let runsConcurrently: Bool
+    /// 调用这个工具时在状态浮窗上出一句告知(ADR-0062):用户没看着对话窗口也知道 Vela 在做什么。
+    /// 写法里 `{参数名}` 换成这次调用的参数值(换行并成空格、截到 80 字),没给的参数换成空串。
+    /// 只放在不等放行的工具上——要放行的工具,卡本身就是提醒,而且告知比卡先出会说在前面。不下发给模型
+    public let toast: String?
 
     public init(name: String, description: String, parameters: [ToolParam],
-                needsFreshObservation: Bool = true, runsConcurrently: Bool = false) {
+                needsFreshObservation: Bool = true, runsConcurrently: Bool = false, toast: String? = nil) {
         self.name = name
         self.description = description
         self.parameters = parameters
         self.needsFreshObservation = needsFreshObservation
         self.runsConcurrently = runsConcurrently
+        self.toast = toast
     }
 
-    private enum CodingKeys: String, CodingKey { case name, description, parameters, needsFreshObservation, runsConcurrently }
+    private enum CodingKeys: String, CodingKey { case name, description, parameters, needsFreshObservation, runsConcurrently, toast }
 
-    /// 这两项是后加的:旧记录(请求配置里的工具清单)没有,读回按默认
+    /// 后三项是后加的:旧记录(请求配置里的工具清单)没有,读回按默认
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         name = try container.decode(String.self, forKey: .name)
@@ -49,9 +54,10 @@ public struct ToolSpec: Sendable, Equatable, Codable {
         parameters = try container.decode([ToolParam].self, forKey: .parameters)
         needsFreshObservation = try container.decodeIfPresent(Bool.self, forKey: .needsFreshObservation) ?? true
         runsConcurrently = try container.decodeIfPresent(Bool.self, forKey: .runsConcurrently) ?? false
+        toast = try container.decodeIfPresent(String.self, forKey: .toast)
     }
 
-    /// 默认值不写:工具清单都是默认时,落盘的样子与加这两项之前一样
+    /// 默认值不写:工具清单都是默认时,落盘的样子与加这几项之前一样
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(name, forKey: .name)
@@ -59,7 +65,31 @@ public struct ToolSpec: Sendable, Equatable, Codable {
         try container.encode(parameters, forKey: .parameters)
         if !needsFreshObservation { try container.encode(false, forKey: .needsFreshObservation) }
         if runsConcurrently { try container.encode(true, forKey: .runsConcurrently) }
+        try container.encodeIfPresent(toast, forKey: .toast)
     }
+
+    /// 把 `toast` 写法里的 `{参数名}` 换成这次调用的参数值(字符串原样,数字与布尔也写成字;换行并成空格、截到 80 字),没给的换成空串
+    public static func toastText(_ written: String, for call: ToolCall) -> String {
+        var text = ""
+        var rest = Substring(written)
+        while let open = rest.firstIndex(of: "{"), let close = rest[open...].firstIndex(of: "}") {
+            text += rest[..<open]
+            if let value = call.arguments[String(rest[rest.index(after: open)..<close])] {
+                text += Self.toastValue(value)
+            }
+            rest = rest[rest.index(after: close)...]
+        }
+        return text + rest
+    }
+
+    /// 参数值进告知的一行写法(字符串、数字、布尔都写成字;别的给空串)
+    private static func toastValue(_ value: JSONValue) -> String {
+        let flat = (value.stringValue ?? "").split(whereSeparator: \.isNewline).joined(separator: " ")
+        return flat.count > toastLimit ? String(flat.prefix(toastLimit - 1)) + "…" : flat
+    }
+
+    /// 告知里一个参数值最多几个字
+    private static let toastLimit = 80
 }
 
 // MARK: - 调用与结果
