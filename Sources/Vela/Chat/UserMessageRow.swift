@@ -38,7 +38,7 @@ struct UserMessageRow: View {
                 // 叠在标记与时间之前,复制挨着它们
                 .overlay(alignment: .bottomTrailing) {
                     HStack(spacing: DesignTokens.Spacing.xs) {
-                        if showsMore { MessageMoreMenu { messageMenu } }
+                        if showsMore { MessageMoreMenu { moreActions } }
                         if showsActions { CopyActionButton { copy() } }
                     }
                     .besideFootnote(height: footnote.height)
@@ -69,10 +69,16 @@ struct UserMessageRow: View {
         actions.write(text, nil)
     }
 
-    /// 这一条的菜单:复制,加上接了的填回输入框、在会话记录中查看(ADR-0059 第三批)。右键与「⋯」里是同一份
+    /// 右键菜单:复制,加上「⋯」里的那几样
     @ViewBuilder
     private var messageMenu: some View {
         Button { copy() } label: { Label("复制", systemImage: "doc.on.doc") }
+        moreActions
+    }
+
+    /// 「⋯」里的:复制以外接了的填回输入框、在会话记录中查看(ADR-0059 第三批)。复制按钮就在它旁边,这里不再放一份
+    @ViewBuilder
+    private var moreActions: some View {
         if let actions {
             if let refill = actions.refill { Button(action: refill) { Label("填回输入框", systemImage: "square.and.pencil") } }
             if let show = actions.showRecord { Button(action: show) { Label("在会话记录中查看", systemImage: "doc.text.magnifyingglass") } }
