@@ -275,7 +275,7 @@ components:
     backgroundColor: "{colors.green-tint}"
     textColor: "{colors.primary}"
     typography: "{typography.label}"
-    rounded: "{rounded.full}"
+    rounded: "{rounded.md}"
   button-release-pressed:
     backgroundColor: "rgba(48, 209, 89, 0.17)"
     textColor: "rgba(255, 255, 255, 0.65)"
@@ -283,7 +283,7 @@ components:
     backgroundColor: "{colors.fill-hover}"
     textColor: "{colors.primary}"
     typography: "{typography.label}"
-    rounded: "{rounded.full}"
+    rounded: "{rounded.md}"
   button-refuse-pressed:
     backgroundColor: "rgba(255, 255, 255, 0.05)"
     textColor: "rgba(255, 255, 255, 0.65)"
@@ -291,7 +291,7 @@ components:
     backgroundColor: "{colors.amber-tint}"
     textColor: "{colors.primary}"
     typography: "{typography.label}"
-    rounded: "{rounded.full}"
+    rounded: "{rounded.md}"
   button-always-pressed:
     backgroundColor: "rgba(255, 179, 64, 0.14)"
     textColor: "rgba(255, 255, 255, 0.65)"
@@ -451,7 +451,7 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
 - {rounded.lg}(16):消息气泡;下拉单里高亮的行(外壳的 24 减去内缩 8,与外壳同心)。
 - {rounded.xl}(24):浮在桌面上的小卡(状态浮窗、任务浮窗、对话小卡)、浮在玻璃上的输入卡片,以及从它弹出的下拉单——外壳与输入卡片一致。
 - {rounded.window}(30):窗口级的大卡(对话窗口、任务面板)。
-- {rounded.full}:按钮、徽标、胶囊、语音按钮——凡是「一粒」的东西都是胶囊。
+- {rounded.full}:按钮、徽标、胶囊、语音按钮——凡是「一粒」的东西都是胶囊;卡底占满整行的按钮不是(见「卡底按钮」)。
 
 ## Motion & Micro-interaction
 
@@ -519,8 +519,10 @@ Vela 是盖在用户正在用的窗口上面的仪表。它随时可能出现,�
   - 超过 16 步先显示最近 16 步,上面一行「前面还有 N 步」,点了全展开。
   - 点得到的高度不小于 20pt;点得开的行悬停时字提到主色。
   - 做法参照 ZCode 的 `docs/ui/tool-display-rendering.md`(描述当标题、连续工具合组、组头随闭合换写法)与 DSH 的 `conversation-nodes/README.md`(说明从哪个参数取)。手机上的工具行与步骤行还是「动作名 + 说明」的旧写法。
-- **控件的状态**:凡是自绘的控件(胶囊按钮、选择按钮、语音按钮、发送按钮、图标按钮),悬停时在原来的底上再叠一层 {colors.fill-hover};没有底的图标按钮悬停时才出这一层底。按下时整颗变淡(不透明度 0.65)。点不了的不响应悬停。悬停与按下的变化有个短淡入({motion.micro-interaction})。没有底的整行按钮(各种组头、列表里可点的行)无底可叠,悬停时字从说明文字的灰提到主色;点得到的高度不小于 20pt。「正选中着」的(指点工具栏里装填的工具、置顶)不只靠明暗:图标换成实心的,读屏也念得出。
-- **胶囊按钮**:一粒胶囊里的一个动作。字都是主色,颜色给图标和淡底:允许({components.button-release})是绿图标淡绿底,拒绝({components.button-refuse})是主色图标加填充底,始终允许({components.button-always})是琥珀图标琥珀淡底;按下时整体变淡(不透明度 0.65;{components.button-release-pressed} 这类 pressed 条目,是把这个不透明度算进颜色之后的结果)。悬停见「控件的状态」。
+- **控件的状态**:凡是自绘的控件(胶囊按钮、卡底按钮、选择按钮、语音按钮、发送按钮、图标按钮),悬停时在原来的底上再叠一层 {colors.fill-hover};没有底的图标按钮悬停时才出这一层底。按下时整颗变淡(不透明度 0.65)。点不了的不响应悬停。悬停与按下的变化有个短淡入({motion.micro-interaction})。没有底的整行按钮(各种组头、列表里可点的行)无底可叠,悬停时字从说明文字的灰提到主色;点得到的高度不小于 20pt。「正选中着」的(指点工具栏里装填的工具、置顶)不只靠明暗:图标换成实心的,读屏也念得出。
+- **胶囊按钮**:一粒胶囊里的一个动作,字是主色。悬停与按下见「控件的状态」。
+- **卡底按钮**(2026-12-31 用户定):放行卡与问卡底下的一排,圆角方块({rounded.md},小一号的卡 {rounded.sm}),等宽、合起来占满整行;一行放不下时最后一个换到下一行独占一行,次序不变,不截字。字都是主色,颜色给图标和淡底:允许({components.button-release})是绿图标淡绿底,拒绝({components.button-refuse})是主色图标加填充底,始终允许({components.button-always})是琥珀图标琥珀淡底;按下时整体变淡(不透明度 0.65;{components.button-release-pressed} 这类 pressed 条目,是把这个不透明度算进颜色之后的结果)。手机上的仍是胶囊。
+- **拖拽图标**(Mac,2026-12-31 用户定):三条横线,说明文字的灰,悬停提到主色;按住拖动整张卡,双击回到原处。只有不能整张按住拖的小卡才需要它,现在只有状态浮窗。
 - **徽标**:一粒胶囊里的一个词,字是主色,颜色在淡底上。「待放行」(前面多一个琥珀色的举手图标)是 {components.badge-pending},任务卡上的「进行中」是 {components.badge-running}、「失败」是 {components.badge-failed}。模型下拉单里标出能看图的模型的「视觉」不是徽标:{components.chip} 的底,字用说明文字的灰——它说的是这个模型有什么,不是状态。
 - **思考强度的条**(Mac 模型下拉单;布局照 ZCode 的模型单子,2026-12-30 用户给了参考图,颜色不抄、仍是玻璃上的一层填充):一条两头全圆的槽,高 {spacing.xxl}(24),底是 {colors.fill};从左头到圆钮那一段填到 {colors.fill-active};圆钮 28(比槽高 4,压在槽上看得出是一粒),两种外观都是白的({colors.primary},同系统的滑块圆钮),带一层投影。档位(低、高、最大)各占一头与正中:拖动时圆钮跟手、越到哪一档就当场换成那一档,松手吸附到最近的一档;点槽直接跳到那一档;换了档单子不收。它上面一行写「思考强度」(说明文字的灰)与当前的档(主色)。
 - **选择按钮**(Mac):点开一张下拉单、挑一样的胶囊,权限档与模型都用它。字号 `label`,从左到右:图标、当前选的(主色)、次要的一截(说明文字的灰,可以没有)、向下的箭头;与同一排的按钮等高(30pt),下拉单开着时保持悬停的样子。按给它的宽度自己收:放得下就写全,放不下先省次要的一截,再放不下只剩图标与箭头,不截断、不出省略号。收起来的,悬停提示与读屏照样写全。

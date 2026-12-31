@@ -7,7 +7,7 @@ import SwiftUI
 /// phase 只切内容与可见性,不开新窗。键盘焦点绝不离开用户当前 app:
 /// - `.nonactivatingPanel` 样式;
 /// - 子类重写 canBecomeKey == false(已知坑:nonactivating 的 NSPanel 默认仍可为 key);
-/// - `orderFrontRegardless()` 呈现,从不 `makeKey()`;`ignoresMouseEvents = true`(放行卡与问卡例外,指针在卡里才接)。
+/// - `orderFrontRegardless()` 呈现,从不 `makeKey()`;`ignoresMouseEvents = true`(放行卡与问卡例外,指针在卡里才接;拖拽图标哪种样子都接)。
 /// 唯一的例外:用户点了问卡的输入行,浮窗借键盘到交了、离开了为止(ADR-0070);应用始终不激活。
 @MainActor
 public final class StatusPanelController: StatusPresenting {
@@ -35,14 +35,18 @@ public final class StatusPanelController: StatusPresenting {
     let model = CaptionModel()
     private var panel: SurfacePaneling?
     private var container: PanelContentContainerView?
-    /// 放行期间定时读指针位置切穿透(卡片里可点,卡外让点击落到底下的应用)
+    /// 在屏上时定时读指针位置切穿透(卡片里可点,卡外让点击落到底下的应用)
     private let pointerPoller: PointerPolling
     /// 指针的屏幕位置(测试注入)
     private let pointerLocation: @MainActor () -> NSPoint
     /// 屏幕点是否在玻璃卡里(nil = 不知道;默认问容器,测试注入)
     private let cardHit: (@MainActor (NSPoint) -> Bool?)?
-    /// 上一拍是否在卡片里:值变了才改窗口穿透
-    private var pointerInsideCard: Bool?
+    /// 上一拍接不接点击:值变了才改窗口穿透
+    private var catchesMouse: Bool?
+    /// 拖到的位置存在哪
+    private let placeStore: PanelPlaceStore
+    /// 正拖着:按下时指针在哪、窗口左下角在哪
+    private var drag: (pointer: NSPoint, origin: NSPoint)?
     private var phase: SessionPhase = .idle
     /// 念过的那张问卡:被收音、放行盖住再回来不重念
     private var announcedQuestion: String?
@@ -57,7 +61,8 @@ public final class StatusPanelController: StatusPresenting {
         self.init(
             scheduler: MainQueueDelayScheduler(),
             factory: RealPanelFactory(),
-            menuUpdate: menuUpdate
+            menuUpdate: menuUpdate,
+            placeStore: .defaults(.standard)
         )
     }
 
@@ -71,8 +76,10 @@ public final class StatusPanelController: StatusPresenting {
         targetFrame: @escaping @MainActor () -> NSRect? = PanelRequest.mouseScreenVisibleFrame,
         pointerPoller: PointerPolling? = nil,
         pointerLocation: @escaping @MainActor () -> NSPoint = { NSEvent.mouseLocation },
-        cardHit: (@MainActor (NSPoint) -> Bool?)? = nil
+        cardHit: (@MainActor (NSPoint) -> Bool?)? = nil,
+        placeStore: PanelPlaceStore = PanelPlaceStore()
     ) {
+        self.placeStore = placeStore
         self.pointerPoller = pointerPoller ?? LivePointerPoller()
         self.pointerLocation = pointerLocation
         self.cardHit = cardHit
@@ -84,9 +91,10 @@ public final class StatusPanelController: StatusPresenting {
         self.targetFrame = targetFrame
         model.beginWriting = { [weak self] in self?.beginWriting() }
         model.endWriting = { [weak self] in self?.endWriting() }
+        model.onGrip = { [weak self] in self?.gripEvent($0) }
     }
 
-    /// 释放即停掉放行期间的定时读指针(定时器也随 poller 释放而停,这里显式再停一次)
+    /// 释放即停掉定时读指针(定时器也随 poller 释放而停,这里显式再停一次)
     isolated deinit {
         pointerPoller.stop()
     }
@@ -184,31 +192,67 @@ public final class StatusPanelController: StatusPresenting {
         case .awaitingAnswer(let card): openQuestion(card)
         default: model.gateOpen = false
         }
-        // 放行按钮与问卡需要鼠标;其余形态鼠标穿透。
+        // 放行按钮与问卡需要鼠标;其余形态除了拖拽图标都穿透。
         // 首帧时面板还没建(panel 为 nil),由 ensurePanel 建好后按当前模型补设
         syncMousePassThrough()
     }
 
-    /// 穿透跟着放行按钮走:无按钮穿透、停掉定时读指针;有按钮先整块可点,之后每拍按指针是否在卡片里细分
+    /// 有按钮:先整块可点,之后每拍按指针是否在卡片里细分;没有按钮:只有拖拽图标接点击
     private func syncMousePassThrough() {
-        guard model.gateOpen else {
-            pointerPoller.stop()
-            pointerInsideCard = nil
-            panel?.setIgnoresMouseEvents(true)
-            return
+        if !model.gateOpen {
+            trackPointer()
+        } else if catchesMouse == nil {
+            panel?.setIgnoresMouseEvents(false)
         }
-        if pointerInsideCard == nil { panel?.setIgnoresMouseEvents(false) }
-        pointerPoller.start { [weak self] in self?.trackPointer() }
     }
 
-    /// 指针在卡片里才拦点击;卡片位置不知道(刚换形状还没量到、没上窗口)按可点处理。值变了才动窗口
+    /// 按指针在哪儿切穿透;卡片位置不知道(刚换形状还没量到、没上窗口)时,有按钮的按可点处理。值变了才动窗口
     private func trackPointer() {
-        guard model.gateOpen else { return }
+        guard drag == nil else {
+            // 拖到一半卡换了样子,松手那一下可能没人接:自己看一眼
+            if NSEvent.pressedMouseButtons & 1 == 0 { gripEvent(.released) }
+            return
+        }
         let point = pointerLocation()
-        let inside = (cardHit.map { $0(point) } ?? container?.cardContains(screenPoint: point)) ?? true
-        guard inside != pointerInsideCard else { return }
-        pointerInsideCard = inside
-        panel?.setIgnoresMouseEvents(!inside)
+        let overCard = cardHit.map { $0(point) } ?? container?.cardContains(screenPoint: point)
+        if model.isPointerOverCard != (overCard ?? false) { model.isPointerOverCard = overCard ?? false }
+        let catches = model.gateOpen ? overCard ?? true : container?.gripContains(screenPoint: point) ?? false
+        guard let panel, catches != catchesMouse else { return }
+        catchesMouse = catches
+        panel.setIgnoresMouseEvents(!catches)
+    }
+
+    /// 挂出按钮:新的一张卡先整块可点
+    private func openButtons() {
+        if !model.gateOpen { catchesMouse = nil }
+        model.gateOpen = true
+    }
+
+    // MARK: 拖动
+
+    /// 拖拽图标上的动作:按住拖动,松手记住,双击回到底部中间
+    private func gripEvent(_ event: PanelGripEvent) {
+        guard let container else { return }
+        switch event {
+        case .pressed:
+            guard let origin = container.window?.frame.origin else { return }
+            drag = (pointerLocation(), origin)
+        case .moved:
+            guard let drag else { return }
+            let pointer = pointerLocation()
+            if let screen = targetFrame(), screen != container.anchorFrame { anchor(to: screen) } // 拖到了另一块屏
+            container.drag(to: NSPoint(x: drag.origin.x + pointer.x - drag.pointer.x, y: drag.origin.y + pointer.y - drag.pointer.y))
+        case .released:
+            guard drag != nil else { return }
+            drag = nil
+            placeStore.save(container.place)
+        case .doubleClicked:
+            drag = nil
+            container.place = nil
+            placeStore.save(nil)
+            container.needsLayout = true
+            container.layoutSubtreeIfNeeded()
+        }
     }
 
     /// 放行卡上的按钮接上放行中心:给了哪几项就出哪几个;范围说明与回调一起给浮窗,卡上写了范围就一定有按钮
@@ -219,13 +263,13 @@ public final class StatusPanelController: StatusPresenting {
                 always: given.always.map { answering($0) },
                 approve: { [weak self] in self?.answerGate { given.approve() } })
         }
-        model.gateOpen = true
+        openButtons()
     }
 
     /// 问卡接上问人中心:内容与草稿原样,作答走同一个「只算一次」
     private func openQuestion(_ card: QuestionCard) {
         model.question = card.gated { [weak self] in self?.answerGate($0) }
-        model.gateOpen = true
+        openButtons()
     }
 
     /// 用户点了问卡的输入行:这时才借键盘
@@ -274,6 +318,7 @@ public final class StatusPanelController: StatusPresenting {
         // 换屏的立即布局发生在隐藏中(防旧屏闪一帧),走不到「可见才报」的转发:
         // show 之后直接补报一次,这一场的卡位置现在就在手上
         reportCardLayout()
+        pointerPoller.start { [weak self] in self?.trackPointer() }
     }
 
     /// 量一次卡位置往上报(show 之后补报用;容器报来的走 report(card:visible:))
@@ -303,6 +348,9 @@ public final class StatusPanelController: StatusPresenting {
         let container = PanelContentContainerView()
         // 卡外底部出血比四边对称口径多出的部分让窗口下移,卡片离屏幕底的距离不变
         container.bottomMargin = request.bottomMargin - CaptionSurfaceView.bottomBleedGrowth
+        container.bleed = CaptionSurfaceView.bleed
+        container.place = placeStore.load()
+        container.gripRegion = { [model] in model.gripFrame }
         // 只有玻璃卡可点:卡外出血区(投影画布)不拦点击
         container.hitRegion = { [model] in
             model.cardFrame.isEmpty ? nil : (model.cardFrame, DesignTokens.Radius.xl)
@@ -326,7 +374,7 @@ public final class StatusPanelController: StatusPresenting {
         panel.onKeyboardLost = { [weak self] in self?.setWriting(false) }
         // 工厂按 request 建窗(默认穿透);首帧就是放行卡时要立即改成可点,否则按钮点不到。
         // 新窗口没有「上一拍」:忘掉旧的在卡片里与否,保证这次一定设一遍
-        pointerInsideCard = nil
+        catchesMouse = nil
         syncMousePassThrough()
         return panel
     }
@@ -355,11 +403,14 @@ public final class StatusPanelController: StatusPresenting {
     private func fadeFired() {
         fadeTask = nil
         guard let panel, panel.isVisible else { return }
+        guard drag == nil else { return scheduleFade(after: 1) } // 正拖着:放手再收
         fadeGeneration += 1
         let generation = fadeGeneration
         panel.fadeOut(duration: timing.fadeAnimationDuration) { [weak self] in
             guard let self, generation == self.fadeGeneration else { return } // 已被新形态打断
             self.panel?.orderOut()
+            self.pointerPoller.stop()
+            self.model.isPointerOverCard = false
             self.model.isOnScreen = false
             self.model.endSession()
         }

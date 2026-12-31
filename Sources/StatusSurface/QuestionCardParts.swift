@@ -130,7 +130,7 @@ private struct AnswerField: View {
     }
 }
 
-/// 「跳过」在左,多选时右边多一粒「确定」(选了或写了才点得了)
+/// 「跳过」占满一行;多选时右边多一个「确定」(选了或写了才点得了),两个等宽
 public struct QuestionCardButtons: View {
     let card: QuestionCard
     let size: GateCardSize
@@ -141,14 +141,13 @@ public struct QuestionCardButtons: View {
     }
 
     public var body: some View {
-        HStack(spacing: DesignTokens.Spacing.sm) {
+        FullWidthRow {
             Button("跳过") { card.skip() }
-                .buttonStyle(GateCapsuleButton(fill: SurfaceColors.fillHover, size: size))
+                .buttonStyle(GateBlockButton(fill: SurfaceColors.fillHover, size: size))
                 .help("不答这个问题,让 Vela 按它自己的判断往下做")
-            Spacer(minLength: 0)
             if card.multiple {
                 Button("确定") { card.submit() }
-                    .buttonStyle(GateCapsuleButton(fill: SurfaceColors.greenTint, size: size))
+                    .buttonStyle(GateBlockButton(fill: SurfaceColors.greenTint, size: size))
                     .disabled(!card.canSubmit)
             }
         }
@@ -168,6 +167,7 @@ private struct QuestionRowStyle: ButtonStyle {
 struct FloatingQuestion: View {
     let card: QuestionCard
     let writing: QuestionWriting
+    let grip: PanelGrip
 
     /// 卡内宽:定住,选项长短不一时卡不跟着变
     private static let width: CGFloat = 400
@@ -181,6 +181,8 @@ struct FloatingQuestion: View {
                 if let header = card.header {
                     Text(header).font(DesignTokens.Typography.label).foregroundStyle(SurfaceColors.text).lineLimit(1)
                 }
+                Spacer(minLength: 0)
+                grip
             }
             HeightLimit(limit: Self.bodyMaxHeight) {
                 ScrollWhenTall { QuestionCardBody(card, size: .regular, writing: writing) }

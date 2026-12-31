@@ -53,6 +53,12 @@ final class CaptionModel {
     private(set) var stableMinWidth: CGFloat = 0
     /// 玻璃卡在宿主里的位置(左上原点;容器 hitTest 只认卡片,卡外出血不拦点击)。不参与渲染,不触发重绘
     @ObservationIgnored var cardFrame: CGRect = .zero
+    /// 拖拽图标在宿主里的位置(没有按钮的样子只有它接点击)
+    @ObservationIgnored var gripFrame: CGRect = .zero
+    /// 指针在卡上:一行的小条这时才画出拖拽图标
+    var isPointerOverCard = false
+    /// 拖拽图标上的动作(样例没有窗口,点了没反应)
+    @ObservationIgnored var onGrip: @MainActor (PanelGripEvent) -> Void = { _ in }
 
     private var stabilizer = WidthStabilizer()
 
@@ -129,6 +135,9 @@ struct CaptionSurfaceView: View {
     /// 卡内文案的换行上限(总宽 - 两侧出血 - 两侧内边距)
     private var wrapMax: CGFloat { model.maxWidth - Self.innerPad * 2 - Self.bleed.leading - Self.bleed.trailing }
 
+    /// 放行卡与问卡:有按钮的整张卡,拖拽图标在卡头;其余是一行的小条
+    private var isCard: Bool { [.approvalCard, .question].contains(model.form) }
+
     var body: some View {
         VStack(spacing: 12) {
             if let heard = model.heard, !heard.isEmpty, model.form != .dictation {
@@ -141,7 +150,8 @@ struct CaptionSurfaceView: View {
             if model.form == .approvalCard {
                 GateCard(model: model, shortcuts: shortcuts)
             } else if model.form == .question, let card = model.question {
-                FloatingQuestion(card: card, writing: QuestionWriting(isOn: model.isWriting, begin: { model.beginWriting() }, end: { model.endWriting() }))
+                FloatingQuestion(card: card, writing: QuestionWriting(isOn: model.isWriting, begin: { model.beginWriting() }, end: { model.endWriting() }),
+                                 grip: PanelGrip(model: model))
                     .id(card.id)
             } else {
                 bubbleContent
@@ -149,7 +159,11 @@ struct CaptionSurfaceView: View {
         }
         .modifier(WrapWithin(maxWidth: wrapMax))
         .padding(.horizontal, Self.innerPad)
-        .padding(.vertical, [.approvalCard, .question].contains(model.form) ? 14 : 15)
+        .padding(.vertical, isCard ? 14 : 15)
+        // 画在右边的留白里:出现与收起都不动文字
+        .overlay(alignment: .trailing) {
+            if !isCard { PanelGrip(model: model, onlyOnHover: true) }
+        }
         // 放行卡与其余形态是同一种玻璃:要你确认靠琥珀色的「待放行」徽标与那排按钮,不靠换底色(ADR-0027)。
         // 圆角与 StatusPanelController 给容器划的点击区域是同一个令牌,改一起改
         .modifier(GlassCard(radius: DesignTokens.Radius.xl))
@@ -251,11 +265,12 @@ private struct GateCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: GateCardSize.regular.rowSpacing) {
-            WaitingBadge(title: "待放行", symbol: "hand.raised.fill")
+            HStack(spacing: DesignTokens.Spacing.sm) {
+                WaitingBadge(title: "待放行", symbol: "hand.raised.fill")
+                Spacer(minLength: 0)
+                PanelGrip(model: model)
+            }
             GateReasonText(GateReason(model.text))
-            Rectangle()
-                .fill(SurfaceColors.edge)
-                .frame(height: 1)
             // 点之前说清记多大范围:浮窗上显示的是整条命令,记住的是整个一类
             let choices = model.choices
             GateScopeText(always: choices?.always?.scope)

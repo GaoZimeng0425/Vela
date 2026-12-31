@@ -26,8 +26,9 @@ public enum GateCardSize: Sendable {
     /// 按钮里图标与文字这一行的定高(取整点:浮窗按内容的理想尺寸建窗、窗口尺寸取整,
     /// 内容高度带上零碎的小数时窗口和内容就对不上;图标在某些字号下带小数,行高跟着带小数)
     var buttonLabelHeight: CGFloat { self == .regular ? 16 : 15 }
-    var buttonHorizontalInset: CGFloat { self == .regular ? 14 : 10 }
-    var buttonVerticalInset: CGFloat { self == .regular ? 7 : 4 }
+    var buttonHorizontalInset: CGFloat { self == .regular ? 12 : 8 }
+    var buttonVerticalInset: CGFloat { self == .regular ? 10 : 7 }
+    var buttonRadius: CGFloat { self == .regular ? DesignTokens.Radius.md : DesignTokens.Radius.sm }
 }
 
 /// 放行理由给人看时的两段:问的话,与要执行的命令。只有跑脚本的放行带命令,规则表写成「问的话 + 换行 + 命令」
