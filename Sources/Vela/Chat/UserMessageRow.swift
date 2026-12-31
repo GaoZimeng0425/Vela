@@ -17,8 +17,8 @@ struct UserMessageRow: View {
 
     /// 鼠标停在这条消息上(整行都算):动作才亮
     @State private var hovering = false
-    /// 附注那一行的宽:复制按钮挂在它前面隔 8pt,量出来才知道挂在哪儿
-    @State private var footnoteWidth: CGFloat = 0
+    /// 附注那一行多大:动作挂在它前面、与它竖向居中,量出来才知道挂在哪儿
+    @State private var footnote: CGSize = .zero
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -30,23 +30,19 @@ struct UserMessageRow: View {
                     if !text.isEmpty { bubble }
                     if showsFootnote {
                         MessageFootnote(mark: mark, source: source, time: time, days: days)
-                            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { footnoteWidth = $0 }
+                            .onGeometryChange(for: CGSize.self, of: { $0.size }) { footnote = $0 }
                     }
                 }
                 .accessibilityElement(children: .combine) // 话与下面那一行念成一项
                 // 复制按钮与「⋯」挂在「念成一项」的范围外:读屏把它们单独挪到、单独按,不并进消息里。
-                // 叠在行的外侧、标记与时间之前,上下各超出约 3 点,出与不出这一行的高度不变
+                // 叠在标记与时间之前,复制挨着它们
                 .overlay(alignment: .bottomTrailing) {
-                    if showsActions {
-                        CopyActionButton { copy() }
-                            .offset(x: -copyX, y: MessageActions.overhang)
+                    HStack(spacing: DesignTokens.Spacing.xs) {
+                        if showsMore { MessageMoreMenu { messageMenu } }
+                        if showsActions { CopyActionButton { copy() } }
                     }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if showsMore {
-                        MessageMoreMenu { messageMenu }
-                            .offset(x: -(copyX + ActivityMetrics.minHitHeight + DesignTokens.Spacing.xs), y: MessageActions.overhang)
-                    }
+                    .besideFootnote(height: footnote.height)
+                    .offset(x: -(footnote.width + DesignTokens.Spacing.sm))
                 }
             }
         }
@@ -66,9 +62,6 @@ struct UserMessageRow: View {
 
     /// 「⋯」出不出:动作亮着,而且除了复制还有别的(填回输入框、在会话记录中查看)
     private var showsMore: Bool { showsActions && actions?.hasMore == true }
-
-    /// 复制按钮离附注那一行多远
-    private var copyX: CGFloat { footnoteWidth + DesignTokens.Spacing.sm }
 
     /// 用户的话只有原话纯文本(ADR-0059 第一批)
     private func copy() {

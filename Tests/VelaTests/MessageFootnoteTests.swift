@@ -106,16 +106,14 @@ struct MessageFootnoteTests {
 
     @Test("读不到时刻就不写,也不留空行")
     func nothingWithoutTime() {
-        let bubble = Text("好了").font(DesignTokens.Typography.body).padding(.vertical, ChatStyle.bubbleVerticalInset)
-        #expect(height(row(.assistant("好了"), time: nil)) == height(bubble))
+        #expect(height(row(.assistant("好了"), time: nil)) == height(Text("好了").font(DesignTokens.Typography.body)))
     }
 
-    /// 只量一行放得下的:折行、分段的回复,纯文本换成 markdown 时气泡自己会变高变矮,不归时间这一行管
-    @Test("回复正在写时先占好时间那一行的 18 点:写完只是字出现,整行高度不变")
-    func draftReservesTheLine() {
-        let bubble = height(row(.assistant("整理好了。"), time: nil))
-        #expect(height(row(.assistant("整理好了。"), time: nil, isDraft: true)) == bubble + 18)
-        #expect(height(row(.assistant("整理好了。"))) == bubble + 18)
+    @Test("回复正在写时先占好时间那一行的 22 点:写完只是字出现,整行高度不变,分段、列表也一样", arguments: ["整理好了。", "**整理好了**:\n\n- 一\n- 二"])
+    func draftReservesTheLine(text: String) {
+        let reply = height(row(.assistant(text), time: nil))
+        #expect(height(row(.assistant(text), time: nil, isDraft: true)) == reply + 22)
+        #expect(height(row(.assistant(text))) == reply + 22)
     }
 
     @Test("在对话窗口里写完一条:上面的话、回复自己、下面的「进行中」一点不挪,列表也不滚")

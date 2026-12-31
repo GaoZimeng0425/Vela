@@ -5,15 +5,15 @@ import StatusSurface
 import SwiftUI
 import Transcriber
 
-/// 一条消息的排版(气泡、附注那一行与它的动作),从 ChatView.swift 拆出来的(那个文件过了 500 行,ADR-0059 第二批)。
-/// 两边都是气泡——用户的话靠右(气泡里的字逐行靠左),助手回复靠左;工具调用是卡片,提示弱化。
+/// 一条消息的排版(正文、附注那一行与它的动作),从 ChatView.swift 拆出来的(那个文件过了 500 行,ADR-0059 第二批)。
+/// 用户的话是靠右的气泡(气泡里的字逐行靠左);助手回复没有底,占满整行;工具调用是卡片,提示弱化。
 struct ChatRow: View {
     let kind: ChatFeed.Kind
     /// 插队标记(ADR-0024 4.7 第 2 条):待处理 / 未处理;启动期入口攒着的:待发送
     var mark: ChatFeed.InputMark?
     /// 写在下面的时刻;不写的为 nil
     var time: Date?
-    /// 正在流式写入:先用纯文本(每个增量都重新解析 markdown 太重),完整回复到来再渲染
+    /// 正在流式写入:边写边排(见 StreamingReply)
     var isDraft = false
     /// 被打断的半句回复:下面标「已打断」(ADR-0059 第二批)
     var interrupted = false
@@ -30,29 +30,18 @@ struct ChatRow: View {
 
     /// 鼠标停在这条消息上(整行都算):动作才亮。状态记在这一行自己的视图里,不进 ChatView 的状态
     @State private var hovering = false
-    /// 附注那一行的宽:复制按钮挂在时间之后隔 8pt,量出来才知道挂在哪儿
-    @State private var footnoteWidth: CGFloat = 0
-    /// 本轮用量那一粒的宽:复制按钮挂在它后面
-    @State private var pillWidth: CGFloat = 0
+    /// 附注那一行多大:动作挂在它后面、与它竖向居中,量出来才知道挂在哪儿
+    @State private var footnote: CGSize = .zero
 
     var body: some View {
         switch kind {
         case .user(let text, let source):
             UserMessageRow(text: text, source: source, attachments: attachments, mark: mark, time: time, days: days, actions: actions)
         case .assistant(let text) where isDraft:
-            assistantBubble(
-                Text(text)
-                    .font(DesignTokens.Typography.body)
-                    .foregroundStyle(SurfaceColors.secondaryText))
+            reply(StreamingReply(text: text))
         case .assistant(let text):
             // 右键整条消息出系统菜单,里面是这一条的全部动作;选中文字时照旧是系统的编辑菜单。正在写的回复没有动作,也不挂菜单
-            assistantBubble(
-                Markdown(text)
-                    .markdownTheme(ChatStyle.replyTheme)
-                    // 不加载任何图片:回复可能被屏幕内容诱导出带外传数据的图片地址,一渲染就会联网
-                    .markdownImageProvider(NoImageProvider())
-                    .markdownInlineImageProvider(NoInlineImageProvider())
-                    .textSelection(.enabled))
+            reply(ReplyMarkdown(text: text).textSelection(.enabled))
                 .contextMenu { messageMenu }
         case .tool, .task:
             EmptyView() // 工具行与任务卡在列表那一层直接画(见 row(_:))
@@ -124,46 +113,35 @@ struct ChatRow: View {
     /// 「⋯」出不出:动作亮着(悬停或常显),而且除了复制还有别的
     private var showsMore: Bool { showsActions && actions?.hasMore == true }
 
-    /// 助手一侧的气泡:靠左,内容短就贴着内容,长了最宽到给对侧留出空当为止;时间在下面靠左,没写完先占着位置
-    private func assistantBubble(_ content: some View) -> some View {
-        HStack(alignment: .top, spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                content
-                    .padding(.horizontal, ChatStyle.bubbleInset)
-                    .padding(.vertical, ChatStyle.bubbleVerticalInset)
-                    .background(ChatBubble(fill: SurfaceColors.fill))
-                if isDraft {
-                    MessageFootnote.placeholder
-                } else if time != nil {
-                    MessageFootnote(interrupted: interrupted, time: time, days: days)
-                        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { footnoteWidth = $0 }
-                }
+    /// 回复:没有底,占满整行;时间在下面靠左,没写完先占着位置
+    private func reply(_ content: some View) -> some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
+            content
+            if isDraft {
+                MessageFootnote.placeholder
+            } else if time != nil {
+                MessageFootnote(interrupted: interrupted, time: time, days: days)
+                    .onGeometryChange(for: CGSize.self, of: { $0.size }) { footnote = $0 }
             }
-            Spacer(minLength: ChatStyle.sideGap)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         // 本轮用量那一粒、复制按钮与「⋯」都挂在「念成一项」的范围外(overlay 在 combine 之后接,不属于里面):读屏把它们单独挪到、单独按。
-        // 都叠在行的外侧、附注那一行之后依次隔开(ADR-0059「动手前定下的几条」第 8 条:动作在时间与用量之后),
-        // 上下各超出约 3 点,出与不出这一行的高度不变
-        .overlay(alignment: .bottomLeading) { usagePill }
+        // 接在附注那一行之后(ADR-0059「动手前定下的几条」第 8 条:动作在时间与用量之后)
         .overlay(alignment: .bottomLeading) {
-            if showsActions {
-                CopyActionButton { copyMessage() }
-                    .offset(x: copyX, y: MessageActions.overhang)
+            HStack(spacing: DesignTokens.Spacing.sm) {
+                usagePill
+                if showsActions {
+                    HStack(spacing: DesignTokens.Spacing.xs) {
+                        CopyActionButton { copyMessage() }
+                        if showsMore { MessageMoreMenu { messageMenu } }
+                    }
+                }
             }
-        }
-        .overlay(alignment: .bottomLeading) {
-            if showsMore {
-                MessageMoreMenu { messageMenu }
-                    .offset(x: copyX + ActivityMetrics.minHitHeight + DesignTokens.Spacing.xs, y: MessageActions.overhang)
-            }
+            .besideFootnote(height: footnote.height)
+            .offset(x: footnote.width + DesignTokens.Spacing.sm)
         }
         .onHover { hovering = $0 }
-    }
-
-    /// 复制按钮离附注那一行多远:隔 8pt,有本轮用量那一粒时再让开它
-    private var copyX: CGFloat {
-        footnoteWidth + DesignTokens.Spacing.sm + (showsPill ? pillWidth + DesignTokens.Spacing.sm : 0)
     }
 
     /// 本轮用量那一粒出不出现:写完的回复、这一轮带用量(ADR-0059 第二批b),亮法与复制按钮同一套——
@@ -177,9 +155,20 @@ struct ChatRow: View {
     private var usagePill: some View {
         if showsPill, let turn, let usageDetail {
             TurnUsagePill(messageID: messageID, summary: turn, detail: usageDetail)
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { pillWidth = $0 }
-                .offset(x: footnoteWidth + DesignTokens.Spacing.sm, y: -MessageActions.overhang)
         }
+    }
+}
+
+/// 一段回复按 Markdown 排出来:写完的与正在写的同一种画法,写完那一下不跳
+struct ReplyMarkdown: View {
+    let text: String
+
+    var body: some View {
+        Markdown(text)
+            .markdownTheme(ChatStyle.replyTheme)
+            // 不加载任何图片:回复可能被屏幕内容诱导出带外传数据的图片地址,一渲染就会联网
+            .markdownImageProvider(NoImageProvider())
+            .markdownInlineImageProvider(NoInlineImageProvider())
     }
 }
 

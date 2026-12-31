@@ -73,7 +73,7 @@ struct TurnUsagePill: View {
             Text(text)
                 .font(DesignTokens.Typography.caption.monospacedDigit())
                 .foregroundStyle(isOpen || hovering ? SurfaceColors.text : SurfaceColors.secondaryText)
-                .frame(minHeight: ActivityMetrics.minHitHeight) // 点击区 20 点高,字居中;叠到附注那一行上时往上让 3 点
+                .frame(minHeight: ActivityMetrics.minHitHeight) // 点击区 20 点高,字居中
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

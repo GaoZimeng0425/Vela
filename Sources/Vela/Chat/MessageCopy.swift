@@ -70,10 +70,6 @@ struct MessageActions {
     /// 「⋯」出不出现:除了复制还有别的动作
     var hasMore: Bool { refill != nil || answerAgain != nil || speak != nil || showRecord != nil || fork != nil }
 
-    /// 按钮叠在附注那一行的外侧,上下各超出约 3 点(那一行连上面的 4pt 间距一共 18 点,
-    /// 20 点的按钮居中叠上,超出的部分不进布局,相邻的内容不动)
-    static let overhang: CGFloat = 3
-
     /// 这一行的动作给不给:人说的话(打了字的)与写完的回复给;正在写的回复(没时刻)、
     /// 只带附件没打字的话、工具行、任务卡、提示行不给。`ask` 是这一轮人说的那句(事件开的轮为 nil,
     /// 「再答一遍」就不出);`services` 是接了的几路处理,不给就只有复制

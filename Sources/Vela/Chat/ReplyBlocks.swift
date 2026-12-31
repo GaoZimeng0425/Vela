@@ -84,7 +84,7 @@ struct ReplyCodeBlock: View {
                 .padding(12)
         }
         .scrollFade(.horizontal)
-        .background(SurfaceColors.fillHover) // 比气泡底(fill)再实一档,才看得出是独立的一块
+        .background(SurfaceColors.fillHover) // 与行内代码同一档底
         .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous))
         .markdownMargin(top: 0, bottom: 16)
         .overlay(alignment: .topTrailing) {
@@ -134,7 +134,7 @@ struct ChatBubble: View {
     }
 }
 
-/// 进行中:三个跳动的小点,装在助手一侧的小气泡里。
+/// 进行中:三个跳动的小点,与回复的左缘对齐。
 struct TypingIndicator: View {
     // 系统开了「减少动态效果」:三个点不跳,静态地亮着(DESIGN.md「动效」)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -154,7 +154,7 @@ struct TypingIndicator: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("进行中")
-            Spacer(minLength: ChatStyle.sideGap)
+            Spacer(minLength: 0)
         }
     }
 
@@ -168,8 +168,6 @@ struct TypingIndicator: View {
                     .frame(width: 6, height: 6)
             }
         }
-        .padding(.horizontal, ChatStyle.bubbleInset)
         .padding(.vertical, 11)
-        .background(ChatBubble(fill: SurfaceColors.fill))
     }
 }

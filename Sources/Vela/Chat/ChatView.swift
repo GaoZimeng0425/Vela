@@ -388,7 +388,7 @@ enum ChatStyle {
     /// 消息气泡的内边距
     static let bubbleInset: CGFloat = 12
     static let bubbleVerticalInset: CGFloat = 8
-    /// 气泡对面留的空当:用户的话靠右、助手回复靠左,短消息靠它看得出是哪一边说的
+    /// 用户气泡对面留的空当:长的话也看得出是靠右的、你说的
     static let sideGap: CGFloat = 44
     /// 输入卡片离窗口左、右、下三边的空;从它弹出的下拉单离窗口顶边也至少留这么多
     static let composerMargin = DesignTokens.Spacing.md
