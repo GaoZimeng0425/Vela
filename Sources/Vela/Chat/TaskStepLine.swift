@@ -87,7 +87,7 @@ struct TaskStepLine: View {
                 let shown = record.map(Self.text) ?? AttributedString(["读不出这一步的记录", text.reason].compactMap(\.self).joined(separator: ":"))
                 Text(shown).textSelection(.enabled).accessibilityLabel(String(shown.characters))
             } else {
-                Text("正在读这一步的记录…")
+                Skeleton(label: "正在读这一步的记录") { SkeletonLines(trailing: [0, 60]) }
             }
         }
         .font(DesignTokens.Typography.caption)

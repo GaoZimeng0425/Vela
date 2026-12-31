@@ -50,6 +50,9 @@ struct ComposerSection: Equatable, Sendable {
     /// 空态提示(没有 skill 时给一句);不是候选,选不中
     var hint: String?
 
+    /// 还在读:画骨架屏,`hint` 那一句给读屏念
+    var isLoading: Bool { hint == ComposerCommands.loadingSkillsHint || hint == ComposerCommands.loadingResumesHint }
+
     var title: String {
         switch kind {
         case .commands: "命令"

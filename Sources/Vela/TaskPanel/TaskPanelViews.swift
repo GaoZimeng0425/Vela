@@ -87,7 +87,11 @@ struct TaskListPanel: View {
         .scrollFade()
         .frame(minWidth: 300, maxWidth: .infinity, minHeight: 200, maxHeight: .infinity)
         .overlay {
-            if groups.active.isEmpty && groups.finished.isEmpty {
+            if feed.tasks.isEmpty, feed.loading.contains(.tasks) {
+                TaskCardsSkeleton(count: 3)
+                    .padding(.horizontal, TaskPanelMetrics.listInset)
+                    .frame(maxHeight: .infinity, alignment: .top)
+            } else if groups.active.isEmpty && groups.finished.isEmpty {
                 EmptyStateCard(icon: "rectangle.stack", text: "还没有任务。主 Agent 派出的活会出现在这里。")
             }
         }
@@ -105,14 +109,16 @@ struct TaskColumnsPanel: View {
 
     var body: some View {
         let columns = TaskPanelLayout.columns(Array(feed.tasks.values))
+        let isLoading = feed.tasks.isEmpty && feed.loading.contains(.tasks)
         ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: 10) {
                 ForEach(columns, id: \.stage) { column in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("\(column.stage.title) \(column.tasks.count)")
+                        Text(isLoading ? column.stage.title : "\(column.stage.title) \(column.tasks.count)") // 还没读完时不写 0
                             .font(DesignTokens.Typography.label).foregroundStyle(SurfaceColors.secondaryText)
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 6) {
+                                if isLoading { TaskCardsSkeleton(count: 1) }
                                 ForEach(column.tasks, id: \.taskID) { entry in
                                     TaskCardRow(taskID: entry.taskID, entry: entry, actions: actions,
                                                 kinship: TaskLineageCache.shared.kinship(entry.taskID, in: feed.tasks))

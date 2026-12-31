@@ -148,25 +148,33 @@ struct SweepingText: View {
     let isOn: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    var body: some View {
+        if isOn, !reduceMotion {
+            Text(text).overlay {
+                SweepLight(color: SurfaceColors.text)
+                    .mask { Text(text) }
+                    .accessibilityHidden(true)
+            }
+        } else {
+            Text(text)
+        }
+    }
+}
+
+/// 扫光的那一道亮:从左边之外走到右边之外,一遍一遍地扫。用的地方自己遮成字或骨架的形状
+struct SweepLight: View {
+    let color: Color
+
     /// 扫一遍多久(DESIGN.md「动效」)
     private static let period: TimeInterval = 1.6
     private static let frame: TimeInterval = 1 / 30
 
     var body: some View {
-        if isOn, !reduceMotion {
-            Text(text).overlay {
-                OnScreenTimeline(interval: Self.frame) { date in
-                    let turn = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.period) / Self.period
-                    // 亮带从左边之外走到右边之外
-                    let center = turn * 2 - 0.5
-                    LinearGradient(colors: [.clear, SurfaceColors.text, .clear],
-                                   startPoint: UnitPoint(x: center - 0.5, y: 0.5), endPoint: UnitPoint(x: center + 0.5, y: 0.5))
-                }
-                .mask { Text(text) }
-                .accessibilityHidden(true)
-            }
-        } else {
-            Text(text)
+        OnScreenTimeline(interval: Self.frame) { date in
+            let turn = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.period) / Self.period
+            let center = turn * 2 - 0.5
+            LinearGradient(colors: [.clear, color, .clear],
+                           startPoint: UnitPoint(x: center - 0.5, y: 0.5), endPoint: UnitPoint(x: center + 0.5, y: 0.5))
         }
     }
 }

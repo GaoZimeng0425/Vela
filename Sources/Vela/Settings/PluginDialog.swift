@@ -24,7 +24,7 @@ struct PluginDialog: View {
     var enables = false
     @State private var draft: PluginDraft
     @State private var failure: String?
-    @State private var log: [String] = []
+    @State private var log: [String]?
     @Environment(\.dismiss) private var dismiss
 
     init(model: PluginSettingsModel, plugin: PluginInfo, agents: [PluginAgentChoice], enables: Bool = false) {
@@ -81,7 +81,8 @@ struct PluginDialogSections: View {
     let plugin: PluginInfo
     let agents: [PluginAgentChoice]
     @Binding var draft: PluginDraft
-    let log: [String]
+    /// nil = 还在读
+    let log: [String]?
     let restart: () -> Void
 
     enum Part { case about, command, action, parameter, agent, instruction, log }
@@ -193,12 +194,14 @@ struct PluginDialogSections: View {
 
     private var logSection: some View {
         Section("最近日志") {
-            if log.isEmpty {
+            if let log, log.isEmpty {
                 Caption("还没有日志。服务打印出来的内容会出现在这里。")
-            } else {
+            } else if let log {
                 Text(log.joined(separator: "\n"))
                     .font(DesignTokens.Typography.monoCaption)
                     .textSelection(.enabled)
+            } else {
+                Skeleton(label: "正在读日志") { SkeletonLines(trailing: [0, 40, 160]) }
             }
             if plugin.enabled { Button("重启", action: restart) }
         }

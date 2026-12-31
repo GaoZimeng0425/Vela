@@ -38,7 +38,11 @@ struct PluginsSettingsForm: View {
 
     var body: some View {
         Form {
-            if model.repositories.isEmpty {
+            if !model.isLoaded {
+                Section {
+                    Skeleton(label: "正在读插件") { SkeletonLines(trailing: [0, 40, 160]) }
+                }
+            } else if model.repositories.isEmpty {
                 Section {
                     Text("还没有插件。插件是别人写好的服务:它能主动报事给 Vela,例如 Slack 来了新消息;"
                         + "agent 也能让它做事,例如回一条。点「添加仓库…」,填一个 GitHub 仓库或本机文件夹。")
