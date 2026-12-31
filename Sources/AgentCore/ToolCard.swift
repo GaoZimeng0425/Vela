@@ -70,9 +70,9 @@ public struct ToolCard: Sendable, Equatable, Codable {
         return ToolCard(title: first.title, rows: rows, footer: cards.last?.footer, dropped: cards.map(\.dropped).max() ?? 0)
     }
 
-    /// 写进「替你说一句」里的名字:一行、去掉会和外层混的引号、最长 60 字
+    /// 写进「替你说一句」里的名字:一行、最长 60 字;去掉会和外层混的引号,与会被当成点名 skill 的 $ 那几个记号
     public static func quoted(_ name: String) -> String {
-        let plain = name.filter { !"「」".contains($0) }.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let plain = name.filter { !"「」$＄¥￥".contains($0) }.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return "「\(plain.count > 60 ? plain.prefix(60) + "…" : plain[...])」"
     }
 

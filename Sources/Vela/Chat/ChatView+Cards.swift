@@ -20,7 +20,8 @@ extension ChatView {
                 openCalendar: Self.openCalendarApp,
                 // 开着的全收起来;都收着的全打开
                 toggleDetail: { for message in messages where openTools.contains(message.id) == isOpen { toggleTool(message.id) } },
-                showedAll: { toggleHistory("card-\(first.id)", open: true) }
+                // 只停住列表,不记「点开了一处」:展开之后收不回去,记了就永远等不到「全收起来」
+                showedAll: { scrollScratch.follow.jumpRequested() }
             ), approvals: taskActions.approvals, questions: taskActions.questions) {
                 VStack(alignment: .leading, spacing: ActivityMetrics.rowSpacing) {
                     ForEach(messages) { message in
