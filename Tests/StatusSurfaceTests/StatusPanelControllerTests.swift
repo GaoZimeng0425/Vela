@@ -307,30 +307,32 @@ struct StatusPanelControllerTests {
         #expect(controller.model.form == .approvalCount)
         #expect(controller.model.text == "2 件在等放行:在对话窗口里处理")
         #expect(!controller.model.gateOpen)
-        #expect(!poller.isRunning)
         #expect(factory.panels[0].ignoredMouseEvents.last == true)
     }
 
-    @Test func gatePollsPointerOnlyWhileButtonsShown() {
+    @Test func pollsPointerWhileOnScreenAndCatchesClicksOnlyWithButtons() {
+        let scheduler = ManualScheduler()
         let factory = FakePanelFactory()
         let poller = FakePointerPoller()
-        let controller = makeController(factory: factory, poller: poller)
+        let controller = makeController(scheduler: scheduler, factory: factory, poller: poller)
 
         controller.gateChoices = choices()
         controller.show(.thinking(detail: ""))
-        #expect(!poller.isRunning)
+        #expect(poller.isRunning)
+        #expect(factory.panels[0].ignoredMouseEvents.last == true)
         controller.show(.awaitingApproval(.one(reason: "执行命令?\nls")))
         #expect(poller.isRunning)
         // 卡片位置不知道(假面板没上窗口):按可点处理
         poller.tick()
         #expect(factory.panels[0].ignoredMouseEvents.last == false)
         controller.model.choices?.approve()
-        #expect(!poller.isRunning)
         #expect(factory.panels[0].ignoredMouseEvents.last == true)
 
         controller.show(.awaitingApproval(.one(reason: "执行命令?\nls")))
-        #expect(poller.isRunning)
+        #expect(factory.panels[0].ignoredMouseEvents.last == false)
         controller.show(.idle)
+        scheduler.advance(by: 6)
+        factory.panels[0].completeFades()
         #expect(!poller.isRunning)
     }
 
@@ -360,8 +362,7 @@ struct StatusPanelControllerTests {
         poller.tick()
         #expect(panel.ignoredMouseEvents.last == true)
 
-        controller.model.choices?.deny() // 离开放行形态:停拍、整块穿透
-        #expect(!poller.isRunning)
+        controller.model.choices?.deny() // 离开放行形态:整块穿透
         let afterDeny = panel.ignoredMouseEvents.count
         poller.tick()
         #expect(panel.ignoredMouseEvents.count == afterDeny)

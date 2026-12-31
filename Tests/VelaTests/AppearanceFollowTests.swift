@@ -94,7 +94,7 @@ struct AppearanceFollowTests {
     @Test("放行卡三个按钮的图标:两种外观下都从自己的底上看得出来", arguments: [false, true], [GateCardSize.regular, .compact])
     func gateIconsStandOut(dark: Bool, size: GateCardSize) throws {
         for role in GateButton.Role.allCases {
-            let button = GateButton(role: role, size: size) {}.frame(width: 140, height: 40, alignment: .leading)
+            let button = GateButton(role: role, size: size) {}.fixedSize().frame(width: 140, height: 40, alignment: .leading)
             let icon = try OffscreenInk.of(button.modifier(GlassCard(castsShadow: false)), size: CGSize(width: 140, height: 40), dark: dark,
                                            in: CGRect(x: 10, y: 12, width: 17, height: 16))
             #expect(icon.contrast >= 3, "\(role.title) \(icon.ink) 在 \(icon.background) 上 \(icon.contrast)")

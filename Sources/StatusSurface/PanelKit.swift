@@ -152,6 +152,7 @@ final class RealPanelFactory: PanelMaking {
         panel.hasShadow = false // 阴影由 SwiftUI 玻璃卡自带(卡外留 bleed 出血),避免透明窗口的矩形影子
         panel.ignoresMouseEvents = request.ignoresMouseEvents
         panel.isReleasedWhenClosed = false
+        panel.allowsToolTipsWhenApplicationIsInactive = true // Vela 平时不在前台
         panel.hidesOnDeactivate = false // 借过键盘再还回去算一次「应用退到后台」,卡不能跟着藏起来
         panel.contentView = contentView
         panel.orderOut(nil) // 创建即隐藏;呈现时机由 phase 驱动
@@ -159,9 +160,9 @@ final class RealPanelFactory: PanelMaking {
     }
 }
 
-/// 放行期间定时读指针位置(约 30Hz):窗口不穿透时整块透明出血区都会吃掉点击,
-/// 只能按指针是否在卡片里随时切穿透。不用 mouseMoved 监视:全局监视要辅助功能权限、
-/// 拖拽与按键中途收不全。只在放行形态运行,离开即停。测试注入假件手动走一拍。
+/// 浮窗在屏上时定时读指针位置(约 30Hz):窗口不穿透时整块透明出血区都会吃掉点击,
+/// 只能按指针在哪儿随时切穿透。不用 mouseMoved 监视:全局监视要辅助功能权限、
+/// 拖拽与按键中途收不全。浮窗收起即停。测试注入假件手动走一拍。
 @MainActor
 protocol PointerPolling: AnyObject {
     /// 开始定时回调(已在运行则不重复装)
@@ -214,7 +215,7 @@ final class SelfSizingHostingView<Content: View>: NSHostingView<Content> {
 
 /// 内容容器:宿主 NSHostingView 铺满容器(尺寸=SwiftUI 内容理想尺寸),
 /// 每次布局把窗口吸附到「锚定屏(会话开场时鼠标所在屏)底部中央 + bottomMargin」——高度向上生长,
-/// 水平居中,实现窗口尺寸自适应字幕(工单 I6)。
+/// 水平居中,实现窗口尺寸自适应字幕(工单 I6)。用户拖过的,吸附到他拖到的地方(见 PanelPlace)。
 ///
 /// 宿主不用约束钉四边:那样 Auto Layout 会按宿主固有尺寸自己改窗口,和这里的 setFrame
 /// 两头写窗口尺寸,容器 bounds 与窗口对不上(真机:窗口 52 高、bounds 0 或 236),
@@ -224,6 +225,12 @@ final class PanelContentContainerView: NSView {
     /// 锚定屏的可用区域(nil = 主屏)
     var anchorFrame: NSRect?
     var bottomMargin: CGFloat = 48
+    /// 用户拖到的地方;nil = 底部中央
+    var place: PanelPlace?
+    /// 卡外投影的出血:拖动按卡算,不按窗口算
+    var bleed = EdgeInsets()
+    /// 拖拽图标的位置(宿主坐标)
+    var gripRegion: (@MainActor () -> CGRect)?
     /// 可点区域(宿主坐标:左上原点的矩形 + 圆角);nil = 整个容器都可点。
     /// 放行期间窗口不穿透,卡外透明的出血区不该挡住底下应用的点击
     var hitRegion: (@MainActor () -> (rect: CGRect, cornerRadius: CGFloat)?)?
@@ -250,6 +257,25 @@ final class PanelContentContainerView: NSView {
         guard let window, let region = hitRegion?(), let hosting = subviews.first else { return nil }
         let local = hosting.convert(window.convertPoint(fromScreen: screenPoint), from: nil)
         return Self.card(region).contains(local)
+    }
+
+    /// 屏幕坐标的点是否落在拖拽图标上
+    func gripContains(screenPoint: NSPoint) -> Bool {
+        guard let window, let grip = gripRegion?(), let hosting = subviews.first else { return false }
+        return grip.contains(hosting.convert(window.convertPoint(fromScreen: screenPoint), from: nil))
+    }
+
+    /// 用户把窗口拖到了 `origin`(窗口左下角):记住,卡整张留在屏里
+    func drag(to origin: NSPoint) {
+        guard let window, let screen = anchorFrame else { return }
+        let card = NSRect(origin: NSPoint(x: origin.x + bleed.leading, y: origin.y + bleed.bottom), size: cardSize(window.frame.size))
+        place = PanelPlace(card: card, in: screen)
+        snapWindow(to: window.frame.size)
+        reportCardLayout()
+    }
+
+    private func cardSize(_ window: CGSize) -> CGSize {
+        CGSize(width: window.width - bleed.leading - bleed.trailing, height: window.height - bleed.top - bleed.bottom)
     }
 
     /// 玻璃卡的屏幕矩形(AppKit 底左原点,不含投影的出血);没上窗口或卡位置还没量到 = nil。
@@ -284,7 +310,10 @@ final class PanelContentContainerView: NSView {
         guard let window, size.width > 0, size.height > 0 else { return }
         let screen = anchorFrame ?? PanelRequest.primaryScreen()?.visibleFrame
         var origin = window.frame.origin
-        if let screen {
+        if let screen, let place {
+            let card = place.origin(of: cardSize(size), in: screen)
+            origin = NSPoint(x: card.x - bleed.leading, y: card.y - bleed.bottom)
+        } else if let screen {
             origin.x = screen.midX - size.width / 2
             origin.y = screen.minY + bottomMargin // visibleFrame 底(Dock 之上)
         } else {

@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - 放行卡的按钮
 
-/// 放行卡的一排按钮,几处共用:拒绝、始终允许、允许,从左到右(ADR-0025)。一行放不下就排两行,次序不变,不截字。
+/// 放行卡的一排按钮,几处共用:拒绝、始终允许、允许,从左到右(ADR-0025),等宽、占满整行。
 /// 回车在哪儿都不放行:放行的可能是任意命令,不能当默认按钮(苹果规范 buttons.md › Role),要允许就点。
 /// `shortcuts`:浮窗上 Esc 是拒绝;对话窗口里不挂,两件任务同时等放行时 Esc 给谁说不清
 public struct GateButtons: View {
@@ -23,39 +23,13 @@ public struct GateButtons: View {
     }
 
     public var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: DesignTokens.Spacing.sm) {
-                denyButton
-                if alwaysAllow != nil {
-                    Spacer(minLength: 0)
-                }
-                alwaysButton
-                approveButton
+        FullWidthRow {
+            GateButton(role: .deny, size: size, shortcut: shortcuts ? .cancelAction : nil, action: deny)
+            if let alwaysAllow {
+                GateButton(role: .alwaysAllow, size: size, action: alwaysAllow)
             }
-            VStack(alignment: .trailing, spacing: DesignTokens.Spacing.sm) {
-                HStack(spacing: DesignTokens.Spacing.sm) {
-                    denyButton
-                    Spacer(minLength: 0)
-                    alwaysButton
-                }
-                approveButton
-            }
+            GateButton(role: .approve, size: size, action: approve)
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-    }
-
-    private var denyButton: some View {
-        GateButton(role: .deny, size: size, shortcut: shortcuts ? .cancelAction : nil, action: deny)
-    }
-
-    @ViewBuilder private var alwaysButton: some View {
-        if let alwaysAllow {
-            GateButton(role: .alwaysAllow, size: size, action: alwaysAllow)
-        }
-    }
-
-    private var approveButton: some View {
-        GateButton(role: .approve, size: size, action: approve)
     }
 }
 
@@ -131,7 +105,7 @@ public struct GateButton: View {
                 Image(systemName: role.symbol).foregroundStyle(role.tint)
             }
         }
-        .buttonStyle(GateCapsuleButton(fill: role.fill, size: size))
+        .buttonStyle(GateBlockButton(fill: role.fill, size: size))
         .keyboardShortcut(shortcut)
         .modifier(GateHelp(text: role.help))
     }
@@ -150,8 +124,8 @@ private struct GateHelp: ViewModifier {
     }
 }
 
-/// 胶囊按钮的画法:主色的字 + 淡淡一层底;悬停与按下见 ControlStateBody(DESIGN.md「胶囊按钮」「控件的状态」)
-struct GateCapsuleButton: ButtonStyle {
+/// 卡底按钮的画法:圆角方块,主色的字 + 淡淡一层底,给多宽占多宽;悬停与按下见 ControlStateBody(DESIGN.md「卡底按钮」「控件的状态」)
+struct GateBlockButton: ButtonStyle {
     let fill: Color
     var size: GateCardSize = .regular
 
@@ -162,7 +136,45 @@ struct GateCapsuleButton: ButtonStyle {
                 .frame(height: size.buttonLabelHeight)
                 .foregroundStyle(SurfaceColors.text)
                 .padding(.horizontal, size.buttonHorizontalInset)
-                .padding(.vertical, size.buttonVerticalInset),
-            fill: fill, isPressed: configuration.isPressed)
+                .padding(.vertical, size.buttonVerticalInset)
+                .frame(maxWidth: .infinity),
+            fill: fill, isPressed: configuration.isPressed,
+            shape: AnyShape(RoundedRectangle(cornerRadius: size.buttonRadius, style: .continuous)))
+    }
+}
+
+/// 卡底的一排按钮:每个一样宽,合起来占满整行。按最宽的那个分,一行放不下时最后一个换到下一行、独占一行;次序不变,不截字
+struct FullWidthRow: Layout {
+    private let spacing = DesignTokens.Spacing.sm
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideal = subviews.map { $0.sizeThatFits(.unspecified) }
+        let widest = ideal.map(\.width).max() ?? 0, height = ideal.map(\.height).max() ?? 0
+        let given = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+        let width = max(given ?? oneLine(widest, subviews.count), widest)
+        let rows = CGFloat(rows(subviews.count, widest: widest, in: width).count)
+        return CGSize(width: width, height: rows * height + max(0, rows - 1) * spacing)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let widest = subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        let rows = rows(subviews.count, widest: widest, in: bounds.width)
+        let height = (bounds.height - CGFloat(rows.count - 1) * spacing) / CGFloat(rows.count)
+        for (line, row) in rows.enumerated() {
+            let width = (bounds.width - CGFloat(row.count - 1) * spacing) / CGFloat(row.count)
+            for (column, index) in row.enumerated() {
+                subviews[index].place(at: CGPoint(x: bounds.minX + CGFloat(column) * (width + spacing),
+                                                  y: bounds.minY + CGFloat(line) * (height + spacing)),
+                                      proposal: ProposedViewSize(width: width, height: height))
+            }
+        }
+    }
+
+    private func oneLine(_ widest: CGFloat, _ count: Int) -> CGFloat {
+        CGFloat(count) * widest + CGFloat(max(0, count - 1)) * spacing
+    }
+
+    private func rows(_ count: Int, widest: CGFloat, in width: CGFloat) -> [Range<Int>] {
+        count < 2 || oneLine(widest, count) <= width ? [0..<count] : [0..<(count - 1), (count - 1)..<count]
     }
 }
