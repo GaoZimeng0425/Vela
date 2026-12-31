@@ -130,7 +130,13 @@ struct TodoPanelList: View {
         }
         .scrollFade()
         .frame(minWidth: 300, maxWidth: .infinity, minHeight: 200, maxHeight: .infinity)
-        .overlay { if items.isEmpty { EmptyStateCard(icon: emptyIcon, text: emptyText) } }
+        .overlay {
+            if items.isEmpty {
+                EmptyStateCard(icon: emptyIcon, text: emptyText)
+                    .padding(.horizontal, TodoPanelMetrics.listInset)
+                    .padding(.bottom, TodoPanelMetrics.bottomInset)
+            }
+        }
     }
 
     private var emptyIcon: String {
