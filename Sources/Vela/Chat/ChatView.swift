@@ -142,14 +142,6 @@ struct ChatView: View {
             VStack(spacing: 0) {
                 // 不用 LazyVStack:它靠估值定高,估错了列表会停在一段空白里。只排最近的一段,更早的翻上去再接(见 ChatHistory)
                 VStack(alignment: .leading, spacing: 0) {
-                    if feed.messages.isEmpty {
-                        Text("在下面打字,或按住 Agent 热键说话。\n语音和文字在同一条对话里。")
-                            .font(DesignTokens.Typography.body)
-                            .multilineTextAlignment(.center)
-                            .foregroundStyle(SurfaceColors.secondaryText)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 40 + Self.listSpacing)
-                    }
                     // 按轮排(照 ZCode):一句输入开一轮,过程收在组头下,只留最终回复露在外面
                     ForEach(blocks.dropFirst(historyStart(count: blocks.count)), id: \.id) { block in
                         switch block {
@@ -187,6 +179,13 @@ struct ChatView: View {
         .scrollIndicators(.automatic)
         // 顶栏没有自己的底:消息滚到它下面时自己一路变淡、糊开。顶栏放在过渡的外面,不跟着变淡
         .modifier(BarFade())
+        // 还没有消息:卡片在顶栏与输入卡片之间居中(盖在两个 safeAreaInset 里面)
+        .overlay {
+            if feed.messages.isEmpty {
+                EmptyStateCard(icon: "bubble.left.and.bubble.right",
+                               text: "在下面打字,或按住 Agent 热键说话。\n语音和文字在同一条对话里。")
+            }
+        }
         .safeAreaInset(edge: .top, spacing: 0) { header }
         // 输入卡片浮在列表上:消息照常滚到它下面,隔着卡片的玻璃糊着透上来(见 inputCard)
         .safeAreaInset(edge: .bottom, spacing: 0) { inputCard }

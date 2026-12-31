@@ -75,7 +75,6 @@ struct TaskListPanel: View {
         let groups = TaskPanelLayout.list(Array(feed.tasks.values))
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 8) {
-                if groups.active.isEmpty && groups.finished.isEmpty { TaskPanelEmpty() }
                 ForEach(groups.active, id: \.taskID) { card($0) }
                 if !groups.finished.isEmpty {
                     Text("已结束").font(DesignTokens.Typography.label).foregroundStyle(SurfaceColors.secondaryText).padding(.top, 6)
@@ -87,6 +86,11 @@ struct TaskListPanel: View {
         }
         .scrollFade()
         .frame(minWidth: 300, minHeight: 200)
+        .overlay {
+            if groups.active.isEmpty && groups.finished.isEmpty {
+                EmptyStateCard(icon: "rectangle.stack", text: "还没有任务。主 Agent 派出的活会出现在这里。")
+            }
+        }
     }
 
     private func card(_ entry: ChatFeed.TaskEntry) -> some View {
@@ -240,12 +244,4 @@ struct TaskFloatingPanel: View {
 private final class FollowScratch {
     var follow = ChatScrollFollow()
     var foldCheckPending = false
-}
-
-private struct TaskPanelEmpty: View {
-    var body: some View {
-        Text("还没有任务。主 Agent 派出的活会出现在这里。")
-            .font(DesignTokens.Typography.body).foregroundStyle(SurfaceColors.secondaryText)
-            .frame(maxWidth: .infinity).padding(.top, 30)
-    }
 }

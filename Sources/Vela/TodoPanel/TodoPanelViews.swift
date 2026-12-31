@@ -123,11 +123,6 @@ struct TodoPanelList: View {
         let items = TodoQuery.items(controller.book, view: listView, now: Date(), calendar: .current)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: TodoPanelMetrics.rowSpacing) {
-                if items.isEmpty {
-                    Text(emptyText).font(DesignTokens.Typography.body)
-                        .foregroundStyle(SurfaceColors.secondaryText)
-                        .padding(.top, DesignTokens.Spacing.xl)
-                }
                 ForEach(items, id: \.id) { TodoPanelRow(item: $0, controller: controller) }
             }
             .padding(.horizontal, TodoPanelMetrics.listInset)
@@ -135,6 +130,15 @@ struct TodoPanelList: View {
         }
         .scrollFade()
         .frame(minWidth: 300, minHeight: 200)
+        .overlay { if items.isEmpty { EmptyStateCard(icon: emptyIcon, text: emptyText) } }
+    }
+
+    private var emptyIcon: String {
+        switch listView {
+        case .today: "calendar"
+        case .all: "checklist"
+        case .done: "checkmark.circle"
+        }
     }
 
     /// 空表说这里会出现什么(DESIGN.md「空与错」)
