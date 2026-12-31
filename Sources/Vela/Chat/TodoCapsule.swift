@@ -25,7 +25,7 @@ final class TodoCapsuleOffer {
 
 /// 待办胶囊那一层:浮在输入卡片顶边上方、左缘对齐卡片(「回到最新」在正中,两粒不打架)。
 /// 审批卡或问卡盖着时不出(那时卡片自己隐去,盖着的卡上不放东西);上面放不下(窗口小、卡长)也不出。
-/// 盖在消息列表上、不占它的高;弹窗、拖放提示、看大图这些盖在它上面
+/// 盖在消息列表上,列表末尾替它多留一截(ChatView.listBottomGap);弹窗、拖放提示、看大图这些盖在它上面
 struct TodoCapsuleLayer: View {
     let offer: TodoCapsuleOffer
     /// 输入卡片在窗口里的位置

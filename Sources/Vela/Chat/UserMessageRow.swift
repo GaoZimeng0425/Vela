@@ -84,6 +84,7 @@ struct UserMessageRow: View {
     private var bubble: some View {
         Text(text)
             .font(DesignTokens.Typography.body)
+            .lineSpacing(DesignTokens.Typography.bodySize * ChatStyle.lineSpacing)
             .multilineTextAlignment(.leading) // 气泡靠右,气泡里的字逐行靠左
             .textSelection(.enabled)
             .padding(.horizontal, ChatStyle.bubbleInset)

@@ -8,6 +8,25 @@ import Transcriber
 /// 回复里的块怎么画(markdown 主题 `ChatStyle.replyTheme` 挂的那几个),加气泡的底与进行中的三个点。
 /// 从 ChatView.swift 拆出来的(那个文件过了 500 行,ADR-0059 第二批);主题与输入卡片还在那边
 
+/// 回复里的一段
+struct ReplyParagraph: View {
+    let label: BlockConfiguration.Label
+
+    var body: some View {
+        label
+            .fixedSize(horizontal: false, vertical: true)
+            .relativeLineSpacing(.em(ChatStyle.lineSpacing))
+            .markdownMargin(top: 0, bottom: 16)
+    }
+}
+
+/// 回复里列表的一条:条与条隔得比行与行略开
+struct ReplyListItem: View {
+    let label: BlockConfiguration.Label
+
+    var body: some View { label.markdownMargin(top: .em(0.5)) }
+}
+
 /// 回复里的标题:字重半粗;一、二级下面加一道线。行距与上下留白同 GitHub 主题。
 struct ReplyHeading: View {
     let label: BlockConfiguration.Label
