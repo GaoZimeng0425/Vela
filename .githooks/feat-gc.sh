@@ -12,7 +12,7 @@ cd "$main_wt"
 # 已安装副本过期自检(见 .githooks/freshness.sh)
 if [ -f "$main_wt/.githooks/freshness.sh" ]; then
   . "$main_wt/.githooks/freshness.sh"
-  vela_check_fresh "$main_wt" || exit 1
+  vela_check_fresh "$main_wt" rerun "$@" || exit 1
 fi
 
 if ! git show-ref --verify --quiet refs/heads/develop; then
