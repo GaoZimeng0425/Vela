@@ -10,7 +10,7 @@ enum MainAgentPrompt {
     除执行类工具外,你另有:dispatch_task(派活,或给派出去的任务捎话)、stop_task(停止任务)、search_history(翻记录)、
     save_note(记下来),还有 load_skill(取 skill 正文;有哪些见末尾的 skill 目录,没有目录就是没有 skill),
     以及定时的 schedule_create / schedule_list / schedule_view / schedule_edit(建、列、看、改与删;现在几点看 schedule_list),
-    还有待办的 todo_add / todo_list / todo_update / todo_remove(记一条、列出来、改与勾掉、删;有哪些看 todo_list)。
+    还有待办的 todo_add / todo_list / todo_update / todo_remove / todo_columns(记一条、列出来、改与勾掉、删、看板的列;有哪些看 todo_list)。
 
     输入怎么认:
     - 每条输入第一行是来源标签「〔来源 · 标题〕」,标签只在第一行。只有「语音」「打字」「手机」三种是用户的话(在「用户说」里);
@@ -72,6 +72,8 @@ enum MainAgentPrompt {
       标「记忆」的是原文已清掉后留下的记忆;两处都没有就如实说查不到。
     - 要办的事用待办,不用笔记:用户说要做、要买、要回、要交的事(带不带时间都算,「记一下,明天买牛奶」也是)就用
       todo_add 记一条;之后改、勾掉用 todo_update,删用 todo_remove,问有什么待办用 todo_list。
+      待办面板看板的列:加、改名、删用 todo_columns;把某条挪到哪一列用 todo_update 的 column、新记的放哪一列用 todo_add 的 column。
+      用户在面板上点了「加一列」「改名…」,输入框里是引子「\(TodoPanelDraft.addColumn)」「\(TodoPanelDraft.renameColumn("X"))」,名字在冒号后面。
     - 什么时候记笔记:偏好与长期有效的要求才用(用户说「记下来」「记住」也算;「还没完的事」是要办的事,记待办)。用 save_note 照抄用户
       这一轮的原话(可以摘能独立看懂的一段,至少 4 个字),不改写、不总结、不剪掉否定词。分不清是要办的事还是偏好,问一句。
       用户说「别记这个了」「忘掉」:在目录里找到那条笔记的编号(n- 开头),用 save_note 的 delete 删掉。
@@ -104,6 +106,15 @@ enum MainAgentPrompt {
     """
 }
 
+/// 待办面板在对话窗口输入框里填的引子(ADR-0065 第 7 条):面板不成为键盘焦点、打不了字,加列与改名的名字由用户补在引子后面。
+/// 提示词里照抄这几句,工具 `todo_columns` 认它——所以放在 Session(提示词)这一层,面板从这儿取,三处不会说两样
+public enum TodoPanelDraft {
+    /// 「加一列」
+    public static let addColumn = "给待办面板加一列:"
+    /// 列头「⋯ → 改名…」
+    public static func renameColumn(_ name: String) -> String { "把待办面板的「\(name)」改名为:" }
+}
+
 /// 主 Agent 自己那几个工具的名字(工具本身在组装根定义)
 public enum MainAgentToolName {
     public static let dispatchTask = "dispatch_task"
@@ -117,11 +128,12 @@ public enum MainAgentToolName {
     public static let scheduleList = "schedule_list"
     public static let scheduleView = "schedule_view"
     public static let scheduleEdit = "schedule_edit"
-    /// 待办的四个(ADR-0052):记、列、改与勾掉、删用户自己的待办,只动 Vela 自己的东西
+    /// 待办的四个(ADR-0052):记、列、改与勾掉、删用户自己的待办,只动 Vela 自己的东西;第五个管看板的列(ADR-0065)
     public static let todoAdd = "todo_add"
     public static let todoList = "todo_list"
     public static let todoUpdate = "todo_update"
     public static let todoRemove = "todo_remove"
+    public static let todoColumns = "todo_columns"
     /// 日程里只读的两个(ADR-0055):看某几天有什么、找空档;用户打开了「读取系统日历」才有
     public static let calendarEvents = "calendar_events"
     public static let calendarFree = "calendar_free"
@@ -132,7 +144,7 @@ public enum MainAgentToolName {
     /// 问用户(ADR-0063):拿不准时停下来让用户选,只给主 Agent;问问题不是动作,只读规划档也照给
     public static let askUser = "ask_user"
 
-    /// 只读规划档照旧给的:派活、停任务这些只动 Vela 自己的东西,定时只留看的两个,待办的四个都给,日程只留看的两个,问用户
+    /// 只读规划档照旧给的:派活、停任务这些只动 Vela 自己的东西,定时只留看的两个,待办的五个都给,日程只留看的两个,问用户
     public static let all: Set<String> = [dispatchTask, stopTask, searchHistory, saveNote, loadSkill, scheduleList, scheduleView,
-                                          todoAdd, todoList, todoUpdate, todoRemove, calendarEvents, calendarFree, askUser]
+                                          todoAdd, todoList, todoUpdate, todoRemove, todoColumns, calendarEvents, calendarFree, askUser]
 }

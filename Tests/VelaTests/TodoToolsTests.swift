@@ -81,9 +81,49 @@ struct TodoToolsTests {
         #expect(!today.detail.contains("买牛奶")) // 勾掉的不进「今天」
 
         let done = await run(tool, MainAgentToolName.todoList, ["view": "已完成"])
-        #expect(done.detail.contains("t1 买牛奶 | 明天到期 | 已完成"))
+        #expect(done.detail.contains("t1 买牛奶 | 列:收件箱 | 明天到期 | 已完成")) // 每行带着它在看板的哪一列(ADR-0065)
         let bad = await run(tool, MainAgentToolName.todoList, ["view": "将来"])
         #expect(!bad.ok)
+    }
+
+    @Test("todo_columns:加、改名、删;重名与没有这列回绝;只剩一列删不得;todo_add / todo_update 的 column 认列名(ADR-0065)")
+    func boardColumns() async {
+        let store = InMemoryTodoStore()
+        let tool = tools(store, now: { self.now })
+        // 加:已经有一列叫这个的不加
+        #expect(await run(tool, MainAgentToolName.todoColumns, ["action": "add", "name": "等待"]).detail.contains("已加一列「等待」"))
+        let duplicate = await run(tool, MainAgentToolName.todoColumns, ["action": "add", "name": "进行中"])
+        #expect(!duplicate.ok && duplicate.detail.contains("现在的列:「收件箱」、「进行中」、「等待」"))
+        // 改名:没有这列回绝;与别的列重名不改
+        let missing = await run(tool, MainAgentToolName.todoColumns, ["action": "rename", "column": "没有的", "name": "新名"])
+        #expect(!missing.ok && missing.detail.contains("没有叫「没有的」的列"))
+        let clash = await run(tool, MainAgentToolName.todoColumns, ["action": "rename", "column": "等待", "name": "进行中"])
+        #expect(!clash.ok)
+        let renamed = await run(tool, MainAgentToolName.todoColumns, ["action": "rename", "column": "等待", "name": "等人回"])
+        #expect(renamed.detail.contains("已把「等待」改名为「等人回」"))
+        // 记一条放进「等人回」;没有这列回绝、不记
+        let added = await run(tool, MainAgentToolName.todoAdd, ["title": "回电话", "column": "等人回"])
+        #expect(added.detail.contains("在「等人回」列"))
+        #expect(!(await run(tool, MainAgentToolName.todoAdd, ["title": "不该记", "column": "没有的"]).ok))
+        #expect(store.read().items.count == 1)
+        #expect(store.read().items.first.flatMap(store.read().column(of:))?.name == "等人回")
+        // 挪:todo_update 的 column;清单每行带列
+        let moved = await run(tool, MainAgentToolName.todoUpdate, ["id": "t1", "column": "进行中"])
+        #expect(moved.detail.contains("挪到「进行中」列"))
+        #expect((await run(tool, MainAgentToolName.todoList, [:])).detail.contains("t1 回电话 | 列:进行中"))
+        #expect(!(await run(tool, MainAgentToolName.todoUpdate, ["id": "t1", "column": "没有的"]).ok))
+        // 删列:里面的待办挪到第一列;只剩一列删不得
+        _ = await run(tool, MainAgentToolName.todoUpdate, ["id": "t1", "column": "等人回"])
+        let removed = await run(tool, MainAgentToolName.todoColumns, ["action": "remove", "column": "等人回"])
+        #expect(removed.detail.contains("已删掉列「等人回」,里面 1 条待办挪到了「收件箱」"))
+        #expect(store.read().items.first.flatMap(store.read().column(of:))?.name == "收件箱")
+        _ = await run(tool, MainAgentToolName.todoColumns, ["action": "remove", "column": "进行中"])
+        let last = await run(tool, MainAgentToolName.todoColumns, ["action": "remove", "column": "收件箱"])
+        #expect(!last.ok && last.detail.contains("只剩这一列"))
+        // 来源判定与参数:这一轮没有用户的话,回绝;action 认不出回绝
+        let silent = tools(store, said: false)
+        #expect(!(await run(silent, MainAgentToolName.todoColumns, ["action": "add", "name": "偷加"]).ok))
+        #expect((await run(tool, MainAgentToolName.todoColumns, ["action": "dance"])).detail.contains("action 要是"))
     }
 
     @Test("todo_update:改各字段;done 勾掉与重开;没有这条报「没有待办」")

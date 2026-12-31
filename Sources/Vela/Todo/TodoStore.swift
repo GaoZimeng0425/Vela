@@ -44,15 +44,73 @@ struct TodoItem: Codable, Equatable, Sendable {
     var doToday: Bool
     /// 交给 Vela 的交接(ADR-0056 第 9 条);没交出去为 nil。程序记,不靠模型转述
     var handoff: TodoHandoff?
+    /// 在看板的哪一列(ADR-0065):`TodoColumn.id`。没填、或指到已删的列,算在第一列
+    var columnID: String?
 
     /// 对话里用的短号
     var number: String { "t\(id)" }
     var isDone: Bool { completedAt != nil }
 }
 
+/// 看板的一列(ADR-0065):名字由用户定,顺序就是 `TodoBook.columns` 里的顺序。编号是随机串、不复用——
+/// 删掉的列不回收编号,免得新列接上旧列的条目
+struct TodoColumn: Codable, Equatable, Sendable, Identifiable {
+    /// 看板最后那列虚拟的「已完成」的名字,留作保留名:用户定的列不能叫它(评审建议 1,免得两列同名)
+    static let doneName = "已完成"
+
+    var id: String
+    var name: String
+
+    init(id: String = UUID().uuidString, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
 extension TodoBook {
     /// 没做完的条数(对话窗口输入卡片上方的待办胶囊写它)
     var openCount: Int { items.filter { !$0.isDone }.count }
+
+    // MARK: - 列(ADR-0065;面板与工具共用这一份)
+
+    /// 按名字找列(名字两头的空白不算)
+    func column(named name: String) -> TodoColumn? {
+        columns.first { $0.name == name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
+    /// 一条待办所在的那一列:没填、或指到已删的列,算第一列
+    func column(of item: TodoItem) -> TodoColumn? {
+        item.columnID.flatMap { id in columns.first { $0.id == id } } ?? columns.first
+    }
+
+    /// 加一列,排在最后。名字空的、重名的、叫「已完成」的不加,返回 false
+    @discardableResult
+    mutating func addColumn(named name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != TodoColumn.doneName, column(named: trimmed) == nil else { return false }
+        columns.append(TodoColumn(name: trimmed))
+        return true
+    }
+
+    /// 改列名:名字空的、与别的列重名的、叫「已完成」的不改,返回 false
+    @discardableResult
+    mutating func renameColumn(id: String, to name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != TodoColumn.doneName,
+              !columns.contains(where: { $0.id != id && $0.name == trimmed }),
+              let index = columns.firstIndex(where: { $0.id == id }) else { return false }
+        columns[index].name = trimmed
+        return true
+    }
+
+    /// 删一列:里面的待办挪到第一列(记成「没填列」)。只剩一列不删,返回 false
+    @discardableResult
+    mutating func removeColumn(id: String) -> Bool {
+        guard columns.count > 1, columns.contains(where: { $0.id == id }) else { return false }
+        columns.removeAll { $0.id == id }
+        for index in items.indices where items[index].columnID == id { items[index].columnID = nil }
+        return true
+    }
 
     /// 删掉一条:整条移进 deleted(新删的排前面),编号不复用。没有这条的不动
     mutating func remove(_ id: Int, at time: Date) {
@@ -76,14 +134,39 @@ struct DeletedTodo: Codable, Equatable, Sendable {
     var deletedAt: Date
 }
 
-/// 一份待办账:在的、删掉的、下一条的编号
+/// 一份待办账:列、在的、删掉的、下一条的编号
 struct TodoBook: Codable, Equatable, Sendable {
-    var version = 1
+    /// 账的格式版本:2 起有列(ADR-0065),读 v1 的文件时补默认两列
+    static let currentVersion = 2
+    var version = TodoBook.currentVersion
+    /// 看板的列(ADR-0065),至少一列
+    var columns: [TodoColumn] = TodoBook.defaultColumns
     var items: [TodoItem] = []
     /// 新删的排前面
     var deleted: [DeletedTodo] = []
     /// 下一条的编号(单调发、不复用)
     var nextID: Int = 1
+
+    /// 没自己定过列时的两列:新记的进「收件箱」,在办的挪去「进行中」(与 DSH 的 pending / in_progress 同一个意思)
+    static let defaultColumns = [TodoColumn(name: "收件箱"), TodoColumn(name: "进行中")]
+}
+
+extension TodoBook {
+    private enum CodingKeys: String, CodingKey { case version, columns, items, deleted, nextID }
+
+    /// v1 的账没有列(`columns` 与条目的 `columnID` 都不存在):补默认两列,条目算在第一列(ADR-0065)。
+    /// 其余键照旧必须在(与合成解码一个口径);`version` 只写不读,读进来的都按当前的版本记账(旧代码也从不看它)。
+    /// 编码仍由编译器合成;放在扩展里,成员初始化器(`TodoBook(items:)`)才不会没
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        _ = try container.decodeIfPresent(Int.self, forKey: .version) // 键在、值不对也当坏文件,与别处一致
+        columns = try container.decodeIfPresent([TodoColumn].self, forKey: .columns) ?? []
+        items = try container.decode([TodoItem].self, forKey: .items)
+        deleted = try container.decode([DeletedTodo].self, forKey: .deleted)
+        nextID = try container.decode(Int.self, forKey: .nextID)
+        if columns.isEmpty { columns = Self.defaultColumns }
+        version = Self.currentVersion
+    }
 }
 
 /// 待办的存取入口(ADR-0052 第 1 条):工具在执行器线程跑、面板以后在主线程读,读写都走同一个实现
@@ -129,6 +212,11 @@ final class TodoFileStore: TodoStoring, @unchecked Sendable {
                 var clean = item
                 clean.title = redact(item.title)
                 clean.note = item.note.map(redact)
+                return clean
+            }
+            draft.columns = draft.columns.map { column in // 列名也是用户给的字符串(ADR-0065)
+                var clean = column
+                clean.name = redact(column.name)
                 return clean
             }
             try Self.write(draft, to: url)
