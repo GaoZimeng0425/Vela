@@ -12,13 +12,13 @@ import TestWaits
 @MainActor
 @Suite("Preview 界面预览页", .serialized, .windowTurn, .timeLimit(.minutes(5)))
 struct PreviewSettingsTests {
-    static let sections = ["听写中", "思考中", "待放行", "几件一起等放行", "播报中", "出错",
+    static let sections = ["听写中", "思考中", "待放行", "几件一起等放行", "等你选", "播报中", "出错",
                            "消息气泡", "消息里的附件", "工具步骤", "工具组", "任务卡", "审批卡", "问卡", "输入框", "命令弹窗", "权限档下拉单",
                            "任务小窗", "对话小卡", "指点工具栏",
                            "插件页·空的", "插件页·仓库与状态", "插件页·窄", "插件弹窗·头一次打开", "插件弹窗·平时", "添加仓库弹窗"]
 
     /// 里面有按钮、能点的行的那几节
-    static let sectionsWithButtons = ["待放行", "工具组", "任务卡", "审批卡", "输入框", "命令弹窗", "权限档下拉单", "任务小窗", "指点工具栏"]
+    static let sectionsWithButtons = ["待放行", "等你选", "工具组", "任务卡", "审批卡", "输入框", "命令弹窗", "权限档下拉单", "任务小窗", "指点工具栏"]
 
     /// 遮挡状态由测试说了算的窗
     private final class StagedWindow: NSWindow {
