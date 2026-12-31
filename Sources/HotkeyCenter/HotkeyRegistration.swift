@@ -9,8 +9,9 @@ extension KeyboardShortcuts.Name {
     static let velaSessionEscape = Self("velaSessionEscape", initial: .init(.escape))
     /// 对话窗口开 / 关(ADR-0021):按下即切换,不走按住判定;同样不设初始组合
     public static let velaChatWindow = Self("velaChatWindow")
-    /// 待办面板开 / 关(ADR-0056 第 3 条):按下即开关;不设默认组合(没存过设置不自动生效)
-    public static let velaTodoPanel = Self("velaTodoPanel")
+    /// 待办面板开 / 关(ADR-0056 第 3 条):按下即开关。默认 ⌃⌥T(2026-12-31 用户要求有快捷键打开;原先与对话窗口一样不设):
+    /// 走库的 `initial:`,只在没存过时写一次,用户在设置里清掉就不会回来;撞上用户亲手录过的键时让路(`TodoPanelHotkey.onToggle`)
+    public static let velaTodoPanel = Self("velaTodoPanel", initial: TodoPanelHotkey.defaultShortcut)
 }
 
 extension HotkeyAction {
@@ -60,6 +61,9 @@ public enum ChatWindowHotkey {
 /// 待办面板热键的显示名与冲突校验(ADR-0056 第 3 条;与三个主热键、对话窗口热键互不重复)。
 public enum TodoPanelHotkey {
     public static let displayName = "待办面板"
+    /// 开箱即用的默认组合:⌃⌥ 加 T(Todo)。不碰 ⌘——⌘⌥T 在不少应用里是「显示 / 隐藏工具栏」;⌃⌥ 与指点的工具键同一族。
+    /// ADR-0012 说主热键不设默认,是怕抢走别的软件的键;这一粒是 2026-12-31 用户明确要「有快捷键打开」,所以给,且撞了会让路
+    public static let defaultShortcut = KeyboardShortcuts.Shortcut(.t, modifiers: [.control, .option])
 
     /// 热键松开时调用 `action`(开关待办面板)。
     @MainActor
@@ -67,6 +71,18 @@ public enum TodoPanelHotkey {
         KeyboardShortcuts.onKeyUp(for: .velaTodoPanel) {
             MainActor.assumeIsolated { action() }
         }
+        yieldDefaultIfTaken()
+    }
+
+    /// 默认组合撞上了用户早就录好的键(升级前对话窗口键恰好录成 ⌃⌥T、某个主热键或亲手录的工具键是它):默认让路,
+    /// 要用户自己录。只看还是默认那个的待办面板键,用户自己录的不动(录制控件本来就拒绝与别的键重复)。
+    /// 让过一次库就记下「已关」(`initial:` 只在没存过时写),重启不会回来
+    @MainActor
+    static func yieldDefaultIfTaken() {
+        guard let current = KeyboardShortcuts.getShortcut(for: .velaTodoPanel), current == defaultShortcut,
+              conflictName(with: current) != nil || PointingToolKeys.recordedToolKey(with: current) != nil
+        else { return }
+        KeyboardShortcuts.setShortcut(nil, for: .velaTodoPanel)
     }
 
     /// `candidate` 已是某个主热键、或对话窗口热键的组合 → 返回那个热键的名字。

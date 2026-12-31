@@ -96,6 +96,14 @@ extension ChatView {
         }
     }
 
+    /// 待办胶囊那一层(输入卡片顶边上方、左缘对齐;没接线就不出)
+    @ViewBuilder
+    func todoCapsuleLayer(_ card: Anchor<CGRect>?) -> some View {
+        if let todoCapsule {
+            TodoCapsuleLayer(offer: todoCapsule, card: card, coverOverhang: coverOverhang, listHeight: listHeight)
+        }
+    }
+
     /// 列表的几何变了一拍:谁动的、该不该补由 ChatScrollFollow.geometryChanged 定,这里只照做
     func geometryChanged(from old: ScrollGeometry, to new: ScrollGeometry, proxy: ScrollViewProxy) {
         if listHeight != new.containerSize.height { listHeight = new.containerSize.height }

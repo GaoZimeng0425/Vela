@@ -45,7 +45,7 @@ struct HotkeySettingsPage: View {
             } header: {
                 Text("待办面板")
             } footer: {
-                SectionFooter("按一下打开待办面板,再按一下收起。不设默认组合,录了才生效。")
+                SectionFooter("按一下打开待办面板,再按一下收起。默认 ⌃⌥T,可以改成别的组合;清掉就没有热键,走菜单或对话窗口输入框上方的待办胶囊。")
             }
             Section {
                 thresholdSlider
