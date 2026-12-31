@@ -14,7 +14,7 @@ import SessionCore
 //
 // 没跑就被拦下的调用,结果以「未执行」开头:循环拦的自己这么写,挂钩拦的、放行规则拒的在这里补上,界面靠它与失败分开。
 //
-// 键名 "chat",stateVersion 6(2026-12-30 行记下打断与工具行的耗时、一轮的合计挂到最后一条回复行上,ADR-0059 第二批;
+// 键名 "chat",stateVersion 7(2026-12-31 一轮的合计多记最后一次调用的输入;2026-12-30 行记下打断与工具行的耗时、一轮的合计挂到最后一条回复行上,ADR-0059 第二批;
 // 2026-12-23 工具行的一句话换了取法,2026-12-24 被拦下的结果补「未执行」、行记下时刻;旧缓存作废、从日志重折)。
 // 带视图(进投影缓存与变更通知),不进摘要(ADR-0033 第 11.9 节)。
 
@@ -53,6 +53,8 @@ public struct ChatRow: Sendable, Equatable, Codable {
 public struct TurnSummary: Sendable, Equatable, Codable {
     /// 几次模型调用加起来的用量;有一次没回报就是 nil(合计会少算,少算的数不如不给)
     public var usage: AgentCore.TokenUsage?
+    /// 最后一次调用的输入:每次调用都把整段对话重发一遍,所以占了多少上下文只看它,不看合计;那次没回报是 nil
+    public var contextInput: Int?
     /// 模型调用了几次(出了消息的与没出的都算)
     public var calls: Int
     /// 其中没产出消息的尝试(失败后重试的那些)
@@ -72,6 +74,8 @@ struct ChatOpenTurn: Sendable, Equatable, Codable {
     /// `unreported` 记有几条回复没带用量
     var usage: AgentCore.TokenUsage?
     var unreported = 0
+    /// 最后一次调用的输入;那次没回报是 nil
+    var contextInput: Int?
     var calls = 0
     var retries = 0
     var model: String?
@@ -83,6 +87,7 @@ struct ChatOpenTurn: Sendable, Equatable, Codable {
     mutating func record(usage: AgentCore.TokenUsage?, model: String, effort: String?, replyRowID: Int?) {
         calls += 1
         if let usage { self.usage = self.usage.map { $0 + usage } ?? usage } else { unreported += 1 }
+        contextInput = usage?.input
         self.model = model
         self.effort = effort
         if let replyRowID { lastReplyRowID = replyRowID }
@@ -90,7 +95,7 @@ struct ChatOpenTurn: Sendable, Equatable, Codable {
 
     /// 关轮时结账
     func summary(endedAt: Int64?) -> TurnSummary {
-        TurnSummary(usage: unreported == 0 ? usage : nil, calls: calls, retries: retries,
+        TurnSummary(usage: unreported == 0 ? usage : nil, contextInput: contextInput, calls: calls, retries: retries,
                     durationMs: Self.duration(from: startedAt, to: endedAt), model: model, effort: effort)
     }
 
@@ -165,7 +170,7 @@ public struct ChatView: Sendable, Equatable, Codable {
 /// `chat` 投影:把消息事件与收件口的改动折成消息列表的行
 public struct ChatProjection: SessionProjectionWiring {
     public static let key = "chat"
-    public static let stateVersion = 6
+    public static let stateVersion = 7
     /// 插件动作「做成了」那一条话的开头(Vela 的 `PluginOutcome` 照它写)
     public static let pluginResultPrefix = "〔插件结果〕"
     /// 给 agent 的插件清单的开头(Vela 的 `PluginRoster` 照它写);列表里不出行
