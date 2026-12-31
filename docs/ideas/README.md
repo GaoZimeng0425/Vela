@@ -20,5 +20,5 @@
 | 第 3 节「日程与提醒」 | ADR-0055 附录 |
 | 第 5 节旧计划、第 6 节明确不做 | `not-doing.md` |
 | 第 7 节竞品 | `docs/research/competitors-2026-10.md` |
-| 第 8 节用量 | `usage-visibility.md` |
+| 第 8 节用量 | ADR-0071;其余定了不做,见它的「清单里其余几项」 |
 | 第 9 节工具卡 | `tool-cards.md` |
