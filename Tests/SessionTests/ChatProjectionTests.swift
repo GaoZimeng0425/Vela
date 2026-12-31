@@ -401,6 +401,7 @@ struct ChatProjectionTests {
         #expect(last.kind == .assistant("完成"))
         let summary = try #require(last.turn)
         #expect(summary.usage == TokenUsage(input: 3000, output: 20, cachedInput: 100, reasoningOutput: 0, total: 3020))
+        #expect(summary.contextInput == 2000) // 占上下文多少只看最后一次调用,不是合计
         #expect(summary.calls == 2)
         #expect(summary.retries == 1)
         #expect(summary.model == "m")
