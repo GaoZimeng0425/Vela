@@ -328,19 +328,23 @@ struct ChatView: View {
         }
     }
 
-    /// 一段过程:连着的工具调用合成一组(点开才见每一行),其余各占一行。`openEnd`:这一段还会接着长,末尾那组没闭合
+    /// 一段过程:连着的工具调用合成一组(点开才见每一行),其余各占一行。新的一条消息拉开,工具行跟着它上面那条、近一些。`openEnd`:这一段还会接着长,末尾那组没闭合
     @ViewBuilder
     private func historyChunk(_ messages: [ChatFeed.Message], openEnd: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(ChatToolGroups.items(in: messages, openEnd: openEnd), id: \.id) { item in
-                switch item {
-                case .row(let message):
-                    row(message)
-                case .group(let messages, _, let closed):
-                    ToolGroup(messages: messages, closed: closed, open: openGroups.contains(messages[0].id)) {
-                        toggleGroup(messages[0].id)
-                    } row: { message in row(message) }
+        let items = ChatToolGroups.items(in: messages, openEnd: openEnd)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                Group {
+                    switch item {
+                    case .row(let message):
+                        row(message)
+                    case .group(let messages, _, let closed):
+                        ToolGroup(messages: messages, closed: closed, open: openGroups.contains(messages[0].id)) {
+                            toggleGroup(messages[0].id)
+                        } row: { message in row(message) }
+                    }
                 }
+                .padding(.top, index == 0 ? 0 : item.isTool ? DesignTokens.Spacing.md : Self.turnSpacing)
             }
         }
     }
@@ -364,9 +368,9 @@ struct ChatView: View {
     /// 图标按钮(置顶)的点击区(DESIGN.md「图标按钮」:28pt)
     private static let iconButtonHit: CGFloat = 28
 
-    /// 轮与轮之间隔开多少;一轮里面,行与行隔开多少。轮与轮拉得更开,一眼分得出哪几行是一起的
-    private static let listSpacing = DesignTokens.Spacing.xxl
-    private static let turnSpacing = DesignTokens.Spacing.lg
+    /// 轮与轮之间隔开多少;一轮里面,消息与消息隔开多少。都要比一条回复里段与段的空(16)大,才看得出是两条消息
+    private static let listSpacing = DesignTokens.Spacing.xxl + DesignTokens.Spacing.lg
+    private static let turnSpacing = DesignTokens.Spacing.xxl
     /// 列表左右的空:正文左缘与输入卡片里的字对齐,也给左边的指示条让开
     private static let listSideInset = ChatStyle.composerMargin + ChatStyle.composerInset
     /// 滚到底时,最后一条消息与输入卡片之间留的空(DESIGN.md「卡的留白」:窗口级大卡的列表底)
