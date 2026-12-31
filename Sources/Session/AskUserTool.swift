@@ -6,7 +6,7 @@ import Foundation
 /// 不过放行链(问问题不是动作,三档权限都能用),只给主 Agent——干活 Agent 没人答。
 /// 话先到、调用后到的照放行卡的规矩让路(`yields`),不挂卡、按未执行回给模型让它先读新话(ADR-0060)。
 /// 用户跳过、到点没答都不算同意,如实回给模型,让它按自己的假设往下做并说明。
-/// 调用时状态浮窗出一句「想问你:…」(声明在工具目录上,ADR-0062)
+/// 对话窗口与状态浮窗同时出卡(ADR-0070),不声明 toast
 @MainActor
 public final class AskUserTool: ToolExecuting {
     /// 挂卡之前问一句此刻该不该让开(用户有话在等着读);组装根接运行器的
@@ -112,5 +112,5 @@ public final class AskUserTool: ToolExecuting {
         ToolParam(type: "string", name: "header", description: "小标题,两三个字", required: false),
         ToolParam(type: "string", name: "detail", description: "补充说明(背景、取舍)", required: false),
         ToolParam(type: "number", name: "timeout_seconds", description: "最多等多少秒;不填用默认", required: false),
-    ], needsFreshObservation: false, toast: "想问你:{question}")
+    ], needsFreshObservation: false)
 }

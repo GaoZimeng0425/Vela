@@ -231,6 +231,9 @@ final class HiddenPanelFactory: PanelMaking {
         func show() { isVisible = true }
         func setIgnoresMouseEvents(_ ignores: Bool) {}
         func orderOut() { isVisible = false }
+        var onKeyboardLost: (@MainActor () -> Void)?
+        func borrowKeyboard() {}
+        func returnKeyboard() {}
         func fadeOut(duration: TimeInterval, then completion: @escaping @MainActor @Sendable () -> Void) {}
     }
 }

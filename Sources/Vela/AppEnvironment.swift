@@ -482,8 +482,8 @@ final class AppEnvironment: ObservableObject {
         turnClocks.observe(chatFeed)
         self.turnClocks = turnClocks
         let approvals = TaskCardApprover(status: statusArbiter.presenter(for: .approval)) // 放行挂任务卡;恰好一件在等时浮窗也出按钮
-        // 问人中心(ADR-0063):主 Agent 拿不准时问卡盖住输入卡片,等 30 分钟(与放行同一时限);手机答题以后再接
-        let questions = QuestionCenter()
+        // 问人中心(ADR-0063):主 Agent 拿不准时问卡盖住输入卡片、同时出在浮窗上,等 30 分钟(与放行同一时限);手机答题以后再接
+        let questions = QuestionCenter(status: statusArbiter.presenter(for: .question))
         let askUser = AskUserTool(center: questions)
         // 手机遥控的放行服务(ADR-0036 第 3.5 节):挂出的卡经放行器的 onPending / onSettled 推给各台手机,回答按请求编号、先到者生效
         let phoneApprovals = PhoneApprovalSource.wired(approvals: approvals, ledger: taskBoard)
@@ -679,6 +679,7 @@ final class AppEnvironment: ObservableObject {
         // 选择器的悬停读链(ADR-0050):悬停高亮与滚轮换层级画在覆盖窗上,链去 AXSnapshotter 现读
         pointingSurface.hoverProbe = { [snapshotter] point in snapshotter.probeChain(at: point) }
         self.pointingSurface = pointingSurface
+        livePanel?.onWritingChanged = { $0 ? SessionEscape.beginYield() : SessionEscape.endYield() }
         livePanel?.onCardLayout = { [pointingSurface] card, visible in
             pointingSurface.layout(beside: card, in: visible, from: .statusPanel)
         }

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// 浮窗内容模型(单窗多态,CONTEXT.md「状态浮窗」全集:
-/// 听写中 / 思考中 / 待放行(一件出放行卡,几件只写件数) / 播报中 / 出错)。
+/// 听写中 / 思考中 / 待放行(一件出放行卡,几件只写件数) / 等你答 / 播报中 / 出错)。
 /// 宽度稳定策略在这层闭环:实测宽度 → WidthStabilizer → stableMinWidth。
 @MainActor @Observable
 final class CaptionModel {
@@ -12,6 +12,8 @@ final class CaptionModel {
         case approvalCard
         /// 几件一起等:只写件数
         case approvalCount
+        /// 问卡:能选、能写、能跳过
+        case question
         case speaking
         case error
         case notice
@@ -21,7 +23,7 @@ final class CaptionModel {
     private(set) var text: String = ""
     /// Agent 会话里用户这句话(松手后常驻顶部;听写形态不显示,字幕本身就是它)
     var heard: String?
-    /// 放行卡在等一个回答:按钮管用、接鼠标。答过之后卡还画着(正在淡出),按钮已经不管用了
+    /// 放行卡或问卡在等一个回答:按钮管用、接鼠标。答过之后卡还画着(正在淡出),按钮已经不管用了
     var gateOpen = false {
         // 卡片形状要变:旧位置作废,新位置量到之前整块可点(不至于按钮点不到)
         didSet { if oldValue != gateOpen { cardFrame = .zero } }
@@ -32,6 +34,14 @@ final class CaptionModel {
         // 多了、少了范围说明或按钮:卡片形状要变,旧位置作废,新位置量到之前整块可点
         didSet { if oldValue?.shape != choices?.shape { cardFrame = .zero } }
     }
+
+    /// 问卡的内容与回调(形态是 `.question` 时才画)
+    var question: QuestionCard?
+    /// 用户点了问卡的输入行,浮窗正借着键盘
+    var isWriting = false
+    /// 点了输入行、按 Esc 离开它:键盘借还由控制器做(样例没有窗口,点了没反应)
+    @ObservationIgnored var beginWriting: @MainActor () -> Void = {}
+    @ObservationIgnored var endWriting: @MainActor () -> Void = {}
 
     /// 浮窗此刻在不在屏上(呈现时置真、淡没藏起后置假):藏起来的窗口里循环动画照样每帧重排,
     /// 不停下来 Vela 闲着也占一成多 CPU
@@ -60,6 +70,9 @@ final class CaptionModel {
         case .thinking(let detail): (form, text) = (.thinking, detail.isEmpty ? "思考中…" : detail)
         case .awaitingApproval(.one(let reason)): (form, text) = (.approvalCard, reason)
         case .awaitingApproval(.several(let count)): (form, text) = (.approvalCount, "\(count) 件在等放行:在对话窗口里处理")
+        case .awaitingAnswer(let card):
+            (form, text) = (.question, card.question)
+            question = card
         case .speaking(let words): (form, text) = (.speaking, words)
         case .error(let message): (form, text) = (.error, message)
         case .notice(let message): (form, text) = (.notice, message)
@@ -88,6 +101,7 @@ final class CaptionModel {
     func endSession() {
         beginSession()
         choices = nil
+        question = nil
     }
 }
 
@@ -126,13 +140,16 @@ struct CaptionSurfaceView: View {
             }
             if model.form == .approvalCard {
                 GateCard(model: model, shortcuts: shortcuts)
+            } else if model.form == .question, let card = model.question {
+                FloatingQuestion(card: card, writing: QuestionWriting(isOn: model.isWriting, begin: { model.beginWriting() }, end: { model.endWriting() }))
+                    .id(card.id)
             } else {
                 bubbleContent
             }
         }
         .modifier(WrapWithin(maxWidth: wrapMax))
         .padding(.horizontal, Self.innerPad)
-        .padding(.vertical, model.form == .approvalCard ? 14 : 15)
+        .padding(.vertical, [.approvalCard, .question].contains(model.form) ? 14 : 15)
         // 放行卡与其余形态是同一种玻璃:要你确认靠琥珀色的「待放行」徽标与那排按钮,不靠换底色(ADR-0027)。
         // 圆角与 StatusPanelController 给容器划的点击区域是同一个令牌,改一起改
         .modifier(GlassCard(radius: DesignTokens.Radius.xl))
@@ -202,6 +219,8 @@ private struct StateIcon: View {
                 .font(DesignTokens.Typography.iconMd)
                 .frame(width: 26, height: 18)
                 .foregroundStyle(SurfaceColors.amber)
+        case .question: // 问卡自己有徽标,走不到这里
+            EmptyView()
         case .speaking:
             Image(systemName: "speaker.wave.2.fill")
                 .font(DesignTokens.Typography.iconMd)
@@ -232,7 +251,7 @@ private struct GateCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: GateCardSize.regular.rowSpacing) {
-            pendingBadge
+            WaitingBadge(title: "待放行", symbol: "hand.raised.fill")
             GateReasonText(GateReason(model.text))
             Rectangle()
                 .fill(SurfaceColors.edge)
@@ -247,19 +266,6 @@ private struct GateCard: View {
                 approve: { choices?.approve() })
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var pendingBadge: some View {
-        Label {
-            Text("待放行").foregroundStyle(SurfaceColors.text)
-        } icon: {
-            Image(systemName: "hand.raised.fill").foregroundStyle(SurfaceColors.amber)
-        }
-        .font(DesignTokens.Typography.label)
-        .frame(height: 15) // 定高,理由同按钮
-        .padding(.horizontal, 9)
-        .padding(.vertical, 3)
-        .background(Capsule().fill(SurfaceColors.amberTint))
     }
 }
 

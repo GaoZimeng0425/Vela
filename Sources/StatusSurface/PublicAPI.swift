@@ -6,6 +6,8 @@ public enum SessionPhase: Sendable, Equatable {
     case thinking(detail: String)
     /// 在等人放行
     case awaitingApproval(ApprovalWait)
+    /// 问用户的卡挂着,答了、跳过、到点才收(ADR-0070)
+    case awaitingAnswer(QuestionCard)
     /// 播报中(TTS 正在念/文字常驻展示)
     case speaking(text: String)
     case error(String)
@@ -49,7 +51,7 @@ public struct GateChoices: Sendable {
 
 @MainActor
 public protocol StatusPresenting: AnyObject {
-    /// 驱动浮窗形态;idle 触发 5s 淡出,放行答完的 idle 立刻淡出
+    /// 驱动浮窗形态;idle 触发 5s 淡出,放行、问卡答完的 idle 立刻淡出
     func show(_ phase: SessionPhase)
     /// 放行卡上的几项(nil = 清除按钮态):放行中心在 `awaitingApproval(.one)` 之前设好,
     /// awaitingApproval(.one) 期间由 StatusPanelController 调用

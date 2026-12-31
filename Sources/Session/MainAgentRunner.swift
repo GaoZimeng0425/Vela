@@ -867,14 +867,12 @@ public final class MainAgentRunner {
         present(.idle)
     }
 
-    /// 问卡挂出来了(ADR-0063):语音开的轮把问句念一次——人不在屏幕前也听得到;念完回到「等你回答」的样子。
+    /// 问卡挂出来了(ADR-0063):语音开的轮把问句念一次——人不在屏幕前也听得到。浮窗上一直是那张卡,不换成「播报中」(ADR-0070)。
     /// 组装根把问人中心的挂出接到这里。不等念完:卡已经在了,用户随时能答
     public func questionAsked(_ card: QuestionCenter.Pending) {
         guard turnSpeaks else { return }
         Task { @MainActor in
-            status.show(.speaking(text: card.asking.question))
             await tts.speak(card.asking.question.replacingOccurrences(of: "\n", with: "。"))
-            status.show(.thinking(detail: "等你回答"))
         }
     }
 

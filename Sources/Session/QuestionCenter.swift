@@ -1,8 +1,9 @@
 import Combine
 import Foundation
+import StatusSurface
 
 /// 问人中心(ADR-0063):主 Agent 拿不准时停下来让用户选。形状照放行中心(`TaskCardApprover`):
-/// 一次只挂一张卡,盖在对话窗口的输入卡片上(与审批卡同一个位置,先审批后问卡);按请求编号寻址,给以后手机答留口;
+/// 一次只挂一张卡,盖在对话窗口的输入卡片上(与审批卡同一个位置,先审批后问卡),同时出在状态浮窗上(ADR-0070),先答的那处算数;按请求编号寻址,给以后手机答留口;
 /// 等一个时限(取放行的默认值 30 分钟),到点按「没答」收,不算同意;运行被停止时立即收,不白挂。
 /// 卡只能按掉(ADR-0060 同一条规矩):答卡只有卡上的按钮与选项,卡挂着时来的话攒着、答完才读。
 /// 用户跳过与到点没答都如实回给模型,让它按自己的假设往下做并说明
@@ -70,6 +71,7 @@ public final class QuestionCenter: ObservableObject {
 
     /// 默认等多久没人答就收
     public let timeout: Duration
+    private let status: (any StatusPresenting)?
     private let now: @Sendable () -> Date
     private let makeRequestID: () -> String
     /// 等过时限(单测换成由测试说到点)
@@ -77,12 +79,13 @@ public final class QuestionCenter: ObservableObject {
     private var waiter: (Pending, CheckedContinuation<Answer, any Error>)?
     private var timer: Task<Void, Never>?
 
-    /// timeout:默认等多久。now:现在几点。makeRequestID:编号怎么生成(缺省 UUID 小写)。sleep:怎么等过时限(单测不看墙钟)
-    public init(timeout: Duration = .seconds(1_800),
+    /// timeout:默认等多久。status:给了就让浮窗也出这张卡。now:现在几点。makeRequestID:编号怎么生成(缺省 UUID 小写)。sleep:怎么等过时限(单测不看墙钟)
+    public init(timeout: Duration = .seconds(1_800), status: (any StatusPresenting)? = nil,
                 now: @escaping @Sendable () -> Date = { Date() },
                 makeRequestID: @escaping @MainActor () -> String = { UUID().uuidString.lowercased() },
                 sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.timeout = timeout
+        self.status = status
         self.now = now
         self.makeRequestID = makeRequestID
         self.sleep = sleep
@@ -112,6 +115,7 @@ public final class QuestionCenter: ObservableObject {
                                    deadline: now().addingTimeInterval(limit / .seconds(1)))
                 waiter = (card, continuation)
                 pending = card
+                status?.show(.awaitingAnswer(self.card(for: card)))
                 let token = card.requestID
                 timer = Task { [weak self, sleep] in
                     try? await sleep(limit)
@@ -123,6 +127,16 @@ public final class QuestionCenter: ObservableObject {
         } onCancel: {
             Task { @MainActor [weak self] in self?.settle(nil) }
         }
+    }
+
+    /// 给界面画的那张:每次给的草稿是新的一份,一处拿一张
+    public func card(for pending: Pending) -> QuestionCard {
+        let (id, asking) = (pending.requestID, pending.asking)
+        return QuestionCard(id: id, question: asking.question, detail: asking.detail, header: asking.header,
+                            options: asking.options.map { .init(label: $0.label, note: $0.description) },
+                            multiple: asking.multiple, recommended: asking.recommended,
+                            answer: { [weak self] in self?.answer(requestID: id, selected: $0, custom: $1) },
+                            skip: { [weak self] in self?.skip(requestID: id) })
     }
 
     /// 答了(Mac 的卡、以后手机上的卡都走这一个口,先到者生效):编号不认识或已结束返回 false
@@ -149,6 +163,7 @@ public final class QuestionCenter: ObservableObject {
         guard let (card, continuation) = waiter else { return }
         waiter = nil
         pending = nil
+        status?.show(.idle)
         timer?.cancel()
         timer = nil
         if let answer {
