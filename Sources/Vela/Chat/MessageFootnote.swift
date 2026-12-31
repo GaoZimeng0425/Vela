@@ -105,6 +105,9 @@ struct FootnoteDot: View {
 }
 
 extension View {
+    /// 叠在附注那一行旁边的动作:高按那一行算,与它竖向居中;20 点的按钮上下超出的不进布局,出与不出相邻的内容不动
+    func besideFootnote(height: CGFloat) -> some View { frame(height: height) }
+
     /// 消息的附注(时间、来源、标记)一个字号、一个灰,不折行
     func footnoteStyle() -> some View {
         font(DesignTokens.Typography.caption).foregroundStyle(SurfaceColors.secondaryText).lineLimit(1).fixedSize()

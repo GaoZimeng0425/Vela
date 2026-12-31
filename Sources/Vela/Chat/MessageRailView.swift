@@ -60,9 +60,11 @@ private struct MessageRailColumn: View {
         .overlay(RailWheel(glide: glide))
         .overlay(alignment: .topLeading) {
             if let shown {
+                // 高算 0:浮层自己的竖向中线落在这一条上。不用 alignmentGuide:在这儿不生效,浮层会贴在整列的左上角、盖住横线
                 preview(marks[shown].summary)
-                    .alignmentGuide(.top) { $0.height / 2 - layout.pitch * (CGFloat(shown - layout.range.lowerBound) + 0.5) }
-                    .alignmentGuide(.leading) { _ in -(MessageRail.width + DesignTokens.Spacing.xs) }
+                    .frame(height: 0)
+                    .offset(x: MessageRail.width + DesignTokens.Spacing.xs,
+                            y: layout.pitch * (CGFloat(shown - layout.range.lowerBound) + 0.5))
             }
         }
         .accessibilityElement(children: .contain)
