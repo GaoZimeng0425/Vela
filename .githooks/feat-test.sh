@@ -7,8 +7,8 @@
 #   git feat-test --all    全部跑(也可以 VELA_FULL_TESTS=1 git feat-done <name>)
 # 门禁另传 --worktree <路径> --base <提交>。改动 = 相对 base(默认与 develop 的分叉点),连同没提交的。
 #
-# 怎么找:见 affected-tests.py 文件头。找不准就全部跑,并说明为什么:动了 Package.swift 一类
-# 影响全局的文件、编译索引缺失或比源码旧、Xcode 里要用的零件找不到、挑出来的一条都对不上。
+# 怎么找:见 affected-tests.py 文件头。找不准就全部跑,并说明为什么:动了 Package.resolved(依赖版本变了)、
+# 编译索引缺失或比源码旧、Xcode 里要用的零件找不到、挑出来的一条都对不上。动 Package.swift 不算,改动不牵连任何测试时不跑。
 #
 # 为什么不用 swift test --filter:它每次都要重读全部依赖的配置、挨个启动二十多个测试模块,
 # 一条测试不跑也要十几秒(2026-12-24 实测 12~26 秒);直接启动挑中的那几个只要零点几秒。
@@ -78,6 +78,13 @@ vela_limit "$limit" "swift build(含测试)" swift build --build-tests --quiet |
 
 vela_limit 120 "找牵连到的测试" /usr/bin/python3 -I "$dir/affected-tests.py" "$wt" "$base" "$tmp/chosen" "$tmp/changed" 2>"$tmp/why" ||
   run_all "$(tail -n 1 "$tmp/why")"
+# 确实不牵连任何测试(比如只改了 Package.swift 的一条设置):不跑。和下面「挑出来一条都对不上」的全部跑不是一回事
+if [ ! -s "$tmp/chosen" ] && grep -q '^改动不牵连任何测试$' "$tmp/why"; then
+  echo "🧪 改动不牵连任何测试,不跑"
+  [ "$mode" != list ] || exit 0
+  note "改动不牵连任何测试,不跑"
+  exit 0
+fi
 
 developer=$(xcode-select -p)
 helper="$developer/Toolchains/XcodeDefault.xctoolchain/usr/libexec/swift/pm/swiftpm-testing-helper"

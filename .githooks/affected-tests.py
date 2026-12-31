@@ -9,7 +9,7 @@
 输出一行一批,制表符分开三列:
   testing  模块名  过滤用的正则(对着「模块.套件/测试()」匹配)
   xctest   模块名  XCTest 的类名,逗号隔开(老写法只认到类)
-退出码:0 = 写好了;3 = 该全部跑(原因在标准错误);其他 = 出错,调用方同样全部跑。
+退出码:0 = 写好了(标准错误写一行「改动不牵连任何测试」时输出为空,调用方不跑);3 = 该全部跑(原因在标准错误);其他 = 出错,调用方同样全部跑。
 只用系统自带的 python3(3.9)与 Xcode 自带的 libIndexStore,不装任何东西。跑完即止,时限由调用方套。
 
 调用关系里看不出来的几种:
@@ -24,7 +24,8 @@
   只看得见这份文件的才算(private 的只有这份文件里的);经协议调用的,走到那个方法、又用到这个类型才算;写在声明上面的标注、多行的 @Test 参数表,算到下面那个声明;
 - 给系统类型加的实现:看不出谁用了这个系统类型,走到协议那个方法的都算;没有任何地方直接用到的,全部跑;
 - 自己写的全局函数与系统的同名(比如 min),删掉后调用会悄悄换到系统的:看不出来,不会因此挑中;
-- 影响全局的文件(Package.swift 等)、索引缺失或比源码旧:全部跑。
+- 影响全局的文件、索引缺失或比源码旧:全部跑。影响全局的文件只有 Package.resolved(依赖解析到的版本变了);
+  Package.swift 不算,清单写错了编译自己会红,新加进来的代码照常按调用关系挑。
 """
 import collections
 import os
@@ -37,8 +38,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from swift_graph import TYPES, Graph  # noqa: E402
 from swift_index import RunAll, read_index  # noqa: E402
 
-# 改了就全部跑:依赖、模块划分变了,逐个函数的关系说明不了问题
-GLOBAL_FILES = {"Package.swift", "Package.resolved"}
+# 改了就全部跑:依赖解析到的版本变了,逐个函数的关系说明不了问题。
+# Package.swift 不算:清单写错了编译自己会红,加进来的新代码只有显式用它的文件受影响,那些改动照常按调用关系挑。
+GLOBAL_FILES = {"Package.resolved"}
 DECLARATION = re.compile(
     r"(?<![.\w])(?:(?:(?:static|class)\s+)?(func|class|struct|enum|actor|protocol|extension|typealias|associatedtype|case|let|var)\s+`?([-+*/%=<>!&|^~?]+|[^\s(<:={`]+)"
     r"|(init|deinit|subscript)\b)")
@@ -285,6 +287,9 @@ def select(root, changed):
     for path, number, places in sources.readers:
         if not places or any(each.startswith(tuple(places.split())) for each in changed):
             seeds += [(seed, graph.module_of(path)) for seed in graph.at(path, number)]
+    if not seeds:  # 比如只改了 Package.swift 的一条设置:确实没有测试牵连,不是挑错了
+        print("改动不牵连任何测试", file=sys.stderr)
+        return []
 
     tests = graph.tests(files, sources.with_tests)
     mask, chosen = graph.reach(tests), 0
