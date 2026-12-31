@@ -32,7 +32,7 @@ struct ChatView: View {
     var attachmentImage: (String, String) -> URL? = { _, _ in nil }
     /// 缩略图点开大图(窗口控制器持有;不给就不开)
     var gallery: AttachmentGallery?
-    /// 输入卡片上方的待办胶囊(2026-12-31 真机反馈;组装根接线,不给就不出):没做完的待办有几条、点开待办面板
+    /// 输入卡片上方的待办胶囊(2026-12-31 真机反馈;组装根接线,不给就不出):没做完的待办有几条、点一下开关待办面板
     var todoCapsule: TodoCapsuleOffer?
 
     /// 各轮的过程展开还是收起:只记用户点过的;没点过的按默认——跑完的收起,还在跑或没有最终回复的摊开

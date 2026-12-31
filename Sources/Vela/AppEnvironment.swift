@@ -190,8 +190,8 @@ final class AppEnvironment: ObservableObject {
         return controller
     }()
 
-    /// 那一粒待办胶囊:没做完的待办有几条,点一下打开待办面板(关着就开,开着就再摆到前面)
-    lazy var todoCapsule: TodoCapsuleOffer = TodoCapsuleOffer(open: { [weak self] in self?.todoPanel.show() })
+    /// 那一粒待办胶囊:没做完的待办有几条,点一下开关待办面板(与热键同一个开关)
+    lazy var todoCapsule: TodoCapsuleOffer = TodoCapsuleOffer(toggle: { [weak self] in self?.todoPanel.settings.toggleOpen() })
 
     /// 对话窗口的语音输入按钮:收音走会话协调器,识别结果放进输入框;听写照记账(与热键同一本账)
     lazy var chatVoice: ChatVoiceInput = ChatVoiceInput(

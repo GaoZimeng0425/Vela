@@ -2,7 +2,7 @@ import Observation
 import StatusSurface
 import SwiftUI
 
-/// 对话窗口那一粒待办胶囊:没做完的待办有几条、点一下打开待办面板(docs/design/chat-window.md「输入卡片」;
+/// 对话窗口那一粒待办胶囊:没做完的待办有几条、点一下打开待办面板、再点一下收起(docs/design/chat-window.md「输入卡片」;
 /// 2026-12-31 用户要求「有待办的时候,Composer 上面有个胶囊也能打开」)。
 /// 单放一个可观察对象,与 `LatestOffer` 同一个理由:条数变了只有这一粒自己重画,消息列表不跟着重算
 @MainActor
@@ -10,11 +10,11 @@ import SwiftUI
 final class TodoCapsuleOffer {
     /// 没做完的待办有几条;0 = 不出
     private(set) var openCount = 0
-    /// 点一下:打开待办面板(组装根接 `TodoPanelController.show`)
-    let open: @MainActor () -> Void
+    /// 点一下:开关待办面板(组装根接 `TodoPanelSettings.toggleOpen`,与热键同一个)
+    let toggle: @MainActor () -> Void
 
-    init(open: @escaping @MainActor () -> Void) {
-        self.open = open
+    init(toggle: @escaping @MainActor () -> Void) {
+        self.toggle = toggle
     }
 
     /// 没变就不写
@@ -42,7 +42,7 @@ struct TodoCapsuleLayer: View {
             GeometryReader { proxy in
                 let frame = proxy[card]
                 HStack {
-                    if isShown { TodoCapsuleButton(count: offer.openCount, action: offer.open).transition(.opacity) }
+                    if isShown { TodoCapsuleButton(count: offer.openCount, action: offer.toggle).transition(.opacity) }
                     Spacer(minLength: 0)
                 }
                 .frame(width: frame.width, height: ChatStyle.controlHeight)
@@ -74,7 +74,7 @@ private struct TodoCapsuleButton: View {
         }
         .buttonStyle(CapsuleButtonStyle())
         .modifier(RaisedGlassCapsule())
-        .help("打开待办面板")
-        .accessibilityLabel("打开待办面板,\(count) 条待办")
+        .help("打开或收起待办面板")
+        .accessibilityLabel("打开或收起待办面板,\(count) 条待办")
     }
 }

@@ -89,11 +89,6 @@ final class TodoPanelController: NSObject, ObservableObject {
         settings.setOpen(false)
     }
 
-    /// 从别处叫它出来(对话窗口输入卡片上方的待办胶囊):关着就开;开着就再往前摆一次(开关不动)
-    func show() {
-        if settings.isOpen { window?.orderFront() } else { settings.setOpen(true) }
-    }
-
     /// 置顶:与对话窗口、任务面板同一个层级(比状态浮窗低一级,字幕与放行卡不被挡)
     private func applyLevel() {
         window?.level = settings.isPinned ? ChatWindowController.pinnedLevel : .normal

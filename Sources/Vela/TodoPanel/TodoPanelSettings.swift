@@ -28,7 +28,7 @@ final class TodoPanelSettings: ObservableObject {
         onChange?()
     }
 
-    /// 热键与菜单共用的开关:按下即开 / 关
+    /// 热键与对话窗口的待办胶囊共用的开关:按下即开 / 关
     func toggleOpen() { setOpen(!isOpen) }
 
     func togglePin() {
