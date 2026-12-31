@@ -1,25 +1,22 @@
 import SessionCore
 import StatusSurface
 
-// 主 Agent 这一轮的状态上不上状态浮窗:要念的总上;人在这台 Mac 上起的,对话窗口没开着时上——窗口开着就在窗口里看。
-// 窗口中途关了,从当前状态接着显示;开了,浮窗当场收起。
+// 主 Agent 这一轮在哪儿看得到:要念的上状态浮窗;人在这台 Mac 上起的、不念的,在对话窗口里看,窗口关着时看对话小卡。
 
 extension MainAgentRunner {
-    private var showsOnPanel: Bool { turnSpeaks || (turnStartedHere && !isChatOpen()) }
-
-    /// 这一轮换了状态
+    /// 这一轮换了状态:要念的才上浮窗
     func present(_ phase: SessionPhase) {
-        turnPhase = phase
-        guard showsOnPanel || isOnPanel else { return }
+        guard turnSpeaks else { return }
         isOnPanel = phase != .idle
         status.show(phase)
     }
 
-    /// 对话窗口开了或关了(组装根叫):正在跑的这一轮上浮窗或撤下来
-    public func refreshPanel() {
-        guard turnPhase != .idle, showsOnPanel != isOnPanel else { return }
-        isOnPanel = showsOnPanel
-        status.show(isOnPanel ? turnPhase : .idle)
+    /// 重新算一遍 `isTypedTurnRunning`,变了才报
+    func refreshTypedTurn(isRunning: Bool) {
+        let typed = isRunning && turnStartedHere && !turnSpeaks
+        guard typed != isTypedTurnRunning else { return }
+        isTypedTurnRunning = typed
+        onTypedTurnChanged?()
     }
 
     /// 人在这台 Mac 上起的:说的、打的,或根是它们的事件(派出去的活回来了)。手机发来的不算,人不在这台 Mac 前

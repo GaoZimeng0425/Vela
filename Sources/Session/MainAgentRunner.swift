@@ -250,11 +250,12 @@ public final class MainAgentRunner {
     private(set) var turnStartedHere = false
     /// 这一轮在办哪件事(见 `MainTurnEnd.asked`)
     private var turnAsked = ""
-    /// 这一轮现在的状态,上不上浮窗都记:对话窗口中途关了,从它接着显示(见 MainAgentRunner+Panel)
-    var turnPhase: SessionPhase = .idle
     /// 浮窗上正显示着这一轮的状态
     var isOnPanel = false
-    /// 对话窗口开着没有(组装根接线;没接按开着):开着时打字的那一轮不上浮窗。变了要叫 `refreshPanel`
+    /// 正跑着一轮人在这台 Mac 上起的、不念的(打字的,与它派出去的活回来):对话窗口关着时出对话小卡
+    public internal(set) var isTypedTurnRunning = false
+    public var onTypedTurnChanged: (@MainActor () -> Void)?
+    /// 对话窗口开着没有(组装根接线;没接按开着):关着时出错由系统通知说,不让读屏再念一次
     public var isChatOpen: @MainActor () -> Bool = { true }
     /// 这一轮读进账的事件输入的根(去重,按读进先后;ADR-0061)
     private var turnRoots: [InputRoot] = []
@@ -617,11 +618,7 @@ public final class MainAgentRunner {
         turnOpeners = Dictionary(inputs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         currentInputID = inputs.last { !$0.id.hasPrefix(MainAgentInput.systemNoticeIDPrefix) }?.id
         streamedText = ""
-        // 开工准备(起 MCP server 这类)可能要好几秒,第一条「思考中」来之前就让浮窗出来;语音那一轮的收音刚说完,照旧等它
-        if !turnSpeaks {
-            turnPhase = .thinking(detail: "")
-            refreshPanel()
-        }
+        refreshTypedTurn(isRunning: true)
     }
 
     /// 每一轮收尾叫一次(ADR-0061):这一轮读了什么、根是什么、怎么收的尾、最终回复。可以有几个,按登记先后叫,登记了就不摘。
@@ -702,7 +699,8 @@ public final class MainAgentRunner {
             reason = error.localizedDescription
             ending = .failed
         }
-        if turnPhase != .idle { present(.idle) }
+        if isOnPanel { present(.idle) }
+        refreshTypedTurn(isRunning: false)
         // 打字的那一轮出错写在对话窗口里、不上浮窗:只让读屏念一次。语音的那一轮上面已经上了浮窗,由浮窗念;
         // 对话窗口没开着的,由系统通知告诉用户(RunNotice)
         if ending == .failed, turnTyped, !turnSpeaks, isChatOpen(), let reason { status.announceError(reason) }
@@ -813,6 +811,7 @@ public final class MainAgentRunner {
             if Self.startedHere(input) { turnStartedHere = true }
         }
         if input?.speaks == true { turnSpeaks = true }
+        refreshTypedTurn(isRunning: true)
         if input?.source == .text { turnTyped = true }
         if input?.source.isPerson == true { turnAnswersPerson = true }
         // 派活、捎话用当前输入的产出句柄:系统插话没有句柄,沿用这一轮原来的
@@ -837,7 +836,7 @@ public final class MainAgentRunner {
 
     private func streamed(_ event: TextDelta) {
         feed?.handle(event)
-        guard turnSpeaks else { return } // 打字的那一轮上了浮窗也不滚正文:人在做别的事,只看得到在做哪一步
+        guard turnSpeaks else { return }
         streamedText += event.text
         showDraft(streamedText)
     }

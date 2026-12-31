@@ -165,9 +165,15 @@ final class AppEnvironment: ObservableObject {
         commands.extraEscClaim = { [weak controller] in controller?.isPointingCapsuleOpen ?? false }
         commands.escapeIntercept = { [weak controller] in controller?.escapePressed() ?? false }
         controller.onCapsuleChanged = { [weak self] in self?.commands.refreshEscape() }
-        controller.onOpenChanged = { [weak self] in self?.main.refreshPanel() } // 中途关窗:在跑的这一轮上浮窗;开窗收起
+        controller.onOpenChanged = { [weak self] in self?.chatMini.refresh() } // 中途关窗:在跑的这一轮出小卡;开窗收起
         return controller
     }()
+
+    /// 对话小卡:对话窗口关着、打字的那一轮还在跑时出,点一下展开对话窗口
+    lazy var chatMini = ChatMiniController(
+        feed: chatFeed, questions: agents.questions,
+        isWanted: { [main] in main.isTypedTurnRunning && !main.isChatOpen() },
+        open: { [weak self] in self?.chatWindow.show() })
 
     /// 输入卡片底排的模型与思考强度:设置页存下后跟着换,在底排选了也存进同一处
     private let composerModel = ComposerModelInfo()
@@ -815,12 +821,13 @@ final class AppEnvironment: ObservableObject {
         self.stats = stats
         self.shortcuts = shortcuts
 
-        // 对话窗口没开着时:在跑的上状态浮窗,收尾弹系统通知;上次退出时没做完的那一轮也弹一条
+        // 对话窗口没开着时:在跑的出对话小卡,收尾弹系统通知;上次退出时没做完的那一轮也弹一条
         let isChatOpen: @MainActor () -> Bool = { [weak self] in self?.chatWindow.isOpen == true && !NSApp.isHidden }
         let runNotice = RunNotice(center: SystemReminderCenter(), isChatOpen: isChatOpen) { [statusArbiter] text, failed in
             if failed { statusArbiter.notice(text) } else { statusArbiter.inform(text) }
         }
         main.isChatOpen = isChatOpen
+        main.onTypedTurnChanged = { [weak self] in self?.chatMini.refresh() }
         main.onTurnEnded { runNotice.turnEnded($0) }
         main.onTurnCutShort = { runNotice.cutShort($0) }
 
