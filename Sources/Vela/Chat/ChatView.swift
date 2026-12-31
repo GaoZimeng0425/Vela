@@ -34,16 +34,18 @@ struct ChatView: View {
     var gallery: AttachmentGallery?
 
     /// 各轮的过程展开还是收起:只记用户点过的;没点过的按默认——跑完的收起,还在跑或没有最终回复的摊开
-    @State private var historyOverrides: [Int: Bool] = [:]
+    @State var historyOverrides: [Int: Bool] = [:]
     /// 展开着的工具组(按组里第一条消息的号)、点开着的工具行(按那条消息的号)
-    @State private var openGroups: Set<Int> = []
-    @State private var openTools: Set<Int> = []
+    @State var openGroups: Set<Int> = []
+    @State var openTools: Set<Int> = []
     /// 列表往哪儿滚(发出的话贴顶、该在的位置保持住;逻辑在 ChatScrollFollow)。视图的代码只读得到「贴顶的是哪一句」:
     /// 用户滚动时每一拍都在变的那些(这一回从哪儿开始、谁刚动过列表……)不进视图状态,放 ScrollScratch
     @State var sentTurnID: Int?
     /// 列表可视范围的高:顶栏底下那段过渡的末尾到输入卡片上沿。只在窗口大小变了的时候才变——视图状态一变整个列表都要重算
     @State var listHeight: CGFloat = 0
     @State var scrollScratch = ScrollScratch()
+    /// 列表从第几块排起(见 ChatHistory);nil = 还没定过
+    @State var listStart: Int?
     /// 审批卡比输入卡片高出多少(没有审批就是 0):列表末尾多留这么多空,最末一条才滚得到卡的上方。
     /// 留在内容里、不算进底部的安全区:窗口最小时顶栏加上它比窗口还高,输入卡片会被挤下去,卡跟着错位
     @State var coverOverhang: CGFloat = 0
@@ -135,9 +137,8 @@ struct ChatView: View {
         let blocks = ChatTurns.blocks(messages: feed.messages, isRunning: feed.isRunning)
         return ScrollView {
             VStack(spacing: 0) {
-                // 间距长在每一块自己的顶上,不交给 LazyVStack:一步跳过一大段没排过的行时,它会多算一份 spacing,
-                // 列表凭空高出一截、底下的行跟着错位(2026-12-24 量过:16 轮的对话真高 2510,算成 2522)
-                LazyVStack(alignment: .leading, spacing: 0) {
+                // 不用 LazyVStack:它靠估值定高,估错了列表会停在一段空白里。只排最近的一段,更早的翻上去再接(见 ChatHistory)
+                VStack(alignment: .leading, spacing: 0) {
                     if feed.messages.isEmpty {
                         Text("在下面打字,或按住 Agent 热键说话。\n语音和文字在同一条对话里。")
                             .font(DesignTokens.Typography.body)
@@ -147,25 +148,26 @@ struct ChatView: View {
                             .padding(.top, 40 + Self.listSpacing)
                     }
                     // 按轮排(照 ZCode):一句输入开一轮,过程收在组头下,只留最终回复露在外面
-                    ForEach(blocks, id: \.id) { block in
+                    ForEach(blocks.dropFirst(historyStart(count: blocks.count)), id: \.id) { block in
                         switch block {
                         case .loose(let messages):
                             ForEach(messages) { message in row(message).padding(.top, Self.listSpacing) }
                         case .turn(let turn):
                             let anchor = MessageRailAnchor(model: scrollScratch.rail, turn: turn.firstID)
+                            let settled = SettledTurn(state: settledState(of: turn)) { turnBody(turn) }.equatable()
                             if let room = room(underSentTurn: turn, in: blocks) {
                                 // 发出的那句话的这一轮:底下留出可视范围剩下的高,它才贴得到顶上。列表始终对齐到最末,
                                 // 所以回复没写满一屏时这一轮的顶正好在可视范围的顶上、列表不动;写满了这一轮高出可视范围,就跟着底走。
                                 // 「进行中」那一行也收进来:它和这一轮一起算有没有写满
                                 VStack(alignment: .leading, spacing: 0) {
-                                    turnBody(turn)
+                                    settled
                                     if feed.isRunning { runningIndicator.padding(.top, Self.listSpacing) }
                                 }
                                 .frame(minHeight: room, alignment: .top)
                                 .background(anchor) // 指示条按它认这一轮排在哪儿
                                 .padding(.top, Self.listSpacing)
                             } else {
-                                turnBody(turn).background(anchor).padding(.top, Self.listSpacing)
+                                settled.background(anchor).padding(.top, Self.listSpacing)
                             }
                         }
                     }
@@ -175,7 +177,7 @@ struct ChatView: View {
                 .padding(.horizontal, 18)
                 .padding(.bottom, Self.listBottomInset + coverOverhang) // 滚到底时,最后一条消息与输入卡片(盖着时是审批卡)之间留一道空
                 .background(ScrollGlideAnchor(glide: scrollScratch.glide))
-                // 列表的最末:跟底时滚到它,底部那道空才留在可视范围里。它包在按需排版的列表外面、总在,不用等哪个块排出来
+                // 列表的最末:跟底时滚到它,底部那道空才留在可视范围里。它总在
                 Color.clear.frame(width: 0, height: 0).id(Self.listEndID)
             }
         }
@@ -192,11 +194,15 @@ struct ChatView: View {
                 historyOverrides = [:] // 换了一场对话:行号从头排,上一场里点开着的那几轮在这儿是别的轮
                 openGroups = []
                 openTools = []
+                resetHistory()
+            } else if old.isEmpty {
+                resetHistory()
             }
         }
         .onChange(of: feed.isRunning) { scrollToTarget(proxy) }
         .onAppear {
             stopGlide()
+            resetHistory()
             scrollScratch.follow.reappeared()
             scrollToTarget(proxy)
         }
@@ -237,7 +243,7 @@ struct ChatView: View {
     }
 
     /// 列表里最后一条写完的话(带时刻的那条):它的复制常显,其余悬停才出(ADR-0059 第一批)
-    private var pinnedID: Int? { MessageActions.pinnedID(in: feed.messages, draftID: feed.draftID) }
+    var pinnedID: Int? { MessageActions.pinnedID(in: feed.messages, draftID: feed.draftID) }
 
     private func attachments(of message: ChatFeed.Message) -> [MessageAttachmentDisplay] {
         message.attachments.enumerated().map { index, attachment in

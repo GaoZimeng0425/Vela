@@ -183,8 +183,10 @@ struct ChatWindowRailTests {
                 #expect(marks.count < 60 && marks.count > 10, "\(marks.count)")
                 let column = marks.reduce(marks[0].frame) { $0.union($1.frame) }
                 #expect(column.height <= visible * MessageRail.heightShare + 1, "\(column) \(visible)")
-                probe.scroll(list, to: .minY)
-                await probe.settles { ticks(probe).first?.text.hasPrefix("\(Self.prefix)第 0 句") == true }
+                await probe.settles {
+                    probe.scroll(list, to: .minY) // 更早的一段段接上来,要接着翻
+                    return ticks(probe).first?.text.hasPrefix("\(Self.prefix)第 0 句") == true
+                }
             }
         }
     }

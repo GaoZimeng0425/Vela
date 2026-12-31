@@ -87,6 +87,9 @@ struct ChatScrollFollow {
     private var movedAt: ContinuousClock.Instant?
     private var viewportChangedAt: ContinuousClock.Instant?
 
+    /// 可视范围上面多了、少了一截,列表跟着挪了这么多,结果还没到
+    private var shift: CGFloat = 0
+
     private struct Gesture {
         var following: Bool
         var offset: CGFloat
@@ -240,6 +243,13 @@ struct ChatScrollFollow {
         scrollRequested = true
     }
 
+    /// 可视范围上面接上了更早的内容(`delta` 为正)或收走了一截,列表跟着挪了同样多:看着的没动,不算用户挪的。
+    /// 手上这一回的起点一起挪,不然一口气从底部翻上来的人会被认成没离开过底部
+    mutating func contentShifted(by delta: CGFloat) {
+        gesture?.offset += delta
+        shift += delta
+    }
+
     /// 用户的手正搭在列表上(这一会儿挪过):这时候列表别自己滚。回复一个字一个字来的时候慢慢往上拖,
     /// 每来一个字都被拽回底部,永远拖不出「一行字」;手在就让它去,离开一行字之外照旧算翻走了。
     /// 手停下来之后由 geometryChanged 收尾:没怎么动的,那时再补一下
@@ -255,6 +265,12 @@ struct ChatScrollFollow {
     /// 系统自己在挪的时刻:窗口刚建好、几何还没量过;可视范围刚变了(`settlingAfter` 之内);内容变短之后列表有一瞬
     /// 越过了底,被拉回来。偏移变了、内容变没变不管——按需排版的列表一滚,没排出来的块估值跟着变,内容的高度也会变
     mutating func geometryChanged(from old: ScrollGeometry, to new: ScrollGeometry, now: ContinuousClock.Instant) -> Action {
+        var old = old
+        if shift != 0, new.contentOffset.y != old.contentOffset.y {
+            old.contentOffset.y += shift
+            old.contentSize.height += shift
+            shift = 0
+        }
         // 我们让滚的那一下总是朝着最末去(偏移变大);结果没来之前用户往上翻的那一拍不能被它遮住
         let requested = scrollRequested && new.contentOffset.y > old.contentOffset.y
         if requested { scrollRequested = false }

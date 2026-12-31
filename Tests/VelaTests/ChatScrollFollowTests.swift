@@ -535,6 +535,17 @@ struct ChatScrollFollowTests {
         #expect(!scroll.isScrolling)
     }
 
+    @Test("一口气从底部翻上去,路上顶上接进来更早的内容:偏移变大不算翻回底部,照旧不追")
+    func loadingEarlierKeepsTheUserAway() {
+        var scroll = ChatScrollFollow()
+        let now = ContinuousClock.now
+        #expect(scroll.geometryChanged(from: list(524, content: 1000), to: list(300, content: 1000), now: now) == .userMoved)
+        scroll.contentShifted(by: 800)
+        #expect(scroll.geometryChanged(from: list(300, content: 1000), to: list(1100, content: 1800), now: now) == .none)
+        #expect(scroll.geometryChanged(from: list(1100, content: 1800), to: list(1080, content: 1800), now: now) == .userMoved)
+        #expect(!scroll.follows)
+    }
+
     @Test("窗口重新出现:回到最末")
     func reappearingFollowsAgain() {
         var scroll = scrolledAway()
