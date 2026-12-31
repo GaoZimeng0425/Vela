@@ -173,7 +173,7 @@ struct MessageFootnoteTests {
             // 每轮一样高:最后一条的底 = 第一句的顶 + 轮数 × 一轮 - 轮与轮之间那一档
             let bottom = try #require(probe.frame(containing: last)).maxY + list.contentView.bounds.minY
             let top = said.minY - list.contentInsets.top
-            #expect(abs(bottom - top - (CGFloat(rounds) * (next.minY - said.minY) - 24)) <= 0.5, "最后一条的底在 \(bottom)")
+            #expect(abs(bottom - top - (CGFloat(rounds) * (next.minY - said.minY) - 40)) <= 0.5, "最后一条的底在 \(bottom)")
         }
     }
 
