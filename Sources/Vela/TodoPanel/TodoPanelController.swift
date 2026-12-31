@@ -17,6 +17,9 @@ final class TodoPanelController: NSObject, ObservableObject {
     let handoffSend: @MainActor (String) -> Void
     /// 撤销放回之后补收尾(交接协调器 `settleAfterRestore`)
     let settleAfterRestore: @MainActor (Int) -> Void
+    /// 看板上「加一列」「改名…」把一句引子填进对话窗口的输入框(ADR-0065 第 7 条;组装根接 `ChatWindowController.prefill`)。
+    /// 面板不成为键盘焦点,打不了字,名字由用户补在引子后面说出去
+    let requestDraft: @MainActor (String) -> Void
     private let makeWindow: @MainActor (NSSize) -> any TodoPanelWindowing
     private var window: (any TodoPanelWindowing)?
     /// 「挑日期」的小面板与它的本地事件监视器(点小面板与待办面板之外即收)
@@ -30,13 +33,14 @@ final class TodoPanelController: NSObject, ObservableObject {
     @Published private(set) var book = TodoBook()
     /// 最近一次删掉的条(撤销条;只显示最近一次,新删除替换;面板关掉即清,`deleted` 记录仍在账里)
     @Published private(set) var lastRemoved: TodoItem?
-    /// 三种看法(今天 / 全部 / 已完成);面板关掉回「今天」
-    @Published var view: TodoQuery.View = .today
+    /// 四种看法(看板 / 今天 / 全部 / 已完成,ADR-0065);面板关掉回「看板」
+    @Published var view: TodoPanelLens = .board
 
     init(store: any TodoStoring, board: TaskLedger,
          handoffSend: @escaping @MainActor (String) -> Void,
          settleAfterRestore: @escaping @MainActor (Int) -> Void,
          settings: TodoPanelSettings = TodoPanelSettings(),
+         requestDraft: @escaping @MainActor (String) -> Void = { _ in },
          makeWindow: @escaping @MainActor (NSSize) -> any TodoPanelWindowing = { size in
              TodoPanelWindow(size: size, autosave: TodoPanelWindow.autosaveName)
          },
@@ -47,6 +51,7 @@ final class TodoPanelController: NSObject, ObservableObject {
         self.board = board
         self.handoffSend = handoffSend
         self.settleAfterRestore = settleAfterRestore
+        self.requestDraft = requestDraft
         self.makeWindow = makeWindow
         self.makeDatePanel = makeDatePanel
         self.settings = settings
@@ -62,7 +67,7 @@ final class TodoPanelController: NSObject, ObservableObject {
             boardWatching = nil
             closeDatePicker()
             closeWindow()
-            view = .today // 关掉再开回「今天」(docs/design/todo-panel.md;评审建议 4)
+            view = .board // 关掉再开回「看板」(docs/design/todo-panel.md;评审建议 4)
             lastRemoved = nil // 撤销条只活在面板开着的时候(第 7 条)
             refresh()
             return
@@ -190,6 +195,50 @@ final class TodoPanelController: NSObject, ObservableObject {
         }
     }
 
+    // MARK: - 看板(ADR-0065):拖到哪一列、列的加减改名
+
+    /// 看板上的几列:用户定的列在前,每列里是没做完的条(排序同「全部」);最后那列虚拟的「已完成」
+    var boardColumns: [TodoBoardColumn] {
+        let groups = Dictionary(grouping: TodoQuery.items(book, view: .all, now: Date(), calendar: .current)) { book.column(of: $0)?.id ?? "" }
+        let done = book.items.filter(\.isDone).sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
+        let doneColumn = TodoBoardColumn(kind: .done, items: Array(done.prefix(TodoBoardColumn.doneLimit)),
+                                         omitted: max(0, done.count - TodoBoardColumn.doneLimit))
+        return book.columns.map { TodoBoardColumn(kind: .user($0), items: groups[$0.id] ?? []) } + [doneColumn]
+    }
+
+    /// 看板上把一条拖到哪一列:拖进「已完成」= 勾掉;从「已完成」拖回一列 = 重开并换列;换列只改 `columnID`。
+    /// 已经在那儿了(拖回原列、做完的再拖进「已完成」)不动账,不白写一次盘
+    func move(_ id: Int, to column: TodoBoardColumn) {
+        guard let item = book.items.first(where: { $0.id == id }) else { return }
+        if column.isDone {
+            guard !item.isDone else { return }
+        } else {
+            guard item.columnID != column.column?.id || item.isDone else { return }
+        }
+        modify { book in
+            guard let index = book.items.firstIndex(where: { $0.id == id }) else { return }
+            if column.isDone {
+                book.items[index].completedAt = Date()
+            } else {
+                book.items[index].columnID = column.column?.id
+                book.items[index].completedAt = nil
+            }
+        }
+    }
+
+    /// 列头「⋯ → 删掉这一列」:里面的待办挪到第一列(只剩一列时账不动)
+    func removeColumn(_ column: TodoColumn) {
+        modify { $0.removeColumn(id: column.id) }
+    }
+
+    /// 「加一列」:面板打不了字,把引子填进对话窗口的输入框,名字由用户补在后面说出去(引子的字句在 `TodoPanelDraft`)
+    func requestAddColumn() { requestDraft(TodoPanelDraft.addColumn) }
+
+    /// 列头「⋯ → 改名…」:同上,引子里带着现在的名字
+    func requestRenameColumn(_ column: TodoColumn) {
+        requestDraft(TodoPanelDraft.renameColumn(column.name))
+    }
+
     /// 「⋯ → 删除」:整条移进 `deleted`(编号不复用),撤销条出这条;挑日期的小面板一并收掉
     func remove(_ id: Int) {
         guard let removed = book.items.first(where: { $0.id == id }) else { return }
@@ -255,8 +304,8 @@ final class TodoPanelController: NSObject, ObservableObject {
 
     // MARK: - 窗口
 
-    /// 面板的默认大小(照任务面板列表样式那一档,`docs/design/todo-panel.md`)
-    static let size = NSSize(width: 380, height: 520)
+    /// 面板的默认大小(ADR-0065 起是放得下看板的大面板;原 380×520 的小窗)
+    static let size = NSSize(width: 760, height: 480)
 
     private func closeWindow() {
         guard let window else { return }
@@ -300,8 +349,8 @@ protocol TodoPanelWindowing: AnyObject {
 /// 否则用户点过面板后,干活 Agent 模拟的按键可能落进面板,而不是它正在操作的前台应用。
 /// 代价:面板上的字不能选中复制(改、勾、删都点得动,不看字选字)
 final class TodoPanelWindow: NSPanel {
-    /// 位置记在用户默认值里(重启照旧;第 3 条:不另存)
-    nonisolated static let autosaveName = "VelaTodoPanel"
+    /// 位置记在用户默认值里(重启照旧;第 3 条:不另存)。ADR-0065 起换了名字:旧名下存的是 380 宽的小窗,带过来一开就是挤着的看板
+    nonisolated static let autosaveName = "VelaTodoBoard"
     /// 关了(用户点的关闭键)→ 控制器记账(开关存盘)。由 `windowWillClose` 叫;
     /// 程序关之前控制器先把它摘掉(2026-12-31 真机反馈:原先在 `close()` 里摘,用户点关闭键走的也是 `close()`,
     /// 回调先被摘掉,开关就没记成关,菜单上的勾一直留着)
@@ -345,7 +394,7 @@ extension TodoPanelWindow {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        contentMinSize = NSSize(width: 300, height: 260) // 与 docs/design/todo-panel.md 承诺的最小尺寸一致
+        contentMinSize = NSSize(width: 520, height: 320) // 与 docs/design/todo-panel.md 承诺的最小尺寸一致(ADR-0065)
         isMovableByWindowBackground = true // 整块背景都能拖
         hidesOnDeactivate = false // Vela 平时不在前台,面板要一直看得见
         becomesKeyOnlyIfNeeded = true

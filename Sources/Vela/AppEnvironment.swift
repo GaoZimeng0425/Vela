@@ -173,13 +173,14 @@ final class AppEnvironment: ObservableObject {
 
     /// 任务面板(菜单栏开关、换样式):干活 Agent 的任务卡单独放一处,能拖、能置顶、能关
     lazy var taskPanel: TaskPanelController = TaskPanelController(feed: chatFeed, actions: agents.taskActions)
-    /// 待办面板(菜单栏、热键与对话窗口的待办胶囊开关,ADR-0056):看待办、点圈勾掉、「⋯」改与删、交给 Vela。
+    /// 待办面板(菜单栏、热键与对话窗口的待办胶囊开关,ADR-0056):看待办、点圈勾掉、「⋯」改与删、交给 Vela、拖卡换列(ADR-0065)。
     /// 默认关;上次开着的话启动时 `apply()` 照开
     lazy var todoPanel: TodoPanelController = {
         let controller = TodoPanelController(
             store: todoStore, board: taskBoard,
             handoffSend: { [weak self] text in self?.sendTyped(text) }, // 经对话发起,不由程序直接派(第 8 条)
-            settleAfterRestore: { [todoHandoff] id in todoHandoff.settleAfterRestore(itemID: id) })
+            settleAfterRestore: { [todoHandoff] id in todoHandoff.settleAfterRestore(itemID: id) },
+            requestDraft: { [weak self] text in self?.chatWindow.prefill(text) }) // 「加一列」「改名…」:面板打不了字,引子进对话窗口
         // 账写了一次盘就重读(与到点提醒的重排同一条广播,第 6 条)
         todoStore.addCommitObserver { [weak controller] _ in Task { @MainActor in controller?.refresh() } }
         // 对话窗口输入卡片上方的待办胶囊(2026-12-31 真机反馈)跟着账走:同一条广播;开工时先看一眼现在的账

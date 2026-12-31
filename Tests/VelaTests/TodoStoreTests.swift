@@ -114,6 +114,76 @@ struct TodoStoreTests {
         try? FileManager.default.removeItem(at: url)
     }
 
+    @Test("升级:旧的账(没有列)读得进来——补上默认两列、条目算在第一列;挪一条、加一列后写盘,重开读回同一份(ADR-0065)")
+    func upgradesBookWithoutColumns() throws {
+        let url = TestTempRoot.url.appendingPathComponent("todos-\(UUID().uuidString).json")
+        // 2026-12-30 的 Vela 写出来的账:version 1,没有 columns,条目没有 columnID
+        let json = #"{"version":1,"items":[{"id":1,"title":"买牛奶","dueHasTime":false,"createdAt":"2026-12-30T00:00:00Z","doToday":false},{"id":2,"title":"交房租","dueHasTime":false,"createdAt":"2026-12-30T00:00:00Z","doToday":false,"completedAt":"2026-12-30T10:00:00Z"}],"deleted":[],"nextID":3}"#
+        try Data(json.utf8).write(to: url, options: .atomic)
+        let store = TodoFileStore(url: url)
+        let book = store.read()
+        #expect(book.version == 2)
+        #expect(book.columns.map(\.name) == ["收件箱", "进行中"])
+        #expect(book.items.map(\.title) == ["买牛奶", "交房租"])
+        let milk = try #require(book.items.first { $0.id == 1 })
+        #expect(milk.columnID == nil && book.column(of: milk)?.name == "收件箱") // 没填列 = 第一列
+        #expect(book.items.first { $0.id == 2 }?.isDone == true)
+
+        let second = try #require(book.columns.last)
+        _ = try store.modify { book in
+            if let index = book.items.firstIndex(where: { $0.id == 1 }) { book.items[index].columnID = second.id }
+            book.addColumn(named: "等待")
+        }
+        let reloaded = TodoFileStore(url: url).read()
+        #expect(reloaded.columns.map(\.name) == ["收件箱", "进行中", "等待"])
+        #expect(reloaded.items.first?.columnID == second.id)
+        #expect(reloaded.column(of: reloaded.items.first ?? milk)?.name == "进行中")
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    @Test("列的加减改名:重名、空名、叫「已完成」的不加不改;指到已删的列算第一列;删列后里面的待办回第一列;只剩一列删不得(ADR-0065)")
+    func columnOperations() throws {
+        var book = TodoBook()
+        #expect(book.columns.count == 2)
+        let first = try #require(book.columns.first)
+        let second = try #require(book.columns.last)
+        // 加:已经有一列叫这个、名字空着、叫了留给「已完成」的名字,都不加;两头的空白不算。
+        // 会改账的调用不能直接包在 #expect 里(它按不可变捕获),先调、再断言结果
+        let duplicate = book.addColumn(named: " 收件箱 ")
+        let blank = book.addColumn(named: "   ")
+        let reserved = book.addColumn(named: "已完成")
+        let added = book.addColumn(named: " 等待 ")
+        #expect(!(duplicate || blank || reserved) && added)
+        #expect(book.columns.map(\.name) == ["收件箱", "进行中", "等待"])
+        let waiting = try #require(book.column(named: "等待")) // 删列按编号找,不按名字
+
+        var inSecond = item(1)
+        inSecond.columnID = second.id
+        var orphan = item(2)
+        orphan.columnID = "没有的列"
+        book.items = [inSecond, orphan]
+        #expect(book.column(of: inSecond)?.id == second.id)
+        #expect(book.column(of: orphan)?.id == first.id)
+
+        // 改名:与别的列重名、名字空着、叫「已完成」的不改
+        let clash = book.renameColumn(id: second.id, to: "等待")
+        let emptyName = book.renameColumn(id: second.id, to: " ")
+        let reservedName = book.renameColumn(id: second.id, to: "已完成")
+        let renamed = book.renameColumn(id: second.id, to: "正在办")
+        #expect(!(clash || emptyName || reservedName) && renamed)
+        #expect(book.columns.map(\.name) == ["收件箱", "正在办", "等待"])
+
+        let removedSecond = book.removeColumn(id: second.id)
+        #expect(removedSecond)
+        #expect(book.columns.map(\.name) == ["收件箱", "等待"])
+        #expect(book.items.allSatisfy { $0.columnID == nil || $0.columnID == "没有的列" }) // 里面的待办记成「没填列」
+        #expect(book.items.allSatisfy { book.column(of: $0)?.id == first.id }) // 都算在第一列
+        let removedWaiting = book.removeColumn(id: waiting.id)
+        let removedLast = book.removeColumn(id: first.id)
+        #expect(removedWaiting && !removedLast) // 只剩一列删不得
+        #expect(book.columns.map(\.name) == ["收件箱"])
+    }
+
     @Test("建 store 时清掉上次写一半留下的临时文件")
     func clearsLeftoverTempFiles() throws {
         let url = TestTempRoot.url.appendingPathComponent("todos-\(UUID().uuidString).json")

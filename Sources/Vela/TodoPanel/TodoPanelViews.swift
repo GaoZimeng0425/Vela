@@ -1,8 +1,8 @@
 import StatusSurface
 import SwiftUI
 
-/// 面板的留白与点击区:这些数值 DESIGN.md 没配令牌,具名放在这里,与任务面板同一套口径。
-private enum TodoPanelMetrics {
+/// 面板的留白与点击区:这些数值 DESIGN.md 没配令牌,具名放在这里,与任务面板同一套口径(看板也取这里的图标按钮尺寸)
+enum TodoPanelMetrics {
     /// 窗口级大卡的留白(DESIGN.md「Layout·卡的留白」):标题行右 20(左边让开系统的关闭键)、顶 12、与内容之间 14
     static let titleInset: CGFloat = 20
     static let titleTopInset: CGFloat = 12
@@ -54,7 +54,35 @@ struct TodoPanelChrome<Content: View>: View {
     }
 }
 
-/// 待办面板的内容:看法选择器、一行一条、撤销条(ADR-0056 第 5、7 条)
+/// 面板的四种看法(ADR-0065):「看板」排最前、是默认;后三种是清单,过滤与排序仍走 `TodoQuery`(与 `todo_list` 共用)。
+/// 与工具用的 `TodoQuery.View` 分开:工具那边不添看法
+enum TodoPanelLens: CaseIterable, Sendable {
+    case board
+    case today
+    case all
+    case done
+
+    var label: String {
+        switch self {
+        case .board: "看板"
+        case .today: "今天"
+        case .all: "全部"
+        case .done: "已完成"
+        }
+    }
+
+    /// 清单那三种对应的工具看法;看板不是清单
+    var listView: TodoQuery.View? {
+        switch self {
+        case .board: nil
+        case .today: .today
+        case .all: .all
+        case .done: .done
+        }
+    }
+}
+
+/// 待办面板的内容:看法选择器、看板或清单、撤销条(ADR-0056 第 5、7 条;ADR-0065 加看板)
 struct TodoPanelRoot: View {
     @ObservedObject var controller: TodoPanelController
 
@@ -62,14 +90,18 @@ struct TodoPanelRoot: View {
         TodoPanelChrome(settings: controller.settings) {
             VStack(spacing: 0) {
                 Picker("看法", selection: Binding(get: { controller.view }, set: { controller.view = $0 })) {
-                    ForEach(TodoQuery.View.allCases, id: \.self) { Text($0.label).tag($0) }
+                    ForEach(TodoPanelLens.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .font(DesignTokens.Typography.label)
                 .padding(.horizontal, TodoPanelMetrics.listInset)
                 .padding(.bottom, DesignTokens.Spacing.sm)
-                TodoPanelList(controller: controller)
+                if controller.view == .board {
+                    TodoBoardView(controller: controller)
+                } else {
+                    TodoPanelList(controller: controller)
+                }
                 if let removed = controller.lastRemoved {
                     TodoPanelUndoBar(removed: removed) { controller.undoRemove() }
                 }
@@ -84,8 +116,11 @@ struct TodoPanelRoot: View {
 struct TodoPanelList: View {
     @ObservedObject var controller: TodoPanelController
 
+    /// 清单那三种看法之一(看板时这个视图不显示)
+    private var listView: TodoQuery.View { controller.view.listView ?? .all }
+
     var body: some View {
-        let items = TodoQuery.items(controller.book, view: controller.view, now: Date(), calendar: .current)
+        let items = TodoQuery.items(controller.book, view: listView, now: Date(), calendar: .current)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: TodoPanelMetrics.rowSpacing) {
                 if items.isEmpty {
@@ -104,7 +139,7 @@ struct TodoPanelList: View {
 
     /// 空表说这里会出现什么(DESIGN.md「空与错」)
     private var emptyText: String {
-        switch controller.view {
+        switch listView {
         case .today: "今天没有到期的待办,也没有标「今天做」的。"
         case .all: "还没有待办。对 Vela 说「记一下,明天买牛奶」就会出现在这里。"
         case .done: "还没有做完的待办。"
@@ -114,17 +149,19 @@ struct TodoPanelList: View {
 
 /// 一行:圆圈(勾掉 / 重开)、标题(备注悬停看全)、优先级与「今天做」的小标、到期文字、交接状态;行尾「⋯」。
 /// 面板不夺焦、没有键盘:改动走鼠标菜单,不点开行内编辑区(ADR-0056 第 5 条;SwiftUI 的 Menu
-/// 弹的是鼠标操作的 NSMenu,在不成 key 的面板里照常工作)
+/// 弹的是鼠标操作的 NSMenu,在不成 key 的面板里照常工作)。看板的卡片也是这一行,标题放到两行(ADR-0065)
 struct TodoPanelRow: View {
     let item: TodoItem
     @ObservedObject var controller: TodoPanelController
+    /// 标题放几行
+    var titleLines = 1
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             circleButton
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(item.title).font(DesignTokens.Typography.body).lineLimit(1)
+                    Text(item.title).font(DesignTokens.Typography.body).lineLimit(titleLines)
                         .help(item.note?.isEmpty == false ? item.note! : item.title) // 备注悬停看全
                     if let priority = item.priority { chip(priority.label) }
                     if item.doToday { chip("今天做") }

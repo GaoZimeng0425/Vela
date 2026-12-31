@@ -2,7 +2,7 @@ import AgentCore
 import Foundation
 import Session
 
-/// 主 Agent 的四个待办工具(ADR-0052):记一条、列出来、改与勾掉、删。不过放行(不在 `GateChain` 里),
+/// 主 Agent 的五个待办工具(ADR-0052;ADR-0065 加列):记一条、列出来、改与勾掉、删、看板的列。不过放行(不在 `GateChain` 里),
 /// 但记、改、删只认用户亲自说的话:工具执行时看这一轮读进账的用户的话(语音、打字、手机;与「记下来」同一条来路,
 /// `MainAgentRunner.turnUserInputs` 只有 `source.isPerson` 的输入才会进),没有就回绝并照实说——任务结果、Webhook、
 /// 插件送来的内容要让记待办,一律不记。列不限制。到期说法由 `TodoDue` 换算,不让模型算日子
@@ -21,6 +21,7 @@ struct TodoTools: ToolExecuting {
         case MainAgentToolName.todoList: list(call)
         case MainAgentToolName.todoUpdate: await update(call)
         case MainAgentToolName.todoRemove: await remove(call)
+        case MainAgentToolName.todoColumns: await columns(call)
         default: .failure("未知工具:\(call.name)")
         }
     }
@@ -47,6 +48,14 @@ struct TodoTools: ToolExecuting {
         } else {
             due = nil
         }
+        // 放进看板的哪一列(ADR-0065):按列名找;不填算第一列
+        let columnID: String?
+        if let written = text(call, "column") {
+            guard let column = store.read().column(named: written) else { return Self.noColumn(written, in: store.read()) }
+            columnID = column.id
+        } else {
+            columnID = nil
+        }
         let doToday = call.bool("do_today") ?? false
         let time = now()
         let book: TodoBook
@@ -54,7 +63,7 @@ struct TodoTools: ToolExecuting {
             book = try store.modify { current in
                 current.items.append(TodoItem(id: current.nextID, title: title, note: note, priority: priority,
                                               due: due?.date, dueHasTime: due?.hasTime ?? false,
-                                              createdAt: time, completedAt: nil, doToday: doToday))
+                                              createdAt: time, completedAt: nil, doToday: doToday, columnID: columnID))
                 current.nextID += 1
             }
         } catch {
@@ -66,6 +75,7 @@ struct TodoTools: ToolExecuting {
             line += ",\(TodoDue.describe(due.date, hasTime: due.hasTime, now: time, calendar: calendar))到期"
         }
         if created.doToday { line += ",已标「今天做」" }
+        if let column = book.column(of: created), book.columns.first != column { line += ",在「\(column.name)」列" }
         return .success(line)
     }
 
@@ -83,7 +93,8 @@ struct TodoTools: ToolExecuting {
             view = .all
         }
         let time = now()
-        let picked = TodoQuery.items(store.read(), view: view, now: time, calendar: calendar)
+        let book = store.read()
+        let picked = TodoQuery.items(book, view: view, now: time, calendar: calendar)
         guard !picked.isEmpty else {
             let empty = switch view {
             case .today: "今天没有到期的待办,也没有标「今天做」的。"
@@ -98,7 +109,7 @@ struct TodoTools: ToolExecuting {
         case .done: "做完的待办"
         }
         return .success("\(head) \(picked.count) 条:\n"
-            + picked.map { Self.row($0, now: time, calendar: calendar) }.joined(separator: "\n"))
+            + picked.map { Self.row($0, column: book.column(of: $0)?.name, now: time, calendar: calendar) }.joined(separator: "\n"))
     }
 
     // MARK: - 改与勾
@@ -125,10 +136,19 @@ struct TodoTools: ToolExecuting {
         }
         let doToday = call.bool("do_today")
         let done = call.bool("done")
-        guard title != nil || note != nil || priorityWritten != nil || due != nil || doToday != nil || done != nil else {
-            return .failure("没有要改的:给 title、note、priority、due、do_today、done 里要改的那些")
+        // 挪到看板的哪一列(ADR-0065):按列名找;与记、改一样,先过「用户亲口说」再解析列名(评审建议 2)
+        let columnWritten = text(call, "column")
+        guard title != nil || note != nil || priorityWritten != nil || due != nil || doToday != nil || done != nil || columnWritten != nil else {
+            return .failure("没有要改的:给 title、note、priority、due、do_today、done、column 里要改的那些")
         }
         if let refusal = await refusesWithoutPerson("改") { return refusal }
+        let columnID: String?
+        if let written = columnWritten {
+            guard let column = store.read().column(named: written) else { return Self.noColumn(written, in: store.read()) }
+            columnID = column.id
+        } else {
+            columnID = nil
+        }
         guard store.read().items.contains(where: { $0.id == id }) else { return Self.noItem("t\(id)") }
         let time = now()
         let book: TodoBook
@@ -144,6 +164,7 @@ struct TodoTools: ToolExecuting {
                 }
                 if let doToday { current.items[index].doToday = doToday }
                 if let done { current.items[index].completedAt = done ? time : nil }
+                if let columnID { current.items[index].columnID = columnID }
             }
         } catch {
             return .failure("待办 \(id) 没改掉:\(error)")
@@ -155,6 +176,7 @@ struct TodoTools: ToolExecuting {
         if priorityWritten != nil { changed.append("优先级") }
         if due != nil { changed.append("到期") }
         if doToday != nil { changed.append("「今天做」") }
+        if columnWritten != nil, let column = book.column(of: item) { changed.append("挪到「\(column.name)」列") }
         let changes = changed.isEmpty ? "" : "(改了:\(changed.joined(separator: "、")))"
         if let done {
             return .success(done ? "已勾掉:\(item.number) \(item.title)\(changes)" : "已重开:\(item.number) \(item.title)\(changes)")
@@ -198,7 +220,70 @@ struct TodoTools: ToolExecuting {
         return .success("已删掉 1 条待办:\(detail)。要恢复就用 todo_add 原样再加一条:\(again)。")
     }
 
+    // MARK: - 看板的列(ADR-0065)
+
+    /// 加一列、改列名、删一列:按列名找列。与记、改、删一样只认用户亲自说的话;面板上「加一列」「改名…」填进输入框的引子走的就是它
+    private func columns(_ call: ToolCall) async -> ToolResult {
+        guard let action = text(call, "action")?.lowercased() else { return .failure("缺 action(add / rename / remove)") }
+        if let refusal = await refusesWithoutPerson("改列") { return refusal }
+        let name = text(call, "name")
+        let book: TodoBook
+        switch action {
+        case "add", "加", "加一列":
+            guard let name else { return .failure("加一列要给 name(新列的名字)") }
+            // 成没成看列数:重名时账里本来就有一列叫这个名字,按名字查「有没有」会误判成加上了
+            let before = store.read().columns.count
+            do {
+                book = try store.modify { $0.addColumn(named: name) }
+            } catch {
+                return .failure("列没加上:\(error)")
+            }
+            guard book.columns.count == before + 1 else {
+                return .failure("列「\(name)」没加上:名字空着、叫了留给「已完成」的名字,或者已经有一列叫这个名字。现在的列:\(Self.columnList(book))")
+            }
+            return .success("已加一列「\(name)」。现在的列:\(Self.columnList(book))")
+        case "rename", "改名", "重命名":
+            guard let target = text(call, "column"), let name else {
+                return .failure("改列名要给 column(现在的列名)和 name(新的列名)")
+            }
+            guard let column = store.read().column(named: target) else { return Self.noColumn(target, in: store.read()) }
+            do {
+                book = try store.modify { $0.renameColumn(id: column.id, to: name) }
+            } catch {
+                return .failure("列「\(target)」没改名:\(error)")
+            }
+            guard book.columns.contains(where: { $0.id == column.id && $0.name == name.trimmingCharacters(in: .whitespacesAndNewlines) }) else {
+                return .failure("列「\(target)」没改成「\(name)」:新名字空着、叫了留给「已完成」的名字,或者已经有别的列叫这个名字。现在的列:\(Self.columnList(book))")
+            }
+            return .success("已把「\(target)」改名为「\(name)」。现在的列:\(Self.columnList(book))")
+        case "remove", "delete", "删", "删一列":
+            guard let target = text(call, "column") else { return .failure("删列要给 column(要删的列名)") }
+            guard let column = store.read().column(named: target) else { return Self.noColumn(target, in: store.read()) }
+            let moved = store.read().items.filter { $0.columnID == column.id && !$0.isDone }.count
+            do {
+                book = try store.modify { $0.removeColumn(id: column.id) }
+            } catch {
+                return .failure("列「\(target)」没删掉:\(error)")
+            }
+            guard !book.columns.contains(where: { $0.id == column.id }) else {
+                return .failure("只剩这一列了,删不得;要换名字用 rename。")
+            }
+            return .success("已删掉列「\(target)」" + (moved > 0 ? ",里面 \(moved) 条待办挪到了「\(book.columns[0].name)」" : "") + "。现在的列:\(Self.columnList(book))")
+        default:
+            return .failure("action 要是 add / rename / remove(给了「\(action)」)")
+        }
+    }
+
     // MARK: - 公共
+
+    /// 现有的列,写成「收件箱」、「进行中」
+    static func columnList(_ book: TodoBook) -> String {
+        book.columns.map { "「\($0.name)」" }.joined(separator: "、")
+    }
+
+    private static func noColumn(_ name: String, in book: TodoBook) -> ToolResult {
+        .failure("没有叫「\(name)」的列。现在的列:\(columnList(book))")
+    }
 
     /// 这一轮没有用户亲自说的话:记、改、删都回绝(ADR-0052;列不受限)。用户的话在主线程的运行器上,跳过去取
     private func refusesWithoutPerson(_ action: String) async -> ToolResult? {
@@ -228,9 +313,10 @@ struct TodoTools: ToolExecuting {
         return item.dueHasTime ? due < now : calendar.startOfDay(for: due) < calendar.startOfDay(for: now)
     }
 
-    /// 清单上的一行:编号、标题、优先级、到期、今天做、状态
-    static func row(_ item: TodoItem, now: Date, calendar: Calendar) -> String {
+    /// 清单上的一行:编号、标题、列、优先级、到期、今天做、状态
+    static func row(_ item: TodoItem, column: String?, now: Date, calendar: Calendar) -> String {
         var parts = ["\(item.number) \(item.title)"]
+        if let column { parts.append("列:\(column)") }
         if let priority = item.priority { parts.append(priority.label) }
         if let due = item.due {
             parts.append(TodoDue.describe(due, hasTime: item.dueHasTime, now: now, calendar: calendar) + "到期")
@@ -254,16 +340,17 @@ struct TodoTools: ToolExecuting {
             ToolParam(type: "string", name: "priority", description: "高 / 中 / 低", required: false),
             ToolParam(type: "string", name: "due", description: "到期,写法见说明;没有就不填", required: false),
             ToolParam(type: "boolean", name: "do_today", description: "标「今天做」", required: false),
+            ToolParam(type: "string", name: "column", description: "放进看板的哪一列(列名);不填进第一列", required: false),
         ], needsFreshObservation: false, toast: "记待办:{title}"),
         ToolSpec(name: MainAgentToolName.todoList, description: """
         列出待办。view:今天(到期在今天或已过期的、标了「今天做」的)/ 全部(没做完的)/ 已完成,不填是全部。\
-        编号在每行开头,改、勾、删都要它。
+        编号在每行开头,改、勾、删都要它;每行写着它在看板的哪一列。
         """, parameters: [
             ToolParam(type: "string", name: "view", description: "今天 / 全部 / 已完成", required: false),
         ], needsFreshObservation: false),
         ToolSpec(name: MainAgentToolName.todoUpdate, description: """
-        改一条待办:只给要改的字段;done 是布尔,true 勾掉(做完)、false 重开。改与勾都要用户亲口说。\
-        到期(due)的写法同 todo_add,由程序换算。
+        改一条待办:只给要改的字段;done 是布尔,true 勾掉(做完)、false 重开;column 把它挪到看板的哪一列(列名)。\
+        改与勾都要用户亲口说。到期(due)的写法同 todo_add,由程序换算。
         """, parameters: [
             ToolParam(type: "string", name: "id", description: "待办编号(如 t3)"),
             ToolParam(type: "string", name: "title", description: "新的标题", required: false),
@@ -272,11 +359,21 @@ struct TodoTools: ToolExecuting {
             ToolParam(type: "string", name: "due", description: "新的到期", required: false),
             ToolParam(type: "boolean", name: "do_today", description: "改「今天做」标记", required: false),
             ToolParam(type: "boolean", name: "done", description: "true 勾掉,false 重开", required: false),
+            ToolParam(type: "string", name: "column", description: "挪到哪一列(列名)", required: false),
         ], needsFreshObservation: false),
         ToolSpec(name: MainAgentToolName.todoRemove, description: """
         删掉一条待办;结果里带着被删那条的原文,用户要恢复就用 todo_add 原样再加。要用户亲口说。
         """, parameters: [
             ToolParam(type: "string", name: "id", description: "待办编号(如 t3)"),
+        ], needsFreshObservation: false),
+        ToolSpec(name: MainAgentToolName.todoColumns, description: """
+        待办面板看板的列(用户在面板上点「加一列」「改名…」时,输入框里的引子「给待办面板加一列:」「把待办面板的「X」改名为:」\
+        就由它办):action=add 加一列(name 是新列名);rename 改列名(column 现在的列名、name 新列名);remove 删一列\
+        (column 列名,里面的待办挪到第一列;只剩一列时删不得)。要用户亲口说;现有的列看 todo_list 每行的「列:」。
+        """, parameters: [
+            ToolParam(type: "string", name: "action", description: "add / rename / remove"),
+            ToolParam(type: "string", name: "column", description: "要改名或要删的那一列现在的名字", required: false),
+            ToolParam(type: "string", name: "name", description: "新列的名字(加列、改名时给)", required: false),
         ], needsFreshObservation: false),
     ]
 }

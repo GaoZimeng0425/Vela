@@ -97,7 +97,8 @@ struct TodoPanelControllerTests {
     }
 
     /// 组一套:临时文件的账、真看板、假面板工厂;开关记在独立的用户默认值里(默认关)
-    private func rig(items: @escaping @Sendable (inout TodoBook) -> Void = { _ in }, open: Bool? = nil) throws -> Rig {
+    private func rig(items: @escaping @Sendable (inout TodoBook) -> Void = { _ in }, open: Bool? = nil,
+                     requestDraft: @escaping @MainActor (String) -> Void = { _ in }) throws -> Rig {
         let suite = TestTempRoot.suiteName("todoPanel")
         let defaults = try #require(UserDefaults(suiteName: suite))
         let url = TestTempRoot.url.appendingPathComponent("todos-panel-\(UUID().uuidString).json")
@@ -115,6 +116,7 @@ struct TodoPanelControllerTests {
             handoffSend: { sent.send($0) },
             settleAfterRestore: { settled.add($0) },
             settings: settings,
+            requestDraft: requestDraft,
             makeWindow: { size in
                 let window = FakeWindow(size: size)
                 windows.value.append(window)
@@ -266,7 +268,7 @@ struct TodoPanelControllerTests {
 
     // MARK: - 「挑日期」的小面板(评审意见 3)与关掉回「今天」(评审建议 4)
 
-    @Test("关掉再开回「今天」的看法")
+    @Test("关掉再开回「看板」的看法")
     func viewResetsOnClose() throws {
         let rig = try rig(open: true)
         defer { rig.cleanup() }
@@ -274,7 +276,45 @@ struct TodoPanelControllerTests {
         rig.controller.view = .done
         rig.controller.settings.setOpen(false)
         rig.controller.settings.setOpen(true)
-        #expect(rig.controller.view == .today)
+        #expect(rig.controller.view == .board)
+    }
+
+    @Test("看板:拖进「已完成」= 勾掉,拖回一列 = 重开并换列;删列后里面的待办在第一列;「加一列」「改名…」把引子交出去(ADR-0065)")
+    func boardMovesAndColumns() throws {
+        var drafts: [String] = []
+        let rig = try rig(items: { book in
+            book.items = [item(1), item(2, title: "交房租"), item(3, title: "旧的", done: Date(timeIntervalSince1970: 5))]
+        }, open: true, requestDraft: { drafts.append($0) })
+        defer { rig.cleanup() }
+        let controller = rig.controller
+        let inbox = try #require(controller.boardColumns.first { $0.name == "收件箱" })
+        let doing = try #require(controller.boardColumns.first { $0.name == "进行中" })
+        let done = try #require(controller.boardColumns.first { $0.isDone })
+        #expect(inbox.items.map(\.id) == [1, 2]) // 没填列 = 第一列;做完的不在用户列里
+        #expect(done.items.map(\.id) == [3])
+
+        controller.move(2, to: doing)
+        #expect(rig.store.read().items.first { $0.id == 2 }?.columnID == doing.column?.id)
+        controller.move(1, to: done)
+        #expect(rig.store.read().items.first { $0.id == 1 }?.isDone == true) // 拖进「已完成」= 勾掉
+        #expect(controller.boardColumns.first { $0.isDone }?.items.map(\.id) == [1, 3]) // 按完成时刻倒序
+        controller.move(1, to: inbox) // 拖回:重开,回这一列
+        let back = try #require(rig.store.read().items.first { $0.id == 1 })
+        #expect(!back.isDone && back.columnID == inbox.column?.id)
+        #expect(controller.boardColumns.first { $0.isDone }?.items.map(\.id) == [3])
+
+        // 删「进行中」:里面的 2 回第一列;只剩一列时账不动
+        let doingColumn = try #require(doing.column)
+        let inboxColumn = try #require(inbox.column)
+        controller.removeColumn(doingColumn)
+        #expect(rig.store.read().columns.map(\.name) == ["收件箱"])
+        #expect(rig.store.read().items.first { $0.id == 2 }.flatMap(rig.store.read().column(of:))?.name == "收件箱")
+        controller.removeColumn(inboxColumn)
+        #expect(rig.store.read().columns.count == 1)
+
+        controller.requestAddColumn()
+        controller.requestRenameColumn(inboxColumn)
+        #expect(drafts == ["给待办面板加一列:", "把待办面板的「收件箱」改名为:"])
     }
 
     @Test("挑日期:选了日子 → 写账 → 关窗;清除到期 → 清账 → 关窗")
