@@ -132,9 +132,9 @@
 
 契约与两端同一个提交:新建 `questions.proto`(`Watch` / `Answer(selected, custom)` / `resolved`,照 `approvals.proto` 的形状与「先到者生效、按请求编号寻址」),Mac 端照 `PhoneApprovalSource` 写一个源,Android 照 `ApprovalCenter` / `ApprovalStream` 写答题中心与单选多选的 Compose;`conversation.proto` 的 `ToolCall` 加卡片字段,手机画出卡。跑 `scripts/gen-proto.sh`;gradle 测试在 `android/` 下跑,`JAVA_HOME` / `ANDROID_HOME` 见 `vela-workflow`;手机要手动 `adb install -r` 才看得到。这一批落在 Android 与界面,方案里不必写 DSH 对照,只有 Mac 端服务那一半要。
 
-## 6. 第 5 批:网页面板(先出方案,评审过了再写)
+## 6. 第 5 批:网页面板(不做了)
 
-用途:把一张网页开在面板里让用户亲手做——登录、验证码、人机验证、付款、只有他会填的表;做完点「好了」,模型接着干。安全面最大,**开工前单独出方案,先交 `security-architect` 看过**。方案至少写清:工具参数(`url`、`purpose`、`host`、时限);只许声明的域名(跳转跟不跟、跟到哪算出界);面板顶上常显真实域名;不给网页任何通向原生的桥(无 JS bridge);禁 `file://`;模型只拿到「用户说做完了 / 取消了 / 到点」,不读网页内容;提交类动作只能用户亲手点。Vela 现在不带沙箱(`.kit/sign.sh` 支持 `--entitlements`,但 `scripts/build-app.sh` 没传),系统的 `WKWebView` 可以直接用;`NSViewRepresentable` 的视图在离屏渲染里画不出来,真机核。DSH 的 `packages/client/ui-sidebar-browser` 可参考。
+2026-12-31 与用户定了不做,原因见 `docs/ideas/not-doing.md`;改成 ego 交出页面加问你的卡,见 `docs/adr/0070-answer-anywhere.md` 第 16 条。
 
 ## 7. 坑(都是这几天踩过的)
 
