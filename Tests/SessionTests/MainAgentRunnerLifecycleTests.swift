@@ -167,7 +167,7 @@ struct MainAgentRunnerLifecycleTests {
         let model = ControlledModel([ControlledModel.say("周报写好了")])
         let main = runner(model)
         var ends: [MainTurnEnd] = []
-        main.onTurnEnded = { ends.append($0) }
+        main.onTurnEnded { ends.append($0) }
         let root = InputRoot(type: "schedule.weekly", seq: 7)
         main.receive(.event(id: "event:7", source: .schedule, title: "周报", body: "任务说明:写周报", speaks: false, root: root))
         await main.settle()
@@ -185,7 +185,7 @@ struct MainAgentRunnerLifecycleTests {
         let model = ControlledModel([ControlledModel.call("click"), ControlledModel.say("好")], holding: [1])
         let main = runner(model)
         var ends: [MainTurnEnd] = []
-        main.onTurnEnded = { ends.append($0) }
+        main.onTurnEnded { ends.append($0) }
         let root = InputRoot(type: "schedule.weekly", seq: 7)
         main.receive(.event(id: "event:7", source: .schedule, title: "周报", body: "写周报", speaks: false, root: root))
         await model.waitForRequests(1)

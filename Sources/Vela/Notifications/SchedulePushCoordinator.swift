@@ -6,7 +6,7 @@ import Session
 /// 「定时开的那一串事情做完了」→ 推给手机(ADR-0061)。听主 Agent 每一轮收尾,三条都成立才推一条:
 /// 这一轮有输入的根是定时事件;这一轮里没人插话;这条链上没有还在跑的任务
 /// (只派了活的那一轮不推,结果回来、活都结束了的那一轮才推)。被用户停掉的不推。
-/// 活在进程全程(组装根持有),订阅不用手摘:回调只 weak 住自己。`onTurnEnded` 是运行器上的单订阅位,全机只建一个
+/// 活在进程全程(组装根持有),订阅不用手摘:回调只 weak 住自己
 @MainActor
 final class SchedulePushCoordinator {
     /// 正文最多留多少字(全文在对话里)
@@ -41,7 +41,7 @@ final class SchedulePushCoordinator {
                      now: @escaping @MainActor () -> Date = Date.init,
                      newID: @escaping @MainActor () -> String = { UUID().uuidString }) {
         self.init(eventsUnderRoot: eventsUnderRoot, unfinished: unfinished, push: push, now: now, newID: newID)
-        main.onTurnEnded = { [weak self, feed] end in
+        main.onTurnEnded { [weak self, feed] end in
             // 这一轮首行的行号要在下一轮开始前读:列表里最后一条读了的事件标签就是它
             self?.handle(end, turnRowID: Self.turnRowID(in: feed?.messages ?? []))
         }
