@@ -97,10 +97,16 @@ struct ChatRow: View {
         actions.write(payload.plain, payload.rich)
     }
 
-    /// 这一条的菜单:复制,加上接了的几样(ADR-0059 第三批)。右键与「⋯」里是同一份
+    /// 右键菜单:复制,加上「⋯」里的那几样
     @ViewBuilder
     private var messageMenu: some View {
         Button { copyMessage() } label: { Label("复制", systemImage: "doc.on.doc") }
+        moreActions
+    }
+
+    /// 「⋯」里的:复制以外接了的几样(ADR-0059 第三批)。复制按钮就在它旁边,这里不再放一份
+    @ViewBuilder
+    private var moreActions: some View {
         if let actions {
             if let refill = actions.refill { Button(action: refill) { Label("填回输入框", systemImage: "square.and.pencil") } }
             if let again = actions.answerAgain { Button(action: again) { Label("再答一遍", systemImage: "arrow.clockwise") } }
@@ -134,7 +140,7 @@ struct ChatRow: View {
                 if showsActions {
                     HStack(spacing: DesignTokens.Spacing.xs) {
                         CopyActionButton { copyMessage() }
-                        if showsMore { MessageMoreMenu { messageMenu } }
+                        if showsMore { MessageMoreMenu { moreActions } }
                     }
                 }
             }

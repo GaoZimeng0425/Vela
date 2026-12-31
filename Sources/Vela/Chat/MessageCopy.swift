@@ -53,7 +53,7 @@ struct ChatMessageActions {
 
 /// 一条消息的动作:复制,加上接了的几样(填回输入框、再答一遍、朗读这条、在会话记录中查看、从这里另开一条对话,
 /// ADR-0059 第三、四批)。按钮悬停才出,列表里最后一条写完的常显;正在写的回复、只带附件没打字的话不出。
-/// 整条消息的右键菜单与「⋯」里是同一份动作(`ChatRow` 接线)
+/// 整条消息的右键菜单里是全部动作,「⋯」里是复制以外的(`ChatRow` 接线)
 @MainActor
 struct MessageActions {
     /// 不等悬停就出:列表里最后一条写完的那条
@@ -373,8 +373,13 @@ struct NodeSequence: Sequence, IteratorProtocol {
 
 // MARK: - 复制按钮
 
+/// 挤在小字行里的图标多大:与旁边 10pt 的时间、用量一般高,字重降一级,不比字抢眼(DESIGN.md「图标按钮」)
+private enum InlineIcon {
+    static let font = DesignTokens.Typography.iconXs.weight(.medium)
+}
+
 /// 行内规格的复制按钮(DESIGN.md「图标按钮」挤在文字行里的一档、「控件的状态」):20×20 点击区、
-/// `icon-sm` 图标、说明文字的灰,悬停才出一层圆底、按下整颗变淡(`CapsuleButtonStyle`)。
+/// `icon-xs` 图标(见 `InlineIcon`)、说明文字的灰,悬停才出一层圆底、按下整颗变淡(`CapsuleButtonStyle`)。
 /// 点了图标换对勾,约 1 秒后换回;读屏念「已复制」。
 struct CopyActionButton: View {
     var title = "复制"
@@ -393,7 +398,8 @@ struct CopyActionButton: View {
             ScreenReader.announce("已复制", priority: .medium)
         } label: {
             Image(systemName: showCheckmark ? "checkmark" : "doc.on.doc")
-                .font(DesignTokens.Typography.iconSm)
+                .font(InlineIcon.font)
+                .imageScale(.small) // 两张纸叠着的图形天生偏高,收到与旁边的汉字一样高
                 .foregroundStyle(SurfaceColors.secondaryText)
                 .frame(width: ActivityMetrics.minHitHeight, height: ActivityMetrics.minHitHeight)
                 .background {
@@ -434,7 +440,7 @@ struct CodeBlockCopyButton: View {
 }
 
 /// 「⋯」(ADR-0059 第三批):行内规格的图标按钮,与复制按钮同一套规格,点了出这一条消息的菜单(系统的)。
-/// `items` 是菜单里的项,与右键菜单同一份;不进键盘焦点(理由同复制按钮)
+/// `items` 是菜单里的项:右键菜单里去掉复制的那几样;不进键盘焦点(理由同复制按钮)
 struct MessageMoreMenu<Items: View>: View {
     @ViewBuilder let items: Items
 
@@ -443,7 +449,7 @@ struct MessageMoreMenu<Items: View>: View {
             items
         } label: {
             Image(systemName: "ellipsis")
-                .font(DesignTokens.Typography.iconSm)
+                .font(InlineIcon.font)
                 .foregroundStyle(SurfaceColors.secondaryText)
                 .frame(width: ActivityMetrics.minHitHeight, height: ActivityMetrics.minHitHeight)
                 .contentShape(Circle())
