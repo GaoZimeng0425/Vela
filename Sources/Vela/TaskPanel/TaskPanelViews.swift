@@ -85,7 +85,7 @@ struct TaskListPanel: View {
             .padding(.bottom, TaskPanelMetrics.bottomInset)
         }
         .scrollFade()
-        .frame(minWidth: 300, minHeight: 200)
+        .frame(minWidth: 300, maxWidth: .infinity, minHeight: 200, maxHeight: .infinity)
         .overlay {
             if groups.active.isEmpty && groups.finished.isEmpty {
                 EmptyStateCard(icon: "rectangle.stack", text: "还没有任务。主 Agent 派出的活会出现在这里。")

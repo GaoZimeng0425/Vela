@@ -129,7 +129,7 @@ struct TodoPanelList: View {
             .padding(.bottom, TodoPanelMetrics.bottomInset)
         }
         .scrollFade()
-        .frame(minWidth: 300, minHeight: 200)
+        .frame(minWidth: 300, maxWidth: .infinity, minHeight: 200, maxHeight: .infinity)
         .overlay { if items.isEmpty { EmptyStateCard(icon: emptyIcon, text: emptyText) } }
     }
 

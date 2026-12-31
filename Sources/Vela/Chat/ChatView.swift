@@ -168,6 +168,7 @@ struct ChatView: View {
                     }
                     if feed.isRunning, !sentTurnIsLast(in: blocks) { runningIndicator.padding(.top, Self.turnSpacing) }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading) // 一条消息都没有时也占满宽:滚动区的宽跟着内容走,不撑开会缩成一条
                 .padding(.top, -Self.listSpacing) // 第一块顶上不留
                 .padding(.horizontal, Self.listSideInset)
                 .padding(.bottom, listBottomGap)
