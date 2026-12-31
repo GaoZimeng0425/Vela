@@ -11,8 +11,7 @@ import TestWaits
 struct ChatInputTabTests {
     private final class Draft: ObservableObject { @Published var text = "" }
 
-    /// 停得住焦点的最小视图:系统没开「键盘导航」时 Tab 也停在它上面,结果不随机器的设置变。
-    /// 不用系统的文字框:它拿到焦点,系统会带起远程的小界面、在后台线程上初始化输入法,偶尔让整个测试进程崩掉
+    /// 停得住焦点的最小视图:系统没开「键盘导航」时 Tab 也停在它上面,结果不随机器的设置变
     private final class StopView: NSView {
         var name = ""
         override var acceptsFirstResponder: Bool { true }
@@ -81,8 +80,11 @@ struct ChatInputTabTests {
         }
     }
 
-    /// 按钮收不收焦点跟着系统的「键盘导航」走,没开的机器上只有文字框停得住,这条不跑
-    @Test("真的对话窗口:Tab 离开输入框到后面的按钮,⇧Tab 回得来,草稿不变", .enabled(if: NSApplication.shared.isFullKeyboardAccessEnabled))
+    /// 按钮收不收焦点跟着系统的「键盘导航」走,没开的机器上只有文字框停得住,这条不跑。
+    /// 条件要写明在主线程上算:`.enabled(if:)` 是在后台线程上算的,`NSApplication` 头一次在那里建起来,系统就把那条线程记成主线程,
+    /// 之后输入框带出系统的小浮层时,整个测试进程会不定时地崩(already on an AppKit thread,2026-12-31 查明)
+    @Test("真的对话窗口:Tab 离开输入框到后面的按钮,⇧Tab 回得来,草稿不变",
+          .enabled { @MainActor in NSApplication.shared.isFullKeyboardAccessEnabled })
     func realWindow() async throws {
         try await ChatWindowApprovalProbe.run { probe in
             await probe.settles { probe.inputView != nil }
