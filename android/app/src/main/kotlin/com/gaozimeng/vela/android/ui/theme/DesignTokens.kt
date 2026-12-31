@@ -95,6 +95,8 @@ object DesignTokens {
     }
 
     object Radius {
+        /** rounded.xs · 4px */
+        const val xs: Float = 4f
         /** rounded.sm · 8px */
         const val sm: Float = 8f
         /** rounded.md · 12px */

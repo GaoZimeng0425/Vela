@@ -402,12 +402,13 @@ enum ChatStyle {
     static let composerTopInset: CGFloat = 14
     static let composerBottomInset: CGFloat = 12
 
-    /// 标题是正文的几倍:一级两倍、二级一倍半、六级略小;三到五级屏上沿用的是 GitHub 主题自己的(1.25 / 1 / 0.875),
-    /// 剪贴板里的富文本没有主题,按正文大小给。屏上主题与复制出去的富文本都从这里取,只存一份
+    /// 标题是正文的几倍:一级两倍、二级一倍半,往下同 GitHub 主题。屏上主题与复制出去的富文本都从这里取,只存一份
     static func headingScale(_ level: Int) -> CGFloat {
         switch level {
         case 1: 2
         case 2: 1.5
+        case 3: 1.25
+        case 5: 0.875
         case 6: 0.85
         default: 1
         }
@@ -425,23 +426,19 @@ enum ChatStyle {
             ForegroundColor(.primary)
             FontSize(DesignTokens.Typography.bodySize)
         }
-        .code {
-            FontFamilyVariant(.monospaced)
-            FontSize(DesignTokens.Typography.monoSize)
-            BackgroundColor(SurfaceColors.fillHover)
-        }
-        .link { // 主题写死的链接蓝压在气泡上不到 4.5 比 1:字用主色,靠下划线认(DESIGN.md「字不染色」)
-            ForegroundColor(SurfaceColors.text)
-            UnderlineStyle(.single)
-        }
-        .paragraph { ReplyParagraph(label: $0.label) }
+        // 行内代码与链接的样子不在这里:带它们的段落、标题、表格格子由 ReplyInline 自己拼
+        .paragraph { ReplyParagraph(block: $0) }
         .listItem { ReplyListItem(label: $0.label) }
-        .heading1 { ReplyHeading(label: $0.label, size: .em(ChatStyle.headingScale(1))) }
-        .heading2 { ReplyHeading(label: $0.label, size: .em(ChatStyle.headingScale(2))) }
-        .heading6 { ReplyHeading(label: $0.label, size: .em(ChatStyle.headingScale(6)), tint: SurfaceColors.secondaryText, ruled: false) }
+        .heading1 { ReplyHeading(block: $0, level: 1) }
+        .heading2 { ReplyHeading(block: $0, level: 2) }
+        .heading3 { ReplyHeading(block: $0, level: 3) }
+        .heading4 { ReplyHeading(block: $0, level: 4) }
+        .heading5 { ReplyHeading(block: $0, level: 5) }
+        .heading6 { ReplyHeading(block: $0, level: 6) }
         .blockquote { ReplyQuote(label: $0.label) }
         .codeBlock { ReplyCodeBlock(label: $0.label, content: $0.content) }
         .table { ReplyTable(label: $0.label) }
+        .tableCell { ReplyTableCell(cell: $0) }
         .taskListMarker { ReplyTaskMarker(isCompleted: $0.isCompleted) }
         .thematicBreak { ReplyRule() }
 }

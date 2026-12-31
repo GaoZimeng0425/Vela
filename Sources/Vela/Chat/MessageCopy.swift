@@ -164,23 +164,11 @@ enum MessageCopy {
     /// 不走网页引擎):标题、强调、行内代码、代码块、列表、引用、链接,表格按制表符分列。
     /// 颜色不烤进文本里:贴到深色的备忘录里还是随外观的字色,只带字形(粗、斜、等宽、大小)。
     /// 转不出来的(理论上不会)回 nil,剪贴板就只放纯文本。
-    /// 这里是全 Vela 唯一 import cmark 的文件:转出来的样子是给别的应用看的,不进界面。
     static func attributed(from markdown: String) -> NSAttributedString? {
-        cmark_gfm_core_extensions_ensure_registered()
-        guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return nil }
-        defer { cmark_parser_free(parser) }
-        // 与 swift-markdown-ui 的 MarkdownParser 同一份扩展清单,解析出的树才与屏上的一致
-        for name in ["autolink", "strikethrough", "tagfilter", "tasklist", "table"] {
-            if let syntaxExtension = cmark_find_syntax_extension(name) {
-                cmark_parser_attach_syntax_extension(parser, syntaxExtension)
-            }
-        }
-        cmark_parser_feed(parser, markdown, markdown.utf8.count)
-        guard let document = cmark_parser_finish(parser) else { return nil }
-        defer { cmark_node_free(document) }
-
         let text = NSMutableAttributedString()
-        for block in NodeSequence(document) { write(block, into: text) }
+        MarkdownTree.read(markdown) { document in
+            for block in document.children { write(block, into: text) }
+        }
         // 末尾的换行是段落分隔用的,贴出去不带
         while text.string.hasSuffix("\n") {
             text.deleteCharacters(in: NSRange(location: text.length - 1, length: 1))
@@ -327,6 +315,27 @@ enum MessageCopy {
                 text.insert(NSAttributedString(string: mark, attributes: [.font: Fonting.body()]), at: starts[index])
             }
         }
+    }
+}
+
+/// 解析一段 markdown。这里是全 Vela 唯一 import cmark 的文件,屏上的行内代码与链接(`ReplyPieces`)也从这里读
+enum MarkdownTree {
+    /// 树只在 `read` 里有效,出来就放掉
+    @discardableResult
+    static func read<Result>(_ markdown: String, _ read: (Node) -> Result) -> Result? {
+        cmark_gfm_core_extensions_ensure_registered()
+        guard let parser = cmark_parser_new(CMARK_OPT_DEFAULT) else { return nil }
+        defer { cmark_parser_free(parser) }
+        // 与 swift-markdown-ui 的 MarkdownParser 同一份扩展清单,解析出的树才与屏上的一致
+        for name in ["autolink", "strikethrough", "tagfilter", "tasklist", "table"] {
+            if let syntaxExtension = cmark_find_syntax_extension(name) {
+                cmark_parser_attach_syntax_extension(parser, syntaxExtension)
+            }
+        }
+        cmark_parser_feed(parser, markdown, markdown.utf8.count)
+        guard let document = cmark_parser_finish(parser) else { return nil }
+        defer { cmark_node_free(document) }
+        return read(Node(document))
     }
 }
 
