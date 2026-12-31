@@ -1,6 +1,6 @@
 #!/usr/bin/perl
-# 全机重活排队:一次只让一个 swift build / swift test / gradle / git feat-done 在跑。
-# 多个会话同时编译时负载上两百,谁都快不了;排队总时间不变,但每个都能按时完成。
+# 全机重活排队:swift build / swift test / gradle / git feat-done 按 CPU 忙闲决定一起跑几个。
+# 多个会话同时编译时负载上两百,谁都快不了;所以忙的时候一个一个来,闲的时候才放下一个进来。
 #
 # 用法:
 #   queue.pl                                  现状:在跑的、排队的、最近跑完的 5 条(git queue)
@@ -14,7 +14,13 @@
 # 不算);git feat-test、git feat-done。会看穿 timeout、env、nice、rtk、sh 脚本 这几层外壳,看不穿的直接
 # 执行 — 里面的 swift 走 PATH 时会自己排队。
 #
-# 规则:按到达顺序,同时跑几个看 git config vela.queueSlots(默认 1)。还没轮到就被杀的,600 秒内
+# 规则:按到达顺序。没有在跑的就直接开跑;有在跑的,排在最前的那个要同时满足下面几条才一起跑:
+#   · 在跑的不到 git config vela.queueMax 个(默认 3;设成 1 就是一次一个)
+#   · 最近开跑的那个已经跑了 vela.queueWarmup 秒(默认 30,等它的占用显出来)
+#   · 不是同一件活(同一个工作树,或对它的 git feat-done):它们抢同一个 .build
+#   · 现量 2 秒的 CPU 占用低于 vela.queueCpu(默认 50,百分比);量不出来按忙算
+# 只在开跑那一刻看 CPU,跑起来之后不会被停。vela.queueSlots(默认 1)是不看 CPU 就能一起跑的个数。
+# 还没轮到就被杀的,600 秒内
 # 同一个工作树重来回到原位。已经占着位置的里面再调用,直接执行:认 VELA_QUEUE_TICKET 指向的文件还在;
 # 环境被清掉时,认在跑的那张票的主人是自己的上级进程。
 # 排队时起它的进程没了(上级变成 1 号),不再开跑,按「没轮到」退出 143;nohup 起的照跑。
@@ -177,16 +183,45 @@ sub take_ticket {
   });
 }
 
-# 轮到就把票改成在跑;否则返回挡在前面的票。
+# 这张票干的是哪件活:git feat-done 都从主检出跑,认它收尾的那个 worktree,别的认工作树。
+sub work_of {
+  my ($tree, $label) = @_;
+  return $label =~ /\bfeat-done (\S+)/ ? $1 : basename($tree);
+}
+
+# 不看 CPU 的那几条都满足,就值得去量一次。
+sub may_join {
+  my ($rule, $tree, $label, @ahead) = @_;
+  return 0 if @ahead >= $rule->{max};
+  for my $t (@ahead) {
+    return 0 if $t->{state} ne "run" || time - $t->{since} < $rule->{warmup};
+    return 0 if work_of($t->{tree}, $t->{label}) eq work_of($tree, $label);
+  }
+  return 1;
+}
+
+# 现量 2 秒的 CPU 占用百分比,量不出来返回 undef。不看 load average:那是排队的长度,滞后几分钟。
+# iostat 第一行是开机以来的平均,要最后一行。
+sub cpu_busy {
+  load_tools();
+  my $out = ask(6, "iostat", "-n", "0", "-c", "2", "-w", "2") // return undef;
+  my @rows = grep { /\A\s*\d/ } split /\n/, $out;
+  return undef if @rows < 2;
+  my (undef, undef, $idle) = split " ", $rows[-1];
+  return defined $idle && $idle =~ /\A\d+\z/ && $idle <= 100 ? 100 - $idle : undef;
+}
+
+# 轮到就把票改成在跑;否则返回挡在前面的票。$idle:刚量过,CPU 是闲的。
 # 号比我大但已经在跑的也要算:接回原位的票号可能比正在跑的小。
 sub try_start {
-  my ($slots, $tree, $label) = @_;
+  my ($slots, $rule, $idle, $tree, $label) = @_;
   return locked(sub {
     my $mine = basename($ticket);
     my @ahead = grep { $_->{live} && $_->{path} ne $ticket && ($_->{number} < $mine || $_->{state} eq "run") } scan();
-    write_ticket("run", $tree, $label) if @ahead < $slots;
+    my $go = @ahead < $slots || ($idle && may_join($rule, $tree, $label, @ahead));
+    write_ticket("run", $tree, $label) if $go;
     utime undef, undef, $ticket;
-    return @ahead < $slots ? () : @ahead;
+    return $go ? () : @ahead;
   });
 }
 
@@ -198,9 +233,11 @@ sub describe {
 sub wait_turn {
   my ($tree, $label, @cmd) = @_;
   my $slots = positive(git_line("-C", $here, "config", "vela.queueSlots")) // 1;
+  my %rule = (max => 3, warmup => 30, cpu => 50);
+  $rule{$_} = positive(git_line("-C", $here, "config", "vela.queue\u$_")) // $rule{$_} for keys %rule;
   my $limit = positive($ENV{VELA_QUEUE_LIMIT}) // 3600;
   my $start = time;
-  my ($said_at, $said_ahead);
+  my ($said_at, $said_ahead, $busy, $idle);
   # 发票之前认:里层发了票,会顺手接走(撤票时丢掉)同一工作树保住的位置。
   my @running = locked(sub { grep { $_->{live} && $_->{state} eq "run" } scan() });
   if (@running) {
@@ -213,9 +250,10 @@ sub wait_turn {
     }
   }
   take_ticket($tree, $label);
-  while (my @ahead = try_start($slots, $tree, $label)) {
+  while (my @ahead = try_start($slots, \%rule, $idle, $tree, $label)) {
     my @running = grep { $_->{state} eq "run" } @ahead;
     my $who = @running ? "正在跑:" . join(";", map { describe($_, "已") } @running) : "前面的还没开跑";
+    $who .= sprintf(",CPU %d%%(低于 %d%% 才一起跑)", $busy, $rule{cpu}) if defined $busy;
     if (!defined $said_at) {
       print STDERR "⏳ 排队中:前面 ${\ scalar @ahead} 个,$who。时限由排队脚本管,外面不用再套 timeout",
         "(套了认不出的时限,排队的时间会算进去);停掉重来会回到原来的位置。\n";
@@ -227,7 +265,10 @@ sub wait_turn {
       print STDERR "⏱  等到上限了($limit 秒),停在:排队,前面还有 ${\ scalar @ahead} 个,$who\n";
       exit 75;
     }
-    sleep 1 unless $signal;
+    # 量 CPU 本身要 2 秒,量了就不用再睡。
+    $busy = !$signal && may_join(\%rule, $tree, $label, @ahead) ? cpu_busy() : undef;
+    $idle = defined $busy && $busy < $rule{cpu};
+    sleep 1 unless $signal || $idle;
     # 还没轮到就停:票留在原地(state 仍是 wait),同一工作树重来能接上。
     exit(128 + $signal) if $signal;
     if (!$ignored{HUP} && $start_ppid != 1 && getppid() == 1) {
@@ -235,7 +276,8 @@ sub wait_turn {
       exit 143;
     }
   }
-  print STDERR "▶ 轮到了,等了 ${\ int(time - $start)} 秒\n" if defined $said_at;
+  my $together = $idle ? sprintf(",CPU 占用 %d%%,和在跑的一起跑", $busy) : "";
+  print STDERR "▶ 轮到了,等了 ${\ int(time - $start)} 秒$together\n" if defined $said_at;
   return int(time - $start);
 }
 

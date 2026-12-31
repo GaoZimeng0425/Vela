@@ -23,7 +23,7 @@ macOS 原生语音 agent 应用(Swift / SwiftPM),Android 端在 `android/`(Kotli
 
 **这个仓库的地形**
 
-- 编译、测试、合并这类重活全机排队、一次跑一个:`swift` 命令、`git feat-test`(只跑改动牵连到的测试)、`git feat-done` 都会自己排队;在 ZCode 里直接敲 `swift` 要在前面加 `git queue`。排队靠的是命令外面的一层包装,所以别套 `timeout`、别写 `/usr/bin/swift` 这样的绝对路径、别用 `xcrun swift` 或登录 shell(比如 `zsh -l`),这些都会绕过它。
+- 编译、测试、合并这类重活全机排队,CPU 忙时一次跑一个、闲时最多三个一起跑:`swift` 命令、`git feat-test`(只跑改动牵连到的测试)、`git feat-done` 都会自己排队;在 ZCode 里直接敲 `swift` 要在前面加 `git queue`。排队靠的是命令外面的一层包装,所以别套 `timeout`、别写 `/usr/bin/swift` 这样的绝对路径、别用 `xcrun swift` 或登录 shell(比如 `zsh -l`),这些都会绕过它。
 - 临时文件一律放你所在那份检出(主检出,或 `.worktree/<name>`)的 `.build/tmp/`。Swift 测试用测试代码里自带的 `TestTempRoot.url`;测试里建设置存储时,存储的名字用 `TestTempRoot.suiteName`。改 `.githooks/` 下的脚本时用它自带的 `vela_mktemp`。
 - 改 `proto/` 要在同一个提交里把 Mac、Android 两端一起改,并跑 `scripts/gen-proto.sh` 重新生成 `Sources/RemoteBridgeProto/`(生成物不手改)。
 - 仓库根目录的 `.kit/` 是从 `~/Learn/mine/macos-playbook/kit` 同步来的副本(在那边跑 `kit.sh sync` 更新),不在本仓手改;签名和密钥检查都在里面,不自己调 `codesign`,不换证书。

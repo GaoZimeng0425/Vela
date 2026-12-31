@@ -27,7 +27,7 @@ description: Vela 的开发工作流:开分支、提交、跑测试、合并部�
 
 ## 重活全机排队
 
-`.githooks/queue.pl`:`swift build` / `swift test`、gradle、`git feat-test`、`git feat-done` 按到达顺序一次跑一个;`git feat-done` 整个收尾只排一次、占到结束。只问版本与路径的、只查 Kotlin 排版的、`swift run` / `swift package` 不排。Claude Code 会话开始时钩子把 `.githooks/queue-bin/` 放到 PATH 最前,照常敲就行;ZCode 里敲 `git queue swift …`。`git queue` 不带参数看在跑、排队、最近跑完的(流水在 git 公共目录的 `vela-queue/log`)。排队最多 `VELA_QUEUE_LIMIT` 秒(默认 3600,到点退出 75);轮到后最多 `VELA_QUEUE_RUN_LIMIT` 秒(默认 2700,`git feat-test` 7200、`git feat-done` 10800,到点 124)。停掉重来,600 秒内同一工作树回到原位。同时跑几个改 `git config vela.queueSlots`(默认 1);应急不排 `VELA_SKIP_QUEUE=1`。外面别再套 `timeout`(时限由排队脚本管),别写 `/usr/bin/swift`、`/usr/bin/timeout` 这种绝对路径,也别用 `xcrun swift`、登录 shell(`zsh -l`)(都会绕过排队)。
+`.githooks/queue.pl`:`swift build` / `swift test`、gradle、`git feat-test`、`git feat-done` 按到达顺序跑。没有在跑的直接开跑;有在跑的,现量 2 秒 CPU,占用低于 50%、前一个已跑满 30 秒、又不是同一个工作树,才一起跑,最多 3 个(改 `git config vela.queueCpu`、`vela.queueWarmup`、`vela.queueMax`;`queueMax` 设 1 就是一次一个);量不出 CPU 按忙算。`git feat-done` 整个收尾只排一次、占到结束;其中只有动主检出的那一段(合并、部署、推送)互斥,撞上了最多等 `VELA_MERGE_WAIT` 秒(默认 2400,到点退出 75),测完之后分支又有新提交就不合并。只问版本与路径的、只查 Kotlin 排版的、`swift run` / `swift package` 不排。Claude Code 会话开始时钩子把 `.githooks/queue-bin/` 放到 PATH 最前,照常敲就行;ZCode 里敲 `git queue swift …`。`git queue` 不带参数看在跑、排队、最近跑完的(流水在 git 公共目录的 `vela-queue/log`)。排队最多 `VELA_QUEUE_LIMIT` 秒(默认 3600,到点退出 75);轮到后最多 `VELA_QUEUE_RUN_LIMIT` 秒(默认 2700,`git feat-test` 7200、`git feat-done` 10800,到点 124)。停掉重来,600 秒内同一工作树回到原位。不看 CPU 就能同时跑几个是 `git config vela.queueSlots`(默认 1);应急不排 `VELA_SKIP_QUEUE=1`。外面别再套 `timeout`(时限由排队脚本管),别写 `/usr/bin/swift`、`/usr/bin/timeout` 这种绝对路径,也别用 `xcrun swift`、登录 shell(`zsh -l`)(都会绕过排队)。
 
 ## 门禁按改动路径分流
 
