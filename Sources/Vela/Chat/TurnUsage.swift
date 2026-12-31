@@ -38,8 +38,8 @@ enum TurnUsageText {
             if summary.retries > 0 { parts.append("重试 \(summary.retries) 次") }
             rows.append(Row(label: "用时", value: parts.joined(separator: " · ")))
         }
-        if let usage = summary.usage, let contextWindow, contextWindow > 0 {
-            let percent = Int((Double(usage.input) / Double(contextWindow) * 100).rounded())
+        if let input = summary.contextInput, let contextWindow, contextWindow > 0 {
+            let percent = Int((Double(input) / Double(contextWindow) * 100).rounded())
             rows.append(Row(label: "上下文", value: "约占 \(percent)%"))
         }
         return rows

@@ -14,6 +14,14 @@ enum ChatToolGroups {
             case .group(let messages, _, _): "group-\(messages.first?.id ?? 0)"
             }
         }
+
+        /// 工具行或工具组;别的是消息
+        var isTool: Bool {
+            switch self {
+            case .row(let message): ActivityText(tool: message.kind) != nil
+            case .group: true
+            }
+        }
     }
 
     /// `openEnd`:这一段末尾那一组还没闭合(`ChatTurns.Turn.isOpenEnd`)
