@@ -171,6 +171,9 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     }
 
     var isVisible: Bool { window?.isVisible ?? false }
+    /// 用户开着对话窗口:为指点收起的那一会儿也算开着(关了胶囊它就回来)。主 Agent 的状态上不上浮窗、收尾弹不弹通知看它
+    private(set) var isOpen = false { didSet { if isOpen != oldValue { onOpenChanged?() } } }
+    var onOpenChanged: (@MainActor () -> Void)?
 
     /// 对话窗口的指点胶囊开着(窗口为此收起;ADR-0049 第二轮真机反馈):
     /// Esc 的占用跟着它走(开着就占,关了就放),组装根经 `AgentCommands.extraEscClaim` 读它
@@ -197,6 +200,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        isOpen = true
         // 系统可能不批准激活(协作式激活):窗口本身也提到最上层,用户一点就拿到键盘(同设置窗口)
         raise()
         // 透明窗口的阴影按已画出的像素算:等 SwiftUI 画完卡片再重算,否则首开可能是方的或没有
@@ -288,6 +292,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         }
         if let owner, owner != input.pointingOwner, isPointingCapsuleOpen {
             isPointingCapsuleOpen = false
+            isOpen = false // 窗口不跟着回来了
             onCapsuleChanged?()
         }
     }
@@ -405,6 +410,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         voice.discard() // 录音中关窗 = 作废,别让麦克风在看不见的地方开着
         SettingsWindow.follow(.normal) // 置顶的走了,设置窗口不再浮在别的应用上面
         AppWindows.restoreAccessoryIfNoWindows()
+        isOpen = false
     }
 }
 

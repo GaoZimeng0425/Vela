@@ -75,6 +75,7 @@ extension MainAgentRunner {
         let stray = session
         let carried = inbox
         restore(latest)
+        if sessions.wasCutShort(latest.id), let asked = Self.lastTurnAsked(in: latest.snapshotEvents()) { onTurnCutShort?(asked) }
         if let stray, let carried, let current = inbox {
             carryUnreadInputs(from: carried, to: current)
             await sessions.retire(stray)

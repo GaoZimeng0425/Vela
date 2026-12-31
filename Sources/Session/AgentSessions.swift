@@ -1,5 +1,6 @@
 import AgentCore
 import Foundation
+import os
 import SessionCore
 import Transcriber
 
@@ -39,6 +40,8 @@ public final class AgentSessions: Sendable {
     private let root: URL?
     private let warnings: @Sendable (String) -> Void
     private let textRedactor: (@Sendable (String) -> String)?
+    /// 这个进程接回来时最后一轮没有收尾、补上了收尾的会话
+    private let cutShort = OSAllocatedUnfairLock<Set<SessionId>>(initialState: [])
 
     /// 落到盘上。`root` 是会话目录(新格式与 `pre-0033/` 下的旧文件同在)。首次启动的旧记录转换(`SessionUpgrade.run`)
     /// 与它并行起跑:建这一套只列目录、不动文件,接回对话与清理都排在转换之后。`warnings` 是装载告警、后台写失败的去处,必须给。
@@ -138,7 +141,11 @@ public final class AgentSessions: Sendable {
     public func open(_ id: SessionId) async throws -> SessionLog {
         if let live = store.get(id) { return live }
         guard let binding else { throw SessionError.storeGate("session \"\(id)\" is not stored") }
-        let session = try await binding.attach(id, repair: { interruptedTurnClosers($0) })
+        let session = try await binding.attach(id, repair: { [cutShort] persisted in
+            let closers = interruptedTurnClosers(persisted)
+            if !closers.isEmpty { cutShort.withLock { _ = $0.insert(id) } }
+            return closers
+        })
         if let cache {
             do {
                 _ = try cache.hydratePrepared(session, events: session.snapshotEvents())
@@ -152,6 +159,9 @@ public final class AgentSessions: Sendable {
         }
         return session
     }
+
+    /// 这场会话是这个进程接回来的,上次退出时最后一轮没做完(补过收尾的只认第一次,下次启动不再算)
+    public func wasCutShort(_ id: SessionId) -> Bool { cutShort.withLock { $0.contains(id) } }
 
     /// 一场会话不再用:先把日志排空,从登记处拿掉,等写盘的句柄关掉——文件的写所有权随句柄放开,
     /// 下一个来接的(切回旧对话、重启后的新进程)马上接得回来,不会撞上「已有持有者」。文件留着

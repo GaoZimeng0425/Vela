@@ -392,7 +392,7 @@ struct MainAgentNodeTests {
         let main = MainAgentRunner(model: Model([WorkerAgentPoolTests.say("好"), WorkerAgentPoolTests.say("好"), WorkerAgentPoolTests.say("好")]),
                                    tools: MainAgentTools(kinds: [], board: TaskLedger(), port: nil), status: Panel())
         var ends: [MainTurnEnd] = []
-        main.onTurnEnded = { ends.append($0) }
+        main.onTurnEnded { ends.append($0) }
         let hub = EventHub(store: .inMemory(), routes: BuiltinRoutes.table)
         // 日志里 7 号是条定时事件(任务结果那条的根)
         let port = MainAgentPort(runner: main, startupBoundary: 0) { seq in seq == 7 ? "schedule.morning" : nil }

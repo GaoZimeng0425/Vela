@@ -165,6 +165,7 @@ final class AppEnvironment: ObservableObject {
         commands.extraEscClaim = { [weak controller] in controller?.isPointingCapsuleOpen ?? false }
         commands.escapeIntercept = { [weak controller] in controller?.escapePressed() ?? false }
         controller.onCapsuleChanged = { [weak self] in self?.commands.refreshEscape() }
+        controller.onOpenChanged = { [weak self] in self?.main.refreshPanel() } // 中途关窗:在跑的这一轮上浮窗;开窗收起
         return controller
     }()
 
@@ -813,6 +814,15 @@ final class AppEnvironment: ObservableObject {
         self.sound = sound
         self.stats = stats
         self.shortcuts = shortcuts
+
+        // 对话窗口没开着时:在跑的上状态浮窗,收尾弹系统通知;上次退出时没做完的那一轮也弹一条
+        let isChatOpen: @MainActor () -> Bool = { [weak self] in self?.chatWindow.isOpen == true && !NSApp.isHidden }
+        let runNotice = RunNotice(center: SystemReminderCenter(), isChatOpen: isChatOpen) { [statusArbiter] text, failed in
+            if failed { statusArbiter.notice(text) } else { statusArbiter.inform(text) }
+        }
+        main.isChatOpen = isChatOpen
+        main.onTurnEnded { runNotice.turnEnded($0) }
+        main.onTurnCutShort = { runNotice.cutShort($0) }
 
         // 麦克风授权预请求:启动即弹 TCC 询问,别等到第一次按住热键才发现没权限
         Task { _ = await SpeechAnalyzerEngine.ensureMicPermission() }
