@@ -717,8 +717,24 @@ whole() {
     echo "FAIL $1"; tail -n 5 out | sed 's/^/   | /'; fails=$((fails + 1)); fi
   git checkout -q -- .
 }
+# kept <说明>:不该全部跑,--list 正常列出(至少有 reads)
+kept() {
+  cases=$((cases + 1))
+  sh "$SRC/feat-test.sh" --worktree "$PWD" --base "$(git rev-parse HEAD)" --list >out 2>&1
+  rc=$?
+  if [ "$rc" = 0 ] && ! grep -q "跑全部 Swift 测试" out && grep -q '^LibTests\.reads' out; then echo "ok   $1"; else
+    echo "FAIL $1"; tail -n 5 out | sed 's/^/   | /'; fails=$((fails + 1)); fi
+  git checkout -q -- .
+}
 echo '// 改了' >>Package.swift
-whole "动了 Package.swift:全部跑" "动了 Package.swift"
+kept "只改 Package.swift 的注释:不算影响全局"
+change Package.swift '.testTarget(name: "BaseTests", dependencies: ["Base"])' '.testTarget(name: "BaseTests", dependencies: ["Base"], swiftSettings: [.define("LAB")])'
+kept "只改 Package.swift 的 swiftSettings:不算影响全局"
+change Package.swift '.target(name: "Lib", dependencies: ["Base"])' '.target(name: "Lib", dependencies: ["Base", "Helpers"])'
+kept "Package.swift 里改了模块依赖:也不全量(清单写错了编译会红)"
+printf '{"pins": [], "version": 2}\n' >Package.resolved && git add Package.resolved && git commit -qm resolved
+printf '{"pins": [], "version": 2, "originHash": "0"}\n' >Package.resolved
+whole "动了 Package.resolved(依赖解析到的版本变了):全部跑" "动了 Package.resolved"
 echo 'print("again")' >>Tests/Tool/main.swift
 whole "测试当子进程启动的小程序:看不出谁在用,全部跑" "没有测试模块 import Tool"
 
@@ -754,6 +770,17 @@ change Sources/Lib/Animals.swift '"woof"' 'woof'
 if sh "$SRC/feat-test.sh" --worktree "$PWD" --base "$(git rev-parse HEAD)" >out 2>&1 || ! grep -q '编译没过' out; then
   echo "FAIL 编译没过时应返回失败"; fails=$((fails + 1))
 else echo "ok   编译没过:返回失败"; fi
+
+# 放最后:要把「读仓库文件的测试只在某目录改动时跑」的标注提交进去,之后 reads 不再每次跑
+git checkout -q -- .
+change Tests/LibTests/LibTests.swift '@Test func reads() { _ = URL(fileURLWithPath: #filePath) }' '@Test func reads() { _ = URL(fileURLWithPath: #filePath) } // feat-test 读:Docs/'
+git add Tests/LibTests/LibTests.swift && git commit -qm "reads 只在 Docs 下改动时跑"
+echo '// 改了' >>Package.swift
+cases=$((cases + 1))
+sh "$SRC/feat-test.sh" --worktree "$PWD" --base "$(git rev-parse HEAD)" --list >out 2>&1
+if [ $? = 0 ] && grep -q '^🧪 改动不牵连任何测试,不跑$' out && ! grep -q '跑全部 Swift 测试' out && ! grep -q '^LibTests\.reads' out; then
+  echo "ok   只改 Package.swift、没有别的测试读仓库文件:不牵连任何测试,不跑"; else
+  echo "FAIL 只改 Package.swift、没有别的测试读仓库文件:不牵连任何测试,不跑"; tail -n 5 out | sed 's/^/   | /'; fails=$((fails + 1)); fi
 
 echo "共 $cases 条,失败 $fails 条"
 [ "$fails" = 0 ]
