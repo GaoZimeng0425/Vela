@@ -128,6 +128,8 @@
 
 ## 5. 第 4 批:手机上答题与工具卡
 
+方案以 `docs/adr/0070-answer-anywhere.md` 为准(2026-12-31 与用户谈定),先做里面的桌面浮窗作答;下面这段只当代码地图看。
+
 契约与两端同一个提交:新建 `questions.proto`(`Watch` / `Answer(selected, custom)` / `resolved`,照 `approvals.proto` 的形状与「先到者生效、按请求编号寻址」),Mac 端照 `PhoneApprovalSource` 写一个源,Android 照 `ApprovalCenter` / `ApprovalStream` 写答题中心与单选多选的 Compose;`conversation.proto` 的 `ToolCall` 加卡片字段,手机画出卡。跑 `scripts/gen-proto.sh`;gradle 测试在 `android/` 下跑,`JAVA_HOME` / `ANDROID_HOME` 见 `vela-workflow`;手机要手动 `adb install -r` 才看得到。这一批落在 Android 与界面,方案里不必写 DSH 对照,只有 Mac 端服务那一半要。
 
 ## 6. 第 5 批:网页面板(先出方案,评审过了再写)
