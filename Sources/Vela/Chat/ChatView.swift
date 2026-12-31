@@ -40,6 +40,8 @@ struct ChatView: View {
     /// 展开着的工具组(按组里第一条消息的号)、点开着的工具行(按那条消息的号)
     @State var openGroups: Set<Int> = []
     @State var openTools: Set<Int> = []
+    /// 从工具卡上点出去的话(ADR-0069):点过的按钮变灰,点出来的那几轮不算「再聊一轮」
+    @State var cardSayings: Set<ToolCardSaying> = []
     /// 列表往哪儿滚(发出的话贴顶、该在的位置保持住;逻辑在 ChatScrollFollow)。视图的代码只读得到「贴顶的是哪一句」:
     /// 用户滚动时每一拍都在变的那些(这一回从哪儿开始、谁刚动过列表……)不进视图状态,放 ScrollScratch
     @State var sentTurnID: Int?
@@ -138,6 +140,7 @@ struct ChatView: View {
 
     private func messageList(_ proxy: ScrollViewProxy) -> some View {
         let blocks = ChatTurns.blocks(messages: feed.messages, isRunning: feed.isRunning)
+        let liveCards = ChatTurns.liveCardTurns(in: blocks, said: Set(cardSayings.map(\.text)))
         return ScrollView {
             VStack(spacing: 0) {
                 // 不用 LazyVStack:它靠估值定高,估错了列表会停在一段空白里。只排最近的一段,更早的翻上去再接(见 ChatHistory)
@@ -149,7 +152,10 @@ struct ChatView: View {
                             ForEach(messages) { message in row(message).padding(.top, Self.listSpacing) }
                         case .turn(let turn):
                             let anchor = MessageRailAnchor(model: scrollScratch.rail, turn: turn.firstID)
-                            let settled = SettledTurn(state: settledState(of: turn)) { turnBody(turn) }.equatable()
+                            let offersSaying = liveCards.contains(turn.firstID)
+                            let settled = SettledTurn(state: settledState(of: turn, offersSaying: offersSaying)) {
+                                turnBody(turn, offersSaying: offersSaying)
+                            }.equatable()
                             if let room = room(underSentTurn: turn, in: blocks) {
                                 // 发出的那句话的这一轮:底下留出可视范围剩下的高,它才贴得到顶上。列表始终对齐到最末,
                                 // 所以回复没写满一屏时这一轮的顶正好在可视范围的顶上、列表不动;写满了这一轮高出可视范围,就跟着底走。
@@ -204,6 +210,7 @@ struct ChatView: View {
                 historyOverrides = [:] // 换了一场对话:行号从头排,上一场里点开着的那几轮在这儿是别的轮
                 openGroups = []
                 openTools = []
+                cardSayings = []
                 resetHistory()
             } else if old.isEmpty {
                 resetHistory()
@@ -230,6 +237,8 @@ struct ChatView: View {
                         kinship: TaskLineageCache.shared.kinship(taskID, in: feed.tasks),
                         onExpansionChange: { key, open in toggleHistory(key, open: open) })
                 .id(message.id)
+        } else if message.card != nil {
+            toolCard([message], offersSaying: false) // 散行里的(开头被截断的历史);轮里的在 turnBody
         } else if let text = ActivityText(tool: message.kind) {
             toolRow(message, text).id(message.id)
         } else {
@@ -267,7 +276,7 @@ struct ChatView: View {
     }
 
     /// 主 Agent 自己的一次工具调用:与任务卡的步骤同一套行,点开从这场对话的记录里读。走完了的行尾带耗时(ADR-0059 第二批)
-    private func toolRow(_ message: ChatFeed.Message, _ text: ActivityText) -> some View {
+    func toolRow(_ message: ChatFeed.Message, _ text: ActivityText) -> some View {
         TaskStepLine(text: text, journalID: feed.conversationID, callID: message.toolCallID, actions: taskActions,
                      durationMs: message.durationMs, open: openTools.contains(message.id)) { toggleTool(message.id) }
     }
@@ -275,7 +284,7 @@ struct ChatView: View {
     /// 一轮:输入、任务卡、提示行与最终回复露在外面,过程(工具调用、最终回复之前的文字)收在组头下。
     /// 还在这次运行里的轮(正在跑的,和它后面还没轮到的)过程摊开、不出组头;没有最终回复的轮(出错、被打断)也摊开
     @ViewBuilder
-    private func turnBody(_ turn: ChatTurns.Turn) -> some View {
+    private func turnBody(_ turn: ChatTurns.Turn, offersSaying: Bool) -> some View {
         let firstHistory = turn.items.firstIndex { item in if case .history = item { true } else { false } }
         VStack(alignment: .leading, spacing: Self.turnSpacing) {
             ForEach(Array(turn.items.enumerated()), id: \.element.id) { index, item in
@@ -295,6 +304,8 @@ struct ChatView: View {
                     if historyOpen(turn) { historyChunk(messages, openEnd: turn.isOpenEnd(at: index)) }
                 case .shown(let message):
                     row(message, ask: turnInput(turn))
+                case .card(let messages):
+                    toolCard(messages, offersSaying: offersSaying)
                 }
             }
         }
@@ -347,7 +358,7 @@ struct ChatView: View {
 
     /// 点开一轮的过程、一个工具组、一张任务卡是用户在看历史:列表停住,展开出来的内容才出现在组头的下面;
     /// 全收起来之后接着追(见 ChatScrollFollow.historyOpened)。`key` 是这一处的记号
-    private func toggleHistory(_ key: String, open: Bool) {
+    func toggleHistory(_ key: String, open: Bool) {
         if open { scrollScratch.follow.historyOpened(key) } else { scrollScratch.follow.historyClosed(key, foldingUntil: Disclosure.end) }
     }
 
@@ -356,7 +367,7 @@ struct ChatView: View {
         openGroups = openGroups.symmetricDifference([firstID])
     }
 
-    private func toggleTool(_ id: Int) {
+    func toggleTool(_ id: Int) {
         toggleHistory("tool-\(id)", open: !openTools.contains(id))
         openTools = openTools.symmetricDifference([id])
     }

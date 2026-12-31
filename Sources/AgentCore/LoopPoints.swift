@@ -538,7 +538,7 @@ public struct ResultWillRecord: LoopEvent, Equatable {
 
     public func amended(by reply: ResultEdit) -> Self {
         Self(step: step, call: call, result: ToolResult(ok: result.ok, detail: reply.detail ?? result.detail,
-                                                        image: reply.image ?? result.image, effect: result.effect))
+                                                        image: reply.image ?? result.image, effect: result.effect, card: result.card))
     }
 
     public static let name = "tools/post-execute"

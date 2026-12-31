@@ -489,6 +489,27 @@ struct ChatProjectionTests {
         #expect(script.state.rows.last?.durationMs == nil)
     }
 
+    @Test("工具结果带的卡挂到那一行上;旧记录没有卡、卡是认不出的写法,照旧一行")
+    func toolCardLandsOnRow() throws {
+        func card(meta: JSONValue?) throws -> ToolCard? {
+            var script = try Script()
+            try script.startTurn()
+            try script.reply(AssistantMessage(text: "", calls: [Self.call]), step: 1)
+            let message = ToolResultMessage(id: UUID().uuidString, content: [.text(TextBlock(text: "日程 1 条"))],
+                                            source: ToolMessageSource(callId: "c1"), toolCallId: "c1")
+            try script.put(.toolResult(ToolResultData(turn: 1, step: 1, message: message, meta: meta)), surfaceOp: .append)
+            #expect(script.rows == [.tool(callID: "c1", name: Self.call.name, summary: ToolActivity.detail(of: Self.call), status: .ok("日程 1 条"))])
+            return script.state.rows.last?.card
+        }
+        let written = try #require(ToolCard(title: "明天 · 1 件日程", rows: [
+            .init(lead: "10:00", text: "站会", button: .init(title: "取消", action: .say(text: "取消日程「站会」"))),
+        ], footer: .init(title: "在日历中打开", action: .openCalendar)))
+        let recorded = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(written))
+        #expect(try card(meta: .object(["card": recorded])) == written)
+        #expect(try card(meta: nil) == nil)
+        #expect(try card(meta: .object(["card": .object(["title": .string("以后的写法")])])) == nil)
+    }
+
     // MARK: - 视图与缓存
 
     @Test("视图带行与最近一条用量;状态经 JSON 往返不变(进得出投影缓存)")

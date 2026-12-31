@@ -77,7 +77,7 @@ extension SessionEventData {
                 turn: data.turn, step: data.step,
                 message: data.message.redactingFreeText(transform),
                 error: data.error.map { ToolResultError(name: $0.name, code: $0.code, reason: $0.reason.map(transform)) },
-                meta: data.meta))
+                meta: Self.redactingCard(in: data.meta, transform)))
         case .agentInboxSpliced(let splice):
             return .agentInboxSpliced(InboxSplice(target: splice.target, start: splice.start, removedCount: splice.removedCount,
                                                   inserted: splice.inserted.map { $0.redactingFreeText(transform) },
@@ -96,6 +96,13 @@ extension SessionEventData {
             return .plugin(PluginRecord(type: record.type,
                                         data: SessionStateRedaction.redactingJSONValue(record.data, keys: keys, transform)))
         }
+    }
+
+    /// 工具结果的 `meta` 里只有卡(ADR-0069)带自由文本;效果分档、耗时、图的位置不动
+    private static func redactingCard(in meta: JSONValue?, _ transform: (String) -> String) -> JSONValue? {
+        guard case .object(var fields)? = meta, let card = fields["card"] else { return meta }
+        fields["card"] = SessionStateRedaction.redactingJSONValue(card, keys: SessionStateRedaction.cardTextKeys, transform)
+        return .object(fields)
     }
 
     /// 自有记录载荷里的自由文本键。键名表只覆盖有正文的记录:观察的文字(给模型看的那份是
@@ -162,7 +169,9 @@ extension AssistantToolCallChunkRun {
 /// 「failed」是同一条规则的兜底——万一哪天 case 名下直接是字符串也盖住。本模块在 Session 下面,
 /// 类型引不到,键名写死在这里;真实形状由 ChatProjectionTests 的钉子测试钉住。
 enum SessionStateRedaction {
-    static let freeTextKeys: Set<String> = ["text", "arguments", "summary", "note", "assistant", "notice", "_0", "ok", "failed"]
+    static let freeTextKeys: Set<String> = cardTextKeys.union(["arguments", "summary", "assistant", "notice", "_0", "ok", "failed"])
+    /// 工具卡里的自由文本(AgentCore 的 `ToolCard`):标题与按钮的字、行首、正文与替用户说的那句、次要文字
+    static let cardTextKeys: Set<String> = ["title", "lead", "text", "note"]
 
     static func redacting(_ value: JSONValue, _ transform: (String) -> String) -> JSONValue {
         redactingJSONValue(value, keys: freeTextKeys, transform)

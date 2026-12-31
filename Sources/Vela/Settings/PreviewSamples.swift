@@ -113,6 +113,22 @@ final class PreviewSamples: ObservableObject {
         .init(taskID: "preview-failed", kind: "desktop", instruction: "看看官网通不通", stage: .failed, failure: "连不上网"),
     ]
 
+    // MARK: - 工具卡
+
+    static let saidOnCards: Set<String> = ["取消「评审」"]
+    static let toolCards: [ToolCard] = [
+        ToolCard(title: "明天 · 7 件日程", rows: [
+            .init(lead: "10:00", text: "站会", note: "会议室 A", button: .init(title: "取消", action: .say(text: "取消「站会」"))),
+            .init(lead: "13:30", text: "评审", button: .init(title: "取消", action: .say(text: "取消「评审」"))),
+            .init(lead: "15:00", text: "和设计对一遍新版的对话窗口与任务面板", note: "线上"),
+            .init(lead: "16:00", text: "一对一"), .init(lead: "17:00", text: "周会"), .init(lead: "18:30", text: "取快递"), .init(lead: "全天", text: "妈妈生日"),
+        ], footer: .init(title: "在日历中打开", action: .openCalendar)),
+        ToolCard(title: "已记下待办", rows: [
+            .init(text: "买牛奶", note: "今天到期", button: .init(title: "勾掉", action: .say(text: "勾掉「买牛奶」"))),
+            .init(text: "回房东的消息", note: "明天 18:00到期 · 优先级高", button: .init(title: "勾掉", action: .say(text: "勾掉「回房东的消息」"))),
+        ]),
+    ].compactMap(\.self)
+
     // MARK: - 对话
 
     /// 走真的会话日志与消息列表投影折出来,只在内存里

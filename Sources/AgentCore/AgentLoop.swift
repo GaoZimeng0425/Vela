@@ -326,11 +326,12 @@ public struct AgentLoop: Sendable {
             try put(.assistantAttempt(AssistantAttemptData(turn: turn, step: number, stream: stream)))
         }
 
-        /// 工具结果入账:成败在消息上,效果分档、耗时、外存的图在 `meta` 上。
+        /// 工具结果入账:成败在消息上,效果分档、耗时、外存的图、给用户看的卡在 `meta` 上。
         func recordResult(_ call: ToolCall, _ result: ToolResult, step number: Int, milliseconds: Int64? = nil) throws {
             var meta: [String: JSONValue] = [:]
             if let effect = result.effect { meta["effect"] = .string(SessionRequestAssembly.effectName(effect)) }
             if let milliseconds { meta["ms"] = .number(Double(milliseconds)) }
+            if result.ok, let card = result.card?.json { meta["card"] = card }
             if let jpeg = result.image, !jpeg.isEmpty {
                 meta["image"] = .string(try images.put(jpeg, session: session.id, seq: session.seq.value))
             }

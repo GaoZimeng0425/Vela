@@ -1,8 +1,9 @@
+import AgentCore
 import Foundation
 import Session
 
 /// 消息列表按「轮」排,一轮里的过程收进折叠(ADR-0021 第 9 条;做法照 ZCode 的消息列表)。纯函数:只看消息与「正在跑」。
-/// 一轮从一句输入开始(人或事件开的头),到下一句输入之前。轮里露在外面的只有输入、最终回复、任务卡与提示行;
+/// 一轮从一句输入开始(人或事件开的头),到下一句输入之前。轮里露在外面的只有输入、最终回复、任务卡、工具卡与提示行;
 /// 最终回复之前的过程(工具调用、中间的文字)在这一轮结束后收进一个组头下;还在这次运行里的轮不出组头,过程直接排在下面。
 enum ChatTurns {
     /// 列表里的一个块
@@ -34,11 +35,14 @@ enum ChatTurns {
             case history(messages: [ChatFeed.Message])
             /// 露在外面的一行:输入、来源标签、任务卡、最终回复、其后的提示行
             case shown(ChatFeed.Message)
+            /// 带卡的工具调用(ADR-0069):留在原来的位置,不进折叠。挨着的、卡标题相同的几次合成一张
+            case card(messages: [ChatFeed.Message])
 
             var id: String {
                 switch self {
                 case .history(let messages): "history-\(messages.first?.id ?? 0)"
                 case .shown(let message): "shown-\(message.id)"
+                case .card(let messages): "card-\(messages.first?.id ?? 0)"
                 }
             }
         }
@@ -102,6 +106,17 @@ enum ChatTurns {
         return messages.last(where: startsTurn)?.id // 一句开了头的都没有(不该出现):照旧算最后一轮
     }
 
+    /// 哪几轮的工具卡上还有「替你说一句」的按钮(轮首条消息的号):最近一轮。卡是当时的样子,再聊别的之后就不给改的按钮了;
+    /// 从卡上点出来的那几轮不算「再聊」——一张清单上要能接着点第二条、第三条。`said` 是从卡上点出去的话
+    static func liveCardTurns(in blocks: [Block], said: Set<String>) -> Set<Int> {
+        var live: Set<Int> = []
+        for case .turn(let turn) in blocks.reversed() {
+            live.insert(turn.firstID)
+            guard case .shown(let opener)? = turn.items.first, case .user(let text, _) = opener.kind, said.contains(text) else { break }
+        }
+        return live
+    }
+
     /// 组头的文案:量到了时长写「已工作 N 秒」,量不到(回填的历史)写「已处理」
     static func historyLabel(workedSeconds: TimeInterval?) -> String {
         guard let workedSeconds else { return "已处理" }
@@ -129,6 +144,13 @@ enum ChatTurns {
             if message.id == finalReply?.id || isShownAsIs(message) {
                 flush()
                 items.append(.shown(message))
+            } else if let card = message.card {
+                flush()
+                if case .card(let before)? = items.last, before[0].card?.title == card.title {
+                    items[items.count - 1] = .card(messages: before + [message])
+                } else {
+                    items.append(.card(messages: [message]))
+                }
             } else {
                 pending.append(message)
             }

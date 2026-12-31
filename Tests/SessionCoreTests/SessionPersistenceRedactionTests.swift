@@ -117,7 +117,12 @@ struct SessionPersistenceRedactionTests {
         try session.append(.toolResult(ToolResultData(turn: 0, step: 0,
                                                       message: makeToolResult("c1", "查询输出 \(Self.secret)", isError: true),
                                                       error: ToolResultError(name: "run_script", code: "boom",
-                                                                             reason: "命令 \(Self.secret) 跑挂了"))),
+                                                                             reason: "命令 \(Self.secret) 跑挂了"),
+                                                      // 工具卡(ADR-0069)里的字也抹
+                                                      meta: .object(["card": .object([
+                                                          "title": .string(Self.secret),
+                                                          "rows": .array([.object(["note": .string(Self.secret)])]),
+                                                      ])]))),
                            surfaceOp: .append)
         try session.append(.assistantMessage(AssistantMessageData(
             turn: 0, step: 0, message: makeAssistant("回复提到 \(Self.secret)"),

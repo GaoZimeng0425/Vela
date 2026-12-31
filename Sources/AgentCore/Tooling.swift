@@ -176,12 +176,15 @@ public struct ToolResult: Sendable, Equatable, Codable {
     /// 动作效果分档(票 A-1):动过手的动作路径必填;只读工具(list_apps/look)与
     /// 参数校验失败(没有投递语义)为 nil。A-1 纯结构重构:ok 与 detail 的既有语义不变。
     public let effect: ActionEffect?
+    /// 给用户看的一张卡(ADR-0069),可选:只进会话记录与消息列表,不回喂模型
+    public let card: ToolCard?
 
-    public init(ok: Bool, detail: String, image: Data? = nil, effect: ActionEffect? = nil) {
+    public init(ok: Bool, detail: String, image: Data? = nil, effect: ActionEffect? = nil, card: ToolCard? = nil) {
         self.ok = ok
         self.detail = detail
         self.image = image
         self.effect = effect
+        self.card = card
     }
 
     /// 效果版构造(票 A-1 起动作路径用它):ok 由效果派生——
@@ -193,12 +196,12 @@ public struct ToolResult: Sendable, Equatable, Codable {
         self.init(ok: effect != .rejected && effect != .refused, detail: detail, image: image, effect: effect)
     }
 
-    public static func success(_ detail: String) -> ToolResult { ToolResult(ok: true, detail: detail) }
+    public static func success(_ detail: String, card: ToolCard? = nil) -> ToolResult { ToolResult(ok: true, detail: detail, card: card) }
     public static func failure(_ detail: String) -> ToolResult { ToolResult(ok: false, detail: detail) }
 }
 
 extension ToolResult {
-    private enum CodingKeys: String, CodingKey { case ok, detail, image, effect }
+    private enum CodingKeys: String, CodingKey { case ok, detail, image, effect, card }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -207,6 +210,7 @@ extension ToolResult {
         detail = try container.decode(String.self, forKey: .detail)
         image = try container.decodeIfPresent(Data.self, forKey: .image)
         effect = try container.decodeIfPresent(ActionEffect.self, forKey: .effect)
+        card = try container.decodeIfPresent(ToolCard.self, forKey: .card)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -215,6 +219,7 @@ extension ToolResult {
         try container.encode(detail, forKey: .detail)
         try container.encodeIfPresent(image, forKey: .image)
         try container.encodeIfPresent(effect, forKey: .effect)
+        try container.encodeIfPresent(card, forKey: .card)
     }
 }
 

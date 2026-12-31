@@ -65,7 +65,8 @@ struct CalendarWriteTools: ToolExecuting {
     private func add(_ call: ToolCall) async -> ToolResult {
         do {
             let event = try await store.add(try draft(forAdding: call))
-            return .success("已建日程:\(CalendarTools.line(event, calendar: calendar))")
+            return .success("已建日程:\(CalendarTools.line(event, calendar: calendar))",
+                            card: CalendarTools.card("已建日程", [event], withDay: true, calendar: calendar))
         } catch {
             return .failure(CalendarTools.describe(error))
         }
@@ -75,7 +76,8 @@ struct CalendarWriteTools: ToolExecuting {
         do {
             let old = try await original(call)
             let event = try await store.update(id: old.id, to: try merge(call, into: old))
-            return .success("已改日程:\(CalendarTools.line(event, calendar: calendar))(原来是 \(CalendarTools.line(old, calendar: calendar)))")
+            return .success("已改日程:\(CalendarTools.line(event, calendar: calendar))(原来是 \(CalendarTools.line(old, calendar: calendar)))",
+                            card: CalendarTools.card("已改日程", [event], withDay: true, calendar: calendar))
         } catch {
             return .failure(CalendarTools.describe(error))
         }

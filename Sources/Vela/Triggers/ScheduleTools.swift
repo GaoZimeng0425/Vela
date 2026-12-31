@@ -52,7 +52,19 @@ struct ScheduleTools: ToolExecuting {
                 + ScheduleStatus.parts(item, history: current.history[item.name], now: time, calendar: calendar)
                 + [ScheduleStatus.author(item)]).joined(separator: " | ")
         }
-        return .success(lines.joined(separator: "\n"))
+        return .success(lines.joined(separator: "\n"), card: ToolCard(title: "定时 · \(items.count) 条", rows: items.map { item in
+            let history = current.history[item.name]
+            let stopped = item.paused || ScheduleStatus.isFinished(item, history: history, now: time, calendar: calendar)
+            let status = ScheduleStatus.parts(item, history: history, now: time, calendar: calendar).first
+            return Self.cardRow(item, note: [item.spec.summary, status].compactMap(\.self).joined(separator: " · "), canPause: !stopped)
+        }))
+    }
+
+    /// 卡上的一行(ADR-0069):还会响的带「暂停」
+    private static func cardRow(_ item: ScheduleTrigger, note: String, canPause: Bool) -> ToolCard.Row {
+        let title = item.title ?? item.name
+        let pause = ToolCard.Button(title: "暂停", action: .say(text: "暂停定时\(ToolCard.quoted(title))(\(item.name))"))
+        return ToolCard.Row(text: title, note: note, button: canPause ? pause : nil)
     }
 
     private func view(_ call: ToolCall) async -> ToolResult {
@@ -79,7 +91,10 @@ struct ScheduleTools: ToolExecuting {
         case .success(let spec?):
             guard spec.nextSlot(after: now(), calendar: calendar) != nil else { return Self.past }
             let item = ScheduleTrigger(name: name, title: title, instruction: instruction, spec: spec, byAgent: true)
-            return await send(.create(item), title: title, detail: describe(spec))
+            let sent = await send(.create(item), title: title, detail: describe(spec))
+            guard sent.ok else { return sent }
+            // 建没建成要等定时那一方,卡的标题也只说交给它了
+            return .success(sent.detail, card: ToolCard(title: "已交给定时", rows: [Self.cardRow(item, note: describe(spec), canPause: true)]))
         }
     }
 
@@ -243,7 +258,7 @@ struct ScheduleTools: ToolExecuting {
             ToolParam(type: "string", name: "title", description: "给人看的名字"),
             ToolParam(type: "string", name: "instruction", description: instructionNote),
         ] + timeParameters, needsFreshObservation: false, toast: "建定时:{title}"),
-        ToolSpec(name: MainAgentToolName.scheduleList, description: "列出全部定时;第一行是现在的日期、时刻与时区。",
+        ToolSpec(name: MainAgentToolName.scheduleList, description: "列出全部定时;第一行是现在的日期、时刻与时区。\(ToolCard.listingNote)",
                  parameters: [], needsFreshObservation: false),
         ToolSpec(name: MainAgentToolName.scheduleView, description: "看一条定时的全部,含任务说明全文。", parameters: [
             ToolParam(type: "string", name: "name", description: "定时的名字"),
