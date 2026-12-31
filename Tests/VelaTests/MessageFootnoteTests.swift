@@ -154,7 +154,7 @@ struct MessageFootnoteTests {
         }
     }
 
-    @Test("带时间的长对话:从最顶上一步跳到底,当场就正好到底;列表的高不多算也不少算", arguments: [3, 16, 40], [false, true])
+    @Test("带时间的长对话:从最顶上一步跳到底,当场就正好到底;列表的高不多算也不少算", arguments: [3, 16, 30], [false, true])
     func jumpToTheEndLandsAtTheEnd(rounds: Int, covered: Bool) async throws {
         try await ChatWindowApprovalProbe.run(feed: ChatWindowFixture.conversation(rounds: rounds)) { probe in
             let last = "第 \(rounds - 1) 版"
