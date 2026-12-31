@@ -3,7 +3,7 @@ import SwiftUI
 
 /// 设置窗口的分页(侧栏顺序即声明顺序)。
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case hotkeys, permissions, alwaysAllow, models, web, agentConfig, plugins, triggers, phone, calendar, preview, general
+    case hotkeys, permissions, alwaysAllow, models, web, agentConfig, plugins, triggers, phone, calendar, usage, preview, general
 
     var id: String { rawValue }
 
@@ -19,6 +19,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .triggers: "Webhook 与定时"
         case .phone: "手机"
         case .calendar: "日程"
+        case .usage: "用量"
         case .preview: "界面预览"
         case .general: "通用"
         }
@@ -36,6 +37,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .triggers: "clock.arrow.circlepath"
         case .phone: "iphone"
         case .calendar: "calendar"
+        case .usage: "chart.bar.xaxis"
         case .preview: "square.grid.2x2"
         case .general: "gearshape"
         }
@@ -158,6 +160,7 @@ struct SettingsView: View {
                                 agentConfig: AppEnvironment.shared.agentConfigSettings)
         case .triggers: TriggersSettingsPage()
         case .calendar: CalendarSettingsPage()
+        case .usage: UsageSettingsPage()
         case .phone: PhoneSettingsPage()
         case .preview: PreviewSettingsPage()
         case .general: GeneralSettingsPage()

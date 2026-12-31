@@ -50,6 +50,15 @@ final class ModelRuntime: @unchecked Sendable {
     /// 换上的那份设置
     var config: ModelConfig { current.config }
     var decisionModelName: String? { current.decisionModelName }
+    /// look / read_image 用的那个
+    var visionModelName: String? {
+        switch config.vision {
+        case .off: nil
+        case .same: decisionModelName
+        case .model(let ref): config.entry(ref)?.model.id
+        }
+    }
+
     var contextWindow: Int { current.contextWindow }
     var problems: [String] { current.problems }
 
@@ -97,6 +106,31 @@ private struct SwitchingModel: LanguageModel {
 
     func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
         current().stream(request)
+    }
+}
+
+/// 每做完一次请求报一次用量(接口没回报的报 nil)。给用量进不了会话记录的请求用
+struct MeteredModel: LanguageModel {
+    let inner: any LanguageModel
+    let record: @Sendable (AgentCore.TokenUsage?) -> Void
+
+    func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    var usage: AgentCore.TokenUsage?
+                    for try await event in inner.stream(request) {
+                        if case .usage(let reported) = event { usage = reported }
+                        if case .done = event { record(usage) }
+                        continuation.yield(event)
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 }
 
