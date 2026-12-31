@@ -151,9 +151,9 @@ public actor UsageDays {
     // MARK: - 存取
 
     private static func load(_ url: URL) -> Book {
-        guard let data = try? Data(contentsOf: url) else { return [:] }
+        guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
         do {
-            let rows = try JSONDecoder().decode([UsageRow].self, from: data)
+            let rows = try JSONDecoder().decode([UsageRow].self, from: Data(contentsOf: url))
             return Dictionary(rows.map { (Key(day: $0.day, model: $0.model, use: $0.use), $0.tally) }, uniquingKeysWith: +)
         } catch {
             // 坏了就从会话记录重建;坏的那份留在旁边,30 天以前的数只有它有

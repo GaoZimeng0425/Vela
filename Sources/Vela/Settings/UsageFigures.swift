@@ -68,7 +68,10 @@ struct UsageFigures {
         let shown = Array(all.suffix(span))
         days = shown
         tally = shown.map(\.tally).reduce(.zero, +)
-        totalChange = Self.change(Double(tally.total), from: all.prefix(span).reduce(0) { $0 + $1.tally.total })
+        // 账要早到上一段的头一天才比:只有零星一两天的数,比出来是假的几倍
+        let first = all.first.map { UsageRow.day(of: $0.date, in: calendar.timeZone) } ?? ""
+        let hasFullBase = rows.contains { $0.day <= first }
+        totalChange = hasFullBase ? Self.change(Double(tally.total), from: all.prefix(span).reduce(0) { $0 + $1.tally.total }) : nil
 
         // 今天还没过完,按已过的时间折成全天;不足 6 小时按 6 小时,免得清早放大得离谱
         let passed = max(now.timeIntervalSince(start), 6 * 3600) / 86_400
