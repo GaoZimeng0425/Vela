@@ -70,13 +70,12 @@ struct HistoryHeader: View {
                 Text(label)
                 DisclosureChevron(open: open)
             }
-            .font(DesignTokens.Typography.body)
+            .font(DesignTokens.Typography.label.weight(.regular)) // 比正文小一号、不加重:它只是一句说明
             .modifier(HoverBrightenedText()) // 悬停时字提到主色(DESIGN.md「控件的状态」)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.bottom, 8) // 字到细线的空档也点得到:光一行字不到 20pt(DESIGN.md「控件的状态」)
+            .padding(.vertical, 3) // 光一行字不到 20pt,上下补一点才点得准(DESIGN.md「控件的状态」)
             .contentShape(Rectangle())
         }
-        .overlay(alignment: .bottom) { Rectangle().fill(SurfaceColors.edge).frame(height: 1) }
         .accessibilityLabel("\(label),\(open ? "收起" : "展开")这一轮的过程")
     }
 }

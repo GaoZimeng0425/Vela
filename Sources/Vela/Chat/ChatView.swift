@@ -164,7 +164,7 @@ struct ChatView: View {
                                 // 「进行中」那一行也收进来:它和这一轮一起算有没有写满
                                 VStack(alignment: .leading, spacing: 0) {
                                     settled
-                                    if feed.isRunning { runningIndicator.padding(.top, Self.listSpacing) }
+                                    if feed.isRunning { runningIndicator.padding(.top, Self.turnSpacing) }
                                 }
                                 .frame(minHeight: room, alignment: .top)
                                 .background(anchor) // 指示条按它认这一轮排在哪儿
@@ -174,11 +174,11 @@ struct ChatView: View {
                             }
                         }
                     }
-                    if feed.isRunning, !sentTurnIsLast(in: blocks) { runningIndicator.padding(.top, Self.listSpacing) }
+                    if feed.isRunning, !sentTurnIsLast(in: blocks) { runningIndicator.padding(.top, Self.turnSpacing) }
                 }
                 .padding(.top, -Self.listSpacing) // 第一块顶上不留
-                .padding(.horizontal, 18)
-                .padding(.bottom, Self.listBottomInset + coverOverhang) // 滚到底时,最后一条消息与输入卡片(盖着时是审批卡)之间留一道空
+                .padding(.horizontal, Self.listSideInset)
+                .padding(.bottom, listBottomGap)
                 .background(ScrollGlideAnchor(glide: scrollScratch.glide))
                 // 列表的最末:跟底时滚到它,底部那道空才留在可视范围里。它总在
                 Color.clear.frame(width: 0, height: 0).id(Self.listEndID)
@@ -270,7 +270,7 @@ struct ChatView: View {
     @ViewBuilder
     private func turnBody(_ turn: ChatTurns.Turn) -> some View {
         let firstHistory = turn.items.firstIndex { item in if case .history = item { true } else { false } }
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Self.turnSpacing) {
             ForEach(Array(turn.items.enumerated()), id: \.element.id) { index, item in
                 switch item {
                 case .history(let messages):
@@ -357,10 +357,13 @@ struct ChatView: View {
     /// 图标按钮(置顶)的点击区(DESIGN.md「图标按钮」:28pt)
     private static let iconButtonHit: CGFloat = 28
 
-    /// 列表里行与块的间距
-    private static let listSpacing: CGFloat = 12
-    /// 滚到底时,最后一条消息与输入卡片之间留的空(DESIGN.md「卡的留白」:窗口级大卡的列表底 10–12)
-    static let listBottomInset: CGFloat = 10
+    /// 轮与轮之间隔开多少;一轮里面,行与行隔开多少。轮与轮拉得更开,一眼分得出哪几行是一起的
+    private static let listSpacing = DesignTokens.Spacing.xxl
+    private static let turnSpacing = DesignTokens.Spacing.lg
+    /// 列表左右的空:正文左缘与输入卡片里的字对齐,也给左边的指示条让开
+    private static let listSideInset = ChatStyle.composerMargin + ChatStyle.composerInset
+    /// 滚到底时,最后一条消息与输入卡片之间留的空(DESIGN.md「卡的留白」:窗口级大卡的列表底)
+    static let listBottomInset = DesignTokens.Spacing.lg
     /// 列表最末那个看不见的记号的标识;与块的标识(「turn-」「loose-」开头)不会撞
     static let listEndID = "list-end"
 
@@ -390,6 +393,8 @@ enum ChatStyle {
     static let bubbleVerticalInset: CGFloat = 8
     /// 用户气泡对面留的空当:长的话也看得出是靠右的、你说的
     static let sideGap: CGFloat = 44
+    /// 消息正文行与行之间多留的空,是字号的几倍:中文字面满,系统默认的行距读着挤(加上它一行约 21pt)
+    static let lineSpacing: CGFloat = 0.4
     /// 输入卡片离窗口左、右、下三边的空;从它弹出的下拉单离窗口顶边也至少留这么多
     static let composerMargin = DesignTokens.Spacing.md
     /// 输入卡片的内边距,盖在它上面的审批卡同它(弹窗里的行按横向这一档与卡片里的控件左缘对齐,见 ComposerPopup)
@@ -429,6 +434,8 @@ enum ChatStyle {
             ForegroundColor(SurfaceColors.text)
             UnderlineStyle(.single)
         }
+        .paragraph { ReplyParagraph(label: $0.label) }
+        .listItem { ReplyListItem(label: $0.label) }
         .heading1 { ReplyHeading(label: $0.label, size: .em(ChatStyle.headingScale(1))) }
         .heading2 { ReplyHeading(label: $0.label, size: .em(ChatStyle.headingScale(2))) }
         .heading6 { ReplyHeading(label: $0.label, size: .em(ChatStyle.headingScale(6)), tint: SurfaceColors.secondaryText, ruled: false) }

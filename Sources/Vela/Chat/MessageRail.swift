@@ -15,7 +15,7 @@ enum MessageRail {
     static let thickness: CGFloat = 2
     /// 只露一段时,没露全的那头靠边这么多条越往外越淡
     static let fadeSteps = 4
-    /// 正文从离左边 18 起:热区只压进去 2
+    /// 正文从离左边 30 起,热区不压到它
     static let width = DesignTokens.Spacing.xl
     /// 整列最多占可视范围的几成
     static let heightShare: CGFloat = 0.6

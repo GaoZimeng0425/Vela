@@ -7,7 +7,7 @@ extension ChatView {
     /// 发出的那句话的这一轮(得是列表的最后一块)底下至少留多高:可视范围的高减去底部那道空(连同审批卡高出来的)。别的块不留(nil)
     func room(underSentTurn turn: ChatTurns.Turn, in blocks: [ChatTurns.Block]) -> CGFloat? {
         guard turn.firstID == blocks.last?.firstID, sentTurnIsLast(in: blocks) else { return nil }
-        return max(0, listHeight - Self.listBottomInset - coverOverhang)
+        return max(0, listHeight - listBottomGap)
     }
 
     /// 记着的那一轮是不是列表的最后一块。只有这时留得出那份高:后面还有别的块的话,留白落不到它底下。
@@ -94,6 +94,12 @@ extension ChatView {
         } returnFocus: {
             input.focusToken += 1
         }
+    }
+
+    /// 滚到底时,最后一条消息底下留多少:与输入卡片(盖着时是审批卡)之间一道空;出着待办胶囊时再让开它,不让它压在字上
+    var listBottomGap: CGFloat {
+        let capsule = (todoCapsule?.openCount ?? 0) > 0 && coverOverhang == 0 ? ChatStyle.controlHeight + DesignTokens.Spacing.sm : 0
+        return Self.listBottomInset + capsule + coverOverhang
     }
 
     /// 待办胶囊那一层(输入卡片顶边上方、左缘对齐;没接线就不出)
