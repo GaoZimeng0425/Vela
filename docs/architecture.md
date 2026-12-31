@@ -4,7 +4,7 @@
 >
 > 2026-12-18 按会话核心切换(ADR-0033)落地后的样子同步:新增 `SessionCore`,账换成只追加的事件日志,收件口与消息列表是它的投影。
 >
-> 相关文档：领域词汇 `CONTEXT.md`；架构决策 `docs/adr/0001–0037`；开发与合并流程 `docs/agents/develop-flow.md`；路线图 `docs/roadmap.md`。
+> 相关文档：领域词汇 `CONTEXT.md`；架构决策 `docs/adr/0001–0037`；开发与合并流程 `docs/agents/develop-flow.md`；没定案的想法 `docs/ideas/`。
 
 ## 一句话
 
