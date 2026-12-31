@@ -485,8 +485,62 @@ check "应失败" [ "$rc" != 0 ]
 sha=$(git -C "$MAIN" rev-parse stash@{0})
 check "没提示 SHA" has "stash apply $sha"
 refute "改动被叠到冲突上了" grep -qx dirty "$MAIN/s2stash.txt"
+# 冲突还没解决就重跑:不能把合并了一半的内容当未提交改动收走
+echo solving >"$MAIN/app.txt"
+stashes=$(git -C "$MAIN" stash list | wc -l)
+run feat_done s3stash
+check "应中止" [ "$rc" != 0 ]
+check "没说主检出停在合并上" has "停在一次没做完的合并上"
+check "合并状态丢了" git -C "$MAIN" rev-parse -q --verify MERGE_HEAD
+check "解了一半的冲突被动了" grep -qx solving "$MAIN/app.txt"
+check "多出了 stash" [ "$(git -C "$MAIN" stash list | wc -l)" = "$stashes" ]
 git -C "$MAIN" merge --abort
 git -C "$MAIN" stash drop -q
+
+begin "feat-done: 合并被钩子拒绝时撤回,主检出回到原样"
+mkfeat r1
+dev=$(head_of "$MAIN")
+echo mine >>"$MAIN/app.txt"
+printf '#!/bin/sh\nexit 1\n' >"$MAIN/.git/hooks/commit-msg"
+run env VELA_SKIP_FRESHNESS=1 sh -c 'cd "$1" && git feat-done r1' x "$MAIN"
+check "应失败" [ "$rc" != 0 ]
+check "develop 变了" [ "$(head_of "$MAIN")" = "$dev" ]
+refute "MERGE_HEAD 还在" git -C "$MAIN" rev-parse -q --verify MERGE_HEAD
+check "主检出应只剩自己的改动" [ "$(git -C "$MAIN" status --porcelain)" = " M app.txt" ]
+check "自己的改动没恢复" grep -qx mine "$MAIN/app.txt"
+check "分支没了" git -C "$MAIN" show-ref --verify refs/heads/feature/r1
+check "stash 里还有残留" [ -z "$(git -C "$MAIN" stash list)" ]
+git -C "$MAIN" checkout -q -- app.txt
+
+begin "feat-done: 安装的副本过期时重装后接着跑,不用重敲"
+run feat_done r1
+check "rc=$rc" [ "$rc" = 0 ]
+check "没说重装" has "已重装"
+check "没合并" git -C "$MAIN" cat-file -e develop:r1.txt
+check "commit-msg 没换回来" cmp "$MAIN/.githooks/commit-msg" "$MAIN/.git/hooks/commit-msg"
+
+begin "feat-done: 分支改了收尾脚本与钩子自己,一次合并完并部署"
+mkfeat h1
+for f in feat-done.sh commit-msg post-merge pre-commit; do echo '# changed' >>"$MAIN/.worktree/h1/.githooks/$f"; done
+git -C "$MAIN/.worktree/h1" commit -qam hooks || fail "造提交失败"
+: >"$BUILD_LOG"
+run feat_done h1
+check "rc=$rc" [ "$rc" = 0 ]
+check "没合并" git -C "$MAIN" cat-file -e develop:h1.txt
+refute "MERGE_HEAD 还在" git -C "$MAIN" rev-parse -q --verify MERGE_HEAD
+check "没部署" grep -q built "$BUILD_LOG"
+check "主检出不干净" [ -z "$(git -C "$MAIN" status --porcelain)" ]
+for f in commit-msg post-merge pre-commit; do check "$f 没装上新版" cmp "$MAIN/.githooks/$f" "$MAIN/.git/hooks/$f"; done
+check "feat-done 没装上新版" cmp "$MAIN/.githooks/feat-done.sh" "$MAIN/.git/vela-bin/feat-done.sh"
+
+begin "自检:重装之后还是对不上就中止,不来回重跑"
+printf '#!/bin/sh\nexit 0\n' >"$T/noinstall" && cp "$MAIN/.githooks/install.sh" "$T/install.keep"
+cp "$T/noinstall" "$MAIN/.githooks/install.sh"
+echo '# stale' >>"$MAIN/.git/vela-bin/feat-gc.sh"
+run sh -c 'cd "$1" && git feat-gc' x "$MAIN"
+check "应中止" [ "$rc" != 0 ]
+check "没说原因" has "重装之后还是不一致"
+cp "$T/install.keep" "$MAIN/.githooks/install.sh"
 
 begin "推送: 从头到尾只推过 develop,origin/main 未动"
 check "origin/main 变了" [ "$(git -C "$ORIGIN" rev-parse main)" = "$origin_main" ]

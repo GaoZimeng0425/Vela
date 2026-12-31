@@ -51,7 +51,7 @@ gradle 构建要 `JAVA_HOME=/opt/homebrew/opt/openjdk@17`、`ANDROID_HOME=$HOME/
 
 ## 其它
 
-- 改了 `.githooks/` 下任何文件后重跑 `sh .githooks/install.sh`(钩子自带副本一致性自检,过期会自动重装并中止当次命令)。改了哪个脚本,就跑 `.githooks/tests/` 里对应用例(各自文件头写了怎么跑、要多久;它们在临时仓库里做,不碰真仓库)。
+- 改了 `.githooks/` 下任何文件后重跑 `sh .githooks/install.sh`(钩子自带副本一致性自检,过期会自动重装并换成新版接着跑;分支改了钩子或收尾脚本自己,照常 `git feat-done`,不用带 `VELA_SKIP_FRESHNESS`)。改了哪个脚本,就跑 `.githooks/tests/` 里对应用例(各自文件头写了怎么跑、要多久;它们在临时仓库里做,不碰真仓库)。
 - 记忆只经 MCP 工具读写(`memory_search` / `memory_store`),两者都按进程当前目录找 `.swarm/`,所以一律在主检出启动会话;子代理共用主会话的 MCP 进程,不受影响。
 - 性能相关的改动先量基线再改,没量过不说变快。
 - `main` 是发布快照分支,只接收 develop 的合并(`git checkout main && git merge --no-ff develop`),不直提。

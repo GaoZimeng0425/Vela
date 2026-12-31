@@ -20,11 +20,11 @@
 primary=$(git worktree list --porcelain | awk '/^worktree /{print $2; exit}')
 
 # 已安装副本过期自检:部署钩子自己过期时不该继续跑(会静默跳过部署)。
-# 中止并给出手动路径 —— 合并已完成,重装后手动构建即可。
+# 换成新副本接着跑;换不成才中止并给出手动路径 —— 合并已完成,手动构建即可。
 if [ -f "$primary/.githooks/freshness.sh" ]; then
   . "$primary/.githooks/freshness.sh"
-  vela_check_fresh "$primary" || {
-    echo "❌ 钩子已重装,本次自动构建跳过 — 手动跑: cd \"$primary\" && ./scripts/build-app.sh" >&2
+  vela_check_fresh "$primary" rerun "$@" || {
+    echo "❌ 钩子换不成新版,本次自动构建跳过 — 手动跑: cd \"$primary\" && ./scripts/build-app.sh" >&2
     exit 1
   }
 fi

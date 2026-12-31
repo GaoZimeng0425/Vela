@@ -34,6 +34,6 @@
 
 ## 维护
 
-- 改了 `.githooks/` 任何文件后重跑 `sh .githooks/install.sh`(钩子自带副本一致性自检,过期会自动重装并中止当次命令)
+- 改了 `.githooks/` 任何文件后重跑 `sh .githooks/install.sh`(钩子自带副本一致性自检,过期会自动重装并换成新版接着跑)
 - 只改排版的提交记在 `.git-blame-ignore-revs`,`install.sh` 配好后 `git blame` 自动跳过它们
 - `git feat-gc` 清理已合并的化石分支;`git feat-list` 列 worktree

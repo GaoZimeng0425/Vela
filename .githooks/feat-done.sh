@@ -23,10 +23,10 @@ fi
 branch="feature/$name"
 main_wt=$(git worktree list --porcelain | awk '/^worktree /{print $2; exit}')
 
-# 已安装副本过期自检(见 .githooks/freshness.sh):不一致则自动重装并中止本次
+# 已安装副本过期自检(见 .githooks/freshness.sh):不一致则自动重装,换成新副本接着跑
 if [ -f "$main_wt/.githooks/freshness.sh" ]; then
   . "$main_wt/.githooks/freshness.sh"
-  vela_check_fresh "$main_wt" || exit 1
+  vela_check_fresh "$main_wt" rerun "$@" || exit 1
 fi
 
 # 只许从主检出跑:worktree 内跑会让 stash 舞步走错地方(stash 记到 feature 分支、
@@ -180,6 +180,19 @@ clear_merge_leftover() {
   echo "    要部署另跑: (cd \"$main_wt\" && ./scripts/build-app.sh)" >&2
 }
 
+# 合并没成、又不是冲突(多半是钩子拒绝):撤回。分支原样还在,主检出回到合并前;
+# 留着半截的话,下一次收尾会把它当成未提交改动。冲突留给人解,不撤。
+undo_refused_merge() {
+  um_head=$(git -C "$main_wt" rev-parse -q --verify MERGE_HEAD) || return 0
+  [ "$um_head" = "$tested" ] || return 0
+  [ -z "$(git -C "$main_wt" ls-files -u)" ] || return 0
+  if git -C "$main_wt" merge --abort; then
+    echo "↩️  合并没成,已撤回,主检出回到合并前" >&2
+  else
+    echo "⚠️  合并没成,也撤不回 — 主检出停在合并一半,看: git -C \"$main_wt\" status" >&2
+  fi
+}
+
 on_exit() {
   set +e # 终端断开时 echo 会失败,不能因此跳过恢复和放锁
   trap '' INT TERM HUP
@@ -308,6 +321,16 @@ if [ "$(git -C "$main_wt" rev-parse -q --verify "refs/heads/$branch")" != "$test
   exit 1
 fi
 
+# 主检出停在别人没做完的合并上(多半是在解冲突):不能当未提交改动收走,收了合并状态就没了。
+# 上次收尾被 kill -9 留下的残留先清掉,那种合并其实已经完成。
+clear_merge_leftover
+if git -C "$main_wt" rev-parse -q --verify MERGE_HEAD >/dev/null; then
+  echo "✋ 主检出停在一次没做完的合并上 — 中止,什么都没动。" >&2
+  echo "   解完冲突: cd \"$main_wt\" && git add … && git commit;不要了: git -C \"$main_wt\" merge --abort" >&2
+  echo "   然后重跑 git feat-done $name" >&2
+  exit 1
+fi
+
 # ── 自动 stash 舞步:主检出脏了不挡路,合并完原样恢复 ──
 if ! git -C "$main_wt" diff --quiet 2>/dev/null || ! git -C "$main_wt" diff --cached --quiet 2>/dev/null; then
   echo "📦 主检出有未提交改动 — 自动 stash,合并后恢复"
@@ -322,6 +345,8 @@ if git -C "$main_wt" checkout develop && git -C "$main_wt" merge --no-ff "$branc
   merge_ok=1
   echo "✅ merged $branch → develop (--no-ff)"
 fi
+
+[ "$merge_ok" = 1 ] || undo_refused_merge
 
 # stash 恢复无条件尝试 —— merge/构建失败也不能吞掉用户的暂存改动。
 restore_stash

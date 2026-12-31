@@ -15,10 +15,10 @@ fi
 
 main_wt=$(git worktree list --porcelain | awk '/^worktree /{print $2; exit}')
 
-# 已安装副本过期自检(见 .githooks/freshness.sh):不一致则自动重装并中止本次
+# 已安装副本过期自检(见 .githooks/freshness.sh):不一致则自动重装,换成新副本接着跑
 if [ -f "$main_wt/.githooks/freshness.sh" ]; then
   . "$main_wt/.githooks/freshness.sh"
-  vela_check_fresh "$main_wt" || exit 1
+  vela_check_fresh "$main_wt" rerun "$@" || exit 1
 fi
 
 # 时限函数从主检出读(见 limits.sh)。缺了说明主检出的 .githooks 是旧版本:出声,照常开工。

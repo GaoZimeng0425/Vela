@@ -16,7 +16,7 @@
 primary=$(git worktree list --porcelain | awk '/^worktree /{print $2; exit}')
 if [ -f "$primary/.githooks/freshness.sh" ]; then
   . "$primary/.githooks/freshness.sh"
-  vela_check_fresh "$primary" || exit 1
+  vela_check_fresh "$primary" rerun "$@" || exit 1
 fi
 
 first=$(head -1 "$1" 2>/dev/null)
