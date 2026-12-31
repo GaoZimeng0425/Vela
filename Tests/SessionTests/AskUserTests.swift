@@ -18,6 +18,12 @@ struct AskUserTests {
         let questions: QuestionCenter
     }
 
+    private final class ShownPanel: StatusPresenting {
+        var gateChoices: GateChoices?
+        var shown: [SessionPhase] = []
+        func show(_ phase: SessionPhase) { shown.append(phase) }
+    }
+
     private func rig(_ model: ControlledModel, questions: QuestionCenter = QuestionCenter()) -> Rig {
         let ask = AskUserTool(center: questions)
         let main = MainAgentRunner(model: model, tools: ask, status: Fakes.Panel(), sessions: AgentSessions(), modelName: "m")
@@ -88,6 +94,29 @@ struct AskUserTests {
         #expect(model.requests.count == 2)
         let fed = model.requests.count > 1 ? fed(model.requests[1]) : []
         #expect(fed == [ToolResult.questionWithdrawn.detail])
+    }
+
+    @Test("浮窗同时出卡:在浮窗上答了,对话窗口那张再答不算;运行被停止,浮窗也收")
+    func answeredOnPanel() async throws {
+        let panel = ShownPanel()
+        let questions = QuestionCenter(status: panel)
+        let asking = QuestionCenter.Asking(question: "发给哪个张伟?", options: [.init(label: "设计"), .init(label: "财务")])
+        let first = Task { @MainActor in try await questions.ask(asking) }
+        #expect(await TestWaits.untilOnMain { questions.pending != nil })
+        let pending = try #require(questions.pending)
+        guard case .awaitingAnswer(let shown) = panel.shown.last else {
+            Issue.record("浮窗没出卡")
+            return
+        }
+        shown.answer([1], nil)
+        #expect(!questions.answer(requestID: pending.requestID, selected: [0], custom: nil))
+        #expect(try await first.value == .selected([1], custom: nil))
+        #expect(panel.shown.last == .idle)
+
+        let stopped = Task { @MainActor in try await questions.ask(asking) }
+        #expect(await TestWaits.untilOnMain { questions.pending != nil })
+        stopped.cancel()
+        #expect(await TestWaits.untilOnMain { questions.pending == nil && panel.shown.last == .idle })
     }
 
     @Test("跳过:卡收走,模型拿到「用户跳过了」接着往下做")

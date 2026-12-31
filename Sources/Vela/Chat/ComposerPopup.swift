@@ -5,16 +5,14 @@ import SwiftUI
 enum ComposerPopup {
     /// 外壳到行的内缩
     static let inset = DesignTokens.Spacing.sm
-    /// 行高亮的圆角:与外壳同心(外壳的圆角减去内缩)
-    static let rowRadius = RaisedGlassCard.radius - inset
     /// 弹窗底边与输入卡片顶边之间的空
     static let gap = DesignTokens.Spacing.sm
     /// 行的左右内边距:加上内缩正好是输入卡片的内边距,行里的字与卡片里的控件左缘对齐
-    static let rowSideInset = ChatStyle.composerInset - inset
+    static let rowSideInset = MenuRow.sideInset
     /// 行的上下内边距
-    static let rowVerticalInset = DesignTokens.Spacing.sm
+    static let rowVerticalInset = MenuRow.verticalInset
     /// 行里图标与文字、名称与说明之间的空
-    static let rowSpacing = DesignTokens.Spacing.md
+    static let rowSpacing = MenuRow.spacing
     /// 行里说明小字的颜色:与名称同为一级色,主次靠字号分(10 对 13)。说明文字的颜色压在高亮的那一行上,深色下不到 4.5 比 1
     static let detailColor = SurfaceColors.text
     /// 弹窗最高多高(约 7 行),再多就滚动;DESIGN.md 没给这处的数,按 ZCode 面板的高度定
@@ -129,16 +127,6 @@ struct ComposerPopupTitle: View {
             .padding(.horizontal, ComposerPopup.rowSideInset)
             .padding(.top, 6)
             .padding(.bottom, 2)
-    }
-}
-
-/// 弹窗里一行的高亮底(悬停与上下键共用同一行)
-struct MenuRowHighlight: View {
-    let isOn: Bool
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: ComposerPopup.rowRadius, style: .continuous)
-            .fill(isOn ? SurfaceColors.fillHover : .clear)
     }
 }
 

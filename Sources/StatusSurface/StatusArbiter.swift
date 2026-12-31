@@ -1,12 +1,12 @@
 import Foundation
 
-/// 几路来源共用一个状态浮窗时按来源排先后(ADR-0024 第 6 步):放行 > 收音 > 主 Agent > 干活 Agent 重试 > 空闲。
+/// 几路来源共用一个状态浮窗时按来源排先后(ADR-0024 第 6 步):放行 > 收音 > 等你答 > 主 Agent > 干活 Agent 重试 > 空闲。
 /// 每路各拿一个 `presenter(for:)`,只说自己的状态;浮窗显示排在最前、还没回空闲的那一路。
 /// 排在后面的一路说的话先记着,前面的回空闲时接着显示它;一路回空闲、后面也都空闲,浮窗才回空闲(淡出)。
 /// 出错提示不占位:排在前面的没在说话就显示,过 `errorHold` 再把当前最前那一路的状态重放回来(浮窗不会因出错丢掉它);
 /// 出错显示期间各路的新状态只记下、不上浮窗(不把出错立刻盖掉),到期由重放补上最新的那一帧;收音与放行两路例外,立即显示(主 Agent 的帧仍延后);
 /// 被前面那一路盖住的出错先记着,前面那一路回空闲时补显示。不属于任何一路的出错提示(事件地基的问题等)走 `notice(_:)`,
-/// 有人在说话就不盖,事后补显示。不是出错的告知走 `inform(_:)`:只让位于放行、收音、出错,只补最近一条。
+/// 有人在说话就不盖,事后补显示。不是出错的告知走 `inform(_:)`:只让位于放行、收音、等你答、出错,只补最近一条。
 /// 原话(`showHeard`)与放行卡的几项(`gateChoices`)不分路,直接交给浮窗。
 @MainActor
 public final class StatusArbiter {
@@ -16,10 +16,12 @@ public final class StatusArbiter {
         /// 前面的都说完才显示它;重试结束回空闲,自动交回
         case workerRetry = 0
         case mainAgent = 1
+        /// 问用户的卡(ADR-0070):挂着时主 Agent 的样子不盖它;用户说话、有事等放行时让开,完了回来
+        case question = 2
         /// 收音(听写、Agent 热键、对话窗口语音按钮)
-        case capture = 2
+        case capture = 3
         /// 干活 Agent 等放行
-        case approval = 3
+        case approval = 4
 
         public static func < (lhs: Source, rhs: Source) -> Bool { lhs.rawValue < rhs.rawValue }
     }
@@ -51,13 +53,13 @@ public final class StatusArbiter {
         if leadingSource == nil { showError(text) } else { deferredError = text }
     }
 
-    /// 一句告知(不是出错):放行、收音、出错没在显示就立刻出,停够了重放当前最前那一路;否则记着,它们收了再补
+    /// 一句告知(不是出错):放行、收音、等你答、出错没在显示就立刻出,停够了重放当前最前那一路;否则记着,它们收了再补
     public func inform(_ text: String) {
         deferredInfo = text
         if canInform { showDeferredInfo() }
     }
 
-    private var canInform: Bool { holding != .error && (leadingSource.map { $0 < .capture } ?? true) }
+    private var canInform: Bool { holding != .error && (leadingSource.map { $0 < .question } ?? true) }
 
     /// 被盖住还没显示的出错(测试用)
     public var pendingError: String? { deferredError }

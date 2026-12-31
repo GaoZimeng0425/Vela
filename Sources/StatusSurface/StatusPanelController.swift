@@ -7,7 +7,8 @@ import SwiftUI
 /// phase 只切内容与可见性,不开新窗。键盘焦点绝不离开用户当前 app:
 /// - `.nonactivatingPanel` 样式;
 /// - 子类重写 canBecomeKey == false(已知坑:nonactivating 的 NSPanel 默认仍可为 key);
-/// - `orderFrontRegardless()` 呈现,从不 `makeKey()`;`ignoresMouseEvents = true`(M1 无交互)。
+/// - `orderFrontRegardless()` 呈现,从不 `makeKey()`;`ignoresMouseEvents = true`(放行卡与问卡例外,指针在卡里才接)。
+/// 唯一的例外:用户点了问卡的输入行,浮窗借键盘到交了、离开了为止(ADR-0070);应用始终不激活。
 @MainActor
 public final class StatusPanelController: StatusPresenting {
     private let scheduler: DelayScheduling
@@ -22,6 +23,10 @@ public final class StatusPanelController: StatusPresenting {
     /// 玻璃卡摆定了(窗口尺寸或位置变了)就报一次:卡的屏幕坐标(AppKit 底左原点,不含投影的出血)
     /// 与锚定屏的可用区域。浮窗隐藏时不报。指点工具栏靠它把自己摆在卡旁(ADR-0019 决策 2)
     public var onCardLayout: (@MainActor (_ card: NSRect, _ visible: NSRect) -> Void)?
+
+    /// 用户开始、不再在问卡的输入行里写字,成对地报:写的时候 Esc 归输入行,组装根据此让出会话期的打断键,
+    /// 不然离开输入行、取消拼音候选的那一下会把这一轮停掉
+    public var onWritingChanged: (@MainActor (Bool) -> Void)?
 
     /// 让读屏念一句(测试换掉)
     var announce: @MainActor (String) -> Void = { ScreenReader.announce($0) }
@@ -39,6 +44,8 @@ public final class StatusPanelController: StatusPresenting {
     /// 上一拍是否在卡片里:值变了才改窗口穿透
     private var pointerInsideCard: Bool?
     private var phase: SessionPhase = .idle
+    /// 念过的那张问卡:被收音、放行盖住再回来不重念
+    private var announcedQuestion: String?
     private var fadeTask: DelayTask?
     private var errorResetTask: DelayTask?
     /// 淡出代际:淡出动画的完成回调可能晚于下一次呈现,靠它判废
@@ -75,6 +82,8 @@ public final class StatusPanelController: StatusPresenting {
         self.request = request
         self.menuUpdateSink = menuUpdate
         self.targetFrame = targetFrame
+        model.beginWriting = { [weak self] in self?.beginWriting() }
+        model.endWriting = { [weak self] in self?.endWriting() }
     }
 
     /// 释放即停掉放行期间的定时读指针(定时器也随 poller 释放而停,这里显式再停一次)
@@ -105,6 +114,7 @@ public final class StatusPanelController: StatusPresenting {
         apply(phase, previous: previous)
         announceError(phase, after: previous)
         announceNotice(phase, after: previous)
+        announceQuestion(phase)
 
         if plan.presentPanel {
             presentPanel(newSession: Self.startsSession(previous, phase))
@@ -121,6 +131,13 @@ public final class StatusPanelController: StatusPresenting {
     private func announceNotice(_ phase: SessionPhase, after previous: SessionPhase) {
         guard case .notice(let message) = phase, phase != previous else { return }
         announce(message)
+    }
+
+    /// 问卡挂出来时让读屏念一次
+    private func announceQuestion(_ phase: SessionPhase) {
+        guard case .awaitingAnswer(let card) = phase, card.id != announcedQuestion else { return }
+        announcedQuestion = card.id
+        announce("想问你:\(card.question)")
     }
 
     /// 进入出错时让读屏念一次;同一条重放不重念。待放行不在这里念,由放行中心那边按请求编号念(ApprovalAnnouncer)
@@ -151,17 +168,23 @@ public final class StatusPanelController: StatusPresenting {
     }
 
     private func apply(_ phase: SessionPhase, previous: SessionPhase) {
+        // 换成别的样子之前先把键盘还了:不然放行卡一出来,正在打的字就按到它身上
+        if phase != previous { endWriting() }
         switch phase {
         case .dictating, .thinking:
             // 新会话:清上一轮残留,宽度重新积累;同一场里的流式更新、续听不重置宽度
             if Self.startsSession(previous, phase) { model.beginSession() }
         case .notice:
             if Self.startsSession(previous, phase) { model.beginSession() }
-        case .idle, .awaitingApproval, .speaking, .error: break
+        case .idle, .awaitingApproval, .awaitingAnswer, .speaking, .error: break
         }
         model.show(phase)
-        if case .awaitingApproval(.one) = phase { openGate() } else { model.gateOpen = false }
-        // 放行按钮需要鼠标;其余形态鼠标穿透(面板绝不抢键盘焦点)。
+        switch phase {
+        case .awaitingApproval(.one): openGate()
+        case .awaitingAnswer(let card): openQuestion(card)
+        default: model.gateOpen = false
+        }
+        // 放行按钮与问卡需要鼠标;其余形态鼠标穿透。
         // 首帧时面板还没建(panel 为 nil),由 ensurePanel 建好后按当前模型补设
         syncMousePassThrough()
     }
@@ -199,6 +222,32 @@ public final class StatusPanelController: StatusPresenting {
         model.gateOpen = true
     }
 
+    /// 问卡接上问人中心:内容与草稿原样,作答走同一个「只算一次」
+    private func openQuestion(_ card: QuestionCard) {
+        model.question = card.gated { [weak self] in self?.answerGate($0) }
+        model.gateOpen = true
+    }
+
+    /// 用户点了问卡的输入行:这时才借键盘
+    private func beginWriting() {
+        guard model.gateOpen, model.form == .question else { return }
+        panel?.borrowKeyboard()
+        setWriting(true)
+    }
+
+    /// 不写了(交了、按了 Esc、卡被盖住或收走):键盘还回去,写了一半的留在卡上
+    private func endWriting() {
+        guard model.isWriting else { return }
+        setWriting(false)
+        panel?.returnKeyboard()
+    }
+
+    private func setWriting(_ isWriting: Bool) {
+        guard model.isWriting != isWriting else { return }
+        model.isWriting = isWriting
+        onWritingChanged?(isWriting)
+    }
+
     private func answering(_ option: GateAlwaysOption) -> GateAlwaysOption {
         GateAlwaysOption(scope: option.scope) { [weak self] in self?.answerGate(option.choose) }
     }
@@ -206,6 +255,7 @@ public final class StatusPanelController: StatusPresenting {
     /// 答一次:先让按钮失效、恢复穿透,再告诉放行中心。答过了的(连点、正在淡出)不再作数
     private func answerGate(_ answer: @MainActor () -> Void) {
         guard model.gateOpen else { return }
+        endWriting()
         model.gateOpen = false
         syncMousePassThrough()
         answer()
@@ -273,6 +323,7 @@ public final class StatusPanelController: StatusPresenting {
 
         let panel = factory.makePanel(request: request, contentView: container)
         self.panel = panel
+        panel.onKeyboardLost = { [weak self] in self?.setWriting(false) }
         // 工厂按 request 建窗(默认穿透);首帧就是放行卡时要立即改成可点,否则按钮点不到。
         // 新窗口没有「上一拍」:忘掉旧的在卡片里与否,保证这次一定设一遍
         pointerInsideCard = nil

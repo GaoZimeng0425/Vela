@@ -41,6 +41,12 @@ protocol SurfacePaneling: AnyObject {
     /// 穿透开关(门控放行按钮期间要可点)
     func setIgnoresMouseEvents(_ ignores: Bool)
     func orderOut()
+    /// 借键盘:从这一刻起按键进这扇窗,应用不激活,原来的应用仍在最前。只有问卡的输入行用(ADR-0070)
+    func borrowKeyboard()
+    /// 还键盘:回到借之前接着按键的那扇窗
+    func returnKeyboard()
+    /// 借着的时候键盘被拿走了(用户点了别处)
+    var onKeyboardLost: (@MainActor () -> Void)? { get set }
     /// Core Animation opacity 淡出,完成后回调(已隐藏则立即回调)。
     /// 完成回调可能晚于下一次 show —— 调用方需自行做代际守卫。
     func fadeOut(duration: TimeInterval, then completion: @escaping @MainActor @Sendable () -> Void)
@@ -55,10 +61,42 @@ protocol PanelMaking: AnyObject {
 /// 绝不夺焦的 NSPanel。已知坑(工单 I6 + spike 教训):
 /// NSPanel 的 canBecomeKey 即便 nonactivating + borderless 仍默认 true,
 /// 必须子类显式重写返回 false,否则会话期间可能抢走键盘焦点。
+/// 唯一的例外是借键盘的那一段(ADR-0070):用户点了问卡的输入行才开,交了、离开了就关。
 @MainActor
 final class NonActivatingPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
+    private var isBorrowing = false
+    /// 借之前 Vela 自己接着按键的窗(对话窗口开着时);nil = 键盘在别的应用手里
+    private weak var lender: NSWindow?
+    var onKeyboardLost: (@MainActor () -> Void)?
+
+    override var canBecomeKey: Bool { isBorrowing }
     override var canBecomeMain: Bool { false }
+
+    func borrowKeyboard() {
+        lender = NSApp.isActive ? NSApp.keyWindow : nil
+        isBorrowing = true
+        makeKey()
+    }
+
+    func returnKeyboard() {
+        guard isBorrowing else { return }
+        isBorrowing = false
+        guard isKeyWindow else { return }
+        if let lender {
+            lender.makeKey()
+        } else {
+            // 键盘在别的应用手里:系统没有「让出键盘」的接口,撤下再放回去,按键就回到最前的那个应用(2026-12-31 真机试过)
+            orderOut(nil)
+            orderFrontRegardless()
+        }
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        guard isBorrowing else { return }
+        isBorrowing = false
+        onKeyboardLost?()
+    }
 }
 
 @MainActor
@@ -114,6 +152,7 @@ final class RealPanelFactory: PanelMaking {
         panel.hasShadow = false // 阴影由 SwiftUI 玻璃卡自带(卡外留 bleed 出血),避免透明窗口的矩形影子
         panel.ignoresMouseEvents = request.ignoresMouseEvents
         panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false // 借过键盘再还回去算一次「应用退到后台」,卡不能跟着藏起来
         panel.contentView = contentView
         panel.orderOut(nil) // 创建即隐藏;呈现时机由 phase 驱动
         return panel

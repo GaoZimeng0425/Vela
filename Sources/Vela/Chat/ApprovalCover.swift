@@ -69,7 +69,7 @@ struct ComposerCoverHookup<V: VoiceInputSource>: ViewModifier {
             }
         case .question(let current):
             if let questions {
-                QuestionCover(current: current, center: questions, voice: voice, voiceLevel: voiceLevel, parked: parkedWords())
+                QuestionCover(card: questions.card(for: current), voice: voice, voiceLevel: voiceLevel, parked: parkedWords())
                     .id(current.requestID)
             }
         }
@@ -237,32 +237,4 @@ struct ApprovalButtons: View {
     private func answer(_ decision: Approval) {
         approvals.answer(requestID: pending.requestID, decision: decision, from: .mac)
     }
-}
-
-/// 刚换上来的控件先不接点击:上一张卡上连点的第二下、本来要点输入卡片的那一下,不会落到它上面。
-/// `id` 一变就重新算
-struct ClickGrace<ID: Equatable>: ViewModifier {
-    let id: ID
-    @State private var settled: Bool
-
-    /// settled:一开始就接点击(没有东西刚被换下去)
-    init(id: ID, settled: Bool = false) {
-        self.id = id
-        _settled = State(initialValue: settled)
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .disabled(!settled)
-            .onChange(of: id) { settled = false }
-            .task(id: id) {
-                do { try await Task.sleep(for: ApprovalCoverTiming.clickGrace) } catch { return } // 又换了一张,或收走了
-                settled = true
-            }
-    }
-}
-
-enum ApprovalCoverTiming {
-    /// 新换上来的卡(与揭开后的输入卡片)多久之后才接点击:比系统默认的双击间隔(500 毫秒)长一点
-    static let clickGrace: Duration = .milliseconds(600)
 }

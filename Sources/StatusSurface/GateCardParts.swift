@@ -120,7 +120,7 @@ public struct ScrollWhenTall<Content: View>: View {
 
 /// 向里面提议的高最多是 `limit`,外面给的更矮就用外面的。浮窗按内容的理想尺寸布局,根本不提议高度,
 /// `.frame(maxHeight:)` 在那里只裁外框:里面仍按不限高选了不滚的那一份
-private struct HeightLimit: Layout {
+struct HeightLimit: Layout {
     let limit: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

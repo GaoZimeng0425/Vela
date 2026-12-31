@@ -71,6 +71,10 @@ final class FakePanel: SurfacePaneling {
     }
 
     func setIgnoresMouseEvents(_ ignores: Bool) { ignoredMouseEvents.append(ignores) }
+    var onKeyboardLost: (@MainActor () -> Void)?
+    private(set) var hasKeyboard = false
+    func borrowKeyboard() { hasKeyboard = true }
+    func returnKeyboard() { hasKeyboard = false }
     func orderOut() {
         isVisible = false
         orderOutCount += 1

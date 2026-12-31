@@ -74,6 +74,13 @@ final class PreviewSamples: ObservableObject {
         _ = await (first, second)
     }
 
+    /// 浮窗上的问卡(单选,带推荐项);点了没反应
+    static var question: QuestionCard {
+        QuestionCard(id: "preview-question", question: "发给哪个张伟?", header: "收件人", options: [
+            .init(label: "张伟(设计)", note: "上周和你开过会"), .init(label: "张伟(财务)"),
+        ], recommended: 0, answer: { _, _ in }, skip: {})
+    }
+
     /// 在问人中心挂一张多选的问卡(带推荐项),一直挂到这一页没了或点了
     func askQuestion() async {
         _ = try? await questions.ask(.init(

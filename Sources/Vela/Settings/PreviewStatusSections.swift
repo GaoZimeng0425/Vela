@@ -19,6 +19,9 @@ struct PreviewStatusSections: View {
         PreviewSection(title: "几件一起等放行", caption: "只写件数,到对话窗口里一张张答") {
             StatusPanelSample(.awaitingApproval(.several(count: 3)), isOnScreen: isOnScreen)
         }
+        PreviewSection(title: "等你选", caption: "拿不准时问你:点一个就交,也能自己写,能跳过;答完才收起") {
+            StatusPanelSample(.awaitingAnswer(PreviewSamples.question), isOnScreen: isOnScreen)
+        }
         PreviewSection(title: "播报中", caption: "一边念一边写着结果,念完 5 秒后淡出") {
             StatusPanelSample(.speaking(text: "下载目录里有 3 个超过 1GB 的文件,最大的是 Xcode-beta.dmg,占 4.2 GB。"), isOnScreen: isOnScreen)
         }
@@ -35,6 +38,7 @@ struct PreviewMenuBarSection: View {
         (.dictating(partial: ""), "听写中"),
         (.thinking(detail: ""), "思考中"),
         (.awaitingApproval(.several(count: 2)), "待放行"),
+        (.awaitingAnswer(PreviewSamples.question), "等你答"),
         (.speaking(text: ""), "播报中"),
         (.error(""), "出错"),
     ]
