@@ -61,7 +61,10 @@ struct AppearanceSnapshotTests {
             let text = Paint.text, always = GateButton.Role.alwaysAllow, approve = GateButton.Role.approve
             let detail = Paint.secondaryText.opacity(ActivityMetrics.detailOpacity)
             return [
-                .init("用户气泡里的主文字", text, Paint.fillActive), .init("回复里的链接", text, Paint.fill, isLink: true),
+                .init("用户气泡里的主文字", text, Paint.fillActive), .init("回复里的链接", text, isLink: true),
+                .init("代码块里的关键字", Paint.Ink.red, Paint.fillHover), .init("代码块里的类型名", Paint.Ink.blue, Paint.fillHover),
+                .init("代码块里的字符串", Paint.Ink.green, Paint.fillHover), .init("代码块里的数字", Paint.Ink.orange, Paint.fillHover),
+                .init("代码块里的注释", faint, Paint.fillHover),
                 .init("代码块里的主文字", text, Paint.fill, Paint.fillHover),
                 .init("引用里行内代码的说明文字", faint, Paint.fill, Paint.fillHover), .init("表格里的主文字", text, Paint.fill, Paint.fill),
                 .init("表格里行内代码的主文字", text, Paint.fill, Paint.fill, Paint.fillHover),
@@ -120,7 +123,7 @@ struct AppearanceSnapshotTests {
         private func cellView(_ sample: Sample) -> some View {
             Group {
                 if sample.isLink {
-                    Markdown("[█](https://example.com)").markdownTheme(ChatStyle.replyTheme).fixedSize()
+                    ReplyMarkdown(text: "[█](https://example.com)").fixedSize()
                 } else if sample.isIcon {
                     Image(systemName: "square.fill")
                 } else {

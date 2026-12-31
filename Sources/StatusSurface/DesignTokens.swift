@@ -132,6 +132,15 @@ public enum DesignTokens {
             /// colors.mac.blue-light-contrast · #063A82
             public static let blueLightContrast = Color(.sRGB, red: 6 / 255, green: 58 / 255, blue: 130 / 255, opacity: 1.0)
 
+            /// colors.mac.red-ink-dark · #FF9C9C
+            public static let redInkDark = Color(.sRGB, red: 255 / 255, green: 156 / 255, blue: 156 / 255, opacity: 1.0)
+
+            /// colors.mac.orange-ink-dark · #FFB35C
+            public static let orangeInkDark = Color(.sRGB, red: 255 / 255, green: 179 / 255, blue: 92 / 255, opacity: 1.0)
+
+            /// colors.mac.blue-ink-dark · #6CB6FF
+            public static let blueInkDark = Color(.sRGB, red: 108 / 255, green: 182 / 255, blue: 255 / 255, opacity: 1.0)
+
             /// colors.mac.viewer-ground · #000000
             public static let viewerGround = Color(.sRGB, red: 0 / 255, green: 0 / 255, blue: 0 / 255, opacity: 1.0)
 
@@ -157,6 +166,8 @@ public enum DesignTokens {
     }
 
     public enum Radius {
+        /// rounded.xs · 4px
+        public static let xs: CGFloat = 4
         /// rounded.sm · 8px
         public static let sm: CGFloat = 8
         /// rounded.md · 12px

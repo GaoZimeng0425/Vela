@@ -37,6 +37,14 @@ public enum SurfaceColors {
     public static let greenOnGlass = SystemInDark(light: green, dark: .green)
     public static let orangeOnGlass = SystemInDark(light: orange, dark: .orange)
     public static let blueOnGlass = SystemInDark(light: blue, dark: .blue)
+    /// 写成小字的颜色:回复里的链接、代码块的上色。上面的状态色只够图标要的 3 比 1,这几个在四种桌面上都够字要的 4.5(上屏量的)
+    public enum Ink {
+        public static let red = adaptive(light: DesignTokens.Colors.Mac.redLightContrast, dark: DesignTokens.Colors.Mac.redInkDark)
+        public static let orange = adaptive(light: DesignTokens.Colors.Mac.orangeLightContrast, dark: DesignTokens.Colors.Mac.orangeInkDark)
+        public static let green = adaptive(light: DesignTokens.Colors.Mac.greenLightContrast, dark: .green)
+        public static let blue = adaptive(light: DesignTokens.Colors.Mac.blueLightContrast, dark: DesignTokens.Colors.Mac.blueInkDark)
+    }
+
     /// 琥珀:系统没有这个色。深色下是原来的那盏灯,浅色下压成深褐才看得出
     public static let amber = adaptive(light: DesignTokens.Colors.Mac.amberLight, dark: DesignTokens.Colors.amber,
                                        lightContrast: DesignTokens.Colors.Mac.amberLightContrast,

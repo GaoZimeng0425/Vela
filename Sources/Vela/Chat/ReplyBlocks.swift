@@ -10,10 +10,10 @@ import Transcriber
 
 /// 回复里的一段
 struct ReplyParagraph: View {
-    let label: BlockConfiguration.Label
+    let block: BlockConfiguration
 
     var body: some View {
-        label
+        ReplyInline(plain: block.label, markdown: block.content.renderMarkdown())
             .fixedSize(horizontal: false, vertical: true)
             .relativeLineSpacing(.em(ChatStyle.lineSpacing))
             .markdownMargin(top: 0, bottom: 16)
@@ -27,24 +27,40 @@ struct ReplyListItem: View {
     var body: some View { label.markdownMargin(top: .em(0.5)) }
 }
 
-/// 回复里的标题:字重半粗;一、二级下面加一道线。行距与上下留白同 GitHub 主题。
-struct ReplyHeading: View {
-    let label: BlockConfiguration.Label
-    let size: RelativeSize
-    /// 字色:六级标题压暗一档(GitHub 主题给它的是一块发灰的写死颜色,卡片上看不清)
-    var tint: Color = .primary
-    /// 下面加不加线
-    var ruled = true
+/// 回复里表格的一格:头一行半粗。留白同 GitHub 主题
+struct ReplyTableCell: View {
+    let cell: TableCellConfiguration
 
     var body: some View {
+        ReplyInline(plain: cell.label, markdown: cell.content.renderMarkdown(), weight: cell.row == 0 ? .semibold : .regular)
+            .markdownTextStyle { if cell.row == 0 { FontWeight(.semibold) } }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 6)
+            .padding(.horizontal, 13)
+            .relativeLineSpacing(.em(0.25))
+    }
+}
+
+/// 回复里的标题:字重半粗;一、二级下面加一道线,六级压暗一档(GitHub 主题给它的是一块发灰的写死颜色,
+/// 卡片上看不清)。行距与上下留白同 GitHub 主题。
+struct ReplyHeading: View {
+    let block: BlockConfiguration
+    let level: Int
+    private var tint: Color { level == 6 ? SurfaceColors.secondaryText : .primary }
+    private var ruled: Bool { level <= 2 }
+
+    var body: some View {
+        let scale = ChatStyle.headingScale(level)
         VStack(alignment: .leading, spacing: 0) {
-            label
+            ReplyInline(plain: block.label, markdown: block.content.renderMarkdown(),
+                        size: DesignTokens.Typography.bodySize * scale, weight: .semibold)
+                .foregroundStyle(tint)
                 .relativePadding(.bottom, length: .em(0.3))
                 .relativeLineSpacing(.em(0.125))
                 .markdownMargin(top: 24, bottom: 16)
                 .markdownTextStyle {
                     FontWeight(.semibold)
-                    FontSize(size)
+                    FontSize(.em(scale))
                     ForegroundColor(tint)
                 }
             if ruled { Divider().overlay(SurfaceColors.edge) }
@@ -76,6 +92,7 @@ struct ReplyQuote: View {
                 .relativeFrame(width: .em(0.2))
             label
                 .markdownTextStyle { ForegroundColor(SurfaceColors.secondaryText) }
+                .foregroundStyle(SurfaceColors.secondaryText) // 带代码、链接的段落自己拼字,跟外层的字色
                 .relativePadding(.horizontal, length: .em(1))
         }
         .fixedSize(horizontal: false, vertical: true)

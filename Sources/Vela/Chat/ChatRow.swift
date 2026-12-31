@@ -166,6 +166,7 @@ struct ReplyMarkdown: View {
     var body: some View {
         Markdown(text)
             .markdownTheme(ChatStyle.replyTheme)
+            .markdownCodeSyntaxHighlighter(ReplyCodeHighlighter())
             // 不加载任何图片:回复可能被屏幕内容诱导出带外传数据的图片地址,一渲染就会联网
             .markdownImageProvider(NoImageProvider())
             .markdownInlineImageProvider(NoInlineImageProvider())
