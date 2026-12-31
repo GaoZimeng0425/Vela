@@ -1,3 +1,4 @@
+import AgentCore
 import Foundation
 import Testing
 @testable import Session
@@ -39,6 +40,32 @@ struct ChatTurnsTests {
             turn(4, [shown(4, .user("第二句", .voice)), shown(5, .assistant("回二。"))]),
             turn(6, [shown(6, .eventLabel("定时 · 喝水", .schedule)), shown(7, .assistant("回三。"))]),
         ])
+    }
+
+    @Test("带卡的工具行跑完后不进折叠、留在原位;挨着的同标题合成一张,隔着别的就不合;从卡上点出来的那一轮不算「再聊」")
+    func cardsStayOutside() {
+        func carded(_ id: Int, _ title: String) -> ChatFeed.Message {
+            .init(id: id, kind: tool(id).kind, mark: nil, card: ToolCard(title: title, rows: [.init(text: "第 \(id) 条")]))
+        }
+        let messages = [
+            message(1, .user("记三条", .text)),
+            tool(2), carded(3, "已记下待办"), carded(4, "已记下待办"), carded(5, "待办 · 2 条"), tool(6), carded(7, "已记下待办"),
+            message(8, .assistant("记好了。")),
+        ]
+        #expect(ChatTurns.blocks(messages: messages, isRunning: false) == [turn(1, [
+            shown(1, .user("记三条", .text)),
+            .history(messages: [tool(2)]),
+            .card(messages: [carded(3, "已记下待办"), carded(4, "已记下待办")]),
+            .card(messages: [carded(5, "待办 · 2 条")]),
+            .history(messages: [tool(6)]),
+            .card(messages: [carded(7, "已记下待办")]),
+            shown(8, .assistant("记好了。")),
+        ])])
+
+        let clicked = ChatTurns.blocks(messages: messages + [message(9, .user("勾掉待办「牛奶」(t3)", .text)), message(10, .assistant("勾了。"))],
+                                       isRunning: false)
+        #expect(ChatTurns.liveCardTurns(in: clicked, said: ["勾掉待办「牛奶」(t3)"]) == [1, 9])
+        #expect(ChatTurns.liveCardTurns(in: clicked, said: []) == [9])
     }
 
     @Test("跑完的一轮:最后一段助手文字是最终回复,露在外面;它之前的工具调用与中间文字都收进过程;之后的提示行露在外面")

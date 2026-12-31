@@ -1,3 +1,4 @@
+import AgentCore
 import Session
 import StatusSurface
 import SwiftUI
@@ -32,6 +33,13 @@ struct PreviewChatSections: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true) // 底板有最小高度,多出来的别让组里那根竖线撑长
+        }
+        PreviewSection(title: "工具卡", caption: "日程、待办、定时查出来的列成一张卡,留在原来的位置;先露 5 行,按钮等于替你说一句", ground: .window) {
+            VStack(spacing: DesignTokens.Spacing.sm) {
+                ForEach(PreviewSamples.toolCards, id: \.title) { card in
+                    ToolCardRow(card: card, isDetailOpen: false, actions: ToolCardActions(said: PreviewSamples.saidOnCards)) { EmptyView() }
+                }
+            }
         }
         PreviewSection(title: "任务卡", caption: "派出去的活一件一张:在跑、等放行、完成、失败", ground: .window) {
             VStack(spacing: DesignTokens.Spacing.sm) {

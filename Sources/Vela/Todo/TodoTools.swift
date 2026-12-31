@@ -76,7 +76,7 @@ struct TodoTools: ToolExecuting {
         }
         if created.doToday { line += ",已标「今天做」" }
         if let column = book.column(of: created), book.columns.first != column { line += ",在「\(column.name)」列" }
-        return .success(line)
+        return .success(line, card: card("已记下待办", [created], in: book))
     }
 
     // MARK: - 列
@@ -109,7 +109,21 @@ struct TodoTools: ToolExecuting {
         case .done: "做完的待办"
         }
         return .success("\(head) \(picked.count) 条:\n"
-            + picked.map { Self.row($0, column: book.column(of: $0)?.name, now: time, calendar: calendar) }.joined(separator: "\n"))
+            + picked.map { Self.row($0, column: book.column(of: $0)?.name, now: time, calendar: calendar) }.joined(separator: "\n"),
+            card: card("\(head) · \(picked.count) 条", picked, in: book))
+    }
+
+    /// 给用户看的卡(ADR-0069):一条待办一行,没做完的带「勾掉」。列只在不是第一列时写
+    private func card(_ title: String, _ items: [TodoItem], in book: TodoBook) -> ToolCard? {
+        let time = now()
+        return ToolCard(title: title, rows: items.map { item in
+            let column = book.column(of: item)
+            let notes = [item.due.map { TodoDue.describe($0, hasTime: item.dueHasTime, now: time, calendar: calendar) + "到期" },
+                         item.priority.map { "优先级\($0.label)" }, item.doToday ? "今天做" : nil,
+                         column == book.columns.first ? nil : column?.name]
+            let done = ToolCard.Button(title: "勾掉", action: .say(text: "勾掉待办\(ToolCard.quoted(item.title))(\(item.number))"))
+            return ToolCard.Row(text: item.title, note: notes.compactMap(\.self).joined(separator: " · "), button: item.isDone ? nil : done)
+        })
     }
 
     // MARK: - 改与勾
@@ -181,7 +195,7 @@ struct TodoTools: ToolExecuting {
         if let done {
             return .success(done ? "已勾掉:\(item.number) \(item.title)\(changes)" : "已重开:\(item.number) \(item.title)\(changes)")
         }
-        return .success("已改 \(item.number) \(item.title)\(changes)")
+        return .success("已改 \(item.number) \(item.title)\(changes)", card: card("已改待办", [item], in: book))
     }
 
     // MARK: - 删
@@ -344,7 +358,7 @@ struct TodoTools: ToolExecuting {
         ], needsFreshObservation: false, toast: "记待办:{title}"),
         ToolSpec(name: MainAgentToolName.todoList, description: """
         列出待办。view:今天(到期在今天或已过期的、标了「今天做」的)/ 全部(没做完的)/ 已完成,不填是全部。\
-        编号在每行开头,改、勾、删都要它;每行写着它在看板的哪一列。
+        编号在每行开头,改、勾、删都要它;每行写着它在看板的哪一列。\(ToolCard.listingNote)
         """, parameters: [
             ToolParam(type: "string", name: "view", description: "今天 / 全部 / 已完成", required: false),
         ], needsFreshObservation: false),

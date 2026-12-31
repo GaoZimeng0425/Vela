@@ -14,7 +14,8 @@ import SessionCore
 //
 // 没跑就被拦下的调用,结果以「未执行」开头:循环拦的自己这么写,挂钩拦的、放行规则拒的在这里补上,界面靠它与失败分开。
 //
-// 键名 "chat",stateVersion 7(2026-12-31 一轮的合计多记最后一次调用的输入;2026-12-30 行记下打断与工具行的耗时、一轮的合计挂到最后一条回复行上,ADR-0059 第二批;
+// 键名 "chat",stateVersion 8(2026-12-31 工具行带上卡,ADR-0069;同日一轮的合计多记最后一次调用的输入;2026-12-30 行记下打断与工具行的耗时、
+// 一轮的合计挂到最后一条回复行上,ADR-0059 第二批;
 // 2026-12-23 工具行的一句话换了取法,2026-12-24 被拦下的结果补「未执行」、行记下时刻;旧缓存作废、从日志重折)。
 // 带视图(进投影缓存与变更通知),不进摘要(ADR-0033 第 11.9 节)。
 
@@ -37,6 +38,8 @@ public struct ChatRow: Sendable, Equatable, Codable {
     public var durationMs: Int64?
     /// 一轮的合计,只挂在这一轮最后一条回复行上(关轮时挂,ADR-0059 第二批)
     public var turn: TurnSummary?
+    /// 工具行:结果带的卡(ADR-0069);没带的为 nil
+    public var card: ToolCard?
 
     public init(id: Int, kind: ChatFeed.Kind, inputID: String? = nil, seq: Int? = nil, time: Int64? = nil,
                 attachments: [ChatAttachment]? = nil) {
@@ -170,7 +173,7 @@ public struct ChatView: Sendable, Equatable, Codable {
 /// `chat` 投影:把消息事件与收件口的改动折成消息列表的行
 public struct ChatProjection: SessionProjectionWiring {
     public static let key = "chat"
-    public static let stateVersion = 7
+    public static let stateVersion = 8
     /// 插件动作「做成了」那一条话的开头(Vela 的 `PluginOutcome` 照它写)
     public static let pluginResultPrefix = "〔插件结果〕"
     /// 给 agent 的插件清单的开头(Vela 的 `PluginRoster` 照它写);列表里不出行
@@ -350,6 +353,7 @@ extension ChatState {
         } else {
             setToolResult(result, callID: callID, at: index)
             rows[index].durationMs = ChatOpenTurn.duration(from: rows[index].time, to: endedAt)
+            rows[index].card = result.card
         }
         return true
     }

@@ -105,6 +105,9 @@ final class PhoneConversationSource: RemoteConversationSource {
                     switch item {
                     case .shown(let message):
                         rows.append(row(message, placement: .shown, turnID: Int64(turn.firstID)))
+                    case .card(let messages):
+                        // 手机还不画卡(ADR-0070 第 2 批),照样露在外面,一次调用一行
+                        rows += messages.map { row($0, placement: .shown, turnID: Int64(turn.firstID)) }
                     case .history(let segment):
                         // 一段过程:连着的工具行(≥2 行)合成一组,组里每行带 ToolGroup
                         let segmentID = Int64(segment.first?.id ?? 0)

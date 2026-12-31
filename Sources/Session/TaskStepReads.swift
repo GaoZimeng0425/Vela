@@ -105,6 +105,6 @@ extension ToolResult {
     /// 日志里的一条工具结果:成败在消息上,效果分档在 `meta.effect`;图不带
     init(recorded data: ToolResultData) {
         self.init(ok: data.message.isError != true, detail: SessionRequestAssembly.text(of: data.message.content),
-                  effect: data.meta?["effect"]?.stringValue.flatMap(SessionRequestAssembly.effect(named:)))
+                  effect: data.meta?["effect"]?.stringValue.flatMap(SessionRequestAssembly.effect(named:)), card: ToolCard(recorded: data))
     }
 }

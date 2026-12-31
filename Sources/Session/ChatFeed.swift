@@ -69,9 +69,11 @@ public final class ChatFeed: ObservableObject {
         public let turn: TurnSummary?
         /// 这一行来自哪条事件(ADR-0059 第四批「从这里另开一条对话」按它找分叉点);界面自己的行没有
         public let seq: Int?
+        /// 工具行:结果带的卡(ADR-0069)
+        public let card: ToolCard?
 
         init(id: Int, kind: Kind, mark: InputMark?, time: Date? = nil, attachments: [ChatAttachment] = [],
-             interrupted: Bool = false, durationMs: Int64? = nil, turn: TurnSummary? = nil, seq: Int? = nil) {
+             interrupted: Bool = false, durationMs: Int64? = nil, turn: TurnSummary? = nil, seq: Int? = nil, card: ToolCard? = nil) {
             self.attachments = attachments
             self.id = id
             self.kind = kind
@@ -81,6 +83,7 @@ public final class ChatFeed: ObservableObject {
             self.durationMs = durationMs
             self.turn = turn
             self.seq = seq
+            self.card = card
         }
 
         /// 界面自己的行
@@ -184,7 +187,7 @@ public final class ChatFeed: ObservableObject {
             if !hidden.contains(row.id), showsDividers || row.kind != .notice(Self.compactedDivider) {
                 next.append(Message(id: row.id, kind: row.kind, mark: mark(for: row), time: row.time.map(Self.date),
                                     attachments: row.attachments ?? [], interrupted: row.interrupted == true,
-                                    durationMs: row.durationMs, turn: row.turn, seq: row.seq))
+                                    durationMs: row.durationMs, turn: row.turn, seq: row.seq, card: row.card))
             }
             if let anchored = after.removeValue(forKey: row.id) { next += anchored.map { Message($0) } }
         }
