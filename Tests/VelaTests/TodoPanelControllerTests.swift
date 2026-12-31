@@ -343,4 +343,34 @@ struct TodoPanelControllerTests {
         #expect(rig.controller.isDatePickerVisible == false)
         #expect(rig.controller.lastRemoved?.id == 5)
     }
+
+    @Test("用户点外框上的关闭键(真窗口,走系统的关闭流程):面板关了,开关跟着关——菜单上的勾不留着")
+    func closeButtonClosesSwitch() throws {
+        _ = NSApplication.shared
+        let suite = TestTempRoot.suiteName("todoPanelWindow")
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = TodoPanelSettings(defaults: defaults)
+        let windows = Box<[TodoPanelWindow]>([])
+        let controller = TodoPanelController(
+            store: TodoFileStore(url: TestTempRoot.url.appendingPathComponent("todos-close-\(UUID().uuidString).json")),
+            board: TaskLedger(), handoffSend: { _ in }, settleAfterRestore: { _ in }, settings: settings,
+            makeWindow: { size in
+                // 位置的自动保存名是生产名:测试里不存
+                let window = TodoPanelWindow(size: size, autosave: nil)
+                windows.value.append(window)
+                return window
+            })
+        settings.setOpen(true)
+        controller.apply()
+        let window = try #require(windows.value.first)
+        #expect(controller.isWindowVisible)
+        try #require(window.standardWindowButton(.closeButton)).performClick(nil)
+        #expect(settings.isOpen == false)
+        #expect(defaults.object(forKey: "vela.todoPanel.open") as? Bool == false)
+        #expect(!window.isVisible)
+        // 之后再开是一扇新窗:旧的关了就放下了,不会对着它再置前
+        settings.setOpen(true)
+        #expect(windows.value.count == 2 && windows.value.last?.isVisible == true)
+    }
 }

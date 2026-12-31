@@ -152,7 +152,8 @@ final class AppEnvironment: ObservableObject {
             pointing: pointing, // 草稿批走同一路收指向(ADR-0049):胶囊浮出、工具键不启用
             nextOwner: { [weak self] in self?.agents.pins.nextOwner() ?? 0 },
             speak: { [speech] text in Task { await speech.speak(text) } }, // 「朗读这条」(ADR-0059 第三批)
-            fork: { [commands] seq in Task { await commands.fork(afterReply: seq) } }) { [weak self] text, attachments, pointed in // 「从这里另开一条对话」(第四批)
+            fork: { [commands] seq in Task { await commands.fork(afterReply: seq) } }, // 「从这里另开一条对话」(第四批)
+            todoCapsule: todoCapsule) { [weak self] text, attachments, pointed in
                 self?.sendTyped(text, attachments: attachments, pointed: pointed)
             }
         // 胶囊的摆法(ADR-0049 第二轮真机反馈):窗口收起前所在屏的底部中央,离屏底与状态浮窗同距
@@ -172,7 +173,7 @@ final class AppEnvironment: ObservableObject {
 
     /// 任务面板(菜单栏开关、换样式):干活 Agent 的任务卡单独放一处,能拖、能置顶、能关
     lazy var taskPanel: TaskPanelController = TaskPanelController(feed: chatFeed, actions: agents.taskActions)
-    /// 待办面板(菜单栏与自录热键开关,ADR-0056):看待办、点圈勾掉、「⋯」改与删、交给 Vela。
+    /// 待办面板(菜单栏、热键与对话窗口的待办胶囊开关,ADR-0056):看待办、点圈勾掉、「⋯」改与删、交给 Vela。
     /// 默认关;上次开着的话启动时 `apply()` 照开
     lazy var todoPanel: TodoPanelController = {
         let controller = TodoPanelController(
@@ -181,8 +182,15 @@ final class AppEnvironment: ObservableObject {
             settleAfterRestore: { [todoHandoff] id in todoHandoff.settleAfterRestore(itemID: id) })
         // 账写了一次盘就重读(与到点提醒的重排同一条广播,第 6 条)
         todoStore.addCommitObserver { [weak controller] _ in Task { @MainActor in controller?.refresh() } }
+        // 对话窗口输入卡片上方的待办胶囊(2026-12-31 真机反馈)跟着账走:同一条广播;开工时先看一眼现在的账
+        let capsule = todoCapsule
+        capsule.update(todoStore.read().openCount)
+        todoStore.addCommitObserver { [weak capsule] book in Task { @MainActor in capsule?.update(book.openCount) } }
         return controller
     }()
+
+    /// 那一粒待办胶囊:没做完的待办有几条,点一下打开待办面板(关着就开,开着就再摆到前面)
+    lazy var todoCapsule: TodoCapsuleOffer = TodoCapsuleOffer(open: { [weak self] in self?.todoPanel.show() })
 
     /// 对话窗口的语音输入按钮:收音走会话协调器,识别结果放进输入框;听写照记账(与热键同一本账)
     lazy var chatVoice: ChatVoiceInput = ChatVoiceInput(
@@ -823,7 +831,7 @@ final class AppEnvironment: ObservableObject {
         refreshHotkeyLabels()
         // 对话窗口热键:按下即开 / 关(不走按住判定;ADR-0021)
         ChatWindowHotkey.onToggle { [weak self] in self?.chatWindow.toggle() }
-        // 待办面板热键:同样按下即开关(ADR-0056 第 3 条;不设默认组合,录了才生效)
+        // 待办面板热键:同样按下即开关(ADR-0056 第 3 条;2026-12-31 起默认 ⌃⌥T,撞了用户录过的键会让路)
         TodoPanelHotkey.onToggle { [weak self] in self?.todoPanel.settings.toggleOpen() }
     }
 

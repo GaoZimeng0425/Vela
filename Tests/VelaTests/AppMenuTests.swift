@@ -149,4 +149,23 @@ struct AppMenuTests {
         KeyboardShortcuts.setShortcut(nil, for: .velaTodoPanel)
         #expect(PointingToolKeys.taken(by: combo, recording: .selector) == nil)
     }
+
+    @Test("默认的 ⌃⌥T 撞上用户早就录好的键:待办面板的默认让路;没撞的留着,用户自己录的不动")
+    func todoPanelDefaultYieldsToRecordedKeys() throws {
+        defer {
+            KeyboardShortcuts.setShortcut(nil, for: .velaChatWindow)
+            KeyboardShortcuts.setShortcut(nil, for: .velaTodoPanel)
+        }
+        KeyboardShortcuts.setShortcut(nil, for: .velaChatWindow)
+        // 没撞:默认留着
+        KeyboardShortcuts.setShortcut(TodoPanelHotkey.defaultShortcut, for: .velaTodoPanel)
+        TodoPanelHotkey.yieldDefaultIfTaken()
+        #expect(KeyboardShortcuts.getShortcut(for: .velaTodoPanel) == TodoPanelHotkey.defaultShortcut)
+        // 升级前对话窗口键恰好录成了同一个组合:默认让路(清掉),对话窗口键不动
+        KeyboardShortcuts.setShortcut(TodoPanelHotkey.defaultShortcut, for: .velaChatWindow)
+        TodoPanelHotkey.yieldDefaultIfTaken()
+        #expect(KeyboardShortcuts.getShortcut(for: .velaTodoPanel) == nil)
+        #expect(KeyboardShortcuts.getShortcut(for: .velaChatWindow) == TodoPanelHotkey.defaultShortcut)
+        KeyboardShortcuts.setShortcut(nil, for: .velaChatWindow)
+    }
 }

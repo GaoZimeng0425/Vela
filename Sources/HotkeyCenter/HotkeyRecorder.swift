@@ -62,7 +62,7 @@ public struct ChatWindowHotkeyRecorder: View {
     }
 }
 
-/// 录制待办面板热键(ADR-0056 第 3 条;不设默认组合):不得与三个主热键、对话窗口热键重复
+/// 录制待办面板热键(ADR-0056 第 3 条;默认 ⌃⌥T,清掉就没有):不得与三个主热键、对话窗口热键重复
 /// (用户亲手录过的指点工具键同理)。
 public struct TodoPanelHotkeyRecorder: View {
     private let onChange: () -> Void

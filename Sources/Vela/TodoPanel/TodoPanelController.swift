@@ -70,12 +70,23 @@ final class TodoPanelController: NSObject, ObservableObject {
         if window == nil {
             window = makeWindow(NSSize(width: Self.size.width, height: Self.size.height))
             window?.contentView = FirstClickHostingView(rootView: TodoPanelRoot(controller: self))
-            window?.onClose = { [weak self] in self?.settings.setOpen(false) } // 用户关的:面板关了,记账
+            window?.onClose = { [weak self] in self?.closedByUser() }
         }
         applyLevel()
         window?.orderFront()
         refresh()
         watchBoard()
+    }
+
+    /// 用户关了(外框上的关闭键):窗已经不在,这边也放下它——开关一变 `apply()` 会来关窗,别让它对着正在关的窗再关一遍
+    private func closedByUser() {
+        window = nil
+        settings.setOpen(false)
+    }
+
+    /// 从别处叫它出来(对话窗口输入卡片上方的待办胶囊):关着就开;开着就再往前摆一次(开关不动)
+    func show() {
+        if settings.isOpen { window?.orderFront() } else { settings.setOpen(true) }
     }
 
     /// 置顶:与对话窗口、任务面板同一个层级(比状态浮窗低一级,字幕与放行卡不被挡)
@@ -250,6 +261,7 @@ final class TodoPanelController: NSObject, ObservableObject {
     private func closeWindow() {
         guard let window else { return }
         self.window = nil
+        window.onClose = nil // 程序关的(开关已经拨了):不再当成用户关的记一遍
         window.close()
     }
 
@@ -274,7 +286,7 @@ protocol TodoPanelWindowing: AnyObject {
     var contentView: NSView? { get set }
     /// 屏幕坐标的窗框(「挑日期」小面板靠它摆在右沿)
     var frame: NSRect { get }
-    /// 控制器接的「用户关了」回调(真窗口经 `windowWillClose` 转;测试直接叫 `closeByUser`)
+    /// 控制器接的「用户关了」回调(真窗口经 `windowWillClose` 转;程序关之前控制器先摘掉;测试直接叫 `closeByUser`)
     var onClose: (@MainActor () -> Void)? { get set }
     /// 置前(绝不 makeKey)
     func orderFront()
@@ -290,16 +302,13 @@ protocol TodoPanelWindowing: AnyObject {
 final class TodoPanelWindow: NSPanel {
     /// 位置记在用户默认值里(重启照旧;第 3 条:不另存)
     nonisolated static let autosaveName = "VelaTodoPanel"
-    /// 用户关了 → 控制器记账(开关存盘);程序关之前控制器先摘回调
+    /// 关了(用户点的关闭键)→ 控制器记账(开关存盘)。由 `windowWillClose` 叫;
+    /// 程序关之前控制器先把它摘掉(2026-12-31 真机反馈:原先在 `close()` 里摘,用户点关闭键走的也是 `close()`,
+    /// 回调先被摘掉,开关就没记成关,菜单上的勾一直留着)
     var onClose: (@MainActor () -> Void)?
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
-
-    override func close() {
-        onClose = nil // 程序关的不算用户关的
-        super.close()
-    }
 }
 
 extension TodoPanelWindow: TodoPanelWindowing {
@@ -308,10 +317,8 @@ extension TodoPanelWindow: TodoPanelWindowing {
         DispatchQueue.main.async { self.invalidateShadow() }
     }
 
-    /// 用户点的关闭:先交回调再走系统的关闭流程
+    /// 用户点的关闭:走系统的关闭流程,关了由 `windowWillClose` 报给控制器
     func closeByUser() {
-        onClose?()
-        onClose = nil
         performClose(nil)
     }
 }

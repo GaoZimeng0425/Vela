@@ -32,6 +32,8 @@ struct ChatView: View {
     var attachmentImage: (String, String) -> URL? = { _, _ in nil }
     /// 缩略图点开大图(窗口控制器持有;不给就不开)
     var gallery: AttachmentGallery?
+    /// 输入卡片上方的待办胶囊(2026-12-31 真机反馈;组装根接线,不给就不出):没做完的待办有几条、点开待办面板
+    var todoCapsule: TodoCapsuleOffer?
 
     /// 各轮的过程展开还是收起:只记用户点过的;没点过的按默认——跑完的收起,还在跑或没有最终回复的摊开
     @State var historyOverrides: [Int: Bool] = [:]
@@ -60,6 +62,7 @@ struct ChatView: View {
             messageList(proxy)
                 .overlayPreferenceValue(ComposerCardAnchorKey.self) { railLayer($0, proxy: proxy) }
                 .overlayPreferenceValue(ComposerCardAnchorKey.self) { latestLayer($0, proxy: proxy) }
+                .overlayPreferenceValue(ComposerCardAnchorKey.self) { todoCapsuleLayer($0) }
                 .overlayPreferenceValue(TurnUsageAnchorKey.self) { usageAnchor in
                     // 明细按那一粒和输入卡片两个位置摆:两把锚各在一层里读,底下垫一张透明的是为了不再把整个自己包进去
                     Color.clear.overlayPreferenceValue(ComposerCardAnchorKey.self) { inputCard in

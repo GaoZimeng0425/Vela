@@ -51,6 +51,9 @@ struct TodoItem: Codable, Equatable, Sendable {
 }
 
 extension TodoBook {
+    /// 没做完的条数(对话窗口输入卡片上方的待办胶囊写它)
+    var openCount: Int { items.filter { !$0.isDone }.count }
+
     /// 删掉一条:整条移进 deleted(新删的排前面),编号不复用。没有这条的不动
     mutating func remove(_ id: Int, at time: Date) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }

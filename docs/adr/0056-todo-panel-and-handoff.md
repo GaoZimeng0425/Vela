@@ -87,6 +87,20 @@
 | `Tests/VelaTests/MainAgentToolsTests.swift`(增:`todo_id` 关联两笔、事件体字段、句式兜底、二派回绝、编号不存在) | ~120 |
 | `Tests/VelaTests/AppMenuTests.swift`(增:待办面板菜单项、热键名不与既有冲突) | ~60 |
 
+## 真机反馈后改的(2026-12-31)
+
+用户上机后提两件,第一件当天改完(分支 `feature/todo-panel-entry`),第二件另立决策记录。
+
+1. **关了面板,菜单上的勾还留着。** 根因:`TodoPanelWindow` 重写了 `close()`,想在程序关之前摘掉「用户关了」的回调;可用户点外框的关闭键(`performClose`)走的也是 `close()`,回调先被摘掉,`windowWillClose` 再叫时已经是空的,开关就没记成关。原先的测试走的是测试口 `closeByUser()`(假面板直接叫回调),把这条路盖住了。改法:去掉 `close()` 的重写,只有 `windowWillClose` 报「关了」;程序关由控制器先摘回调(`closeWindow()`),与任务面板 `closingInternally` 同一个意思。用户关了之后控制器放下这扇窗,再开是一扇新窗。补一条真窗口的行为测试:真的点关闭键,断言开关与存下来的值都成了关。
+2. **要有快捷键打开。** 热键一直有,但按第 3 条「不设默认组合」,得先去设置里录才生效,用户不知道也就按不出来。改成默认 ⌃⌥T:
+   - 走库的 `initial:`(只在没存过时写一次),用户在设置里清掉就不会回来——这是它比「运行时补默认」(指点工具键那套 `ensureDefault`)好的地方:那套「清掉 = 恢复默认」,一个常驻的全局热键关不掉。
+   - 撞上用户早就录好的键(升级前对话窗口键恰好录成 ⌃⌥T、某个主热键或亲手录的工具键是它)时默认让路、清掉,要用户自己录;录制控件本来就拒绝与别的键重复,所以只会出现在升级那一次。补一条行为测试。
+   - 这与 ADR-0012「主热键不设初始组合,免得抢走别的软件的键」有意不同:用户明确要「有快捷键打开」;⌃⌥T 不带 ⌘(⌘⌥T 在不少应用里是工具栏开关),撞了会让路,设置里改得掉。
+   - 没选 WorkPanel 的 ⌘⌥K:带 ⌘ 的组合在别的应用里用得更多,全局热键会把它截走。
+3. **有待办时,对话窗口输入卡片上方出一粒胶囊。** `TodoCapsuleOffer`(可观察对象,与「回到最新」的 `LatestOffer` 同一个理由:条数变了只有这一粒重画)+ `TodoCapsuleLayer`(左缘对齐输入卡片、顶边上方 {spacing.sm};审批卡或问卡盖着、上面放不下时不出);写「3 条待办」,点一下 `TodoPanelController.show()`(关着就开,开着就再摆到前面)。条数走账的写盘广播(`TodoBook.openCount`),不另存。界面说明在 `docs/design/chat-window.md`「输入卡片」。
+
+本节的界面改动没写测试(样式与摆位);上屏由用户上机核。
+
 ## 起过的名字(待用户过目)
 
-界面:待办面板、今天 / 全部 / 已完成(第一步已定)、交给 Vela、没办成(0052 已定)、撤销条。代码:`TodoPanelWindow` / `TodoPanelController` / `TodoPanelSettings` / `TodoPanelMenu` / `TodoQuery` / `TodoHandoffCoordinator` / 热键名 `velaTodoPanel` / 字段 `handoff`(任务号、派出时刻、结局)/ 参数 `todo_id` / 事件体字段 `todo` / autosave 名 `VelaTodoPanel`。用户回一句就改。
+界面:待办面板、今天 / 全部 / 已完成(第一步已定)、交给 Vela、没办成(0052 已定)、撤销条。代码:`TodoPanelWindow` / `TodoPanelController` / `TodoPanelSettings` / `TodoPanelMenu` / `TodoQuery` / `TodoHandoffCoordinator` / 热键名 `velaTodoPanel` / 字段 `handoff`(任务号、派出时刻、结局)/ 参数 `todo_id` / 事件体字段 `todo` / autosave 名 `VelaTodoPanel`。用户回一句就改。2026-12-31 加:对话窗口的待办胶囊 `TodoCapsuleOffer` / `TodoCapsuleLayer`、`TodoPanelController.show()`、默认组合 `TodoPanelHotkey.defaultShortcut`;胶囊上写「3 条待办」。
