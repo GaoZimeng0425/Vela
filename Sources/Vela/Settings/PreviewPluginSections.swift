@@ -11,7 +11,7 @@ struct PreviewPluginSections: View {
     var body: some View {
         PreviewGroupTitle("插件")
         PreviewSection(title: "插件页·空的", caption: "说清插件是什么、怎么加") {
-            page(empty, height: 280)
+            page(empty, height: 280).task { await empty.refresh() }
         }
         PreviewSection(title: "插件页·仓库与状态", caption: "一个仓库一节,一个插件一行;状态一律有字") {
             page(filled, height: 1250).task { await filled.refresh() }

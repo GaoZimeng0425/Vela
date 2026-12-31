@@ -354,7 +354,9 @@ struct AgentAssemblyTests {
         let agents = AgentAssembly(.init(hub: hub, board: board, feed: feed, main: main, tools: tools, workers: [],
                                          approvals: TaskCardApprover(), sessions: sessions, releasePointing: { _ in }))
         agents.entries.typed("启动时说的") // 看板还没启动,入口没开
+        #expect(feed.loading == [.messages, .tasks]) // 还在取:空着不等于没有
         await agents.recovered.value
+        #expect(feed.loading == [.tasks])
         #expect(main.session != nil)
         #expect(feed.messages.map(\.kind) == [.user("以前的话", .text), .assistant("以前的回答"), .user("启动时说的", .text)])
         #expect(feed.messages.last?.mark == .unsent)
@@ -371,6 +373,7 @@ struct AgentAssemblyTests {
         shots.publish(Data([1])) // 话交出去了,图停在槽里等观察
         let rig = await makeRig(store: .inMemory(), main: Model([WorkerAgentPoolTests.say("好")]),
                                 worker: Model([WorkerAgentPoolTests.say("x")]), screenshots: shots)
+        #expect(rig.feed.loading.isEmpty) // 启动走完,没有上一场对话也算取完:不能一直停在骨架屏
         rig.agents.settlePointing() // 主 Agent 闲、看板没有在途任务、入口交完
         #expect(shots.take() == nil)
     }

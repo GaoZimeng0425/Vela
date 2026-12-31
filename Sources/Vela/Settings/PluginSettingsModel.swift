@@ -5,6 +5,8 @@ import Foundation
 @MainActor
 final class PluginSettingsModel: ObservableObject {
     @Published private(set) var repositories: [PluginRepositoryInfo] = []
+    /// 读过一遍没有:没读过时空着不等于没有插件
+    @Published private(set) var isLoaded = false
     /// 开关拨了还没回话的:先按拨到的样子画,没成就拨回去
     @Published private(set) var switching: [String: Bool] = [:]
     /// 某个插件的开关没成的原因,写在它那一行
@@ -35,6 +37,7 @@ final class PluginSettingsModel: ObservableObject {
 
     func refresh() async {
         repositories = await plugins.overview()
+        isLoaded = true
         // 没了的插件,原因跟着丢:同名的再加回来不该还挂着
         let present = Set(repositories.flatMap(\.plugins).map(\.id))
         if rowErrors.keys.contains(where: { !present.contains($0) }) {

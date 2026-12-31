@@ -121,9 +121,11 @@ final class AgentAssembly {
         }
         // 启动恢复不等看板:旧记录转完就把上一场对话接回来、消息列表回填,启动期攒着的话(标「待发送」)排在历史之后
         let upgrade = parts.upgrade ?? Task { [] }
+        parts.feed.loading = [.messages, .tasks]
         recovered = Task { @MainActor [main = parts.main, feed = parts.feed] in
             for line in await upgrade.value { feed.addNotice(line) }
             await main.recover()
+            feed.loading.remove(.messages)
         }
         entries.onDrained { [weak self] in
             self?.settlePointing()
@@ -262,6 +264,7 @@ final class AgentAssembly {
         // 收结果的两类节点都接上了,才补上次没结果的动作、接插件节点
         await plugins?.connect(to: hub, boundary: outcome.logBoundary)
         bridge.start(board: board)
+        feed.loading.remove(.tasks)
         let changes = board.cardChanges()
         settling = Task { @MainActor [weak self] in
             for await card in changes {

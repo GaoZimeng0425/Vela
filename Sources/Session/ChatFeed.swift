@@ -103,6 +103,11 @@ public final class ChatFeed: ObservableObject {
     /// 任务卡的数据,按任务号(看板转交来的最新状态)
     @Published public internal(set) var tasks: [String: TaskEntry] = [:]
 
+    /// 启动时还没取到的部分:上一场对话、看板上的任务。取到之前列表空着不等于没有,界面出骨架屏;
+    /// 由组装根在启动时放上、取完摘掉(取不到也摘),别处建的列表一开始就是取完的
+    public enum LoadingPart: Sendable { case messages, tasks }
+    @Published public var loading: Set<LoadingPart> = []
+
     /// 主 Agent 最近一次请求的输入用量(ADR-0026 第 3 节):顶栏容量条(contextUsage)的数据。
     /// 每收到一条带用量的模型回复刷新;nil = 没有数据,那一列不显示(刚启动、旧账没有用量)
     @Published public private(set) var latestReplyUsage: AgentCore.TokenUsage?

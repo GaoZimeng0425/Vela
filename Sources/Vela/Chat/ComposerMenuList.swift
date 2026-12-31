@@ -14,7 +14,17 @@ struct ComposerMenuList: View {
         ComposerPopupShell(selection: selectedID, maxHeight: maxHeight, pointed: pointed) {
             ForEach(state.sections, id: \.kind) { section in
                 ComposerPopupTitle(section.title)
-                if let hint = section.hint {
+                if section.isLoading {
+                    Skeleton(label: section.hint ?? "") {
+                        ForEach([96, 72, 112] as [CGFloat], id: \.self) { name in
+                            HStack(spacing: ComposerPopup.rowSpacing) {
+                                SkeletonLine(width: name)
+                                SkeletonLine(width: 160)
+                            }
+                            .composerPopupRow()
+                        }
+                    }
+                } else if let hint = section.hint {
                     Text(hint)
                         .font(DesignTokens.Typography.caption)
                         .foregroundStyle(ComposerPopup.detailColor)
