@@ -112,6 +112,7 @@ extension ChatView {
         case .afterFold:
             correctWhenSettled(proxy)
         }
+        adjustHistory(new)
     }
 
     /// 等这么多眼(每眼 150 毫秒)手还没离开、开合还没走完,就不再等
@@ -164,6 +165,8 @@ final class ScrollScratch {
     var jumpTask: Task<Void, Never>?
     /// 列表此刻在不在底
     var atEnd = true
+    /// 已经排了一次「换个起点」(见 adjustHistory),没做之前不重复排
+    var historyPending = false
     /// 已经排了一个「等系统更新完再补一次」,没触发之前不重复排
     var settleCheckPending = false
     /// 那一次补要走一段(见 correctWhenSettled)

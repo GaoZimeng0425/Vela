@@ -40,6 +40,7 @@ extension ChatView {
     private func bringNear(_ id: Int, proxy: ScrollViewProxy) async {
         guard !Task.isCancelled, let list = scrollScratch.glide.list else { return }
         let rail = scrollScratch.rail
+        showHistory(through: id)
         let from = list.contentView.bounds.minY
         let page = list.contentView.bounds.height - list.contentInsets.top - list.contentInsets.bottom
         if let top = rail.top(of: id, in: list), abs(top - list.contentInsets.top - from) <= page { return }
