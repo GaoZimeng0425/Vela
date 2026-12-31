@@ -93,6 +93,8 @@ struct TaskListPanel: View {
                     .frame(maxHeight: .infinity, alignment: .top)
             } else if groups.active.isEmpty && groups.finished.isEmpty {
                 EmptyStateCard(icon: "rectangle.stack", text: "还没有任务。主 Agent 派出的活会出现在这里。")
+                    .padding(.horizontal, TaskPanelMetrics.listInset)
+                    .padding(.bottom, TaskPanelMetrics.bottomInset)
             }
         }
     }

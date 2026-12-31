@@ -180,7 +180,7 @@ struct ChatView: View {
         .scrollIndicators(.automatic)
         // 顶栏没有自己的底:消息滚到它下面时自己一路变淡、糊开。顶栏放在过渡的外面,不跟着变淡
         .modifier(BarFade())
-        // 还没有消息:卡片在顶栏与输入卡片之间居中(盖在两个 safeAreaInset 里面);刚启动、上一场还没接回来时是骨架屏
+        // 还没有消息:卡片铺满顶栏与输入卡片之间(盖在两个 safeAreaInset 里面);刚启动、上一场还没接回来时是骨架屏
         .overlay {
             if feed.messages.isEmpty, feed.loading.contains(.messages) {
                 ChatSkeleton()
@@ -191,6 +191,7 @@ struct ChatView: View {
             } else if feed.messages.isEmpty {
                 EmptyStateCard(icon: "bubble.left.and.bubble.right",
                                text: "在下面打字,或按住 Agent 热键说话。\n语音和文字在同一条对话里。")
+                    .padding([.horizontal, .bottom], ChatStyle.composerMargin) // 左右与输入卡片对齐,底下隔开同样的空
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) { header }
