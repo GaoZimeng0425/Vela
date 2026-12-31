@@ -88,6 +88,7 @@ Q="$MAIN/.githooks/queue.pl"
 QDIR="$MAIN/.git/vela-queue"
 SHIM="$MAIN/.githooks/queue-bin"
 export PATH="$SHIM:$T/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+git -C "$MAIN" config vela.queueMax 1 # 下面的用例按一次一个写;看 CPU 并行的单独测
 for w in a b c d; do git -C "$MAIN" worktree add -q -b "feature/$w" "$T/wt-$w" develop || exit 2; done
 mkdir -p "$T/wt-a/sub"
 
@@ -182,6 +183,57 @@ for i in 1 2; do bg "$T/wt-a" "bad.$i" env FAKE_SLEEP=1 swift build "j$i"; pids=
 for p in $pids; do wait "$p" || fail "有任务失败"; done
 check "非法值应当 1,实为 $(peak)" [ "$(peak)" = 1 ]
 git -C "$MAIN" config --unset vela.queueSlots
+
+# 假 iostat:第一行是开机以来的平均(应当不看),第二行按 $T/idle 里的空闲百分比报
+printf '#!/bin/sh\necho "      cpu    load average"\necho " us sy id   1m   5m   15m"\necho "  1  1 98  1.0 1.0 1.0"\n[ ! -s "%s" ] || echo " 1 1 $(cat "%s")  1.0 1.0 1.0"\n' "$T/idle" "$T/idle" >"$T/bin/iostat"
+chmod +x "$T/bin/iostat"
+parallel_on() { git -C "$MAIN" config --unset vela.queueMax; git -C "$MAIN" config vela.queueWarmup "$1"; echo "$2" >"$T/idle"; }
+parallel_off() { git -C "$MAIN" config vela.queueMax 1; git -C "$MAIN" config --unset vela.queueWarmup; }
+
+begin "CPU 闲:别的工作树一起跑,最多 3 个"
+parallel_on 1 80
+hold
+for w in a b c; do bg "$T/wt-$w" "par.$w" swift build "hold$w"; eval "p_$w=\$pid"; until_ok 600 has_tickets 2; done
+until_ok 300 sh -c '[ "$(grep -c "^S " "$1")" = 3 ]' x "$RUN_LOG" || fail "没有 3 个一起跑: $(starts)"
+sleep 4
+check "超过了 3 个: $(starts)" [ "$(peak)" = 3 ]
+release
+for p in $p_a $p_b $p_c; do wait "$p" || fail "有任务失败"; done
+check "没说并行" grep -q "一起跑" "$T/par.a" "$T/par.b" "$T/par.c"
+parallel_off
+
+begin "CPU 忙、量不出来、刚开跑、同一个工作树:都不并行"
+parallel_on 1 20
+hold
+bg "$T/wt-a" busy.out swift build busy
+p_busy=$pid
+sleep 5
+refute "CPU 忙还并行" logged "S busy"
+: >"$T/idle"
+sleep 5
+refute "量不出来还并行" logged "S busy"
+echo 80 >"$T/idle"
+git -C "$MAIN" config vela.queueWarmup 60
+release
+wait "$p_busy" || fail "busy 失败"
+: >"$RUN_LOG" # hold 靠日志认占位任务起来了没有,上一轮的要清掉
+hold
+bg "$T/wt-a" warm.out swift build warm
+p_warm=$pid
+sleep 5
+refute "前一个刚开跑就并行" logged "S warm"
+release
+wait "$p_warm" || fail "warm 失败"
+git -C "$MAIN" config vela.queueWarmup 1
+: >"$RUN_LOG"
+hold
+bg "$T/wt-d" same.out swift build same
+p_same=$pid
+sleep 6
+refute "同一个工作树并行了" logged "S same"
+release
+wait "$p_same" || fail "same 失败"
+parallel_off
 
 begin "占位的进程被 kill -9 后:原任务整棵收掉,下一个能接上"
 bg "$T/wt-a" tree.out swift build tree

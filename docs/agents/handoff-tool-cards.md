@@ -1,18 +1,18 @@
 # 交接:工具卡与问人面板(第 3–5 批)
 
-2026-12-30写成,12-31 更新。给在 Vela 仓库里接手的 agent。需求与分批在 `docs/roadmap.md` 第 9 节:第 1 批「审批卡只能按掉」已上线(ADR-0060,develop 36b12ae6);第 1b 批「通用 toast」(ADR-0062,develop 369cafc4)与第 2 批「问用户的工具与问卡」(ADR-0063)**2026-12-31 也做完了**——第 3 节留着当规格与代码地图,已经对过的不再做,接着做第 4 节(工具卡)或第 5 节(手机)。这份只写**怎么接着做**:代码地图、每批的规格与验收、流程与坑、待用户定的几处。写这份时逐个核过下面提到的文件与符号;行号会漂,按符号名找。
+2026-12-30写成,12-31 更新。给在 Vela 仓库里接手的 agent。需求与分批在 `docs/ideas/tool-cards.md`:第 1 批「审批卡只能按掉」已上线(ADR-0060,develop 36b12ae6);第 1b 批「通用 toast」(ADR-0062,develop 369cafc4)与第 2 批「问用户的工具与问卡」(ADR-0063)**2026-12-31 也做完了**——第 3 节留着当规格与代码地图,已经对过的不再做,接着做第 4 节(工具卡)或第 5 节(手机)。这份只写**怎么接着做**:代码地图、每批的规格与验收、流程与坑、待用户定的几处。写这份时逐个核过下面提到的文件与符号;行号会漂,按符号名找。
 
 > 第 2 批实际做的与第 3 节写的有两处不同:①浮窗没有加「有问题等你答」这一形态,桌面提醒用 ADR-0062 的 toast(`ask_user` 声明 `toast: "想问你:{question}"`);②放行中心的接线名变了:`ApprovalCoverHookup` → `ComposerCoverHookup`、`WaitingApprovals` → `WaitingCover`(席位泛化,`CoveringCard` 枚举审批卡 / 问卡),`ToolResult.isApprovalWithdrawn` → `isWithdrawn`。新文件:`Sources/Session/QuestionCenter.swift`、`Sources/Session/AskUserTool.swift`、`Sources/Vela/Chat/QuestionCover.swift`、`Tests/SessionTests/AskUserTests.swift`。
 
 ## 0. 开工前必读与铁律
 
 1. 先读 `AGENTS.md`、`.zcode/skills/vela-workflow/SKILL.md`;改界面再读 `.zcode/skills/vela-ui/SKILL.md` 与 `DESIGN.md`。与自带说明冲突时以它们为准。
-2. 再读 `docs/roadmap.md` 第 9 节、`docs/adr/0060-approval-card-press-only.md`、`CONTEXT.md`「确认门控」与「对话窗口」两条。
+2. 再读 `docs/ideas/tool-cards.md`、`docs/adr/0060-approval-card-press-only.md`、`CONTEXT.md`「确认门控」与「对话窗口」两条。
 3. 第 2、3、5 批都有一半落在 Mac 端 harness(工具、审批与权限)上:**动手前先对照 DSH**(本机 `~/Learn/agents/coding-agents/deepseek-harness`),方案写明「DSH 怎么做(到文件与函数)、Vela 现在怎么做、照搬哪些、哪里有意不同、系统自带或别家有没有更简单的做法、大概多少代码」。对照只写 harness 那一半,界面那一半不必硬凑。DSH 的行号会漂,按符号名找。没有这份方案不写代码。
 4. 每批一个工作树:`git feat <name>` → 在 `.worktree/<name>` 里改 → `git feat-done <name>`。主检出不提交。
 5. 重活排队:`swift build` / `swift test` / `git feat-test` / `git feat-done` 自己排,ZCode 里直接敲 `swift` 要加 `git queue`;外面别套 `timeout`。
 6. 临时文件一律放所在工作树的 `.build/tmp/`;测试的临时目录走 `TestTempRoot`(`Tests/TestTempRoot/`),不写 `/tmp` 与系统临时目录。
-7. 流程规矩以 `AGENTS.md`「开发流程」为准(2026-12-30 砍短过,下面是要点):小改不组队,主会话一个人做完;流程照 Ruflo(查记忆、路由、登记,大改才用它的组队);**大改才派评审**——一个代理、只一轮,只有「必须修」拦合并(丢数据、泄露、崩溃、主要用法不能用、越权,要有跑过的复现或照代码讲得清怎么出事),其余的记进 `docs/roadmap.md` 合并后再说,门禁红了修掉直接合;默认不派评审时自己把完整 diff 读一遍就算评审过。这几批里第 2 批(给 agent 加新能力、动审批席位)、第 3 批(改 `ToolResult` 的公开字段与投影缓存格式)、第 4 批(改契约)、第 5 批(安全)多半算大改;只改文档、界面样式不算。动手写起一小时还没合并,砍到能用的最小版先合,剩下的另开分支。
+7. 流程规矩以 `AGENTS.md`「开发流程」为准(2026-12-30 砍短过,下面是要点):小改不组队,主会话一个人做完;流程照 Ruflo(查记忆、路由、登记,大改才用它的组队);**大改才派评审**——一个代理、只一轮,只有「必须修」拦合并(丢数据、泄露、崩溃、主要用法不能用、越权,要有跑过的复现或照代码讲得清怎么出事),其余的记进 `docs/ideas/open-items.md` 合并后再说,门禁红了修掉直接合;默认不派评审时自己把完整 diff 读一遍就算评审过。这几批里第 2 批(给 agent 加新能力、动审批席位)、第 3 批(改 `ToolResult` 的公开字段与投影缓存格式)、第 4 批(改契约)、第 5 批(安全)多半算大改;只改文档、界面样式不算。动手写起一小时还没合并,砍到能用的最小版先合,剩下的另开分支。
 8. 决策记录(`docs/adr/`)的编号:选号前先查各在跑分支占了哪些(`git ls-tree --name-only <分支> docs/adr/`),合并前再查一次 develop;撞号按「先提交的留着、后提交的改号」。写这份时 develop 上最大是 0061。
 9. 用中文交流;对用户说功能名和人话,汇报带「现状 → 改后」。
 10. 开工前用 Ruflo 的 `memory_search` 查记忆;收尾把非显而易见的结论用 `memory_store` 写回(namespace `patterns`)。
@@ -173,4 +173,4 @@
 
 ## 9. 相关文档
 
-`docs/roadmap.md` 第 9 节(需求与分批)· `docs/adr/0060-approval-card-press-only.md`(卡只能按掉,含评审留下的三条)· `docs/adr/0021-chat-window.md` 第 13 条(审批卡盖在输入卡片上)· `docs/adr/0025`(权限档与始终允许)· `docs/adr/0026`(循环与一步多调用)· `docs/adr/0036-remote-bridge.md`(手机遥控与契约)· `docs/adr/0037`(主 Agent 走同一条放行链)· `CONTEXT.md`「确认门控」「对话窗口」「收件口」「插队 / 排队」「步边界」· `DESIGN.md` · `docs/design/approval-card.md` · `docs/design/chat-window.md`。
+`docs/ideas/tool-cards.md`(需求与分批)· `docs/adr/0060-approval-card-press-only.md`(卡只能按掉,含评审留下的三条)· `docs/adr/0021-chat-window.md` 第 13 条(审批卡盖在输入卡片上)· `docs/adr/0025`(权限档与始终允许)· `docs/adr/0026`(循环与一步多调用)· `docs/adr/0036-remote-bridge.md`(手机遥控与契约)· `docs/adr/0037`(主 Agent 走同一条放行链)· `CONTEXT.md`「确认门控」「对话窗口」「收件口」「插队 / 排队」「步边界」· `DESIGN.md` · `docs/design/approval-card.md` · `docs/design/chat-window.md`。

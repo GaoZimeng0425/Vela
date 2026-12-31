@@ -3,9 +3,9 @@
 # tear down its worktree. Run it from anywhere in the repo (只许从主检出跑).
 #
 # 流程:worktree 有未提交改动就中止 → 排全机的重活队(queue.pl,占住到结束)
-# → 加锁(同一时刻只许一个收尾)→ 测试门禁
-# (worktree 内按改动路径跑牵连到的 Swift 测试和/或 gradle 单元测试,不过或超时就中止;
-# 分支没有 worktree 也中止,不静默放行)→ 自动 stash/恢复主检出的未提交改动 →
+# → 测试门禁(不占锁,几个收尾可以同时测;worktree 内按改动路径跑牵连到的 Swift 测试
+# 和/或 gradle 单元测试,不过或超时就中止;分支没有 worktree 也中止,不静默放行)
+# → 等合并锁(动主检出的一次只许一个)→ 自动 stash/恢复主检出的未提交改动 →
 # checkout develop → merge(触发 post-merge 自动构建)→ stash pop → 清理依赖与产物
 # → 拆 worktree(拆不掉就降级为提示,不让收尾失败砸掉已完成的合并)→ 推送 develop。
 #
@@ -73,7 +73,7 @@ if [ -n "$wt" ]; then
 fi
 
 # ── 全机排队:整个收尾(lint → 测试 → 合并 → 构建部署)只排一次,占住位置到结束 ──
-# 拿收尾锁之前排,免得占着锁干等。轮到后整个脚本重进,上面的检查再做一遍(等的时候情况可能变了)。
+# 轮到后整个脚本重进,上面的检查再做一遍(等的时候情况可能变了)。
 # 例外:干跑且改动只有文档与开发配置时没有重活。
 needs_queue() {
   if vela_queued || [ ! -f "$main_wt/.githooks/queue.pl" ]; then return 1; fi
@@ -86,25 +86,50 @@ if needs_queue; then
   exec perl "$main_wt/.githooks/queue.pl" --limit 10800 --grace 30 --label "git feat-done $name" sh "$0" "$name"
 fi
 
-# ── 互斥:两个收尾同时跑会抢主检出的 stash / checkout / merge ──
+# ── 合并锁:只包住动主检出的那一段(stash / checkout / merge / 部署 / 推送)──
+# lint 与测试在各自的 worktree 里跑,不占锁,几个收尾可以同时测。
 # 锁是对共享 git 目录里一个文件的 flock,挂在本进程的 fd 9 上:原子、进程一死内核
 # 就放,没有「接管死锁」这一步,也就没有竞态。文件内容只是给人看的持有者 pid,不删。
 common=$(git -C "$main_wt" rev-parse --git-common-dir)
 case "$common" in /*) ;; *) common="$main_wt/$common" ;; esac
 lock="$common/vela-feat-done.lock"
+locked=0
 
-flock_fd9() {
-  perl -e 'use Fcntl ":flock"; open(my $f, ">&=", 9) or die "fd 9: $!\n"; exit(flock($f, $ARGV[0] eq "lock" ? LOCK_EX | LOCK_NB : LOCK_UN) ? 0 : 1)' -- "$1"
+# 拿不到就等,最多 VELA_MERGE_WAIT 秒(默认 2400,盖得住一次部署的 1800),到点返回 75。
+lock_merge() {
+  exec 9>>"$lock"
+  perl -e '
+    use strict; use warnings; use Fcntl ":flock"; use Time::HiRes qw(time sleep);
+    my ($path, $limit) = @ARGV;
+    $limit = 2400 unless $limit =~ /\A[1-9][0-9]*\z/;
+    open(my $f, ">&=", 9) or die "fd 9: $!\n";
+    my ($start, $said) = (time, 0);
+    until (flock($f, LOCK_EX | LOCK_NB)) {
+      my $waited = int(time - $start);
+      if (time - $start >= $limit) {
+        print STDERR "⏱  等到上限了($limit 秒),停在:等另一个收尾合并完。查是谁占着: lsof \"$path\"\n";
+        exit 75;
+      }
+      if (!$said || time - $said >= 60) {
+        $said = time;
+        my $pid = "";
+        if (open(my $in, "<", $path)) { $pid = <$in> // ""; chomp $pid }
+        print STDERR "⏳ 另一个收尾正在合并(pid ", $pid || "未知", "),等它完,已等 $waited 秒\n";
+      }
+      sleep 0.5;
+    }
+  ' -- "$lock" "${VELA_MERGE_WAIT:-2400}" || return $?
+  locked=1
+  echo "$$" >"$lock"
 }
 
-exec 9>>"$lock"
-if ! flock_fd9 lock; then
-  holder=$(cat "$lock" 2>/dev/null || true)
-  echo "✋ 另一个收尾正在跑(pid ${holder:-未知})— 中止,等它结束再来。" >&2
-  echo "   查是谁占着: lsof \"$lock\"" >&2
-  exit 1
-fi
-echo "$$" >"$lock"
+unlock_merge() {
+  [ "$locked" = 1 ] || return 0
+  locked=0
+  # 显式解锁,不能只关句柄:git 起的后台进程可能继承了 fd 9,它不退锁就不放。
+  perl -e 'use Fcntl ":flock"; open(my $f, ">&=", 9) or die "fd 9: $!\n"; flock($f, LOCK_UN)'
+  exec 9>&-
+}
 
 # ── 主检出的 stash:栈与别的会话共享,按自己的唯一标记认条目,绝不裸 pop ──
 stash_mark=""
@@ -158,13 +183,19 @@ clear_merge_leftover() {
 on_exit() {
   set +e # 终端断开时 echo 会失败,不能因此跳过恢复和放锁
   trap '' INT TERM HUP
-  clear_merge_leftover
-  restore_stash
-  flock_fd9 unlock
+  # 没拿到锁就没动过主检出,别去碰别的收尾留在那里的东西。
+  if [ "$locked" = 1 ]; then
+    clear_merge_leftover
+    restore_stash
+    unlock_merge
+  fi
 }
 trap on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
+
+# 测的是哪个提交:等锁期间分支又动了,就不能拿旧的测试结果去合并。
+tested=$(git -C "$main_wt" rev-parse "refs/heads/$branch")
 
 # ── lint 门禁:排在测试前面;Swift 几秒,动了 android/ 要编译一次(逃生口 VELA_SKIP_LINT,不随 VELA_SKIP_TESTS)──
 if [ -n "$wt" ]; then
@@ -266,6 +297,14 @@ elif [ -n "$wt" ]; then
 else
   echo "✋ 分支没有 worktree — 测试门禁没地方跑,中止。" >&2
   echo "   正常流程: git feat <name> 在 worktree 里开发;应急: VELA_SKIP_TESTS=1 git feat-done $name" >&2
+  exit 1
+fi
+
+# ── 从这里起动主检出:一次只许一个 ──
+lock_merge || exit $?
+if [ "$(git -C "$main_wt" rev-parse -q --verify "refs/heads/$branch")" != "$tested" ]; then
+  echo "✋ 分支 $branch 测完之后又变了(有新提交,或已被别的收尾合并)— 不合并没测过的内容,中止。" >&2
+  echo "   分支还在就重跑: git feat-done $name" >&2
   exit 1
 fi
 

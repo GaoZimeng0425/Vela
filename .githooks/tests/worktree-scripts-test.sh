@@ -329,17 +329,53 @@ run env FAKE_TEST=hang VELA_SWIFT_TEST_LIMIT=1 sh -c 'cd "$1" && git feat-done d
 not_merged d1
 check "没说停在哪" has "停在:swift test"
 
-begin "feat-done: 锁被占用时中止"
-perl -e 'use Fcntl ":flock"; open(my $f, ">", $ARGV[0]) or die; flock($f, LOCK_EX) or die; print {$f} "$$\n"; close STDOUT; open(my $r, ">", "$ARGV[0].ready"); sleep 30' -- "$lock" >/dev/null 2>&1 &
-holder=$!
-n=0
-while [ ! -e "$lock.ready" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
-run feat_done d1
-check "应中止" [ "$rc" != 0 ]
-check "没说被占用" has "另一个收尾正在跑"
+# hold_lock:另一个收尾占着合并锁,最多 30 秒
+hold_lock() {
+  rm -f "$lock.ready"
+  perl -e 'use Fcntl ":flock"; open(my $f, ">", $ARGV[0]) or die; flock($f, LOCK_EX) or die; print {$f} "$$\n"; close STDOUT; open(my $r, ">", "$ARGV[0].ready"); sleep 30' -- "$lock" >/dev/null 2>&1 &
+  holder=$!
+  n=0
+  while [ ! -e "$lock.ready" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+}
+# wait_for <文字> <文件>:最多等 20 秒
+wait_for() {
+  n=0
+  until grep -qF -- "$1" "$2" 2>/dev/null; do n=$((n + 1)); [ "$n" -lt 200 ] || return 1; sleep 0.1; done
+}
+
+begin "feat-done: 合并锁被占用时照样过测试门禁,等到上限才停"
+hold_lock
+run env VELA_MERGE_WAIT=1 sh -c 'cd "$1" && git feat-done d1' x "$MAIN"
+check "应按 75 退出,rc=$rc" [ "$rc" = 75 ]
+check "没先跑测试" has "测试门禁:在 worktree"
+check "没说停在哪" has "等到上限了(1 秒)"
 check "develop 变了" [ "$(head_of "$MAIN")" = "$dev" ]
 kill "$holder"
 wait "$holder" 2>/dev/null
+
+begin "feat-done: 等锁时分支又有新提交就不合并(没测过)"
+hold_lock
+(cd "$MAIN" && exec git feat-done d1) >"$T/late" 2>&1 &
+late=$!
+wait_for "正在合并" "$T/late" || fail "没在等锁"
+git -C "$MAIN/.worktree/d1" commit -q --allow-empty -m late
+kill "$holder"
+wait "$holder" 2>/dev/null
+wait "$late" && fail "应失败"
+check "没说原因" grep -q "测完之后又变了" "$T/late"
+check "develop 变了" [ "$(head_of "$MAIN")" = "$dev" ]
+
+begin "feat-done: 锁放出来就接着合并"
+mkfeat d0
+hold_lock
+(cd "$MAIN" && exec env VELA_SKIP_PUSH=1 git feat-done d0) >"$T/late" 2>&1 &
+late=$!
+wait_for "正在合并" "$T/late" || fail "没在等锁"
+kill "$holder"
+wait "$holder" 2>/dev/null
+wait "$late" || fail "没合并成: $(tail -n 3 "$T/late")"
+check "没合并" git -C "$MAIN" cat-file -e develop:d0.txt
+dev=$(head_of "$MAIN")
 
 begin "feat-done: 同时起 5 个,依次进测试门禁、互不重叠"
 pids=""
