@@ -1,0 +1,97 @@
+# 身份与路由表:出厂配置只在初始化时写进用户目录,运行时只读用户目录
+
+2026-12-31。用户原话:「所有的 agent 都应该通过配置表+路由表让其他 agent 知道彼此身份, 内建身份也应该是注入到配置+路由表的」;对照方案后定了三条:「main 是特殊的, 唯一的内置, 可以特殊处理, 不是身份+路由表. 但其他 agent 得知道 main 的存在」「默认表存在的唯一目的就是初始化的时候复制到用户的目录里, 如果用户目录里没有就不能使用路由功能, 运行从来不应该看默认表, 身份也一样, 都有的配置都是唯一数据源」「所有的内置的配置, 都是为了初始化的时候放在用户目录里」;另定「rewrite 我觉得可以删了」。**本篇是方案,未开工。** 改写 ADR-0016(用户 agent 配置)、ADR-0023 第 9 节第 4 条(路由表放哪)、ADR-0037(主 Agent 的配置)、ADR-0038(Agent 配置设置页)里「内建的在运行时生效、用户文件覆盖它」那部分,其余不动。对照过 DSH。
+
+## 背景
+
+「有哪些 agent、谁被什么叫醒」由两样配置决定:身份(`AgentProfile`,见 `CONTEXT.md`)和路由表(「哪类事件交给哪个节点」)。现在两者都是两套并存:代码里的内建一份在运行时生效,`~/.vela/` 下用户的文件存在就替换或覆盖它。后果:
+
+- 用户想改一条路由,得把出厂那张表整个抄一遍(整份替换);出厂每变一次,抄本就落后。想加一个自定义身份,也得先有这份抄本再往里补它的路由。
+- 内置身份的定义在代码里,用户目录里只有自己改过的那几个字段;出厂身份一更新,没改的那些字段跟着变,用户不知道。
+- 删一个出厂身份要动代码里二十来个文件,测试里另有二十来个文件拿它当「第二种身份」的例子,手机端还写死了一张种类对照表。
+- 帮助文档教「让某个 Webhook 直接给 desktop」的写法(加一条 `webhook.名字 → desktop`),按现行匹配规则会让主 Agent 和 desktop 同时被叫醒——通配的 `webhook.* → main` 照样命中。
+
+## DSH 怎么做
+
+- 角色预设是一份声明:一组插件,各带工具、提示词段、人设行(`packages/preset/agent-preset`、`packages/preset/persona`)。出厂四份在包里的补丁文件里(`packages/bundle/web-app/presets/`:`chat`、`ptc`、`standard`、`minimal`),运行时默认用 `ptc`(`packages/bundle/web-app/cordis.patch.yml`);用户在编辑器里改的按 id 覆盖那几行(见 `chat.patch.yml` 文件头注释)。
+- 没有 Vela 这种路由表:定时建会话时指定预设(`packages/schedule/schedule` 的 `agentPreset`),Webhook 同时指定预设与权限预设(`packages/experimental/webhook`),聊天入口每个来源固定一个预设(`packages/experimental/im`)。
+- 让 agent 知道彼此:子代理目录投影加 `list_agents`,委派时可用 `allowedAgentPresets` 限定(`packages/subagent`)。
+
+即 DSH 也是「内置的在运行时生效、用户覆盖」,与本篇原则相反。
+
+## 别家的现成做法
+
+OpenClaw 与本篇同向:「If you configure nothing, OpenClaw runs one agent named `main`」(`docs/concepts/multi-agent.md`);身份是配置里的一张表(键即 id),入口到身份是另一张独立的表(bindings),配置文件是唯一来源,废弃写法由它的 doctor 迁移成显式配置;「You cannot delete the only configured agent」(`docs/cli/agents.md`)。
+
+## Vela 现在怎么做(本篇之前)
+
+- **身份**:内建三份是代码常量(`Sources/Session/AgentProfile.swift` 的 `main`、`desktop`、`rewrite`);`~/.vela/agents/<id>.json` 与内建同名就按字段覆盖、没写的沿用内建,新身份必须有 `summary` 与 `systemPrompt`(`Sources/Vela/Agents/AgentProfileStore.swift` 的 `load` 与 `resolve`)。主 Agent 单独存在 `Loaded.main`,`id == AgentProfile.mainID` 走单独分支(`loadMain`)。设置页保存只写与内建不同的字段,理由写在 `Sources/Vela/Agents/AgentProfileFile+File.swift`:内建以后更新了,没改的那些跟着变。
+- **路由表**(`Sources/EventCore/RouteTableLoader.swift`):三态——没有用户表用内建默认表;`~/.vela/routes.json` 存在就整份替换(ADR-0023 第 9 节第 4 条,2026-12-10 拍板);读不出或有错沿用上一份有效的表(启动时即默认表)。默认表由代码按身份清单生成(`Sources/Vela/BuiltinRoutes.swift` 的 `defaultTable(workers:)`)。插件与定时请求两类路由靠「用户表完全没提这个前缀才补」在运行时补上(`Sources/Vela/Plugins/PluginRoutes.swift`、`Sources/Vela/Triggers/ScheduleRoutes.swift` 的 `completing`)。匹配是精确与通配同时命中都投(`Sources/EventCore/RouteTable.swift` 的 `targets`)。设置页没有路由表界面,只能改文件。
+- **内置 skill**:`vela-help` 是代码里的多行文本,不占文件,用户放了同名的用他的(`Sources/Vela/Skills/BuiltinSkills.swift`)。
+- **别的 agent 怎么知道有谁**:派活工具定义里的「能派的活」由身份清单与路由表现拼(`Sources/Vela/MainAgentTools.swift` 的 `specs(kinds:)`,清单来自 `AgentAssembly` 的 `dispatchableKinds`),但不含主 Agent;干活 Agent 的提示词里写死了「主 Agent」与捎话地址 `main`(`Sources/Session/WorkerPrompts.swift`),主 Agent 的提示词里写着 rewrite 的例子(`Sources/Session/MainAgentPrompt.swift`)。
+- **定时项没有「由谁跑」**(`Sources/Vela/Triggers/TriggerConfig.swift` 的 `ScheduleTrigger`),到点一律交给主 Agent;直通机制已有(`Sources/Vela/WorkerAgentPool+PassThrough.swift`,路由规则 8)。
+- **手机端**任务种类的叫法写死在 Android(`android/app/src/main/kotlin/com/gaozimeng/vela/android/tasks/TaskBoardModel.kt` 的 `taskKindLabel`:desktop、rewrite 两项)。
+- **只做一次的初始化有先例**:首次启动把旧格式的会话记录转成事件日志,做过记在偏好里(`Sources/Vela/AppEnvironment.swift`,`sessionUpgradeDoneKey`)。
+
+## 决定
+
+### 三条原则(用户 2026-12-31 定)
+
+1. **main 是特殊的、唯一的内置**:主 Agent 留在代码里,保持现在的特殊处理(一场长期对话、固定一份、`main.json` 可覆盖,ADR-0037 不变),不拉平成配置表里的普通一行。别的 agent 必须知道它的存在。
+2. **用户目录是唯一数据源**:运行时只读 `~/.vela/` 下的文件;没有合并,没有回退。
+3. **内置配置只为初始化存在**:出厂的身份、路由表、skill,唯一的用途是初始化时写进用户目录。
+
+### 落实(按推荐定;用户 2026-12-31 回「没有(要改的), 开始」,未逐条过目)
+
+1. **内置配置收成三样,都只用于初始化**:出厂身份模板(只有 `desktop` 一个)、路由表的生成规则(公共部分加「每个身份六条」)、`vela-help` 的正文。留在代码里(多行文本与一个函数),不引入打包资源。`desktop` 的系统提示词与主 Agent 共用的那一段(`WorkerPrompts.operating`),模板里用占位符,写文件时展开成全文,由测试钉住它与代码里那一段一致。
+2. **首次启动写全套**(在 `VelaHome.prepare()` 之后、读身份之前):`~/.vela/agents/desktop.json` 不存在就写成完整定义;`~/.vela/routes.json` 不存在就按 `~/.vela/agents/` 里的身份清单生成一份完整的(含插件、定时请求两类路由);`~/.vela/skills/vela-help.md` 不存在就写一份。只写不存在的文件。
+3. **升级只补本版新增的**:内置配置带一个整数版本号,记在偏好里(照 `sessionUpgradeDoneKey` 的做法);版本变了就跑这一版的迁移步骤,一次性,补完提示补了什么。已有的文件一个字不改——用户删掉的东西不会被补回来。本版的迁移两件:把覆盖格式的身份文件填成完整文件(见 7);给已有的 `routes.json` 补上插件与定时请求两类路由。
+4. **路由表运行时只读 `routes.json`**:`RouteTableLoader` 去掉「默认表」这一态。
+   - 文件不存在:装空表(所有事件只记录不投递),路由功能停用,提示「routes.json 不存在,Agent 功能已停用」。听写不走路由,不受影响。
+   - 文件有错:同样停用,提示首条错误与总条数。不再有默认表可退。
+   - 运行中改坏了:沿用改坏之前内存里那份并提示(保留现在的行为——那份曾是有效的用户文件)。
+5. **插件、定时请求两类路由不再运行时补**:去掉 `PluginRoutes.completing` 与 `ScheduleRoutes.completing`,改由初始化与迁移写进文件。
+6. **匹配加一条窄规则**:一条精确路由(`schedule.名字`、`webhook.名字` 这种只认一条事件的写法)把某类事件交给主 Agent 以外的身份时,「同一事件的通配路由交给主 Agent」那一条对它不再生效。只收窄指向主 Agent 的通配路由;看板那条 `task.* → board` 的目标不是主 Agent,不受影响。现有一条测试钉着「精确与通配到不同节点都投」(`Tests/EventCoreTests/EventHubTests.swift` 的 `dedupPerNodeAndExactPlusWildcard`),它的精确路由目标是主 Agent,结果不变。
+7. **身份文件是完整定义**:去掉「同名覆盖内建」「沿用内建」「只写与内建不同的字段」;`AgentProfileStore.resolve` 的 `builtin` 参数与 `Loaded` 里的 `overridden` 一并去掉。新身份必须有 `summary` 与 `systemPrompt`(不变)。`main.json` 仍可覆盖主 Agent(不变)。迁移:只写了几个字段的旧文件,用当时内建的值填成完整文件,用户写过的字段原样保留。
+8. **删 `rewrite`**:出厂不再带;已有用户目录里的 `rewrite.json` 经 7 的迁移后是用户自己的身份,留着,要删用 9 的「移除身份」。连带:主 Agent 提示词里 rewrite 的例子删掉(带选区说话时的改写,由主 Agent 自己打字替换或派给电脑操作身份);`WorkerPrompts.rewrite`、`AgentProfile.rewrite` 删;思考自测里涉及它的两道题(`Sources/Session/AgentBenchTasks.swift`:M03 派给它,M04 期望回答里提到改写)与设置页预览样例不再用 rewrite;Android 的 `taskKindLabel` 去掉 rewrite 一项;测试里拿 rewrite 当「第二种身份」的地方改用测试里自定义的身份。`JournalEntry.rewrite` 是旧「改写快路径」的会话记录类型,与这个身份无关,不动。
+9. **加身份、移除身份**:设置页新建身份时,自动把它的节点与六条路由写进 `routes.json`;手放了文件而路由没写的,设置页提示并可一键补。新增「移除身份」:删文件,同时删 `routes.json` 里它的节点与路由;它还有在跑的任务时沿用现在的做法(跑完才断开,见 `WorkerReloadGoneTests`)。
+10. **设置页加「路由表」一页**:看生效的表(节点与路由),看校验出的错,补缺失的系统路由,清掉引用了不存在身份的节点与路由。手改文件仍然正式,热重载不变。
+11. **别的 agent 知道 main**:注入提示词的「身份清单」由程序解析配置生成——第一行是主 Agent(它是什么、捎话地址是 `main`),后面是各干活身份(编号与一句话说明)。干活 Agent 提示词里写死的 `main` 与身份名改成从这里取;「主 Agent」作为称呼保留。主 Agent 仍不能被派活(没有 `task.main` 的路由)。
+12. **定时的事由谁跑**:就是 `routes.json` 里的一条精确路由(`schedule.名字 → 身份`);定时项不另存字段。设置页的定时表单加一个下拉(默认主 Agent),保存即改 `routes.json`。主 Agent 的建定时工具不带这个。直通的结果照旧回主 Agent;推送照 ADR-0061——直通那一轮主 Agent 不经手、不推,活做完回到主 Agent 的那一轮照推。
+13. **`vela-help` 落成文件**:`~/.vela/skills/vela-help.md`,初始化时写;去掉「不占文件、同名用用户的」那套(`BuiltinSkills` 的 `builtin:` 占位地址)。帮助文档改写:路由表一节从「整份替换默认表,没必要别建」改成「它就是全部路由」,身份一节从「覆盖内建、只写要改的」改成「每份是完整定义」。
+14. **ADR-0047 的两个键**(`model`、`effort`)随身份这一批一并落地,内容不变。
+
+## 照搬哪些、哪里有意不同
+
+- 照搬 DSH:一个身份是一份声明,出厂与用户是同一种格式;派活工具的定义由身份清单动态生成(Vela 已是)。
+- 照搬 OpenClaw:默认只在「什么都没配」时兜底成一份初始配置,之后配置文件是唯一来源;加身份时它的绑定(路由)一起写。
+- **有意不同**:DSH 运行时看内置预设、用户编辑按 id 覆盖;Vela 按原则 2、3 运行时不看内置。理由是用户要的:看到的配置就是生效的配置,出厂变了不悄悄改变已有安装的行为。
+- 没照搬的:OpenClaw 的入口绑定表(按渠道、账号匹配)——Vela 的事件路由表已经更通用。
+- 更简单的现成做法:初始化与迁移照「首次启动只做一次」那套(偏好里记一个键),不另建迁移框架。
+
+## 代价
+
+- **一个写坏的 `routes.json` 会让 Agent 功能整个停住**,直到改好(原则 2 的直接后果)。设置页那一页与启动提示是为了让人马上知道错在哪。
+- **升级靠迁移**:以后每加一个出厂身份或一类系统路由,都要写一步迁移;忘了写,老用户就没有。
+- 用户看不到「出厂默认」作参照:帮助文档要附一份出厂路由表的样例。
+- 出厂模板留在代码里,用户要看「出厂的 desktop 长什么样」,看自己目录里那份初始化出来的文件。
+
+## 没做的(留给后面)
+
+- 本篇全部未开工。
+- 目标(一件要跨很多轮才做完的事,照 DSH 的 goal 加续行驱动)另写。
+- 不加「只读身份」(用户 2026-12-31:「为什么要有这个身份, 没必要啊」);需求表里「只看的例程不给动手的工具」等做「盯着的事」时再定,需要的话是用户自己目录里的一份配置。
+- 主 Agent 的特殊处理保留(原则 1)。
+- 出厂模板做成安装包里的文件;路由表的图形化编辑(只做看、报错、补缺失、清失效)。
+- 手机端任务种类的叫法改由 Mac 下发(本篇只去掉 rewrite 一项)。
+
+## 估算(粗估,按最近三批的实际体量推:ADR-0046 定时 21 个文件 +1127 行,ADR-0052 待办首批 14 个文件 +1085,ADR-0063 问卡 26 个文件 +882;没有逐文件核)
+
+| 批 | 做什么 | 产品代码 | 测试 |
+|---|---|---|---|
+| 1 | 初始化与迁移(决定 2、3、13) | 约 6 个文件,加 250 减 80 | 加 200 |
+| 2 | 路由表(决定 4、5、6、10) | 约 10 个文件,加 450 减 200 | 加 400 减 100 |
+| 3 | 身份(决定 7、8、9、11、14) | 约 25 个文件,加 500 减 450 | 加 400 减 500 |
+| 4 | 定时的事由谁跑(决定 12) | 约 7 个文件,加 150 | 加 200 |
+
+一批一个分支,合并一次;每一批都是跨模块改动,按 `AGENTS.md` 评审一轮。
