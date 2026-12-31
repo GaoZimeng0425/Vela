@@ -86,7 +86,7 @@ public struct SummaryCompaction: Compacting {
 
     /// 一次摘要尝试的结果。
     enum Attempt {
-        case draft(String)
+        case draft(String, TokenUsage?)
         case failed(String)
         case overflow
         case cancelled
@@ -114,8 +114,8 @@ public struct SummaryCompaction: Compacting {
             switch await attempt(region, envelope: envelope) {
             case .cancelled:
                 return false
-            case .draft(let draft):
-                return succeeded(session, turn: turn, start: start, region: region, draft: draft)
+            case .draft(let draft, let usage):
+                return succeeded(session, turn: turn, start: start, region: region, draft: draft, usage: usage)
             case .overflow:
                 // 摘要请求自身超长:对半再试,直到放得下或半段为空(空就不白发,判失败);调用与结果不拆
                 guard let half = self.region(of: history, limit: region.covered.count / 2),
@@ -170,7 +170,8 @@ public struct SummaryCompaction: Compacting {
     }
 
     /// 摘要成功:摘要记录、检查点(盖住被压的那一段)、结束记录。
-    private func succeeded(_ session: SessionLog, turn: Int?, start: SessionEvent, region: Region, draft: String) -> Bool {
+    private func succeeded(_ session: SessionLog, turn: Int?, start: SessionEvent, region: Region, draft: String,
+                           usage: TokenUsage?) -> Bool {
         let tokens = region.replaced.reduce(0) { $0 + slimming.estimator.tokens(of: $1) }
         let checkpoint = CheckpointTemplate.render(draft)
         guard let first = region.covered.first, let last = region.covered.last, let compactionId = start.compactionId else {
@@ -183,6 +184,7 @@ public struct SummaryCompaction: Compacting {
                 compactionId: compactionId, summary: [.text(TextBlock(text: checkpoint))],
                 shadowedRange: ShadowedRange(start: first, end: last), shadowedSeqs: shadowed,
                 shadowedTokenCount: tokens, provider: providerName, model: modelName ?? "",
+                usage: usage.map(SessionRequestAssembly.usage),
                 rawOutput: [.text(TextBlock(text: draft))], llmStreamCall: true)))
             try session.append(.userMessage(UserMessage(id: UUID().uuidString, content: [.text(TextBlock(text: checkpoint))],
                                                         source: .user)),
@@ -216,8 +218,11 @@ public struct SummaryCompaction: Compacting {
         let request = ModelRequest(system: envelope.system, items: region.sent + [.user(CheckpointTemplate.instruction)],
                                    tools: envelope.tools, runtimeContext: nil)
         let draft: String
+        let usage: TokenUsage?
         do {
-            draft = try await model.complete(request).text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let reply = try await model.completeWithUsage(request)
+            draft = reply.message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            usage = reply.usage
         } catch is CancellationError {
             return .cancelled
         } catch is ContextWindowExceeded {
@@ -235,7 +240,7 @@ public struct SummaryCompaction: Compacting {
         guard estimator.tokens(of: .user(CheckpointTemplate.render(draft))) < original else {
             return .failed("检查点不比被压的原文小")
         }
-        return .draft(draft)
+        return .draft(draft, usage)
     }
 }
 

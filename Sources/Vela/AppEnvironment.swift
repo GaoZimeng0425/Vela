@@ -208,6 +208,8 @@ final class AppEnvironment: ObservableObject {
         stats: stats)
     /// 会话附件目录里那张图的位置(对话窗口气泡的缩略图用)
     private let sessions: AgentSessions
+    /// 模型用量的每日账(ADR-0071):设置「用量」页看它
+    let usageDays: UsageDays
     /// 这段文字写盘时会不会被抹密钥改掉(附件路径发出前据此换干净链接)
     private let pathAltered: @Sendable (String) -> Bool
     let sound: any FeedbackSounding
@@ -315,13 +317,20 @@ final class AppEnvironment: ObservableObject {
         let grantedFolders: @Sendable () -> [String] = { SandboxFolders.granted(in: permissionState.alwaysRules) }
         // 带到前面过的应用(ADR-0015 第 6 条):全机一份,open_app 记、两类 Agent 的门控查
         let shownApp = ShownMark(recentFront: { frontmostTracker.effectiveFrontmost()?.pid })
+        // 看图的用量不进会话记录,发完当场记进每日账
+        let usageDays = UsageDays(url: VelaHome.url("usage-days.json"))
+        self.usageDays = usageDays
+        let vision = MeteredModel(inner: models.vision) { [runtime = models.runtime] usage in
+            let model = runtime.visionModelName ?? ""
+            Task { await usageDays.add(usage, model: model, use: .vision) }
+        }
         // 工具注册表(九个动作工具 + wait_script、stop_script + look);打字走 TextInjector 三级回落
         let toolRegistry = ToolRegistry(
             typing: TextInjectorTyping(injector: injector),
             poster: EscapeYieldingPoster { body in await SessionEscape.yieldDuring(body) }, // Agent 按 Esc 时让出打断键
             elements: snapshotter, shortcuts: shortcuts,
             scripts: SecretScripts(masker: secrets, shell: ShellScriptRunner(announce: scriptSandboxAnnounce, granted: grantedFolders)),
-            vision: models.vision, screenshot: { await screenCapturer.screenshot() },
+            vision: vision, screenshot: { await screenCapturer.screenshot() },
             finder: { await snapshotter.findControls(matching: $0) }, // 票 D1:定向查询
             context: contextState,
             // 动作默认在后台做;明说要前台(放行过)的,先等用户停手、把动作目标切过来(ADR-0015 第 6 条)
@@ -464,10 +473,12 @@ final class AppEnvironment: ObservableObject {
             _ = await taskBoardStartup.value
             _ = await upgrade.value
             sessions.excludeFromBackup()
+            await usageDays.recount(from: sessions) // 清掉之后就数不着了
             await sessions.prune(ensureArchived: ensureArchived)
             AttachmentStore.standard.prune()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(86_400))
+                await usageDays.recount(from: sessions)
                 await sessions.prune(ensureArchived: ensureArchived)
                 AttachmentStore.standard.prune()
             }
@@ -910,6 +921,12 @@ final class AppEnvironment: ObservableObject {
             await chatWindow.discardDraftPointing()
             await commands.startOver()
         }
+    }
+
+    /// 「用量」页:从会话记录重算每日账,交回算完的
+    func recountUsage() async -> [UsageRow] {
+        await usageDays.recount(from: sessions)
+        return await usageDays.rows()
     }
 
     // MARK: - 热键

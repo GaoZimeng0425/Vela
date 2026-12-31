@@ -187,15 +187,15 @@ public final class AgentSessions: Sendable {
         }
     }
 
-    /// 一场会话的全部事件:活着的直接读,其余的冷读文件
-    public func events(of id: SessionId) async throws -> [SessionEvent] {
-        if let live = store.get(id) { return live.snapshotEvents() }
+    /// 一场会话的全部事件:活着的直接读,其余的冷读文件。`ownOnly`:分出来的那场不要带过来的旧事件
+    public func events(of id: SessionId, ownOnly: Bool = false) async throws -> [SessionEvent] {
+        if let live = store.get(id) { return ownOnly ? live.ownEvents() : live.snapshotEvents() }
         guard let persistence else { throw SessionError.storeGate("session \"\(id)\" is not stored") }
         // 冷读之前核对写法:id 直接拼进文件路径,外来的 id 不能拼出别的路径
         guard Self.isWellFormedID(id) else { throw SessionError.invalidPayload("session id \"\(id)\" is not a session id") }
         let handle = try await persistence.open(id, access: .read)
         defer { Task { _ = try? await handle.close() } }
-        return try await handle.read()
+        return try await handle.read(offset: ownOnly ? handle.inheritedEventCount.value : nil, length: nil)
     }
 
     /// 盘上某一种用途的会话,最近改动过的在前

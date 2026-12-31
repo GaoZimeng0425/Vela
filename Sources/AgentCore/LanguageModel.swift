@@ -99,8 +99,18 @@ public struct ModelStreamIncomplete: Error, Sendable, Equatable, ModelFailureCar
 extension LanguageModel {
     /// 非流式便捷:收集到 `done` 为止。
     public func complete(_ request: ModelRequest) async throws -> AssistantMessage {
+        try await completeWithUsage(request).message
+    }
+
+    /// 同上,连接口回报的用量一起;没回报为 nil
+    public func completeWithUsage(_ request: ModelRequest) async throws -> (message: AssistantMessage, usage: TokenUsage?) {
+        var usage: TokenUsage?
         for try await event in stream(request) {
-            if case .done(let message) = event { return message }
+            switch event {
+            case .usage(let reported): usage = reported
+            case .done(let message): return (message, usage)
+            case .textDelta, .finished: break
+            }
         }
         try Task.checkCancellation() // 取消时流静默结束,如实报取消
         throw ModelStreamIncomplete()
