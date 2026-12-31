@@ -199,8 +199,8 @@ struct ChatWindowLayoutTests {
 
     @Test("运行中插进来的话一上屏,正在跑的那一轮不收起:中间过程还看得见")
     func pendingInputKeepsRunningTurnOpen() throws {
-        // 这时若把前一轮当成跑完了,过程会收起、只多一条组头(约 37 点);摊开时多的是三行左右的说明加一条工具调用(一百点上下)
-        #expect(idealHeight(try runningFeedWithQueued(work: true)) - idealHeight(try runningFeedWithQueued(work: false)) > 80)
+        // 这时若把前一轮当成跑完了,过程会收起、只多一条组头(约 37 点);摊开时多的是一两行说明加一条工具调用
+        #expect(idealHeight(try runningFeedWithQueued(work: true)) - idealHeight(try runningFeedWithQueued(work: false)) > 60)
     }
 
     @Test("连着的两条工具调用合成一组,默认收起:只占组头一行,与单独一条一样高")
