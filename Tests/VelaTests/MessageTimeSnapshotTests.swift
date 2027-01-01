@@ -21,7 +21,7 @@ struct MessageTimeSnapshotTests {
             (.assistant("先翻一下上周的记录。"), at(14, 32)),
             (.tool(callID: "a", name: MainAgentTools.searchToolName, summary: "上周会议的结论", status: .ok("3 条")), at(14, 32)),
             (.assistant("找到两条,正在记。"), at(14, 33)),
-            (.tool(callID: "b", name: MainAgentTools.saveToolName, summary: "先修稳定性,再加功能", status: .running), at(14, 33)),
+            (.tool(callID: "b", name: MainAgentTools.memoryToolName, summary: "先修稳定性,再加功能", status: .running), at(14, 33)),
             (.user("顺便周五提醒我发周报", .voice), at(14, 33)),
         ]
         let feed = ChatFeed()

@@ -217,6 +217,7 @@ final class AppEnvironment: ObservableObject {
     private let sessions: AgentSessions
     /// 模型用量的每日账(ADR-0071):设置「用量」页看它
     let usageDays: UsageDays
+    let longTerm: LongTermMemory
     /// 这段文字写盘时会不会被抹密钥改掉(附件路径发出前据此换干净链接)
     private let pathAltered: @Sendable (String) -> Bool
     let sound: any FeedbackSounding
@@ -368,6 +369,8 @@ final class AppEnvironment: ObservableObject {
         self.pathAltered = { secrets.redactForDisk($0) != $0 }
         // 主 Agent 的记忆(ADR-0024 4.9):~/.vela/memory/ 下的 Markdown,进备份、不过期。会话清理前先对一遍记忆(先补后删,4.9 第 9 条)
         let memory = MemoryStore(directory: VelaHome.url("memory"))
+        let longTerm = LongTermMemory(directory: memory.directory) // USER.md 与 MEMORY.md(ADR-0068)
+        self.longTerm = longTerm
         // 翻记录的全文检索(ADR-0053):~/.vela/search.sqlite,查询前对账、可随时删了重建(库现开,删了下次搜索自动重开)
         let history = HistorySearch(url: VelaHome.url("search.sqlite"), store: memory, sessions: sessions)
         let memoryArchiver = MemoryArchiver(store: memory)
@@ -566,16 +569,16 @@ final class AppEnvironment: ObservableObject {
                 status: statusArbiter.presenter(for: .workerRetry),
                 // MCP 的钩子(ADR-0028 第 12 节):这件任务开工时挂在内建挂钩后面
                 mountHooks: { events in await hooks.mount(events) },
-                backgroundScripts: makeScripts,
+                backgroundScripts: makeScripts, userProfile: UserProfileContext(longTerm: longTerm),
                 drivesScreen: desktop.drivesScreen, landingPID: desktop.landingPID, shown: desktop.shown,
                 landingControls: desktop.landingControls, onForeground: desktop.onForeground)
         }
         let workers = workerProfiles.map(makeWorker)
-        // 翻记录与记下来(4.9 第 2、3 条):记忆 + 干活 Agent 的会话记录(按任务号给原文)。
+        // 翻记录与改长期记忆(4.9 第 3 条、ADR-0068):记忆 + 干活 Agent 的会话记录(按任务号给原文)。
         // 待办的账先建:`dispatch_task` 带待办编号时在它上面验与记交接(ADR-0056 第 9 条)
         let todoStore = TodoFileStore(url: VelaHome.url("todos.json"))
         let mainTools = AgentAssembly.mainTools(routes: initialTable, board: taskBoard, skills: skills.mainAgent,
-                                                memory: MemoryAccess(store: memory, sessions: sessions, history: history),
+                                                memory: MemoryAccess(store: memory, sessions: sessions, history: history, longTerm: longTerm),
                                                 profiles: workerProfiles, todo: todoStore)
         // 主 Agent 与电脑操作干活 Agent 同一套执行工具(带填密钥真值、按有没有视觉模型过滤),外加它自己那几个;
         // 它自己那几个不填真值:派活说明里留着引用,干活 Agent 动手时才换
@@ -639,7 +642,8 @@ final class AppEnvironment: ObservableObject {
             context: PermissionAwareContext( // 请求尾部现画在途任务(4.3 第 6 条)与今天的待办(ADR-0052);不是标准档时再带一句权限档(ADR-0025)
                 base: JoinedRuntimeContext(parts: [InFlightTasksContext(board: taskBoard), TodoTailContext(store: todoStore)]),
                 permissions: permissionState),
-            memoryCatalog: MemoryCatalogContext(store: memory), skillCatalog: mainTools.skills, // 记忆目录(4.9 第 10 条)、skill 目录(ADR-0030)
+            memoryCatalog: MemoryCatalogContext(store: memory, longTerm: longTerm), // 长期记忆(ADR-0068)与记忆目录(4.9 第 10 条)
+            skillCatalog: mainTools.skills, // skill 目录(ADR-0030)
             compactor: models.runtime.compactor(for: .main),
             // 配置里整篇引用的 skill 开头现读,接在系统提示词后面(ADR-0016 第 3 条)
             skillText: { names in await skills.prompt(named: names) },

@@ -112,7 +112,7 @@ public final class MemoryStore: @unchecked Sendable {
         }
     }
 
-    /// 记一条笔记,返回编号
+    /// 记一条笔记,返回编号。笔记已由长期记忆接手(ADR-0068),应用里不再写,旧的照样能搜;测试拿它造旧笔记
     @discardableResult
     public func saveNote(_ note: MemoryNote) throws -> String {
         try locked {
@@ -121,23 +121,6 @@ public final class MemoryStore: @unchecked Sendable {
                                    ledgerSeq: note.ledgerSeq, inputID: note.inputID, savedAt: note.savedAt)
             try create(MemoryMarkdown.render(clean, id: id), at: notesDirectory.appendingPathComponent(id + ".md"))
             return id
-        }
-    }
-
-    /// 删一条笔记(「别记这个了」);没有这条返回 false。只删笔记:编号不是笔记的写法直接返回 false
-    @discardableResult
-    public func deleteNote(id: String) throws -> Bool {
-        try locked {
-            guard Self.isWellFormedFileID(id), id.hasPrefix("n-") else { return false }
-            let url = notesDirectory.appendingPathComponent(id + ".md")
-            guard FileManager.default.fileExists(atPath: url.path) else { return false }
-            do {
-                try FileManager.default.removeItem(at: url)
-            } catch {
-                throw MemoryWriteFailed(path: url.path, reason: error.localizedDescription)
-            }
-            cache[url.path] = nil
-            return true
         }
     }
 

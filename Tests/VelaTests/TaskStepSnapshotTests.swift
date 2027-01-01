@@ -40,7 +40,7 @@ struct TaskStepSnapshotTests {
         .user("把上周的结论记到笔记里", .text),
         .tool(callID: "a", name: MainAgentTools.searchToolName, summary: "上周会议的结论", status: .ok("3 条")),
         .tool(callID: "b", name: "mcp__pulse__create_note", summary: "周会结论", status: .failed("没有写权限")),
-        .tool(callID: "c", name: MainAgentTools.saveToolName, summary: "周会结论:先修稳定性,再加功能", status: .running),
+        .tool(callID: "c", name: MainAgentTools.memoryToolName, summary: "周会结论:先修稳定性,再加功能", status: .running),
     ]
 
     static let detail: @Sendable (String, String) async -> TaskStepRecord? = { _, _ in

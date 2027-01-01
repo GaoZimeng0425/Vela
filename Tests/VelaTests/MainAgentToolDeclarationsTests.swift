@@ -8,14 +8,14 @@ import Testing
 @MainActor
 @Suite("主 Agent 工具的声明", .timeLimit(.minutes(5)))
 struct MainAgentToolDeclarationsTests {
-    @Test("派活、停止、翻记录、记下来、取 skill:五个声明都是不必先看最新观察;挨个执行(不并行)")
+    @Test("派活、停止、翻记录、改长期记忆、取 skill:五个声明都是不必先看最新观察;挨个执行(不并行)")
     func mainAgentToolsSkipFreshObservation() {
         var specs = MainAgentTools.specs(kinds: [(id: "desktop", summary: "操作电脑")])
         specs.append(MainAgentTools.loadSkillSpec)
         #expect(specs.count == 5)
         #expect(specs.allSatisfy { !$0.needsFreshObservation })
         #expect(specs.allSatisfy { !$0.runsConcurrently })
-        #expect(Set(specs.map(\.name)) == ["dispatch_task", "stop_task", "search_history", "save_note", "load_skill"])
+        #expect(Set(specs.map(\.name)) == ["dispatch_task", "stop_task", "search_history", "edit_memory", "load_skill"])
     }
 
     @Test("换能派的活(/reload):声明跟着走,新派活那几条同样不必先看最新观察")

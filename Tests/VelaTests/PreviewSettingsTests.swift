@@ -142,7 +142,7 @@ struct PreviewSettingsTests {
         guard case .user(_, .voice)? = kinds.first, case .assistant? = kinds.last else { return #expect(Bool(false), "\(kinds)") }
         let steps = kinds.compactMap(ActivityText.init(tool:))
         #expect(steps.map(\.phase) == [.done, .failed, .running])
-        #expect(steps.map(\.action) == ["已翻记录", "停止任务失败", "正在记下"])
+        #expect(steps.map(\.action) == ["已翻记录", "停止任务失败", "正在改记忆"])
         #expect(steps.allSatisfy { !$0.spoken(expanded: nil).contains("_") })
         #expect(PreviewSamples.runningTask.steps.allSatisfy { ToolActivity.action(of: $0.tool) != ToolActivity.otherAction })
     }

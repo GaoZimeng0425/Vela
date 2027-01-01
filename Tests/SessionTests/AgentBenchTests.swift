@@ -36,7 +36,7 @@ struct AgentBenchTests {
 
     private static let workerSpecs = ["open_app", "click", "type_text", "press_key", "scroll", "find_control", "look", "list_apps", "quit_app"]
         .map { ToolSpec(name: $0, description: $0, parameters: []) }
-    private static let mainSpecs = ["dispatch_task", "stop_task", "search_history", "save_note"]
+    private static let mainSpecs = ["dispatch_task", "stop_task", "search_history", "edit_memory"]
         .map { ToolSpec(name: $0, description: $0, parameters: [], needsFreshObservation: false) }
 
     private func call(_ name: String, _ args: [String: String] = [:]) -> ToolCall {
