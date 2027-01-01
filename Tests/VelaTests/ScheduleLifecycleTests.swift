@@ -89,7 +89,7 @@ struct ScheduleLifecycleTests {
         }
         let items = [named("paused", daily(7), paused: true), named("daily", daily(10)), named("once", once(26, 9))]
         let load = TriggerConfigLoad(config: TriggerConfig(schedules: items), origin: .file, problems: [])
-        let offer = ScheduleCapsuleOffer(snapshot: { ScheduleSnapshot(load: load, history: rig.source.history) }, manage: {})
+        let offer = ScheduleCapsuleOffer(snapshot: { ScheduleSnapshot(load: load, history: rig.source.history) })
         rig.source.onEvaluated = { offer.refresh(now: rig.now, calendar: calendar) }
         await run(rig, items, at: date(26, 8))
         #expect(offer.entries.map(\.id) == ["once", "daily", "dream", "paused"])
@@ -225,15 +225,33 @@ struct ScheduleLifecycleTests {
         #expect(saved.config.schedules.map(\.name) == ["water", "mine"])
     }
 
+    @Test("一键暂停与删除落到文件:暂停别的字段不动,删掉的不在了;梦境能暂停、删不掉")
+    func inPlaceActions() async throws {
+        let rig = try model(TriggerConfig(schedules: [item(daily(9)), ScheduleTrigger(name: "keep", title: nil, instruction: "留着", spec: daily(8))]))
+        defer { try? FileManager.default.removeItem(at: rig.dir) }
+        func wait(_ done: () -> Bool) async throws {
+            for _ in 0..<250 where !done() { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        rig.model.togglePause("water")
+        try await wait { rig.model.config.schedules.first?.paused == true }
+        #expect(rig.sources.latestLoad()?.config.schedules.first == item(daily(9), paused: true))
+        rig.model.togglePause(ScheduleTrigger.dreamName)
+        try await wait { rig.model.config.dream.paused }
+        rig.model.removeSchedule("water")
+        try await wait { rig.model.config.schedules.count == 1 }
+        #expect(rig.sources.latestLoad()?.config.schedules.map(\.name) == ["keep"])
+        #expect(rig.sources.latestLoad()?.config.dream.paused == true)
+    }
+
     @Test("triggers.json 没被采用时页面不给暂停 / 继续")
     func noToggleWhenRejected() async throws {
         let rig = try model(TriggerConfig(schedules: [item(daily(9))]))
         defer { try? FileManager.default.removeItem(at: rig.dir) }
-        #expect(rig.model.canTogglePause)
+        #expect(rig.model.canEditInPlace)
         try RegularFile.write(Data("{坏了".utf8), to: rig.dir.appendingPathComponent("triggers.json"))
         #expect(await rig.sources.perform(.delete(name: "water"), redelivered: false) != nil)
         rig.model.refresh()
-        #expect(!rig.model.canTogglePause && !rig.model.problems.isEmpty)
+        #expect(!rig.model.canEditInPlace && !rig.model.problems.isEmpty)
     }
 
     @Test("写出来超过读的上限就不写,回原因,文件不动")

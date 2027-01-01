@@ -97,13 +97,13 @@ private struct TriggerSettingsForm: View {
 
             Section {
                 ForEach(model.config.schedules, id: \.name) { schedule in
-                    ScheduleRow(schedule: schedule, history: model.history[schedule.name], canTogglePause: model.canTogglePause,
-                                togglePause: { togglePause(of: schedule) },
+                    ScheduleRow(schedule: schedule, history: model.history[schedule.name], canTogglePause: model.canEditInPlace,
+                                togglePause: { model.togglePause(schedule.name) },
                                 edit: { editor = .schedule(schedule) },
                                 remove: { removal = Removal(list: .schedules, name: schedule.name, title: schedule.title ?? schedule.name) })
                 }
-                ScheduleRow(schedule: model.config.dream, history: model.history[ScheduleTrigger.dreamName], canTogglePause: model.canTogglePause,
-                            togglePause: { togglePause(of: model.config.dream) },
+                ScheduleRow(schedule: model.config.dream, history: model.history[ScheduleTrigger.dreamName], canTogglePause: model.canEditInPlace,
+                            togglePause: { model.togglePause(ScheduleTrigger.dreamName) },
                             edit: { editor = .schedule(model.config.dream) }, remove: nil)
                 Button("添加定时…") { editor = .schedule(nil) }
             } header: {
@@ -158,14 +158,15 @@ private struct TriggerSettingsForm: View {
             Button("删除", role: .destructive) {
                 guard let removal else { return }
                 self.removal = nil
-                save { current in
-                    // 按保存那一刻文件里的算,不按按下「删除」那一刻的
-                    var config = current
-                    switch removal.list {
-                    case .webhooks: config.webhooks.removeAll { $0.name == removal.name }
-                    case .schedules: config.schedules.removeAll { $0.name == removal.name }
+                switch removal.list {
+                case .webhooks:
+                    model.saveInPlace { current in
+                        // 按保存那一刻文件里的算,不按按下「删除」那一刻的
+                        var config = current
+                        config.webhooks.removeAll { $0.name == removal.name }
+                        return config
                     }
-                    return config
+                case .schedules: model.removeSchedule(removal.name)
                 }
             }
         }
@@ -173,23 +174,6 @@ private struct TriggerSettingsForm: View {
 }
 
 extension TriggerSettingsForm {
-    /// 不经弹窗的改动:没做成把原因留在页面上
-    private func save(_ change: @escaping @Sendable (TriggerConfig) -> TriggerConfig) {
-        Task {
-            if case .failure(let error) = await model.save(change) { model.report(failure: error) }
-        }
-    }
-
-    private func togglePause(of schedule: ScheduleTrigger) {
-        let (name, paused) = (schedule.name, !schedule.paused)
-        save { current in
-            var config = current
-            if name == ScheduleTrigger.dreamName { config.dream.paused = paused }
-            if let index = config.schedules.firstIndex(where: { $0.name == name }) { config.schedules[index].paused = paused }
-            return config
-        }
-    }
-
     private func copySecret(of webhook: WebhookTrigger) {
         switch model.secret(of: webhook) {
         case .success(let secret): Clipboard.copy(secret)
