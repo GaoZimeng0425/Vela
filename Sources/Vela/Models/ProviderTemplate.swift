@@ -11,14 +11,17 @@ struct ProviderTemplate: Identifiable, Equatable, Sendable {
     let keyPage: URL?
     /// 已知模型:窗口、输出上限、能否看图(seesImages 为 nil = 文档没写明)
     let known: [ListedModel]
+    /// 第一次拿到清单时替用户勾上的(按这个次序排最前)
+    var preselected: [String] = []
 
     static let custom = ProviderTemplate(id: "custom", name: "自定义", address: "", keyPage: nil, known: [])
 
     static let all: [ProviderTemplate] = [
-        ProviderTemplate(id: "zhipu", name: "智谱", address: ModelEndpoint.defaultText,
-                         keyPage: URL(string: "https://bigmodel.cn/usercenter/proj-mgmt/apikeys"), known: glm),
         ProviderTemplate(id: "zhipu-coding", name: "智谱 Coding Plan", address: "https://open.bigmodel.cn/api/coding/paas/v4",
-                         keyPage: URL(string: "https://bigmodel.cn/apikey/coding-plan-per"), known: glm),
+                         keyPage: URL(string: "https://bigmodel.cn/apikey/coding-plan-per"), known: [glm54(window: 512_000)] + glm,
+                         preselected: ["glm-5.3-flash", "glm-5.4", "glm-5.3"]),
+        ProviderTemplate(id: "zhipu", name: "智谱", address: ModelEndpoint.defaultText,
+                         keyPage: URL(string: "https://bigmodel.cn/usercenter/proj-mgmt/apikeys"), known: [glm54(window: 1_000_000)] + glm),
         ProviderTemplate(id: "deepseek", name: "DeepSeek", address: "https://api.deepseek.com",
                          keyPage: URL(string: "https://platform.deepseek.com/api_keys"), known: [
                              ListedModel(id: "deepseek-flash", contextWindow: 1_048_576, maxOutputTokens: 393_216, seesImages: true),
@@ -29,6 +32,11 @@ struct ProviderTemplate: Identifiable, Equatable, Sendable {
         ProviderTemplate(id: "ollama", name: "Ollama(本机)", address: "http://localhost:11434/v1", keyPage: nil, known: []),
         custom,
     ]
+
+    /// 上下文 100 万;Coding Plan 的文档建议按 512000 设(2027-01-01 核)
+    private static func glm54(window: Int) -> ListedModel {
+        ListedModel(id: "glm-5.4", contextWindow: window, maxOutputTokens: 131_072, seesImages: true)
+    }
 
     private static let glm = [
         ListedModel(id: "glm-5.3", contextWindow: 1_000_000, maxOutputTokens: 131_072, seesImages: false),

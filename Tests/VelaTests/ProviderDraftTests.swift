@@ -18,10 +18,11 @@ struct ProviderDraftTests {
 
     private func draft(_ template: String = "zhipu", provider: ModelProvider? = nil, status: Int = 200,
                        body: String = #"{"data":[{"id":"glm-5.3-flash"},{"id":"new-model"}]}"#,
-                       seen: Seen = Seen(), wire: Wire = Wire()) throws -> ProviderDraft {
+                       seen: Seen = Seen(), wire: Wire = Wire(), autoFetchDelay: Duration = .seconds(60)) throws -> ProviderDraft {
         let resolver = ModelKeyResolver(keys: ModelKeyStore(store: keychain), takeEnvironmentKey: { nil })
         let chosen = try #require(ProviderTemplate.all.first { $0.id == template })
-        return ProviderDraft(template: chosen, existing: provider, keys: resolver, transport: wire.transport) { request in
+        return ProviderDraft(template: chosen, existing: provider, keys: resolver, autoFetchDelay: autoFetchDelay,
+                             transport: wire.transport) { request in
             seen.add(request)
             return (Data(body.utf8), status)
         }
@@ -48,6 +49,19 @@ struct ProviderDraftTests {
         #expect(draft.visibleModels.map(\.id) == ["glm-5.3-flash", "new-model"])
         #expect(draft.visibleModels[0].seesImages && draft.visibleModels[0].contextWindow == 1_000_000)
         #expect(draft.visibleModels[1].contextWindow == ModelDefaults.contextWindow)
+    }
+
+    @Test("新加 Coding Plan:填好 key 自动获取一次,套餐里的三个勾上排最前,别的不勾")
+    func codingPlanFetchesByItself() async throws {
+        let seen = Seen()
+        let body = #"{"data":[{"id":"glm-4.5"},{"id":"glm-5.3"},{"id":"glm-5.3-flash"},{"id":"glm-5.4"}]}"#
+        let draft = try draft("zhipu-coding", body: body, seen: seen, autoFetchDelay: .zero)
+        draft.key = "sk-half"
+        draft.key = "sk-whole"
+        await draft.autoFetch?.value
+        #expect(seen.all.map { $0.value(forHTTPHeaderField: "Authorization") } == ["Bearer sk-whole"])
+        #expect(draft.visibleModels.map(\.id) == ["glm-5.3-flash", "glm-5.4", "glm-5.3", "glm-4.5"])
+        #expect(draft.result.models.map(\.id) == ["glm-5.3-flash", "glm-5.4", "glm-5.3"] && draft.canSave)
     }
 
     @Test("再获取一次:勾过的模型与改过的参数留着,排在前面")
@@ -197,7 +211,7 @@ struct ProviderDraftTests {
 
         let resolver = ModelKeyResolver(keys: ModelKeyStore(store: keychain), takeEnvironmentKey: { nil })
         let gate = Gate()
-        let slow = ProviderDraft(template: ProviderTemplate.all[0], keys: resolver, fetching: { _ in
+        let slow = ProviderDraft(template: try #require(ProviderTemplate.all.first { $0.id == "zhipu" }), keys: resolver, fetching: { _ in
             await gate.wait()
             return (Data(#"{"data":[{"id":"late"}]}"#.utf8), 200)
         })

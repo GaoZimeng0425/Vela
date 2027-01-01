@@ -484,6 +484,7 @@ public final class MainAgentRunner {
             }
             if !discarded.isEmpty { settleDiscarded(discarded.map(\.id)) }
         }
+        feed?.turnStopping()
         active?.task?.cancel()
         compactWork?.cancel() // 在途的手动压缩一并取消(摘要请求随之取消,日志不动)
     }

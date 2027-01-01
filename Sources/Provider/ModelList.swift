@@ -88,7 +88,7 @@ public enum ModelList {
     }
 
     /// 整个往返限时(请求自己的超时只管两段数据之间的空档)
-    private static func withDeadline<T: Sendable>(_ work: @escaping @Sendable () async throws -> T) async throws -> T {
+    static func withDeadline<T: Sendable>(_ work: @escaping @Sendable () async throws -> T) async throws -> T {
         try await withThrowingTaskGroup(of: T.self) { group in
             group.addTask { try await work() }
             group.addTask {

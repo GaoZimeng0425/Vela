@@ -18,8 +18,8 @@ struct ComposerCard<V: VoiceInputSource>: View {
     var approvals: TaskCardApprover?
     /// 问人中心(ADR-0063):问卡盖着时同样发不出
     var questions: QuestionCenter?
-    /// 这一轮还在跑(发送按钮的悬停提示不一样)
-    let isRunning: Bool
+    /// 主 Agent 这一轮到哪儿了:输入框空着时发送那一格换成停止或转圈
+    let turn: ComposerTurn
     /// 审批卡或问卡盖着
     let isCovered: Bool
     /// 麦克风电平(默认真麦克风),给卡底上的那片光
@@ -59,7 +59,8 @@ struct ComposerCard<V: VoiceInputSource>: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 ComposerVoiceSendButton(voice: voice, canSend: canSend,
-                                        sendHint: isRunning ? "发送后插进当前这一轮,下一步就处理" : "发送(回车)", send: send)
+                                        sendHint: turn == .running ? "发送后插进当前这一轮,下一步就处理" : "发送(回车)",
+                                        turn: hasDraft ? .idle : turn, stop: { composerMenu?.actions.stop() }, send: send)
             }
             .modifier(ClickGrace(id: isCovered, settled: true)) // 刚揭开时:「允许」上连点的第二下别落到「发送」上
         }
@@ -87,10 +88,12 @@ struct ComposerCard<V: VoiceInputSource>: View {
     /// 录音中且没被审批卡盖着:光亮在输入卡片的底上;盖着时由审批卡亮
     private var isGlowing: Bool { voice.phase == .recording && !isCovered }
 
-    private var canSend: Bool {
-        let hasText = !input.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return (hasText || !input.attachments.isEmpty) && input.pendingIntakes == 0
+    /// 有要发的东西(附件还在收的也算):在跑时也留着发送,发出去就插进当前这一轮
+    private var hasDraft: Bool {
+        !input.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !input.attachments.isEmpty || input.pendingIntakes > 0
     }
+
+    private var canSend: Bool { hasDraft && input.pendingIntakes == 0 }
 
     private func send() {
         let text = input.draft.trimmingCharacters(in: .whitespacesAndNewlines)

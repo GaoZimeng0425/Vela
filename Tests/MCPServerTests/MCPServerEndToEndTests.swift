@@ -383,19 +383,31 @@ struct MCPServerEndToEndTests {
         #expect(resolved == fixture)
         #expect(askCount(asked) == 1)
 
-        // 另一份缓存:再问一次登录 shell
+        // 另一份缓存:再问一次登录 shell。没有家目录就只找这几处
         let fresh = LoginShellPath()
         await #expect(throws: MCPClientError.commandNotFound(
             "no-such-lab-server",
             searched: URL(fileURLWithPath: fixture).deletingLastPathComponent().path + ":/usr/bin:/bin"
         )) {
-            _ = try await fresh.resolve("no-such-lab-server", environment: environment)
+            _ = try await fresh.resolve("no-such-lab-server", environment: environment.filter { $0.key != "HOME" })
         }
         // 带路径的命令不问 shell:不是可执行文件就是找不到
         await #expect(throws: MCPClientError.commandNotFound("/nonexistent/lab-server", searched: "它不是可执行文件")) {
             _ = try await fresh.resolve("/nonexistent/lab-server", environment: environment)
         }
         #expect(askCount(asked) == 2)
+    }
+
+    @Test("PATH 只写在 .zshrc 里的(bun 装的命令):登录 shell 报不出来也找得到")
+    func findsToolsMissingFromLoginShell() async throws {
+        let home = TestTempRoot.url.appending(path: "vela-mcp-home-" + UUID().uuidString)
+        let tool = home.appending(path: ".bun/bin/only-in-bun")
+        try FileManager.default.createDirectory(at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        try "#!/bin/sh\n".write(to: tool, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        let environment = ["HOME": home.path, "SHELL": "/usr/bin/true", "PATH": "/usr/bin:/bin"]
+        #expect(try await LoginShellPath().resolve("only-in-bun", environment: environment) == tool.path)
     }
 
     @Test("空闲超过时限 → 断开、进程收掉(不算出事);再用时重连")
