@@ -284,6 +284,11 @@ enum AgentProfileStore {
                 problems.append("主 Agent 一次只跑一轮,\(mainUnusedFields.joined(separator: "、")) 用不上,写了不采用")
             }
         }
+        if builtin?.external != nil,
+           draft.systemPrompt != nil || draft.tools != nil || draft.skills != nil || draft.mcp != nil || draft.plugins != nil
+           || draft.observesScreen != nil || draft.usesScreen != nil {
+            problems.append("\(id) 用它自己的模型、工具与设置,这里只能写 summary 与 maxConcurrent")
+        }
         let summary = draft.summary ?? builtin?.summary
         let systemPrompt = draft.systemPrompt ?? builtin?.systemPrompt
         if summary == nil { problems.append("新 agent 要有 summary(一句话说明这种活管什么,主 Agent 据此挑类型)") }
@@ -301,6 +306,6 @@ enum AgentProfileStore {
             maxConcurrent: draft.maxConcurrent ?? builtin?.maxConcurrent ?? 1,
             skillNames: draft.skills ?? builtin?.skillNames ?? [],
             mcpServers: draft.mcp ?? builtin?.mcpServers ?? [],
-            plugins: draft.plugins ?? builtin?.plugins ?? []))
+            plugins: draft.plugins ?? builtin?.plugins ?? [], external: builtin?.external))
     }
 }

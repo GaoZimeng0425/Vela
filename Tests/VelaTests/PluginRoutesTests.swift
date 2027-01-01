@@ -40,7 +40,7 @@ struct PluginRoutesTests {
         #expect(table.targets(forType: "plugin.slack", source: "plugin") == ["main"])
         #expect(table.targets(forType: "action.slack.reply", source: "main") == ["plugin"])
         for type in ["outcome.failed.slack.reply", "outcome.answered.slack.list"] {
-            #expect(Set(table.targets(forType: type, source: "plugin")) == ["main", "desktop", "rewrite"])
+            #expect(Set(table.targets(forType: type, source: "plugin")) == Set(["main"] + BuiltinRoutes.workerKinds))
             #expect(table.declares(node: "plugin", produces: type) == true)
         }
         #expect(table.targets(forType: "outcome.completed.slack.reply", source: "plugin").isEmpty)
@@ -85,7 +85,7 @@ struct PluginRoutesTests {
         table.routes.removeAll { $0.to == "rewrite" }
         let completed = PluginRoutes.completing(table)
         #expect(!completed.routes.contains { $0.to == "rewrite" })
-        #expect(completed.targets(forType: "outcome.failed.a.b", source: "plugin") == ["main", "desktop"])
+        #expect(completed.targets(forType: "outcome.failed.a.b", source: "plugin") == ["main"] + BuiltinRoutes.workerKinds.filter { $0 != "rewrite" })
     }
 
     @Test("插件直通给干活 Agent 与 Webhook 直通同一套规则;节点名 plugin 不许拿来当 agent")

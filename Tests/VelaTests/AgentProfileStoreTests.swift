@@ -134,7 +134,7 @@ struct AgentProfileStoreTests {
         #expect(loaded.added == ["research", "writer"])
         #expect(loaded.overridden == ["desktop"])
         #expect(loaded.main == AgentProfile.main) // 没有 main.json:内建的那份
-        #expect(loaded.profiles.map(\.id) == ["desktop", "research", "rewrite", "writer"])
+        #expect(loaded.profiles.map(\.id) == (BuiltinRoutes.workerKinds + ["research", "writer"]).sorted())
         #expect(loaded.profiles.first { $0.id == "desktop" }?.mcpServers == ["github"])
         #expect(loaded.profiles.first { $0.id == "rewrite" } == AgentProfile.rewrite) // 坏的没采用,内建的原样
         #expect(loaded.problems == [
@@ -203,7 +203,7 @@ struct AgentProfileStoreTests {
         let table = BuiltinRoutes.defaultTable(workers: kinds)
         let rules = BuiltinRoutes.routeRules(for: .empty, workers: kinds)
         #expect(RouteValidator.validate(table, rules: rules.all).filter { $0.severity == .error }.isEmpty)
-        #expect(rules.dispatchableKinds(in: table) == ["desktop", "research", "rewrite"])
+        #expect(rules.dispatchableKinds(in: table) == kinds.sorted())
         #expect(table.targets(forType: "task.research", source: "main").contains("research"))
         // 没登记进规则的表里出现这个节点:报「app 不认得」
         #expect(RouteValidator.validate(table, rules: BuiltinRoutes.taskRules.all).contains { $0.message.contains("research") })

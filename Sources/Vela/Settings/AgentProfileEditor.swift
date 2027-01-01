@@ -123,36 +123,7 @@ struct AgentProfileEditor: View {
                     .autocorrectionDisabled()
             }
             LongField(name: "说明", text: $draft.summary, lines: 1...3, hint: "一句话说明这种活管什么,不超过 200 字;主 Agent 据此挑类型。")
-            LongField(name: "系统提示词", text: $draft.systemPrompt, lines: 6...18, hint: "整份系统提示词。")
-            Picker("工具", selection: $draft.tools) {
-                ForEach(toolChoices, id: \.self) { choice in
-                    Text(choice.rawValue).tag(choice)
-                }
-            }
-            if draft.tools == .only {
-                LongField(name: "工具名", text: $draft.toolNames, lines: 1...8, monospaced: true,
-                          hint: "一行一个。MCP 的工具写成 mcp__<server>__<工具名>,或 mcp__<server>__* 表示这个 server 的全部工具。")
-            }
-            Hinted(hint: "开工时把 skill 的正文接在它的系统提示词后面。") {
-                LabeledContent("skill") {
-                    toggles(catalog: skillCatalog, chosen: draft.skills, toggle: skillToggle)
-                }
-            }
-            Hinted(hint: "挂上的 MCP 工具进它的工具目录;每件任务里第一次用都要放行。") {
-                LabeledContent("MCP server") {
-                    toggles(catalog: serverCatalog, chosen: draft.servers, toggle: serverToggle)
-                }
-            }
-            Hinted(hint: "发请求前采不采屏幕观察。按需:第一次用到屏幕(点击、打字、看屏等)之后的步才看。") {
-                Picker("看屏幕", selection: $draft.observesScreen) {
-                    Text("每一步").tag(ScreenObservation.everyStep)
-                    Text("按需").tag(ScreenObservation.onDemand)
-                    Text("不看").tag(ScreenObservation.never)
-                }
-            }
-            Hinted(hint: "开着:开工就占住屏幕,别的会动屏幕的活排队;关着:第一次动屏幕时才占。屏幕全机同一时刻只归一个 agent。") {
-                Toggle("开工就占屏幕", isOn: $draft.usesScreen)
-            }
+            if base?.external == nil { ownFields }
             if !isMain {
                 Hinted(hint: "这种活同时最多跑几件,1–8。") {
                     ShortField(name: "同时最多跑", text: $draft.maxConcurrent)
@@ -160,6 +131,40 @@ struct AgentProfileEditor: View {
             }
         }
         .onChange(of: draft) { _, _ in failure = [] }
+    }
+
+    /// Vela 自己的循环才用得上的:外部 agent 有它自己的模型、工具与设置
+    @ViewBuilder private var ownFields: some View {
+        LongField(name: "系统提示词", text: $draft.systemPrompt, lines: 6...18, hint: "整份系统提示词。")
+        Picker("工具", selection: $draft.tools) {
+            ForEach(toolChoices, id: \.self) { choice in
+                Text(choice.rawValue).tag(choice)
+            }
+        }
+        if draft.tools == .only {
+            LongField(name: "工具名", text: $draft.toolNames, lines: 1...8, monospaced: true,
+                      hint: "一行一个。MCP 的工具写成 mcp__<server>__<工具名>,或 mcp__<server>__* 表示这个 server 的全部工具。")
+        }
+        Hinted(hint: "开工时把 skill 的正文接在它的系统提示词后面。") {
+            LabeledContent("skill") {
+                toggles(catalog: skillCatalog, chosen: draft.skills, toggle: skillToggle)
+            }
+        }
+        Hinted(hint: "挂上的 MCP 工具进它的工具目录;每件任务里第一次用都要放行。") {
+            LabeledContent("MCP server") {
+                toggles(catalog: serverCatalog, chosen: draft.servers, toggle: serverToggle)
+            }
+        }
+        Hinted(hint: "发请求前采不采屏幕观察。按需:第一次用到屏幕(点击、打字、看屏等)之后的步才看。") {
+            Picker("看屏幕", selection: $draft.observesScreen) {
+                Text("每一步").tag(ScreenObservation.everyStep)
+                Text("按需").tag(ScreenObservation.onDemand)
+                Text("不看").tag(ScreenObservation.never)
+            }
+        }
+        Hinted(hint: "开着:开工就占住屏幕,别的会动屏幕的活排队;关着:第一次动屏幕时才占。屏幕全机同一时刻只归一个 agent。") {
+            Toggle("开工就占屏幕", isOn: $draft.usesScreen)
+        }
     }
 
     private var toolChoices: [AgentProfileDraft.Tools] { AgentProfileDraft.toolChoices(hasBuiltin: base != nil) }

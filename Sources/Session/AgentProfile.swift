@@ -39,10 +39,14 @@ public struct AgentProfile: Sendable, Equatable {
     public let usesScreen: Bool
     /// 这种活同时最多跑几件(4.2 第 5 条;默认 1)。usesScreen 的另受全机一件的限制
     public let maxConcurrent: Int
+    /// 由外部编码 agent 干时,怎么拉起它(ADR-0072);nil = Vela 自己的循环。只有内建的带它:
+    /// 配置文件写得进,就等于沙箱里的命令能让 Vela 在沙箱外跑任意程序
+    public let external: ExternalAgentCommand?
 
     public init(id: String, summary: String, systemPrompt: String, toolNames: Set<String>? = nil,
                 observesScreen: ScreenObservation = .everyStep, usesScreen: Bool = true, maxConcurrent: Int = 1,
-                skillNames: [String] = [], mcpServers: [String] = [], plugins: [String] = []) {
+                skillNames: [String] = [], mcpServers: [String] = [], plugins: [String] = [], external: ExternalAgentCommand? = nil) {
+        self.external = external
         self.id = id
         self.summary = summary
         self.systemPrompt = systemPrompt
@@ -58,7 +62,7 @@ public struct AgentProfile: Sendable, Equatable {
 
 extension AgentProfile {
     /// 内建的干活 Agent(按 id 排序);主 Agent 不在其中,它在 `main`
-    public static let builtinWorkers: [AgentProfile] = [desktop, rewrite]
+    public static let builtinWorkers: [AgentProfile] = [claudeCode, desktop, opencode, rewrite]
 
     /// 主 Agent 的 id:路由表里的主节点,也是它的配置文件名(`~/.vela/agents/main.json`)。组装根的路由规则从这里取
     public static let mainID = "main"
@@ -91,6 +95,36 @@ extension AgentProfile {
         systemPrompt: WorkerPrompts.rewrite,
         toolNames: ["type_text", MainAgentToolName.dispatchTask, MainAgentToolName.stopTask],
         observesScreen: false)
+
+    public static let opencode = external("opencode", .init(
+        name: "opencode", command: "opencode", arguments: ["acp"], install: "装法见 https://opencode.ai"))
+
+    public static let claudeCode = external("claude-code", .init(
+        name: "Claude Code", command: "claude-agent-acp", install: "在终端里运行 npm install -g @agentclientprotocol/claude-agent-acp"))
+
+    private static func external(_ id: String, _ command: ExternalAgentCommand) -> AgentProfile {
+        AgentProfile(
+            id: id,
+            summary: "让 \(command.name) 在一个代码目录里干活(改代码、跑测试、查仓库),用它自己的模型与账号;用户点名要它时用,必须带 folder",
+            systemPrompt: "", toolNames: [], observesScreen: .never, usesScreen: false, maxConcurrent: 3, external: command)
+    }
+}
+
+/// 怎么拉起一个外部编码 agent(说 Agent Client Protocol 的程序)
+public struct ExternalAgentCommand: Sendable, Equatable {
+    /// 给用户看的名字
+    public let name: String
+    public let command: String
+    public let arguments: [String]
+    /// 没装时告诉用户怎么装
+    public let install: String
+
+    public init(name: String, command: String, arguments: [String] = [], install: String) {
+        self.name = name
+        self.command = command
+        self.arguments = arguments
+        self.install = install
+    }
 }
 
 extension AgentProfile {

@@ -113,6 +113,15 @@ public final class StdioServerProcess: @unchecked Sendable {
         return endpoints
     }
 
+    /// stdout 是一行一条消息的协议时,按行读到 EOF。一行太长会截断(解不开,由调用方当坏消息处理),不无限占内存
+    public static func readLines(_ output: FileHandle, onLine: @escaping @Sendable (String) -> Void,
+                                 onEnd: @escaping @Sendable () -> Void) {
+        PipeLines.read(output, characters: messageLimit, onLine: onLine, onEnd: onEnd)
+    }
+
+    /// 一条协议消息最多多少字
+    private static let messageLimit = 16 * 1024 * 1024
+
     /// 收尾:先关 stdin(server 读到 EOF 多半自己退)→ 等一小会 → 整组 SIGTERM → 再等 → 整组 SIGKILL。
     /// 已经退了的什么都不发
     public func stop() async {

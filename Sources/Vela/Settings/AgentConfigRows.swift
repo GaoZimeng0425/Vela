@@ -28,6 +28,9 @@ struct AgentRow: View {
     }
 
     private static func note(_ profile: AgentProfile) -> String {
+        if let external = profile.external {
+            return profile.summary + "\n外部 agent,用它自己的模型、工具与设置 · 启动命令:" + ([external.command] + external.arguments).joined(separator: " ")
+        }
         let tools: String
         if let listed = profile.toolNames {
             tools = listed.isEmpty ? "无" : listed.sorted().joined(separator: "、")

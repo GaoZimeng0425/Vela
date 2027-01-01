@@ -108,14 +108,14 @@ final class MainAgentTools: ToolExecuting {
         case TaskDispatchReceipt.toolName:
             if let taskID = Self.text(args, "task_id") {
                 guard Self.text(args, "kind") == nil, Self.text(args, "instruction") == nil,
-                      Self.text(args, "todo_id") == nil else {
-                    return .failure("参数冲突:捎话只填 task_id 与 notice;派新活只填 kind 与 instruction(交给待办的另带 todo_id)")
+                      Self.text(args, "todo_id") == nil, Self.text(args, ExternalFolder.key) == nil else {
+                    return .failure("参数冲突:捎话只填 task_id 与 notice;派新活才填 kind、instruction、folder(交给待办的另带 todo_id)")
                 }
                 guard TaskDispatchReceipt.isWellFormedTaskID(taskID) else { return .failure("任务号「\(taskID)」写法不对") }
                 return await notice(taskID, text: Self.text(args, "notice"))
             }
             return await dispatch(kind: Self.text(args, "kind"), instruction: Self.text(args, "instruction"),
-                                  todoID: Self.text(args, "todo_id"))
+                                  folder: Self.text(args, ExternalFolder.key), todoID: Self.text(args, "todo_id"))
         case Self.stopToolName:
             guard let taskID = Self.text(args, "task_id") else { return .failure("缺 task_id") }
             guard TaskDispatchReceipt.isWellFormedTaskID(taskID) else { return .failure("任务号「\(taskID)」写法不对") }
@@ -134,11 +134,16 @@ final class MainAgentTools: ToolExecuting {
         }
     }
 
-    private func dispatch(kind: String?, instruction: String?, todoID: String?) async -> ToolResult {
+    private func dispatch(kind: String?, instruction: String?, folder: String?, todoID: String?) async -> ToolResult {
         guard let kind, kinds.contains(where: { $0.id == kind }) else {
             return .failure("没有「\(kind ?? "")」这种活;能派的:\(kinds.map(\.id).joined(separator: "、"))")
         }
         guard let instruction else { return .failure("缺 instruction(任务说明)") }
+        let place: [String: JSON]
+        switch ExternalFolder.body(folder, kind: kind) {
+        case .failure(let problem): return .failure(problem.message)
+        case .success(let fields): place = fields
+        }
         // 交给待办的(ADR-0056 第 9 条):编号认得出、有这条待办、还没开着交接。模型忘带 todo_id 时,
         // 按面板那句固定话的句式把编号补上(用户自己打同样的话也算);同一轮只补第一笔(评审建议 8),
         // 后面的派活不补号、也不因此被「已有一件任务在办」拒掉;兜底只补编号,句式认不出就不记关联、任务照派
@@ -168,7 +173,7 @@ final class MainAgentTools: ToolExecuting {
         }
         guard let handle = currentHandle else { return .failure("现在发不了事件(没有当前输入)") }
         guard let taskID = freshTaskID() else { return .failure("发不出不重复的任务号,稍后再试") }
-        var body: [String: JSON] = ["instruction": .string(instruction)]
+        var body = place.merging(["instruction": .string(instruction)]) { $1 }
         if let number = todoNumber { body["todo"] = .string("t\(number)") } // 程序写的:卡按它记来自哪条待办(ADR-0056 第 9 条)
         let event = SourceEvent(id: "\(taskID):dispatch", type: "task.\(kind)", subject: taskID,
                                 summary: String(instruction.prefix(80)), body: .object(body))
@@ -261,6 +266,7 @@ final class MainAgentTools: ToolExecuting {
             """, parameters: [
                 ToolParam(type: "string", name: "kind", description: "活的类型:\(kinds.map(\.id).joined(separator: " / "))", required: false),
                 ToolParam(type: "string", name: "instruction", description: "任务说明,必须自足(干活 Agent 看不到这段对话,也看不到用户附的图:要用到的文件写绝对路径,命令里路径用单引号包,路径里的单引号写成 '\\'')", required: false),
+                ToolParam(type: "string", name: ExternalFolder.key, description: ExternalFolder.description, required: false),
                 ToolParam(type: "string", name: "task_id", description: "捎话时:要捎给的任务号", required: false),
                 ToolParam(type: "string", name: "notice", description: "捎话时:要带的话(要用到的文件写绝对路径)", required: false),
                 ToolParam(type: "string", name: "todo_id", description: "待办来的活:待办编号(如 t5);不是待办来的不填", required: false),

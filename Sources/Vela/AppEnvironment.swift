@@ -441,8 +441,10 @@ final class AppEnvironment: ObservableObject {
         let startupRoutes = BuiltinRoutes.startup(workers: workerKinds)
         let routeLoader = RouteTableLoader(defaultTable: startupRoutes.table,
                                            userTableURL: VelaHome.url("routes.json"),
-                                           rules: startupRoutes.rules,
-                                           completing: { DreamRoutes.completing(ScheduleRoutes.completing(PluginRoutes.completing($0))) })
+                                           rules: startupRoutes.rules, completing: { table in
+                                               let agents = PluginRoutes.completing(ExternalAgentRoutes.completing(table))
+                                               return DreamRoutes.completing(ScheduleRoutes.completing(agents))
+                                           })
         self.routeLoader = routeLoader
         // 入口配置(triggers.json)与路由表共用一条重载队列(TriggerSources):启动时先读路由表,被采用再读入口配置;
         // hub 要拿表构造,这一次在主线程上同步读(与原先 routeLoader.reload() 同口径:监视器未开、队列空,只等读盘),
@@ -555,8 +557,12 @@ final class AppEnvironment: ObservableObject {
         // 内建的加用户定义的(ADR-0016 第 1 条)。挂了 MCP server 的,工具目录后面接上它的 MCP 工具;
         // 引用了 skill 的,开工时把那几篇拼进系统提示词
         // 一份 profile 建一个干活 Agent:启动时建一批,/reload 时按新配置再建(ConfigReloader)
-        let makeWorker: @MainActor (AgentProfile) -> WorkerAgentRunner = { profile in
-            WorkerAgentRunner(
+        let makeWorker: @MainActor (AgentProfile) -> any WorkerRunning = { profile in
+            if let external = profile.external {
+                return ExternalAgentRunner(profile: profile, command: external, approvals: approvals, permissions: permissionState,
+                                           sessions: sessions, version: AppVersion.runningApp.version, locate: ExternalAgentRunner.locateInShell)
+            }
+            return WorkerAgentRunner(
                 profile: profile, occupancy: desktop.occupancy, model: brainModel,
                 tools: mcp.tools(for: profile, local: workerTools),
                 sensors: desktop.sensors, approvals: approvals, permissions: permissionState,
