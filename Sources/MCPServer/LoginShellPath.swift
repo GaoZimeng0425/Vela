@@ -49,9 +49,15 @@ public struct LoginShellPath: Sendable {
         if let cached = cache.get() { return cached }
         let fromShell = (try? await withTimeout({ try await Self.shellPath(environment) }, within: .seconds(5))) ?? ""
         let inherited = environment["PATH"] ?? ""
-        let path = fromShell.isEmpty ? inherited : fromShell + ":" + inherited
+        let path = ([fromShell, inherited].filter { !$0.isEmpty } + Self.userFolders(environment)).joined(separator: ":")
         cache.set(path)
         return path
+    }
+
+    /// 装命令行工具常落的几处,排在最后找:它们的安装程序多把 PATH 写进 .zshrc,登录 shell(不交互)读不到
+    private static func userFolders(_ environment: [String: String]) -> [String] {
+        guard let home = environment["HOME"], !home.isEmpty else { return [] }
+        return [".bun/bin", ".local/bin", ".opencode/bin"].map { home + "/" + $0 }
     }
 
     func searchPath(_ environment: [String: String]) async -> String { await path(inheriting: environment) }
