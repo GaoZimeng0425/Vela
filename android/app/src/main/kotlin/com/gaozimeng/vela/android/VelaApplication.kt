@@ -32,6 +32,7 @@ import com.gaozimeng.vela.android.net.RemoteLink
 import com.gaozimeng.vela.android.net.TaskStream
 import com.gaozimeng.vela.android.net.ThumbnailClient
 import com.gaozimeng.vela.android.net.defaultNetworkChanges
+import com.gaozimeng.vela.android.questions.QuestionCenter
 import com.gaozimeng.vela.android.service.ApprovalWatchService
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
 import kotlinx.coroutines.CoroutineScope
@@ -123,6 +124,9 @@ class VelaApplication : Application() {
 
     /** 放行中心:放行流只有一条(前台服务那条),前台界面读这里的状态、经这里回答 */
     val approvals: ApprovalCenter by lazy { ApprovalCenter(appScope) }
+
+    /** 提问中心(ADR-0070):做法同放行中心,流也在前台服务那条连接上 */
+    val questions: QuestionCenter by lazy { QuestionCenter(appScope) }
 
     /** App 在不在前台:放行通知看它(前台不弹通知,卡在眼前);对话页与放行服务共用 */
     val foreground = MutableStateFlow(false)

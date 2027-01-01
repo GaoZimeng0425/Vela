@@ -66,6 +66,8 @@ class ApprovalWatch(
     private val pushFactory: ((CoroutineScope, RemoteLink) -> PushStream)? = null,
     /** 推送弹的通知;[pushFactory] 为 null 时不用 */
     private val pushNotifier: PushNotifier? = null,
+    /** 提问(ADR-0070):同一条连接上的提问流与它的通知;null = 不挂(测试、没接) */
+    private val questionWatch: QuestionWatch? = null,
 ) {
     private class Current(
         val link: RemoteLink,
@@ -123,6 +125,7 @@ class ApprovalWatch(
                     watch.start(progressScope, pushFactory(progressScope, link).pushes)
                 }
         }
+        questionWatch?.start(progressScope, link)
         current = Current(link, scope.launch { watchCards() }, progressScope, pushWatch)
     }
 
@@ -133,6 +136,7 @@ class ApprovalWatch(
         old.progressScope.cancel()
         old.pushWatch?.forget()
         center.detach()
+        questionWatch?.stop()
         synchronized(shownLock) { shown.clear() }
         notifier.withdrawAll()
         pushNotifier?.withdrawAll()

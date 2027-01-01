@@ -19,6 +19,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
@@ -28,11 +29,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.gaozimeng.vela.android.approvals.ApprovalCenter
+import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.attach.GrpcAttachmentUploader
 import com.gaozimeng.vela.android.chat.ChatModel
 import com.gaozimeng.vela.android.commands.CommandModel
 import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.proto.ApprovalDecision
+import com.gaozimeng.vela.android.questions.QuestionActions
+import com.gaozimeng.vela.android.questions.QuestionCenter
+import com.gaozimeng.vela.android.questions.QuestionView
 import com.gaozimeng.vela.android.service.ApprovalWatchService
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
 import com.gaozimeng.vela.android.ui.ApprovalNoticeHaptics
@@ -87,6 +92,7 @@ class MainActivity : ComponentActivity() {
                         commands = app.commands,
                         attachments = app.attachments,
                         approvals = app.approvals,
+                        questions = app.questions,
                         onChatPage = { ensureNotificationPermission() },
                         onPulseApprovals = app::pulseApprovals,
                     )
@@ -105,6 +111,8 @@ class MainActivity : ComponentActivity() {
     /** 点通知进来带的两样:放行通知带请求编号(亮那张卡),推送通知带那一轮首行的行号(滚到那一轮,ADR-0061) */
     private fun openFromNotification(intent: Intent?) {
         intent?.getStringExtra(ApprovalWatchService.EXTRA_APPROVAL_ID)?.let(model::onApprovalTapped)
+        // 提问通知同一个走法:回对话页、把那张卡亮出来
+        intent?.getStringExtra(ApprovalWatchService.EXTRA_QUESTION_ID)?.let(model::onApprovalTapped)
         if (intent?.hasExtra(ApprovalWatchService.EXTRA_PUSH_ROW_ID) == true) {
             model.onPushTapped(intent.getLongExtra(ApprovalWatchService.EXTRA_PUSH_ROW_ID, 0L))
         }
@@ -147,6 +155,8 @@ fun VelaApp(
     onPulseApprovals: () -> Unit = {},
     /** 附件通道;null = 没接上(测试) */
     attachments: GrpcAttachmentUploader? = null,
+    /** 提问中心;null = 没接上(测试) */
+    questions: QuestionCenter? = null,
 ) {
     val page by model.page.collectAsStateWithLifecycle()
     val pairing by model.pairing.collectAsStateWithLifecycle()
@@ -156,6 +166,10 @@ fun VelaApp(
     val taskDetails by tasks.details.collectAsStateWithLifecycle()
 
     val approvalNotice by approvals.notice.collectAsStateWithLifecycle()
+
+    val questionCenter = questions ?: rememberIdleQuestions()
+    val questionView by questionCenter.view.collectAsStateWithLifecycle()
+    val question = questionToShow(questionView, approvalState)
 
     ForegroundEffects(model, onPulseApprovals)
     ApprovalNoticeHaptics(approvalNotice)
@@ -193,6 +207,8 @@ fun VelaApp(
                 commands = commands,
                 attachments = attachments,
                 approvals = approvals,
+                question = question,
+                questionActions = questionCenter,
                 onBack = goBack,
             )
         }
@@ -219,9 +235,24 @@ fun VelaApp(
             onAnswer = approvals::answer,
             onDismissNotice = approvals::dismissNotice,
             highlightId = model.highlight.collectAsStateWithLifecycle().value,
+            question = question,
+            questionActions = questionCenter,
         )
     }
 }
+
+/** 没接提问中心(测试)时用一个永远空着的 */
+@Composable
+private fun rememberIdleQuestions(): QuestionCenter {
+    val scope = rememberCoroutineScope()
+    return remember { QuestionCenter(scope) }
+}
+
+/** 有放行在等(含还能撤回的)时先出放行,问卡让开;放行答完再出 */
+private fun questionToShow(
+    view: QuestionView,
+    approvals: ApprovalState,
+): QuestionView? = view.takeIf { !it.isEmpty && approvals.pending.isEmpty() && approvals.held.isEmpty() }
 
 /** 回到前台就连(顺带补一次放行服务),退到后台就不占连接。放在组合里而不是 Activity 里:以后接别的入口时这里不用动 */
 @Composable
@@ -259,6 +290,8 @@ private fun VelaPage(
     commands: CommandModel,
     attachments: GrpcAttachmentUploader?,
     approvals: ApprovalCenter,
+    question: QuestionView?,
+    questionActions: QuestionActions,
     onBack: () -> Unit,
 ) {
     val linkState by model.linkState.collectAsStateWithLifecycle()
@@ -286,6 +319,8 @@ private fun VelaPage(
                 commands = commands,
                 attachments = attachments,
                 approvals = approvals,
+                question = question,
+                questionActions = questionActions,
             )
 
         is Page.Status ->

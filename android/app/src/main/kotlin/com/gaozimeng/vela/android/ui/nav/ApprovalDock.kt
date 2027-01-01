@@ -21,8 +21,11 @@ import com.gaozimeng.vela.android.approvals.ApprovalNotice
 import com.gaozimeng.vela.android.approvals.ApprovalState
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.ApprovalRequest
+import com.gaozimeng.vela.android.questions.QuestionActions
+import com.gaozimeng.vela.android.questions.QuestionView
 import com.gaozimeng.vela.android.ui.ApprovalRoom
 import com.gaozimeng.vela.android.ui.ApprovalStack
+import com.gaozimeng.vela.android.ui.QuestionStack
 import com.gaozimeng.vela.android.ui.components.BottomPanel
 import com.gaozimeng.vela.android.ui.components.pullResist
 import com.gaozimeng.vela.android.ui.theme.PROGRESS_THRESHOLD
@@ -87,14 +90,18 @@ internal fun ApprovalDock(
     /** 从通知点进来的那张,亮一亮 */
     highlightId: String? = null,
     now: Long = System.currentTimeMillis(),
+    /** 现在能出的问卡(有放行在等时是 null),同一块面板里出 */
+    question: QuestionView? = null,
+    questionActions: QuestionActions? = null,
 ) {
-    val wanted =
-        visible && (state.pending.isNotEmpty() || state.held.isNotEmpty() || state.endings.isNotEmpty() || notice != null)
+    val hasApprovals = state.pending.isNotEmpty() || state.held.isNotEmpty() || state.endings.isNotEmpty() || notice != null
+    val wanted = visible && (hasApprovals || question != null)
     // 往下落的时候状态里多半已经空了:留着最后的样子落完
     val last = remember { LastShown() }
     if (wanted) {
         last.state = state
         last.notice = notice
+        last.question = question
     }
     val risen by animateFloatAsState(if (wanted) 1f else 0f, velaSpatial(), PROGRESS_THRESHOLD, label = "approvalDock")
     if (!wanted && risen <= 0f) return
@@ -125,6 +132,10 @@ internal fun ApprovalDock(
                     highlightId = highlightId,
                     now = now,
                 )
+                val asking = last.question
+                if (asking != null && questionActions != null) {
+                    QuestionStack(asking, questionActions, highlightId = highlightId, now = now)
+                }
             }
         }
     }
@@ -133,6 +144,7 @@ internal fun ApprovalDock(
 private class LastShown {
     var state = ApprovalState()
     var notice: ApprovalNotice? = null
+    var question: QuestionView? = null
 }
 
 /** 那一叠最高占屏幕的这么多:上面总露得出原来那一页 */

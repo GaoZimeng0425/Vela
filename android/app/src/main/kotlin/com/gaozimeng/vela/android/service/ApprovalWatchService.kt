@@ -10,6 +10,7 @@ import com.gaozimeng.vela.android.VelaApplication
 import com.gaozimeng.vela.android.net.ApprovalStream
 import com.gaozimeng.vela.android.net.GrpcRemoteLink
 import com.gaozimeng.vela.android.net.PushStream
+import com.gaozimeng.vela.android.net.QuestionStream
 import com.gaozimeng.vela.android.net.RemoteLink
 import com.gaozimeng.vela.android.net.TaskStream
 import com.gaozimeng.vela.android.net.defaultNetworkChanges
@@ -57,6 +58,13 @@ class ApprovalWatchService : Service() {
                 // 推送(ADR-0061):同一条连接上多挂一条推送流,来了且 App 在后台就弹系统通知
                 pushFactory = { watchScope, link -> PushStream(scope = watchScope, link = link) },
                 pushNotifier = AndroidPushNotifier(this),
+                questionWatch =
+                QuestionWatch(
+                    center = app.questions,
+                    notifier = AndroidQuestionNotifier(this),
+                    foreground = app.foreground,
+                    streamFactory = { watchScope, link -> QuestionStream(scope = watchScope, link = link) },
+                ),
             )
         startAsForeground()
         watch?.start()
@@ -98,6 +106,9 @@ class ApprovalWatchService : Service() {
     companion object {
         /** 点通知直达那张卡时带在 intent 里的请求编号 */
         const val EXTRA_APPROVAL_ID = "vela.approval.request_id"
+
+        /** 点提问通知进来时带在 intent 里的请求编号 */
+        const val EXTRA_QUESTION_ID = "vela.question.request_id"
 
         /** 点开推送(做完了)的通知时带在 intent 里的那一轮首行行号(long;0 = 不知道是哪一轮,只进对话页) */
         const val EXTRA_PUSH_ROW_ID = "vela.push.turn_row_id"
