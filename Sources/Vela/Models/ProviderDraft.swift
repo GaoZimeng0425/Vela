@@ -2,8 +2,8 @@ import Foundation
 import Observation
 import Provider
 
-/// 添加 / 编辑供应商弹窗里正在填的东西。请求只在 `fetch()` / `test(_:)`(用户点按钮)里发;
-/// 没保存的 key 直接拿去用,不落盘
+/// 添加 / 编辑供应商弹窗里正在填的东西。请求只在 `fetch()` / `test(_:)` 里发:用户点按钮时;
+/// 新加 Coding Plan 的,填好 key 停手片刻自动获取一次。没保存的 key 直接拿去用,不落盘
 @MainActor
 @Observable
 final class ProviderDraft: Identifiable {
@@ -41,6 +41,9 @@ final class ProviderDraft: Identifiable {
     /// 地址或 key 一变就加一;路上的结果对不上就丢掉
     private var generation = 0
     private var tasks: [Task<Void, Never>] = []
+    /// 等着自动获取模型的那一次;key 或地址又变了就作废
+    private(set) var autoFetch: Task<Void, Never>?
+    private let autoFetchDelay: Duration
     private let existing: ModelProvider?
     private let template: ProviderTemplate
     private let keys: ModelKeyResolver
@@ -48,6 +51,7 @@ final class ProviderDraft: Identifiable {
     private let fetching: ModelList.Fetching
 
     init(template: ProviderTemplate, existing: ModelProvider? = nil, keys: ModelKeyResolver,
+         autoFetchDelay: Duration = .milliseconds(600),
          transport: @escaping OpenAICompatibleClient.Transporting = OpenAICompatibleClient.urlSessionTransport,
          fetching: @escaping ModelList.Fetching = { try await ModelList.urlSessionFetch($0) }) {
         id = existing?.id ?? UUID().uuidString
@@ -59,6 +63,7 @@ final class ProviderDraft: Identifiable {
         self.existing = existing
         self.template = template
         self.keys = keys
+        self.autoFetchDelay = autoFetchDelay
         self.transport = transport
         self.fetching = fetching
         refreshStoredKey()
@@ -70,6 +75,7 @@ final class ProviderDraft: Identifiable {
     var keyPage: URL? { matched.keyPage }
     var hasStoredKey: Bool { stored.has && stored.origin == endpoint?.origin }
     var needsKey: Bool { endpoint?.isLoopback != true }
+    private var fetchesByItself: Bool { isNew && endpoint?.isCodingPlan == true }
     /// 有 key 可发(或本机不需要)
     var isReadyToFetch: Bool { endpoint != nil && (!needsKey || hasStoredKey || !typedKey.isEmpty) }
     private var typedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -89,7 +95,8 @@ final class ProviderDraft: Identifiable {
         if address.trimmingCharacters(in: .whitespaces).isEmpty { return "填接口地址" }
         if addressProblem != nil { return "改好接口地址" }
         if needsKey && !hasStoredKey && typedKey.isEmpty {
-            return models.isEmpty ? "填好 key,点「获取模型」" : "填 API key"
+            guard models.isEmpty else { return "填 API key" }
+            return fetchesByItself ? "填好 key,自动获取模型" : "填好 key,点「获取模型」"
         }
         if checked.isEmpty { return models.isEmpty ? "点「获取模型」,或手动添加模型名" : "勾上要用的模型" }
         return nil
@@ -156,6 +163,7 @@ final class ProviderDraft: Identifiable {
     func cancel() {
         tasks.forEach { $0.cancel() }
         tasks = []
+        autoFetch?.cancel()
         generation += 1
     }
 
@@ -226,6 +234,12 @@ final class ProviderDraft: Identifiable {
         keyOrigin = typedKey.isEmpty ? nil : endpoint?.origin
         if !typedKey.isEmpty { notice = nil }
         invalidate()
+        guard fetchesByItself, !typedKey.isEmpty, models.isEmpty else { return }
+        autoFetch = Task { [weak self, autoFetchDelay] in
+            try? await Task.sleep(for: autoFetchDelay)
+            guard !Task.isCancelled, let self, fetchState == .idle else { return }
+            await fetch()
+        }
     }
 
     /// 填好的 key 只发给填它时的那个来源;对不上就清掉
@@ -242,17 +256,20 @@ final class ProviderDraft: Identifiable {
     }
 
     private func invalidate() {
+        autoFetch?.cancel()
         generation += 1
         fetchState = .idle
         tests = [:]
         models = models.filter { checked.contains($0.id) }
     }
 
-    /// 勾着的保留原样排前面,其余换成这次拿到的
+    /// 勾着的保留原样排前面,其余换成这次拿到的。新加的、一个都没勾,就替用户勾上模板里推荐的
     private func merge(_ listed: [ListedModel]) {
         let kept = models.filter { checked.contains($0.id) }
         let fresh = listed.filter { !checked.contains($0.id) }
             .map { ModelDefaults.entry(for: $0.id, listed: $0, template: matched) }
-        models = kept + fresh
+        let picks = isNew && kept.isEmpty ? matched.preselected.compactMap { id in fresh.first { $0.id == id } } : []
+        checked.formUnion(picks.map(\.id))
+        models = kept + picks + fresh.filter { !picks.contains($0) }
     }
 }
