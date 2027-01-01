@@ -188,7 +188,7 @@ struct PluginEventToolsTests {
     func toggling() async throws {
         let rig = try await makeRig()
         let before = rig.tools.specs
-        #expect(before.map(\.name) == [EventTools.send, EventTools.list])
+        #expect(before.map(\.name) == [EventTools.status, EventTools.send, EventTools.list])
         _ = await rig.fixture.mounting.setEnabled(false, plugin: "folder-watch")
         #expect(rig.tools.specs == before)
         let refused = try await rig.send("folder-watch.delete_all")

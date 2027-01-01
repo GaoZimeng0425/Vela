@@ -48,7 +48,11 @@ struct ModelConfigStore: @unchecked Sendable {
     /// 启动时读一次:没有新键就从旧键搬一次并存下。`hasDefaultKey`:默认智谱来源有没有 key(老用户可能一项设置都没改过)
     func loadAtLaunch(hasDefaultKey: Bool) -> (config: ModelConfig, problem: String?) {
         switch load() {
-        case .loaded(let config): return (config, nil)
+        case .loaded(let config):
+            let refreshed = config.refreshingFallbackLimits()
+            // 没存下也照用新的,下次启动再存
+            if refreshed != config { try? save(refreshed) }
+            return (refreshed, nil)
         case .broken: return (ModelConfig(), ModelConfigError.broken.errorDescription)
         case .absent:
             guard let migrated = ModelMigration.config(from: defaults, hasDefaultKey: hasDefaultKey) else {

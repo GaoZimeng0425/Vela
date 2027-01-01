@@ -44,7 +44,7 @@ struct PluginFixture {
     /// `onAsk`:第几次问环境变量时插一手
     init(sandbox: (@Sendable (String) async -> Bool)? = nil,
          redact: @escaping @Sendable (String) -> String = { $0 },
-         clock: (any PluginClock)? = nil, started: Bool = true,
+         clock: (any PluginClock)? = nil, started: Bool = true, store events: EventStore? = nil,
          onAsk: @escaping @Sendable (Int, URL) -> Void = { _, _ in }, fetcher: PluginFetcher? = nil) async throws {
         base = TestTempRoot.url.appendingPathComponent("plugin-mounting-\(UUID().uuidString)")
         root = base.appendingPathComponent("plugins")
@@ -76,6 +76,7 @@ struct PluginFixture {
         if let sandbox { parts.sandboxUsable = sandbox }
         parts.redact = redact
         if let clock { parts.clock = clock }
+        if let events { parts.received = { try? events.tally(ofType: "plugin.\($0)", since: $1) } }
         mounting = PluginMounting(parts)
         if started { await mounting.start() }
     }

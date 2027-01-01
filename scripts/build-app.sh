@@ -9,7 +9,6 @@ set -euo pipefail
 CONFIG="${1:-release}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/Vela.app"
-INSTALL_PATH="/Applications/Vela.app"
 
 # 统一签名在 .kit/sign.sh:没有有效证书就停,不悄悄换别的身份签(身份一变,系统授权全部作废)
 [ -z "${VELA_IDENTITY:-}" ] || export KIT_SIGN_IDENTITY="$VELA_IDENTITY"
@@ -90,45 +89,5 @@ sh "$ROOT/.kit/sign.sh" sign "$APP"
 
 echo "==> 验证"
 codesign -dv "$APP" 2>&1 | grep -E "Identifier|TeamIdentifier|CDHash" || true
-# 有一轮对话或任务正在跑就先等它做完:重启会把它拦腰停掉,也不会自己接着做。
-# 看最近 10 分钟写过的会话记录,最后一个轮标记是「开轮」的就是在跑。最多等 10 分钟,到点照常重启
-turn_running() {
-  local log
-  for log in "$HOME"/.vela/sessions/*.jsonl(Nmm-10); do
-    # 记录里的斜杠可能写成 \/
-    [[ "$(grep -oE '"type":"turn[\]?/(start|end)"' "$log" | tail -1)" == *start* ]] && return 0
-  done
-  return 1
-}
-waited=0
-while pgrep -x Vela >/dev/null && turn_running; do
-  if [ "$waited" -ge 600 ]; then
-    echo "等到上限了(10 分钟),停在:Vela 还有一轮没做完。照常重启,这一轮会停下"
-    break
-  fi
-  [ "$waited" -gt 0 ] || echo "==> Vela 正在做事,等它做完再重启(最多 10 分钟)"
-  sleep 5
-  waited=$((waited + 5))
-done
-
-echo "==> 退出正在运行的 Vela"
-osascript -e 'tell application id "com.gaozimeng.vela" to quit' 2>/dev/null || true
-# 等它自己退完:退出时要先收掉还在跑的脚本命令(不理终止信号的满 1 秒才强杀)、写完记忆。
-# 最多等 8 秒,到点还在就强行结束
-waited=0
-while pgrep -x Vela >/dev/null && [ "$waited" -lt 40 ]; do
-  sleep 0.2
-  waited=$((waited + 1))
-done
-if pgrep -x Vela >/dev/null; then
-  echo "等了 8 秒 Vela 还没退完,强行结束"
-  pkill -x Vela 2>/dev/null || true
-fi
-
-echo "==> 安装到 $INSTALL_PATH"
-rm -rf "$INSTALL_PATH"
-cp -R "$APP" "$INSTALL_PATH"
-
-echo "==> 启动"
-open "$INSTALL_PATH"
-echo "完成: $INSTALL_PATH(换签名身份后首次启动要重新授权一遍,钥匙串也会再问一次;此后重新构建不再丢)"
+# 装上并重启;Vela 正在做事时不打断,后台等它做完再换
+"$ROOT/scripts/install-app.sh" "$APP"

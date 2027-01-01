@@ -16,7 +16,7 @@
    - 先过 SwiftLint 与 SwiftFormat:查分支改过的 `.swift`(改了某个工具的配置,它就查全部),不过或没装(`brew install swiftlint swiftformat`)就中止;分支里还没有对应配置文件时跳过那个工具,先合 develop。动过 `android/`(文档除外)再全量跑 `spotlessCheck` 与 `:app:lintDebug`(Android Lint 只有错误会拦,警告不拦;要编译,首次约三分钟);缺 JDK 17 或 Android SDK 就中止
    - 测试门禁按改动路径分流(规则在 `.githooks/change-plan.sh` 文件头):只动了文档与开发配置(`docs/`、`*.md` 但不含 `DESIGN.md`、`.claude/`、`.githooks/` 等)跳过门禁;动了 `android/` 跑 `./gradlew :app:testDebugUnitTest`;动了 `proto/` 或 Android 的令牌文件 `DesignTokens.kt` 两项都跑;其余一切跑 Swift 测试——只跑改动牵连到的那些(`git feat-test`,2026-12-24 用户定;怎么挑见 `.githooks/affected-tests.py` 文件头,找不准就全部跑并说明原因)。先 Swift 后 gradle,任一项不过不合并。分支里没有 `android/gradlew` 而 develop 上已有时中止,先把 develop 合进分支;两边都没有才跳过 gradle
    - 自动 stash/恢复主检出脏改动 → `merge --no-ff` 进 develop → 结束残留进程、删依赖与构建产物 → 拆 worktree、删分支
-   - post-merge 钩子识别集成合并 → 自动 `scripts/build-app.sh`(构建 + 苹果开发证书签名 + 装 /Applications + 重启);这次合并的改动全在 `android/` 下时不构建(Android 不自动装机,手动 `adb install -r`);只改了上面跳门禁的那类路径(文档与开发配置,不进安装包),合并时带 `VELA_HOOK_DEBUG=1`,不构建也不重启
+   - post-merge 钩子识别集成合并 → 自动 `scripts/build-app.sh`(构建 + 苹果开发证书签名 + 装 /Applications + 重启;Vela 有一轮没做完时不打断,`scripts/install-app.sh` 在后台等它做完再换,最多 6 小时);这次合并的改动全在 `android/` 下时不构建(Android 不自动装机,手动 `adb install -r`);只改了上面跳门禁的那类路径(文档与开发配置,不进安装包),合并时带 `VELA_HOOK_DEBUG=1`,不构建也不重启
    - 最后自动 `git push origin develop`(2026-12-19 用户定):先 fetch、列出要推的提交,落后于远端就不推。别的会话并行合进来的会一起推上去,汇报里照实写
 
 装依赖、拉取、测试、构建、推送都有时间上限(`.githooks/limits.sh`),到上限按失败处理并说明停在哪。

@@ -26,6 +26,18 @@ struct SecretRedactorTests {
         #expect(SecretRedactor.redact("配置里写着 \(secret) 记得换掉") == "配置里写着 \(Self.mark) 记得换掉")
     }
 
+    /// 插件清单里的 `${user_config.…}` 换成引用后,agent 当成密钥早就存好了,两天没去要(2027-01-01)
+    @Test("整个值只是 ${名字} 的是占位文字,不是密钥;带默认值的、后面还接着字的照抹", arguments: [
+        (#""GMAIL_CLIENT_SECRET": "${user_config.client_secret}","#, #""GMAIL_CLIENT_SECRET": "${user_config.client_secret}","#),
+        ("SLACK_APP_TOKEN=${SLACK_APP_TOKEN}", "SLACK_APP_TOKEN=${SLACK_APP_TOKEN}"),
+        (#"{"app_token":"${keychain}"}"#, #"{"app_token":"${keychain}"}"#),
+        ("DB_PASSWORD=${DB_PASSWORD:-hunter22abc}", "DB_PASSWORD=\(mark)"),
+        ("DB_PASSWORD=${SALT}hunter22abc", "DB_PASSWORD=\(mark)"),
+    ])
+    func variableReferences(_ text: String, _ expected: String) {
+        #expect(SecretRedactor.redact(text) == expected)
+    }
+
     /// 键名、网址、中文说法:只换值,其余照留
     @Test("键值、网址、中文说法只换值", arguments: [
         ("DB_PASSWORD=Sup3rS3cret!", "DB_PASSWORD=\(mark)"),

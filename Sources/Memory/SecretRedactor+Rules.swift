@@ -204,10 +204,17 @@ extension SecretRedactor {
                                          "optional", "invalid", "expired", "empty", "unset", "unknown", "redacted", "hidden",
                                          "enabled", "disabled"]
 
-    /// 键值里的值像不像密钥:至少 4 个字;不是 true/false/null/missing/required 这类;不是不到 8 位的纯数字;不是已经抹过的占位符
+    /// 整个值只是 `${名字}`(${keychain}、${user_config.token}、${GITHUB_TOKEN}):写的是去哪取,不是值本身。
+    /// 带默认值的 `${名字:-…}`、后面还接着字的不算,里面可能有真值。按行取值的规则会把行尾的引号、逗号、括号一起取来,不算接着字
+    private static func isVariableReference(_ value: String) -> Bool {
+        value.wholeMatch(of: /["']?\$\{[A-Za-z_][A-Za-z0-9_.]*\}["',;\]} \t]*/) != nil
+    }
+
+    /// 键值里的值像不像密钥:至少 4 个字;不是 true/false/null/missing/required 这类;不是不到 8 位的纯数字;
+    /// 不是已经抹过的占位符;不是 `${名字}`
     static func isSecretValue(_ raw: String) -> Bool {
         let value = raw.trimmingCharacters(in: .whitespaces)
-        guard value.count >= 4, !value.hasPrefix(placeholder) else { return false }
+        guard value.count >= 4, !value.hasPrefix(placeholder), !isVariableReference(value) else { return false }
         guard !notValues.contains(value.lowercased()) else { return false }
         return !(value.count < 8 && value.allSatisfy(\.isASCIIDigitCharacter))
     }

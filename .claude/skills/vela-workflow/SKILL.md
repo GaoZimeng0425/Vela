@@ -14,7 +14,7 @@ description: Vela 的开发工作流:开分支、提交、跑测试、合并部�
 2. 读完相关代码再改;改完自己把 diff 读一遍。
 3. 跑测试:照 `AGENTS.md`「跑测试按次算」。盯自己那几条用 `swift test --filter <正则>`;想先看门禁会挑哪些用 `git feat-test --list`(要编译,算重活)。
 4. 在 worktree 里提交(主检出直提会被 pre-commit 拦)。pre-commit 用 SwiftLint 与 SwiftFormat 查暂存的 `.swift`(规则 `.swiftlint.yml`、`.swiftformat`,格式不过跑提示的修复命令再 `git add`),暂存了 `android/` 的 Kotlin 时用工程自带的 Spotless 查。
-5. 回主检出 `git feat-done <name>`:要求 worktree 干净 → lint 与格式检查 → 测试门禁 → `merge --no-ff` → 清理、拆 worktree → 推送 develop。合并进 develop 触发 `post-merge` 自动 `scripts/build-app.sh`(构建 + 苹果开发证书签名 + 装 /Applications + 重启)。
+5. 回主检出 `git feat-done <name>`:要求 worktree 干净 → lint 与格式检查 → 测试门禁 → `merge --no-ff` → 清理、拆 worktree → 推送 develop。合并进 develop 触发 `post-merge` 自动 `scripts/build-app.sh`(构建 + 苹果开发证书签名 + 装 /Applications + 重启)。Vela 有一轮没做完时不打断:新版放在 `.build/install/`,后台等它做完再换,最多 6 小时(记录在同目录的 `waiter.log`)。
 
 做完推送(2026-12-19 用户定,不用问):`git feat-done` 合并完自动 `git push origin develop`,只推 develop、不动 `main`;它会先列出要推的提交——别的会话并行合进来的会一起推上去,数字和先前汇报对不上就照实写。没推成(落后、超时、被拒)按输出的提示处理。
 

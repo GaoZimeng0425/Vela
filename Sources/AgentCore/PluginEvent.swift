@@ -1,10 +1,11 @@
 import Foundation
 
-/// agent 同插件打交道的两个工具(ADR-0045):发事件、查能发哪些。插件收发走 EventHub,不是每个动作一个工具
+/// agent 同插件打交道的工具(ADR-0045):发事件、查能发哪些、查插件通没通。插件收发走 EventHub,不是每个动作一个工具
 public enum EventTools {
     public static let send = "send_event"
     public static let list = "list_events"
-    public static let all: Set<String> = [send, list]
+    public static let status = "plugin_status"
+    public static let all: Set<String> = [send, list, status]
 }
 
 /// 要发给插件的一件事,写作「<插件>.<动作>」。门控、发送、显示读同一份写法;写得不对的一概认不出

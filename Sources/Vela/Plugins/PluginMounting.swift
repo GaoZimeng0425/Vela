@@ -15,6 +15,8 @@ actor PluginMounting {
         let home: URL
         let environment: @Sendable () async -> [String: String]
         let deliver: @Sendable (SourceEvent) async -> IntakeOutcome
+        /// 这个插件送来过的消息:最近一件、某时刻之后几件;读不出为 nil
+        var received: @Sendable (String, Date) async -> EventTally? = { _, _ in nil }
         let watch: @Sendable (String) -> Void
         let unwatch: @Sendable (String) -> Void
         /// 敏感参数存在这里(钥匙串)
@@ -74,7 +76,7 @@ actor PluginMounting {
     private let leftovers: PluginLeftovers
     private nonisolated let ledger: PluginActionLedger
     nonisolated let shared: Shared
-    private var plans: [String: PluginPlan] = [:]
+    private(set) var plans: [String: PluginPlan] = [:]
     private var listening: Task<(source: PluginEventSource, port: UInt16), Error>?
     private var tail: Task<Void, Never>?
     /// agent 配置改过之后走一次重新加载(组装根给)
@@ -176,20 +178,23 @@ actor PluginMounting {
 
     // MARK: - 动作
 
-    /// 这个 agent 的工具目录:挂了插件的,接上发事件、查事件两个工具。`handle`:它此刻的产出句柄
+    /// 这个 agent 的工具目录:查插件状态的;挂了插件的,再接上发事件、查事件两个工具。`handle`:它此刻的产出句柄
     nonisolated func tools(for profile: AgentProfile, local: any ToolExecuting, caller: PluginCaller,
                            handle: @escaping @MainActor @Sendable () -> EmitHandle?,
                            asked: @escaping @MainActor @Sendable (String, Bool) -> Void = { _, _ in }) -> any ToolExecuting {
         let names = profile.plugins
-        guard !names.isEmpty else { return local }
+        // 工具名单对这几个同样生效(和 MCP 工具一样);干活 Agent 的挂在运行器那层名单之外,这里自己过一遍
+        let listed = { (tools: any ToolExecuting) -> any ToolExecuting in
+            profile.toolNames.map { AllowlistedTools(inner: tools, names: $0) } ?? tools
+        }
+        let status = listed(statusTool(for: profile))
+        guard !names.isEmpty else { return CombinedTools([status, local]) }
         let shared = shared
         let plugins = PluginEventTools(
             caller: caller, present: { shared.board.withLock { board in names.contains { board.installed.contains($0) } } },
             actions: offered(to: names), ledger: ledger, handle: handle, permissions: parts.permissions, asked: asked)
-        // 工具名单对这两个同样生效(和 MCP 工具一样);干活 Agent 的挂在运行器那层名单之外,这里自己过一遍
-        let listed: any ToolExecuting = profile.toolNames.map { AllowlistedTools(inner: plugins, names: $0) } ?? plugins
         // 排前面:CombinedTools 把没挂上的 mcp__ 名字交给最后一份
-        return CombinedTools([listed, local])
+        return CombinedTools([status, listed(plugins), local])
     }
 
     /// 做成了、还没告诉过这个 agent 的那几行
