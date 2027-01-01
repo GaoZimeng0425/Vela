@@ -15,7 +15,8 @@
 | 长命令放后台:真机上模型会不会照工具说明用 | ADR-0039 |
 | 审批卡只能按掉、问卡 | ADR-0060、0063 |
 | 预热冷 / 热启动实测 | 提交 188227b |
-| 外部 agent:真派一件给 opencode,看步骤、审批卡、中途捎话、停止、接着做;`claude-code` 要先装 `claude-agent-acp`,一次没跑过 | ADR-0072 |
+| 外部 agent:opencode 已用真模型跑通,任务卡与审批卡的界面没在真机上看过;`claude-code` 的适配器已装,一次没跑过 | ADR-0072 |
+| Jira 插件:填好 token 后先验 ADR-0067「没验证的」五条,再合进 `vela-plugins` 的 main | ADR-0067 |
 
 ## 还开着的
 

@@ -79,7 +79,7 @@ struct ExternalAgentRunnerTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let peer = try Peer(prompt: """
         text 先看看
-        update '{"sessionUpdate":"tool_call","toolCallId":"c1","title":"bash","kind":"execute","status":"pending","rawInput":{}}'
+        update '{"sessionUpdate":"tool_call","toolCallId":"c1","title":"bash","kind":"execute","status":"pending","rawInput":{"cwd":"/"}}'
         ask '\(Self.command)'
         """, others: #"""
         *'"optionId":"yes"'*)
