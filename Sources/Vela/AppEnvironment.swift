@@ -156,7 +156,7 @@ final class AppEnvironment: ObservableObject {
             speak: { [speech] text in Task { await speech.speak(text) } }, // 「朗读这条」(ADR-0059 第三批)
             fork: { [commands] seq in Task { await commands.fork(afterReply: seq) } }, // 「从这里另开一条对话」(第四批)
             todoCapsule: todoCapsule, scheduleCapsule: scheduleCapsule, memoryCapsule: memoryPanel,
-            usageToday: UsageTodayOffer(open: { Self.settingsOpener.open(at: .usage) }, rows: { [weak self] in await self?.recountUsage() ?? [] }),
+            usageToday: UsageTodayOffer { [weak self] in await self?.recountUsage() ?? [] },
             planQuota: planQuota
         ) { [weak self] text, attachments, pointed in
             self?.sendTyped(text, attachments: attachments, pointed: pointed)
@@ -978,7 +978,7 @@ final class AppEnvironment: ObservableObject {
         }
     }
 
-    /// 「用量」页:从会话记录重算每日账,交回算完的
+    /// 「用量」页与对话窗口顶栏:从会话记录重算每日账,交回算完的
     func recountUsage() async -> [UsageRow] {
         await usageDays.recount(from: sessions)
         return await usageDays.rows()

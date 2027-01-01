@@ -82,7 +82,9 @@ struct PlanQuotaText: Equatable {
 /// 挤不下时换短写法,再去掉条,再不行就不出
 struct PlanQuotaButton: View {
     let monitor: PlanQuotaMonitor
-    @Binding var isOpen: Bool
+    @Binding var open: HeaderDetail?
+
+    private var isOpen: Bool { open == .quota }
 
     var body: some View {
         if let reading = monitor.reading {
@@ -94,14 +96,14 @@ struct PlanQuotaButton: View {
                 Color.clear.frame(width: 0, height: 0)
             }
             // 开着时把这一粒的位置报上去:明细按它摆
-            .anchorPreference(key: PlanQuotaAnchorKey.self, value: .bounds) { isOpen ? $0 : nil }
+            .anchorPreference(key: HeaderDetailAnchorKey.self, value: .bounds) { isOpen ? $0 : nil }
         }
     }
 
     private func button(_ pieces: [PlanQuotaText.Piece], _ text: PlanQuotaText, inset: CGFloat = DesignTokens.Spacing.sm) -> some View {
         Button {
-            isOpen.toggle()
-            if isOpen { Task { await monitor.refresh() } }
+            if !isOpen { Task { await monitor.refresh() } }
+            open = HeaderDetail.toggled(open, .quota)
         } label: {
             HStack(spacing: DesignTokens.Spacing.md) {
                 ForEach(pieces, id: \.text) { piece in
@@ -160,30 +162,5 @@ struct PlanQuotaDetailCard: View {
         .contentShape(RaisedGlassCard.shape)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("套餐额度明细")
-    }
-}
-
-/// 把明细挂到对话窗口内容上:开着才有这一层;「还有多久」每分钟走一格
-struct PlanQuotaDetailHookup: ViewModifier {
-    let monitor: PlanQuotaMonitor?
-    @Binding var isOpen: Bool
-
-    func body(content: Content) -> some View {
-        content.overlayPreferenceValue(PlanQuotaAnchorKey.self) { anchor in
-            if isOpen, let anchor, let reading = monitor?.reading {
-                ChatDetailLayer(anchor: anchor, close: { isOpen = false }, card: {
-                    TimelineView(.everyMinute) { _ in PlanQuotaDetailCard(text: PlanQuotaText(reading, now: Date())) }
-                })
-            }
-        }
-    }
-}
-
-/// 点开着的那一粒在窗口里的位置
-private struct PlanQuotaAnchorKey: PreferenceKey {
-    static var defaultValue: Anchor<CGRect>? { nil }
-
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        value = nextValue() ?? value
     }
 }

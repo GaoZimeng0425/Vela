@@ -18,6 +18,7 @@ struct UsageSettingsPage: View {
     }
 }
 
+/// 用量的全部内容:设置「用量」页与对话窗口顶栏点开的那张是同一份
 struct UsageForm: View {
     /// nil = 还没读出来
     let rows: [UsageRow]?
@@ -47,6 +48,7 @@ struct UsageForm: View {
             }
         }
         .formStyle(.grouped)
+        .frame(minHeight: 180) // 空着时也放得下那张卡
         .overlay {
             if rows?.isEmpty == true {
                 EmptyStateCard(icon: SettingsPage.usage.symbol, text: "还没有用量").padding(DesignTokens.Spacing.xl)
@@ -55,18 +57,36 @@ struct UsageForm: View {
     }
 }
 
-/// 四个数:今日、这一段合计、日均、缓存命中
+/// 四个数:今日、这一段合计、日均、缓存命中。一行放不下排成两行
 private struct UsageCards: View {
     let figures: UsageFigures
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: DesignTokens.Spacing.md) {
+                sums
+                rates
+            }
+            VStack(spacing: DesignTokens.Spacing.md) {
+                HStack(alignment: .top, spacing: DesignTokens.Spacing.md) { sums }
+                HStack(alignment: .top, spacing: DesignTokens.Spacing.md) { rates }
+            }
+        }
+    }
+
+    private var sums: some View {
         let span = figures.days.count
-        HStack(alignment: .top, spacing: DesignTokens.Spacing.md) {
+        return Group {
             card("今日", TokenCount.short(figures.today), UsageText.change(figures.todayChange, than: "昨日"))
                 .help("今天还没过完:按已过的时间折算成全天再和昨天比,不足 6 小时按 6 小时算。大数字是实际用量")
             card("\(span) 天合计", TokenCount.short(figures.tally.total),
                  UsageText.change(figures.totalChange, than: span == 7 ? "上周" : "上月"))
                 .help("和再往前的 \(span) 天比")
+        }
+    }
+
+    private var rates: some View {
+        Group {
             card("日均", TokenCount.short(figures.average), Text("峰值 \(TokenCount.short(figures.peak))/天"))
             card("缓存命中", UsageText.percent(figures.tally.cachedFraction), Text("占输入的比例"))
         }
