@@ -151,6 +151,25 @@ struct ExternalAgentRunnerTests {
         #expect(await TestWaits.untilOnMain { kill(gone, 0) != 0 })
     }
 
+    @Test("停下之后才来问的:自动放行档也不放行")
+    func asksAfterStop() async throws {
+        let (sessions, root) = try tempSessions("acp")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let peer = try Peer(prompt: "touch ready", others: """
+        *'"method":"session/cancel"'*) ask '\(Self.command)' ;;
+        *'"id":900'*) end cancelled ;;
+        """)
+        let permissions = PermissionState()
+        permissions.setMode(.autoApprove)
+        let worker = runner(sessions, permissions: permissions)
+        let run = Task { await worker.run(task(peer), notices: []) { _ in } }
+        let ready = peer.folder.appendingPathComponent("ready").path
+        #expect(await TestWaits.untilOnMain { FileManager.default.fileExists(atPath: ready) })
+        run.cancel()
+        #expect(try await finish(run).outcome == .failed(.stopped, detail: nil))
+        #expect(peer.received.contains(#""outcome":"cancelled""#) && !peer.received.contains(#""optionId":"yes""#))
+    }
+
     @Test("接着做:打开它原来那场,只说捎来的话")
     func resumes() async throws {
         let (sessions, root) = try tempSessions("acp")
@@ -219,6 +238,17 @@ struct ExternalAgentRunnerTests {
             #"{"toolCallId":"1","kind":"other","title":"github_create_issue"}"#,
         ] {
             #expect(try asks(json, .autoApprove, always: false), "\(json)")
+        }
+    }
+
+    @Test("自动放行档:改 Vela 的配置、shell 启动文件这类受保护的,在干活目录里也照问")
+    func protectedFiles() throws {
+        let gate = ExternalGate(agent: "opencode", folder: FileManager.default.homeDirectoryForCurrentUser.path, mode: .autoApprove)
+        for path in [".vela/mcp.json", ".vela/Always-Allow.json", ".vela/plugins/x/plugin.json", ".zshrc", "Library/LaunchAgents/a.plist"] {
+            let json = JSONValue.object(["toolCallId": .string("1"), "kind": .string("edit"),
+                                         "locations": .array([.object(["path": .string(path)])])])
+            let call = try #require(ACPToolCall(json))
+            guard case .ask(_, false) = gate.verdict(on: call) else { Issue.record("没问:\(path)"); continue }
         }
     }
 

@@ -39,6 +39,8 @@ public final class ACPConnection: Sendable {
         var lastID = 0
         var waiting: [Int: CheckedContinuation<JSONValue, any Error>] = [:]
         var failure: ACPError?
+        /// 叫停过:之后才来问的一律按取消回
+        var isInterrupted = false
         var session: String?
         /// 在等用户点的那些放行
         var asking: [UUID: Task<Void, Never>] = [:]
@@ -60,7 +62,13 @@ public final class ACPConnection: Sendable {
         let process = StdioServerProcess()
         let (lines, feed) = AsyncStream.makeStream(of: String.self)
         let endpoints = try process.start(command: launch.command, arguments: launch.arguments, environment: launch.environment,
-                                          currentDirectory: launch.folder, onExit: { _ in })
+                                          currentDirectory: launch.folder, onExit: { _ in
+                                              // 它起的后台进程可能还握着输出那一头,等不到读完:给剩下的一秒,就当读完了
+                                              Task {
+                                                  try? await Task.sleep(for: .seconds(1))
+                                                  feed.finish()
+                                              }
+                                          })
         self.process = process
         self.handlers = handlers
         input = endpoints.input
@@ -111,7 +119,10 @@ public final class ACPConnection: Sendable {
 
     /// 停下正在跑的这一轮:挂着的放行按取消回,给它 `grace` 自己收尾,到点还没完就连进程一起收掉
     public func interrupt(grace: Duration) {
-        let (session, asking) = state.withLock { ($0.session, $0.asking) }
+        let (session, asking) = state.withLock { state in
+            state.isInterrupted = true
+            return (state.session, state.asking)
+        }
         asking.values.forEach { $0.cancel() }
         if let session { send(["method": .string("session/cancel"), "params": .object(["sessionId": .string(session)])]) }
         Task {
@@ -181,14 +192,16 @@ public final class ACPConnection: Sendable {
     /// 等用户点可能很久:另起一条等,别的消息照收
     private func ask(_ asked: ACPPermissionRequest, id: JSONValue) {
         let key = UUID()
-        state.withLock { state in
-            guard state.failure == nil else { return }
+        let isInterrupted = state.withLock { state in
+            guard state.failure == nil, !state.isInterrupted else { return state.isInterrupted }
             state.asking[key] = Task { [weak self, handlers] in
                 let choice = await handlers.permission(asked)
                 self?.send(["id": id, "result": asked.reply(choice)])
                 self?.state.withLock { $0.asking[key] = nil }
             }
+            return false
         }
+        if isInterrupted { send(["id": id, "result": asked.reply(nil)]) }
     }
 
     private func refuse(_ id: JSONValue, code: Int, _ reason: String) {

@@ -54,13 +54,17 @@ struct ExternalGate {
         return .ask(reason: question + "\n" + body, always: always)
     }
 
-    /// 动到的全在干活目录里、又没有删文件:写了哪些文件才算得出,没写就当不在
+    /// 动到的全在干活目录里、又没有删文件:写了哪些文件才算得出,没写就当不在。
+    /// 受保护的(Vela 的配置与放行清单、shell 启动文件、凭据……)与 run_script 同一张表,在目录里也不算
     private func isContained(_ call: ACPToolCall) -> Bool {
         let root = SandboxFolders.canonicalPath(of: folder)
+        let protected = SandboxFolders().never().map { $0.lowercased() }
         let inside = { (path: String) in
             let full = path.hasPrefix("/") ? path : root + "/" + path
             guard !full.split(separator: "/").contains("..") else { return false }
-            return SandboxFolders.canonicalPath(of: full).hasPrefix(root + "/")
+            let real = SandboxFolders.canonicalPath(of: full)
+            let isProtected = protected.contains { (real.lowercased() + "/").hasPrefix($0 + "/") }
+            return real.hasPrefix(root + "/") && !isProtected
         }
         return !call.paths.isEmpty && call.paths.allSatisfy(inside) && call.input?.encoded().contains("*** Delete File") != true
     }

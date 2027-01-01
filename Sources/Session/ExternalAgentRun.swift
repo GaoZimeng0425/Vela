@@ -40,6 +40,8 @@ final class ExternalAgentRun {
     private var connection: ACPConnection?
     private var canSteer = false
     private var open: [String: Step] = [:]
+    /// 已经记完的:之后再来的更新不理
+    private var done: Set<String> = []
     /// 最后一次工具调用之后说的话:一轮结束时就是结论
     private var text = ""
     /// 放行没通过的原因:有了就停下这一轮
@@ -206,6 +208,7 @@ final class ExternalAgentRun {
     }
 
     private func take(_ update: ACPToolCall) async {
+        guard !done.contains(update.id) else { return }
         let call = merge(update)
         guard call.status == .completed || call.status == .failed else { return }
         close(call.id)
@@ -234,16 +237,17 @@ final class ExternalAgentRun {
 
     /// 做完的一次调用记成完整的一步。做完才记:几件可能同时在做,记录里的步要一步接一步
     private func close(_ id: String, ended: Bool = false) {
-        guard let done = open.removeValue(forKey: id) else { return }
-        let call = done.call.recorded(id: callID(id))
-        let result = done.call.recordedResult(ended: ended)
+        guard let last = open.removeValue(forKey: id) else { return }
+        done.insert(id)
+        let call = last.call.recorded(id: callID(id))
+        let result = last.call.recordedResult(ended: ended)
         let arguments = call.arguments.encoded()
-        record(text: done.lead, calls: [ToolCallBlock(id: call.id, name: call.name, arguments: arguments)]) { step in
+        record(text: last.lead, calls: [ToolCallBlock(id: call.id, name: call.name, arguments: arguments)]) { step in
             put(.toolCall(ToolCallData(turn: turn, step: step, callId: call.id, name: call.name, arguments: arguments)))
             put(.toolResult(ToolResultData(turn: turn, step: step, message: createToolResultMessage(
                 .init(callId: call.id, content: [.text(TextBlock(text: result.detail))], isError: !result.ok)))), surface: true)
         }
-        if !done.isAnnounced { progress(report.started(call)) }
+        if !last.isAnnounced { progress(report.started(call)) }
         progress(report.finished(call, result))
     }
 
