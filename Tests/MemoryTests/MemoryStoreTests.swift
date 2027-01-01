@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import Memory
 
-/// 记忆的存放(ADR-0024 4.9 第 1、2、4、13 条):三类的写法、读回、查重、删笔记、抹密钥。
+/// 记忆的存放(ADR-0024 4.9 第 1、2、4、13 条):三类的写法、读回、查重、抹密钥。
 @Suite("MemoryStore", .timeLimit(.minutes(5)))
 struct MemoryStoreTests {
     @Test("任务档案按月追加,读回的字段与写下的一致(时刻到秒)")
@@ -60,7 +60,7 @@ struct MemoryStoreTests {
         #expect(entry.body.contains("出处:会话记录 20261212-140310-a1b2c3 #42"))
     }
 
-    @Test("笔记照存原话与出处;删了就没了;只删笔记,编号写法不对的不碰")
+    @Test("旧笔记读得回原话与出处")
     func notes() throws {
         let store = makeStore(suffixes: ["0000a1"])
         let id = try store.saveNote(MemoryNote(text: "以后叫我老高。别用敬称", ledgerSeq: 12, inputID: "event:120", savedAt: at()))
@@ -69,11 +69,6 @@ struct MemoryStoreTests {
         #expect(entry.line == "以后叫我老高。")
         #expect(entry.body.hasSuffix("\n\n以后叫我老高。别用敬称"))
         #expect(entry.body.contains("出处:会话记录 #12(输入 event:120)"))
-        #expect(try store.deleteNote(id: "../tasks/2026-12") == false)
-        #expect(try store.deleteNote(id: "c-0000a1") == false)
-        #expect(try store.deleteNote(id: id))
-        #expect(store.entry(id: id) == nil)
-        #expect(try store.deleteNote(id: id) == false)
     }
 
     @Test("三类都抹密钥,其余逐字照存;一行说明取自抹过的文本")
@@ -149,7 +144,7 @@ struct MemoryStoreTests {
         #expect(text.components(separatedBy: "## t-000000000007").count == 2)
     }
 
-    @Test("CRLF 换行、编辑器去掉行尾空白之后照样读全;查重与删除有效")
+    @Test("CRLF 换行、编辑器去掉行尾空白之后照样读全;查重有效")
     func toleratesEditorRewrites() throws {
         let store = makeStore(suffixes: ["0000f1"])
         let archive = TaskArchive(taskID: "t-000000000008", kind: "files", instruction: "第一段\n\n第二段", outcome: .completed,
@@ -168,8 +163,7 @@ struct MemoryStoreTests {
         #expect(store.taskArchive(taskID: archive.taskID) == archive)
         #expect(try store.archiveTask(archive) == .alreadyArchived(id: archive.taskID))
         #expect(store.entry(id: id)?.line == "记住这件事")
-        #expect(try store.deleteNote(id: id))
-        #expect(store.entries().map(\.id) == [archive.taskID])
+        #expect(Set(store.entries().map(\.id)) == [archive.taskID, id])
     }
 
     @Test("同一任务号出现几节(写到一半又重写):取最后一节写全的")

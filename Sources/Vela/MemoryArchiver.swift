@@ -204,12 +204,20 @@ final class MemoryArchiver: Sendable {
     }
 }
 
-/// 请求尾部现画的记忆目录(ADR-0024 4.9 第 10 条):每条一行——编号、日期、一行说明,不带正文。每步现读一遍记忆
-/// (按文件修改时间缓存解析),新写的档案、笔记下一步就在目录里
+/// 请求尾部现画的记忆:长期记忆整份(ADR-0068 第 2 条),后面是记忆目录(ADR-0024 4.9 第 10 条)——每条一行,编号、日期、
+/// 一行说明,不带正文。每步现读一遍,新写的档案、改过的长期记忆下一步就在里面
 struct MemoryCatalogContext: RuntimeContextProviding {
     let store: MemoryStore
+    var longTerm: LongTermMemory?
 
     func render() async -> String {
-        store.catalog().render()
+        [longTerm?.render() ?? "", store.catalog().render()].filter { !$0.isEmpty }.joined(separator: "\n")
     }
+}
+
+/// 干活 Agent 只读地带上 `USER.md`(ADR-0068 第 5 条)
+struct UserProfileContext: RuntimeContextProviding {
+    let longTerm: LongTermMemory
+
+    func render() async -> String { longTerm.render([.user]) }
 }

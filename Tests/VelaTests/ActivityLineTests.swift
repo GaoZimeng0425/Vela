@@ -55,7 +55,7 @@ struct ActivityLineTests {
     @Test("图标是工具自己的,在跑时也不换;每个认得的工具都有,系统里真有这个符号")
     func symbols() {
         let tools = ["run_script", "wait_script", "stop_script", "look", "read_image", "list_apps", "open_app", "quit_app", "find_control", "click",
-                     "type_text", "press_key", "scroll", "run_shortcut", "dispatch_task", "stop_task", "search_history", "save_note", "load_skill"]
+                     "type_text", "press_key", "scroll", "run_shortcut", "dispatch_task", "stop_task", "search_history", "edit_memory", "load_skill"]
         for tool in tools {
             let symbol = text(tool, "", .running).symbol
             #expect(symbol == text(tool, "", .ok).symbol && symbol != text("没见过的", "", .ok).symbol, "\(tool)")

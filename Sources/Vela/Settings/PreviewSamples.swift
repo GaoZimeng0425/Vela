@@ -154,7 +154,7 @@ final class PreviewSamples: ObservableObject {
         try reply("a1", [
             .toolCall(ToolCallBlock(id: "c1", name: MainAgentTools.searchToolName, arguments: #"{"query": "上周会议的结论"}"#)),
             .toolCall(ToolCallBlock(id: "c2", name: MainAgentTools.stopToolName, arguments: #"{"task_id": "整理截图"}"#)),
-            .toolCall(ToolCallBlock(id: "c3", name: MainAgentTools.saveToolName, arguments: #"{"text": "先修稳定性,再加新功能"}"#)),
+            .toolCall(ToolCallBlock(id: "c3", name: MainAgentTools.memoryToolName, arguments: #"{"line": "先修稳定性,再加新功能"}"#)),
         ])
         try result("c1", "找到 3 条")
         try result("c2", "这件已经做完了", failed: true)

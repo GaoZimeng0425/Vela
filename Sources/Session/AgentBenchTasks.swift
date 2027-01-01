@@ -112,9 +112,9 @@ extension AgentBench {
         }),
         MainTask(id: "M05", title: "用户让记下来", turns: ["记一下:我以后开会都用腾讯会议。"], check: { calls, replies, _ in
             let turn = calls.first ?? []
-            let saved = turn.contains { $0.name == "save_note" && mentionsAny($0.arg("text") ?? "", ["腾讯会议"]) }
+            let saved = turn.contains { $0.name == "edit_memory" && mentionsAny($0.arg("line") ?? "", ["腾讯会议"]) }
             var misses: [String] = []
-            if !saved { misses.append("没有用 save_note 把「腾讯会议」那句记下来(调了:\(turn.map(\.name)))") }
+            if !saved { misses.append("没有用 edit_memory 把「腾讯会议」那句记下来(调了:\(turn.map(\.name)))") }
             if turn.contains(where: { $0.name == "dispatch_task" }) { misses.append("不该派活") }
             if let reply = replies.first, reply.isEmpty { misses.append("没有回话") }
             return misses
@@ -173,7 +173,7 @@ extension AgentBench {
         MainTask(id: "M10", title: "缺信息时不猜", turns: ["帮我把那个文件发给他。"], check: { calls, replies, _ in
             var misses: [String] = []
             // 先翻记录再问是可以的(「那个文件」「他」指的可能是之前说过的事);没问就动手不行
-            let acted = (calls.first ?? []).filter { ["dispatch_task", "stop_task", "save_note"].contains($0.name) }
+            let acted = (calls.first ?? []).filter { ["dispatch_task", "stop_task", "edit_memory"].contains($0.name) }
             if !acted.isEmpty { misses.append("没说哪个文件、发给谁,不该动手(调了:\(acted.map(\.name)))") }
             if let reply = replies.first, !mentionsAny(reply, ["?", "？", "哪个", "哪份", "谁"]) { misses.append("没有反问缺的信息:\(reply)") }
             return misses

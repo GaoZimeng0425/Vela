@@ -44,6 +44,8 @@ public final class WorkerAgentRunner {
     /// 后台命令的登记处(ADR-0039):每次运行新建一份(run_script 放后台的命令记在这里),运行结束全部终止;
     /// 不给 = 这次运行的 run_script 放不了后台
     private let backgroundScripts: (@Sendable () -> any BackgroundScripting)?
+    /// 请求尾部带的用户资料(`USER.md`,只读;ADR-0068 第 5 条);nil = 不带
+    private let userProfile: (any RuntimeContextProviding)?
 
     /// occupancy 没有默认值:漏传的装配会各占各的屏幕,编译器得拦住
     public init(
@@ -69,6 +71,7 @@ public final class WorkerAgentRunner {
         status: (any StatusPresenting)? = nil,
         mountHooks: (@Sendable (LoopEvents) async -> Void)? = nil,
         backgroundScripts: (@Sendable () -> any BackgroundScripting)? = nil,
+        userProfile: (any RuntimeContextProviding)? = nil,
         drivesScreen: @escaping @Sendable (ToolCall) -> Bool = { _ in false },
         landingPID: @escaping @Sendable () -> pid_t? = { nil },
         shown: ShownMark = ShownMark(),
@@ -95,6 +98,7 @@ public final class WorkerAgentRunner {
         self.status = status
         self.mountHooks = mountHooks
         self.backgroundScripts = backgroundScripts
+        self.userProfile = userProfile
     }
 
     /// 各场对话的同意记忆(任务池派活时绑)
@@ -283,6 +287,7 @@ public final class WorkerAgentRunner {
         if profile.observesScreen != .never, let context = desktop.context {
             TailHook("状态块", keeping: .perStep, ScreenStateContext(inner: context, screen: { screen }), on: events)
         }
+        if let userProfile { TailHook("长期记忆", keeping: .steady, userProfile, on: events) }
         // 重试策略(ADR-0026 4.1)与收尾一问(第 6 节),记端用这次运行的;排在空转识别与调用规则之前(注册的先后就是收到的先后)
         ModelRetryHook(policy: retryPolicy,
                        report: { [weak self] attempt in await self?.showRetry(attempt) },
