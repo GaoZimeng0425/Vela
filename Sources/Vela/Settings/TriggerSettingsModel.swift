@@ -60,7 +60,7 @@ final class TriggerSettingsModel: ObservableObject {
     func secret(of webhook: WebhookTrigger) -> Result<String, ConfigFileSaveError> {
         do {
             guard let secret = try triggers.secret(of: webhook) else {
-                return .failure(.unwritable("钥匙串里没有「\(webhook.title ?? webhook.name)」的密钥,点「编辑」重新填一次"))
+                return .failure(.unwritable("钥匙串里没有「\(webhook.title ?? webhook.name)」的密钥,点「编辑…」重新填一次"))
             }
             return .success(secret)
         } catch {

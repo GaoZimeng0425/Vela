@@ -184,8 +184,8 @@ struct SettingsRow<Extra: View>: View {
             }
             Spacer(minLength: DesignTokens.Spacing.sm)
             extra()
-            if let edit { Button("编辑", action: edit).controlSize(.small) }
-            if let remove { Button("删除", role: .destructive, action: remove).controlSize(.small) }
+            if let edit { Button("编辑…", action: edit).controlSize(.small).accessibilityLabel("编辑「\(title)」") }
+            if let remove { Button("删除…", role: .destructive, action: remove).controlSize(.small).accessibilityLabel("删除「\(title)」") }
         }
     }
 }

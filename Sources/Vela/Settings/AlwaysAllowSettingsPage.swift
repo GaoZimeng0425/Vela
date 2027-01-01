@@ -2,7 +2,7 @@ import AgentCore
 import StatusSurface
 import SwiftUI
 
-/// 「始终允许」页(ADR-0025):清单逐条撤销、全部撤销,顺带说明权限档在哪切、管到哪。
+/// 「始终允许」页(ADR-0025):清单逐条移除、全部移除,顺带说明权限档在哪切、管到哪。
 /// 这里只读不添:规则只能从审批卡上点「始终允许」进来(对着那一次动作点,看得到范围)。
 struct AlwaysAllowSettingsPage: View {
     @EnvironmentObject private var env: AppEnvironment
@@ -34,7 +34,7 @@ extension ConversationApprovals.Entry {
     var title: String { allowed ? scope : "不让用前台" }
 }
 
-/// 这场对话里记下的:每行一条,带撤销
+/// 这场对话里记下的:每行一条,带移除
 struct ConversationSection: View {
     @ObservedObject var options: PermissionOptions
 
@@ -52,13 +52,13 @@ struct ConversationSection: View {
                     Text(entry.title)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: DesignTokens.Spacing.sm)
-                    Button("撤销") { options.forgetInConversation(entry.key) }
+                    Button("移除") { options.forgetInConversation(entry.key) }
                         .controlSize(.small)
-                        .help("撤销后,这类动作下一次照旧问")
+                        .help("移除后,这类动作下一次照旧问")
                 }
             }
             if !options.conversationEntries.isEmpty {
-                Button("全部撤销", role: .destructive) { options.forgetConversation() }
+                RemoveAllButton(message: "这些动作在这场对话里下一次照旧问。") { options.forgetConversation() }
             }
         } header: {
             Text("这场对话里")
@@ -68,7 +68,7 @@ struct ConversationSection: View {
     }
 }
 
-/// 清单:每行一条,带撤销
+/// 清单:每行一条,带移除
 private struct RulesSection: View {
     @ObservedObject var options: PermissionOptions
 
@@ -90,20 +90,36 @@ private struct RulesSection: View {
                             .textSelection(.enabled)
                     }
                     Spacer(minLength: 8)
-                    Button("撤销") { options.revoke(rule.key) }
+                    Button("移除") { options.revoke(rule.key) }
                         .controlSize(.small)
-                        .help("撤销后,这类动作下一次照旧弹审批卡")
+                        .help("移除后,这类动作下一次照旧弹审批卡")
                 }
             }
             if !options.rules.isEmpty {
-                Button("全部撤销", role: .destructive) { options.revokeAll() }
+                RemoveAllButton(message: "这 \(options.rules.count) 类动作下一次照旧弹审批卡。") { options.revokeAll() }
             }
         } header: {
             Text("始终允许的规则")
         } footer: {
             SectionFooter("在审批卡(任务卡或状态浮窗)上点「始终允许」会记在这里:以后同类动作不再问。"
-                + "撤销后这类动作下一次照旧弹审批卡。插件动作在插件设置里也能选。清单存在 ~/.vela/always-allow.json;"
+                + "移除后这类动作下一次照旧弹审批卡。插件动作在插件设置里也能选。清单存在 ~/.vela/always-allow.json;"
                 + "在 Vela 之外改过的不加载。")
         }
+    }
+}
+
+/// 「全部移除…」:找不回来,先确认
+private struct RemoveAllButton: View {
+    let message: String
+    let remove: () -> Void
+    @State private var isConfirming = false
+
+    var body: some View {
+        Button("全部移除…", role: .destructive) { isConfirming = true }
+            .confirmationDialog("全部移除?", isPresented: $isConfirming, titleVisibility: .visible) {
+                Button("全部移除", role: .destructive, action: remove)
+            } message: {
+                Text(message)
+            }
     }
 }

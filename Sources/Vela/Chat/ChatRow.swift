@@ -158,7 +158,7 @@ struct ChatRow: View {
                 if showsActions {
                     HStack(spacing: DesignTokens.Spacing.xs) {
                         CopyActionButton { copyMessage() }
-                        if showsMore { MessageMoreMenu { moreActions } }
+                        if showsMore { MoreMenu(inline: true) { moreActions } }
                     }
                 }
             }

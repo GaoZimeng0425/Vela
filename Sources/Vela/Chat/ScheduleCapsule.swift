@@ -48,7 +48,7 @@ final class ScheduleCapsuleOffer {
     }
 }
 
-/// 面板「定时」那一格(docs/design/todo-panel.md「定时」):一行一条,点行首图标暂停或继续,点这一行改,右键里删,底下一粒新建。
+/// 面板「定时」那一格(docs/design/todo-panel.md「定时」):一行一条,行尾「⋯」里编辑、暂停、删除,底下一粒添加。
 /// 表单与写文件同设置的「Webhook 与定时」页是同一套(2027-01-01 用户问「为什么定时任务不能在这个 panel 上修改」)
 struct ScheduleTabList: View {
     let offer: ScheduleCapsuleOffer
@@ -110,40 +110,30 @@ struct ScheduleTabList: View {
         .foregroundStyle(SurfaceColors.text)
     }
 
-    /// 与待办的一行同一副骨架:行首图标按钮、名字、下面一行小字
+    /// 与待办的一行同一副骨架:行首图标只说状态,名字、下面一行小字,行尾「⋯」
     private func row(_ entry: ScheduleCapsuleOffer.Entry) -> some View {
-        let pauseLabel = entry.isPaused ? "继续" : "暂停"
-        return HStack(alignment: .top, spacing: DesignTokens.Spacing.sm) {
-            Button { model.togglePause(entry.id) } label: {
-                Image(systemName: entry.isPaused ? "pause.circle" : "clock")
-                    .font(DesignTokens.Typography.iconMd)
-                    .frame(width: TodoPanelMetrics.iconButtonSize, height: TodoPanelMetrics.iconButtonSize)
-                    .contentShape(Rectangle())
+        HStack(alignment: .top, spacing: DesignTokens.Spacing.sm) {
+            Image(systemName: entry.isPaused ? "pause.circle" : "clock")
+                .font(DesignTokens.Typography.iconMd)
+                .foregroundStyle(SurfaceColors.secondaryText)
+                .frame(width: TodoPanelMetrics.iconButtonSize, height: TodoPanelMetrics.iconButtonSize)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entry.title).font(DesignTokens.Typography.body).lineLimit(1).help(entry.title)
+                Text(entry.detail).font(DesignTokens.Typography.caption).foregroundStyle(SurfaceColors.secondaryText)
             }
-            .buttonStyle(CapsuleButtonStyle())
-            .foregroundStyle(SurfaceColors.secondaryText)
-            .help(pauseLabel)
-            .accessibilityLabel("\(pauseLabel)「\(entry.title)」")
-            Button { edit(entry) } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.title).font(DesignTokens.Typography.body).lineLimit(1)
-                    Text(entry.detail).font(DesignTokens.Typography.caption).foregroundStyle(SurfaceColors.secondaryText)
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: DesignTokens.Spacing.xs)
+            MoreMenu(label: "「\(entry.title)」的更多操作") {
+                Button("编辑…") { edit(entry) }
+                Button(entry.isPaused ? "继续" : "暂停") { model.togglePause(entry.id) }
+                if entry.id != ScheduleTrigger.dreamName { // 内置的不能删
+                    Divider()
+                    Button("删除…", role: .destructive) { removal = entry }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .help("点一下改「\(entry.title)」")
         }
         .padding(.vertical, 2)
-        .contextMenu {
-            Button("编辑…") { edit(entry) }
-            Button(pauseLabel) { model.togglePause(entry.id) }
-            if entry.id != ScheduleTrigger.dreamName { // 内置的不能删
-                Divider()
-                Button("删除…", role: .destructive) { removal = entry }
-            }
-        }
     }
 
     private func edit(_ entry: ScheduleCapsuleOffer.Entry) {

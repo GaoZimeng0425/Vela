@@ -55,13 +55,13 @@ struct TodoBoardView: View {
     private static let minColumnWidth: CGFloat = 220
     private static let columnSpacing = DesignTokens.Spacing.md
     private static let boardInset = DesignTokens.Spacing.sm
-    /// 末尾「加一列」那一竖条的宽
-    private static let addWidth: CGFloat = 36
+    /// 末尾「添加一列…」那一竖条的宽
+    private static let addWidth: CGFloat = 52
 
     var body: some View {
         let columns = controller.boardColumns
         GeometryReader { geo in
-            // 等宽列:放得下就均分(扣掉外留白、列间距与「加一列」那一竖条);列多到放不下时退回最小宽、横向滚
+            // 等宽列:放得下就均分(扣掉外留白、列间距与「添加一列…」那一竖条);列多到放不下时退回最小宽、横向滚
             let count = CGFloat(columns.count)
             let width = max(Self.minColumnWidth,
                             (geo.size.width - Self.boardInset * 2 - Self.columnSpacing * count - Self.addWidth) / count)
@@ -83,7 +83,7 @@ struct TodoBoardView: View {
         Button { controller.requestAddColumn() } label: {
             VStack(spacing: DesignTokens.Spacing.xs) {
                 Image(systemName: "plus").font(DesignTokens.Typography.iconMd)
-                Text("加一列").font(DesignTokens.Typography.caption)
+                Text("添加一列…").font(DesignTokens.Typography.caption)
             }
             .foregroundStyle(SurfaceColors.secondaryText)
             .frame(width: Self.addWidth)
@@ -93,7 +93,7 @@ struct TodoBoardView: View {
         }
         .buttonStyle(.plain)
         .help("在对话窗口里补一个列名")
-        .accessibilityLabel("加一列")
+        .accessibilityLabel("添加一列")
     }
 }
 
@@ -104,6 +104,8 @@ private struct TodoBoardColumnView: View {
     @ObservedObject var controller: TodoPanelController
     /// 拖着的卡悬在这一列上
     @State private var isTargeted = false
+    /// 删这一列等用户确认
+    @State private var isConfirmingRemoval = false
 
     private var canRemove: Bool { controller.book.columns.count > 1 }
 
@@ -149,24 +151,21 @@ private struct TodoBoardColumnView: View {
         } isTargeted: { isTargeted = $0 }
     }
 
-    /// 列头「⋯」:改名走对话窗口的引子;删列直接落账(只剩一列时灰)
+    /// 列头「⋯」:改名走对话窗口的引子;删列没有撤销,先确认(只剩一列时灰)
     private func moreMenu(_ user: TodoColumn) -> some View {
-        Menu {
+        MoreMenu(label: "\(user.name) 的更多操作") {
             Button("改名…") { controller.requestRenameColumn(user) }
-            Button("删掉这一列", role: .destructive) { controller.removeColumn(user) }
+            Divider()
+            Button("删除这一列…", role: .destructive) { isConfirmingRemoval = true }
                 .disabled(!canRemove)
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(DesignTokens.Typography.iconSm)
-                .frame(width: TodoPanelMetrics.iconButtonSize, height: TodoPanelMetrics.iconButtonSize)
-                .contentShape(Rectangle())
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .foregroundStyle(SurfaceColors.secondaryText)
-        .help("\(user.name) 的更多操作")
-        .accessibilityLabel("\(user.name) 的更多操作")
+        .confirmationDialog("删除「\(user.name)」这一列?", isPresented: $isConfirmingRemoval, titleVisibility: .visible) {
+            Button("删除", role: .destructive) { controller.removeColumn(user) }
+        } message: {
+            if !column.items.isEmpty, let first = controller.book.columns.first(where: { $0.id != user.id }) {
+                Text("里面的 \(column.items.count) 条待办会挪到「\(first.name)」。")
+            }
+        }
     }
 
     /// 空列说这里会出现什么(DESIGN.md「空与错」)

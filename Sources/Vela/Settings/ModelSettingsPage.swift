@@ -101,7 +101,7 @@ struct ModelSettingsPage: View {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(SurfaceColors.orange)
                         }
                         .font(DesignTokens.Typography.label)
-                        .help("点「编辑」填上 key,否则它的模型用不了")
+                        .help("点「编辑…」填上 key,否则它的模型用不了")
                     }
                 }
             }
