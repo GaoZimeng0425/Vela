@@ -46,6 +46,8 @@ final class ScheduleSource {
     private let timer: ScheduleTimer
     private let deliver: @MainActor (SourceEvent) async -> IntakeOutcome
     private let onMissed: @MainActor (Missed) -> Void
+    /// 看完一遍之后调:各项处理到哪了、下次什么时候可能变了
+    var onEvaluated: (@MainActor () -> Void)?
     private var items: [ScheduleTrigger] = []
     /// 看一遍排成一串,前一遍没完后一遍不开始
     private var tail: Task<Void, Never>?
@@ -151,6 +153,7 @@ final class ScheduleSource {
             next = now().addingTimeInterval(Self.retryAfter)
         }
         timer.arm(at: next) { [weak self] in self?.refresh() }
+        onEvaluated?()
     }
 
     /// 拒收后的下一次重试(纯函数):同一个点接着翻倍等,换了点从 60 秒起;不晚于这一项的下一个点

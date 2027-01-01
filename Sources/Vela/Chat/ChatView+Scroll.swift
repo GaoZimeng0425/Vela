@@ -96,18 +96,16 @@ extension ChatView {
         }
     }
 
-    /// 滚到底时,最后一条消息底下留多少:与输入卡片(盖着时是审批卡)之间一道空;出着待办胶囊时再让开它,不让它压在字上
+    /// 滚到底时,最后一条消息底下留多少:与输入卡片(盖着时是审批卡)之间一道空;出着待办或定时胶囊时再让开它,不让它压在字上
     var listBottomGap: CGFloat {
-        let capsule = (todoCapsule?.openCount ?? 0) > 0 && coverOverhang == 0 ? ChatStyle.controlHeight + DesignTokens.Spacing.sm : 0
+        let isShown = (todoCapsule?.openCount ?? 0) > 0 || scheduleCapsule?.entries.isEmpty == false
+        let capsule = isShown && coverOverhang == 0 ? ChatStyle.controlHeight + DesignTokens.Spacing.sm : 0
         return Self.listBottomInset + capsule + coverOverhang
     }
 
-    /// 待办胶囊那一层(输入卡片顶边上方、左缘对齐;没接线就不出)
-    @ViewBuilder
-    func todoCapsuleLayer(_ card: Anchor<CGRect>?) -> some View {
-        if let todoCapsule {
-            TodoCapsuleLayer(offer: todoCapsule, card: card, coverOverhang: coverOverhang, listHeight: listHeight)
-        }
+    /// 待办与定时胶囊那一层(输入卡片顶边上方、左缘对齐;没接线的那一粒不出)
+    func capsuleLayer(_ card: Anchor<CGRect>?) -> some View {
+        ComposerCapsuleLayer(todo: todoCapsule, schedule: scheduleCapsule, card: card, coverOverhang: coverOverhang, listHeight: listHeight)
     }
 
     /// 列表的几何变了一拍:谁动的、该不该补由 ChatScrollFollow.geometryChanged 定,这里只照做

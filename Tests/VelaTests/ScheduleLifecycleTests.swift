@@ -81,6 +81,22 @@ struct ScheduleLifecycleTests {
                                      calendar: Self.calendar("Asia/Karachi")).first == "已结束")
     }
 
+    @Test("对话窗口的定时单子:先响的在前、暂停的在最后,一次性的响过就不列")
+    func capsuleFollows() async {
+        let rig = Rig(now: date(26, 8), calendar: calendar)
+        func named(_ name: String, _ spec: ScheduleSpec, paused: Bool = false) -> ScheduleTrigger {
+            ScheduleTrigger(name: name, title: nil, instruction: "做事", spec: spec, paused: paused)
+        }
+        let items = [named("paused", daily(7), paused: true), named("daily", daily(10)), named("once", once(26, 9))]
+        let load = TriggerConfigLoad(config: TriggerConfig(schedules: items), origin: .file, problems: [])
+        let offer = ScheduleCapsuleOffer(snapshot: { ScheduleSnapshot(load: load, history: rig.source.history) }, manage: {})
+        rig.source.onEvaluated = { offer.refresh(now: rig.now, calendar: calendar) }
+        await run(rig, items, at: date(26, 8))
+        #expect(offer.entries.map(\.id) == ["once", "daily", "paused"])
+        await run(rig, items, at: date(26, 9))
+        #expect(offer.entries.map(\.id) == ["daily", "paused"])
+    }
+
     @Test("错过超过 6 小时的一次性项:不补,记着没响过,状态与响过的分得开")
     func missed() async {
         let rig = Rig(now: date(26, 8), calendar: calendar)
