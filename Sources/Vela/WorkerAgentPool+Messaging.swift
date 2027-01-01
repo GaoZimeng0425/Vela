@@ -127,7 +127,7 @@ extension WorkerAgentPool {
     /// 插队格是那次运行的会话长住的:经运行器往里放;放不进(收尾中、插队格已不再读)记下等结果发出后再处理
     func steer(_ taskID: String, _ message: UserMessage, handle: EmitHandle) {
         guard let run = running[taskID] else { return }
-        if runners[run.task.kind]?.steer(taskID: taskID, message) != true { running[taskID]?.late.append((handle, .notice, message)) }
+        if !run.runner.steer(taskID: taskID, message) { running[taskID]?.late.append((handle, .notice, message)) }
     }
 
     /// 会话打开了:开工前攒下的话按先后放进插队格

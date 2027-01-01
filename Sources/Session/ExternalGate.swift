@@ -1,0 +1,67 @@
+import ACPClient
+import AgentCore
+import Foundation
+
+/// 外部 agent 来问能不能做时怎么答(ADR-0072)。它不问就做了的不经过这里,拦不住
+struct ExternalGate {
+    enum Verdict: Equatable {
+        case allow
+        case refuse(String)
+        /// 挂卡问用户;`always` = 可以出「始终允许」
+        case ask(reason: String, always: Bool)
+    }
+
+    /// 用户认得的名字(opencode、Claude Code)
+    let agent: String
+    let folder: String
+    let mode: PermissionMode
+
+    func verdict(on call: ACPToolCall) -> Verdict {
+        if mode == .readOnly {
+            return ["read", "search"].contains(call.kind) ? .allow : .refuse("现在是只读规划档,只放行读文件与搜文件")
+        }
+        switch call.kind {
+        case "execute": return command(call)
+        case "edit":
+            let contained = isContained(call)
+            return contained && mode == .autoApprove ? .allow : ask("改文件", call, always: contained)
+        case "read", "search", "fetch", "think":
+            return mode == .autoApprove ? .allow : ask(Self.names[call.kind ?? ""] ?? "动手", call, always: true)
+        default: return ask(Self.names[call.kind ?? ""] ?? "用一个工具", call, always: false)
+        }
+    }
+
+    private static let names = ["read": "读文件", "search": "搜文件", "fetch": "读网页", "think": "派一个子任务", "delete": "删文件", "move": "移动文件"]
+
+    private func command(_ call: ACPToolCall) -> Verdict {
+        // 只认写在输入里的命令:标题是给人看的说法,与真跑的可以不一样
+        guard let command = call.command else { return ask("跑一条命令(没给出命令原文)", call, always: false) }
+        if let reason = ScriptCommand.undisplayableReason(command) ?? RiskyCommand.rejection(of: command) { return .refuse(reason) }
+        let isHighRisk = RiskyCommand.risks(in: command).contains(where: \.isHighRisk)
+        if mode == .autoApprove, !isHighRisk { return .allow }
+        let place = ["workdir", "cwd"].lazy.compactMap { call.input?[$0]?.stringValue }.first ?? folder
+        return card("\(agent) 要在 \(place) 里跑命令,允许吗?", command, always: !isHighRisk)
+    }
+
+    private func ask(_ doing: String, _ call: ACPToolCall, always: Bool) -> Verdict {
+        let target = call.paths.isEmpty ? call.input?["url"]?.stringValue ?? call.title ?? "它没说要动什么" : call.paths.joined(separator: "\n")
+        return card("\(agent) 要\(doing),允许吗?", target, always: always)
+    }
+
+    /// 卡上显示不全、或藏着看不见的字符的,不能让用户点
+    private func card(_ question: String, _ body: String, always: Bool) -> Verdict {
+        if [question, body].contains(where: { ScriptCommand.undisplayableReason($0) != nil }) { return .refuse("要做的事在放行卡上没法如实显示,已拒绝") }
+        return .ask(reason: question + "\n" + body, always: always)
+    }
+
+    /// 动到的全在干活目录里、又没有删文件:写了哪些文件才算得出,没写就当不在
+    private func isContained(_ call: ACPToolCall) -> Bool {
+        let root = SandboxFolders.canonicalPath(of: folder)
+        let inside = { (path: String) in
+            let full = path.hasPrefix("/") ? path : root + "/" + path
+            guard !full.split(separator: "/").contains("..") else { return false }
+            return SandboxFolders.canonicalPath(of: full).hasPrefix(root + "/")
+        }
+        return !call.paths.isEmpty && call.paths.allSatisfy(inside) && call.input?.encoded().contains("*** Delete File") != true
+    }
+}

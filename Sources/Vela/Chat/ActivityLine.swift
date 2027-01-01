@@ -85,6 +85,7 @@ struct ActivityText: Equatable {
         ToolActivity.waitStep: "hourglass",
         "stop_task": "stop.circle", "save_note": "square.and.pencil", "load_skill": "book",
         "ask_user": "questionmark.bubble",
+        "read_file": "doc.text", "edit_file": "pencil", "delete_file": "trash", "move_file": "folder", "search_files": "magnifyingglass",
     ]
 }
 

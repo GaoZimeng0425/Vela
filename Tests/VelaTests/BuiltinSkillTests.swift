@@ -117,7 +117,7 @@ struct BuiltinSkillTests {
     @Test("routes.json 的示例过得了校验,去处与默认表一样")
     func routesExample() throws {
         let written = try JSONDecoder().decode(RouteTable.self, from: example("routes.json"))
-        let table = ScheduleRoutes.completing(PluginRoutes.completing(written))
+        let table = ScheduleRoutes.completing(PluginRoutes.completing(ExternalAgentRoutes.completing(written)))
         let triggers = try TriggerConfig.parse(triggersWithSecret()).get()
         let problems = RouteValidator.validate(table, rules: BuiltinRoutes.routeRules(for: triggers).all)
         #expect(problems.filter { $0.severity == .error }.isEmpty, "\(problems)")

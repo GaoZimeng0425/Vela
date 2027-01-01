@@ -7,7 +7,7 @@ extension ConfigReloader {
     /// 组装根用的接线:~/.vela 下的 agents、skills,MCP 重连,钩子规则重读,干活 Agent 换好后按全部类型换默认路由表与规则、装进 hub;
     /// 主 Agent 的配置也换(下一轮生效),挂了 MCP 的按新配置重新接工具目录
     static func live(mcp: MCPMounting, hooks: HookMounting,
-                     makeWorker: @escaping @MainActor (AgentProfile) -> WorkerAgentRunner,
+                     makeWorker: @escaping @MainActor (AgentProfile) -> any WorkerRunning,
                      agents: AgentAssembly, mainLocal: @escaping @MainActor (AgentProfile) -> any ToolExecuting, triggers: TriggerSources,
                      routes: RouteTableLoader, plugins: PluginMounting) -> ConfigReloader {
         ConfigReloader(.init(
@@ -23,7 +23,7 @@ extension ConfigReloader {
                        let first = load.problems.first(where: { $0.severity == .error }) {
                         routeProblem = "\(routes.userTableName) 没采用,沿用上一份:\(first.message)"
                     } else if outcome.routes?.completed == true {
-                        routeProblem = "\(routes.userTableName) 没写插件,按默认接上了"
+                        routeProblem = "\(routes.userTableName) 没写全(插件、外部 agent),缺的按默认接上了"
                     }
                     return routes.current
                 }

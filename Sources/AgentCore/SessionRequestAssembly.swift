@@ -111,6 +111,8 @@ public enum VelaRecordType: String, CaseIterable, Sendable {
     case ledgerResume = "vela/ledger-resume"
     /// 从这里另开一条对话的谱系(ADR-0059 第四批;记在新开的那场里,`forkedFrom` 是原来那场)
     case ledgerFork = "vela/ledger-fork"
+    /// 外部 agent 那边的会话号与目录(ADR-0072):接着做时照它接回,取最后一条
+    case externalSession = "vela/external-session"
     /// 压缩映射降级的说明
     case compactionAnomaly = "vela/compaction-anomaly"
 }
