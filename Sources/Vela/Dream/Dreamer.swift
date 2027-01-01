@@ -32,10 +32,13 @@ final class Dreamer {
 
     fileprivate let parts: Parts
     private let now: () -> Date
+    /// 请求没成,隔多久再试:凌晨被唤醒、刚开盖时网络还没连上
+    private let retryAfter: Duration
     private var isRunning = false
 
-    init(_ parts: Parts, now: @escaping () -> Date = Date.init) {
+    init(_ parts: Parts, retryAfter: Duration = .seconds(60), now: @escaping () -> Date = Date.init) {
         self.parts = parts
+        self.retryAfter = retryAfter
         self.now = now
     }
 
@@ -121,6 +124,7 @@ final class Dreamer {
         } catch {
             try Task.checkCancellation()
             DebugLog.write("梦境的请求没成,再试一次:\(error)")
+            try await Task.sleep(for: retryAfter)
             return try await request(text)
         }
     }

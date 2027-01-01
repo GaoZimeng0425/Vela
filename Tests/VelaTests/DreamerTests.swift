@@ -48,7 +48,7 @@ struct DreamerTests {
         var said: [(String, URL?)] = []
         let dreamer = Dreamer(.init(store: store, longTerm: longTerm, material: { start, _ in
             talked.contains(ScheduleDay(start, calendar: calendar).text) ? DayMaterial().adding(said: [(start, "我喜欢这样")]) : DayMaterial()
-        }, model: model, limit: { 10_000 }, isBusy: { false }, say: { said.append(($0, $1)) }), now: { now })
+        }, model: model, limit: { 10_000 }, isBusy: { false }, say: { said.append(($0, $1)) }), retryAfter: .zero, now: { now })
 
         await dreamer.run()
         #expect(store.dreamtDays() == ["2026-12-15"])
