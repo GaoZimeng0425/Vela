@@ -416,7 +416,7 @@ struct ChatView: View {
     private func inputCard(isCovered: Bool) -> some View {
         ComposerCard(input: input, voice: voice, permissions: permissions, composerMenu: composerMenu, modelInfo: modelInfo,
                      openSelector: $selectorMenu.open, approvals: taskActions.approvals, questions: taskActions.questions,
-                     isRunning: feed.isRunning, isCovered: isCovered, onSend: onSend)
+                     turn: feed.composerTurn, isCovered: isCovered, onSend: onSend)
     }
 }
 

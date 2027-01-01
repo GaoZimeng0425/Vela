@@ -145,7 +145,9 @@ struct MainAgentRunnerTests {
         main.receive(.person(id: "event:2", source: .text, transcript: "插一句"))
         main.receive(Self.result(3))
         main.stop()
+        #expect(feed.isStopping) // 对话窗口的停止按钮这时转圈
         await main.settle()
+        #expect(!feed.isStopping)
         #expect(model.requests.count == 1)
         #expect(feed.messages.contains { $0.kind == .user("插一句", .text) && $0.mark == .unprocessed })
         #expect(feed.messages.contains { $0.kind == .notice("已打断") })

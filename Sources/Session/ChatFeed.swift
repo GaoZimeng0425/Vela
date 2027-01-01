@@ -100,6 +100,8 @@ public final class ChatFeed: ObservableObject {
     @Published public internal(set) var messages: [Message] = []
     /// 有一轮正在进行(窗口显示进行中;这时发送的话插队,不打断这一轮)
     @Published public private(set) var isRunning = false
+    /// 按了停止、正在跑的那一轮还没收完尾
+    @Published public private(set) var isStopping = false
 
     /// 当前对话的编号(nil = 还没接上对话,刚启动):代里的 `conversation_id`(ADR-0036),手机端凭它认出换了一场对话
     public var conversationID: String? { followed?.session.id }
@@ -200,6 +202,7 @@ public final class ChatFeed: ObservableObject {
         if next != messages { messages = next }
         if draftID != draft?.id { draftID = draft?.id }
         if isRunning != running { isRunning = running }
+        if !running, isStopping { isStopping = false }
         if latestReplyUsage != usage { latestReplyUsage = usage }
     }
 
@@ -298,6 +301,11 @@ public final class ChatFeed: ObservableObject {
         dropDraft()
         running = true
         render()
+    }
+
+    /// 手动停止时报的;没有一轮在跑就不算。这一轮收尾时撤掉
+    func turnStopping() {
+        if running, !isStopping { isStopping = true }
     }
 
     /// 循环的播报:思考开新草稿位、文字增量写草稿。
