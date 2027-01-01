@@ -110,6 +110,8 @@ struct ScheduleToolsFlowTests {
         model.requests.flatMap(\.items).map { "\($0)" }
     }
 
+    /// 内置的梦境每天 03:00 响,看闹钟拨到哪的用例先把它暂停
+    private let dreamPaused = #"{"schedules": [{"name": "dream", "paused": true}]}"#
     private let water = ["name": "water", "title": "喝水", "instruction": "提醒我喝水", "at": "09:00"]
 
     private func create(_ args: [String: String]) -> Model {
@@ -119,7 +121,7 @@ struct ScheduleToolsFlowTests {
     @Test("每天 9 点:工具返回交给定时了;文件里多一条、权限 600、by agent,定时源换上新清单")
     func createDaily() async throws {
         let model = create(water)
-        let rig = try await makeRig(main: model)
+        let rig = try await makeRig(main: model, existing: dreamPaused)
         rig.agents.entries.typed("每天 9 点提醒我喝水")
         #expect(await wait { rig.timer.armedAt == date(27, 9) })
         #expect(schedules(rig) == [ScheduleTrigger(name: "water", title: "喝水", instruction: "提醒我喝水",
@@ -136,7 +138,7 @@ struct ScheduleToolsFlowTests {
         for (args, expected) in [(["delay_minutes": "10"], date(26, 12, 11)), (["at": "15:00", "date": "tomorrow"], date(27, 15))] {
             var call = ["name": "once", "title": "一次", "instruction": "提醒"]
             call.merge(args) { $1 }
-            let rig = try await makeRig(main: create(call))
+            let rig = try await makeRig(main: create(call), existing: dreamPaused)
             rig.agents.entries.typed("到时候叫我")
             #expect(await wait { rig.timer.armedAt == expected }, "\(args)")
             await finish(rig)

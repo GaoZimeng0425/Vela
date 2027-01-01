@@ -80,7 +80,7 @@ struct ChatRow: View {
             Button { Reveal.open(opens) } label: {
                 HStack(spacing: DesignTokens.Spacing.xs) {
                     Text(text)
-                    Image(systemName: "chevron.right").accessibilityHidden(true)
+                    Image(systemName: "arrow.up.right").accessibilityHidden(true)
                 }
                 .contentShape(Rectangle())
             }
