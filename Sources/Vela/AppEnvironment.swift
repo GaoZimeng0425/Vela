@@ -197,6 +197,7 @@ final class AppEnvironment: ObservableObject {
             store: todoStore, board: taskBoard,
             handoffSend: { [weak self] text in self?.sendTyped(text) }, // 经对话发起,不由程序直接派(第 8 条)
             settleAfterRestore: { [todoHandoff] id in todoHandoff.settleAfterRestore(itemID: id) },
+            schedule: scheduleCapsule,
             requestDraft: { [weak self] text in self?.chatWindow.prefill(text) }) // 「加一列」「改名…」:面板打不了字,引子进对话窗口
         // 账写了一次盘就重读(与到点提醒的重排同一条广播,第 6 条)
         todoStore.addCommitObserver { [weak controller] _ in Task { @MainActor in controller?.refresh() } }
@@ -204,13 +205,14 @@ final class AppEnvironment: ObservableObject {
         let capsule = todoCapsule
         capsule.update(todoStore.read().openCount)
         todoStore.addCommitObserver { [weak capsule] book in Task { @MainActor in capsule?.update(book.openCount) } }
+        scheduleCapsule.toggle = { [weak controller] in controller?.toggle(.schedule) }
         return controller
     }()
 
-    /// 那一粒待办胶囊:没做完的待办有几条,点一下开关待办面板(与热键同一个开关)
-    lazy var todoCapsule: TodoCapsuleOffer = TodoCapsuleOffer(toggle: { [weak self] in self?.todoPanel.settings.toggleOpen() })
+    /// 那一粒待办胶囊:没做完的待办有几条,点一下开关面板的「待办」那一格
+    lazy var todoCapsule: TodoCapsuleOffer = TodoCapsuleOffer(toggle: { [weak self] in self?.todoPanel.toggle(.todo) })
 
-    /// 待办旁边的定时胶囊:有几条定时,点开看各条下次什么时候
+    /// 待办旁边的定时胶囊与面板「定时」那一格:有几条定时、各条下次什么时候
     let scheduleCapsule: ScheduleCapsuleOffer
 
     /// 对话窗口的语音输入按钮:收音走会话协调器,识别结果放进输入框;听写照记账(与热键同一本账)

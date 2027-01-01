@@ -10,7 +10,7 @@ import SwiftUI
 final class TodoCapsuleOffer {
     /// 没做完的待办有几条;0 = 不出
     private(set) var openCount = 0
-    /// 点一下:开关待办面板(组装根接 `TodoPanelSettings.toggleOpen`,与热键同一个)
+    /// 点一下:开关待办面板的「待办」那一格(组装根接 `TodoPanelController.toggle`)
     let toggle: @MainActor () -> Void
 
     init(toggle: @escaping @MainActor () -> Void) {
@@ -46,11 +46,10 @@ struct ComposerCapsuleLayer: View {
         if let card, coverOverhang == 0, DesignTokens.Spacing.sm + ChatStyle.controlHeight <= listHeight {
             GeometryReader { proxy in
                 let frame = proxy[card]
-                // 放不下先省定时的字,再省待办的字;省掉的只剩图标与数字
+                // 两粒同进退:放得下都写全,放不下都只剩图标与数字
                 ViewThatFits(in: .horizontal) {
-                    capsules(todoFull: true, scheduleFull: true)
-                    capsules(todoFull: true, scheduleFull: false)
-                    capsules(todoFull: false, scheduleFull: false)
+                    capsules(full: true)
+                    capsules(full: false)
                 }
                 .frame(width: max(0, (frame.width - Self.latestWidth) / 2 - DesignTokens.Spacing.sm), alignment: .leading)
                 .frame(width: frame.width, height: ChatStyle.controlHeight, alignment: .leading)
@@ -60,20 +59,18 @@ struct ComposerCapsuleLayer: View {
         }
     }
 
-    private func capsules(todoFull: Bool, scheduleFull: Bool) -> some View {
+    private func capsules(full: Bool) -> some View {
         HStack(spacing: DesignTokens.Spacing.sm) {
             if let todo, todoCount > 0 {
-                ComposerCapsuleButton(symbol: "checklist", text: todoFull ? "\(todoCount) 条待办" : "\(todoCount)",
-                                      hint: "打开或收起待办面板", label: "打开或收起待办面板,\(todoCount) 条待办", action: todo.toggle)
+                ComposerCapsuleButton(symbol: "checklist", text: full ? "\(todoCount) 条待办" : "\(todoCount)",
+                                      hint: "\(todoCount) 条待办,点一下打开或收起", label: "打开或收起待办面板,\(todoCount) 条待办", action: todo.toggle)
                     .transition(.opacity)
             }
             if let schedule, scheduleCount > 0 {
-                ComposerCapsuleButton(symbol: "clock", text: scheduleFull ? "\(scheduleCount) 个定时" : "\(scheduleCount)",
-                                      hint: "\(scheduleCount) 个定时,点开看下次什么时候", label: "查看定时,\(scheduleCount) 个") {
-                    schedule.refresh()
-                    schedule.isOpen = !schedule.entries.isEmpty
-                }
-                .transition(.opacity)
+                ComposerCapsuleButton(symbol: "clock", text: full ? "\(scheduleCount) 个定时" : "\(scheduleCount)",
+                                      hint: "\(scheduleCount) 个定时,点一下打开或收起", label: "打开或收起定时,\(scheduleCount) 个",
+                                      action: { schedule.toggle() })
+                    .transition(.opacity)
             }
         }
     }
