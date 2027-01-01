@@ -35,11 +35,18 @@ final class TodoPanelController: NSObject, ObservableObject {
     @Published private(set) var lastRemoved: TodoItem?
     /// 四种看法(看板 / 今天 / 全部 / 已完成,ADR-0065);面板关掉回「看板」
     @Published var view: TodoPanelLens = .board
+    /// 顶上的两格:待办 / 定时(2027-01-01 用户定);面板关掉回「待办」
+    @Published var tab: PanelTab = .todo {
+        didSet { if tab != .todo { closeDatePicker() } }
+    }
+
+    /// 「定时」那一格的数据(与定时胶囊同一份);没接(测试)就是空的
+    let schedule: ScheduleCapsuleOffer?
 
     init(store: any TodoStoring, board: TaskLedger,
          handoffSend: @escaping @MainActor (String) -> Void,
          settleAfterRestore: @escaping @MainActor (Int) -> Void,
-         settings: TodoPanelSettings = TodoPanelSettings(),
+         settings: TodoPanelSettings = TodoPanelSettings(), schedule: ScheduleCapsuleOffer? = nil,
          requestDraft: @escaping @MainActor (String) -> Void = { _ in },
          makeWindow: @escaping @MainActor (NSSize) -> any TodoPanelWindowing = { size in
              TodoPanelWindow(size: size, autosave: TodoPanelWindow.autosaveName)
@@ -55,6 +62,7 @@ final class TodoPanelController: NSObject, ObservableObject {
         self.makeWindow = makeWindow
         self.makeDatePanel = makeDatePanel
         self.settings = settings
+        self.schedule = schedule
         super.init()
         settings.onChange = { [weak self] in self?.apply() }
     }
@@ -67,6 +75,7 @@ final class TodoPanelController: NSObject, ObservableObject {
             boardWatching = nil
             closeDatePicker()
             closeWindow()
+            tab = .todo
             view = .board // 关掉再开回「看板」(docs/design/todo-panel.md;评审建议 4)
             lastRemoved = nil // 撤销条只活在面板开着的时候(第 7 条)
             refresh()
@@ -81,6 +90,13 @@ final class TodoPanelController: NSObject, ObservableObject {
         window?.orderFront()
         refresh()
         watchBoard()
+    }
+
+    /// 对话窗口的两粒胶囊:开着这一格就收起;没开、或开着另一格,就换到这一格并提到前面
+    func toggle(_ tab: PanelTab) {
+        guard !settings.isOpen || self.tab != tab else { return settings.setOpen(false) }
+        self.tab = tab
+        if settings.isOpen { window?.orderFront() } else { settings.setOpen(true) }
     }
 
     /// 用户关了(外框上的关闭键):窗已经不在,这边也放下它——开关一变 `apply()` 会来关窗,别让它对着正在关的窗再关一遍

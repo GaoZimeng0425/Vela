@@ -143,6 +143,19 @@ struct TodoPanelControllerTests {
                  createdAt: Date(timeIntervalSince1970: 1), completedAt: done, doToday: true, handoff: handoff)
     }
 
+    @Test("两粒胶囊:点另一粒换格不关窗,再点同一粒收起;下次开回「待办」")
+    func capsulesSwitchTabs() throws {
+        let rig = try rig()
+        defer { rig.cleanup() }
+        rig.controller.toggle(.schedule)
+        #expect(rig.controller.settings.isOpen && rig.controller.tab == .schedule)
+        rig.controller.toggle(.todo)
+        #expect(rig.controller.settings.isOpen && rig.controller.tab == .todo && rig.windows.value.count == 1)
+        rig.controller.toggle(.schedule)
+        rig.controller.toggle(.schedule)
+        #expect(!rig.controller.settings.isOpen && rig.controller.tab == .todo)
+    }
+
     @Test("默认关:没存过设置不自动开;开关拨了才建窗,关了窗就拆;再 apply 不重建窗")
     func closedByDefault() throws {
         let closed = try rig()
