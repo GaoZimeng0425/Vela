@@ -10,6 +10,8 @@ public enum MemoryKind: String, Sendable, Equatable, CaseIterable {
     case note
     /// 每天一篇:梦境写的,一天一个文件
     case day
+    /// 主题页:梦境写的,一个主题一个文件
+    case page
 
     /// 目录与候选清单里的中文叫法
     public var label: String {
@@ -18,6 +20,7 @@ public enum MemoryKind: String, Sendable, Equatable, CaseIterable {
         case .checkpointArchive: "检查点"
         case .note: "笔记"
         case .day: "每天一篇"
+        case .page: "主题页"
         }
     }
 }
@@ -25,7 +28,7 @@ public enum MemoryKind: String, Sendable, Equatable, CaseIterable {
 /// 记忆里的一条(读回来的统一形状):编号、类别、时间、一行说明、正文(盘上这一条的原文,已抹过密钥)。
 public struct MemoryEntry: Sendable, Equatable {
     /// 编号:任务档案就是任务号(`t-…`),检查点 `c-` + 6 位十六进制,笔记 `n-` + 6 位十六进制,
-    /// 每天一篇就是那天(`yyyy-MM-dd`)
+    /// 每天一篇就是那天(`yyyy-MM-dd`),主题页就是标题
     public let id: String
     public let kind: MemoryKind
     /// 这一条的时刻:任务档案取结束时刻(没有就取派出时刻),检查点取入账时刻,笔记取记下的时刻

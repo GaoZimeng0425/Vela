@@ -45,6 +45,42 @@ struct DreamTests {
         #expect(memory.render().contains("第 22 号柜子") && memory.render().contains("第 23 号柜子"))
     }
 
+    @Test("主题页:新建与改写、退回时一起退(新建的拿掉);太长的、标题当不了文件名的不写,别的照写")
+    func topicPages() throws {
+        let memory = try make(["周报周五交"])
+        let store = MemoryStore(directory: memory.directory)
+        let first = try memory.dream([], pages: [TopicPage(title: "搬家", body: "在看房。"), TopicPage(title: "a/b", body: "x"),
+                                                 TopicPage(title: "太长", body: String(repeating: "长", count: TopicPage.limit + 1))], said: [], day: "2026-12-10")
+        #expect(first.pages == ["搬家"] && first.skippedPages.count == 2)
+        let second = try memory.dream([DreamChange(action: .add, file: "user", line: "回答用中文", said: 1)],
+                                      pages: [TopicPage(title: "搬家", body: "定了城西那套。"), TopicPage(title: "装修", body: "找了两家。")],
+                                      said: [1], day: "2026-12-11")
+        #expect(second.counts.text == "加 1 条、更新 2 个主题页")
+        #expect(store.catalog().render().contains("搬家 2026-12-11 主题页:定了城西那套。"))
+        #expect(try String(contentsOf: memory.topicIndex, encoding: .utf8).contains("[装修](<装修.md>):找了两家。"))
+
+        try memory.restore(try #require(memory.versions().first).id)
+        #expect(store.entry(id: "搬家")?.line == "在看房。" && store.entry(id: "装修") == nil)
+        #expect(!memory.render().contains("回答用中文"))
+        try memory.restore(try #require(memory.versions().first).id)
+        #expect(store.entry(id: "装修") != nil && memory.render().contains("回答用中文"))
+    }
+
+    @Test("主题页手改过:没了头部、没了空行的,正文一个字不少;模型把头部照抄回来的不留两份", arguments: [
+        ("# 搬家\n更新:2026-12-10\n在看房。\n预算八千。", "在看房。\n预算八千。"),
+        ("在看房。\n\n预算八千。", "在看房。\n\n预算八千。"),
+        ("# 搬家\n更新:2026-12-10\n\n在看房。\n更新:2026-12-09\n", "在看房。\n更新:2026-12-09"),
+    ])
+    func handEditedPage(text: String, body: String) throws {
+        let memory = try make([])
+        let url = memory.topicIndex.deletingLastPathComponent().appendingPathComponent("搬家.md")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try text.write(to: url, atomically: true, encoding: .utf8)
+        let entry = try #require(MemoryStore(directory: memory.directory).entry(id: "搬家"))
+        #expect(TopicPage(entry).body == body && entry.line == "在看房。")
+        #expect(TopicPage.parse("<page title=\"搬家\">\n\(text)\n</page>") == [TopicPage(title: "搬家", body: body)])
+    }
+
     @Test("回复里单独一条写坏了只丢那一条;没有两段的整份不认")
     func parsing() throws {
         let reply = try DreamReply(parsing: """

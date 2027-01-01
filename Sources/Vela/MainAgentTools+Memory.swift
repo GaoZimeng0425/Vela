@@ -24,6 +24,8 @@ extension MainAgentTools {
     nonisolated static let candidateDays = 30
     /// 按编号取正文时整份最多几个字(检查点存档八段较长)
     static let entryTotalLimit = 8_000
+    /// 按编号取正文时每行最多几个字:小结与主题页一段就是一行
+    static let entryLineLimit = 1_000
 
     // MARK: - 翻记录
 
@@ -46,7 +48,7 @@ extension MainAgentTools {
         if let entry {
             let card = TaskDispatchReceipt.isWellFormedTaskID(entry) ? board.card(taskID: entry) : nil
             let lines = await Task.detached { await Self.entry(entry, card: card, memory: memory) }.value
-            return .success(Self.bounded(lines, limit: Self.entryTotalLimit))
+            return .success(Self.bounded(lines, limit: Self.entryTotalLimit, line: Self.entryLineLimit))
         }
         return await candidates(query: query, from: from, to: to, kind: kind)
     }
@@ -228,9 +230,9 @@ extension MainAgentTools {
     }
 
     /// 读回来的各行:压平、截长、转义,整份截到上限
-    static func bounded(_ lines: [String], limit: Int) -> String {
+    static func bounded(_ lines: [String], limit: Int, line: Int = searchLineLimit) -> String {
         var text = ""
-        for row in lines.map(searchRow) {
+        for row in lines.map({ searchRow($0, limit: line) }) {
             guard text.count + 1 + row.count <= limit else {
                 text += "\n(还有更多,没列出)"
                 break
@@ -278,7 +280,7 @@ extension MainAgentTools {
             return .success(kept.isEmpty ? "没有旧版可退" : Self.bounded(["退回到哪一次改动之前(再调一次,version 填编号;新的在前):"] + kept, limit: Self.searchTotalLimit))
         }
         try longTerm.restore(version)
-        return .success("USER.md 与 MEMORY.md 已退回到 \(version) 那次改动之前")
+        return .success("USER.md、MEMORY.md 与主题页已退回到 \(version) 那次改动之前")
     }
 
     private static let longTermFiles: [String: LongTermFile] = ["user": .user, "memory": .general]

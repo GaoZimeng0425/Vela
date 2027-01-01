@@ -150,7 +150,7 @@ public final class MemoryStore: @unchecked Sendable {
         locked {
             var files: [(url: URL, kind: MemoryKind, entries: [MemoryEntry])] = []
             for (folder, kind) in [(tasksDirectory, MemoryKind.taskArchive), (checkpointsDirectory, MemoryKind.checkpointArchive),
-                                   (notesDirectory, MemoryKind.note), (daysDirectory, MemoryKind.day)] {
+                                   (notesDirectory, MemoryKind.note), (daysDirectory, MemoryKind.day), (wikiDirectory, MemoryKind.page)] {
                 for url in markdownFiles(in: folder) {
                     files.append((url, kind, entries(of: url, kind: kind).map(\.entry)))
                 }
@@ -310,7 +310,7 @@ public final class MemoryStore: @unchecked Sendable {
         var order: [String] = []
         var chosen: [String: ParsedEntry] = [:]
         for (folder, kind) in [(tasksDirectory, MemoryKind.taskArchive), (checkpointsDirectory, .checkpointArchive),
-                               (notesDirectory, .note), (daysDirectory, .day)] {
+                               (notesDirectory, .note), (daysDirectory, .day), (wikiDirectory, .page)] {
             for url in markdownFiles(in: folder) {
                 for parsed in entries(of: url, kind: kind) {
                     guard let existing = chosen[parsed.entry.id] else {
@@ -358,6 +358,7 @@ public final class MemoryStore: @unchecked Sendable {
 
     static func fileEntry(_ text: String, url: URL, kind: MemoryKind) -> MemoryEntry? {
         if kind == .day { return dayEntry(text, url: url) }
+        if kind == .page { return pageEntry(text, url: url) }
         let id = url.deletingPathExtension().lastPathComponent
         guard isWellFormedFileID(id) else { return nil }
         let (fields, body) = MemoryMarkdown.split(file: text)

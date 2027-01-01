@@ -1,20 +1,20 @@
 import Foundation
 
 /// 记忆目录(ADR-0024 4.9 第 10 条):每次主 Agent 请求的尾部带一份,每条一行——编号、日期、一行说明,不带正文。
-/// 目录有上限,超了按类留:笔记全留(少而重要);检查点存档只留最近一条(旧的已被新的盖过);其余名额给任务档案,留最近的。
+/// 目录有上限,超了按类留:主题页与笔记全留(少而重要);检查点存档只留最近一条(旧的已被新的盖过);其余名额给任务档案,留最近的。
 /// 不在目录里的旧条目照常查得到(按任务号,或按时间范围要候选清单)。
 public struct MemoryCatalog: Sendable, Equatable {
     /// 默认上限:80 条
     public static let defaultLimit = 80
 
-    /// 进目录的条目(笔记在前,然后是最近的检查点,再是任务档案;各自新到旧)
+    /// 进目录的条目(主题页在前,再是笔记,然后是最近的检查点,再是任务档案;各自新到旧)
     public let entries: [MemoryEntry]
     /// 因上限没进目录的条数
     public let omittedCount: Int
 
     public init(_ all: [MemoryEntry], limit: Int = MemoryCatalog.defaultLimit) {
         let newestFirst = all.reversed()
-        let notes = newestFirst.filter { $0.kind == .note }
+        let notes = newestFirst.filter { $0.kind == .page } + newestFirst.filter { $0.kind == .note }
         let checkpoint = newestFirst.first { $0.kind == .checkpointArchive }.map { [$0] } ?? []
         let room = max(0, limit - notes.count - checkpoint.count)
         let tasks = newestFirst.filter { $0.kind == .taskArchive }.prefix(room)
