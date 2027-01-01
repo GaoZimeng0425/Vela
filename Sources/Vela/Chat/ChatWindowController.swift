@@ -64,6 +64,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     /// 输入卡片上方的待办胶囊(组装根接线);nil = 不出
     private let todoCapsule: TodoCapsuleOffer?
     private let scheduleCapsule: ScheduleCapsuleOffer?
+    private let memoryCapsule: MemoryPanelModel?
     private let usageToday: UsageTodayOffer?
     private let planQuota: PlanQuotaMonitor?
 
@@ -75,7 +76,8 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
          pointing: PointingController? = nil, nextOwner: @escaping @MainActor () -> UInt64 = { 0 },
          speak: (@MainActor (String) -> Void)? = nil,
          fork: (@MainActor (Int) -> Void)? = nil,
-         todoCapsule: TodoCapsuleOffer? = nil, scheduleCapsule: ScheduleCapsuleOffer? = nil, usageToday: UsageTodayOffer? = nil,
+         todoCapsule: TodoCapsuleOffer? = nil, scheduleCapsule: ScheduleCapsuleOffer? = nil,
+         memoryCapsule: MemoryPanelModel? = nil, usageToday: UsageTodayOffer? = nil,
          planQuota: PlanQuotaMonitor? = nil,
          onSend: @escaping (String, [InputAttachment], DraftPointingBatch?) -> Void) {
         self.attachmentImage = attachmentImage
@@ -93,6 +95,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         self.fork = fork
         self.todoCapsule = todoCapsule
         self.scheduleCapsule = scheduleCapsule
+        self.memoryCapsule = memoryCapsule
         self.usageToday = usageToday
         self.planQuota = planQuota
         self.composerMenu = ComposerMenuModel(actions: commands)
@@ -400,7 +403,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
                                taskActions: taskActions, messageActions: messageActions, permissions: permissions,
                                composerMenu: composerMenu, modelInfo: modelInfo, clocks: clocks,
                                attachmentImage: attachmentImage, gallery: gallery, todoCapsule: todoCapsule,
-                               scheduleCapsule: scheduleCapsule, usageToday: usageToday, planQuota: planQuota)
+                               scheduleCapsule: scheduleCapsule, memoryCapsule: memoryCapsule, usageToday: usageToday, planQuota: planQuota)
         let host = ChatHostingView(rootView: CardWindowRoot(in: window, minSize: NSSize(width: 360, height: 392)) { content })
         host.drop = AttachmentDrop(input: input)
         window.contentView = host

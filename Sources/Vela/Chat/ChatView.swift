@@ -36,6 +36,8 @@ struct ChatView: View {
     var todoCapsule: TodoCapsuleOffer?
     /// 待办旁边的定时胶囊(组装根接线,不给就不出):有几条定时,点一下开关面板的「定时」那一格
     var scheduleCapsule: ScheduleCapsuleOffer?
+    /// 定时旁边的记忆胶囊(组装根接线,不给就不出):点一下开关面板的「记忆」那一格
+    var memoryCapsule: MemoryPanelModel?
     /// 右上角的今日用量(组装根接线,不给就不出)
     var usageToday: UsageTodayOffer?
     /// 今日用量左边的 Coding Plan 额度(组装根接线,不给就不出)

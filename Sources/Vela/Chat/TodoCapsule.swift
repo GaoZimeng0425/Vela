@@ -23,12 +23,14 @@ final class TodoCapsuleOffer {
     }
 }
 
-/// 待办与定时两粒胶囊那一层:浮在输入卡片顶边上方、左缘对齐卡片,待办在左、定时挨着它(「回到最新」在正中,互不压住)。
+/// 待办、定时、记忆三粒胶囊那一层:浮在输入卡片顶边上方、左缘对齐卡片,依次挨着(「回到最新」在正中,互不压住)。
 /// 审批卡或问卡盖着时不出(那时卡片自己隐去,盖着的卡上不放东西);上面放不下(窗口小、卡长)也不出。
 /// 盖在消息列表上,列表末尾替它多留一截(ChatView.listBottomGap);弹窗、拖放提示、看大图这些盖在它上面
 struct ComposerCapsuleLayer: View {
     let todo: TodoCapsuleOffer?
     let schedule: ScheduleCapsuleOffer?
+    /// 记忆那一粒一直在
+    let memory: MemoryPanelModel?
     /// 输入卡片在窗口里的位置
     let card: Anchor<CGRect>?
     /// 审批卡比输入卡片高出多少(没有审批是 0);不为 0 时不出
@@ -46,7 +48,7 @@ struct ComposerCapsuleLayer: View {
         if let card, coverOverhang == 0, DesignTokens.Spacing.sm + ChatStyle.controlHeight <= listHeight {
             GeometryReader { proxy in
                 let frame = proxy[card]
-                // 两粒同进退:放得下都写全,放不下都只剩图标与数字
+                // 几粒同进退:放得下都写全,放不下都只剩图标与数字(记忆没有数字,只剩图标)
                 ViewThatFits(in: .horizontal) {
                     capsules(full: true)
                     capsules(full: false)
@@ -72,6 +74,10 @@ struct ComposerCapsuleLayer: View {
                                       action: { schedule.toggle() })
                     .transition(.opacity)
             }
+            if let memory {
+                ComposerCapsuleButton(symbol: "brain.head.profile", text: full ? "记忆" : nil,
+                                      hint: "记忆,点一下打开或收起", label: "打开或收起记忆", action: { memory.toggle() })
+            }
         }
     }
 }
@@ -79,7 +85,8 @@ struct ComposerCapsuleLayer: View {
 /// 那一粒:图标加字,与「回到最新」同一种胶囊(第 2 层的玻璃)
 private struct ComposerCapsuleButton: View {
     let symbol: String
-    let text: String
+    /// nil = 只有图标,收窄成一个圆
+    let text: String?
     let hint: String
     /// 读屏念的一句
     let label: String
@@ -92,11 +99,11 @@ private struct ComposerCapsuleButton: View {
             HStack(spacing: DesignTokens.Spacing.xs) {
                 Image(systemName: symbol).font(DesignTokens.Typography.iconSm)
                     .accessibilityHidden(true)
-                Text(text).font(DesignTokens.Typography.label).lineLimit(1).fixedSize()
+                if let text { Text(text).font(DesignTokens.Typography.label).lineLimit(1).fixedSize() }
             }
             .foregroundStyle(SurfaceColors.text)
-            .padding(.horizontal, DesignTokens.Spacing.md)
-            .frame(height: ChatStyle.controlHeight)
+            .padding(.horizontal, text == nil ? 0 : DesignTokens.Spacing.md)
+            .frame(width: text == nil ? ChatStyle.controlHeight : nil, height: ChatStyle.controlHeight)
             .contentShape(Capsule())
         }
         .buttonStyle(CapsuleButtonStyle())

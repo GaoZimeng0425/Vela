@@ -35,18 +35,21 @@ final class TodoPanelController: NSObject, ObservableObject {
     @Published private(set) var lastRemoved: TodoItem?
     /// 四种看法(看板 / 今天 / 全部 / 已完成,ADR-0065);面板关掉回「看板」
     @Published var view: TodoPanelLens = .board
-    /// 顶上的两格:待办 / 定时(2027-01-01 用户定);面板关掉回「待办」
+    /// 顶上的三格:待办 / 定时 / 记忆(2027-01-01 用户定);面板关掉回「待办」
     @Published var tab: PanelTab = .todo {
         didSet { if tab != .todo { closeDatePicker() } }
     }
 
     /// 「定时」那一格:列哪几条(与定时胶囊同一份)、怎么改(与设置页同一份);没接(测试)就是空的
     let schedule: (offer: ScheduleCapsuleOffer, editing: TriggerSettingsModel)?
+    /// 「记忆」那一格的数据;没接(测试)就是空的
+    let memory: MemoryPanelModel?
 
     init(store: any TodoStoring, board: TaskLedger,
          handoffSend: @escaping @MainActor (String) -> Void,
          settleAfterRestore: @escaping @MainActor (Int) -> Void,
          settings: TodoPanelSettings = TodoPanelSettings(), schedule: (offer: ScheduleCapsuleOffer, editing: TriggerSettingsModel)? = nil,
+         memory: MemoryPanelModel? = nil,
          requestDraft: @escaping @MainActor (String) -> Void = { _ in },
          makeWindow: @escaping @MainActor (NSSize) -> any TodoPanelWindowing = { size in
              TodoPanelWindow(size: size, autosave: TodoPanelWindow.autosaveName)
@@ -63,6 +66,7 @@ final class TodoPanelController: NSObject, ObservableObject {
         self.makeDatePanel = makeDatePanel
         self.settings = settings
         self.schedule = schedule
+        self.memory = memory
         super.init()
         settings.onChange = { [weak self] in self?.apply() }
     }
@@ -92,9 +96,14 @@ final class TodoPanelController: NSObject, ObservableObject {
         watchBoard()
     }
 
-    /// 对话窗口的两粒胶囊:开着这一格就收起;没开、或开着另一格,就换到这一格并提到前面
+    /// 对话窗口的三粒胶囊:开着这一格就收起,否则换到这一格
     func toggle(_ tab: PanelTab) {
         guard !settings.isOpen || self.tab != tab else { return settings.setOpen(false) }
+        show(tab)
+    }
+
+    /// 打开面板并换到这一格,提到前面(`/memory`)
+    func show(_ tab: PanelTab) {
         self.tab = tab
         if settings.isOpen { window?.orderFront() } else { settings.setOpen(true) }
     }

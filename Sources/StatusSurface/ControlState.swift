@@ -60,6 +60,20 @@ public struct CapsuleButtonStyle: ButtonStyle {
     }
 }
 
+/// 列表里的一行:平时没有底,悬停与选中着时叠一层圆角方块
+public struct RowButtonStyle: ButtonStyle {
+    public var isOn: Bool
+
+    public init(isOn: Bool = false) {
+        self.isOn = isOn
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        ControlStateBody(label: configuration.label, isOn: isOn, isPressed: configuration.isPressed,
+                         shape: AnyShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.md, style: .continuous)))
+    }
+}
+
 /// 组合按钮里的一格:状态只画在这一格里,外形由外层裁
 public struct SegmentButtonStyle: ButtonStyle {
     public var fill: Color

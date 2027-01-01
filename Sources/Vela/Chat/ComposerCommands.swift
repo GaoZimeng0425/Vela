@@ -8,7 +8,7 @@ enum ComposerCommand: Equatable, Sendable {
     case new, stop, compact, dream, settings, permission, model
     /// 思考强度的一档(low / high / max)
     case effort(String)
-    case mcp, skills, tasks, pin, reload
+    case mcp, skills, tasks, memory, pin, reload
     /// 切回一段旧对话(ADR-0032):选中后弹窗原地换成旧对话列表,再选一段
     case resume
 
@@ -26,6 +26,7 @@ enum ComposerCommand: Equatable, Sendable {
         case .mcp: "mcp"
         case .skills: "skills"
         case .tasks: "tasks"
+        case .memory: "memory"
         case .pin: "pin"
         case .reload: "reload"
         case .resume: "resume"
@@ -45,6 +46,7 @@ enum ComposerCommand: Equatable, Sendable {
         case .mcp: "打开 ~/.vela/mcp.json"
         case .skills: "在 Finder 里打开 ~/.vela/skills"
         case .tasks: "打开或关上任务面板"
+        case .memory: "看记忆:长期记忆、主题页、每天的小结"
         case .pin: "对话窗口置顶 / 取消置顶"
         case .reload: "重新加载 skill、MCP、Agent 配置"
         case .resume: "切回一段旧对话"
@@ -77,7 +79,7 @@ enum ComposerCommands {
         if permissionAvailable { commands.append(.permission) }
         commands.append(.model)
         commands += ModelPreferences.effortLevels.map { .effort($0) }
-        commands += [.mcp, .skills, .tasks, .pin]
+        commands += [.mcp, .skills, .tasks, .memory, .pin]
         if reloadAvailable { commands.append(.reload) }
         return commands.map { command in
             var item = ComposerSuggestion(action: .command(command), title: "/" + command.name,
@@ -133,6 +135,7 @@ protocol ComposerCommandTarget: AnyObject {
     func startOverAgent()
     func interruptAll()
     func toggleTaskPanel()
+    func showMemory()
     func compactConversation() async
     func dreamNow()
     func reloadConfiguration() async -> String
@@ -155,6 +158,7 @@ extension ComposerCommandActions {
             compact: { [weak target] in Task { @MainActor in await target?.compactConversation() } },
             dream: { [weak target] in target?.dreamNow() },
             toggleTaskPanel: { [weak target] in target?.toggleTaskPanel() },
+            showMemory: { [weak target] in target?.showMemory() },
             reload: { [weak target] in await target?.reloadConfiguration() ?? "" },
             showNotice: { [weak target] text in target?.addChatNotice(text) },
             openSettings: { [weak target] page in target?.openSettings(at: page) },
@@ -169,6 +173,11 @@ extension AppEnvironment: ComposerCommandTarget {
 
     func toggleTaskPanel() {
         taskPanel.settings.setOpen(!taskPanel.settings.isOpen)
+    }
+
+    /// /memory:打开面板的「记忆」那一格
+    func showMemory() {
+        todoPanel.show(.memory)
     }
 
     /// /compact:主 Agent 的账手动压一次(AgentCommands.compact,在跑时提示先停止)
