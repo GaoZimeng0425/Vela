@@ -11,6 +11,8 @@ struct ChatMiniStatus: Equatable {
         case waitingForAnswer
         /// 最近一步工具,在跑的或刚做完的
         case step(ActivityText)
+        /// 收尾了,人还没看:结局与结果的开头
+        case ended(RunOutcome, String)
     }
 
     let ask: String
@@ -19,6 +21,20 @@ struct ChatMiniStatus: Equatable {
     init(ask: String, doing: Doing) {
         self.ask = ask
         self.doing = doing
+    }
+
+    /// 收尾之后留着的那一张
+    init(asked: String, outcome: RunOutcome, detail: String = "") {
+        let line = Self.oneLine(asked)
+        self.init(ask: line.isEmpty ? "Vela" : line, doing: .ended(outcome, Self.oneLine(detail)))
+    }
+
+    private static func oneLine(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    var outcome: RunOutcome? {
+        if case .ended(let outcome, _) = doing { outcome } else { nil }
     }
 
     init(messages: [ChatFeed.Message], draftID: Int?, isAsking: Bool) {
@@ -40,7 +56,7 @@ struct ChatMiniStatus: Equatable {
         case .user(let text, _), .eventLabel(let text, _): text
         default: ""
         }
-        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let line = oneLine(text)
         return line.isEmpty ? opener.attachments.first?.file.name ?? "Vela" : line
     }
 
@@ -51,12 +67,13 @@ struct ChatMiniStatus: Equatable {
         case .writing: "正在写回复"
         case .waitingForAnswer: "等你回答"
         case .step(let text): text.spoken(expanded: nil)
+        case .ended(let outcome, let detail): detail.isEmpty ? outcome.title : "\(outcome.title):\(detail)"
         }
         return "\(ask),\(now)"
     }
 }
 
-/// 对话小卡(docs/design/chat-window.md「收起时的小卡」):对话窗口关着、打字的那一轮还在跑时留在桌面上的一张。
+/// 对话小卡(docs/design/chat-window.md「对话小卡」):对话窗口关着时留在桌面上的一张,在跑的写做到哪儿,收尾的带结局的标记。
 /// 工具行、三个点、玻璃都是对话窗口里的那一套;高度固定,换内容时卡不跳
 struct ChatMiniCard: View {
     static let width: CGFloat = 320
@@ -75,8 +92,8 @@ struct ChatMiniCard: View {
                     .foregroundStyle(SurfaceColors.text)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                // 指着时三个点换成展开的图标:点得开
-                TypingIndicator().fixedSize()
+                // 指着时三个点(收尾了是结局的标记)换成展开的图标:点得开
+                mark
                     .opacity(isHovered ? 0 : 1)
                     .overlay(alignment: .trailing) {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -102,6 +119,19 @@ struct ChatMiniCard: View {
         .accessibilityAction { open() }
     }
 
+    @ViewBuilder private var mark: some View {
+        switch status.outcome {
+        case nil: TypingIndicator().fixedSize()
+        case .done: badge("checkmark.circle.fill", SurfaceColors.green)
+        case .stopped: badge("stop.circle.fill", SurfaceColors.amber)
+        case .unfinished: badge("exclamationmark.circle.fill", SurfaceColors.red)
+        }
+    }
+
+    private func badge(_ symbol: String, _ color: some ShapeStyle) -> some View {
+        Image(systemName: symbol).font(DesignTokens.Typography.iconSm).foregroundStyle(color)
+    }
+
     @ViewBuilder private var doing: some View {
         switch status.doing {
         case .thinking: line("思考中…", symbol: "sparkles")
@@ -111,6 +141,12 @@ struct ChatMiniCard: View {
                 .font(DesignTokens.Typography.body)
                 .foregroundStyle(SurfaceColors.text)
         case .step(let text): ActivityLine(text: text, isActive: true)
+        case .ended(let outcome, let detail):
+            Text(detail.isEmpty ? outcome.title : "\(outcome.title) · \(detail)")
+                .font(DesignTokens.Typography.body)
+                .foregroundStyle(SurfaceColors.secondaryText)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -125,9 +161,11 @@ struct ChatMiniCard: View {
 struct ChatMiniLiveCard: View {
     @ObservedObject var feed: ChatFeed
     @ObservedObject var questions: QuestionCenter
+    /// 收尾了的那一张;nil = 还在跑,跟着消息列表走
+    let ended: ChatMiniStatus?
     let open: () -> Void
 
     var body: some View {
-        ChatMiniCard(status: ChatMiniStatus(messages: feed.messages, draftID: feed.draftID, isAsking: questions.pending != nil), open: open)
+        ChatMiniCard(status: ended ?? ChatMiniStatus(messages: feed.messages, draftID: feed.draftID, isAsking: questions.pending != nil), open: open)
     }
 }

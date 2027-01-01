@@ -2,7 +2,7 @@ import AppKit
 import Session
 import SwiftUI
 
-/// 对话小卡的窗口:对话窗口关着、打字的那一轮还在跑时出,开窗或跑完就收。
+/// 对话小卡的窗口:对话窗口关着、打字的那一轮还在跑时出;一轮收尾时人没在看,带着结局的标记留到开窗。
 /// 按住任何一处拖动,位置记住(重启照旧);点一下展开对话窗口。不夺焦,也绝不成为 key(同任务面板的窗口)
 @MainActor
 final class ChatMiniController: NSObject {
@@ -12,17 +12,25 @@ final class ChatMiniController: NSObject {
 
     private let feed: ChatFeed
     private let questions: QuestionCenter
-    private let isWanted: @MainActor () -> Bool
+    private let isRunning: @MainActor () -> Bool
+    private let isChatOpen: @MainActor () -> Bool
+    /// 收尾了、人还没看的那一轮
+    private var ended: ChatMiniStatus?
+    /// 卡上现在画的是哪一张收尾的(nil = 画的是在跑的)
+    private var shownEnded: ChatMiniStatus?
     private let open: @MainActor () -> Void
     private var panel: ChatMiniPanel?
 
     /// - Parameters:
-    ///   - isWanted: 现在该不该出;变了要叫 `refresh`
+    ///   - isRunning: 打字的那一轮在跑;变了要叫 `refresh`
+    ///   - isChatOpen: 对话窗口开着;变了要叫 `refresh`
     ///   - open: 展开对话窗口
-    init(feed: ChatFeed, questions: QuestionCenter, isWanted: @escaping @MainActor () -> Bool, open: @escaping @MainActor () -> Void) {
+    init(feed: ChatFeed, questions: QuestionCenter, isRunning: @escaping @MainActor () -> Bool,
+         isChatOpen: @escaping @MainActor () -> Bool, open: @escaping @MainActor () -> Void) {
         self.feed = feed
         self.questions = questions
-        self.isWanted = isWanted
+        self.isRunning = isRunning
+        self.isChatOpen = isChatOpen
         self.open = open
         super.init()
         // 整个应用隐藏(⌘H)时对话窗口也看不见,算关着
@@ -32,13 +40,37 @@ final class ChatMiniController: NSObject {
     }
 
     @objc func refresh() {
-        guard isWanted() != (panel?.isVisible ?? false) else { return }
-        if isWanted() { show() } else { hide() }
+        let isVisible = panel?.isVisible ?? false
+        if isChatOpen() || isRunning() { ended = nil } // 看到了,或有新的一轮在跑
+        if isChatOpen() || !(isRunning() || ended != nil) {
+            if isVisible { hide() }
+        } else if !isVisible || shownEnded != ended {
+            show()
+        }
+    }
+
+    /// 一轮收尾了。窗口开着就不留;语音那一轮已经念过结局的也不留
+    func turnEnded(_ end: MainTurnEnd) {
+        guard !end.announced else { return }
+        let outcome = RunOutcome(end.ending)
+        let detail = outcome == .stopped ? "" : SchedulePushCoordinator.excerpt(end.reason ?? end.reply)
+        keep(ChatMiniStatus(asked: end.asked, outcome: outcome, detail: detail))
+    }
+
+    /// 上次退出时有一轮没做完
+    func cutShort(_ asked: String) {
+        keep(ChatMiniStatus(asked: asked, outcome: .stopped, detail: "Vela 重启时还没做完"))
+    }
+
+    private func keep(_ status: ChatMiniStatus) {
+        ended = status
+        refresh()
     }
 
     private func show() {
         let panel = self.panel ?? ChatMiniPanel()
-        let host = ChatMiniHostingView(rootView: ChatMiniLiveCard(feed: feed, questions: questions, open: open))
+        let host = ChatMiniHostingView(rootView: ChatMiniLiveCard(feed: feed, questions: questions, ended: ended, open: open))
+        shownEnded = ended
         host.onClick = open
         panel.contentView = host
         panel.setContentSize(host.fittingSize)

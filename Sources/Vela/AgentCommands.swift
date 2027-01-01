@@ -23,6 +23,8 @@ final class AgentCommands {
     /// 只有全局 Esc 这一条路问它(带副作用:关胶囊、回窗口);停止钮、手机 Stop、Agent 键点按
     /// 走 `interruptAll`,不经这里——点按 = 停,用户要的是停 Agent,不能被劫持成关胶囊
     var escapeIntercept: (@MainActor () -> Bool)?
+    /// 对话窗口在不在最前(组装根接线;没接按在);变了要叫 `refreshEscape`
+    var isChatInFront: @MainActor () -> Bool = { true }
 
     init(coordinator: SessionCoordinator, main: MainAgentRunner, status: any StatusPresenting,
          setEscape: @escaping @MainActor (Bool) -> Void, stuckTimeout: Duration = .seconds(2)) {
@@ -33,12 +35,17 @@ final class AgentCommands {
         self.stuckTimeout = stuckTimeout
         // 手动压缩只由这里发起,忙闲由这里接:不经组装根
         main.onCompactingChanged = { [weak self] _ in self?.refreshEscape() }
+        main.onTurnSpeaksChanged = { [weak self] in self?.refreshEscape() }
     }
 
     /// Esc 占着的条件:有收音会话在进行,或主 Agent 这一轮在回应用户的话,或手动压缩在进行(用户在等它,Esc 取消),
     /// 或对话窗口的指点胶囊开着(那一按 = 关胶囊回到对话窗口,见 `escapeIntercept`)。
     /// 任务结果、Webhook、定时开的转述轮不占——用户没在等它,Esc 留给前台应用
-    var claimsEscape: Bool { coordinator.isActive || main.isAnsweringPerson || main.isCompacting || (extraEscClaim?() ?? false) }
+    /// 打字、手机起的那一轮与手动压缩,只在对话窗口在最前时占:人在别的应用里,那边按的 Esc 不是要停它。语音那一轮没有窗口可看,照占
+    var claimsEscape: Bool {
+        coordinator.isActive || (main.isAnsweringPerson && (main.turnSpeaks || isChatInFront()))
+            || (main.isCompacting && isChatInFront()) || (extraEscClaim?() ?? false)
+    }
 
     /// 忙闲一变就重算一次 Esc 占不占
     func refreshEscape() {

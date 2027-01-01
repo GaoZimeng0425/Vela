@@ -90,6 +90,27 @@ sh "$ROOT/.kit/sign.sh" sign "$APP"
 
 echo "==> 验证"
 codesign -dv "$APP" 2>&1 | grep -E "Identifier|TeamIdentifier|CDHash" || true
+# 有一轮对话或任务正在跑就先等它做完:重启会把它拦腰停掉,也不会自己接着做。
+# 看最近 10 分钟写过的会话记录,最后一个轮标记是「开轮」的就是在跑。最多等 10 分钟,到点照常重启
+turn_running() {
+  local log
+  for log in "$HOME"/.vela/sessions/*.jsonl(Nmm-10); do
+    # 记录里的斜杠可能写成 \/
+    [[ "$(grep -oE '"type":"turn[\]?/(start|end)"' "$log" | tail -1)" == *start* ]] && return 0
+  done
+  return 1
+}
+waited=0
+while pgrep -x Vela >/dev/null && turn_running; do
+  if [ "$waited" -ge 600 ]; then
+    echo "等到上限了(10 分钟),停在:Vela 还有一轮没做完。照常重启,这一轮会停下"
+    break
+  fi
+  [ "$waited" -gt 0 ] || echo "==> Vela 正在做事,等它做完再重启(最多 10 分钟)"
+  sleep 5
+  waited=$((waited + 5))
+done
+
 echo "==> 退出正在运行的 Vela"
 osascript -e 'tell application id "com.gaozimeng.vela" to quit' 2>/dev/null || true
 # 等它自己退完:退出时要先收掉还在跑的脚本命令(不理终止信号的满 1 秒才强杀)、写完记忆。

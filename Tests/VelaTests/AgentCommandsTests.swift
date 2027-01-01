@@ -157,6 +157,24 @@ struct AgentCommandsTests {
         #expect(rig.escape.log == [true, false, true, false])
     }
 
+    @Test("人在别的应用里时,打字的那一轮不占 Esc:那边按 Esc 停不掉它;回到对话窗口才占")
+    func escapeLeftAloneInOtherApps() async throws {
+        let mainModel = Model([WorkerAgentPoolTests.say("好")], holding: [1])
+        let rig = await makeRig(main: mainModel)
+        var inFront = false
+        rig.commands.isChatInFront = { inFront }
+        rig.entries.sendTyped("做着")
+        try await rig.until { mainModel.requests.count == 1 }
+        #expect(!rig.commands.claimsEscape)
+        #expect(!rig.escape.log.contains(true))
+        inFront = true
+        rig.commands.refreshEscape()
+        #expect(rig.escape.log.last == true)
+        mainModel.release(1)
+        await rig.main.settle()
+        #expect(rig.escape.log.last == false)
+    }
+
     @Test("停了之后同一次运行迟迟不收尾(某步不响应取消):过了时限先放掉 Esc")
     func watchdogReleasesEscape() async throws {
         let stubborn = StubbornContext()

@@ -167,14 +167,19 @@ final class AppEnvironment: ObservableObject {
         commands.extraEscClaim = { [weak controller] in controller?.isPointingCapsuleOpen ?? false }
         commands.escapeIntercept = { [weak controller] in controller?.escapePressed() ?? false }
         controller.onCapsuleChanged = { [weak self] in self?.commands.refreshEscape() }
-        controller.onOpenChanged = { [weak self] in self?.chatMini.refresh() } // 中途关窗:在跑的这一轮出小卡;开窗收起
+        controller.onOpenChanged = { [weak self] in
+            self?.chatMini.refresh() // 中途关窗:在跑的这一轮出小卡;开窗收起
+            self?.commands.refreshEscape()
+        }
+        controller.onFrontChanged = { [weak self] in self?.commands.refreshEscape() }
         return controller
     }()
 
-    /// 对话小卡:对话窗口关着、打字的那一轮还在跑时出,点一下展开对话窗口
+    /// 对话小卡:对话窗口关着、打字的那一轮还在跑或收尾了还没看时出,点一下展开对话窗口
     lazy var chatMini = ChatMiniController(
         feed: chatFeed, questions: agents.questions,
-        isWanted: { [main] in main.isTypedTurnRunning && !main.isChatOpen() },
+        isRunning: { [main] in main.isTypedTurnRunning },
+        isChatOpen: { [weak self] in self?.chatWindow.isOpen == true && !NSApp.isHidden },
         open: { [weak self] in self?.chatWindow.show() })
 
     /// 输入卡片底排的模型与思考强度:设置页存下后跟着换,在底排选了也存进同一处
@@ -835,15 +840,22 @@ final class AppEnvironment: ObservableObject {
         self.stats = stats
         self.shortcuts = shortcuts
 
-        // 对话窗口没开着时:在跑的出对话小卡,收尾弹系统通知;上次退出时没做完的那一轮也弹一条
-        let isChatOpen: @MainActor () -> Bool = { [weak self] in self?.chatWindow.isOpen == true && !NSApp.isHidden }
-        let runNotice = RunNotice(center: SystemReminderCenter(), isChatOpen: isChatOpen) { [statusArbiter] text, failed in
+        // 人没在看对话窗口时:在跑的出对话小卡,收尾弹系统通知、小卡上留标记;上次退出时没做完的那一轮也一样
+        let isChatInFront: @MainActor () -> Bool = { [weak self] in self?.chatWindow.isInFront == true }
+        commands.isChatInFront = isChatInFront
+        let runNotice = RunNotice(center: SystemReminderCenter(), isChatInFront: isChatInFront) { [statusArbiter] text, failed in
             if failed { statusArbiter.notice(text) } else { statusArbiter.inform(text) }
         }
-        main.isChatOpen = isChatOpen
+        main.isChatInFront = isChatInFront
         main.onTypedTurnChanged = { [weak self] in self?.chatMini.refresh() }
-        main.onTurnEnded { runNotice.turnEnded($0) }
-        main.onTurnCutShort = { runNotice.cutShort($0) }
+        main.onTurnEnded { [weak self] in
+            runNotice.turnEnded($0)
+            self?.chatMini.turnEnded($0)
+        }
+        main.onTurnCutShort = { [weak self] in
+            runNotice.cutShort($0)
+            self?.chatMini.cutShort($0)
+        }
 
         // 麦克风授权预请求:启动即弹 TCC 询问,别等到第一次按住热键才发现没权限
         Task { _ = await SpeechAnalyzerEngine.ensureMicPermission() }

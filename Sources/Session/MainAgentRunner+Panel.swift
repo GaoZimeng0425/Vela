@@ -24,14 +24,13 @@ extension MainAgentRunner {
         input.source == .voice || input.source == .text || input.root?.type.hasPrefix("input.") == true
     }
 
-    /// 一场对话的最后一轮在办哪件事(进程退出时没做完的那一轮用):人在这台 Mac 上说的原话,或任务结果的标题;
-    /// 别的来源、读不出来的为 nil。日志里没记根,任务结果分不出是谁起的,都算
+    /// 一场对话的最后一轮在办哪件事(进程退出时没做完的那一轮用):人说的原话,或来源标签的标题。
+    /// 哪种来源都算:被停掉的事总要让人知道。这一轮还没读进话的为 nil
     static func lastTurnAsked(in events: [SessionEvent]) -> String? {
         for event in events.reversed() {
             if case .turnStart = event.data { return nil }
             guard case .userMessage(let message) = event.data, event.surfaceOp == .append else { continue }
-            let input = fallbackInput(message)
-            if [.voice, .text, .task].contains(input.source) { return input.display }
+            return fallbackInput(message).display
         }
         return nil
     }
