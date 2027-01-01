@@ -66,6 +66,21 @@ struct DreamTests {
         #expect(store.entry(id: "装修") != nil && memory.render().contains("回答用中文"))
     }
 
+    @Test("主题页手改过:没了头部、没了空行的,正文一个字不少;模型把头部照抄回来的不留两份", arguments: [
+        ("# 搬家\n更新:2026-12-10\n在看房。\n预算八千。", "在看房。\n预算八千。"),
+        ("在看房。\n\n预算八千。", "在看房。\n\n预算八千。"),
+        ("# 搬家\n更新:2026-12-10\n\n在看房。\n更新:2026-12-09\n", "在看房。\n更新:2026-12-09"),
+    ])
+    func handEditedPage(text: String, body: String) throws {
+        let memory = try make([])
+        let url = memory.topicIndex.deletingLastPathComponent().appendingPathComponent("搬家.md")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try text.write(to: url, atomically: true, encoding: .utf8)
+        let entry = try #require(MemoryStore(directory: memory.directory).entry(id: "搬家"))
+        #expect(TopicPage(entry).body == body && entry.line == "在看房。")
+        #expect(TopicPage.parse("<page title=\"搬家\">\n\(text)\n</page>") == [TopicPage(title: "搬家", body: body)])
+    }
+
     @Test("回复里单独一条写坏了只丢那一条;没有两段的整份不认")
     func parsing() throws {
         let reply = try DreamReply(parsing: """

@@ -75,7 +75,7 @@ struct DreamerTests {
         let calendar = ScheduleDay.gregorian(.current)
         let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 3)))
         let model = Model(failing: [4, 5]) // 第二天的第二步两次都没成
-        model.topics = #"<topics>[{"title":"vela 记忆"}]</topics>"#
+        model.topics = #"<topics>[{"title":"vela 记忆"},{"why":"写坏的"},{"title":"VELA 记忆"}]</topics>"#
         model.page = #"<page title="Vela 记忆">定了分三层。</page><page title="没报的">x</page>"#
         let dreamer = Dreamer(.init(store: store, longTerm: longTerm, material: { start, _ in
             start >= now.addingTimeInterval(-2 * 86400 - 3 * 3600) ? DayMaterial().adding(said: [(start, "分三层")]) : DayMaterial()
@@ -85,6 +85,7 @@ struct DreamerTests {
         #expect(model.asked[2].contains("第 1 篇"))
         #expect(store.entry(id: "Vela 记忆")?.line == "定了分三层。" && store.entry(id: "没报的") == nil)
         #expect(store.dreamtDays() == ["2026-12-18", "2026-12-19"])
+        #expect(store.entry(id: "2026-12-19")?.body.contains("主题页没写:Vela 记忆(请求没成)") == true)
     }
 
     @Test("内置的定时:没写就是每天 03:00;能改时刻、暂停,存了读得回;不能删、不能改成别的")

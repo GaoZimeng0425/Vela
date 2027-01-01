@@ -44,18 +44,18 @@ public struct DreamReply: Sendable, Equatable {
         guard let list = Self.list("changes", in: text) else { throw LongTermRejected(description: "回复里没有改动清单") }
         self.article = article
         do {
-            changes = try JSONDecoder().decode([Lossy].self, from: list).compactMap(\.change)
+            changes = try JSONDecoder().decode([Lossy<DreamChange>].self, from: list).compactMap(\.value)
         } catch {
             throw LongTermRejected(description: "改动清单读不懂:\(error.localizedDescription)")
         }
-        let wanted = Self.list("topics", in: text).flatMap { try? JSONDecoder().decode([DreamTopic].self, from: $0) } ?? []
+        let wanted = Self.list("topics", in: text).flatMap { try? JSONDecoder().decode([Lossy<DreamTopic>].self, from: $0) }?.compactMap(\.value) ?? []
         topics = Array(wanted.prefix(TopicPage.perNight))
     }
 
-    private struct Lossy: Decodable {
-        let change: DreamChange?
+    private struct Lossy<T: Decodable>: Decodable {
+        let value: T?
 
-        init(from decoder: any Decoder) throws { change = try? DreamChange(from: decoder) }
+        init(from decoder: any Decoder) throws { value = try? T(from: decoder) }
     }
 
     /// 那一段里的 JSON 数组;外面包了代码框的也认
@@ -149,7 +149,7 @@ extension LongTermMemory {
             do {
                 let checked = try page.checked()
                 let old = try Self.text(at: Self.url(ofPage: page.title, in: directory))
-                guard MemoryMarkdown.split(file: old).body != checked.body else { continue }
+                guard TopicPage.split(old, title: page.title).body != checked.body else { continue }
                 texts[page.title] = checked.text(day: day)
                 blank.pages.append(page.title)
             } catch {

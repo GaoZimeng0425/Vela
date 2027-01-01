@@ -20,7 +20,20 @@ public struct TopicPage: Sendable, Equatable {
 
     /// 读回来的一页,不带程序写的头部
     public init(_ entry: MemoryEntry) {
-        self.init(title: entry.id, body: MemoryMarkdown.split(file: entry.body).body)
+        self.init(title: entry.id, body: Self.split(entry.body, title: entry.id).body)
+    }
+
+    /// 更新的那一天与正文。只去掉开头程序写的那两行:用户手改过、没了空行或头部的,一个字都不能当头部丢掉
+    static func split(_ text: String, title: String) -> (day: Date?, body: String) {
+        var day: Date?
+        let lines = MemoryMarkdown.normalizingNewlines(text).split(separator: "\n", omittingEmptySubsequences: false).drop { line in
+            let line = line.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line == "# \(title)" { return true }
+            guard let written = MemoryMarkdown.fields([Substring(line)])[dateField].flatMap(MemoryStore.noon) else { return false }
+            day = day ?? written
+            return true
+        }
+        return (day, lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// 标题要当文件名,也要当编号:不能和别的记忆的编号撞上
@@ -42,7 +55,8 @@ public struct TopicPage: Sendable, Equatable {
     /// 从模型的回复里认出各页:`<page title="标题">…</page>`
     public static func parse(_ text: String) -> [TopicPage] {
         text.matches(of: /<page title="([^"\n]+)">(.*?)<\/page>/.dotMatchesNewlines()).map {
-            TopicPage(title: String($0.1).trimmingCharacters(in: .whitespaces), body: String($0.2).trimmingCharacters(in: .whitespacesAndNewlines))
+            let title = String($0.1).trimmingCharacters(in: .whitespaces)
+            return TopicPage(title: title, body: split(String($0.2), title: title).body)
         }
     }
 }
@@ -65,7 +79,7 @@ extension LongTermMemory {
     static func indexText(in folder: URL) -> String {
         let rows = pageTitles(in: folder).compactMap { title -> String? in
             guard let text = try? String(contentsOf: url(ofPage: title, in: folder), encoding: .utf8) else { return nil }
-            return "- [\(title)](<\(title).md>):\(MemoryMarkdown.headSentence(MemoryMarkdown.split(file: text).body))"
+            return "- [\(title)](<\(title).md>):\(MemoryMarkdown.headSentence(TopicPage.split(text, title: title).body))"
         }
         return (["# 主题页", ""] + rows).joined(separator: "\n") + "\n"
     }
@@ -78,9 +92,9 @@ extension MemoryStore {
     static func pageEntry(_ text: String, url: URL) -> MemoryEntry? {
         let title = url.deletingPathExtension().lastPathComponent
         guard TopicPage.isValid(title: title) else { return nil }
-        let (fields, body) = MemoryMarkdown.split(file: text)
+        let (day, body) = TopicPage.split(text, title: title)
         let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
-        return MemoryEntry(id: title, kind: .page, date: fields[TopicPage.dateField].flatMap(noon) ?? modified ?? .distantPast,
+        return MemoryEntry(id: title, kind: .page, date: day ?? modified ?? .distantPast,
                            line: MemoryMarkdown.headSentence(body), body: text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 }

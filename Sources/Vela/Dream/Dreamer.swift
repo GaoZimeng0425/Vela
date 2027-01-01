@@ -110,30 +110,33 @@ final class Dreamer {
         let recent = entries.filter { $0.kind == .day && $0.id < day }.suffix(Self.recentDays)
         let request = DreamPrompt.request(day: named, memory: memory, topics: topics, recent: Array(recent), material: material, limit: parts.limit())
         let reply = try await ask(DreamPrompt.system, request, DreamReply.init(parsing:))
-        let pages = await write(reply.topics, day: named, existing: topics, recent: Array(recent), material: material)
+        let (pages, missed) = await write(reply.topics, day: named, existing: topics, recent: Array(recent), material: material)
         let outcome = try parts.longTerm.dream(reply.changes, pages: pages, said: Set(material.said.map(\.number)), day: day)
         // 长期记忆与主题页先改好再写这一篇:断在中间,下次重做这一天,已经加过的那几行会被认出来
         try parts.store.saveDay(.init(day: day, writtenAt: now(), counts: outcome.counts,
-                                      body: Self.body(reply.article, outcome: outcome, said: material.said)))
+                                      body: Self.body(reply.article, outcome: outcome, missed: missed, said: material.said)))
         return outcome.counts
     }
 
-    /// 要动的那几页请模型写好。没写成就先不动:当天那一篇照写,后面几晚看得到它,会再补
-    private func write(_ topics: [DreamTopic], day: String, existing: [MemoryEntry], recent: [MemoryEntry], material: DayMaterial) async -> [TopicPage] {
+    /// 要动的那几页请模型写好。没写成就先不动,标题记进 `missed`:当天那一篇照写,后面几晚看得到它,会再补
+    private func write(_ topics: [DreamTopic], day: String, existing: [MemoryEntry], recent: [MemoryEntry],
+                       material: DayMaterial) async -> (pages: [TopicPage], missed: [String]) {
         // 大小写不同的算同一页;用原来的标题
-        let pages = topics.map { topic -> (topic: DreamTopic, text: String) in
+        let pages = topics.reduce(into: [(topic: DreamTopic, text: String)]()) { pages, topic in
+            guard !pages.contains(where: { $0.topic.title.caseInsensitiveCompare(topic.title) == .orderedSame }) else { return }
             let found = existing.first { $0.id.caseInsensitiveCompare(topic.title) == .orderedSame }
-            return (DreamTopic(title: found?.id ?? topic.title, why: topic.why), found.map { TopicPage($0).body } ?? "")
+            pages.append((DreamTopic(title: found?.id ?? topic.title, why: topic.why), found.map { TopicPage($0).body } ?? ""))
         }
-        guard !pages.isEmpty else { return [] }
+        guard !pages.isEmpty else { return ([], []) }
         let request = DreamPrompt.topicRequest(day: day, pages: pages, recent: recent, material: material, limit: parts.limit())
         do {
-            return try await ask(DreamPrompt.topicSystem, request) { text in
+            let written = try await ask(DreamPrompt.topicSystem, request) { text in
                 TopicPage.parse(text).filter { page in pages.contains { $0.topic.title == page.title } }
             }
+            return (written, [])
         } catch {
             DebugLog.write("梦境 \(day) 的主题页没写成:\(error)")
-            return []
+            return ([], pages.map(\.topic.title))
         }
     }
 
@@ -183,7 +186,7 @@ final class Dreamer {
     // MARK: - 写给人看的
 
     /// 当天那一篇的正文:模型写的,后面由程序列出长期记忆的每处改动、理由与出处
-    static func body(_ article: String, outcome: DreamOutcome, said: [DayMaterial.Said]) -> String {
+    static func body(_ article: String, outcome: DreamOutcome, missed: [String] = [], said: [DayMaterial.Said]) -> String {
         let quotes = Dictionary(said.map { ($0.number, $0) }, uniquingKeysWith: { first, _ in first })
         func source(_ change: DreamChange) -> String {
             let why = change.why.map { "。" + $0 } ?? ""
@@ -193,7 +196,7 @@ final class Dreamer {
         }
         let done = outcome.done.map { "- \($0.text)\(source($0.change))" } + outcome.pages.map { "- 主题页「\($0)」更新了" }
         let skipped = outcome.skipped.map { "- 没做(\($0.reason)):\($0.change.line ?? $0.change.old ?? "")" }
-            + outcome.skippedPages.map { "- 主题页没写:\($0)" }
+            + (outcome.skippedPages + missed.map { "\($0)(请求没成)" }).map { "- 主题页没写:\($0)" }
         guard !(done + skipped).isEmpty else { return article }
         return article + "\n\n## \(changesTitle)\n" + (done + skipped).joined(separator: "\n")
     }
