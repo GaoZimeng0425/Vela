@@ -133,5 +133,5 @@ extension AgentProfile {
     /// 搜索与读网页也只读(ADR-0048)。
     /// 没有沙箱,保证不了一条命令只读,所以 run_script 不在其中。其余工具这一档不给,连目录里都不出现
     public static let planningTools: Set<String> = ["look", "read_image", "find_control", "list_apps", "open_app",
-                                                    "web_search", "web_fetch", EventTools.list]
+                                                    "web_search", "web_fetch", EventTools.list, EventTools.status]
 }

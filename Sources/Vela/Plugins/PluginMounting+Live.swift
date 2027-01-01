@@ -17,7 +17,7 @@ extension PluginMounting {
     /// 组装根用的接线
     static func live(hub: EventHub, secrets: SecretMasker, keychain: ConfigSecrets, permissions: PermissionState,
                      chat: @escaping @Sendable (String) -> Void) -> PluginMounting {
-        PluginMounting(Parts(
+        var parts = Parts(
             root: VelaHome.url("plugins"), home: FileManager.default.homeDirectoryForCurrentUser,
             environment: { await processEnvironment() },
             // 插件都是同一个来源,按类型(plugin.<插件>)分队:一个插件的大段正文只让它自己排队
@@ -29,7 +29,9 @@ extension PluginMounting {
             reveal: { await reveal($0, with: secrets) },
             screen: { await screen($0, with: secrets) },
             redact: { secrets.redactForDisk($0) },
-            permissions: permissions))
+            permissions: permissions)
+        parts.received = { plugin, since in try? await hub.store?.tally(ofType: "plugin.\(plugin)", since: since) }
+        return PluginMounting(parts)
     }
 
     /// 交给服务之前把参数里的密钥引用换成真值;缺一个就不交

@@ -206,7 +206,7 @@ struct PluginMountingTests {
             let profile = AgentProfile(id: "w", summary: "w", systemPrompt: "p", toolNames: allowed, plugins: ["folder-watch"])
             return fixture.mounting.tools(for: profile, local: CombinedTools([]), caller: .task("t"), handle: { nil }).specs.map(\.name)
         }
-        let tools = [EventTools.send, EventTools.list]
+        let tools = [EventTools.status, EventTools.send, EventTools.list]
         #expect(names(nil) == tools)
         #expect(names(["click"]).isEmpty)
         #expect(names(Set(tools)) == tools)

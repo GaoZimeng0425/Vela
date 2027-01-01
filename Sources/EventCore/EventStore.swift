@@ -36,6 +36,17 @@ public struct EventQueryResult: Sendable, Equatable {
     public let unreadable: [UnreadableEvent]
 }
 
+/// 一类事件收到过没有、近来收到多少
+public struct EventTally: Sendable, Equatable {
+    public let latest: Date?
+    public let recent: Int
+
+    public init(latest: Date?, recent: Int) {
+        self.latest = latest
+        self.recent = recent
+    }
+}
+
 /// 一类事件正文顶层的一个字段是程序写的编号、不是密钥,落库前抹密钥时放过它。
 /// 哪些字段算由应用给(EventCore 不认识事件里装的是什么)
 public struct ProgramField: Sendable, Equatable {
@@ -322,6 +333,17 @@ public final class EventStore: Sendable {
         let (condition, arguments) = Self.typeCondition(pattern)
         let sql = "SELECT subject FROM event WHERE \(condition) AND subject IS NOT NULL"
         return try db.read { try String.fetchSet($0, sql: sql, arguments: arguments) }
+    }
+
+    /// 这类事件最近一件什么时候收下的(一件也没有为 nil)、`since` 之后收下几件。不读正文
+    public func tally(ofType pattern: String, since: Date) throws -> EventTally {
+        let (condition, arguments) = Self.typeCondition(pattern)
+        let sql = "SELECT MAX(recordedAt) AS latest, COUNT(CASE WHEN recordedAt >= ? THEN 1 END) AS recent FROM event WHERE \(condition)"
+        return try db.read { db in
+            let row = try Row.fetchOne(db, sql: sql, arguments: [since.timeIntervalSince1970] + arguments)
+            let latest: Double? = row?["latest"]
+            return EventTally(latest: latest.map(Date.init(timeIntervalSince1970:)), recent: row?["recent"] ?? 0)
+        }
     }
 
     /// 按根事件序号:一次完整流转

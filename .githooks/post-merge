@@ -74,7 +74,7 @@ else
 fi
 
 if (cd "$primary" && vela_limit "${VELA_BUILD_LIMIT:-1800}" "scripts/build-app.sh" ./scripts/build-app.sh); then
-  echo "✅ 新 build 已部署到 /Applications 并重启"
+  echo "✅ 构建完成。装上了还是在等 Vela 忙完,看上面最后几行"
 else
   echo "" >&2
   echo "❌ 自动构建失败 —— 合并本身已完成,不会回滚。" >&2

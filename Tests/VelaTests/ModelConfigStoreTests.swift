@@ -30,6 +30,25 @@ struct ModelConfigStoreTests {
         #expect(config.providers.first?.keyID == "a")
     }
 
+    @Test("加模型时还不认得、按保底值存下的:认得以后启动时换成型号表里的数并存下;用户改过一项的不动")
+    func refreshesFallbackLimits() throws {
+        let entry = { (id: String, output: Int) in
+            ModelEntry(id: id, seesImages: true, contextWindow: ModelDefaults.contextWindow, maxOutputTokens: output)
+        }
+        let stored = [entry("glm-5.4", ModelDefaults.maxOutputTokens), entry("glm-5.3", 16_384),
+                      entry("nobody-knows", ModelDefaults.maxOutputTokens)]
+        try store.save(ModelConfig(providers: [ModelProvider(
+            id: "p", name: "智谱", address: "https://open.bigmodel.cn/api/coding/paas/v4", models: stored)]))
+        let models = try #require(store.loadAtLaunch(hasDefaultKey: true).config.providers.first).models
+        #expect(models == [ModelEntry(id: "glm-5.4", seesImages: true, contextWindow: 512_000, maxOutputTokens: 131_072),
+                           stored[1], stored[2]])
+        guard case .loaded(let saved) = store.load() else {
+            Issue.record("应当读得出")
+            return
+        }
+        #expect(saved.providers.first?.models == models)
+    }
+
     @Test("读坏了:报给用户、不覆盖原文;明确丢弃时先另存")
     func broken() throws {
         temp.defaults.set("{坏的", forKey: ModelConfigStore.key)

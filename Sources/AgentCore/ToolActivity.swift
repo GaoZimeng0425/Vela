@@ -51,6 +51,7 @@ public enum ToolActivity {
         "load_skill": ("读技能", ["name"]),
         EventTools.send: ("发事件", []),
         EventTools.list: ("查事件", ["plugin"]),
+        EventTools.status: ("查插件", ["plugin"]),
         "schedule_create": ("建定时", ["title", "name"]),
         "schedule_list": ("查定时", []),
         "schedule_view": ("看定时", ["name"]),

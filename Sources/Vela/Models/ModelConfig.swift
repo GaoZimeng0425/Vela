@@ -61,6 +61,24 @@ struct ModelConfig: Codable, Equatable, Sendable {
     /// 决策模型用的 Coding Plan 供应商;不是 Coding Plan 就是 nil
     var codingPlan: ModelProvider? { (decision.flatMap(entry)?.provider).flatMap { $0.endpoint?.isCodingPlan == true ? $0 : nil } }
 
+    /// 加模型时型号表还不认得、按保底值存下的,认得以后换成表里的数。两个数都还是保底值才算:改过一项的是用户自己定的
+    func refreshingFallbackLimits() -> ModelConfig {
+        var refreshed = self
+        refreshed.providers = providers.map { provider in
+            guard let template = provider.endpoint.flatMap(ProviderTemplate.matching) else { return provider }
+            var provider = provider
+            provider.models = provider.models.map { model in
+                guard model.contextWindow == ModelDefaults.contextWindow, model.maxOutputTokens == ModelDefaults.maxOutputTokens
+                else { return model }
+                var known = ModelDefaults.entry(for: model.id, template: template)
+                known.seesImages = model.seesImages
+                return known
+            }
+            return provider
+        }
+        return refreshed
+    }
+
     /// 指向已经不在(或不再能看图)的模型的选择清掉
     func droppingDanglingReferences() -> ModelConfig {
         var cleaned = self
