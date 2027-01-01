@@ -83,7 +83,7 @@ struct ActivityText: Equatable {
         "click": "cursorarrow.click", "type_text": "keyboard", "press_key": "keyboard", "scroll": "arrow.up.and.down",
         "dispatch_task": "checklist", ToolActivity.noticeStep: "bubble.left",
         ToolActivity.waitStep: "hourglass",
-        "stop_task": "stop.circle", "save_note": "square.and.pencil", "load_skill": "book",
+        "stop_task": "stop.circle", "edit_memory": "square.and.pencil", "save_note": "square.and.pencil", "load_skill": "book",
         "ask_user": "questionmark.bubble",
     ]
 }

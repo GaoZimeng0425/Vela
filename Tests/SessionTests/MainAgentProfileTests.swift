@@ -242,14 +242,14 @@ struct MainAgentProfileTests {
         let permissions = PermissionState()
         permissions.setMode(.readOnly)
         permissions.choose(.allow, for: "plugin-action:box/send")
-        let model = ControlledModel([ControlledModel.call(tool, id: "c1"), ControlledModel.call("save_note", ["text": "记住"], id: "c2"),
+        let model = ControlledModel([ControlledModel.call(tool, id: "c1"), ControlledModel.call("edit_memory", ["line": "记住"], id: "c2"),
                                      ControlledModel.say("好")])
-        let tools = RecordingTools([tool, "save_note"])
+        let tools = RecordingTools([tool, "edit_memory"])
         let approvals = TaskCardApprover()
         let main = make(model, tools: tools, approvals: approvals, permissions: permissions)
         main.receive(typed(1))
         await settle(main)
-        #expect(tools.executed == ["save_note"])
+        #expect(tools.executed == ["edit_memory"])
         #expect(approvals.pending.isEmpty)
         #expect(toolResults(in: request(model, 1)).first?.contains("只读规划档") == true)
         #expect(toolResults(in: request(model, 1)).first?.contains(tool) == true)

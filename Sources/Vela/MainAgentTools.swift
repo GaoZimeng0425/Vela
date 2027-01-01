@@ -4,17 +4,17 @@ import Foundation
 import Session
 import TaskBoard
 
-/// 主 Agent 自己的工具(ADR-0024 4.1 第 3 条):派活(含捎话)、停止任务、翻记录、记下来;接了 skill 库时另有取 skill 正文
+/// 主 Agent 自己的工具(ADR-0024 4.1 第 3 条):派活(含捎话)、停止任务、翻记录、改长期记忆;接了 skill 库时另有取 skill 正文
 /// (ADR-0030,只读)。这里只有它自己的这几个;执行类工具是与干活 Agent 同一套,组装根拼在一起(`AgentAssembly.mainLocalTools`)。
 /// 主 Agent 能用哪些由它那份配置定(ADR-0037):配置里写了工具名单的只给名单里的,
 /// 挂了 MCP server 的,组装根把那些工具接在后面、调用要放行。
-/// 翻记录与记下来的实现在 `MainAgentTools+Memory.swift`。
+/// 翻记录与改长期记忆的实现在 `MainAgentTools+Memory.swift`。
 /// 派活与停止都是发事件:用当前这一轮输入的产出句柄发,hub 按它推深度与根序号;发不出去(路由表不收)当场返回失败。
 @MainActor
 final class MainAgentTools: ToolExecuting {
     nonisolated static let stopToolName = MainAgentToolName.stopTask
     nonisolated static let searchToolName = MainAgentToolName.searchHistory
-    nonisolated static let saveToolName = MainAgentToolName.saveNote
+    nonisolated static let memoryToolName = MainAgentToolName.editMemory
     /// 与运行器里的名字是同一个来源(skill 目录跟着这个工具走,ADR-0037 第 10 条)
     nonisolated static let loadSkillToolName = MainAgentToolName.loadSkill
 
@@ -30,9 +30,9 @@ final class MainAgentTools: ToolExecuting {
     /// 派出后自查(评审建议 6):任务极快结束时卡在交接记上之前就已结束,协调器没赶上,补一次收尾
     /// (组装根接交接协调器的 `settleAfterRestore(itemID:)`;nil = 不自查,测试)
     var settleHandoffAfterDispatch: (@MainActor (Int) -> Void)?
-    /// 记忆与干活 Agent 的会话记录;nil = 没接记忆(翻记录只查看板与会话记录原文,记不了笔记)
+    /// 记忆与干活 Agent 的会话记录;nil = 没接记忆(翻记录只查看板与会话记录原文,改不了长期记忆)
     let memory: MemoryAccess?
-    /// 这一轮读进账的用户的话(记笔记核对照抄、定出处)。主 Agent 建好后由组装根接上
+    /// 这一轮读进账的用户的话(改长期记忆要有它、定出处)。主 Agent 建好后由组装根接上
     var userInputs: @MainActor () -> [TurnUserInput] = { [] }
     /// 主 Agent 的产出里没有结果类,补失败由组装根代发(`AgentAssembly.appFailureReissue`);没接时不补
     var reissueFailure: AppFailureReissue?
@@ -122,8 +122,8 @@ final class MainAgentTools: ToolExecuting {
             return await send(taskID, suffix: "stop", body: [:], done: "已发出停止:任务 \(taskID)")
         case Self.searchToolName:
             return await searchHistory(args)
-        case Self.saveToolName:
-            return saveNote(args)
+        case Self.memoryToolName:
+            return editMemory(args)
         case Self.loadSkillToolName:
             guard let skills else { return .failure("主 Agent 没有 \(call.name) 这个工具(没接 skill 库)") }
             guard let name = Self.text(args, "name") else { return .failure("缺 name(skill 名)") }
@@ -283,15 +283,17 @@ final class MainAgentTools: ToolExecuting {
                 ToolParam(type: "string", name: "from", description: "起始日期 yyyy-MM-dd(本地时间;不填从 to 往前 30 天)", required: false),
                 ToolParam(type: "string", name: "to", description: "截止日期 yyyy-MM-dd(含当天;不填到现在)", required: false),
             ], needsFreshObservation: false),
-            ToolSpec(name: saveToolName, description: """
-            记下来:把用户这一轮说的话照抄成一条笔记,长期记住(偏好与长期有效的要求)。\
-            要办的事(「记一下,明天买牛奶」)不用它,用 todo_add 记成待办。\
-            text 必须是用户原话里能独立看懂的一段(至少 4 个字),不改写、不总结、不剪掉否定词;\
-            摘的是一段时,程序把那整句原话一并存作出处。\
-            用户说「别记这个了」:只填 delete,给笔记编号(记忆目录里 n- 开头的)。
+            ToolSpec(name: memoryToolName, description: """
+            改长期记忆:USER.md(用户是谁、偏好)与 MEMORY.md(别的长期有用的事),整份在请求末尾的 <vela:longterm> 里。\
+            只记用户这一轮亲口说的、以后还用得上的;要办的事(「记一下,明天买牛奶」)不用它,用 todo_add。\
+            一行一条,写成以后能照着做的一句话,可以总结,适用范围要写进去;日期由程序加。\
+            已有对得上的一行就 change,不新旧并存;「别记这个了」用 remove;「退回去」「退回昨晚的」用 restore。
             """, parameters: [
-                ToolParam(type: "string", name: "text", description: "照抄的用户原话", required: false),
-                ToolParam(type: "string", name: "delete", description: "要删的笔记编号", required: false),
+                ToolParam(type: "string", name: "action", description: "add 加一行 / change 改一行 / remove 删一行 / restore 两个文件退回到某次改动之前"),
+                ToolParam(type: "string", name: "file", description: "user(USER.md)/ memory(MEMORY.md);restore 不填", required: false),
+                ToolParam(type: "string", name: "line", description: "add、change 的新内容,一句话", required: false),
+                ToolParam(type: "string", name: "old", description: "change、remove 要动的那一行(抄能认准它的一段)", required: false),
+                ToolParam(type: "string", name: "version", description: "restore 的旧版编号;不填先列出有哪些", required: false),
             ], needsFreshObservation: false),
         ]
     }

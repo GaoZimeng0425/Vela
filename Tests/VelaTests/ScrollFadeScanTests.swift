@@ -29,7 +29,7 @@ struct ScrollFadeScanTests {
         ("Settings/AlwaysAllowSettingsPage", "Form"), ("Settings/ModelSettingsPage", "Form"), ("Settings/AgentConfigSettingsPage", "Form"),
         ("Settings/TriggersSettingsPage", "Form"), ("Settings/GeneralSettingsPage", "Form"), ("Remote/PhoneSettingsPage", "Form"),
         ("Settings/PluginsSettingsPage", "Form"), ("Settings/WebSettingsPage", "Form"), ("Settings/CalendarSettingsPage", "Form"),
-        ("Settings/UsageSettingsPage", "Form"),
+        ("Settings/UsageSettingsPage", "Form"), ("Settings/MemorySettingsPage", "Form"),
     ].map { Exemption(file: "Sources/Vela/\($0.0).swift", kind: $0.1, why: inSettingsWindow) }
 
     private final class Scanner: SyntaxVisitor {
