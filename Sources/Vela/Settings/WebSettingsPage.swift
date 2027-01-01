@@ -36,6 +36,7 @@ struct WebServiceRow: View {
     @State private var key = ""
     @State private var hasKey = false
     @State private var result: String?
+    @State private var isConfirmingRemoval = false
 
     var body: some View {
         LabeledContent {
@@ -45,7 +46,7 @@ struct WebServiceRow: View {
                 } else {
                     SecureField("API key", text: $key, prompt: Text(hasKey ? "key 已保存" : service.needsKey ? "填 key" : "key,可以不填"))
                 }
-                if hasKey { Button("删除") { save(nil) } }
+                if hasKey { Button("删除…", role: .destructive) { isConfirmingRemoval = true }.accessibilityLabel("删除 \(service.name) 的 key") }
                 Button(key.isEmpty ? "测试" : "保存并测试") {
                     if !key.isEmpty { guard save(key) else { return } }
                     Task { await test() }
@@ -57,6 +58,11 @@ struct WebServiceRow: View {
             if let result { Text(result) }
         }
         .onAppear { hasKey = settings.key(of: service) != nil }
+        .confirmationDialog("删除 \(service.name) 的 key?", isPresented: $isConfirmingRemoval, titleVisibility: .visible) {
+            Button("删除", role: .destructive) { save(nil) }
+        } message: {
+            Text("从钥匙串里删掉,要再用得重新填。")
+        }
     }
 
     @discardableResult

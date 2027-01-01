@@ -17,7 +17,7 @@ final class TodoPanelController: NSObject, ObservableObject {
     let handoffSend: @MainActor (String) -> Void
     /// 撤销放回之后补收尾(交接协调器 `settleAfterRestore`)
     let settleAfterRestore: @MainActor (Int) -> Void
-    /// 看板上「加一列」「改名…」把一句引子填进对话窗口的输入框(ADR-0065 第 7 条;组装根接 `ChatWindowController.prefill`)。
+    /// 看板上「添加一列…」「改名…」把一句引子填进对话窗口的输入框(ADR-0065 第 7 条;组装根接 `ChatWindowController.prefill`)。
     /// 面板不成为键盘焦点,打不了字,名字由用户补在引子后面说出去
     let requestDraft: @MainActor (String) -> Void
     private let makeWindow: @MainActor (NSSize) -> any TodoPanelWindowing
@@ -246,12 +246,12 @@ final class TodoPanelController: NSObject, ObservableObject {
         }
     }
 
-    /// 列头「⋯ → 删掉这一列」:里面的待办挪到第一列(只剩一列时账不动)
+    /// 列头「⋯ → 删除这一列…」:里面的待办挪到第一列(只剩一列时账不动)
     func removeColumn(_ column: TodoColumn) {
         modify { $0.removeColumn(id: column.id) }
     }
 
-    /// 「加一列」:面板打不了字,把引子填进对话窗口的输入框,名字由用户补在后面说出去(引子的字句在 `TodoPanelDraft`)
+    /// 「添加一列…」:面板打不了字,把引子填进对话窗口的输入框,名字由用户补在后面说出去(引子的字句在 `TodoPanelDraft`)
     func requestAddColumn() { requestDraft(TodoPanelDraft.addColumn) }
 
     /// 列头「⋯ → 改名…」:同上,引子里带着现在的名字

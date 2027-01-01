@@ -61,7 +61,7 @@ public struct GateButton: View {
         /// 悬停提示:记得住的那项说明管多久、在哪撤
         var help: String? {
             switch self {
-            case .alwaysAllow: "以后同类不再问;可以在设置的「始终允许」里撤销"
+            case .alwaysAllow: "以后同类不再问;可以在设置的「始终允许」里移除"
             case .deny, .approve: nil
             }
         }

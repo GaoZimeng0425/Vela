@@ -60,16 +60,16 @@ final class AgentConfigSettingsModel: ObservableObject {
     /// 新建一个 skill 时名字能不能用
     func newSkillProblems(name: String) -> [String] { store.newSkillProblems(name: name) }
 
-    /// 新建一个 MCP server 时名字能不能用:与现在生效的定义重名的,要改请点它的「编辑」。
+    /// 新建一个 MCP server 时名字能不能用:与现在生效的定义重名的,要改请点它的「编辑…」。
     /// 添加弹窗是从空白表单填的,让它保存会把原先的命令、参数、密钥整个顶掉
     func newServerProblems(name: String) -> [String] {
-        mcp.config.servers.contains { $0.name == name } ? ["已经有「\(name)」这个 MCP server 了,要改它请点它的「编辑」"] : []
+        mcp.config.servers.contains { $0.name == name } ? ["已经有「\(name)」这个 MCP server 了,要改它请点它的「编辑…」"] : []
     }
 
-    /// 新建一条钩子规则时身份能不能用:这个事件上已经有同一条(同一个 server 的同一个工具,或同一条命令),要改请点它的「编辑」
+    /// 新建一条钩子规则时身份能不能用:这个事件上已经有同一条(同一个 server 的同一个工具,或同一条命令),要改请点它的「编辑…」
     func newRuleProblems(_ rule: HookRule) -> [String] {
         hooks.config.rules.contains { $0.identity == rule.identity }
-            ? ["这个事件上已经有 \(rule.hookName) 这一条了,要改它请点它的「编辑」"] : []
+            ? ["这个事件上已经有 \(rule.hookName) 这一条了,要改它请点它的「编辑…」"] : []
     }
 
     /// 现在读四份配置(打开页面时对一遍,文件手改了跟着变)。读盘放后台,不卡主线程

@@ -292,7 +292,7 @@ struct TodoPanelControllerTests {
         #expect(rig.controller.view == .board)
     }
 
-    @Test("看板:拖进「已完成」= 勾掉,拖回一列 = 重开并换列;删列后里面的待办在第一列;「加一列」「改名…」把引子交出去(ADR-0065)")
+    @Test("看板:拖进「已完成」= 勾掉,拖回一列 = 重开并换列;删列后里面的待办在第一列;「添加一列…」「改名…」把引子交出去(ADR-0065)")
     func boardMovesAndColumns() throws {
         var drafts: [String] = []
         let rig = try rig(items: { book in

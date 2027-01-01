@@ -265,7 +265,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         focusInput()
     }
 
-    /// 别处要把一句话交到这里来填(待办面板的「加一列」「改名…」,ADR-0065):打开窗口,引子接在草稿末尾,
+    /// 别处要把一句话交到这里来填(待办面板的「添加一列…」「改名…」,ADR-0065):打开窗口,引子接在草稿末尾,
     /// 光标落到输入框;不自动发送,用户补完再说
     func prefill(_ text: String) {
         show()

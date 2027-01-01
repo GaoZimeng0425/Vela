@@ -374,7 +374,7 @@ struct NodeSequence: Sequence, IteratorProtocol {
 // MARK: - 复制按钮
 
 /// 挤在小字行里的图标多大:与旁边 10pt 的时间、用量一般高,字重降一级,不比字抢眼(DESIGN.md「图标按钮」)
-private enum InlineIcon {
+enum InlineIcon {
     static let font = DesignTokens.Typography.iconXs.weight(.medium)
 }
 
@@ -436,29 +436,5 @@ struct CodeBlockCopyButton: View {
         CopyActionButton(title: "复制代码", backing: SurfaceColors.fillActive) {
             MessageClipboard.write(code, MessageCopy.codeSnippet(code))
         }
-    }
-}
-
-/// 「⋯」(ADR-0059 第三批):行内规格的图标按钮,与复制按钮同一套规格,点了出这一条消息的菜单(系统的)。
-/// `items` 是菜单里的项:右键菜单里去掉复制的那几样;不进键盘焦点(理由同复制按钮)
-struct MessageMoreMenu<Items: View>: View {
-    @ViewBuilder let items: Items
-
-    var body: some View {
-        Menu {
-            items
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(InlineIcon.font)
-                .foregroundStyle(SurfaceColors.secondaryText)
-                .frame(width: ActivityMetrics.minHitHeight, height: ActivityMetrics.minHitHeight)
-                .contentShape(Circle())
-        }
-        .menuStyle(.button)
-        .buttonStyle(CapsuleButtonStyle())
-        .menuIndicator(.hidden)
-        .focusable(false)
-        .help("更多操作")
-        .accessibilityLabel("更多操作")
     }
 }

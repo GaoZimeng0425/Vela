@@ -236,7 +236,7 @@ struct TodoTools: ToolExecuting {
 
     // MARK: - 看板的列(ADR-0065)
 
-    /// 加一列、改列名、删一列:按列名找列。与记、改、删一样只认用户亲自说的话;面板上「加一列」「改名…」填进输入框的引子走的就是它
+    /// 加一列、改列名、删一列:按列名找列。与记、改、删一样只认用户亲自说的话;面板上「添加一列…」「改名…」填进输入框的引子走的就是它
     private func columns(_ call: ToolCall) async -> ToolResult {
         guard let action = text(call, "action")?.lowercased() else { return .failure("缺 action(add / rename / remove)") }
         if let refusal = await refusesWithoutPerson("改列") { return refusal }
@@ -381,7 +381,7 @@ struct TodoTools: ToolExecuting {
             ToolParam(type: "string", name: "id", description: "待办编号(如 t3)"),
         ], needsFreshObservation: false),
         ToolSpec(name: MainAgentToolName.todoColumns, description: """
-        待办面板看板的列(用户在面板上点「加一列」「改名…」时,输入框里的引子「给待办面板加一列:」「把待办面板的「X」改名为:」\
+        待办面板看板的列(用户在面板上点「添加一列…」「改名…」时,输入框里的引子「给待办面板加一列:」「把待办面板的「X」改名为:」\
         就由它办):action=add 加一列(name 是新列名);rename 改列名(column 现在的列名、name 新列名);remove 删一列\
         (column 列名,里面的待办挪到第一列;只剩一列时删不得)。要用户亲口说;现有的列看 todo_list 每行的「列:」。
         """, parameters: [

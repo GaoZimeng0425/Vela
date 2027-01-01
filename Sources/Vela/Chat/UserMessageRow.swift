@@ -38,7 +38,7 @@ struct UserMessageRow: View {
                 // 叠在标记与时间之前,复制挨着它们
                 .overlay(alignment: .bottomTrailing) {
                     HStack(spacing: DesignTokens.Spacing.xs) {
-                        if showsMore { MessageMoreMenu { moreActions } }
+                        if showsMore { MoreMenu(inline: true) { moreActions } }
                         if showsActions { CopyActionButton { copy() } }
                     }
                     .besideFootnote(height: footnote.height)

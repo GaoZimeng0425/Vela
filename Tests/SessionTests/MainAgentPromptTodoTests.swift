@@ -19,7 +19,7 @@ struct MainAgentPromptTodoTests {
         #expect(MainAgentPrompt.text.contains("要办的事用待办"))
         #expect(MainAgentPrompt.text.contains("带不带时间都算"))
         #expect(MainAgentPrompt.text.contains("分不清是要办的事还是偏好,问一句"))
-        #expect(MainAgentPrompt.text.contains(TodoPanelDraft.addColumn)) // 面板「加一列」填进输入框的引子,提示词里写着名字在冒号后面
+        #expect(MainAgentPrompt.text.contains(TodoPanelDraft.addColumn)) // 面板「添加一列…」填进输入框的引子,提示词里写着名字在冒号后面
     }
 
     @Test("五个名字在只读规划档也照给的那份名单里")

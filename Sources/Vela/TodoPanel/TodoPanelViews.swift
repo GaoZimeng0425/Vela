@@ -254,7 +254,7 @@ struct TodoPanelRow: View {
     // MARK: - 「⋯」菜单
 
     private var moreMenu: some View {
-        Menu {
+        MoreMenu(label: "\(item.number) 的更多操作") {
             priorityPicker
             Toggle("今天做", isOn: Binding(get: { item.doToday }, set: { controller.setDoToday(item.id, $0) }))
             dueMenu
@@ -262,18 +262,7 @@ struct TodoPanelRow: View {
             handoffItem
             Divider()
             Button("删除", role: .destructive) { controller.remove(item.id) }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(DesignTokens.Typography.iconSm)
-                .frame(width: TodoPanelMetrics.iconButtonSize, height: TodoPanelMetrics.iconButtonSize)
-                .contentShape(Rectangle())
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .foregroundStyle(SurfaceColors.secondaryText)
-        .help("更多操作")
-        .accessibilityLabel("\(item.number) 的更多操作")
     }
 
     /// 优先级:高 / 中 / 低 / 清除,现在选的打勾
