@@ -137,7 +137,8 @@ public actor UsageDays {
         events.reduce(into: [:]) { book, event in
             let (model, use, usage): (String, UsageRow.Use, SessionCore.TokenUsage?)
             switch event.data {
-            case .assistantMessage(let reply) where event.surfaceOp == .append:
+            // 外部 agent 用的是它自己的账号,不算 Vela 的请求
+            case .assistantMessage(let reply) where event.surfaceOp == .append && reply.message.source.provider != ExternalAgentRun.provider:
                 (model, use, usage) = (reply.message.source.model, isTask ? .task : .dialogue, reply.usage)
             case .compactionSummary(let summary):
                 (model, use, usage) = (summary.model, .summary, summary.usage)

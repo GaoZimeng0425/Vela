@@ -12,7 +12,7 @@ struct PluginsSettingsPage: View {
     }
 
     private var agents: [PluginAgentChoice] {
-        ([agentConfig.agents.main] + agentConfig.agents.profiles).map { PluginAgentChoice(id: $0.id) }
+        ([agentConfig.agents.main] + agentConfig.agents.profiles.filter { $0.external == nil }).map { PluginAgentChoice(id: $0.id) }
     }
 }
 

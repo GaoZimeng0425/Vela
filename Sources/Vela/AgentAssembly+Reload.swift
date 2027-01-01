@@ -22,7 +22,7 @@ extension AgentAssembly {
     ///
     /// 先后顺序保证任何时刻投到的事件都有人接、交回的事件都有声明:先换池子、接新节点 → 装新表 → 换主 Agent 能派的活 →
     /// 最后断开已去掉的节点。去掉的类型(包括先留着的)先从主 Agent 能派的活里拿掉,装表前就不再往那里派
-    func replaceWorkers(_ runners: [WorkerAgentRunner],
+    func replaceWorkers(_ runners: [any WorkerRunning],
                         installRoutes: @MainActor ([String]) async -> RouteTable) async -> WorkerSwap {
         // 先把要读 hub 的都取到手:下面从查「还有没有活」到换池子、换主 Agent 能派的活,一气做完、不再让出主线程
         let store = await hub.store

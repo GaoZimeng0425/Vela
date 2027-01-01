@@ -56,6 +56,13 @@ public enum ToolActivity {
         "schedule_view": ("看定时", ["name"]),
         "schedule_edit": ("改定时", ["title", "name"]),
         "ask_user": ("问用户", ["question"]),
+        // 外部编码 agent 的步骤(ADR-0072);跑命令的记成 run_script
+        "read_file": ("读文件", ["path"]),
+        "edit_file": ("改文件", ["path"]),
+        "delete_file": ("删文件", ["path"]),
+        "move_file": ("移动文件", ["path"]),
+        "search_files": ("搜文件", ["query"]),
+        "external_tool": ("调用工具", ["title"]),
     ]
 
     /// 动作按走到哪了变形时用的动词,只列与动作名不同的

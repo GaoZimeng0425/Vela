@@ -51,7 +51,9 @@ final class WorkerAgentPool {
     struct Running {
         let task: WorkerTask
         let dispatch: EmitHandle
-        let profile: AgentProfile
+        /// 跑它的那一个:重新加载换了一批之后,插话还得找它
+        let runner: any WorkerRunning
+        @MainActor var profile: AgentProfile { runner.profile }
         /// 开工时刻(任务收尾时从 MCP 的问题记录里取这段时间的事实,ADR-0018)
         let startedAt = Date()
         /// 已经往这次运行插过的事实(server:类别):一次运行里同一件只插一条,插进去了才记——
@@ -89,7 +91,7 @@ final class WorkerAgentPool {
         case notice, stop
     }
 
-    private(set) var runners: [String: WorkerAgentRunner]
+    private(set) var runners: [String: any WorkerRunning]
     /// 本次打开日志库时的启动界线:不大于它的投递是上次进程留下的
     let startupBoundary: Int
     /// 屏幕占用登记,与各运行器同一份:会动屏幕的任务从开工占到结束;主 Agent 占着时排队
@@ -143,7 +145,7 @@ final class WorkerAgentPool {
     let eventsUnderRoot: @Sendable (Int) async -> [SubscriberEvent]
 
     /// eventsUnderRoot:组装根传 `{ (try? await hub.store?.events(rootSeq: $0).events) ?? [] }`
-    init(runners: [WorkerAgentRunner], startupBoundary: Int,
+    init(runners: [any WorkerRunning], startupBoundary: Int,
          eventsUnderRoot: @escaping @Sendable (Int) async -> [SubscriberEvent],
          screen: ScreenOccupancy, mcp: MCPMounting? = nil,
          history: @escaping @MainActor (String) -> Ended? = { _ in nil },
@@ -172,7 +174,7 @@ final class WorkerAgentPool {
 
     /// 运行中重新加载干活 Agent(ADR-0031):换成这一批。在跑的运行握着开工时的那份(旧配置跑完),
     /// 排队的与之后来的按新的起;新配置放宽了并发的,排队的当场看一遍能不能起
-    func replaceRunners(_ newRunners: [WorkerAgentRunner]) {
+    func replaceRunners(_ newRunners: [any WorkerRunning]) {
         runners = Dictionary(uniqueKeysWithValues: newRunners.map { ($0.profile.id, $0) })
         newRunners.forEach { equip($0) }
         pump()
@@ -205,8 +207,9 @@ final class WorkerAgentPool {
             // 直通来的任务带资料段(来历 + 夹好的外来正文):单独一个字段,模型看到的开场里接在说明后面;
             // 看板、档案、翻记录只取说明
             let material = if case .string(let text)? = body[Self.materialField] { text } else { "" }
+            let folder: String? = if case .string(let path)? = body[ExternalFolder.key] { path } else { nil }
             let task = WorkerTask(taskID: taskID, kind: kind, instruction: instruction, material: material,
-                                  triggerSeq: event.seq, rootSeq: event.rootSeq)
+                                  triggerSeq: event.seq, rootSeq: event.rootSeq, folder: folder)
             // 上级在它送到之前就停了:不开工,照样留一条「已停止」
             if let byUser = noteArrival(taskID, rootSeq: event.rootSeq) {
                 remember(task, sessionID: nil, halt: .stopped)
@@ -304,9 +307,9 @@ final class WorkerAgentPool {
     func noteMCPProblem(_ problem: MCPProblem) {
         let key = "\(problem.server):\(problem.kind.rawValue)"
         for (taskID, run) in running {
-            guard runners[run.task.kind]?.profile.mcpServers.contains(problem.server) == true else { continue }
+            guard run.profile.mcpServers.contains(problem.server) else { continue }
             guard !run.steeredProblems.contains(key) else { continue }
-            if runners[run.task.kind]?.steer(taskID: taskID, Self.systemProblemMessage(problem)) == true {
+            if run.runner.steer(taskID: taskID, Self.systemProblemMessage(problem)) {
                 running[taskID]?.steeredProblems.insert(key)
             }
         }
@@ -335,9 +338,9 @@ final class WorkerAgentPool {
         return !(profile.usesScreen && screen.holder != nil)
     }
 
-    private func start(_ item: Waiting, runner: WorkerAgentRunner) {
+    private func start(_ item: Waiting, runner: any WorkerRunning) {
         let taskID = item.task.taskID
-        running[taskID] = Running(task: item.task, dispatch: item.dispatch, profile: runner.profile, continuation: item.continuation)
+        running[taskID] = Running(task: item.task, dispatch: item.dispatch, runner: runner, continuation: item.continuation)
         // 当场占上(不等运行器开工):同一趟队列里后面会动屏幕的就排着
         if runner.profile.usesScreen {
             _ = screen.claim(.init(id: taskID, label: WorkerAgentRunner.screenLabel(item.task)))

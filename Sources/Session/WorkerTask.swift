@@ -22,9 +22,12 @@ public struct WorkerTask: Sendable, Equatable {
     public let round: Int
     /// 接着哪场会话做;第一轮为 nil(新建一场)
     public let resumes: String?
+    /// 在哪个目录里干:外部 agent 第一轮要有,别的用不上
+    public let folder: String?
 
     public init(taskID: String, kind: String, instruction: String, material: String = "", triggerSeq: Int, rootSeq: Int,
-                round: Int = 1, resumes: String? = nil) {
+                round: Int = 1, resumes: String? = nil, folder: String? = nil) {
+        self.folder = folder
         self.round = round
         self.resumes = resumes
         self.taskID = taskID

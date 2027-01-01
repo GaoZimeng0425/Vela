@@ -16,6 +16,7 @@ let package = Package(
         .library(name: "UsageStats", targets: ["UsageStats"]),
         .library(name: "ShortcutsBridge", targets: ["ShortcutsBridge"]),
         .library(name: "ProcessRunner", targets: ["ProcessRunner"]),
+        .library(name: "ACPClient", targets: ["ACPClient"]),
         .library(name: "Provider", targets: ["Provider"]),
         .library(name: "CommonTools", targets: ["CommonTools"]),
         .library(name: "ComputerUse", targets: ["ComputerUse"]),
@@ -81,7 +82,10 @@ let package = Package(
             // 旧记录升级转换器(ADR-0033 第 6 节,地基第 4 步乙):旧解析器在本模块,
             // 新格式的日志与持久化在 SessionCore;转换后新文件与运行时走同一条写入路径
             "SessionCore",
+            "ACPClient",
         ]),
+        // 指挥外部编码 agent(ADR-0072):Agent Client Protocol 的客户端,一条连接一个子进程
+        .target(name: "ACPClient", dependencies: ["ProcessRunner", "SessionCore"]),
         .target(name: "Speaker"),
         .target(name: "UsageStats"),
         .target(name: "ShortcutsBridge", dependencies: ["ProcessRunner"]),
@@ -147,7 +151,8 @@ let package = Package(
         // SessionTests 里多一个 Memory:切回旧对话的测试要接真正的密钥抹除器(ADR-0033 第 12 节)
         .testTarget(
             name: "SessionTests",
-            dependencies: ["Session", "SessionCore", "ScreenContext", "AgentCore", "ComputerUse", "TestWaits", "TestTempRoot", "UsageStats", "Memory"]
+            dependencies: ["Session", "SessionCore", "ScreenContext", "AgentCore", "ComputerUse", "TestWaits", "TestTempRoot", "UsageStats", "Memory",
+                           "ACPClient"]
         ),
         .testTarget(name: "SpeakerTests", dependencies: ["Speaker"]),
         .testTarget(name: "UsageStatsTests", dependencies: ["UsageStats", "TestTempRoot"]),

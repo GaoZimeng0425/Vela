@@ -52,16 +52,16 @@ struct TaskRouteRulesTests {
 
     @Test("能派的类型:app 认得的干活 Agent 里逐字声明 task.<自己的 id> 的;看板吃 task.* 不算,保留后缀不算")
     func dispatchableKinds() {
-        #expect(rules.dispatchableKinds(in: BuiltinRoutes.table) == ["desktop", "rewrite"])
+        #expect(rules.dispatchableKinds(in: BuiltinRoutes.table) == ["claude-code", "desktop", "opencode", "rewrite"])
         let withResearch = table { table in
             table.nodes["research"] = NodeDeclaration(consumes: TaskRouteRules.taskTypes(of: "research"))
             table.nodes["progress"] = NodeDeclaration(consumes: ["task.progress"])
         }
         let researchRules = TaskRouteRules(workerKinds: Set(BuiltinRoutes.workerKinds).union(["research"]),
                                            entries: BuiltinRoutes.entries, appSource: "app")
-        #expect(researchRules.dispatchableKinds(in: withResearch) == ["desktop", "research", "rewrite"])
+        #expect(researchRules.dispatchableKinds(in: withResearch) == (BuiltinRoutes.workerKinds + ["research"]).sorted())
         // app 不认得的 research 不算活
-        #expect(rules.dispatchableKinds(in: withResearch) == ["desktop", "rewrite"])
+        #expect(rules.dispatchableKinds(in: withResearch) == BuiltinRoutes.workerKinds)
     }
 
     @Test("看板、主 Agent 逐字写了 task.board / task.main:不当成活")
@@ -70,7 +70,7 @@ struct TaskRouteRulesTests {
             table.nodes["board"]?.consumes.append("task.board")
             table.nodes["main"]?.consumes.append("task.main")
         }
-        #expect(rules.dispatchableKinds(in: claimed) == ["desktop", "rewrite"])
+        #expect(rules.dispatchableKinds(in: claimed) == BuiltinRoutes.workerKinds)
     }
 
     @Test("干活 Agent 的 produces 去掉进度与失败:报错(hub 会拒收)")
@@ -328,8 +328,8 @@ struct TaskRouteRulesTests {
         #expect(errors(perEntry).isEmpty, "\(errors(perEntry))")
         // 3. 看板不用 task.* 一条,按类分开写
         let splitBoard = table(removing: [Route(from: "task.*", to: "board")]) { table in
-            table.routes += ["task.desktop.*", "task.rewrite.*", "task.desktop", "task.rewrite",
-                             "task.progress", "task.completed", "task.failed", "task.undelivered"]
+            table.routes += (BuiltinRoutes.workerKinds.flatMap { ["task.\($0).*", "task.\($0)"] }
+                + ["task.progress", "task.completed", "task.failed", "task.undelivered"])
                 .map { Route(from: $0, to: "board") }
         }
         #expect(errors(splitBoard).isEmpty, "\(errors(splitBoard))")

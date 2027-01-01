@@ -96,6 +96,6 @@ extension WorkerTask {
     /// 同一轮接着做:任务号、轮次不变,打开原来那场会话
     func continuing(in sessionID: String?) -> WorkerTask {
         WorkerTask(taskID: taskID, kind: kind, instruction: instruction, material: material,
-                   triggerSeq: triggerSeq, rootSeq: rootSeq, round: round, resumes: sessionID)
+                   triggerSeq: triggerSeq, rootSeq: rootSeq, round: round, resumes: sessionID, folder: folder)
     }
 }

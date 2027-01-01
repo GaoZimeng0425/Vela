@@ -40,6 +40,11 @@ enum BuiltinRoutes {
 
     /// 没有用户表时的默认表:按 `workers`(全部干活 Agent 类型)建,每种一个节点、三条路由
     static func defaultTable(workers: [String] = workerKinds) -> RouteTable {
+        ScheduleRoutes.adding(to: PluginRoutes.adding(to: taskTable(workers: workers)))
+    }
+
+    /// 默认表里任务与入口那部分,还没有插件与定时的几行
+    static func taskTable(workers: [String]) -> RouteTable {
         let mainNotice = "task.\(TaskEventType.mainKind).notice"
         // 干活 Agent 之间、干活 Agent 给主 Agent 的捎话
         let peerNotices = workers.map { "task.\($0).notice" } + [mainNotice]
@@ -80,7 +85,7 @@ enum BuiltinRoutes {
             Route(from: "task.failed", to: TaskRouteRules.mainNodeID),
             Route(from: "task.undelivered", to: TaskRouteRules.mainNodeID),
         ]
-        return ScheduleRoutes.adding(to: PluginRoutes.adding(to: RouteTable(nodes: nodes, routes: routes)))
+        return RouteTable(nodes: nodes, routes: routes)
     }
 
     /// 只有内建干活 Agent 的默认表

@@ -133,7 +133,7 @@ struct WorkerReloadTests {
                                toolNames: desktop.toolNames, observesScreen: desktop.observesScreen, usesScreen: desktop.usesScreen,
                                maxConcurrent: desktop.maxConcurrent)
         let swap = await rig.reload([desktop, AgentProfile.rewrite], model)
-        #expect(swap == .init(kinds: ["desktop", "rewrite"], added: [], removed: [], kept: []))
+        #expect(swap == .init(kinds: ["desktop", "rewrite"], added: [], removed: ["claude-code", "opencode"], kept: []))
 
         model.release(1)
         try await rig.until { rig.column("t1") == .completed }
@@ -149,12 +149,12 @@ struct WorkerReloadTests {
     func addsKind() async throws {
         let model = Model([WorkerAgentPoolTests.say("查到了")])
         let rig = await makeRig(worker: model)
-        #expect(rig.agents.tools.kindIDs == ["desktop", "rewrite"])
+        #expect(rig.agents.tools.kindIDs == BuiltinRoutes.workerKinds)
 
         let swap = await rig.reload(AgentProfile.builtinWorkers + [Self.research], model)
         #expect(swap.added == ["research"])
         #expect(await rig.hub.connectedNodes.contains("research"))
-        #expect(rig.agents.tools.kindIDs == ["desktop", "research", "rewrite"])
+        #expect(rig.agents.tools.kindIDs == (BuiltinRoutes.workerKinds + ["research"]).sorted())
         #expect(rig.agents.tools.specs.contains { $0.description.contains("research:查资料") })
 
         await rig.dispatch("t1", kind: "research")
@@ -170,7 +170,7 @@ struct WorkerReloadTests {
         try await rig.until { model.requests.count == 1 }
 
         let busy = await rig.reload([AgentProfile.desktop], model)
-        #expect(busy == .init(kinds: ["desktop", "rewrite"], added: [], removed: [], kept: ["rewrite"]))
+        #expect(busy == .init(kinds: ["desktop", "rewrite"], added: [], removed: ["claude-code", "opencode"], kept: ["rewrite"]))
         // 留着的只接着收它的结果、捎话与停止:节点还接着,主 Agent 不再往那里派
         #expect(await rig.hub.connectedNodes.contains("rewrite"))
         #expect(rig.agents.tools.kindIDs == ["desktop"])
@@ -243,7 +243,7 @@ extension WorkerReloadTests {
         await rig.dispatch("t1", kind: "rewrite")
         let swap = await rig.reload([AgentProfile.desktop], model)
         #expect(swap.kept == ["rewrite"])
-        #expect(swap.removed.isEmpty)
+        #expect(!swap.removed.contains("rewrite"))
     }
 
     @Test("真实链路:TriggerSources 换默认表与规则并装进 hub,新加的 agent 主 Agent 能派、派过去做完")
@@ -266,9 +266,9 @@ extension WorkerReloadTests {
             return routes.current
         }
         #expect(swap.added == ["research"])
-        #expect(await rig.hub.routes == BuiltinRoutes.defaultTable(workers: ["desktop", "rewrite", "research"]))
+        #expect(await rig.hub.routes == BuiltinRoutes.defaultTable(workers: BuiltinRoutes.workerKinds + ["research"]))
         #expect(await rig.hub.routes.declares(node: "main", produces: "task.research") == true)
-        #expect(rig.agents.tools.kindIDs == ["desktop", "research", "rewrite"])
+        #expect(rig.agents.tools.kindIDs == (BuiltinRoutes.workerKinds + ["research"]).sorted())
         await rig.dispatch("t1", kind: "research")
         try await rig.until { rig.column("t1") == .completed }
         await sources.stop()
@@ -316,11 +316,11 @@ struct ConfigReloaderTests {
                 return profile != AgentProfile.main
             }))
         let text = await reloader.reload()
-        #expect(received == ["desktop", "notes", "rewrite"])
+        #expect(received == ["claude-code", "desktop", "notes", "opencode", "rewrite"])
         #expect(mainReceived == AgentProfile(id: "main", summary: AgentProfile.main.summary, systemPrompt: AgentProfile.main.systemPrompt,
                                              observesScreen: .onDemand, usesScreen: false, mcpServers: ["pulse"]))
         #expect(text == "已重新加载:MCP 2 个 server,已断开 1 个,用到时按新配置重连;钩子规则 0 条;skill 1 个;"
-            + "Agent 配置 3 份(主 Agent 的配置已换,下一轮生效;新增 notes;1 处问题,相应文件没采用:research.json:新 agent 要有 systemPrompt(整份系统提示词))")
+            + "Agent 配置 5 份(主 Agent 的配置已换,下一轮生效;新增 notes;1 处问题,相应文件没采用:research.json:新 agent 要有 systemPrompt(整份系统提示词))")
     }
 
     @Test("换类型清单:没有 routes.json 时默认表换成新的;routes.json 引用了新 agent 的,之前不认、换完就采用(produces 照 hub 同一判定)")

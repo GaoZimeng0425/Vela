@@ -25,7 +25,7 @@ final class AgentAssembly {
     let backfill: TaskStepBackfill
     let entries: InputEntries
     /// 干活 Agent(/reload 会换,见 AgentAssembly+Reload)
-    var workers: [WorkerAgentRunner]
+    var workers: [any WorkerRunning]
     let tools: MainAgentTools
     let hub: EventHub
     let board: TaskLedger
@@ -62,7 +62,7 @@ final class AgentAssembly {
         let feed: ChatFeed
         let main: MainAgentRunner
         let tools: MainAgentTools
-        let workers: [WorkerAgentRunner]
+        let workers: [any WorkerRunning]
         let approvals: TaskCardApprover
         /// 问人中心(ADR-0063);不给就自己建一个没接线的(测试)
         var questions: QuestionCenter?

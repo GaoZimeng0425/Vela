@@ -7,10 +7,10 @@ import Session
 struct PluginAgents: Sendable {
     let store: AgentConfigStore
 
-    /// 主 Agent 在前,其余按名字
+    /// 主 Agent 在前,其余按名字;外部 agent 用不上 Vela 的插件
     func profiles() -> [AgentProfile] {
         let loaded = store.readAgents()
-        return [loaded.main] + loaded.profiles
+        return [loaded.main] + loaded.profiles.filter { $0.external == nil }
     }
 
     static func using(_ plugin: String, in profiles: [AgentProfile]) -> [String] {

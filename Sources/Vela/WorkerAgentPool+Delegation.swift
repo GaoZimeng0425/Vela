@@ -16,14 +16,19 @@ extension WorkerAgentPool {
 
     // MARK: - 派与停(工具调用)
 
-    func dispatch(from parent: String, kind: String?, instruction: String?) async -> ToolResult {
+    func dispatch(from parent: String, kind: String?, instruction: String?, folder: String? = nil) async -> ToolResult {
         let kinds = dispatchKinds()
         guard let kind, kinds.contains(where: { $0.id == kind }) else {
             return .failure("没有「\(kind ?? "")」这种活;能派的:\(kinds.map(\.id).joined(separator: "、"))")
         }
         guard let instruction else { return .failure("缺 instruction(任务说明)") }
+        let place: [String: JSON]
+        switch ExternalFolder.body(folder, kind: kind) {
+        case .failure(let problem): return .failure(problem.message)
+        case .success(let fields): place = fields
+        }
         guard let handle = dispatchHandle(of: parent), !isStopping(parent) else { return .failure("现在派不了(这一次运行正在收场)") }
-        if let refusal = repeatRefusal(parent, "派:\(kind)\n\(instruction)") { return .failure(refusal) }
+        if let refusal = repeatRefusal(parent, "派:\(kind)\n\(folder ?? "")\n\(instruction)") { return .failure(refusal) }
         let type = "task.\(kind)"
         guard await handle.canDeliver(type: type, to: kind), await resultsReturn(from: kind, handle: handle) else {
             return .failure("没有派出去:路由表里没有这条(\(type) → \(kind),以及结果回到 \(handle.nodeID))")
@@ -36,7 +41,7 @@ extension WorkerAgentPool {
         let book = runners[kind]?.conversations // 下级沿用派它的那件任务的同意记忆
         book.map { $0.bind(child, to: $0.approvals(for: parent)) }
         let event = SourceEvent(id: "\(child):dispatch", type: type, subject: child, summary: String(instruction.prefix(80)),
-                                body: .object(["instruction": .string(instruction), "by": .string(parent)]))
+                                body: .object(place.merging(["instruction": .string(instruction), "by": .string(parent)]) { $1 }))
         await routeProbe?(event.type, false)
         let sent = await handle.emit(event)
         await routeProbe?(event.type, true)

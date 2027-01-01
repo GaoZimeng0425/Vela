@@ -12,7 +12,9 @@ extension WorkerAgentPool {
     static let peerRevivalLimit = 10
 
     /// 给运行器挂上派活、捎话与停止;配置里写了工具名单又没写的不给(ADR-0037)
-    func equip(_ runner: WorkerAgentRunner) {
+    /// 外部 agent 用它自己的工具,没有可挂的
+    func equip(_ runner: any WorkerRunning) {
+        guard let runner = runner as? WorkerAgentRunner else { return }
         let allowed = runner.profile.toolNames
         let profile = runner.profile
         runner.stepNotes = { [weak self] taskID in await self?.plugins?.notes(for: .task(taskID)) ?? [] }
@@ -45,9 +47,9 @@ extension WorkerAgentPool {
             guard let target else { return .failure("缺 task_id") }
             return await stopTask(from: sender, target: target)
         }
-        guard let target else { return await dispatch(from: sender, kind: text("kind"), instruction: text("instruction")) }
-        guard text("kind") == nil, text("instruction") == nil else {
-            return .failure("参数冲突:捎话只填 task_id 与 notice;派新活只填 kind 与 instruction")
+        guard let target else { return await dispatch(from: sender, kind: text("kind"), instruction: text("instruction"), folder: text(ExternalFolder.key)) }
+        guard text("kind") == nil, text("instruction") == nil, text(ExternalFolder.key) == nil else {
+            return .failure("参数冲突:捎话只填 task_id 与 notice;派新活才填 kind、instruction 与 folder")
         }
         guard let notice = text("notice") else { return .failure("捎话要带 notice(要带的话)") }
         return await notify(from: sender, to: target, text: notice)

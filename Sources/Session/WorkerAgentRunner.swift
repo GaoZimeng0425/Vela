@@ -10,7 +10,7 @@ import StatusSurface
 /// 停止 = 取消跑 run 的那个任务(卡片停止按钮直接取消;停止任务事件由适配器转成取消),交「已停止」的失败。
 /// 与 `MainAgentRunner` 成对:同一种引擎,区别只在 profile(4.1 第 1、2 条)。
 @MainActor
-public final class WorkerAgentRunner {
+public final class WorkerAgentRunner: WorkerRunning {
     public let profile: AgentProfile
     private let model: any LanguageModel
     private let tools: any ToolExecuting
@@ -140,22 +140,7 @@ public final class WorkerAgentRunner {
     /// 这场会话读得出来、接得上(捎话到了已结束的任务时先问)
     public func canResume(_ sessionID: String, taskID: String) async -> Bool {
         await testGate?(.beforeResumeCheck, taskID)
-        guard await sessions.taskID(ofSession: sessionID) == taskID else { return false }
-        return await sessions.segmentState(id: sessionID) == .readable
-    }
-
-    /// 这一轮的会话:第一轮新建,接着做的打开原来那场(只认同一件任务的)
-    private func session(for task: WorkerTask) async throws -> SessionLog {
-        guard let previous = task.resumes else {
-            let frontApp = await desktop.frontmostBundleID()
-            let header = TaskRunHeader(taskID: task.taskID, profile: profile.id, triggerSeq: task.triggerSeq, rootSeq: task.rootSeq)
-            return try sessions.create(kind: AgentSessions.taskKind, model: modelName, frontApp: frontApp, taskRun: header)
-        }
-        // 先认会话头再打开:别的会话(主 Agent 开着的那场)碰都不碰
-        guard await sessions.taskID(ofSession: previous) == task.taskID else {
-            throw SessionError.invalidPayload("会话 \(previous) 不是任务 \(task.taskID) 的")
-        }
-        return try await sessions.open(previous)
+        return await sessions.canReopen(sessionID, taskID: taskID)
     }
 
     /// 步边界上的插件清单与做成了的那几行;两样都没接就不挂
@@ -177,7 +162,8 @@ public final class WorkerAgentRunner {
         let session: SessionLog
         await testGate?(.beforeSession, task.taskID)
         do {
-            session = try await self.session(for: task)
+            let frontApp = task.resumes == nil ? await desktop.frontmostBundleID() : nil
+            session = try await sessions.openTask(task, profile: profile.id, model: modelName, frontApp: frontApp)
         } catch {
             DebugLog.write("任务 \(task.taskID) 第 \(task.round) 轮的会话开不了:\(error)")
             let detail = task.resumes == nil ? "没能新建这次运行的会话" : "原来的会话打不开:\(error)"
@@ -249,20 +235,10 @@ public final class WorkerAgentRunner {
         }
         let result = WorkerTaskResult(outcome: outcome.result, journalID: session.id,
                                       noticesRead: counter.read, noticesUnread: unread.count, usage: outcome.usage, unread: unread)
-        note(.taskRunEnd, Self.runEnd(result, unread: unread), in: session)
+        AgentSessions.note(.taskRunEnd, Self.runEnd(result, unread: unread), in: session)
         await testGate?(.beforeRetire, task.taskID)
         await sessions.retire(session)
         return result
-    }
-
-    /// 这次运行里追加一条 Vela 自有的记录(门控裁决、收尾);载荷的形状与转换器给旧数据写的一致
-    private func note(_ type: VelaRecordType, _ value: some Encodable, in session: SessionLog) {
-        do {
-            let payload = try JSONDecoder().decode(SessionCore.JSONValue.self, from: JSONEncoder().encode(value))
-            try session.append(.plugin(PluginRecord(type: type.rawValue, data: payload)))
-        } catch {
-            DebugLog.write("任务会话的 \(type.rawValue) 没写进:\(error)")
-        }
     }
 
     // MARK: - 私有

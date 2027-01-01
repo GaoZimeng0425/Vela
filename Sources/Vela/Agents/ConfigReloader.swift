@@ -13,9 +13,9 @@ final class ConfigReloader {
         /// 现读 hooks.json(ADR-0028 第 12 节)。挂着的钩子不在这时换:主 Agent 下一轮开头按新表重挂
         let reloadHooks: @MainActor () async -> HookMounting.Report
         /// 一份 profile 建一个干活 Agent(组装根接好模型、工具、MCP、skill)
-        let makeWorker: @MainActor (AgentProfile) -> WorkerAgentRunner
+        let makeWorker: @MainActor (AgentProfile) -> any WorkerRunning
         /// 换干活 Agent 与路由;`routeProblem`:摘要里要带上的一句路由说明——表因此没采用,或按默认补上了插件那几行
-        let replaceWorkers: @MainActor ([WorkerAgentRunner]) async -> (swap: AgentAssembly.WorkerSwap, routeProblem: String?)
+        let replaceWorkers: @MainActor ([any WorkerRunning]) async -> (swap: AgentAssembly.WorkerSwap, routeProblem: String?)
         /// 换主 Agent 的配置(ADR-0037 第 8 条,下一轮生效);交回与之前的是不是不一样
         let replaceMain: @MainActor (AgentProfile) async -> Bool
         /// 插件目录重扫、该起的起该停的停;返回摘要里的那一段,一个插件也没有为 nil
