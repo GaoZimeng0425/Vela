@@ -39,6 +39,8 @@ final class Dreamer {
     /// 请求没成,隔多久再试:凌晨被唤醒、刚开盖时网络还没连上
     private let retryAfter: Duration
     private var isRunning = false
+    /// 做完一次(成没成都叫):开着的「记忆」那一格跟着刷新
+    var onFinished: @MainActor () -> Void = {}
 
     init(_ parts: Parts, retryAfter: Duration = .seconds(60), now: @escaping () -> Date = Date.init) {
         self.parts = parts
@@ -53,7 +55,10 @@ final class Dreamer {
             return
         }
         isRunning = true
-        defer { isRunning = false }
+        defer {
+            isRunning = false
+            onFinished()
+        }
         let days = pendingDays()
         guard !days.isEmpty else {
             if asked { parts.say("到昨天为止都整理过了,今天的今晚做", nil) }

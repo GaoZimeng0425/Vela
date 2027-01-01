@@ -26,6 +26,7 @@ struct ComposerCommandWiringTests {
         func startOverAgent() { calls.append("new") }
         func interruptAll() { calls.append("stop") }
         func toggleTaskPanel() { calls.append("tasks") }
+        func showMemory() { calls.append("memory") }
         func compactConversation() async {
             calls.append("compact")
             onCompact?()
@@ -231,10 +232,10 @@ struct ComposerCommandWiringTests {
         let target = FakeTarget()
         let model = model(for: target)
         let textView = NSTextView()
-        for name in ["new", "stop", "tasks", "settings", "model"] {
+        for name in ["new", "stop", "tasks", "memory", "settings", "model"] {
             type("/" + name, into: textView, model: model)
             model.pick(model.state.candidates.first { $0.title == "/" + name }!)
         }
-        #expect(target.calls == ["new", "stop", "tasks", "settings:-", "settings:models"])
+        #expect(target.calls == ["new", "stop", "tasks", "memory", "settings:-", "settings:models"])
     }
 }

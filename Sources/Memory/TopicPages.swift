@@ -67,6 +67,8 @@ extension LongTermMemory {
 
     public var topicCount: Int { Self.pageTitles(in: directory).count }
 
+    public func url(ofPage title: String) -> URL { Self.url(ofPage: title, in: directory) }
+
     static func pages(in folder: URL) -> URL { folder.appendingPathComponent("wiki") }
 
     static func url(ofPage title: String, in folder: URL) -> URL { pages(in: folder).appendingPathComponent(title + ".md") }

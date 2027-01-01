@@ -155,7 +155,7 @@ final class AppEnvironment: ObservableObject {
             nextOwner: { [weak self] in self?.agents.pins.nextOwner() ?? 0 },
             speak: { [speech] text in Task { await speech.speak(text) } }, // 「朗读这条」(ADR-0059 第三批)
             fork: { [commands] seq in Task { await commands.fork(afterReply: seq) } }, // 「从这里另开一条对话」(第四批)
-            todoCapsule: todoCapsule, scheduleCapsule: scheduleCapsule,
+            todoCapsule: todoCapsule, scheduleCapsule: scheduleCapsule, memoryCapsule: memoryPanel,
             usageToday: UsageTodayOffer(open: { Self.settingsOpener.open(at: .usage) }, rows: { [weak self] in await self?.recountUsage() ?? [] }),
             planQuota: planQuota
         ) { [weak self] text, attachments, pointed in
@@ -197,7 +197,7 @@ final class AppEnvironment: ObservableObject {
             store: todoStore, board: taskBoard,
             handoffSend: { [weak self] text in self?.sendTyped(text) }, // 经对话发起,不由程序直接派(第 8 条)
             settleAfterRestore: { [todoHandoff] id in todoHandoff.settleAfterRestore(itemID: id) },
-            schedule: scheduleCapsule,
+            schedule: scheduleCapsule, memory: memoryPanel,
             requestDraft: { [weak self] text in self?.chatWindow.prefill(text) }) // 「加一列」「改名…」:面板打不了字,引子进对话窗口
         // 账写了一次盘就重读(与到点提醒的重排同一条广播,第 6 条)
         todoStore.addCommitObserver { [weak controller] _ in Task { @MainActor in controller?.refresh() } }
@@ -206,6 +206,7 @@ final class AppEnvironment: ObservableObject {
         capsule.update(todoStore.read().openCount)
         todoStore.addCommitObserver { [weak capsule] book in Task { @MainActor in capsule?.update(book.openCount) } }
         scheduleCapsule.toggle = { [weak controller] in controller?.toggle(.schedule) }
+        memoryPanel.toggle = { [weak controller] in controller?.toggle(.memory) }
         return controller
     }()
 
@@ -214,6 +215,9 @@ final class AppEnvironment: ObservableObject {
 
     /// 待办旁边的定时胶囊与面板「定时」那一格:有几条定时、各条下次什么时候
     let scheduleCapsule: ScheduleCapsuleOffer
+
+    /// 定时旁边的记忆胶囊与面板「记忆」那一格
+    let memoryPanel: MemoryPanelModel
 
     /// 对话窗口的语音输入按钮:收音走会话协调器,识别结果放进输入框;听写照记账(与热键同一本账)
     lazy var chatVoice: ChatVoiceInput = ChatVoiceInput(
@@ -381,6 +385,7 @@ final class AppEnvironment: ObservableObject {
         let memory = MemoryStore(directory: VelaHome.url("memory"))
         let longTerm = LongTermMemory(directory: memory.directory) // USER.md 与 MEMORY.md(ADR-0068)
         self.longTerm = longTerm
+        memoryPanel = MemoryPanelModel(store: memory, longTerm: longTerm)
         // 翻记录的全文检索(ADR-0053):~/.vela/search.sqlite,查询前对账、可随时删了重建(库现开,删了下次搜索自动重开)
         let history = HistorySearch(url: VelaHome.url("search.sqlite"), store: memory, sessions: sessions)
         let memoryArchiver = MemoryArchiver(store: memory)
@@ -680,6 +685,7 @@ final class AppEnvironment: ObservableObject {
                                feed: chatFeed, isBusy: { [weak main, taskBoard] in
                                    main?.isRunning == true || taskBoard.allCards.contains { !$0.column.isFinished }
                                })
+        dreamer.onFinished = { [weak memoryPanel] in memoryPanel?.refresh() }
         self.main = main
         // 问卡与放行卡同一条规矩(ADR-0060、ADR-0063):用户的话先到、调用后到的让路,不挂卡;语音开的轮卡挂出来时把问句念一次
         askUser.yields = { [weak main] in main?.hasUnreadUserWords ?? false }

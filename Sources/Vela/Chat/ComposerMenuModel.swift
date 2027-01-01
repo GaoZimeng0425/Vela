@@ -16,6 +16,8 @@ struct ComposerCommandActions {
     var dream: (@MainActor () -> Void)?
     /// /tasks:开关任务面板
     var toggleTaskPanel: @MainActor () -> Void = {}
+    /// /memory:打开面板的「记忆」那一格
+    var showMemory: @MainActor () -> Void = {}
     /// /reload:重新加载 skill、MCP、Agent 配置,返回给用户看的摘要。nil = 还没接线,弹窗里不列这条
     var reload: (@MainActor () async -> String)?
     /// 给用户看的一句提示(/reload 的摘要用它显示)
@@ -199,6 +201,7 @@ final class ComposerMenuModel: ObservableObject {
         case .mcp: openMCPConfig()
         case .skills: openSkillsFolder()
         case .tasks: actions.toggleTaskPanel()
+        case .memory: actions.showMemory()
         case .pin: togglePin()
         case .resume: openResumePicker() // pick 已先接走,这里只为穷尽
         case .reload:

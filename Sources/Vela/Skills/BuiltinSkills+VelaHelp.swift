@@ -15,7 +15,7 @@ extension BuiltinSkills {
     - 听写:按住听写热键说话,文字进当前输入框,不经过 agent。
     - 操作电脑:看屏、点击、打字、开应用、跑命令,先在设置「权限」页授权。说话时能用图钉、圈选、截图指给它看。
     - 派活:重活交给干活 Agent 或装好的 opencode、Claude Code(要说目录)后台做;任务卡上看进度、停。
-    - 记忆:「记住」记、「忘掉」删,设置「记忆」页能改;每晚梦境整理,`/dream` 现在做;旧事翻记录;要办的记待办。
+    - 记忆:「记住」记、「忘掉」删,`/memory` 看和改;每晚梦境整理,`/dream` 现在做;旧事翻记录;要办的记待办。
     - 日程:设置「日程」页打开后能看、记系统日历,找空档,发晨报。
     - 用量:设置「用量」页。
     - 定时与 Webhook:到点或外部请求叫醒主 Agent,设置「Webhook 与定时」页管。
@@ -26,7 +26,7 @@ extension BuiltinSkills {
     - 审批卡:拒绝、始终允许(同类以后不问,设置「始终允许」页可撤)、允许(只这一次,用前台的记到这场对话结束);30 分钟不答按拒绝。
       高危每次都问,卡上没有「始终允许」:发送、删除、付款、改系统、往外传、改写远端、看不清的命令。
     - 对话窗口的命令:`/new` `/resume` `/stop` `/compact` `/dream` `/settings` `/permission` `/model` `/effort low` `/effort high` `/effort max`
-      `/mcp` `/skills` `/tasks` `/pin` `/reload`。
+      `/mcp` `/skills` `/tasks` `/memory` `/pin` `/reload`。
 
     ## 配置在哪(都在 ~/.vela)
     |文件|是什么|在哪改|怎么生效|要 600|
@@ -87,7 +87,7 @@ extension BuiltinSkills {
     name: commit-style
     description: 写提交信息时用
     ---
-    类型开头(feat、fix),中文,一件事一个提交。
+    类型开头,中文,一件事一个提交。
     ```
 
     hooks.json。键是事件名(如 agent/turn-end、tools/pre-execute,全部见设置页下拉);写 command(事件 JSON 走标准输入),
