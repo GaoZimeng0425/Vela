@@ -155,7 +155,7 @@ fun ApprovalCard(
     GlassCard(modifier = modifier.fillMaxWidth(), fill = fill) {
         Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-                PendingBadge()
+                WaitingBadge("待放行")
                 Text(
                     text = approvalRemainingText(card.deadlineMs, serverOffsetMs, nowMs),
                     style = VelaType.caption,
@@ -202,9 +202,9 @@ fun ApprovalEndingCard(
     }
 }
 
-/** 「待放行」徽标:一粒琥珀胶囊(DESIGN.md「徽标」) */
+/** 「在等你」的徽标(待放行、等你选、等你答):一粒琥珀胶囊(DESIGN.md「徽标」) */
 @Composable
-private fun PendingBadge() {
+internal fun WaitingBadge(text: String) {
     Box(
         Modifier
             .clip(RoundedCornerShape(DesignTokens.Radius.full.dp))
@@ -214,7 +214,7 @@ private fun PendingBadge() {
                 vertical = DesignTokens.Spacing.xs.dp,
             ),
     ) {
-        Text(text = "待放行", style = VelaType.label, color = VelaColors.amber)
+        Text(text = text, style = VelaType.label, color = VelaColors.amber)
     }
 }
 

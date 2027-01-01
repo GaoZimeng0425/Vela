@@ -14,9 +14,12 @@ import com.gaozimeng.vela.android.commands.CommandModel
 import com.gaozimeng.vela.android.data.Pairing
 import com.gaozimeng.vela.android.net.ATTACHMENT_REVISION
 import com.gaozimeng.vela.android.net.LinkState
+import com.gaozimeng.vela.android.questions.QuestionActions
+import com.gaozimeng.vela.android.questions.QuestionView
 import com.gaozimeng.vela.android.tasks.TaskBoardModel
 import com.gaozimeng.vela.android.tasks.TaskLineage
 import com.gaozimeng.vela.android.ui.ChatScreen
+import com.gaozimeng.vela.android.ui.QuestionStack
 import com.gaozimeng.vela.android.ui.chatStatusLabel
 import com.gaozimeng.vela.android.ui.menu.ChatMenuButton
 import com.gaozimeng.vela.android.ui.now.NowHost
@@ -32,6 +35,9 @@ internal fun ChatPage(
     commands: CommandModel,
     approvals: ApprovalCenter,
     attachments: GrpcAttachmentUploader?,
+    /** 现在能出的问卡(有放行在等时是 null,见 [questionToShow]) */
+    question: QuestionView?,
+    questionActions: QuestionActions,
 ) {
     val linkState by model.linkState.collectAsStateWithLifecycle()
     val nowOpen by model.nowOpen.collectAsStateWithLifecycle()
@@ -89,6 +95,7 @@ internal fun ChatPage(
                 locateRowId = locate,
                 onAnswer = approvals::answer,
                 onDismissApprovalNotice = approvals::dismissNotice,
+                question = question?.let { asking -> { QuestionStack(asking, questionActions, highlightId = highlight) } },
                 taskCard = { taskId ->
                     taskState.cards.firstOrNull { it.taskId == taskId }
                         ?: taskState.olderFinished.firstOrNull { it.taskId == taskId }

@@ -9,6 +9,7 @@
     <string name="notification_channel_approvals">有要放行的</string>
     <string name="notification_channel_watcher">守放行</string>
     <string name="notification_channel_pushes">做完了</string>
+    <string name="notification_question_title">Vela 想问你</string>
     <string name="notification_task_unknown">读不出</string>
     <string name="notification_channel_progress">在做的事</string>
     <string name="notification_approval_allow">允许</string>

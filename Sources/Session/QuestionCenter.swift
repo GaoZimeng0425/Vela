@@ -3,7 +3,7 @@ import Foundation
 import StatusSurface
 
 /// 问人中心(ADR-0063):主 Agent 拿不准时停下来让用户选。形状照放行中心(`TaskCardApprover`):
-/// 一次只挂一张卡,盖在对话窗口的输入卡片上(与审批卡同一个位置,先审批后问卡),同时出在状态浮窗上(ADR-0070),先答的那处算数;按请求编号寻址,给以后手机答留口;
+/// 一次只挂一张卡,盖在对话窗口的输入卡片上(与审批卡同一个位置,先审批后问卡),同时出在状态浮窗上(ADR-0070),手机连着时手机上也出,先答的那处算数;按请求编号寻址;
 /// 等一个时限(取放行的默认值 30 分钟),到点按「没答」收,不算同意;运行被停止时立即收,不白挂。
 /// 卡只能按掉(ADR-0060 同一条规矩):答卡只有卡上的按钮与选项,卡挂着时来的话攒着、答完才读。
 /// 用户跳过与到点没答都如实回给模型,让它按自己的假设往下做并说明
@@ -65,9 +65,30 @@ public final class QuestionCenter: ObservableObject {
     /// 挂出去的那张;nil = 没有在等的
     @Published public private(set) var pending: Pending?
 
-    /// 组装根的回调(主线程):挂出一张卡 / 一张卡收了场(运行被停止时不调,直接抛错)
-    public var onPending: (@MainActor (Pending) -> Void)?
-    public var onSettled: (@MainActor (Pending, Answer) -> Void)?
+    /// 一张卡怎么收的场
+    public enum Outcome: Sendable, Equatable {
+        case answered(from: TaskCardApprover.AnswerOrigin)
+        case skipped(from: TaskCardApprover.AnswerOrigin)
+        case timedOut
+        case runStopped
+    }
+
+    /// 推给外面的事:挂出一张,或一张收了场(每张恰好一次)
+    public enum Event: Sendable, Equatable {
+        case asked(Pending)
+        case settled(Pending, Outcome)
+    }
+
+    private var observers: [@MainActor (Event) -> Void] = []
+
+    /// 加一处来听(主线程,按加的先后叫)。只加不摘:听的几处都活在进程全程
+    public func observe(_ observer: @escaping @MainActor (Event) -> Void) {
+        observers.append(observer)
+    }
+
+    private func notify(_ event: Event) {
+        for observer in observers { observer(event) }
+    }
 
     /// 默认等多久没人答就收
     public let timeout: Duration
@@ -120,12 +141,12 @@ public final class QuestionCenter: ObservableObject {
                 timer = Task { [weak self, sleep] in
                     try? await sleep(limit)
                     guard !Task.isCancelled, let self, self.waiter?.0.requestID == token else { return }
-                    self.settle(.timedOut)
+                    self.settle(.timedOut, .timedOut)
                 }
-                onPending?(card)
+                notify(.asked(card))
             }
         } onCancel: {
-            Task { @MainActor [weak self] in self?.settle(nil) }
+            Task { @MainActor [weak self] in self?.settle(nil, .runStopped) }
         }
     }
 
@@ -139,27 +160,27 @@ public final class QuestionCenter: ObservableObject {
                             skip: { [weak self] in self?.skip(requestID: id) })
     }
 
-    /// 答了(Mac 的卡、以后手机上的卡都走这一个口,先到者生效):编号不认识或已结束返回 false
+    /// 答了(Mac 的卡与手机上的卡都走这一个口,先到者生效):编号不认识或已结束、什么都没选也没写返回 false
     @discardableResult
-    public func answer(requestID: String, selected: [Int], custom: String?) -> Bool {
+    public func answer(requestID: String, selected: [Int], custom: String?, from origin: TaskCardApprover.AnswerOrigin = .mac) -> Bool {
         guard let card = waiter?.0, card.requestID == requestID else { return false }
         let picks = selected.filter { card.asking.options.indices.contains($0) }
         let written = custom?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !picks.isEmpty || (written?.isEmpty == false) else { return false }
-        settle(.selected(picks, custom: written?.isEmpty == false ? written : nil))
+        settle(.selected(picks, custom: written?.isEmpty == false ? written : nil), .answered(from: origin))
         return true
     }
 
     /// 跳过:不答,让模型按自己的假设往下做
     @discardableResult
-    public func skip(requestID: String) -> Bool {
+    public func skip(requestID: String, from origin: TaskCardApprover.AnswerOrigin = .mac) -> Bool {
         guard waiter?.0.requestID == requestID else { return false }
-        settle(.skipped)
+        settle(.skipped, .skipped(from: origin))
         return true
     }
 
-    /// 这张卡收场:`answer` 为 nil 是运行被停止,不回调 `onSettled`(调用方拿到的是错)
-    private func settle(_ answer: Answer?) {
+    /// 这张卡收场:`answer` 为 nil 是运行被停止(调用方拿到的是错)
+    private func settle(_ answer: Answer?, _ outcome: Outcome) {
         guard let (card, continuation) = waiter else { return }
         waiter = nil
         pending = nil
@@ -168,9 +189,9 @@ public final class QuestionCenter: ObservableObject {
         timer = nil
         if let answer {
             continuation.resume(returning: answer)
-            onSettled?(card, answer)
         } else {
             continuation.resume(throwing: CancellationError())
         }
+        notify(.settled(card, outcome))
     }
 }

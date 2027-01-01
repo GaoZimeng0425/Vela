@@ -521,11 +521,12 @@ final class AppEnvironment: ObservableObject {
         turnClocks.observe(chatFeed)
         self.turnClocks = turnClocks
         let approvals = TaskCardApprover(status: statusArbiter.presenter(for: .approval)) // 放行挂任务卡;恰好一件在等时浮窗也出按钮
-        // 问人中心(ADR-0063):主 Agent 拿不准时问卡盖住输入卡片、同时出在浮窗上,等 30 分钟(与放行同一时限);手机答题以后再接
+        // 问人中心(ADR-0063):主 Agent 拿不准时问卡盖住输入卡片、同时出在浮窗上,等 30 分钟(与放行同一时限);手机连着时也能答(ADR-0070)
         let questions = QuestionCenter(status: statusArbiter.presenter(for: .question))
         let askUser = AskUserTool(center: questions)
         // 手机遥控的放行服务(ADR-0036 第 3.5 节):挂出的卡经放行器的 onPending / onSettled 推给各台手机,回答按请求编号、先到者生效
         let phoneApprovals = PhoneApprovalSource.wired(approvals: approvals, ledger: taskBoard)
+        let phoneQuestions = PhoneQuestionSource.wired(questions: questions)
         // 手机推送的数据源(ADR-0061):定时的事做完后推一条;判谁做完在下面主 Agent 建好之后接
         let phonePush = PhonePushSource.wired()
         permissionMode.follow(permissionState)
@@ -689,7 +690,7 @@ final class AppEnvironment: ObservableObject {
         self.main = main
         // 问卡与放行卡同一条规矩(ADR-0060、ADR-0063):用户的话先到、调用后到的让路,不挂卡;语音开的轮卡挂出来时把问句念一次
         askUser.yields = { [weak main] in main?.hasUnreadUserWords ?? false }
-        questions.onPending = { [weak main] in main?.questionAsked($0) }
+        questions.observe { [weak main] in if case .asked(let card) = $0 { main?.questionAsked(card) } }
         let planQuota = PlanQuotaMonitor.live(models: models) { [statusArbiter] in statusArbiter.inform($0) }
         self.planQuota = planQuota
         // 设置页存下就换上:下一次请求用新的客户端,在途的用旧的跑完
@@ -813,11 +814,14 @@ final class AppEnvironment: ObservableObject {
         let commandServices = phoneCommands.services
         let taskServices = phoneTasks.services
         let approvalServices = phoneApprovals.services
+        let questionServices = phoneQuestions.services
         let pushServices = phonePush.services
         let remote = RemoteBridge(
             version: .runningApp, tokenURL: VelaHome.url("remote-token"),
             deviceName: Host.current().localizedName ?? "Mac",
-            extraServices: { conversationServices() + commandServices() + taskServices() + approvalServices() + pushServices() })
+            extraServices: {
+                conversationServices() + commandServices() + taskServices() + approvalServices() + questionServices() + pushServices()
+            })
         self.remote = remote
         self.phoneConversation = phoneConversation.source
         self.phoneCommands = phoneCommands.source

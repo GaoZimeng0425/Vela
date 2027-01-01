@@ -1,0 +1,75 @@
+// vela.remote.v1 · 提问:主 Agent 拿不准时问用户的那张卡(ADR-0063、ADR-0070)。传输、鉴权、错误表与重试规矩见 common.proto 文件头。
+// 与放行分两条流:放行的回答是三选一,这里是选项加自己写的字。同一时刻最多一张在等。
+syntax = "proto3";
+
+package vela.remote.v1;
+
+option java_multiple_files = true;
+option java_package = "com.gaozimeng.vela.android.proto";
+
+service QuestionService {
+  // 打开提问流。首条必为 snapshot(此刻在等的那张,没有就是空的);之后是新挂出的(pending)与已结束的(resolved)。
+  // 重连后的首条 snapshot 整份替换手里的。客户端断开或服务端停机 → UNAVAILABLE(stream_cancelled)。
+  // 旧的 Vela 没有这个服务 → UNIMPLEMENTED:当作没有问题在等,不重开、不报错。
+  rpc Watch(WatchQuestionsRequest) returns (stream QuestionEvent);
+
+  // 回答或跳过。先到者生效(Mac 的对话窗口、状态浮窗与各台手机):已结束或编号不认识 → ABORTED(question_resolved),
+  // 无副作用,结局以流上的 resolved 为准。
+  // 编号为空、reply 没给、什么都没选也没写、下标越界、单选给了不止一个 → INVALID_ARGUMENT(bad_request),卡仍挂着。
+  rpc Answer(AnswerQuestionRequest) returns (AnswerQuestionReply);
+}
+
+message WatchQuestionsRequest {}
+
+message QuestionEvent {
+  oneof kind {
+    QuestionSnapshot snapshot = 1;
+    Question pending = 2;
+    QuestionResolved resolved = 3;  // 客户端按 request_id 撤卡
+  }
+  int64 server_time_ms = 4;  // 发这条时 Mac 的时刻:客户端拿它与本机时刻的差校正剩余时间
+}
+
+message QuestionSnapshot {
+  Question pending = 1;  // 没设 = 没有在等的
+}
+
+message Question {
+  string request_id = 1;  // UUID,Mac 每挂出一张生成一个,不复用;客户端只原样交回,不解析
+  string question = 2;    // 问的话
+  string header = 3;      // 小标题;空 = 没有
+  string detail = 4;      // 补充说明;空 = 没有
+  repeated QuestionOption options = 5;  // 空 = 自由回答,只有输入行
+  bool multiple = 6;                    // 多选:点「确定」才交;单选点一下就交
+  optional int32 recommended = 7;       // 推荐第几个(options 的下标,从 0 起)
+  int64 created_at_ms = 8;
+  int64 deadline_ms = 9;  // 到这一刻没人答,Vela 按自己的判断往下做(不算同意)
+}
+
+message QuestionOption {
+  string label = 1;
+  string note = 2;  // 一句说明;空 = 没有
+}
+
+message QuestionResolved {
+  string request_id = 1;
+  string text = 2;  // Mac 写好的一句结局,如「已在 Mac 上回答」;卡上直接显示
+}
+
+message AnswerQuestionRequest {
+  string request_id = 1;
+  oneof reply {
+    QuestionSelection selection = 2;
+    QuestionSkip skip = 3;  // 不答,让 Vela 按自己的判断往下做
+  }
+}
+
+// 选了哪几个、自己写了什么:至少有一样,两样都有时都算
+message QuestionSelection {
+  repeated int32 selected = 1;  // options 的下标,按点的先后
+  string custom = 2;
+}
+
+message QuestionSkip {}
+
+message AnswerQuestionReply {}

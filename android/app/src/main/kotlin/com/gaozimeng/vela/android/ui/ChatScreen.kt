@@ -109,6 +109,8 @@ fun ChatScreen(
     locateRowId: Long? = null,
     onAnswer: (String, ApprovalDecision) -> Unit = { _, _ -> },
     onDismissApprovalNotice: () -> Unit = {},
+    /** 问卡([QuestionStack]):与放行卡同一处,放在它下面;给不给由调用处看有没有放行在等 */
+    question: (@Composable () -> Unit)? = null,
     /** 列表里的任务卡按任务号从这里取数据(任务流手里的卡);没接(预览)就只写出是哪一件 */
     taskCard: (String) -> TaskCard? = { null },
     onOpenTask: (String) -> Unit = {},
@@ -305,6 +307,7 @@ fun ChatScreen(
                         now = now,
                         modifier = Modifier.then(behindPicker).padding(horizontal = DesignTokens.Spacing.lg.dp),
                     )
+                    question?.let { Box(behindPicker.padding(horizontal = DesignTokens.Spacing.lg.dp)) { it() } }
                 },
                 now = { Box(behindPicker) { nowBar() } },
                 cover = { PickerBackdrop(visible = pickerOpen, onClose = { pickerOpen = false }) },

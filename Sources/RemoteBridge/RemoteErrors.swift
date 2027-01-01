@@ -34,6 +34,8 @@ enum RemoteErrorReason: String, Sendable {
     case stepUnavailable = "step_unavailable"
     /// ABORTED:这次放行已结束(别处先答了、超时、运行被停)或请求编号不认识;无副作用
     case approvalResolved = "approval_resolved"
+    /// ABORTED:这次提问已结束(别处先答了、超时、运行被停)或请求编号不认识;无副作用
+    case questionResolved = "question_resolved"
     /// FAILED_PRECONDITION:高危,每次都问,没有「始终允许」;请求仍挂着
     case alwaysNotOffered = "always_not_offered"
     /// FAILED_PRECONDITION:话里带的附件有用不了的(不认识、过期、换过配对、发出过);`ErrorInfo.metadata` 里点出是哪几个
@@ -69,7 +71,7 @@ enum RemoteErrorReason: String, Sendable {
         case .noSuchTask: .notFound
         case .taskFinished: .failedPrecondition
         case .stepUnavailable: .failedPrecondition
-        case .approvalResolved: .aborted
+        case .approvalResolved, .questionResolved: .aborted
         case .alwaysNotOffered: .failedPrecondition
         case .attachmentUnavailable: .failedPrecondition
         case .attachmentTooLarge: .invalidArgument

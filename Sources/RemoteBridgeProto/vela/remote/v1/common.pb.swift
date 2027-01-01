@@ -9,7 +9,7 @@
 //   https://github.com/apple/swift-protobuf/
 
 /// vela.remote.v1 — 手机 ↔ Mac 的遥控契约(ADR-0036)。本文件放传输、鉴权、错误表、重试规矩与几处共用的类型;
-/// 各服务各一个文件(meta / conversation / attachments / tasks / approvals / commands),同一个包。两端共用这一份:
+/// 各服务各一个文件(meta / conversation / attachments / tasks / approvals / questions / commands),同一个包。两端共用这一份:
 /// Mac 端由 scripts/gen-proto.sh 生成 Swift(RemoteBridgeProto target,生成文件提交进仓),Android 端由 gradle 插件构建时生成。
 /// 改契约 = 改 proto + 重新生成 + 两端代码同步,同一个提交。只加不改:删掉的字段号与名字用 reserved 占住。
 ///
@@ -43,6 +43,7 @@
 ///   task_finished          → FAILED_PRECONDITION 任务已结束(完成、失败、已停止),停止不了
 ///   step_unavailable       → FAILED_PRECONDITION 这一步取不到全文(没有调用号、会话记录读不出)
 ///   approval_resolved      → ABORTED             这次放行已结束(别处先答了、超时、运行被停)或请求编号不认识;无副作用
+///   question_resolved      → ABORTED             这次提问已结束(别处先答了、超时、运行被停)或请求编号不认识;无副作用
 ///   always_not_offered     → FAILED_PRECONDITION 高危,每次都问,没有「始终允许」;请求仍挂着
 ///   (conversation_not_offered 用过、已删:2026-12-26 撤掉「本次一直同意」,前缀不复用)
 ///   attachment_unavailable → FAILED_PRECONDITION 发送带的附件编号用不了:不认识、过期、Vela 重启过、换过令牌、已随别的话发走。这句话没有执行;
@@ -65,7 +66,7 @@
 ///     Send 用同一个 client_request_id 原样重发(服务端去重;带附件的也不要先重传附件,见 Send);Upload 用同一个 client_upload_id 从头再传;Discard、Thumbnail。
 ///   - 不自动重试:StartOver、Resume、Compact、Reload——做没做成看对话流(换了对话会以 conversation_switched 收尾,
 ///     压缩、重读有提示行),由用户决定要不要再点。
-///   - Answer 可以重试;遇 ABORTED(approval_resolved)不算失败,结局以放行流上的 resolved 为准。
+///   - Answer(放行与提问)可以重试;遇 ABORTED(approval_resolved、question_resolved)不算失败,结局以各自流上的 resolved 为准。
 
 import SwiftProtobuf
 
