@@ -153,7 +153,7 @@ final class AppEnvironment: ObservableObject {
             nextOwner: { [weak self] in self?.agents.pins.nextOwner() ?? 0 },
             speak: { [speech] text in Task { await speech.speak(text) } }, // 「朗读这条」(ADR-0059 第三批)
             fork: { [commands] seq in Task { await commands.fork(afterReply: seq) } }, // 「从这里另开一条对话」(第四批)
-            todoCapsule: todoCapsule,
+            todoCapsule: todoCapsule, scheduleCapsule: scheduleCapsule,
             usageToday: UsageTodayOffer(open: { Self.settingsOpener.open(at: .usage) }, rows: { [weak self] in await self?.recountUsage() ?? [] })
         ) { [weak self] text, attachments, pointed in
             self?.sendTyped(text, attachments: attachments, pointed: pointed)
@@ -206,6 +206,9 @@ final class AppEnvironment: ObservableObject {
 
     /// 那一粒待办胶囊:没做完的待办有几条,点一下开关待办面板(与热键同一个开关)
     lazy var todoCapsule: TodoCapsuleOffer = TodoCapsuleOffer(toggle: { [weak self] in self?.todoPanel.settings.toggleOpen() })
+
+    /// 待办旁边的定时胶囊:有几条定时,点开看各条下次什么时候
+    let scheduleCapsule: ScheduleCapsuleOffer
 
     /// 对话窗口的语音输入按钮:收音走会话协调器,识别结果放进输入框;听写照记账(与热键同一本账)
     lazy var chatVoice: ChatVoiceInput = ChatVoiceInput(
@@ -603,6 +606,10 @@ final class AppEnvironment: ObservableObject {
             stateURL: VelaHome.url("schedule-state.json"), secrets: configSecrets)
         self.triggers = triggers
         self.triggerSettings = TriggerSettingsModel.live(triggers: triggers) // 接在启动那一次 report 之前
+        // 对话窗口的定时胶囊:定时那边每看完一遍就重算
+        let scheduleCapsule = ScheduleCapsuleOffer(snapshot: { triggers.scheduleSnapshot() }, manage: { Self.settingsOpener.open(at: .triggers) })
+        triggers.observeSchedules { [weak scheduleCapsule] in scheduleCapsule?.refresh() }
+        self.scheduleCapsule = scheduleCapsule
         // 定时工具只给主 Agent(ADR-0046):建与改经 EventHub 交给定时节点
         let scheduleTools = ScheduleTools(handle: { mainTools.currentHandle }, snapshot: { triggers.scheduleSnapshot() })
         // 待办工具只给主 Agent(ADR-0052):记、改、删要这一轮有用户的话。账每写一次盘,到点提醒整批重排(去抖在协调器里)、

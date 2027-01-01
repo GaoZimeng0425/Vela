@@ -239,6 +239,12 @@ final class TriggerSources: @unchecked Sendable {
         }
     }
 
+    /// 定时每看完一遍(配置变了、到点、醒来、时钟或时区变了)调一次:对话窗口的定时胶囊跟着它
+    @MainActor
+    func observeSchedules(_ observer: @escaping @MainActor () -> Void) {
+        schedule.onEvaluated = observer
+    }
+
     /// 定时工具看到的当前情况
     @MainActor
     func scheduleSnapshot() -> ScheduleSnapshot {

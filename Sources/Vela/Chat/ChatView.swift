@@ -34,6 +34,8 @@ struct ChatView: View {
     var gallery: AttachmentGallery?
     /// 输入卡片上方的待办胶囊(2026-12-31 真机反馈;组装根接线,不给就不出):没做完的待办有几条、点一下开关待办面板
     var todoCapsule: TodoCapsuleOffer?
+    /// 待办旁边的定时胶囊(组装根接线,不给就不出):有几条定时,点开看各条下次什么时候
+    var scheduleCapsule: ScheduleCapsuleOffer?
     /// 右上角的今日用量(组装根接线,不给就不出)
     var usageToday: UsageTodayOffer?
 
@@ -66,7 +68,7 @@ struct ChatView: View {
             messageList(proxy)
                 .overlayPreferenceValue(ComposerCardAnchorKey.self) { railLayer($0, proxy: proxy) }
                 .overlayPreferenceValue(ComposerCardAnchorKey.self) { latestLayer($0, proxy: proxy) }
-                .overlayPreferenceValue(ComposerCardAnchorKey.self) { todoCapsuleLayer($0) }
+                .overlayPreferenceValue(ComposerCardAnchorKey.self) { capsuleLayer($0) }
                 .overlayPreferenceValue(TurnUsageAnchorKey.self) { usageAnchor in
                     // 明细按那一粒和输入卡片两个位置摆:两把锚各在一层里读,底下垫一张透明的是为了不再把整个自己包进去
                     Color.clear.overlayPreferenceValue(ComposerCardAnchorKey.self) { inputCard in
@@ -76,11 +78,13 @@ struct ChatView: View {
         }
         .environment(\.attachmentGallery, gallery)
         .modifier(ComposerSelectorHookup(menu: $selectorMenu, permissions: permissions, modelInfo: modelInfo, input: input))
+        .modifier(ScheduleListHookup(offer: scheduleCapsule, draft: input.draft))
         .modifier(ComposerMenuHookup(model: composerMenu, permissionMenuOpen: permissions.map { _ in $selectorMenu.open.isOpen(.permission) }))
         .modifier(ComposerCoverHookup(approvals: taskActions.approvals, questions: taskActions.questions, tasks: feed.tasks, voice: voice,
                                       parkedWords: { parkedWords() }, overhang: $coverOverhang) {
                 composerMenu?.close()
                 selectorMenu.open = nil
+                scheduleCapsule?.isOpen = false
             })
         .overlay {
             if input.isDropTargeted { DropHint().transition(.opacity) }

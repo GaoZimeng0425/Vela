@@ -23,39 +23,69 @@ final class TodoCapsuleOffer {
     }
 }
 
-/// 待办胶囊那一层:浮在输入卡片顶边上方、左缘对齐卡片(「回到最新」在正中,两粒不打架)。
+/// 待办与定时两粒胶囊那一层:浮在输入卡片顶边上方、左缘对齐卡片,待办在左、定时挨着它(「回到最新」在正中,互不压住)。
 /// 审批卡或问卡盖着时不出(那时卡片自己隐去,盖着的卡上不放东西);上面放不下(窗口小、卡长)也不出。
 /// 盖在消息列表上,列表末尾替它多留一截(ChatView.listBottomGap);弹窗、拖放提示、看大图这些盖在它上面
-struct TodoCapsuleLayer: View {
-    let offer: TodoCapsuleOffer
+struct ComposerCapsuleLayer: View {
+    let todo: TodoCapsuleOffer?
+    let schedule: ScheduleCapsuleOffer?
     /// 输入卡片在窗口里的位置
     let card: Anchor<CGRect>?
     /// 审批卡比输入卡片高出多少(没有审批是 0);不为 0 时不出
     let coverOverhang: CGFloat
-    /// 列表可视范围的高:放不下这一粒时不出,免得压到顶栏上
+    /// 列表可视范围的高:放不下这一排时不出,免得压到顶栏上
     let listHeight: CGFloat
 
-    private var isShown: Bool { offer.openCount > 0 }
+    /// 正中给「回到最新」留的宽(它实际约 85)
+    private static let latestWidth: CGFloat = 96
+
+    private var todoCount: Int { todo?.openCount ?? 0 }
+    private var scheduleCount: Int { schedule?.entries.count ?? 0 }
 
     var body: some View {
         if let card, coverOverhang == 0, DesignTokens.Spacing.sm + ChatStyle.controlHeight <= listHeight {
             GeometryReader { proxy in
                 let frame = proxy[card]
-                HStack {
-                    if isShown { TodoCapsuleButton(count: offer.openCount, action: offer.toggle).transition(.opacity) }
-                    Spacer(minLength: 0)
+                // 放不下先省定时的字,再省待办的字;省掉的只剩图标与数字
+                ViewThatFits(in: .horizontal) {
+                    capsules(todoFull: true, scheduleFull: true)
+                    capsules(todoFull: true, scheduleFull: false)
+                    capsules(todoFull: false, scheduleFull: false)
                 }
-                .frame(width: frame.width, height: ChatStyle.controlHeight)
-                .microInteractionAnimation(value: isShown)
+                .frame(width: max(0, (frame.width - Self.latestWidth) / 2 - DesignTokens.Spacing.sm), alignment: .leading)
+                .frame(width: frame.width, height: ChatStyle.controlHeight, alignment: .leading)
+                .microInteractionAnimation(value: [todoCount > 0, scheduleCount > 0])
                 .position(x: frame.midX, y: frame.minY - DesignTokens.Spacing.sm - ChatStyle.controlHeight / 2)
+            }
+        }
+    }
+
+    private func capsules(todoFull: Bool, scheduleFull: Bool) -> some View {
+        HStack(spacing: DesignTokens.Spacing.sm) {
+            if let todo, todoCount > 0 {
+                ComposerCapsuleButton(symbol: "checklist", text: todoFull ? "\(todoCount) 条待办" : "\(todoCount)",
+                                      hint: "打开或收起待办面板", label: "打开或收起待办面板,\(todoCount) 条待办", action: todo.toggle)
+                    .transition(.opacity)
+            }
+            if let schedule, scheduleCount > 0 {
+                ComposerCapsuleButton(symbol: "clock", text: scheduleFull ? "\(scheduleCount) 个定时" : "\(scheduleCount)",
+                                      hint: "\(scheduleCount) 个定时,点开看下次什么时候", label: "查看定时,\(scheduleCount) 个") {
+                    schedule.refresh()
+                    schedule.isOpen = !schedule.entries.isEmpty
+                }
+                .transition(.opacity)
             }
         }
     }
 }
 
-/// 那一粒:`checklist` 图标加「3 条待办」,与「回到最新」同一种胶囊(第 2 层的玻璃)
-private struct TodoCapsuleButton: View {
-    let count: Int
+/// 那一粒:图标加字,与「回到最新」同一种胶囊(第 2 层的玻璃)
+private struct ComposerCapsuleButton: View {
+    let symbol: String
+    let text: String
+    let hint: String
+    /// 读屏念的一句
+    let label: String
     let action: @MainActor () -> Void
 
     var body: some View {
@@ -63,9 +93,9 @@ private struct TodoCapsuleButton: View {
             action()
         } label: {
             HStack(spacing: DesignTokens.Spacing.xs) {
-                Image(systemName: "checklist").font(DesignTokens.Typography.iconSm)
+                Image(systemName: symbol).font(DesignTokens.Typography.iconSm)
                     .accessibilityHidden(true)
-                Text("\(count) 条待办").font(DesignTokens.Typography.label)
+                Text(text).font(DesignTokens.Typography.label).lineLimit(1).fixedSize()
             }
             .foregroundStyle(SurfaceColors.text)
             .padding(.horizontal, DesignTokens.Spacing.md)
@@ -74,7 +104,7 @@ private struct TodoCapsuleButton: View {
         }
         .buttonStyle(CapsuleButtonStyle())
         .modifier(RaisedGlassCapsule())
-        .help("打开或收起待办面板")
-        .accessibilityLabel("打开或收起待办面板,\(count) 条待办")
+        .help(hint)
+        .accessibilityLabel(label)
     }
 }
