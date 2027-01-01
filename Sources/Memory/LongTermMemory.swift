@@ -177,21 +177,31 @@ public final class LongTermMemory: @unchecked Sendable {
     // MARK: - 改
 
     /// 改一次:先给要动的文件留旧版,再换正本。`note` 写这次改了什么(退回时靠它认);没有变化就什么都不写。
-    /// `day`:新写的行尾带哪一天,不给就是今天
+    /// `day`:新写的行尾带哪一天,不给就是今天。`pages`:同一次里要换上的主题页(标题 → 整页),空串是拿掉
     @discardableResult
-    public func update<T>(note: (T) -> String, day: String? = nil, _ body: (inout LongTermDraft) throws -> T) throws -> T {
+    public func update<T>(note: (T) -> String, day: String? = nil, pages: [String: String] = [:],
+                          _ body: (inout LongTermDraft) throws -> T) throws -> T {
         try lock.withLock {
             let before = try draft(day: day)
             var after = before
             let result = try body(&after)
             let changed = LongTermFile.allCases.filter { before.texts[$0] != after.texts[$0] }
-            guard !changed.isEmpty else { return result }
+            let pagesBefore = try pages.keys.reduce(into: [:]) { $0[$1] = try Self.text(at: Self.url(ofPage: $1, in: directory)) }
+            let changedPages = pages.filter { pagesBefore[$0.key] != $0.value }
+            guard !changed.isEmpty || !changedPages.isEmpty else { return result }
             let folder = try freshVersion()
             for file in changed {
                 try write(before.texts[file] ?? "", to: folder.appendingPathComponent(file.rawValue))
             }
+            // 新建的页留一份空的:退回时照它拿掉
+            for title in changedPages.keys { try write(pagesBefore[title] ?? "", to: Self.url(ofPage: title, in: folder)) }
             try write(note(result), to: folder.appendingPathComponent(Self.noteName))
             for file in changed { try write(after.texts[file] ?? "", to: url(of: file)) }
+            for (title, text) in changedPages {
+                let url = Self.url(ofPage: title, in: directory)
+                if text.isEmpty { try FileManager.default.removeItem(at: url) } else { try write(text, to: url) }
+            }
+            if !changedPages.isEmpty { try write(Self.indexText(in: directory), to: topicIndex) }
             for old in versionIDs().dropLast(Self.keptVersions) {
                 try? FileManager.default.removeItem(at: historyDirectory.appendingPathComponent(old))
             }
@@ -199,14 +209,19 @@ public final class LongTermMemory: @unchecked Sendable {
         }
     }
 
-    /// 两个文件都回到那次改动之前的样子(之后的改动一并退掉);退回本身也留旧版,退错了能再退回来
+    /// 两个文件与主题页都回到那次改动之前的样子(之后的改动一并退掉);退回本身也留旧版,退错了能再退回来
     public func restore(_ id: String) throws {
         let later = versionIDs().filter { $0 >= id }
         guard later.first == id else { throw LongTermRejected(description: "没有旧版「\(id)」") }
-        try update(note: { _ in "退回到 \(id) 之前" }) { draft in
+        let folders = later.map { historyDirectory.appendingPathComponent($0) }
+        // 与下面两个文件同一个道理:之后哪一次最先动它,那一份就是当时的样子
+        let pages = try folders.reversed().reduce(into: [String: String]()) { kept, folder in
+            for title in Self.pageTitles(in: folder) { kept[title] = try Self.text(at: Self.url(ofPage: title, in: folder)) }
+        }
+        try update(note: { _ in "退回到 \(id) 之前" }, pages: pages) { draft in
             for file in LongTermFile.allCases {
                 // 那次没动这个文件的,看它之后哪一次最先动:那一份就是当时的样子
-                let kept = later.map { self.historyDirectory.appendingPathComponent($0).appendingPathComponent(file.rawValue) }
+                let kept = folders.map { $0.appendingPathComponent(file.rawValue) }
                     .first { FileManager.default.fileExists(atPath: $0.path) }
                 if let kept { draft.texts[file] = try Self.text(at: kept) }
             }
@@ -244,7 +259,7 @@ public final class LongTermMemory: @unchecked Sendable {
         return String(format: "-%02d%02d%02d", parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0)
     }
 
-    private static func text(at url: URL) throws -> String {
+    static func text(at url: URL) throws -> String {
         guard FileManager.default.fileExists(atPath: url.path) else { return "" }
         return MemoryMarkdown.normalizingNewlines(try String(contentsOf: url, encoding: .utf8))
     }

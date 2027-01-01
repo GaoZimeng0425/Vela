@@ -1,14 +1,15 @@
 import Foundation
 import GRDB
 
-/// 索引里的来源类别(ADR-0053 决定 1):任务档案、检查点存档、笔记、每天一篇(ADR-0068)、会话原文
+/// 索引里的来源类别(ADR-0053 决定 1):任务档案、检查点存档、笔记、每天一篇与主题页(ADR-0068)、会话原文
 public enum SearchKind {
     public static let task = "task"
     public static let checkpoint = "checkpoint"
     public static let note = "note"
     public static let day = "day"
+    public static let page = "page"
     public static let ledger = "ledger"
-    public static let all = [task, checkpoint, note, day, ledger]
+    public static let all = [task, checkpoint, note, day, page, ledger]
 }
 
 /// 一份要进索引的料(入库时再切词)

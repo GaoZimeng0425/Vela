@@ -47,6 +47,9 @@ public struct DayMaterial: Sendable, Equatable {
         lines.append(.said(Said(number: said.count + 1, at: at, text: text)))
     }
 
+    /// 去掉读过的网页
+    public mutating func dropPages() { pages = [] }
+
     /// 接上不在当天对话里的用户原话(旧笔记),排在后面
     public func adding(said more: [(at: Date, text: String)]) -> DayMaterial {
         more.reduce(into: self) { $0.say($1.text, at: $1.at) }

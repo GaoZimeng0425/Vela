@@ -122,6 +122,7 @@ final class HistorySearch: @unchecked Sendable {
         case .checkpointArchive: SearchKind.checkpoint
         case .note: SearchKind.note
         case .day: SearchKind.day
+        case .page: SearchKind.page
         }
     }
 
@@ -132,6 +133,7 @@ final class HistorySearch: @unchecked Sendable {
         case SearchKind.checkpoint: "检查点"
         case SearchKind.note: "笔记"
         case SearchKind.day: "每天一篇"
+        case SearchKind.page: "主题页"
         default: nil
         }
     }

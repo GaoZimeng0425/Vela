@@ -35,18 +35,21 @@ public struct DreamChange: Codable, Sendable, Equatable {
 public struct DreamReply: Sendable, Equatable {
     public let article: String
     public let changes: [DreamChange]
+    /// 该更新或新建的主题页;没写这一段就是没有
+    public let topics: [DreamTopic]
 
     /// 认不出两段、清单不是数组的抛错(整份重来);清单里单独一条写坏了只丢那一条
     public init(parsing text: String) throws {
         guard let article = Self.section("day", in: text), !article.isEmpty else { throw LongTermRejected(description: "回复里没有当天那一篇") }
-        guard let list = Self.section("changes", in: text), let start = list.firstIndex(of: "["), let end = list.lastIndex(of: "]"),
-              start < end else { throw LongTermRejected(description: "回复里没有改动清单") }
+        guard let list = Self.list("changes", in: text) else { throw LongTermRejected(description: "回复里没有改动清单") }
         self.article = article
         do {
-            changes = try JSONDecoder().decode([Lossy].self, from: Data(list[start...end].utf8)).compactMap(\.change)
+            changes = try JSONDecoder().decode([Lossy].self, from: list).compactMap(\.change)
         } catch {
             throw LongTermRejected(description: "改动清单读不懂:\(error.localizedDescription)")
         }
+        let wanted = Self.list("topics", in: text).flatMap { try? JSONDecoder().decode([DreamTopic].self, from: $0) } ?? []
+        topics = Array(wanted.prefix(TopicPage.perNight))
     }
 
     private struct Lossy: Decodable {
@@ -55,10 +58,27 @@ public struct DreamReply: Sendable, Equatable {
         init(from decoder: any Decoder) throws { change = try? DreamChange(from: decoder) }
     }
 
+    /// 那一段里的 JSON 数组;外面包了代码框的也认
+    private static func list(_ tag: String, in text: String) -> Data? {
+        guard let list = section(tag, in: text), let start = list.firstIndex(of: "["), let end = list.lastIndex(of: "]"), start < end else { return nil }
+        return Data(list[start...end].utf8)
+    }
+
     private static func section(_ tag: String, in text: String) -> String? {
         guard let open = text.range(of: "<\(tag)>"),
               let close = text.range(of: "</\(tag)>", options: .backwards, range: open.upperBound..<text.endIndex) else { return nil }
         return text[open.upperBound..<close.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// 梦境说要动的一个主题页
+public struct DreamTopic: Codable, Sendable, Equatable {
+    public let title: String
+    public let why: String?
+
+    public init(title: String, why: String? = nil) {
+        self.title = title
+        self.why = why
     }
 }
 
@@ -77,33 +97,41 @@ public struct DreamOutcome: Sendable, Equatable {
 
     public internal(set) var done: [Done] = []
     public internal(set) var skipped: [Skipped] = []
+    /// 写好的主题页
+    public internal(set) var pages: [String] = []
+    /// 没写成的主题页与原因
+    public internal(set) var skippedPages: [String] = []
 
     public init() {}
 
     public var counts: DreamCounts {
         func count(_ actions: DreamChange.Action...) -> Int { done.filter { actions.contains($0.change.action) }.count }
-        return DreamCounts(added: count(.add), changed: count(.change), removed: count(.remove), merged: count(.merge))
+        return DreamCounts(added: count(.add), changed: count(.change), removed: count(.remove), merged: count(.merge),
+                           pages: Set(pages))
     }
 }
 
 /// 加了几条、改了几条……给人看的一句
 public struct DreamCounts: Sendable, Equatable {
     public var added: Int, changed: Int, removed: Int, merged: Int
+    /// 动了哪几个主题页;补好几天时同一页只算一个
+    public var pages: Set<String>
 
-    public init(added: Int = 0, changed: Int = 0, removed: Int = 0, merged: Int = 0) {
-        (self.added, self.changed, self.removed, self.merged) = (added, changed, removed, merged)
+    public init(added: Int = 0, changed: Int = 0, removed: Int = 0, merged: Int = 0, pages: Set<String> = []) {
+        (self.added, self.changed, self.removed, self.merged, self.pages) = (added, changed, removed, merged, pages)
     }
 
-    public var isEmpty: Bool { added + changed + removed + merged == 0 }
+    public var isEmpty: Bool { added + changed + removed + merged + pages.count == 0 }
 
     public var text: String {
         let parts = [("加", added), ("改", changed), ("并", merged), ("删", removed)].filter { $0.1 > 0 }.map { "\($0.0) \($0.1) 条" }
+            + (pages.isEmpty ? [] : ["更新 \(pages.count) 个主题页"])
         return parts.isEmpty ? "长期记忆没有改动" : parts.joined(separator: "、")
     }
 
     public static func + (lhs: DreamCounts, rhs: DreamCounts) -> DreamCounts {
         DreamCounts(added: lhs.added + rhs.added, changed: lhs.changed + rhs.changed, removed: lhs.removed + rhs.removed,
-                    merged: lhs.merged + rhs.merged)
+                    merged: lhs.merged + rhs.merged, pages: lhs.pages.union(rhs.pages))
     }
 }
 
@@ -113,12 +141,26 @@ extension LongTermMemory {
 
     /// 照清单改(ADR-0068 第 11 条):过不了把关的那几条不做,其余照做。`said` 是材料里用户那几句话的序号,
     /// `day` 是整理的那一天(新写的行尾带它)
-    public func dream(_ changes: [DreamChange], said: Set<Int>, day: String) throws -> DreamOutcome {
-        try update(note: { "梦境(\(day)):\($0.counts.text)" }, day: day) { draft in
+    /// `pages`:改好的主题页,与长期记忆算同一次改动,一起退得回
+    public func dream(_ changes: [DreamChange], pages: [TopicPage] = [], said: Set<Int>, day: String) throws -> DreamOutcome {
+        var blank = DreamOutcome()
+        var texts: [String: String] = [:]
+        for page in pages {
+            do {
+                let checked = try page.checked()
+                let old = try Self.text(at: Self.url(ofPage: page.title, in: directory))
+                guard MemoryMarkdown.split(file: old).body != checked.body else { continue }
+                texts[page.title] = checked.text(day: day)
+                blank.pages.append(page.title)
+            } catch {
+                blank.skippedPages.append("\(page.title)(\(error))")
+            }
+        }
+        return try update(note: { "梦境(\(day)):\($0.counts.text)" }, day: day, pages: texts) { [blank] draft in
             let gone = Self.removable(of: LongTermFile.allCases.reduce(0) { $0 + draft.entries(of: $1).count })
             // 先腾地方再写新的:满了的文件删掉过时的才加得进
             let ordered = DreamChange.Action.allCases.flatMap { action in changes.filter { $0.action == action } }
-            return ordered.reduce(into: DreamOutcome()) { outcome, change in
+            return ordered.reduce(into: blank) { outcome, change in
                 do {
                     try Self.check(change, said: said, after: outcome, removable: gone)
                     var trial = draft // 一条做到一半不成(并了一行、另一行认不准),整条不算

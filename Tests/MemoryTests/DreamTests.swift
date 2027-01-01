@@ -45,6 +45,27 @@ struct DreamTests {
         #expect(memory.render().contains("第 22 号柜子") && memory.render().contains("第 23 号柜子"))
     }
 
+    @Test("主题页:新建与改写、退回时一起退(新建的拿掉);太长的、标题当不了文件名的不写,别的照写")
+    func topicPages() throws {
+        let memory = try make(["周报周五交"])
+        let store = MemoryStore(directory: memory.directory)
+        let first = try memory.dream([], pages: [TopicPage(title: "搬家", body: "在看房。"), TopicPage(title: "a/b", body: "x"),
+                                                 TopicPage(title: "太长", body: String(repeating: "长", count: TopicPage.limit + 1))], said: [], day: "2026-12-10")
+        #expect(first.pages == ["搬家"] && first.skippedPages.count == 2)
+        let second = try memory.dream([DreamChange(action: .add, file: "user", line: "回答用中文", said: 1)],
+                                      pages: [TopicPage(title: "搬家", body: "定了城西那套。"), TopicPage(title: "装修", body: "找了两家。")],
+                                      said: [1], day: "2026-12-11")
+        #expect(second.counts.text == "加 1 条、更新 2 个主题页")
+        #expect(store.catalog().render().contains("搬家 2026-12-11 主题页:定了城西那套。"))
+        #expect(try String(contentsOf: memory.topicIndex, encoding: .utf8).contains("[装修](<装修.md>):找了两家。"))
+
+        try memory.restore(try #require(memory.versions().first).id)
+        #expect(store.entry(id: "搬家")?.line == "在看房。" && store.entry(id: "装修") == nil)
+        #expect(!memory.render().contains("回答用中文"))
+        try memory.restore(try #require(memory.versions().first).id)
+        #expect(store.entry(id: "装修") != nil && memory.render().contains("回答用中文"))
+    }
+
     @Test("回复里单独一条写坏了只丢那一条;没有两段的整份不认")
     func parsing() throws {
         let reply = try DreamReply(parsing: """

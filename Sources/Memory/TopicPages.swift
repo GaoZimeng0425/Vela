@@ -1,0 +1,86 @@
+import Foundation
+
+/// 主题页(ADR-0068 第 15 条):`wiki/标题.md`,一个主题一页,写现在是什么样。只有梦境写;标题就是编号,
+/// 在访达里也认得出。`index.md` 每页一行,由程序从各页生成
+public struct TopicPage: Sendable, Equatable {
+    /// 一页最多几个字
+    public static let limit = 3_000
+    /// 一晚最多动几页
+    public static let perNight = 5
+    static let dateField = "更新"
+    static let indexName = "index"
+
+    public let title: String
+    public let body: String
+
+    public init(title: String, body: String) {
+        self.title = title
+        self.body = body
+    }
+
+    /// 读回来的一页,不带程序写的头部
+    public init(_ entry: MemoryEntry) {
+        self.init(title: entry.id, body: MemoryMarkdown.split(file: entry.body).body)
+    }
+
+    /// 标题要当文件名,也要当编号:不能和别的记忆的编号撞上
+    public static func isValid(title: String) -> Bool {
+        (2...40).contains(title.count) && title == title.trimmingCharacters(in: .whitespaces) && !title.hasPrefix(".")
+            && !title.contains { $0.isNewline || "/\\:<>\"".contains($0) } && title.lowercased() != indexName
+            && MemoryStore.noon(of: title) == nil && !MemoryStore.isWellFormedFileID(title) && !title.hasPrefix("t-")
+    }
+
+    func text(day: String) -> String { "# \(title)\n\(Self.dateField):\(day)\n\n\(body)\n" }
+
+    /// 交来的一页写不写得进;写得进的抹过密钥
+    func checked() throws -> TopicPage {
+        guard Self.isValid(title: title) else { throw LongTermRejected(description: "标题当不了文件名") }
+        guard !body.isEmpty, body.count <= Self.limit else { throw LongTermRejected(description: "\(body.count) 字,一页要在 1 到 \(Self.limit) 字") }
+        return TopicPage(title: title, body: SecretRedactor.redact(body))
+    }
+
+    /// 从模型的回复里认出各页:`<page title="标题">…</page>`
+    public static func parse(_ text: String) -> [TopicPage] {
+        text.matches(of: /<page title="([^"\n]+)">(.*?)<\/page>/.dotMatchesNewlines()).map {
+            TopicPage(title: String($0.1).trimmingCharacters(in: .whitespaces), body: String($0.2).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+}
+
+extension LongTermMemory {
+    /// 主题页的目录文件(设置页打开它)
+    public var topicIndex: URL { Self.pages(in: directory).appendingPathComponent(TopicPage.indexName + ".md") }
+
+    public var topicCount: Int { Self.pageTitles(in: directory).count }
+
+    static func pages(in folder: URL) -> URL { folder.appendingPathComponent("wiki") }
+
+    static func url(ofPage title: String, in folder: URL) -> URL { pages(in: folder).appendingPathComponent(title + ".md") }
+
+    static func pageTitles(in folder: URL) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: pages(in: folder).path)) ?? [])
+            .filter { $0.hasSuffix(".md") }.map { String($0.dropLast(3)) }.filter(TopicPage.isValid).sorted()
+    }
+
+    static func indexText(in folder: URL) -> String {
+        let rows = pageTitles(in: folder).compactMap { title -> String? in
+            guard let text = try? String(contentsOf: url(ofPage: title, in: folder), encoding: .utf8) else { return nil }
+            return "- [\(title)](<\(title).md>):\(MemoryMarkdown.headSentence(MemoryMarkdown.split(file: text).body))"
+        }
+        return (["# 主题页", ""] + rows).joined(separator: "\n") + "\n"
+    }
+}
+
+extension MemoryStore {
+    var wikiDirectory: URL { LongTermMemory.pages(in: directory) }
+
+    /// 手改过、头部没了的也认:时刻退回文件的修改时间
+    static func pageEntry(_ text: String, url: URL) -> MemoryEntry? {
+        let title = url.deletingPathExtension().lastPathComponent
+        guard TopicPage.isValid(title: title) else { return nil }
+        let (fields, body) = MemoryMarkdown.split(file: text)
+        let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        return MemoryEntry(id: title, kind: .page, date: fields[TopicPage.dateField].flatMap(noon) ?? modified ?? .distantPast,
+                           line: MemoryMarkdown.headSentence(body), body: text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+}

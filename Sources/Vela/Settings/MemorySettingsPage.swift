@@ -13,6 +13,7 @@ private struct MemoryForm: View {
     let memory: LongTermMemory
     let dreamer: Dreamer
     @State private var last: (summary: String, url: URL)?
+    @State private var topics = 0
     @State private var counts: [LongTermFile: Int] = [:]
     @State private var problem: String?
 
@@ -43,10 +44,16 @@ private struct MemoryForm: View {
                     Text("最近一次")
                     Text(last?.summary ?? "还没做过")
                 }
+                LabeledContent {
+                    if topics > 0 { Button("打开") { Reveal.open(memory.topicIndex) }.accessibilityLabel("打开主题页目录") }
+                } label: {
+                    Text("主题页")
+                    Text(topics > 0 ? "\(topics) 页" : "还没有")
+                }
             } header: {
                 Text("梦境")
             } footer: {
-                SectionFooter("每晚读一遍前一天的聊天记录,写一篇当天的小结,再加、改、删长期记忆。几点做、暂停,在「Webhook 与定时」页改;"
+                SectionFooter("每晚读一遍前一天的聊天记录,写一篇当天的小结,再加、改、删长期记忆;接着聊的事收成主题页,一个主题一页。几点做、暂停,在「Webhook 与定时」页改;"
                     + "想马上做,在对话里发 /dream。")
             }
         }
@@ -57,6 +64,7 @@ private struct MemoryForm: View {
 
     private func refresh() {
         last = dreamer.last
+        topics = memory.topicCount
         do {
             let draft = try memory.draft()
             counts = Dictionary(uniqueKeysWithValues: LongTermFile.allCases.map { ($0, draft.entries(of: $0).count) })
