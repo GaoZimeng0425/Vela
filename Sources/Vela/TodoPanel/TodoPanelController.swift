@@ -40,15 +40,15 @@ final class TodoPanelController: NSObject, ObservableObject {
         didSet { if tab != .todo { closeDatePicker() } }
     }
 
-    /// 「定时」那一格的数据(与定时胶囊同一份);没接(测试)就是空的
-    let schedule: ScheduleCapsuleOffer?
+    /// 「定时」那一格:列哪几条(与定时胶囊同一份)、怎么改(与设置页同一份);没接(测试)就是空的
+    let schedule: (offer: ScheduleCapsuleOffer, editing: TriggerSettingsModel)?
     /// 「记忆」那一格的数据;没接(测试)就是空的
     let memory: MemoryPanelModel?
 
     init(store: any TodoStoring, board: TaskLedger,
          handoffSend: @escaping @MainActor (String) -> Void,
          settleAfterRestore: @escaping @MainActor (Int) -> Void,
-         settings: TodoPanelSettings = TodoPanelSettings(), schedule: ScheduleCapsuleOffer? = nil,
+         settings: TodoPanelSettings = TodoPanelSettings(), schedule: (offer: ScheduleCapsuleOffer, editing: TriggerSettingsModel)? = nil,
          memory: MemoryPanelModel? = nil,
          requestDraft: @escaping @MainActor (String) -> Void = { _ in },
          makeWindow: @escaping @MainActor (NSSize) -> any TodoPanelWindowing = { size in
@@ -378,6 +378,13 @@ final class TodoPanelWindow: NSPanel {
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    /// 「定时」那一格的表单要打字:面板自己不成 key,挂在它上面的表单成。用户点开的才有,所以这里把 Vela 带到前台
+    override func beginSheet(_ sheetWindow: NSWindow, completionHandler handler: ((NSApplication.ModalResponse) -> Void)? = nil) {
+        super.beginSheet(sheetWindow, completionHandler: handler)
+        NSApp.activate(ignoringOtherApps: true)
+        sheetWindow.makeKey()
+    }
 }
 
 extension TodoPanelWindow: TodoPanelWindowing {

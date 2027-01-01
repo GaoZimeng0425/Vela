@@ -109,7 +109,7 @@ struct TodoPanelRoot: View {
         TodoPanelChrome(settings: controller.settings, tab: $controller.tab) {
             switch controller.tab {
             case .todo: todos
-            case .schedule: if let schedule = controller.schedule { ScheduleTabList(offer: schedule) }
+            case .schedule: if let schedule = controller.schedule { ScheduleTabList(offer: schedule.offer, model: schedule.editing) }
             case .memory: if let memory = controller.memory { MemoryTab(model: memory) }
             }
         }

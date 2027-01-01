@@ -95,8 +95,35 @@ final class TriggerSettingsModel: ObservableObject {
     /// 各定时项处理到哪了
     var history: [String: ScheduleHistory] { triggers.scheduleSnapshot().history }
 
-    /// 文件没被采用时手里是上一份:一键的暂停 / 继续不写回去,免得盖掉用户正在改的
-    var canTogglePause: Bool { load.origin != .previous }
+    /// 文件没被采用时手里是上一份:一键的暂停 / 继续与面板上的改动不写回去,免得盖掉用户正在改的
+    var canEditInPlace: Bool { load.origin != .previous }
+
+    /// 不经弹窗的改动(设置页、面板的「定时」那一格):没做成把原因留在页面上
+    func saveInPlace(_ change: @escaping @Sendable (TriggerConfig) -> TriggerConfig) {
+        Task {
+            if case .failure(let error) = await save(change) { report(failure: error) }
+        }
+    }
+
+    /// 暂停 / 继续一条定时,内置的梦境也行
+    func togglePause(_ name: String) {
+        guard let paused = config.allSchedules.first(where: { $0.name == name })?.paused else { return }
+        saveInPlace { current in
+            var config = current
+            if name == ScheduleTrigger.dreamName { config.dream.paused = !paused }
+            if let index = config.schedules.firstIndex(where: { $0.name == name }) { config.schedules[index].paused = !paused }
+            return config
+        }
+    }
+
+    /// 删一条定时:按保存那一刻文件里的算,不按按下「删除」那一刻的
+    func removeSchedule(_ name: String) {
+        saveInPlace { current in
+            var config = current
+            config.schedules.removeAll { $0.name == name }
+            return config
+        }
+    }
 
     private func saving(_ work: () async -> Result<TriggerConfigLoad, TriggerConfigSaveError>)
         async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {

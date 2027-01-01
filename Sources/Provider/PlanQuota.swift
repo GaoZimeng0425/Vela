@@ -23,9 +23,29 @@ public struct PlanQuota: Sendable, Equatable {
         }
     }
 
-    public let windows: [Window]
+    /// 联网工具(搜索、读网页……)这个月用了几次。和模型的额度是两回事,用完了不拦对话
+    public struct Tools: Sendable, Equatable {
+        public let used: Int
+        public let limit: Int
+        public let resetsAt: Date?
 
-    public init(windows: [Window]) { self.windows = windows }
+        public init(used: Int, limit: Int, resetsAt: Date?) {
+            self.used = used
+            self.limit = limit
+            self.resetsAt = resetsAt
+        }
+    }
+
+    public let windows: [Window]
+    public let tools: Tools?
+    /// 哪一档套餐,接口的原文(`pro`)
+    public let level: String?
+
+    public init(windows: [Window], tools: Tools? = nil, level: String? = nil) {
+        self.windows = windows
+        self.tools = tools
+        self.level = level
+    }
 }
 
 extension ModelEndpoint {
@@ -54,17 +74,26 @@ extension PlanQuota {
     }
 
     /// 出错时接口也回 200,靠 `success` 分。窗口只认 `unit`:`type` 改过名(旧套餐 TOKENS_LIMIT、积分套餐 CREDIT_LIMIT),
-    /// 联网工具的月额度是 unit 5,不在这里
+    /// unit 5 是联网工具的月额度:`usage` 是总数,`currentValue` 才是已用
     static func parse(_ data: Data) -> PlanQuota? {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], object["success"] as? Bool == true,
-              let limits = (object["data"] as? [String: Any])?["limits"] as? [[String: Any]] else { return nil }
+              let data = object["data"] as? [String: Any], let limits = data["limits"] as? [[String: Any]] else { return nil }
+        func limit(_ unit: Int) -> [String: Any]? { limits.first { ($0["unit"] as? NSNumber)?.intValue == unit } }
         let windows = [(3, Span.fiveHours), (6, .week)].compactMap { unit, span -> Window? in
-            guard let limit = limits.first(where: { ($0["unit"] as? NSNumber)?.intValue == unit }),
-                  let percent = (limit["percentage"] as? NSNumber)?.doubleValue, percent.isFinite else { return nil }
-            let reset = (limit["nextResetTime"] as? NSNumber)?.doubleValue ?? 0
-            return Window(span: span, usedPercent: Int(min(max(percent, 0), 100)),
-                          resetsAt: reset > 0 ? Date(timeIntervalSince1970: reset / 1_000) : nil)
+            guard let limit = limit(unit), let percent = (limit["percentage"] as? NSNumber)?.doubleValue, percent.isFinite else { return nil }
+            return Window(span: span, usedPercent: Int(min(max(percent, 0), 100)), resetsAt: resetTime(limit))
         }
-        return windows.isEmpty ? nil : PlanQuota(windows: windows)
+        return windows.isEmpty ? nil : PlanQuota(windows: windows, tools: limit(5).flatMap(tools), level: data["level"] as? String)
+    }
+
+    private static func tools(_ limit: [String: Any]) -> Tools? {
+        guard let total = (limit["usage"] as? NSNumber)?.intValue, total > 0,
+              let used = (limit["currentValue"] as? NSNumber)?.intValue, used >= 0 else { return nil }
+        return Tools(used: used, limit: total, resetsAt: resetTime(limit))
+    }
+
+    private static func resetTime(_ limit: [String: Any]) -> Date? {
+        let reset = (limit["nextResetTime"] as? NSNumber)?.doubleValue ?? 0
+        return reset > 0 ? Date(timeIntervalSince1970: reset / 1_000) : nil
     }
 }

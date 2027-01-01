@@ -197,7 +197,7 @@ final class AppEnvironment: ObservableObject {
             store: todoStore, board: taskBoard,
             handoffSend: { [weak self] text in self?.sendTyped(text) }, // 经对话发起,不由程序直接派(第 8 条)
             settleAfterRestore: { [todoHandoff] id in todoHandoff.settleAfterRestore(itemID: id) },
-            schedule: scheduleCapsule, memory: memoryPanel,
+            schedule: (scheduleCapsule, triggerSettings), memory: memoryPanel,
             requestDraft: { [weak self] text in self?.chatWindow.prefill(text) }) // 「加一列」「改名…」:面板打不了字,引子进对话窗口
         // 账写了一次盘就重读(与到点提醒的重排同一条广播,第 6 条)
         todoStore.addCommitObserver { [weak controller] _ in Task { @MainActor in controller?.refresh() } }
@@ -620,7 +620,7 @@ final class AppEnvironment: ObservableObject {
         self.triggers = triggers
         self.triggerSettings = TriggerSettingsModel.live(triggers: triggers) // 接在启动那一次 report 之前
         // 对话窗口的定时胶囊:定时那边每看完一遍就重算
-        let scheduleCapsule = ScheduleCapsuleOffer(snapshot: { triggers.scheduleSnapshot() }, manage: { Self.settingsOpener.open(at: .triggers) })
+        let scheduleCapsule = ScheduleCapsuleOffer(snapshot: { triggers.scheduleSnapshot() })
         triggers.observeSchedules { [weak scheduleCapsule] in scheduleCapsule?.refresh() }
         self.scheduleCapsule = scheduleCapsule
         // 定时工具只给主 Agent(ADR-0046):建与改经 EventHub 交给定时节点
