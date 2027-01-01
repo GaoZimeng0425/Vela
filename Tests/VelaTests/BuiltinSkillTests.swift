@@ -117,7 +117,8 @@ struct BuiltinSkillTests {
     @Test("routes.json 的示例过得了校验,去处与默认表一样")
     func routesExample() throws {
         let written = try JSONDecoder().decode(RouteTable.self, from: example("routes.json"))
-        let table = ScheduleRoutes.completing(PluginRoutes.completing(ExternalAgentRoutes.completing(written)))
+        let agents = PluginRoutes.completing(ExternalAgentRoutes.completing(written))
+        let table = DreamRoutes.completing(ScheduleRoutes.completing(agents))
         let triggers = try TriggerConfig.parse(triggersWithSecret()).get()
         let problems = RouteValidator.validate(table, rules: BuiltinRoutes.routeRules(for: triggers).all)
         #expect(problems.filter { $0.severity == .error }.isEmpty, "\(problems)")
@@ -159,7 +160,7 @@ struct BuiltinSkillTests {
     func slashCommands() throws {
         let mentioned = try matches("`(/[a-z]+(?: [a-z]+)?)`")
         let commands = ComposerCommands.suggestions(currentEffort: "high", compactAvailable: true, reloadAvailable: true,
-                                                    resumeAvailable: true).map(\.title)
+                                                    resumeAvailable: true, dreamAvailable: true).map(\.title)
         #expect(mentioned == Set(commands))
     }
 

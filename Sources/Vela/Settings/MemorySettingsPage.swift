@@ -6,11 +6,13 @@ import SwiftUI
 struct MemorySettingsPage: View {
     @EnvironmentObject private var env: AppEnvironment
 
-    var body: some View { MemoryForm(memory: env.longTerm) }
+    var body: some View { MemoryForm(memory: env.longTerm, dreamer: env.dreamer) }
 }
 
 private struct MemoryForm: View {
     let memory: LongTermMemory
+    let dreamer: Dreamer
+    @State private var last: (summary: String, url: URL)?
     @State private var counts: [LongTermFile: Int] = [:]
     @State private var problem: String?
 
@@ -33,6 +35,20 @@ private struct MemoryForm: View {
                 SectionFooter("Vela 每次都带着这两个文件。说「记住……」就加一行,说「别记这个了」就删一行;也能打开自己改,一行一条,存下就生效。"
                     + "每个最多 \(LongTermMemory.limit) 字。")
             }
+
+            Section {
+                LabeledContent {
+                    if let last { Button("打开") { Reveal.open(last.url) }.accessibilityLabel("打开最近一篇小结") }
+                } label: {
+                    Text("最近一次")
+                    Text(last?.summary ?? "还没做过")
+                }
+            } header: {
+                Text("梦境")
+            } footer: {
+                SectionFooter("每晚读一遍前一天的聊天记录,写一篇当天的小结,再加、改、删长期记忆。几点做、暂停,在「Webhook 与定时」页改;"
+                    + "想马上做,在对话里发 /dream。")
+            }
         }
         .formStyle(.grouped)
         .onAppear(perform: refresh)
@@ -40,6 +56,7 @@ private struct MemoryForm: View {
     }
 
     private func refresh() {
+        last = dreamer.last
         do {
             let draft = try memory.draft()
             counts = Dictionary(uniqueKeysWithValues: LongTermFile.allCases.map { ($0, draft.entries(of: $0).count) })

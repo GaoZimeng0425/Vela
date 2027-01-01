@@ -257,7 +257,7 @@ struct ChatView: View {
                     interrupted: message.interrupted,
                     attachments: attachments(of: message),
                     actions: MessageActions.forRow(message, isPinned: message.id == pinnedID, ask: ask, services: messageActions),
-                    turn: message.turn, messageID: message.id, usageDetail: usageDetail)
+                    turn: message.turn, messageID: message.id, usageDetail: usageDetail, opens: message.opens)
                 .modifier(SentEntranceEffect(entrance: scrollScratch.glide.entrance, messageID: message.id))
                 .id(message.id)
         }

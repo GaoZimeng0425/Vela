@@ -17,6 +17,7 @@ import Session
 ///     { "name": "brief", "title": "早报", "instruction": "整理今天的日程", "at": "09:00", "weekdays": [1, 2, 3, 4, 5] },
 ///     { "name": "inbox", "instruction": "看一眼收件箱", "every": "30m" },
 ///     { "name": "call", "instruction": "提醒回电话", "at": "15:00", "date": "2026-12-27" }  // 只响这一次
+///     { "name": "dream", "at": "03:00" }   // 内置的梦境(ADR-0068):只能写 at 与 paused,不写就是每天 03:00
 ///     // 每一项另可带 "paused": true(暂停)、"by": "agent"(Vela 建的或改过,程序写的)
 ///   ]
 /// }
@@ -33,7 +34,13 @@ struct TriggerConfig: Sendable, Equatable {
     /// 额外认的 Host(主机名,可带 :端口;已转小写)
     var hosts: [String] = []
     var webhooks: [WebhookTrigger] = []
+    /// 用户与 Vela 建的定时;内置的梦境另放,不在这里
     var schedules: [ScheduleTrigger] = []
+    /// 内置的梦境(ADR-0068 第 6 条):总是有,只能改时刻、暂停;文件里没写就是每天 03:00
+    var dream = ScheduleTrigger.dream
+
+    /// 到点要响的全部:建的加内置的
+    var allSchedules: [ScheduleTrigger] { schedules + [dream] }
 
     /// 没有文件时的配置:没有任何 webhook、定时
     static let empty = TriggerConfig()
@@ -78,7 +85,15 @@ struct ScheduleTrigger: Sendable, Equatable {
     /// Vela 建的或改过内容(文件里 `"by": "agent"`);否则是用户自己写的
     var byAgent = false
 
-    var eventType: String { "schedule.\(name)" }
+    /// 梦境的不叫 `schedule.dream`:`schedule.*` 都送主 Agent,它也会被叫醒
+    var eventType: String { isBuiltin ? DreamNode.dueType : "schedule.\(name)" }
+
+    /// 内置的:名字留着,别的定时不能用;错过多久都补
+    var isBuiltin: Bool { name == Self.dreamName }
+
+    static let dreamName = "dream"
+    static let dream = ScheduleTrigger(name: dreamName, title: "梦境", instruction: "整理昨天的聊天记录:写一篇当天的小结,更新长期记忆",
+                                       spec: .daily(hour: 3, minute: 0, weekdays: []))
 }
 
 // MARK: - 解析与校验
@@ -118,6 +133,10 @@ extension TriggerConfig {
         config.schedules = reader.items(object["schedules"], key: "schedules",
                                         allowed: ["name", "title", "instruction", "at", "weekdays", "every", "date", "paused",
                                                   "by"]) { item, at, reader in
+            if item["name"] == .string(ScheduleTrigger.dreamName) {
+                if let dream = reader.dream(item, at: at) { config.dream = dream }
+                return nil
+            }
             let common = reader.common(item, at: at)
             let spec = reader.spec(item, at: at)
             let paused = reader.paused(item["paused"], at: at)
@@ -254,6 +273,23 @@ private struct FieldReader {
         }
         guard let name, let instruction, titleOK else { return nil }
         return (name, title, instruction)
+    }
+
+    /// 内置的梦境:只认时刻与暂停,没写的照默认
+    mutating func dream(_ item: [String: JSON], at: String) -> ScheduleTrigger? {
+        let extra = Set(item.keys).subtracting(["name", "at", "paused"])
+        guard extra.isEmpty else {
+            problems.append("\(at) 是内置的梦境,只能写 at 与 paused")
+            return nil
+        }
+        guard let paused = paused(item["paused"], at: at) else { return nil }
+        var dream = ScheduleTrigger.dream
+        dream.paused = paused
+        if item["at"] != nil {
+            guard let spec = spec(item, at: at) else { return nil }
+            dream.spec = spec
+        }
+        return dream
     }
 
     /// 密钥:记号 `${keychain}`(真值在钥匙串里),或去掉首尾空白后至少 16 个字符(原样保存,验签用原文)

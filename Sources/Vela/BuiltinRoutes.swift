@@ -40,7 +40,7 @@ enum BuiltinRoutes {
 
     /// 没有用户表时的默认表:按 `workers`(全部干活 Agent 类型)建,每种一个节点、三条路由
     static func defaultTable(workers: [String] = workerKinds) -> RouteTable {
-        ScheduleRoutes.adding(to: PluginRoutes.adding(to: taskTable(workers: workers)))
+        DreamRoutes.adding(to: ScheduleRoutes.adding(to: PluginRoutes.adding(to: taskTable(workers: workers))))
     }
 
     /// 默认表里任务与入口那部分,还没有插件与定时的几行

@@ -12,6 +12,8 @@ struct ComposerCommandActions {
     var stop: @MainActor () -> Void = {}
     /// /compact:压缩上下文。nil = 还没接线,弹窗里不列这条
     var compact: (@MainActor () -> Void)?
+    /// /dream:马上整理一次记忆(ADR-0068)。nil = 还没接线,弹窗里不列这条
+    var dream: (@MainActor () -> Void)?
     /// /tasks:开关任务面板
     var toggleTaskPanel: @MainActor () -> Void = {}
     /// /reload:重新加载 skill、MCP、Agent 配置,返回给用户看的摘要。nil = 还没接线,弹窗里不列这条
@@ -189,6 +191,7 @@ final class ComposerMenuModel: ObservableObject {
         case .new: actions.startOver()
         case .stop: actions.stop()
         case .compact: actions.compact?()
+        case .dream: actions.dream?()
         case .settings: actions.openSettings(nil)
         case .model: actions.openSettings(.models)
         case .permission: openPermissionMenu?()
@@ -217,7 +220,7 @@ final class ComposerMenuModel: ObservableObject {
         let commands = ComposerCommands.suggestions(currentEffort: effort, compactAvailable: actions.compact != nil,
                                                     reloadAvailable: actions.reload != nil,
                                                     permissionAvailable: openPermissionMenu != nil,
-                                                    resumeAvailable: actions.listResumable != nil)
+                                                    resumeAvailable: actions.listResumable != nil, dreamAvailable: actions.dream != nil)
         return ComposerCatalog(
             commands: commands,
             skills: skillCache ?? [],

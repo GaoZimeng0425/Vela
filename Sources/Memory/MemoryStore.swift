@@ -69,6 +69,7 @@ public final class MemoryStore: @unchecked Sendable {
     var tasksDirectory: URL { directory.appendingPathComponent("tasks") }
     var checkpointsDirectory: URL { directory.appendingPathComponent("checkpoints") }
     var notesDirectory: URL { directory.appendingPathComponent("notes") }
+    var daysDirectory: URL { directory.appendingPathComponent("days") }
 
     // MARK: - 写
 
@@ -124,6 +125,18 @@ public final class MemoryStore: @unchecked Sendable {
         }
     }
 
+    /// 写当天那一篇(ADR-0068 第 12 条):整份一次换上,写到一半断掉不会留半篇让人当成做完了
+    public func saveDay(_ article: DayArticle) throws {
+        let url = url(ofDay: article.day)
+        try locked {
+            try retrying(url) {
+                try prepare(daysDirectory)
+                try Data(Self.dayText(article).utf8).write(to: url, options: .atomic)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            }
+        }
+    }
+
     // MARK: - 读
 
     /// 全部记忆,按时刻从旧到新(同一编号只留第一条)
@@ -137,7 +150,7 @@ public final class MemoryStore: @unchecked Sendable {
         locked {
             var files: [(url: URL, kind: MemoryKind, entries: [MemoryEntry])] = []
             for (folder, kind) in [(tasksDirectory, MemoryKind.taskArchive), (checkpointsDirectory, MemoryKind.checkpointArchive),
-                                   (notesDirectory, MemoryKind.note)] {
+                                   (notesDirectory, MemoryKind.note), (daysDirectory, MemoryKind.day)] {
                 for url in markdownFiles(in: folder) {
                     files.append((url, kind, entries(of: url, kind: kind).map(\.entry)))
                 }
@@ -297,7 +310,7 @@ public final class MemoryStore: @unchecked Sendable {
         var order: [String] = []
         var chosen: [String: ParsedEntry] = [:]
         for (folder, kind) in [(tasksDirectory, MemoryKind.taskArchive), (checkpointsDirectory, .checkpointArchive),
-                               (notesDirectory, .note)] {
+                               (notesDirectory, .note), (daysDirectory, .day)] {
             for url in markdownFiles(in: folder) {
                 for parsed in entries(of: url, kind: kind) {
                     guard let existing = chosen[parsed.entry.id] else {
@@ -344,6 +357,7 @@ public final class MemoryStore: @unchecked Sendable {
     }
 
     static func fileEntry(_ text: String, url: URL, kind: MemoryKind) -> MemoryEntry? {
+        if kind == .day { return dayEntry(text, url: url) }
         let id = url.deletingPathExtension().lastPathComponent
         guard isWellFormedFileID(id) else { return nil }
         let (fields, body) = MemoryMarkdown.split(file: text)

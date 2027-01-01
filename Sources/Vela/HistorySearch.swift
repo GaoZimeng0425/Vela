@@ -3,7 +3,7 @@ import Memory
 import Session
 
 /// 翻记录的全文检索编排(ADR-0053 决定 4):查询前先对账,没有后台任务、不挂钩子。
-/// 记忆三个目录的文件与各场会话的 JSONL 按(路径、修改时间、大小)记账:变了的重建那一份、消失的删行、其余沿用;
+/// 记忆四个目录的文件与各场会话的 JSONL 按(路径、修改时间、大小)记账:变了的重建那一份、消失的删行、其余沿用;
 /// 这会儿读不出的源不记账,下次搜索再试;对账逐源之间看取消(Esc 就停,已做完的源照常落账)。
 /// 取料出口先过抹除器——会话一路过 `AgentSessions.redacted`(活会话的 `events(of:)` 回的是内存原文,抹除只在
 /// 落盘那一处),记忆一路过 `SecretRedactor.redact`(盘上已抹,恒等)——内存里的原文因此不会进索引库。
@@ -121,6 +121,7 @@ final class HistorySearch: @unchecked Sendable {
         case .taskArchive: SearchKind.task
         case .checkpointArchive: SearchKind.checkpoint
         case .note: SearchKind.note
+        case .day: SearchKind.day
         }
     }
 
@@ -130,6 +131,7 @@ final class HistorySearch: @unchecked Sendable {
         case SearchKind.task: "任务"
         case SearchKind.checkpoint: "检查点"
         case SearchKind.note: "笔记"
+        case SearchKind.day: "每天一篇"
         default: nil
         }
     }

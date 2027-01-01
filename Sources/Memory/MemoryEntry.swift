@@ -1,6 +1,6 @@
 import Foundation
 
-/// 记忆的三类(ADR-0024 4.9 第 1 条):任务档案、检查点存档由程序写,笔记由主 Agent 经「记下来」写。
+/// 按需查的几类记忆(ADR-0024 4.9 第 1 条、ADR-0068 ②):都由程序写;笔记是 2027-01 之前照抄的用户原话,不再新增。
 public enum MemoryKind: String, Sendable, Equatable, CaseIterable {
     /// 任务档案:每个任务结束时一条(按月追加进一个文件)
     case taskArchive
@@ -8,6 +8,8 @@ public enum MemoryKind: String, Sendable, Equatable, CaseIterable {
     case checkpointArchive
     /// 笔记:主 Agent 照抄的用户原话
     case note
+    /// 每天一篇:梦境写的,一天一个文件
+    case day
 
     /// 目录与候选清单里的中文叫法
     public var label: String {
@@ -15,13 +17,15 @@ public enum MemoryKind: String, Sendable, Equatable, CaseIterable {
         case .taskArchive: "任务"
         case .checkpointArchive: "检查点"
         case .note: "笔记"
+        case .day: "每天一篇"
         }
     }
 }
 
 /// 记忆里的一条(读回来的统一形状):编号、类别、时间、一行说明、正文(盘上这一条的原文,已抹过密钥)。
 public struct MemoryEntry: Sendable, Equatable {
-    /// 编号:任务档案就是任务号(`t-…`),检查点 `c-` + 6 位十六进制,笔记 `n-` + 6 位十六进制
+    /// 编号:任务档案就是任务号(`t-…`),检查点 `c-` + 6 位十六进制,笔记 `n-` + 6 位十六进制,
+    /// 每天一篇就是那天(`yyyy-MM-dd`)
     public let id: String
     public let kind: MemoryKind
     /// 这一条的时刻:任务档案取结束时刻(没有就取派出时刻),检查点取入账时刻,笔记取记下的时刻

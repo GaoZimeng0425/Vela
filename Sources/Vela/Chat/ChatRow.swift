@@ -27,6 +27,8 @@ struct ChatRow: View {
     var messageID = 0
     /// 点开着哪一条的明细(窗口一份);不给就不出那一粒
     var usageDetail: TurnUsageDetail?
+    /// 提示行点开的文件
+    var opens: URL?
 
     /// 鼠标停在这条消息上(整行都算):动作才亮。状态记在这一行自己的视图里,不进 ChatView 的状态
     @State private var hovering = false
@@ -65,11 +67,27 @@ struct ChatRow: View {
             .padding(.vertical, 2)
             .accessibilityElement(children: .combine)
         case .notice(let text):
-            Text(text)
+            notice(text)
                 .font(DesignTokens.Typography.bodyStrong)
                 .foregroundStyle(SurfaceColors.secondaryText)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
+        }
+    }
+
+    @ViewBuilder private func notice(_ text: String) -> some View {
+        if let opens {
+            Button { Reveal.open(opens) } label: {
+                HStack(spacing: DesignTokens.Spacing.xs) {
+                    Text(text)
+                    Image(systemName: "arrow.up.right").accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("打开那天的小结")
+        } else {
+            Text(text)
         }
     }
 

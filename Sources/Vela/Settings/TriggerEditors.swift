@@ -180,58 +180,67 @@ struct ScheduleEditor: View {
     var body: some View {
         EditorFrame(title: isExisting ? "编辑定时项" : "添加定时项", isSaving: model.saving, problems: problems,
                     cancel: { dismiss() }, save: { Task { await save() } }) {
-            Hinted(hint: "小写字母、数字、- 或 _,以字母或数字开头。添加后不能改:定时的进度按它记。") {
-                TextField("名字", text: $draft.name)
-                    .disabled(isExisting)
-            }
-            TextField("标题(可选,消息列表里显示的名字)", text: $draft.title)
-            Hinted(hint: "到点要做的事。") {
-                TextField("任务说明", text: $draft.instruction, axis: .vertical)
-                    .lineLimit(3...8)
-            }
-            Picker("时间表", selection: $draft.kind) {
-                ForEach(ScheduleDraft.Kind.allCases) { kind in
-                    Text(kind.rawValue).tag(kind)
-                }
-            }
-            .pickerStyle(.segmented)
-            if draft.kind == .once {
-                DatePicker("日期", selection: $date, displayedComponents: .date)
-                    .onChange(of: date) { _, new in draft.day = ScheduleDay(new, calendar: .current) }
+            if draft.original == ScheduleTrigger.dreamName {
                 timePicker
-            } else if draft.kind == .daily {
-                timePicker
-                HStack(spacing: DesignTokens.Spacing.xs) {
-                    Text("周几")
-                    ForEach(1...7, id: \.self) { day in
-                        Toggle(Self.weekday(day), isOn: weekday(day))
-                            .toggleStyle(.button)
-                    }
-                    Text("都不选 = 每天")
-                        .font(DesignTokens.Typography.caption)
-                        .foregroundStyle(SurfaceColors.secondaryText)
-                }
             } else {
-                LabeledContent("每隔") {
-                    HStack(spacing: DesignTokens.Spacing.sm) {
-                        TextField("30", text: $draft.countText)
-                            .frame(maxWidth: 80)
-                        Picker("单位", selection: $draft.unit) {
-                            ForEach(ScheduleDraft.Unit.allCases) { unit in
-                                Text(unit.rawValue).tag(unit)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 100)
-                    }
-                }
-                Hinted(hint: "最少 5 分钟,最多 24 小时。") { EmptyView() }
+                fields
             }
             LabeledContent("时间表") {
                 Text(draft.spec?.summary ?? "还没填好").foregroundStyle(SurfaceColors.secondaryText)
             }
         }
         .onChange(of: draft) { _, _ in failure = [] }
+    }
+
+    /// 内置的只有时刻可改,这些都不出
+    @ViewBuilder private var fields: some View {
+        Hinted(hint: "小写字母、数字、- 或 _,以字母或数字开头。添加后不能改:定时的进度按它记。") {
+            TextField("名字", text: $draft.name)
+                .disabled(isExisting)
+        }
+        TextField("标题(可选,消息列表里显示的名字)", text: $draft.title)
+        Hinted(hint: "到点要做的事。") {
+            TextField("任务说明", text: $draft.instruction, axis: .vertical)
+                .lineLimit(3...8)
+        }
+        Picker("时间表", selection: $draft.kind) {
+            ForEach(ScheduleDraft.Kind.allCases) { kind in
+                Text(kind.rawValue).tag(kind)
+            }
+        }
+        .pickerStyle(.segmented)
+        if draft.kind == .once {
+            DatePicker("日期", selection: $date, displayedComponents: .date)
+                .onChange(of: date) { _, new in draft.day = ScheduleDay(new, calendar: .current) }
+            timePicker
+        } else if draft.kind == .daily {
+            timePicker
+            HStack(spacing: DesignTokens.Spacing.xs) {
+                Text("周几")
+                ForEach(1...7, id: \.self) { day in
+                    Toggle(Self.weekday(day), isOn: weekday(day))
+                        .toggleStyle(.button)
+                }
+                Text("都不选 = 每天")
+                    .font(DesignTokens.Typography.caption)
+                    .foregroundStyle(SurfaceColors.secondaryText)
+            }
+        } else {
+            LabeledContent("每隔") {
+                HStack(spacing: DesignTokens.Spacing.sm) {
+                    TextField("30", text: $draft.countText)
+                        .frame(maxWidth: 80)
+                    Picker("单位", selection: $draft.unit) {
+                        ForEach(ScheduleDraft.Unit.allCases) { unit in
+                            Text(unit.rawValue).tag(unit)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 100)
+                }
+            }
+            Hinted(hint: "最少 5 分钟,最多 24 小时。") { EmptyView() }
+        }
     }
 
     private var timePicker: some View {

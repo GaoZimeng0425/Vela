@@ -46,8 +46,8 @@ struct ScheduleTools: ToolExecuting {
         if current.load.origin == .previous {
             lines.insert("triggers.json 没有采用,下面是上一份有效的:\(current.load.problems.joined(separator: ";"))", at: 0)
         }
-        let items = current.load.config.schedules
-        lines += items.isEmpty ? ["还没有定时。"] : items.map { item in
+        let items = current.load.config.allSchedules
+        lines += items.map { item in
             ([item.name, item.title ?? item.name, item.spec.summary]
                 + ScheduleStatus.parts(item, history: current.history[item.name], now: time, calendar: calendar)
                 + [ScheduleStatus.author(item)]).joined(separator: " | ")
@@ -69,7 +69,7 @@ struct ScheduleTools: ToolExecuting {
 
     private func view(_ call: ToolCall) async -> ToolResult {
         let current = await snapshot()
-        guard let name = text(call, "name"), let item = current.load.config.schedules.first(where: { $0.name == name }) else {
+        guard let name = text(call, "name"), let item = current.load.config.allSchedules.first(where: { $0.name == name }) else {
             return .failure("没有叫「\(text(call, "name") ?? "")」的定时(用 schedule_list 看有哪些)")
         }
         let lines = ["名字:\(item.name)", "标题:\(item.title ?? "(没有)")", "时间表:\(item.spec.summary)",
@@ -100,7 +100,7 @@ struct ScheduleTools: ToolExecuting {
 
     private func edit(_ call: ToolCall) async -> ToolResult {
         guard let name = text(call, "name"), TriggerConfig.isValidName(name) else { return Self.badName }
-        let existing = await snapshot().load.config.schedules.first { $0.name == name }
+        let existing = await snapshot().load.config.allSchedules.first { $0.name == name }
         let title = existing?.title ?? name
         switch text(call, "action") {
         case "delete": return await send(.delete(name: name), title: title, detail: "删掉")
@@ -264,7 +264,7 @@ struct ScheduleTools: ToolExecuting {
             ToolParam(type: "string", name: "name", description: "定时的名字"),
         ], needsFreshObservation: false),
         ToolSpec(name: MainAgentToolName.scheduleEdit, description: """
-        改、暂停、继续或删掉一条定时(名字不能改)。\(whoAsks)\
+        改、暂停、继续或删掉一条定时(名字不能改)。内置的梦境(dream)只能改时刻、暂停。\(whoAsks)\
         update 改时间:只给 at 就只改时刻,原来限的周几或一次性的那一天不变(原来是每隔的改成每天);\
         给了 weekdays、date、every、delay_minutes 就整个换掉;限周几的、一次性的要改成每天,给 weekdays「1,2,3,4,5,6,7」。\(handedOver)
         """, parameters: [

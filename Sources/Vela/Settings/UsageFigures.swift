@@ -14,7 +14,7 @@ enum UsageLayer: String, CaseIterable, Identifiable {
         switch use {
         case .dialogue: self = .dialogue
         case .task: self = .task
-        case .summary, .vision: self = .other
+        case .summary, .vision, .dream: self = .other
         }
     }
 }

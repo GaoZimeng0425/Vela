@@ -91,7 +91,7 @@ func abandonProcess(_ runner: MainAgentRunner, sessions: AgentSessions) async {
 /// 主 Agent 的长期会话(测试用):剧本模型、立即成功的工具、静默浮窗。
 @MainActor
 func makeMainRunner(_ model: any LanguageModel, sessions: AgentSessions = AgentSessions(), feed: ChatFeed = ChatFeed(),
-                    tools: LedgerQuickTools = LedgerQuickTools(), compactor: any Compacting = NoCompaction(),
+                    tools: any ToolExecuting = LedgerQuickTools(), compactor: any Compacting = NoCompaction(),
                     maxSteps: Int = 30) -> MainAgentRunner {
     MainAgentRunner(model: model, tools: tools, status: LedgerSilentPanel(), sessions: sessions, modelName: "glm", feed: feed,
                     compactor: compactor, maxSteps: maxSteps)

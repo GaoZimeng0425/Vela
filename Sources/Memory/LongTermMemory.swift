@@ -104,7 +104,7 @@ public struct LongTermDraft: Sendable, Equatable {
     }
 
     /// 认行用的:模型看到的那份没有尖括号(`render`),照抄回来要对得上
-    private static func plain(_ line: String) -> String {
+    static func plain(_ line: String) -> String {
         undated(line).filter { $0 != "<" && $0 != ">" }
     }
 
@@ -148,10 +148,10 @@ public final class LongTermMemory: @unchecked Sendable {
     // MARK: - 读
 
     /// 现在的正文;文件还没有就是空的,在却读不出的不算空——抛错,免得拿空的盖掉它
-    public func draft() throws -> LongTermDraft {
+    public func draft(day: String? = nil) throws -> LongTermDraft {
         var texts: [LongTermFile: String] = [:]
         for file in LongTermFile.allCases { texts[file] = try Self.text(at: url(of: file)) }
-        return LongTermDraft(texts: texts, day: MemoryMarkdown.day(now()))
+        return LongTermDraft(texts: texts, day: day ?? MemoryMarkdown.day(now()))
     }
 
     /// 请求尾部的一段;要带的文件都是空的就是空串。尖括号去掉,里面的字冒充不了块的边界
@@ -176,11 +176,12 @@ public final class LongTermMemory: @unchecked Sendable {
 
     // MARK: - 改
 
-    /// 改一次:先给要动的文件留旧版,再换正本。`note` 写这次改了什么(退回时靠它认);没有变化就什么都不写
+    /// 改一次:先给要动的文件留旧版,再换正本。`note` 写这次改了什么(退回时靠它认);没有变化就什么都不写。
+    /// `day`:新写的行尾带哪一天,不给就是今天
     @discardableResult
-    public func update<T>(note: (T) -> String, _ body: (inout LongTermDraft) throws -> T) throws -> T {
+    public func update<T>(note: (T) -> String, day: String? = nil, _ body: (inout LongTermDraft) throws -> T) throws -> T {
         try lock.withLock {
-            let before = try draft()
+            let before = try draft(day: day)
             var after = before
             let result = try body(&after)
             let changed = LongTermFile.allCases.filter { before.texts[$0] != after.texts[$0] }
