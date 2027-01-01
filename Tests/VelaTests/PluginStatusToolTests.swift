@@ -37,12 +37,12 @@ struct PluginStatusToolTests {
             try await Task.sleep(for: .milliseconds(50))
             text = try await status(fixture).detail
         }
-        #expect(text.hasPrefix("插件 folder-watch:进程起来了") && text.contains(": booting") && text.contains("从没收到过"), "\(text)")
+        #expect(text.contains(#""state":"launched","verdict":"never_received""#) && !text.contains("last_received"), "\(text)")
 
         _ = await hub.submit(SourceEvent(id: "1", type: "plugin.folder-watch", summary: "", body: .object([:])), from: "plugin")
         _ = await hub.submit(SourceEvent(id: "2", type: "plugin.other", summary: "", body: .object([:])), from: "plugin")
         text = try await status(fixture, plugin: "folder-watch").detail
-        #expect(text.contains("最后一次收到") && text.contains("最近 24 小时 1 件") && !text.contains("从没收到过"), "\(text)")
+        #expect(text.contains(#""verdict":"received""#) && text.contains(#""received_24h":1"#) && text.contains(#""last_received":""#), "\(text)")
         #expect(try await !status(fixture, plugin: "nope").ok)
         await fixture.finish()
     }
@@ -52,7 +52,8 @@ struct PluginStatusToolTests {
         let fixture = try await PluginFixture()
         try fixture.install(script: "cat > /dev/null", top: #""userConfig":{"token":{"type":"string","title":"t","description":"d","required":true}},"#)
         _ = await fixture.mounting.reload()
-        #expect(try await status(fixture).detail.hasPrefix("插件 folder-watch:缺参数:"))
+        let text = try await status(fixture).detail
+        #expect(text.contains(#""missing_parameters":["#) && text.contains(#""verdict":"not_running""#), "\(text)")
         await fixture.finish()
     }
 }
