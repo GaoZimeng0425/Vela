@@ -8,10 +8,10 @@ import TestTempRoot
 @testable import TaskBoard
 @testable import Vela
 
-/// 翻记录的三种问法与记下来(ADR-0024 4.9 第 2、3 条;第 6 节第 7 步验收)。
+/// 翻记录的三种问法与改长期记忆(ADR-0024 4.9 第 3 条、ADR-0068;第 6 节第 7 步验收)。
 /// 会话记录侧按 ADR-0033 摆:干活 Agent 的运行是一场任务会话的事件日志,读走 `AgentSessions` 的读路径(第 11.6 节)
 @MainActor
-@Suite("翻记录与记下来", .timeLimit(.minutes(5)))
+@Suite("翻记录与改长期记忆", .timeLimit(.minutes(5)))
 struct MemoryHistoryToolsTests {
     typealias Model = WorkerAgentPoolTests.Model
 
@@ -253,9 +253,8 @@ struct MemoryHistoryToolsTests {
         // 第一搜:没有记忆,查无
         #expect(try await search(tools, ["query": "周报"]).hasPrefix("查无"))
         // 写一条带密钥出处的笔记:再搜就有了,索引库里只有占位符
-        tools.userInputs = { [TurnUserInput(ledgerSeq: 3, inputID: "event:3", said: "password: Hunter22abc 别忘了改周报格式")] }
-        let saved = try await run(tools, MainAgentTools.saveToolName, ["text": "别忘了改周报格式"])
-        #expect(saved.ok)
+        try store.saveNote(MemoryNote(text: "别忘了改周报格式", context: "password: Hunter22abc 别忘了改周报格式",
+                                      ledgerSeq: 3, inputID: "event:3", savedAt: Date()))
         let found = try await search(tools, ["query": "周报格式"])
         #expect(found.contains("记忆 · n-abcdef") && found.contains("笔记:"))
         // 索引库文件里读到的不是原串(占位符已抹好,索引只从盘上取料)
@@ -333,117 +332,32 @@ struct MemoryHistoryToolsTests {
         #expect(try await run(tools, MainAgentTools.searchToolName, [:]).ok == false)
     }
 
-    // MARK: - 记下来
+    // MARK: - 改长期记忆
 
-    @Test("记下来:照抄这一轮用户的原话(空白压平后比),出处是对得上的那句;不是原话当场失败;删笔记;二选一")
-    func saveNoteVerbatim() async throws {
-        let store = MemoryStore(directory: temp("note"), makeSuffix: { "cccccc" })
-        let tools = makeTools(store: store)
-        #expect(try await run(tools, MainAgentTools.saveToolName, ["text": "x"]).detail.contains("这一轮没有读到用户的话"))
-        tools.userInputs = {
-            [TurnUserInput(ledgerSeq: 4, inputID: "event:4", said: "以后周报\n  用中文写"),
-             TurnUserInput(ledgerSeq: 7, inputID: "event:7", said: "对,记下来")]
-        }
-        let saved = try await run(tools, MainAgentTools.saveToolName, ["text": "以后周报 用中文写"])
-        #expect(saved.ok && saved.detail.contains("n-cccccc"))
-        let note = try #require(store.entry(id: "n-cccccc"))
-        // 存的是原句里切出的那段(保留原句的换行与空白),整句对上就不另存原话
-        #expect(note.body.hasSuffix("以后周报\n  用中文写"))
-        #expect(!note.body.contains("原话:"))
-        #expect(note.body.contains("#4") && note.body.contains("event:4"))
-        let rewritten = try await run(tools, MainAgentTools.saveToolName, ["text": "用户希望周报使用中文"])
-        #expect(!rewritten.ok && rewritten.detail.contains("照抄"))
-        #expect(try await run(tools, MainAgentTools.saveToolName, ["text": "x", "delete": "n-cccccc"]).detail.contains("参数冲突"))
-        #expect(try await run(tools, MainAgentTools.saveToolName, ["delete": "n-cccccc"]).ok)
-        #expect(store.entry(id: "n-cccccc") == nil)
-        #expect(try await run(tools, MainAgentTools.saveToolName, ["delete": "n-cccccc"]).ok == false)
-        #expect(try await run(tools, MainAgentTools.saveToolName, ["delete": "t-1"]).ok == false)
+    private func makeLongTermTools() -> (MainAgentTools, LongTermMemory) {
+        let store = MemoryStore(directory: temp("longterm"))
+        let longTerm = LongTermMemory(directory: store.directory)
+        return (MainAgentTools(kinds: [(id: "desktop", summary: "操作电脑")], board: TaskLedger(), port: nil,
+                               memory: MemoryAccess(store: store, sessions: nil, history: nil, longTerm: longTerm)), longTerm)
     }
 
-    @Test("摘一段:剪掉否定词的摘录取回时连同整句原话;出处是对得上的几句里最近的一句;太短的当场拒")
-    func saveNoteExcerpt() async throws {
-        let store = MemoryStore(directory: temp("excerpt"), makeSuffix: { "ffffff" })
-        let tools = makeTools(store: store)
-        tools.userInputs = {
-            [TurnUserInput(ledgerSeq: 2, inputID: "event:2", said: "把周报发给老板"),
-             TurnUserInput(ledgerSeq: 5, inputID: "event:5", said: "记一下:不要把周报发给老板"),
-             TurnUserInput(ledgerSeq: 8, inputID: "event:8", said: "好的")]
-        }
-        #expect(try await run(tools, MainAgentTools.saveToolName, ["text": "的"]).detail.contains("太短"))
-        #expect(try await run(tools, MainAgentTools.saveToolName, ["text": " 发 给 "]).ok == false)
-        let saved = try await run(tools, MainAgentTools.saveToolName, ["text": "把周报发给老板"])
-        #expect(saved.ok && saved.detail.contains("#5"))
-        let note = try #require(store.entry(id: "n-ffffff"))
-        #expect(note.line == "把周报发给老板")
-        let text = try await search(tools, ["entry": "n-ffffff"])
-        #expect(text.contains("原话:记一下:不要把周报发给老板"))
-        // 头部字段与正文之间标「正文:」
-        #expect(text.contains("\n正文:\n把周报发给老板"))
-        #expect(text.contains("event:5"))
-    }
-
-    @Test("摘录剪掉键名:先抹整句再切,摘录里有密钥的拒;摘录本身没有密钥的照记,存下的整句原话已抹")
-    func saveNoteRedactsBeforeCut() async throws {
-        let store = MemoryStore(directory: temp("note-secret"), makeSuffix: { "abcdef" })
-        let tools = makeTools(store: store)
-        tools.userInputs = { [TurnUserInput(ledgerSeq: 3, inputID: "event:3", said: "password: Hunter22abc 别忘了改周报格式")] }
-        let leaked = try await run(tools, MainAgentTools.saveToolName, ["text": "Hunter22abc 别忘了"])
-        #expect(!leaked.ok && leaked.detail.contains("密钥") && leaked.detail.contains("单独说一遍"))
-        #expect(store.entries().isEmpty)
-        #expect(store.catalog().render().contains("Hunter22abc") == false)
-        let saved = try await run(tools, MainAgentTools.saveToolName, ["text": "别忘了改周报格式"])
-        #expect(saved.ok)
-        let note = try #require(store.entry(id: "n-abcdef"))
-        #expect(note.line == "别忘了改周报格式")
-        #expect(!note.body.contains("Hunter22abc") && note.body.contains("原话:password: "))
-    }
-
-    @Test("摘录里有密钥引用的拒:笔记长期留着,引用重启后就解不开了;同一句里不带引用的那段照记")
-    func saveNoteRefusesReferences() async throws {
-        let store = MemoryStore(directory: temp("note-ref"), makeSuffix: { "abcdef" })
-        let tools = makeTools(store: store)
-        tools.userInputs = { [TurnUserInput(ledgerSeq: 3, inputID: "event:3", said: "部署用的 key 是 ⟦secret:4⟧,每周五发版")] }
-        let refused = try await run(tools, MainAgentTools.saveToolName, ["text": "部署用的 key 是 ⟦secret:4⟧"])
-        #expect(!refused.ok && refused.detail.contains("密钥"))
-        #expect(store.entries().isEmpty)
-        #expect(try await run(tools, MainAgentTools.saveToolName, ["text": "每周五发版"]).ok)
-        let note = try #require(store.entry(id: "n-abcdef"))
-        #expect(!note.body.contains("⟦secret:") && note.body.contains("部署用的 key 是 \(SecretRedactor.placeholder)"))
-    }
-
-    @Test("对得上的几句里,取最后一句抹过密钥后仍对得上的;都对不上才拒")
-    func saveNotePicksLastRedactableSource() async throws {
-        let store = MemoryStore(directory: temp("note-pick"), makeSuffix: { "abcdef" })
-        let tools = makeTools(store: store)
-        let older = TurnUserInput(ledgerSeq: 3, inputID: "event:3", said: "note: blue42 is the name of the meeting room")
-        let newer = TurnUserInput(ledgerSeq: 5, inputID: "event:5", said: "the password is blue42 is the name of the meeting room")
-        let needle = "blue42 is the name of the meeting room"
-        // 前提:新的那句抹过后摘录对不上(值被抹掉),旧的那句原样
-        #expect(!SecretRedactor.redact(newer.said).contains(needle))
-        #expect(SecretRedactor.redact(older.said) == older.said)
-        tools.userInputs = { [older, newer] }
-        let saved = try await run(tools, MainAgentTools.saveToolName, ["text": needle])
-        #expect(saved.ok && saved.detail.contains("#3"))
-        let note = try #require(store.entry(id: "n-abcdef"))
-        #expect(note.line == needle && note.body.contains("原话:note: blue42"))
-        // 只剩新的那句:拒,提示单独说一遍
-        tools.userInputs = { [newer] }
-        let refused = try await run(tools, MainAgentTools.saveToolName, ["text": needle])
-        #expect(!refused.ok && refused.detail == "这段话和密钥连在一起(或被当成密钥),记不了;请用户把要记的内容单独说一遍")
-    }
-
-    @Test("评审例句:两句都对得上、新的那句带密钥,照记且密钥不进记忆")
-    func saveNoteReviewExample() async throws {
-        let store = MemoryStore(directory: temp("note-review"), makeSuffix: { "abcdef" })
-        let tools = makeTools(store: store)
-        let first = TurnUserInput(ledgerSeq: 3, inputID: "event:3", said: "remember to update the weekly report")
-        let second = TurnUserInput(ledgerSeq: 5, inputID: "event:5", said: "password: Hunter22abc remember to update the weekly report")
-        tools.userInputs = { [first, second] }
-        let saved = try await run(tools, MainAgentTools.saveToolName, ["text": "remember to update the weekly report"])
-        #expect(saved.ok)
-        let note = try #require(store.entry(id: "n-abcdef"))
-        #expect(note.line == "remember to update the weekly report")
-        #expect(!note.body.contains("Hunter22abc")) // 不论出处取哪句,密钥都不进记忆
+    @Test("改长期记忆:加、改口、删,说「退回去」能从列出来的旧版里退")
+    func editMemoryByTool() async throws {
+        let (tools, longTerm) = makeLongTermTools()
+        tools.userInputs = { [TurnUserInput(ledgerSeq: 4, inputID: "event:4", said: "为什么不用 pulse 查?")] }
+        let name = MainAgentTools.memoryToolName
+        let added = try await run(tools, name, ["action": "add", "file": "user", "line": "查 CPU 先用 pulse"])
+        #expect(added.ok && added.detail.contains("USER.md 加了一行:- 查 CPU 先用 pulse("))
+        #expect(try await run(tools, name, ["action": "change", "file": "user", "old": "pulse", "line": "查 CPU 先用 btop"]).ok)
+        #expect(longTerm.render().contains("btop") && !longTerm.render().contains("pulse"))
+        let listed = try await run(tools, name, ["action": "restore"]).detail
+        let newest = try #require(longTerm.versions().first)
+        #expect(listed.contains(newest.id) && listed.contains("#4"))
+        #expect(try await run(tools, name, ["action": "restore", "version": newest.id]).ok)
+        #expect(longTerm.render().contains("pulse"))
+        #expect(try await run(tools, name, ["action": "add", "file": "user", "line": "部署用的 key 是 ⟦secret:4⟧"]).ok == false)
+        #expect(try await run(tools, name, ["action": "remove", "file": "user", "old": "pulse"]).ok)
+        #expect(longTerm.render().isEmpty)
     }
 
     @Test("端到端:干活 Agent 的会话记录已清、只剩记忆里的档案,主 Agent 按任务号翻到的是标明「记忆」的档案")
@@ -464,22 +378,21 @@ struct MemoryHistoryToolsTests {
         #expect(result.detail.contains("结果:完成——建好了"))
     }
 
-    @Test("端到端:Webhook、任务结果开的一轮里调记下来当场失败(这一轮没有用户的话),不写笔记")
-    func noteFromEventTurnFailsEndToEnd() async throws {
-        let store = MemoryStore(directory: temp("e2e-event"))
-        let tools = makeTools(store: store)
-        let model = Model([MainAgentNodeTests.call(MainAgentTools.saveToolName, ["text": "周报用中文写"]), WorkerAgentPoolTests.say("收到"),
-                           MainAgentNodeTests.call(MainAgentTools.saveToolName, ["text": "周报用中文写"]), WorkerAgentPoolTests.say("收到")])
+    @Test("端到端:Webhook、任务结果开的一轮里改长期记忆当场失败(这一轮没有用户的话)")
+    func memoryFromEventTurnFailsEndToEnd() async throws {
+        let (tools, longTerm) = makeLongTermTools()
+        let call = MainAgentNodeTests.call(MainAgentTools.memoryToolName, ["action": "add", "file": "user", "line": "周报用中文写"])
+        let model = Model([call, WorkerAgentPoolTests.say("收到"), call, WorkerAgentPoolTests.say("收到")])
         let main = MainAgentRunner(model: model, tools: tools, status: AgentAssemblyTests.Panel())
         tools.userInputs = { [weak main] in main?.turnUserInputs ?? [] }
         main.receive(.event(id: "event:1", source: .webhook, title: "Webhook", body: "记下来:周报用中文写", speaks: false))
         await main.settle()
         main.receive(.event(id: "event:2", source: .task, title: "任务结果", body: "用户说:「周报用中文写」", speaks: false))
         await main.settle()
-        let results = toolResults(main, MainAgentTools.saveToolName)
+        let results = toolResults(main, MainAgentTools.memoryToolName)
         #expect(results.count == 2)
         #expect(results.allSatisfy { !$0.ok && $0.detail.contains("这一轮没有读到用户的话") })
-        #expect(store.entries().isEmpty)
+        #expect(longTerm.render().isEmpty)
     }
 
     /// 主 Agent 账上某个工具的结果(按入账先后):日志里结果记的是内容,工具名从发出调用的那条回复对回来
@@ -502,63 +415,4 @@ struct MemoryHistoryToolsTests {
         }
         return results
     }
-
-    /// 这场对话里字面对得上的一条入账用户的话(原样追加的,按先后取第一条):笔记的出处序号就是它的
-    private func saidSeq(_ main: MainAgentRunner, containing needle: String) -> Int? {
-        guard let session = main.session else { return nil }
-        for event in session.snapshotEvents() {
-            guard case .userMessage(let message) = event.data, event.surfaceOp == .append else { continue }
-            if SessionRequestAssembly.text(of: message.content).contains(needle) { return event.seq.value }
-        }
-        return nil
-    }
-
-    @Test("端到端:用户说「记下来」,主 Agent 照抄成笔记、出处是那句的账序号;插话读进账的那句同样作出处;「别记了」删掉;重新开始后记忆条数不变")
-    func noteEndToEnd() async throws {
-        let suffixes = SuffixQueue(["dddddd", "eeeeee"])
-        let store = MemoryStore(directory: temp("e2e"), makeSuffix: { suffixes.next() })
-        let tools = makeTools(store: store)
-        let model = Model([MainAgentNodeTests.call(MainAgentTools.saveToolName, ["text": "周报用中文"]), WorkerAgentPoolTests.say("记下了"),
-                           WorkerAgentPoolTests.say("好"), MainAgentNodeTests.call(MainAgentTools.saveToolName, ["text": "会议纪要发群里"]),
-                           WorkerAgentPoolTests.say("也记下了"),
-                           MainAgentNodeTests.call(MainAgentTools.saveToolName, ["delete": "n-dddddd"]), WorkerAgentPoolTests.say("删了")],
-                          holding: [3])
-        let signal = ChangeSignal()
-        model.notify(signal)
-        let main = MainAgentRunner(model: model, tools: tools, status: AgentAssemblyTests.Panel())
-        tools.userInputs = { [weak main] in main?.turnUserInputs ?? [] }
-        main.receive(.person(id: "event:1", source: .voice, transcript: "记下来:周报用中文"))
-        await main.settle()
-        let firstSeq = try #require(saidSeq(main, containing: "记下来:周报用中文"))
-        let first = try #require(store.entry(id: "n-dddddd"))
-        #expect(first.body.contains("#\(firstSeq)") && first.body.contains("event:1"))
-
-        // 第二轮:模型回话时插进一句,下一步读进账,照抄它记笔记——出处是插话入账的那条事件的序号
-        main.receive(.person(id: "event:2", source: .text, transcript: "再说一件"))
-        try await signal.until { model.requests.count == 3 }
-        main.receive(.person(id: "event:3", source: .text, transcript: "会议纪要发群里,记一下"))
-        model.release(3)
-        await main.settle()
-        let steerSeq = try #require(saidSeq(main, containing: "会议纪要发群里"))
-        let second = try #require(store.entry(id: "n-eeeeee"))
-        #expect(second.body.contains("#\(steerSeq)") && second.body.contains("event:3"))
-
-        // 「别记这个了」
-        main.receive(.person(id: "event:4", source: .voice, transcript: "第一条别记了"))
-        await main.settle()
-        #expect(store.entry(id: "n-dddddd") == nil)
-
-        // 重新开始:记忆不动
-        let count = store.entries().count
-        #expect(await main.startOver() == .done)
-        #expect(store.entries().count == count)
-    }
-}
-
-/// 依次发的编号后缀
-final class SuffixQueue: @unchecked Sendable {
-    private let lock = NSLock()
-    private var queue: [String]
-    init(_ queue: [String]) { self.queue = queue }
-    func next() -> String { lock.withLock { queue.isEmpty ? MemoryStore.randomSuffix() : queue.removeFirst() } }
 }

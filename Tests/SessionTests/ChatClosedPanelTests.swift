@@ -14,7 +14,7 @@ struct ChatClosedPanelTests {
         func show(_ phase: SessionPhase) { shown.append(phase) }
     }
 
-    @Test("打字的那一轮:不上状态浮窗,从开轮到收尾都算在跑;收尾报出是这台 Mac 上起的哪件事")
+    @Test("打字的那一轮:不上状态浮窗,从开轮到收尾都算在跑;收尾报出在办哪件事")
     func typedTurnStaysOffThePanel() async throws {
         let model = ControlledModel([ControlledModel.say("整理好了")], holding: [1])
         let panel = Panel()
@@ -32,7 +32,7 @@ struct ChatClosedPanelTests {
         #expect(running == [true, false])
         #expect(panel.shown.isEmpty)
         let end = try #require(ends.first)
-        #expect(end.startedHere && !end.announced && end.asked == "整理下载")
+        #expect(!end.announced && end.asked == "整理下载")
     }
 
     @Test("手机发来的、定时开的、说的:不出对话小卡;打字派出去的活回来了:出", arguments: [

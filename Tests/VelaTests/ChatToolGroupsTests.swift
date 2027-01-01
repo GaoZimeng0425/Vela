@@ -18,7 +18,7 @@ struct ChatToolGroupsTests {
 
     @Test("连着的工具不分类别并成一组,认不出类别的(MCP)也进组;只有一行不成组,中间的文字断组")
     func consecutiveToolsFormGroups() {
-        let lookUp = tool(1), note = tool(2, MainAgentTools.saveToolName), other = tool(3, mcp), text = message(4, .assistant("想一下"))
+        let lookUp = tool(1), note = tool(2, MainAgentTools.memoryToolName), other = tool(3, mcp), text = message(4, .assistant("想一下"))
         #expect(ChatToolGroups.items(in: [lookUp, note, other]) == [
             .group(messages: [lookUp, note, other], categories: [.lookUp, .note, .other], closed: true),
         ])

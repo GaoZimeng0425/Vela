@@ -5,17 +5,19 @@ import SecretVault
 import Session
 import TaskBoard
 
-/// 主 Agent 翻记录、记笔记要用的记忆与会话记录(ADR-0024 4.9 第 2、3 条)
+/// 主 Agent 翻记录、改长期记忆要用的(ADR-0024 4.9 第 3 条、ADR-0068)
 struct MemoryAccess: Sendable {
     let store: MemoryStore
     /// 干活 Agent 的会话(按任务号给原文);nil = 只给记忆
     let sessions: AgentSessions?
     /// 翻记录的全文检索(ADR-0053):对账 + 查询都走它;nil = 没接(按词搜答没接上)
     let history: HistorySearch?
+    /// `USER.md` 与 `MEMORY.md`;nil = 没接(测试)
+    var longTerm: LongTermMemory?
     var now: @Sendable () -> Date = Date.init
 }
 
-/// 翻记录的三种问法与记下来(ADR-0024 4.9 第 2、3 条)。每行结果标明是「原文」(账上、看板上、会话记录里还在的)
+/// 翻记录的三种问法与改长期记忆(ADR-0024 4.9 第 3 条、ADR-0068)。每行结果标明是「原文」(账上、看板上、会话记录里还在的)
 /// 还是「记忆」;读回来的都是资料:逐行压平、截长,行首的〔转义(与事件正文同一个数据边界)
 extension MainAgentTools {
     /// 候选清单默认往前看几天
@@ -238,93 +240,46 @@ extension MainAgentTools {
         return text
     }
 
-    // MARK: - 记下来
+    // MARK: - 改长期记忆
 
-    /// 笔记至少摘几个字(空白压平后):太短的摘录(「的」「不要」)脱离原句就看不出说的是什么
-    static let noteMinimumLength = 4
-
-    /// 记一条笔记(text:摘用户这一轮说的原话)或删一条(delete:笔记编号),二选一。
-    /// 摘录可以是一句里的一段:存的是从用户原句里按对上的位置切出来的那段(不是模型带来的 text),
-    /// 摘录短于整句时连同整句原话一起存作出处上下文——剪掉否定词(「不要把周报发给老板」→「把周报发给老板」)取回时看得出来。
-    /// 出处是对得上的那几句里最近读进账、且抹过密钥后仍对得上的一句
-    func saveNote(_ args: JSONValue) -> ToolResult {
-        guard let memory else { return .failure("记忆没接上,记不了") }
-        let text = Self.text(args, "text"), delete = Self.text(args, "delete")
-        switch (text, delete) {
-        case (nil, let id?):
-            do {
-                return try memory.store.deleteNote(id: id) ? .success("已删掉笔记 \(id)") : .failure("没有笔记 \(id)")
-            } catch {
-                return .failure("笔记 \(id) 没删掉:\(error)")
+    /// 改长期记忆(ADR-0068 第 3、4 条):加、改、删一行,或退回到某次改动之前。只在这一轮有用户的话时做——
+    /// 网页、任务结果、Webhook 开的轮里没有,外来的话进不来
+    func editMemory(_ args: JSONValue) -> ToolResult {
+        guard let longTerm = memory?.longTerm else { return .failure("长期记忆没接上,改不了") }
+        guard let said = userInputs().last else { return .failure("这一轮没有读到用户的话,长期记忆只记用户说过的") }
+        let line = Self.text(args, "line"), old = Self.text(args, "old")
+        do {
+            if Self.text(args, "action") == "restore" { return try restoreMemory(longTerm, version: Self.text(args, "version")) }
+            guard let file = Self.longTermFiles[Self.text(args, "file") ?? ""] else { return .failure("file 只认 user(USER.md)或 memory(MEMORY.md)") }
+            if let line, !SecretRef.all(in: line).isEmpty { return .failure("这句话里有密钥,不能记") }
+            let done = try longTerm.update(note: { "当场记:\($0)(出处:会话记录 #\(said.ledgerSeq))" }) { draft -> String in
+                switch (Self.text(args, "action"), line, old) {
+                case ("add", let line?, nil):
+                    return "\(file.rawValue) 加了一行:" + (try draft.add(line, to: file))
+                case ("change", let line?, let old?):
+                    let changed = try draft.change(old, to: line, in: file)
+                    return "\(file.rawValue) 改了一行:\(changed.old) → \(changed.new)"
+                case ("remove", nil, let old?):
+                    return "\(file.rawValue) 删了一行:" + (try draft.remove(old, from: file))
+                default:
+                    throw LongTermRejected(description: "参数不对:add 填 line;change 填 old 与 line;remove 填 old;restore 填 version")
+                }
             }
-        case (let text?, nil):
-            let said = userInputs()
-            guard !said.isEmpty else { return .failure("这一轮没有读到用户的话,笔记只记用户说过的原话") }
-            guard SecretRef.all(in: text).isEmpty else {
-                return .failure("这段话里有密钥,记不了;摘不带密钥的那部分,或请用户单独说一遍")
-            }
-            let needle = Self.normalized(text)
-            guard needle.count >= Self.noteMinimumLength else {
-                return .failure("摘得太短:笔记至少摘 \(Self.noteMinimumLength) 个字(空白不算),摘能独立看懂的一段原话")
-            }
-            let matching = said.filter { Self.normalized($0.said).contains(needle) }
-            guard !matching.isEmpty else {
-                return .failure("笔记要照抄用户这一轮说的原话;「\(text.prefix(40))」不在这一轮用户的话里")
-            }
-            // 先抹整句再切:摘录剪掉键名(「password: Hunter22abc 别忘了」只摘「Hunter22abc 别忘了」)时,单抹摘录认不出密钥。
-            // 对得上的几句从新到旧逐句试,取最后一句抹过后仍对得上的(同一段话另一句里挨着密钥、这一句里没有,照记);
-            // 都对不上,说明摘录挨着密钥或本身像密钥,不记
-            let candidates = matching.reversed().lazy.map { source in
-                (source: source, redacted: SecretRedactor.redact(source.said))
-            }
-            guard let (source, redacted, excerpt) = candidates.compactMap({ candidate in
-                Self.excerpt(needle, in: candidate.redacted).map { (candidate.source, candidate.redacted, $0) }
-            }).first else {
-                return .failure("这段话和密钥连在一起(或被当成密钥),记不了;请用户把要记的内容单独说一遍")
-            }
-            let whole = Self.normalized(redacted) == needle
-            do {
-                let id = try memory.store.saveNote(MemoryNote(text: excerpt,
-                                                              context: whole ? nil : SecretRef.replacing(in: redacted) { _ in SecretRedactor.placeholder },
-                                                              ledgerSeq: source.ledgerSeq, inputID: source.inputID, savedAt: memory.now()))
-                return .success("已记下:笔记 \(id)(出处:会话记录 #\(source.ledgerSeq))")
-            } catch {
-                return .failure("笔记没记进去:\(error)")
-            }
-        default:
-            return .failure("参数冲突:记笔记只填 text,删笔记只填 delete")
+            return .success(done)
+        } catch {
+            return .failure("长期记忆没改:\(error)")
         }
     }
 
-    /// 比对照抄用:空白(含换行)压成一个空格、去首尾
-    nonisolated static func normalized(_ text: String) -> String {
-        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    /// 没说退到哪一次的,给留着的旧版让模型挑
+    private func restoreMemory(_ longTerm: LongTermMemory, version: String?) throws -> ToolResult {
+        guard let version else {
+            let kept = longTerm.versions().prefix(10).map { "\($0.id) \($0.note)" }
+            return .success(kept.isEmpty ? "没有旧版可退" : Self.bounded(["退回到哪一次改动之前(再调一次,version 填编号;新的在前):"] + kept, limit: Self.searchTotalLimit))
+        }
+        try longTerm.restore(version)
+        return .success("USER.md 与 MEMORY.md 已退回到 \(version) 那次改动之前")
     }
 
-    /// 从原句里切出与 `needle`(已压平)对上的那段,保留原句里的空白与换行;对不上为 nil
-    nonisolated static func excerpt(_ needle: String, in original: String) -> String? {
-        let characters = Array(original)
-        var flat = ""
-        var origin: [Int] = [] // 压平后的第 i 个字符在原句里的位置
-        var gap = false
-        for (index, character) in characters.enumerated() {
-            if character.isWhitespace {
-                gap = !origin.isEmpty
-                continue
-            }
-            if gap {
-                flat.append(" ")
-                origin.append(index)
-                gap = false
-            }
-            flat.append(character)
-            origin.append(index)
-        }
-        let flatCharacters = Array(flat)
-        guard flatCharacters.count == origin.count, let range = flat.range(of: needle) else { return nil }
-        let lower = flat.distance(from: flat.startIndex, to: range.lowerBound)
-        let upper = flat.distance(from: flat.startIndex, to: range.upperBound) - 1
-        guard lower <= upper, upper < origin.count else { return nil }
-        return String(characters[origin[lower]...origin[upper]])
-    }
+    private static let longTermFiles: [String: LongTermFile] = ["user": .user, "memory": .general]
 }

@@ -104,7 +104,7 @@ enum ChatToolCategory: Equatable {
     case run
     /// 派活、停止任务
     case task
-    /// 记下来
+    /// 改长期记忆(旧对话里的「记下」也算)
     case note
     /// 认不出类别的(MCP 等)
     case other
@@ -116,7 +116,7 @@ enum ChatToolCategory: Equatable {
         case "run_script", "wait_script", "stop_script", "run_shortcut", "open_app", "quit_app", "click", "type_text", "press_key", "scroll",
              "edit_file", "delete_file", "move_file": .run
         case TaskDispatchReceipt.toolName, ToolActivity.noticeStep, ToolActivity.waitStep, MainAgentTools.stopToolName: .task
-        case MainAgentTools.saveToolName: .note
+        case MainAgentTools.memoryToolName, "save_note": .note
         default: .other
         }
     }

@@ -35,7 +35,7 @@ struct AgentRow: View {
         if let listed = profile.toolNames {
             tools = listed.isEmpty ? "无" : listed.sorted().joined(separator: "、")
         } else {
-            tools = profile.id == AgentProfile.mainID ? "自己的几个(派活、翻记录、记笔记等)和全部执行工具" : "全部执行工具"
+            tools = profile.id == AgentProfile.mainID ? "自己的几个(派活、翻记录、改长期记忆等)和全部执行工具" : "全部执行工具"
         }
         return profile.summary + "\n工具:" + tools + " · skill:" + list(profile.skillNames) + " · MCP:" + list(profile.mcpServers)
     }

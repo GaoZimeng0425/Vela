@@ -1,7 +1,7 @@
 import AgentCore
 import Foundation
 
-/// 主 Agent 的模拟工具:派活、停任务、翻记录、记笔记都记下来,交回一句与真实现同口吻的话。
+/// 主 Agent 的模拟工具:派活、停任务、翻记录、改长期记忆都记下来,交回一句与真实现同口吻的话。
 /// 活的结果不在这里出——任务剧本把「任务 t-N 完成:…」当下一轮的输入喂回去(真机上也是结果回来才叫醒主 Agent 开新的一轮)
 actor SimMainTools: ToolExecuting {
     nonisolated let specs: [ToolSpec]
@@ -42,8 +42,8 @@ actor SimMainTools: ToolExecuting {
             return .success("已停止任务 \(taskID)")
         case "search_history":
             return .success("记忆:\n- n-7:开会都用腾讯会议(用户 12-10 说的)\n- n-3:周报周五交")
-        case "save_note":
-            return .success("已记下:n-\(log.count)")
+        case "edit_memory":
+            return .success("USER.md 加了一行:- \(call.arg("line") ?? "")")
         default:
             guard let desktop else { return .init(effect: .rejected, detail: "模拟的任务看板不支持 \(call.name)") }
             return try await desktop.execute(call)

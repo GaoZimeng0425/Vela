@@ -54,7 +54,7 @@ public struct MainAgentInput: Sendable, Equatable {
     /// 说话时的选区按资料夹在后面(随机界符围栏,原文换行保留);选了却超过上限没带的,只记一句字数。
     /// 语音的回应念出来,打字与手机的只上屏(ADR-0036 第 3.4 节)。
     /// `skillNote`:用户在这句话里用 `$名字` 点名的 skill 那一段(ADR-0030,`skillHeader` 起头),接在「用户说」之后;
-    /// 只进账,消息列表与记笔记认的原话不带它。
+    /// 只进账,消息列表与改长期记忆认的原话不带它。
     public static func person(id: String, source: ChatFeed.Source, transcript: String, said: String? = nil,
                               skillNote: String = "", selection: String = "",
                               omittedSelectionLength: Int = 0,
@@ -100,7 +100,7 @@ public struct MainAgentInput: Sendable, Equatable {
 
 /// 一轮里读进账的一条用户的话(语音、打字或手机):事件序号、输入 id、原话(不带指点、选区)
 public struct TurnUserInput: Sendable, Equatable {
-    /// 那条 `user/message` 事件的序号(记笔记时的出处)
+    /// 那条 `user/message` 事件的序号(改长期记忆时的出处)
     public let ledgerSeq: Int
     public let inputID: String
     public let said: String
@@ -125,22 +125,19 @@ public struct MainTurnEnd: Sendable, Equatable {
     public let reason: String?
     /// 最终回复(没写出什么按结局给一句,同念出来的那句;出错时是原因)
     public let reply: String
-    /// 这件事是人在这台 Mac 上起的(说话、打字,或它们派出去的活回来了);手机、定时、Webhook、插件起的不算
-    public let startedHere: Bool
     /// 结局已经念过、上过浮窗了(语音开的轮做完或出错)
     public let announced: Bool
     /// 这一轮在办哪件事:最近读进账的那句话的原话,没有人说话的是来源标签的标题
     public let asked: String
 
     public init(inputs: [String], roots: [InputRoot], answeredPerson: Bool, ending: ChatFeed.Ending,
-                reason: String?, reply: String, startedHere: Bool = false, announced: Bool = false, asked: String = "") {
+                reason: String?, reply: String, announced: Bool = false, asked: String = "") {
         self.inputs = inputs
         self.roots = roots
         self.answeredPerson = answeredPerson
         self.ending = ending
         self.reason = reason
         self.reply = reply
-        self.startedHere = startedHere
         self.announced = announced
         self.asked = asked
     }
@@ -248,7 +245,7 @@ public final class MainAgentRunner {
     public private(set) var turnSpeaks = false { didSet { if turnSpeaks != oldValue { onTurnSpeaksChanged?() } } }
     /// `turnSpeaks` 变了(AgentCommands 据此重算 Esc 占不占)
     public var onTurnSpeaksChanged: (@MainActor () -> Void)?
-    /// 这一轮的事是人在这台 Mac 上起的(见 `MainTurnEnd.startedHere`)
+    /// 这一轮的事是人在这台 Mac 上起的(说话、打字,或它们派出去的活回来了);手机、定时、Webhook、插件起的不算
     private(set) var turnStartedHere = false
     /// 这一轮在办哪件事(见 `MainTurnEnd.asked`)
     private var turnAsked = ""
@@ -269,7 +266,7 @@ public final class MainAgentRunner {
 
     /// 当前这一轮最近读进账的那条输入(工具发事件时按它推深度与根序号)
     public private(set) var currentInputID: String?
-    /// 这一轮读进账的用户的话(语音或打字,按读进先后):记笔记时据此核对照抄、定出处(ADR-0024 4.9 第 2 条)
+    /// 这一轮读进账的用户的话(语音或打字,按读进先后):改长期记忆时要有它、据此定出处(ADR-0024 4.9 第 2 条)
     public private(set) var turnUserInputs: [TurnUserInput] = []
     /// 这一轮开头的输入,按输入 id:循环入账时按它认是哪一条
     private var turnOpeners: [String: MainAgentInput] = [:]
@@ -711,7 +708,7 @@ public final class MainAgentRunner {
         feed?.endTurn(ending, reason: reason)
         let turnEnd = MainTurnEnd(inputs: turnInputIDs, roots: turnRoots, answeredPerson: turnAnswersPerson,
                                   ending: ending, reason: reason, reply: finalReply ?? reason ?? "",
-                                  startedHere: turnStartedHere, announced: announced, asked: turnAsked)
+                                  announced: announced, asked: turnAsked)
         turnAnswersPerson = false
         refreshAnsweringPerson()
         onInputsSettled?(turnInputIDs)
@@ -799,7 +796,7 @@ public final class MainAgentRunner {
     }
 
     /// 一条用户的话入账了(开头的与步边界上读进的插队都走这里,ADR-0028):记下当前输入、这一轮读了谁的话
-    /// (记笔记时据此核对照抄、定出处,ADR-0024 4.9 第 2 条)。序号与 id 都认循环报的,运行器不自己数
+    /// (改长期记忆时要有它、据此定出处,ADR-0024 4.9 第 2 条)。序号与 id 都认循环报的,运行器不自己数
     private func inputRecorded(_ event: InputDidArrive) async {
         guard let id = event.id else { return }
         if !turnInputIDs.contains(id) { turnInputIDs.append(id) }
@@ -900,7 +897,7 @@ public final class MainAgentRunner {
     }
 
     /// 收件口里有、却不在显示缓存里的(重启前留下的、别的路径放进来的):认得标签按标签;认不出的按资料(不当成用户的话)。
-    /// 人的话要能从正文里取出原话(「用户说:「…」」)才算用户的话,取不出的同样按资料——记笔记只认原话
+    /// 人的话要能从正文里取出原话(「用户说:「…」」)才算用户的话,取不出的同样按资料——改长期记忆只认原话
     static func fallbackInput(_ message: UserMessage) -> MainAgentInput {
         let text = SessionRequestAssembly.text(of: message.content)
         let unknown = MainAgentInput(id: message.id, text: text, display: "资料(来源不明)", source: .webhook, speaks: false)
