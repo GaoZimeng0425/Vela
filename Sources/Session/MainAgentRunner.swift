@@ -245,7 +245,9 @@ public final class MainAgentRunner {
     /// 这一轮读进账的输入(开轮那几条 + 轮中插队读到的)
     private var turnInputIDs: [String] = []
     /// 这一轮里读进账的输入有没有要念的
-    private(set) var turnSpeaks = false
+    public private(set) var turnSpeaks = false { didSet { if turnSpeaks != oldValue { onTurnSpeaksChanged?() } } }
+    /// `turnSpeaks` 变了(AgentCommands 据此重算 Esc 占不占)
+    public var onTurnSpeaksChanged: (@MainActor () -> Void)?
     /// 这一轮的事是人在这台 Mac 上起的(见 `MainTurnEnd.startedHere`)
     private(set) var turnStartedHere = false
     /// 这一轮在办哪件事(见 `MainTurnEnd.asked`)
@@ -255,8 +257,8 @@ public final class MainAgentRunner {
     /// 正跑着一轮人在这台 Mac 上起的、不念的(打字的,与它派出去的活回来):对话窗口关着时出对话小卡
     public internal(set) var isTypedTurnRunning = false
     public var onTypedTurnChanged: (@MainActor () -> Void)?
-    /// 对话窗口开着没有(组装根接线;没接按开着):关着时出错由系统通知说,不让读屏再念一次
-    public var isChatOpen: @MainActor () -> Bool = { true }
+    /// 对话窗口在不在最前(组装根接线;没接按在):不在时出错由系统通知说,不让读屏再念一次
+    public var isChatInFront: @MainActor () -> Bool = { true }
     /// 这一轮读进账的事件输入的根(去重,按读进先后;ADR-0061)
     private var turnRoots: [InputRoot] = []
     /// 这一轮读进了对话窗口里打的字(出错时让读屏念;手机发来的不算,人不在这台 Mac 前)
@@ -702,8 +704,8 @@ public final class MainAgentRunner {
         if isOnPanel { present(.idle) }
         refreshTypedTurn(isRunning: false)
         // 打字的那一轮出错写在对话窗口里、不上浮窗:只让读屏念一次。语音的那一轮上面已经上了浮窗,由浮窗念;
-        // 对话窗口没开着的,由系统通知告诉用户(RunNotice)
-        if ending == .failed, turnTyped, !turnSpeaks, isChatOpen(), let reason { status.announceError(reason) }
+        // 对话窗口不在最前的,由系统通知告诉用户(RunNotice)
+        if ending == .failed, turnTyped, !turnSpeaks, isChatInFront(), let reason { status.announceError(reason) }
         // 到步数上限、原地打转提前收口:两格不清,插队格里没读的挪到排队格末尾,各开新一轮(4.4 第 8 条)
         if ending == .stepLimit || ending == .stuck { moveSteersToQueue(inbox) }
         feed?.endTurn(ending, reason: reason)

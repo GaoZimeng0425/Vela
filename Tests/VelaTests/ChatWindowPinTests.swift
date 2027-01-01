@@ -166,6 +166,15 @@ struct ChatWindowPinTests {
         NSApp.orderedWindows.first { windows.contains($0) }
     }
 
+    @Test("切去别的应用:对话窗口收起,置顶着的留在屏上", arguments: [false, true])
+    func leavingFrontClosesUnpinnedChat(pinned: Bool) {
+        withSettings(pinned: pinned) { chat, window, _ in
+            chat.raise()
+            chat.leaveFront()
+            #expect(window.isVisible == pinned)
+        }
+    }
+
     @Test("置顶的对话窗口开着时打开设置:设置在前,又在状态浮窗的层级之下;被对话窗口盖住了再打开,也提到前面")
     func settingsOpensAbovePinnedChat() {
         withSettings(pinned: true) { chat, window, settings in

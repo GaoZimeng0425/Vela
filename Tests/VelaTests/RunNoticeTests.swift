@@ -3,7 +3,7 @@ import Testing
 @testable import Session
 @testable import Vela
 
-/// 对话窗口没开着时,一轮收尾弹的系统通知:什么结局说什么、什么时候不弹、没有通知权限时去哪
+/// 对话窗口不在最前时,一轮收尾弹的系统通知:什么结局说什么、什么时候不弹、没有通知权限时去哪
 @MainActor
 @Suite("一轮收尾的通知", .timeLimit(.minutes(5)))
 struct RunNoticeTests {
@@ -18,7 +18,7 @@ struct RunNoticeTests {
     private func make(open: Bool = false, access: ReminderAuthorization = .authorized) -> (RunNotice, FakeReminderCenter, Spoken) {
         let center = FakeReminderCenter(), spoken = Spoken()
         center.status = access
-        return (RunNotice(center: center, isChatOpen: { open }) { spoken.lines.append(($0, $1)) }, center, spoken)
+        return (RunNotice(center: center, isChatInFront: { open }) { spoken.lines.append(($0, $1)) }, center, spoken)
     }
 
     @Test("做完、出错、被停下各弹一条,写明是哪件事与结果", arguments: [
@@ -34,7 +34,7 @@ struct RunNoticeTests {
         #expect(posted.title == title && posted.subtitle == "整理 下载" && posted.body == body && posted.fireAt == nil)
     }
 
-    @Test("窗口开着、不是这台 Mac 上起的、已经念过结局的:不弹")
+    @Test("窗口在最前、不是这台 Mac 上起的、已经念过结局的:不弹")
     func staysQuiet() {
         #expect(make(open: true).0.turnEnded(Self.end(.done)) == nil)
         #expect(make().0.turnEnded(Self.end(.done, startedHere: false)) == nil)

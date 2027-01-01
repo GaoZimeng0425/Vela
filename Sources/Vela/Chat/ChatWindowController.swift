@@ -5,7 +5,8 @@ import Session
 import SwiftUI
 
 /// 对话窗口(ADR-0021):普通 AppKit 窗口承载 SwiftUI 内容——全局热键在视图层之外触发,要能随时开关。
-/// 窗口开着时应用临时切为普通应用(拿得到键盘);所有窗口都关了再切回菜单栏应用(`AppWindows`)。
+/// 窗口在最前时应用临时切为普通应用(拿得到键盘、Dock 上有图标);切去别的应用窗口就收起、切回菜单栏应用,
+/// 置顶着的留在屏上,只是 Dock 上不再有图标(`AppWindows`)。
 @MainActor
 final class ChatWindowController: NSObject, NSWindowDelegate {
     private let feed: ChatFeed
@@ -114,6 +115,9 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         pointing?.onCapsuleClose = { [weak self] in self?.closePointingCapsule() }
         pointing?.onArmedChanged = { [weak self] owner, tool in self?.armedChanged(owner: owner, tool: tool) }
         wireViewer()
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(appResignedActive), name: NSApplication.didResignActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(appBecameActive), name: NSApplication.didBecomeActiveNotification, object: nil)
     }
 
     private func wireViewer() {
@@ -174,6 +178,10 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     /// 用户开着对话窗口:为指点收起的那一会儿也算开着(关了胶囊它就回来)。主 Agent 的状态上不上浮窗、收尾弹不弹通知看它
     private(set) var isOpen = false { didSet { if isOpen != oldValue { onOpenChanged?() } } }
     var onOpenChanged: (@MainActor () -> Void)?
+    /// 用户正看着它:窗口开着,Vela 也在最前。被别的应用盖住、置顶着但人在别的应用里,都不算
+    var isInFront: Bool { isVisible && NSApp.isActive }
+    /// Vela 到了最前,或离开了最前
+    var onFrontChanged: (@MainActor () -> Void)?
 
     /// 对话窗口的指点胶囊开着(窗口为此收起;ADR-0049 第二轮真机反馈):
     /// Esc 的占用跟着它走(开着就占,关了就放),组装根经 `AgentCommands.extraEscClaim` 读它
@@ -211,6 +219,27 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     /// 大图开着时焦点归它,不抢回输入框
     private func focusInput() {
         if !viewer.isPresented { input.focusToken += 1 }
+    }
+
+    @objc private func appBecameActive() {
+        if isVisible { NSApp.setActivationPolicy(.regular) }
+        onFrontChanged?()
+    }
+
+    @objc private func appResignedActive() {
+        onFrontChanged?()
+        // 切换激活策略、点通知时会闪断一下:稍等再看,真离开了才收
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !NSApp.isActive else { return }
+            self?.leaveFront()
+        }
+    }
+
+    /// 人去了别的应用:窗口收起,草稿留着。置顶的、正开着选文件面板的、正在录音的不收
+    func leaveFront() {
+        if let window, window.isVisible, !pin.isPinned, window.attachedSheet == nil, voice.phase == .idle { window.close() }
+        AppWindows.restoreAccessoryIfNoWindows()
     }
 
     /// 提到最前(不管激活)。设置窗口开着就跟到同一层级:点一下它就能换到前面,不会被置顶的对话窗口一直压着
@@ -481,12 +510,16 @@ struct CardWindowRoot<Content: View>: View {
 }
 
 /// 设置窗口与对话窗口共用的激活策略:有普通窗口开着就保持普通应用,全关了才回菜单栏应用。
+/// Vela 不在最前时,留在屏上的对话窗口(置顶着)不算:Dock 上不该有它
 @MainActor
 enum AppWindows {
     static func restoreAccessoryIfNoWindows() {
         // 关闭回调时窗口可能还算可见:下一轮再看
         DispatchQueue.main.async {
-            let open = NSApp.windows.contains { $0.isVisible && $0.canBecomeMain && !($0 is NSPanel) }
+            let open = NSApp.windows.contains { window in
+                window.isVisible && window.canBecomeMain && !(window is NSPanel)
+                    && (NSApp.isActive || !(window.delegate is ChatWindowController))
+            }
             if !open { NSApp.setActivationPolicy(.accessory) }
         }
     }

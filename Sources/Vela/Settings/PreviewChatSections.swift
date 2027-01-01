@@ -134,8 +134,13 @@ struct PreviewFloatingSections: View {
                                actions: samples.taskActions) { taskWindowHeight = $0 }
                 .frame(width: 340, height: taskWindowHeight)
         }
-        PreviewSection(title: "对话小卡", caption: "对话窗口关着、打字的那一轮还在跑时出;按住能拖走,点一下展开对话窗口") {
-            ChatMiniCard(status: ChatMiniStatus(messages: samples.conversation, draftID: nil, isAsking: false))
+        PreviewSection(title: "对话小卡", caption: "对话窗口关着时出:在跑的写做到哪儿,收尾的带标记留到你打开;按住能拖走,点一下展开对话窗口") {
+            VStack(spacing: DesignTokens.Spacing.md) {
+                ChatMiniCard(status: ChatMiniStatus(messages: samples.conversation, draftID: nil, isAsking: false))
+                ChatMiniCard(status: ChatMiniStatus(asked: "整理下载文件夹", outcome: .done, detail: "都归好了"))
+                ChatMiniCard(status: ChatMiniStatus(asked: "整理下载文件夹", outcome: .stopped))
+                ChatMiniCard(status: ChatMiniStatus(asked: "整理下载文件夹", outcome: .unfinished, detail: "连不上模型"))
+            }
         }
         PreviewSection(title: "指点工具栏", caption: "按住 Agent 键说话时浮在状态浮窗旁;亮着的是正装填的工具") {
             PointingToolbarView(model: samples.pointing)
