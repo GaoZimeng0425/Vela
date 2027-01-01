@@ -50,8 +50,14 @@ struct ComposerVoiceSendButton<V: VoiceInputSource>: View {
     /// 这次录音是键盘在话筒上按出来的:话筒换成停止时焦点跟过去,再按一下就停
     @State private var startedFromKeyboard = false
 
-    /// 录过音了:之后再换回两格,发送先不接点击
-    @State private var hasBeenBusy = false
+    /// 录过几次音:录完换回两格,发送先不接点击
+    @State private var recordings = 0
+
+    /// 右格换没换样子:画的东西变了,或又录完一次音(录得短时这一格没重建过,只看画什么认不出来)
+    private struct SendCellLook: Equatable {
+        let turn: ComposerTurn
+        let recordings: Int
+    }
 
     var body: some View {
         ZStack {
@@ -63,7 +69,7 @@ struct ComposerVoiceSendButton<V: VoiceInputSource>: View {
         }
         .frame(width: ComposerSendMetrics.width, height: ChatStyle.controlHeight)
         .microInteractionAnimation(value: voice.phase)
-        .onChange(of: isIdle) { if !isIdle { hasBeenBusy = true } }
+        .onChange(of: isIdle) { if !isIdle { recordings += 1 } }
         .onChange(of: voice.phase) {
             if voice.phase == .recording, startedFromKeyboard { focus = .stop }
             startedFromKeyboard = false
@@ -93,7 +99,7 @@ struct ComposerVoiceSendButton<V: VoiceInputSource>: View {
             }
             .microInteractionAnimation(value: turn)
             // 这一格刚换了样子时不接点击:连点发送的第二下别落成停止,停止录音那一下连点的第二下别落成发送
-            .modifier(ClickGrace(id: turn, settled: !hasBeenBusy))
+            .modifier(ClickGrace(id: SendCellLook(turn: turn, recordings: recordings), settled: recordings == 0))
         }
         .clipShape(Capsule())
     }
