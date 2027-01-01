@@ -6,9 +6,10 @@ import SessionCore
 /// 外部 agent 的一次工具调用记成 Vela 的哪一种(ADR-0072)。工具名只取自己这几个固定的:
 /// 对方给的标题只进参数,不当工具名——界面与门控都按名字认东西
 extension ACPToolCall {
-    /// 输入到了没有:有的 agent 先报一条空的,内容随后才来
+    /// 输入到了没有:有的 agent 先报一条空的、或只写了在哪个目录跑的,内容随后才来
     var hasInput: Bool {
-        if case .object(let fields)? = input { !fields.isEmpty } else { input != nil }
+        if kind == "execute" { return command != nil }
+        return if case .object(let fields)? = input { !fields.isEmpty } else { input != nil }
     }
 
     func recorded(id callID: String) -> ToolCall {
