@@ -31,6 +31,8 @@ struct ComposerCommandWiringTests {
             onCompact?()
         }
 
+        func dreamNow() { calls.append("dream") }
+
         func reloadConfiguration() async -> String { "已重新加载" }
         func addChatNotice(_ text: String) {
             notices.append(text)

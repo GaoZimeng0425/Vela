@@ -7,7 +7,7 @@ import Session
 /// 到点、睡眠醒来、系统时钟或时区变了、配置变了,都做同一件事——看一遍(`refresh`):
 /// 每项取「不晚于现在的最近一个点」,这个点还没处理过(晚于状态文件里第一次见到与最近处理的点)就:
 /// - 晚了不到 6 小时:发出(晚过 1 分钟的标补发:`late = true`,标题加「(补发)」);
-/// - 晚了超过 6 小时:不补,记为已处理,交 `onMissed` 在消息列表加一行提示。
+/// - 晚了超过 6 小时:不补,记为已处理,交 `onMissed` 在消息列表加一行提示;内置的梦境不设这个限(ADR-0068)。
 /// 中间错过的更早的点不补(2026-12-14 拍板:只补最近一次)。然后把定时器拨到所有项里最早的下一个点。
 ///
 /// 事件 id = `<名>@<点的 UTC 时刻>`:hub 按(来源, id)去重,同一个点无论看几遍、重启几次都只进一条。
@@ -112,7 +112,7 @@ final class ScheduleSource {
             guard let slot = item.spec.latestSlot(atOrBefore: time, calendar: calendar),
                   let handled = state.handledThrough(item.name), slot > handled else { continue }
             let delay = time.timeIntervalSince(slot)
-            if delay > Self.grace {
+            if delay > Self.grace, !item.isBuiltin {
                 state.markHandled(item.name, slot: slot, rang: false)
                 onMissed(Missed(trigger: item, slot: slot))
                 continue

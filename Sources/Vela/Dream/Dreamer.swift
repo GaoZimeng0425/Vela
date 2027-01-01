@@ -1,0 +1,211 @@
+import AgentCore
+import Foundation
+import Memory
+import Session
+
+/// 梦境(ADR-0068):把昨天为止还没整理的日子一天一天整理——筛材料、请模型写当天一篇与改动清单、程序把关后改长期记忆、
+/// 最后写那一篇。那一篇在就算做完;中途断了,下次从那一天重来
+@MainActor
+final class Dreamer {
+    struct Parts {
+        let store: MemoryStore
+        let longTerm: LongTermMemory
+        let material: @Sendable (Date, Date) async -> DayMaterial
+        let model: any LanguageModel
+        /// 一次请求最多放几个字
+        let limit: @MainActor () -> Int
+        /// 主 Agent 在跑,或有没结束的任务
+        let isBusy: @MainActor () -> Bool
+        /// 对话窗口里说一声;给了地址的点开是那一篇
+        let say: @MainActor (String, URL?) -> Void
+    }
+
+    /// 头一次往前补几天
+    static let firstDays = 7
+    /// 最多补多少天:再早的会话记录已经清掉了
+    static let maximumDays = AgentSessions.retentionDays
+    /// 等空闲最多等多久,等不到就下一晚再补
+    static let longestWait: TimeInterval = 6 * 3600
+    static let waitStep: Duration = .seconds(30)
+    /// 一次请求最多多久
+    static let requestTimeout: Duration = .seconds(600)
+
+    fileprivate let parts: Parts
+    private let now: () -> Date
+    private var isRunning = false
+
+    init(_ parts: Parts, now: @escaping () -> Date = Date.init) {
+        self.parts = parts
+        self.now = now
+    }
+
+    /// 做一次。`asked`:用户自己叫的(`/dream`),没事可做、没有改动也回一句
+    func run(asked: Bool = false) async {
+        guard !isRunning else {
+            if asked { parts.say("梦境正在做,做完会在这里说", nil) }
+            return
+        }
+        isRunning = true
+        defer { isRunning = false }
+        let days = pendingDays()
+        guard !days.isEmpty else {
+            if asked { parts.say("到昨天为止都整理过了,今天的今晚做", nil) }
+            return
+        }
+        if asked { parts.say("开始整理昨天为止的聊天记录,做完会在这里说", nil) }
+        var total = DreamCounts()
+        var written: [(day: String, changed: Bool)] = []
+        var problem: String?
+        for day in days {
+            guard await waitForIdle() else {
+                problem = "一直有事在做,还有几天没整理,今晚再补"
+                break
+            }
+            do {
+                guard let counts = try await dream(day) else { continue } // 那天没说过话
+                total = total + counts
+                written.append((day, !counts.isEmpty))
+            } catch {
+                DebugLog.write("梦境 \(day) 没做成:\(error)")
+                problem = "\(Self.spoken(day)) 那天没整理成(\(Self.reason(error))),下一次再补"
+                break // 一天一天来:跳过它,以后就不会再回头补
+            }
+        }
+        report(total, written: written, problem: problem, asked: asked)
+    }
+
+    // MARK: - 哪几天
+
+    /// 还没整理的日子,从早到晚,到昨天为止;今天还没过完,不做
+    func pendingDays() -> [String] {
+        let calendar = ScheduleDay.gregorian(.current)
+        let today = calendar.startOfDay(for: now())
+        let last = parts.store.dreamtDays().last
+        let back = last == nil ? Self.firstDays : Self.maximumDays
+        return (1...back).reversed().compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
+            .map { ScheduleDay($0, calendar: calendar).text }.filter { $0 > (last ?? "") }
+    }
+
+    // MARK: - 做一天
+
+    /// 整理一天;那天用户没说过话返回 nil,不请求模型
+    private func dream(_ day: String) async throws -> DreamCounts? {
+        let calendar = ScheduleDay.gregorian(.current)
+        guard let noon = Self.noon(of: day), let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: noon)) else { return nil }
+        var material = await parts.material(calendar.startOfDay(for: noon), end)
+        guard !material.said.isEmpty else { return nil }
+        if parts.store.dreamtDays().isEmpty { material = material.adding(said: oldNotes()) } // 头一次把旧笔记也读了
+        let memory = try parts.longTerm.draft()
+        let weekday = ["日", "一", "二", "三", "四", "五", "六"][calendar.component(.weekday, from: noon) - 1]
+        let request = DreamPrompt.request(day: day, weekday: "周" + weekday, memory: memory, material: material, limit: parts.limit())
+        let reply = try await ask(request)
+        let outcome = try parts.longTerm.dream(reply.changes, said: Set(material.said.map(\.number)), day: day)
+        // 长期记忆先改好再写这一篇:断在中间,下次重做这一天,已经加过的那几行会被认出来
+        try parts.store.saveDay(.init(day: day, writtenAt: now(), counts: outcome.counts,
+                                      body: Self.body(reply.article, outcome: outcome, said: material.said)))
+        return outcome.counts
+    }
+
+    private func oldNotes() -> [(at: Date, text: String)] {
+        parts.store.entries().filter { $0.kind == .note }.map { entry in
+            // 正文在头部字段后面的空行之后
+            let text = entry.body.components(separatedBy: "\n\n").dropFirst().joined(separator: "\n")
+            return (entry.date, "(\(ScheduleDay(entry.date, calendar: .current).text) 让 Vela 记下的)" + text)
+        }
+    }
+
+    /// 请求模型;写得不合样子、连不上的再试一次
+    private func ask(_ text: String) async throws -> DreamReply {
+        do {
+            return try await request(text)
+        } catch {
+            try Task.checkCancellation()
+            DebugLog.write("梦境的请求没成,再试一次:\(error)")
+            return try await request(text)
+        }
+    }
+
+    private func request(_ text: String) async throws -> DreamReply {
+        let model = parts.model
+        let request = ModelRequest(system: DreamPrompt.system, items: [.user(text)])
+        return try await withThrowingTaskGroup(of: String.self) { group in
+            group.addTask { try await model.complete(request).text }
+            group.addTask {
+                try await Task.sleep(for: Self.requestTimeout)
+                throw LongTermRejected(description: "模型超过 10 分钟没答完")
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else { throw CancellationError() }
+            return try DreamReply(parsing: first)
+        }
+    }
+
+    private func waitForIdle() async -> Bool {
+        let deadline = now().addingTimeInterval(Self.longestWait)
+        while parts.isBusy() {
+            guard now() < deadline, (try? await Task.sleep(for: Self.waitStep)) != nil else { return false }
+        }
+        return true
+    }
+
+    // MARK: - 写给人看的
+
+    /// 当天那一篇的正文:模型写的,后面由程序列出长期记忆的每处改动、理由与出处
+    static func body(_ article: String, outcome: DreamOutcome, said: [DayMaterial.Said]) -> String {
+        let quotes = Dictionary(said.map { ($0.number, $0) }, uniquingKeysWith: { first, _ in first })
+        func source(_ change: DreamChange) -> String {
+            let why = change.why.map { "。" + $0 } ?? ""
+            guard let quote = change.said.flatMap({ quotes[$0] }) else { return why }
+            let text = quote.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return why + "(你在 \(MessageTime.stamp(quote.at)) 说:「\(text.prefix(60))\(text.count > 60 ? "…" : "")」)"
+        }
+        let done = outcome.done.map { "- \($0.text)\(source($0.change))" }
+        let skipped = outcome.skipped.map { "- 没做(\($0.reason)):\($0.change.line ?? $0.change.old ?? "")" }
+        guard !(done + skipped).isEmpty else { return article }
+        return article + "\n\n## 长期记忆的改动\n" + (done + skipped).joined(separator: "\n")
+    }
+
+    private func report(_ total: DreamCounts, written: [(day: String, changed: Bool)], problem: String?, asked: Bool) {
+        let days = written.count > 1 ? "(整理了 \(written.count) 天)" : ""
+        if let shown = written.last(where: \.changed) {
+            parts.say("昨晚的梦境:\(total.text)\(days)", parts.store.url(ofDay: shown.day))
+        } else if asked, problem == nil {
+            parts.say("梦境做完了,\(total.text)\(days)", written.last.map { parts.store.url(ofDay: $0.day) })
+        }
+        if let problem { parts.say("梦境:\(problem)", nil) }
+    }
+
+    private static func reason(_ error: any Error) -> String {
+        (error as? LongTermRejected)?.description ?? error.localizedDescription
+    }
+
+    /// 「12 月 31 日」
+    private static func spoken(_ day: String) -> String {
+        ScheduleDay(text: day).map { "\($0.month) 月 \($0.day) 日" } ?? day
+    }
+
+    private static func noon(of day: String) -> Date? {
+        ScheduleDay(text: day).flatMap {
+            ScheduleDay.gregorian(.current).date(from: DateComponents(year: $0.year, month: $0.month, day: $0.day, hour: 12))
+        }
+    }
+}
+
+extension Dreamer {
+    /// 组装根用:接上真的会话记录、决策模型与对话窗口
+    static func live(store: MemoryStore, longTerm: LongTermMemory, sessions: AgentSessions, models: ModelRuntime, usageDays: UsageDays,
+                     feed: ChatFeed, isBusy: @escaping @MainActor () -> Bool) -> Dreamer {
+        // 这次请求不进会话记录,用量在这里记一笔(ADR-0071)
+        let model = MeteredModel(inner: models.brain) { usage in
+            let name = models.decisionModelName ?? ""
+            Task { await usageDays.add(usage, model: name, use: .dream) }
+        }
+        return Dreamer(Parts(store: store, longTerm: longTerm, material: { await sessions.dayMaterial(from: $0, to: $1) }, model: model,
+                             limit: { models.contextWindow / 2 }, isBusy: isBusy, say: { [weak feed] in feed?.addNotice($0, opens: $1) }))
+    }
+
+    /// 最近整理的那一篇(设置「记忆」页)
+    var last: (summary: String, url: URL)? {
+        parts.store.lastDream().map { ($0.summary, parts.store.url(ofDay: $0.day)) }
+    }
+}

@@ -84,7 +84,7 @@ struct TaskRouteRules: Sendable {
     /// 规则 1:表里的节点 app 都认得
     func unknownNodes(_ table: RouteTable) -> [EventCoreProblem] {
         let known = workerKinds.union(entries.keys)
-            .union([Self.mainNodeID, Self.boardNodeID, PluginRoutes.nodeID, appSource])
+            .union([Self.mainNodeID, Self.boardNodeID, PluginRoutes.nodeID, DreamNode.nodeID, appSource])
         let mentioned = Set(table.nodes.keys).union(table.routes.map(\.to))
         return mentioned.subtracting(known).sorted().map { id in
             .error("节点 \(id) app 不认得:只能是 \(Self.mainNodeID)、\(Self.boardNodeID)、入口(\(entries.keys.sorted().joined(separator: "、")))"

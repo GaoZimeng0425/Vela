@@ -20,6 +20,7 @@ extension TriggerConfig {
         guard marked.isEmpty else {
             return marked.map { "\($0.name) 的密钥不能填 \(ConfigSecrets.mark):那是「在钥匙串里」的记号,要填密钥本身" }
         }
+        guard !config.schedules.contains(where: \.isBuiltin) else { return ["「\(ScheduleTrigger.dreamName)」是内置的梦境的名字,换一个"] }
         guard let data = try? fileData(config) else { return ["配置写不成文件"] }
         if case .failure(let errors) = parse(data) { return errors.problems }
         return []
@@ -37,7 +38,8 @@ private struct File: Encodable {
         port = config.port == TriggerConfig.defaultPort ? nil : config.port
         hosts = config.hosts.isEmpty ? nil : config.hosts
         webhooks = config.webhooks.map(FileWebhook.init)
-        schedules = config.schedules.map(FileSchedule.init)
+        // 梦境和默认的一样就不写
+        schedules = (config.dream == .dream ? config.schedules : config.allSchedules).map(FileSchedule.init)
     }
 }
 
@@ -73,8 +75,10 @@ private struct FileSchedule: Encodable {
         try ScheduleTimeFields(trigger.spec).encode(to: encoder)
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(trigger.name, forKey: .name)
-        try container.encodeIfPresent(trigger.title, forKey: .title)
-        try container.encode(trigger.instruction, forKey: .instruction)
+        if !trigger.isBuiltin {
+            try container.encodeIfPresent(trigger.title, forKey: .title)
+            try container.encode(trigger.instruction, forKey: .instruction)
+        }
         if trigger.paused { try container.encode(true, forKey: .paused) }
         if trigger.byAgent { try container.encode("agent", forKey: .by) }
     }

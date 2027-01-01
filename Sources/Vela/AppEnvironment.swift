@@ -218,6 +218,8 @@ final class AppEnvironment: ObservableObject {
     /// 模型用量的每日账(ADR-0071):设置「用量」页看它
     let usageDays: UsageDays
     let longTerm: LongTermMemory
+    /// 每晚的梦境(ADR-0068)
+    let dreamer: Dreamer
     /// 这段文字写盘时会不会被抹密钥改掉(附件路径发出前据此换干净链接)
     private let pathAltered: @Sendable (String) -> Bool
     let sound: any FeedbackSounding
@@ -439,7 +441,8 @@ final class AppEnvironment: ObservableObject {
         let startupRoutes = BuiltinRoutes.startup(workers: workerKinds)
         let routeLoader = RouteTableLoader(defaultTable: startupRoutes.table,
                                            userTableURL: VelaHome.url("routes.json"),
-                                           rules: startupRoutes.rules, completing: { ScheduleRoutes.completing(PluginRoutes.completing($0)) })
+                                           rules: startupRoutes.rules,
+                                           completing: { DreamRoutes.completing(ScheduleRoutes.completing(PluginRoutes.completing($0))) })
         self.routeLoader = routeLoader
         // 入口配置(triggers.json)与路由表共用一条重载队列(TriggerSources):启动时先读路由表,被采用再读入口配置;
         // hub 要拿表构造,这一次在主线程上同步读(与原先 routeLoader.reload() 同口径:监视器未开、队列空,只等读盘),
@@ -655,6 +658,10 @@ final class AppEnvironment: ObservableObject {
             calendarEnabled: { calendarParts.settings.canRead },
             desktop: desktop, backgroundScripts: makeScripts)
         main.seesImages = { [models] in models.runtime.seesImages }
+        dreamer = Dreamer.live(store: memory, longTerm: longTerm, sessions: sessions, models: models.runtime, usageDays: usageDays,
+                               feed: chatFeed, isBusy: { [weak main, taskBoard] in
+                                   main?.isRunning == true || taskBoard.allCards.contains { !$0.column.isFinished }
+                               })
         self.main = main
         // 问卡与放行卡同一条规矩(ADR-0060、ADR-0063):用户的话先到、调用后到的让路,不挂卡;语音开的轮卡挂出来时把问句念一次
         askUser.yields = { [weak main] in main?.hasUnreadUserWords ?? false }
@@ -801,7 +808,7 @@ final class AppEnvironment: ObservableObject {
             phoneCommandSource.forgetSkills()
             chatFeed.addNotice(summary)
         }
-        Task { @MainActor [agents, taskBoardStartup, hooks, plugins, eventHub] in
+        Task { @MainActor [agents, taskBoardStartup, hooks, plugins, eventHub, dreamer] in
             await triggers.startWatching()
             // hooks.json 的自动重读(ADR-0028 第 14 节):文件被外部改了不用再手动 /reload
             hooks.startWatching()
@@ -810,6 +817,7 @@ final class AppEnvironment: ObservableObject {
             // 定时节点在定时源开起来之后接(ADR-0046):上次进程收下没处理的请求,接上后接着处理
             let boundary = await eventHub.store?.startupBoundary ?? 0
             await eventHub.connect(ScheduleRequestNode(startupBoundary: boundary) { await triggers.perform($0, redelivered: $1) })
+            await eventHub.connect(DreamNode { await dreamer.run() })
             // 插件报来的事要等两类 Agent 接上了才收(设计 c.5)
             await plugins.start()
         }

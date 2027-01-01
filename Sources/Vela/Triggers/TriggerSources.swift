@@ -361,7 +361,7 @@ final class TriggerSources: @unchecked Sendable {
             notices.problem(.error("Webhook「\(webhook.title ?? webhook.name)」收不了请求:\(problem)。在设置的「Webhook 与定时」里编辑它,重新填一次密钥", area: .intake))
         }
         let schedule = schedule
-        DispatchQueue.main.async { MainActor.assumeIsolated { _ = schedule.update(config.schedules) } }
+        DispatchQueue.main.async { MainActor.assumeIsolated { _ = schedule.update(config.allSchedules) } }
         let wanted: UInt16? = config.webhooks.isEmpty ? nil : port(config)
         if wanted != listening {
             listening = wanted

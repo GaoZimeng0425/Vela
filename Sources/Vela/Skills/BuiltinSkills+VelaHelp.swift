@@ -15,7 +15,7 @@ extension BuiltinSkills {
     - 听写:按住听写热键说话,文字进当前输入框,不经过 agent。
     - 操作电脑:看屏、点击、打字、开应用、跑命令,先在设置「权限」页授权。说话时能用图钉、圈选、截图指给它看。
     - 派活:重活交给干活 Agent 后台做,任务卡与任务面板看进度、停任务。
-    - 记忆:「记住」记、「忘掉」删,设置「记忆」页能改;以前的事翻记录;要办的记待办(`todo_add`)。
+    - 记忆:「记住」记、「忘掉」删,设置「记忆」页能改;每晚的梦境会整理,`/dream` 现在做;以前的事翻记录;要办的记待办。
     - 日程:设置「日程」页打开后能看、记系统日历,找空档,发晨报。
     - 用量:设置「用量」页。
     - 定时与 Webhook:到点或外部请求叫醒主 Agent,设置「Webhook 与定时」页管。
@@ -25,7 +25,7 @@ extension BuiltinSkills {
     - 权限三档(输入框下方切):只读规划(只看、开应用、联网)、标准(要确认的动作弹审批卡)、自动放行(只有高危动作才问)。
     - 审批卡:拒绝、始终允许(同类以后都不问,设置「始终允许」页可撤)、允许(只这一次,用前台的记到这场对话结束);30 分钟不答按拒绝。
       高危每次都问,卡上没有「始终允许」:发送、删除、付款、改系统、往外传、改写远端、看不清的命令。
-    - 对话窗口的命令:`/new` `/resume` `/stop` `/compact` `/settings` `/permission` `/model` `/effort low` `/effort high` `/effort max`
+    - 对话窗口的命令:`/new` `/resume` `/stop` `/compact` `/dream` `/settings` `/permission` `/model` `/effort low` `/effort high` `/effort max`
       `/mcp` `/skills` `/tasks` `/pin` `/reload`。
 
     ## 配置在哪(都在 ~/.vela)
@@ -57,7 +57,7 @@ extension BuiltinSkills {
     定时写 at("09:00",可加 weekdays,1 = 周一;或加 date "2027-01-08",只响那一次)或 every("30m"、"2h",5 分钟到 24 小时);paused: true 是暂停。
     ```json triggers.json
     {"webhooks": [{"name": "ci", "title": "CI", "instruction": "看看构建要不要处理", "secret": "<随机串>"}],
-     "schedules": [{"name": "brief", "instruction": "整理今天的日程", "at": "09:00", "weekdays": [1, 2, 3, 4, 5]}]}
+     "schedules": [{"name": "brief", "instruction": "整理今天的日程", "at": "09:00"}]}
     ```
 
     mcp.json。本地写 command,远程写 url,二选一;可加 env(本地)、headers(远程)、startupSeconds。
@@ -96,7 +96,7 @@ extension BuiltinSkills {
     {"hooks": {"agent/turn-end": [{"command": "cat >> ~/vela-turns.log", "timeout": 5}]}}
     ```
 
-    routes.json 决定事件交给谁,整份替换默认表,没必要别建。下面等同默认表(没写的定时工具与插件几行会自动补);自己加的干活 Agent 照 desktop 补。
+    routes.json 决定事件交给谁,整份替换默认表,没必要别建。下面等同默认表(没写的定时工具、插件、梦境几行自动补);自己加的干活 Agent 照 desktop 补。
     让某个 Webhook 也直接给 desktop:desktop 的 consumes 加 "webhook.*",再加一条 webhook.名字 → desktop 的路由。
     ```json routes.json
     {"nodes":{

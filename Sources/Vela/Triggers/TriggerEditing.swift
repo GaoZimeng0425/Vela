@@ -195,6 +195,10 @@ struct ScheduleDraft: Equatable {
         let item = ScheduleTrigger(name: name.trimmingCharacters(in: .whitespacesAndNewlines), title: trimmedTitle,
                                    instruction: instruction, spec: spec ?? .every(minutes: 0))
         var config = config
+        if original == ScheduleTrigger.dreamName { // 内置的只改时刻
+            config.dream.spec = item.spec
+            return config
+        }
         if let original, let index = config.schedules.firstIndex(where: { $0.name == original }) {
             // 表单上没有的两项照文件里此刻的:暂停、谁建的
             var replaced = item

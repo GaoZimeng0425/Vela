@@ -71,9 +71,12 @@ public final class ChatFeed: ObservableObject {
         public let seq: Int?
         /// 工具行:结果带的卡(ADR-0069)
         public let card: ToolCard?
+        /// 提示行点开的文件(梦境那一篇,ADR-0068);多数提示没有
+        public let opens: URL?
 
         init(id: Int, kind: Kind, mark: InputMark?, time: Date? = nil, attachments: [ChatAttachment] = [],
-             interrupted: Bool = false, durationMs: Int64? = nil, turn: TurnSummary? = nil, seq: Int? = nil, card: ToolCard? = nil) {
+             interrupted: Bool = false, durationMs: Int64? = nil, turn: TurnSummary? = nil, seq: Int? = nil, card: ToolCard? = nil, opens: URL? = nil) {
+            self.opens = opens
             self.attachments = attachments
             self.id = id
             self.kind = kind
@@ -88,7 +91,8 @@ public final class ChatFeed: ObservableObject {
 
         /// 界面自己的行
         fileprivate init(_ local: LocalRow) {
-            self.init(id: local.id, kind: local.kind, mark: local.mark, time: local.time, attachments: local.attachments)
+            self.init(id: local.id, kind: local.kind, mark: local.mark, time: local.time, attachments: local.attachments,
+                      opens: local.opens)
         }
     }
 
@@ -132,6 +136,7 @@ public final class ChatFeed: ObservableObject {
         /// 放上来的时刻,上次进程留下的输入是它那条事件的;读不到的、还没写完的草稿为 nil
         var time: Date?
         var attachments: [ChatAttachment] = []
+        var opens: URL?
     }
 
     private var local: [LocalRow] = []
@@ -211,9 +216,9 @@ public final class ChatFeed: ObservableObject {
     private static func date(_ milliseconds: Int64) -> Date { Date(timeIntervalSince1970: Double(milliseconds) / 1000) }
 
     private func addLocal(_ kind: Kind, mark: InputMark? = nil, key: String? = nil, time: Date? = nil,
-                          attachments: [InputAttachment] = []) {
+                          attachments: [InputAttachment] = [], opens: URL? = nil) {
         local.append(LocalRow(id: nextLocalID, kind: kind, mark: mark, anchor: board.rows.last?.id, key: key, time: time,
-                              attachments: attachments.map { ChatAttachment(file: $0, image: nil) }))
+                              attachments: attachments.map { ChatAttachment(file: $0, image: nil) }, opens: opens))
         nextLocalID -= 1
         render()
     }
@@ -358,8 +363,9 @@ public final class ChatFeed: ObservableObject {
     // MARK: - 界面自己的行
 
     /// 外部提示行(如文字消息没发出去)
-    public func addNotice(_ text: String) {
-        addLocal(.notice(text))
+    /// `opens`:点这一行打开的文件
+    public func addNotice(_ text: String, opens: URL? = nil) {
+        addLocal(.notice(text), opens: opens)
     }
 
     /// 没进主 Agent 就被丢弃的输入(如上次进程留下、没来得及跑的事件):人说的原话上屏、事件出来源标签,都标「未处理」。

@@ -102,15 +102,15 @@ private struct TriggerSettingsForm: View {
                                 edit: { editor = .schedule(schedule) },
                                 remove: { removal = Removal(list: .schedules, name: schedule.name, title: schedule.title ?? schedule.name) })
                 }
-                if model.config.schedules.isEmpty {
-                    Text("还没有定时项。添加后,到点就发一件事给主 Agent。")
-                        .foregroundStyle(SurfaceColors.secondaryText)
-                }
+                ScheduleRow(schedule: model.config.dream, history: model.history[ScheduleTrigger.dreamName], canTogglePause: model.canTogglePause,
+                            togglePause: { togglePause(of: model.config.dream) },
+                            edit: { editor = .schedule(model.config.dream) }, remove: nil)
                 Button("添加定时…") { editor = .schedule(nil) }
             } header: {
                 Text("定时")
             } footer: {
-                SectionFooter("时刻按本机时区;到点的事件默认先交给主 Agent。错过了 6 小时之内只补最近的一次,超过的不补。")
+                SectionFooter("时刻按本机时区;到点的事件默认先交给主 Agent。错过了 6 小时之内只补最近的一次,超过的不补。"
+                    + "梦境是内置的:不经主 Agent,漏了几天就补几天,不能删。")
             }
 
             if !model.problems.isEmpty {
@@ -184,6 +184,7 @@ extension TriggerSettingsForm {
         let (name, paused) = (schedule.name, !schedule.paused)
         save { current in
             var config = current
+            if name == ScheduleTrigger.dreamName { config.dream.paused = paused }
             if let index = config.schedules.firstIndex(where: { $0.name == name }) { config.schedules[index].paused = paused }
             return config
         }
@@ -225,7 +226,8 @@ private struct ScheduleRow: View {
     let canTogglePause: Bool
     let togglePause: () -> Void
     let edit: () -> Void
-    let remove: () -> Void
+    /// 内置的不能删
+    let remove: (() -> Void)?
 
     var body: some View {
         // 「下次」「已结束」按此刻算:每个整分钟走一下。起点固定,页面重绘不会把它重置
@@ -236,7 +238,7 @@ private struct ScheduleRow: View {
 
     private func row(now: Date) -> some View {
         // 状态行:Vela 动过的标出来(看这页的就是用户,自己写的不标)、下次 / 已暂停 / 已结束、上次
-        let status = ((schedule.byAgent ? [ScheduleStatus.author(schedule)] : [])
+        let status = ((schedule.byAgent || schedule.isBuiltin ? [ScheduleStatus.author(schedule)] : [])
             + ScheduleStatus.parts(schedule, history: history, now: now, calendar: .current)).joined(separator: " · ")
         // 一次性的完了,暂停与继续都没有意义
         let finished = ScheduleStatus.isFinished(schedule, history: history, now: now, calendar: .current)

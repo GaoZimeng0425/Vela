@@ -4,7 +4,7 @@ import Foundation
 enum ScheduleStatus {
     /// 只是给用户看的记号,不是安全边界
     static func author(_ item: ScheduleTrigger) -> String {
-        item.byAgent ? "Vela 建的或改过" : "用户写的"
+        item.isBuiltin ? "内置的,只能改时刻、暂停" : item.byAgent ? "Vela 建的或改过" : "用户写的"
     }
 
     /// 一次性的已经完了:处理过(发出或错过作罢),或时刻过了

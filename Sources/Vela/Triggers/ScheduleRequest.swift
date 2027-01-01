@@ -146,6 +146,7 @@ enum ScheduleChange {
     /// 改动可能已经写进去了,认得出是同一件就当成功
     static func apply(_ request: ScheduleRequest, to config: TriggerConfig, now: Date, calendar: Calendar,
                       redelivered: Bool, history: [String: ScheduleHistory] = [:]) -> Result<TriggerConfig?, ScheduleRefusal> {
+        if request.name == ScheduleTrigger.dreamName { return applyToDream(request, config: config, redelivered: redelivered) }
         let index = config.schedules.firstIndex { $0.name == request.name }
         let over = { (spec: ScheduleSpec) in spec.nextSlot(after: now, calendar: calendar) == nil }
         let passed = "那个时刻已经过了"
@@ -191,6 +192,23 @@ enum ScheduleChange {
         }
         if item == old { return redelivered ? .success(nil) : refuse(unchanged) }
         updated.schedules[index] = item
+        return .success(updated)
+    }
+
+    /// 内置的梦境:只能改时刻、暂停(ADR-0068 第 6 条)
+    private static func applyToDream(_ request: ScheduleRequest, config: TriggerConfig, redelivered: Bool) -> Result<TriggerConfig?, ScheduleRefusal> {
+        var updated = config
+        switch request {
+        case .create: return refuse("「dream」是内置的梦境的名字,换一个")
+        case .delete: return refuse("梦境是内置的,不能删;不想要就暂停它")
+        case .setPaused(_, let paused): updated.dream.paused = paused
+        case .update(_, let title, let instruction, let spec, _):
+            guard title == nil, instruction == nil, case .daily(_, _, let weekdays)? = spec, weekdays.isEmpty, let spec else {
+                return refuse("梦境每天做一次,只能改几点做")
+            }
+            updated.dream.spec = spec
+        }
+        if updated == config { return redelivered ? .success(nil) : refuse("和现在一样,没有改动") }
         return .success(updated)
     }
 

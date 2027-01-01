@@ -56,6 +56,8 @@ public struct UsageRow: Codable, Sendable, Equatable {
         case summary
         /// 看屏幕、看图。会话记录里没有,发请求时记
         case vision
+        /// 梦境(ADR-0068),也是发请求时记
+        case dream
     }
 
     /// 本地日期,yyyy-MM-dd

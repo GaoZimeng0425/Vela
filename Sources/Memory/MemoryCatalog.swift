@@ -74,9 +74,11 @@ public struct MemoryCandidates: Sendable, Equatable {
 }
 
 extension MemoryStore {
-    /// 现画一份记忆目录
+    /// 现画一份记忆目录。每天一篇不进目录(按日期就找得到);笔记在头一次梦境读过之后也不进,免得与长期记忆两处说法打架
     public func catalog(limit: Int = MemoryCatalog.defaultLimit) -> MemoryCatalog {
-        MemoryCatalog(entries(), limit: limit)
+        let all = entries()
+        let dreamt = all.contains { $0.kind == .day }
+        return MemoryCatalog(all.filter { $0.kind != .day && !(dreamt && $0.kind == .note) }, limit: limit)
     }
 
     /// 时间范围内的候选清单

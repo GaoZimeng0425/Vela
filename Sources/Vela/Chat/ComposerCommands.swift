@@ -5,7 +5,7 @@ import SwiftUI
 
 /// 输入框 `/` 弹窗里的命令。执行在 ComposerMenuModel(经 ComposerCommandActions 接到各处)
 enum ComposerCommand: Equatable, Sendable {
-    case new, stop, compact, settings, permission, model
+    case new, stop, compact, dream, settings, permission, model
     /// 思考强度的一档(low / high / max)
     case effort(String)
     case mcp, skills, tasks, pin, reload
@@ -18,6 +18,7 @@ enum ComposerCommand: Equatable, Sendable {
         case .new: "new"
         case .stop: "stop"
         case .compact: "compact"
+        case .dream: "dream"
         case .settings: "settings"
         case .permission: "permission"
         case .model: "model"
@@ -36,6 +37,7 @@ enum ComposerCommand: Equatable, Sendable {
         case .new: "重新开始对话:当前这场归档,另起一场"
         case .stop: "停止这一轮(同 Esc)"
         case .compact: "压缩上下文"
+        case .dream: "马上整理一次记忆(平时每晚自动做)"
         case .settings: "打开设置"
         case .permission: "切换权限档"
         case .model: "打开设置的「模型」页"
@@ -64,11 +66,13 @@ enum ComposerCommands {
     /// 弹窗里的命令候选,按表的次序。`compactAvailable`、`reloadAvailable`、`permissionAvailable` 为假时
     /// 不列 /compact、/reload、/permission(还没接线);`currentEffort` 那一档标为当前
     static func suggestions(currentEffort: String, compactAvailable: Bool, reloadAvailable: Bool = false,
-                            permissionAvailable: Bool = true, resumeAvailable: Bool = false) -> [ComposerSuggestion] {
+                            permissionAvailable: Bool = true, resumeAvailable: Bool = false,
+                            dreamAvailable: Bool = false) -> [ComposerSuggestion] {
         var commands: [ComposerCommand] = [.new]
         if resumeAvailable { commands.append(.resume) } // 紧跟 /new(重新开始与切回是一对)
         commands.append(.stop)
         if compactAvailable { commands.append(.compact) }
+        if dreamAvailable { commands.append(.dream) }
         commands.append(.settings)
         if permissionAvailable { commands.append(.permission) }
         commands.append(.model)
@@ -130,6 +134,7 @@ protocol ComposerCommandTarget: AnyObject {
     func interruptAll()
     func toggleTaskPanel()
     func compactConversation() async
+    func dreamNow()
     func reloadConfiguration() async -> String
     func addChatNotice(_ text: String)
     func openSettings(at page: SettingsPage?)
@@ -148,6 +153,7 @@ extension ComposerCommandActions {
             startOver: { [weak target] in target?.startOverAgent() },
             stop: { [weak target] in target?.interruptAll() },
             compact: { [weak target] in Task { @MainActor in await target?.compactConversation() } },
+            dream: { [weak target] in target?.dreamNow() },
             toggleTaskPanel: { [weak target] in target?.toggleTaskPanel() },
             reload: { [weak target] in await target?.reloadConfiguration() ?? "" },
             showNotice: { [weak target] text in target?.addChatNotice(text) },
@@ -168,6 +174,11 @@ extension AppEnvironment: ComposerCommandTarget {
     /// /compact:主 Agent 的账手动压一次(AgentCommands.compact,在跑时提示先停止)
     func compactConversation() async {
         await commands.compact()
+    }
+
+    /// /dream:马上整理一次记忆(ADR-0068)
+    func dreamNow() {
+        Task { await dreamer.run(asked: true) }
     }
 
     func addChatNotice(_ text: String) {

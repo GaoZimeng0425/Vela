@@ -65,7 +65,7 @@ extension AgentProfile {
 
     /// 内建的主 Agent(ADR-0024 4.1 第 2 条、ADR-0037):与干活 Agent 同一种配置,`~/.vela/agents/main.json` 同名覆盖——
     /// 写了的字段换掉,没写的沿用这里。工具是组装根给它的那一套:与电脑操作干活 Agent 同一套执行工具,外加派活、停止任务、
-    /// 翻记录、记下来、取 skill 正文;`toolNames` 为 nil = 都给。屏幕按需看、第一次动它时才占(长期对话里大多数轮用不着屏幕)。
+    /// 翻记录、改长期记忆、取 skill 正文;`toolNames` 为 nil = 都给。屏幕按需看、第一次动它时才占(长期对话里大多数轮用不着屏幕)。
     /// 默认不整篇引用 skill、不挂 MCP server:要用就在配置里写上
     public static let main = AgentProfile(
         id: mainID,
