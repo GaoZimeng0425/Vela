@@ -1,6 +1,4 @@
 import AgentCore
-import AppKit
-import Combine
 import Session
 import StatusSurface
 import SwiftUI
@@ -114,61 +112,6 @@ struct TurnUsageDetailCard: View {
 
     /// 说明那一列的宽:四行的说明(「上下文」三个字)都放得下,值才对得齐
     private static let labelWidth: CGFloat = 40
-}
-
-/// 明细浮在哪:盖在消息列表之上,浮在那一粒下面、左缘对齐;下面放不下(快到输入卡片了)就翻到那一粒上面。
-/// 点别处、Esc、窗口不再是 key 时收起;那一粒不在了(换了一场对话、行没了)也收起
-struct TurnUsageDetailLayer: View {
-    let anchor: Anchor<CGRect>?
-    /// 输入卡片在窗口里的位置:明细不压到它上面
-    let inputCard: Anchor<CGRect>?
-    let rows: [TurnUsageText.Row]
-    let detail: TurnUsageDetail
-
-    @State private var keys = SelectorMenuKeys()
-    @State private var cardHeight: CGFloat = 0
-
-    var body: some View {
-        // 读一下开合:它一变这一层跟着重算,下面盯着它的 onChange 才换得到按键监视器
-        let open = detail.openID
-        GeometryReader { proxy in
-            ZStack(alignment: .topLeading) {
-                // 接「点别处」的那一层只铺到输入卡片的上沿:点输入框照常挪光标、打字,不被这一下吃掉
-                if open != nil, anchor != nil {
-                    let inputTop = inputCard.map { proxy[$0].minY } ?? proxy.size.height
-                    Color.clear.frame(maxWidth: .infinity).frame(height: max(0, inputTop)).contentShape(Rectangle())
-                        .onTapGesture { detail.close() }
-                }
-                if open != nil, let anchor {
-                    let frame = proxy[anchor]
-                    let inputTop = inputCard.map { proxy[$0].minY } ?? proxy.size.height
-                    let below = frame.maxY + ComposerPopup.gap
-                    let card = TurnUsageDetailCard(rows: rows)
-                        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { cardHeight = $0 }
-                    if below + cardHeight <= inputTop {
-                        card.padding(.leading, frame.minX).padding(.top, below)
-                    } else {
-                        card.padding(.leading, frame.minX).padding(.top, max(0, frame.minY - ComposerPopup.gap - cardHeight))
-                    }
-                }
-            }
-        }
-        .onChange(of: detail.openID) { _, id in
-            // 开着时只接管 Esc(收起明细);别的键回 false 照常放行,输入框里的回车、上下键不受影响
-            if id != nil {
-                keys.install { action in
-                    guard action == .close else { return false }
-                    detail.close()
-                    return true
-                }
-            } else {
-                keys.remove()
-            }
-        }
-        .onChange(of: anchor == nil) { _, gone in if gone { detail.close() } }
-        .onDisappear { keys.remove() }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in detail.close() }
-    }
 }
 
 /// 点开着的那一粒在窗口里的位置:明细浮层按它定位
