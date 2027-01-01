@@ -133,6 +133,8 @@ final class AppEnvironment: ObservableObject {
     let pluginSettings: PluginSettingsModel
     /// 设置「模型」页的数据(ADR-0041)
     let modelSettings: ModelSettingsModel
+    /// Coding Plan 的额度:顶栏显示,用完与恢复时提醒
+    private let planQuota: PlanQuotaMonitor
     /// 待办到点提醒(ADR-0054):开关在「通用」页;通知上的按钮直接改待办账
     let todoReminders: TodoReminderCoordinator
     /// 待办交接的协调器(ADR-0056 第 10 条):看板的卡完成 / 失败 / 停止 → 待办自动勾掉或标「没办成」
@@ -154,7 +156,8 @@ final class AppEnvironment: ObservableObject {
             speak: { [speech] text in Task { await speech.speak(text) } }, // 「朗读这条」(ADR-0059 第三批)
             fork: { [commands] seq in Task { await commands.fork(afterReply: seq) } }, // 「从这里另开一条对话」(第四批)
             todoCapsule: todoCapsule, scheduleCapsule: scheduleCapsule,
-            usageToday: UsageTodayOffer(open: { Self.settingsOpener.open(at: .usage) }, rows: { [weak self] in await self?.recountUsage() ?? [] })
+            usageToday: UsageTodayOffer(open: { Self.settingsOpener.open(at: .usage) }, rows: { [weak self] in await self?.recountUsage() ?? [] }),
+            planQuota: planQuota
         ) { [weak self] text, attachments, pointed in
             self?.sendTyped(text, attachments: attachments, pointed: pointed)
         }
@@ -679,11 +682,14 @@ final class AppEnvironment: ObservableObject {
         // 问卡与放行卡同一条规矩(ADR-0060、ADR-0063):用户的话先到、调用后到的让路,不挂卡;语音开的轮卡挂出来时把问句念一次
         askUser.yields = { [weak main] in main?.hasUnreadUserWords ?? false }
         questions.onPending = { [weak main] in main?.questionAsked($0) }
+        let planQuota = PlanQuotaMonitor.live(models: models) { [statusArbiter] in statusArbiter.inform($0) }
+        self.planQuota = planQuota
         // 设置页存下就换上:下一次请求用新的客户端,在途的用旧的跑完
         modelSettings = models.settings(announce: { notice.announce(.error($0, area: .node)) },
                                         changed: { [weak chatFeed, composerModel] runtime in
                                             chatFeed?.setContextWindow(runtime.contextWindow)
                                             composerModel.update(runtime.config)
+                                            Task { await planQuota.refresh() }
                                         })
         composerModel.update(models.runtime.config)
         composerModel.pickModel = { [modelSettings] ref in
@@ -875,6 +881,7 @@ final class AppEnvironment: ObservableObject {
         main.onTypedTurnChanged = { [weak self] in self?.chatMini.refresh() }
         main.onTurnEnded { [weak self] in
             runNotice.turnEnded($0)
+            Task { await planQuota.refresh() }
             self?.chatMini.turnEnded($0)
         }
         main.onTurnCutShort = { [weak self] in
@@ -896,6 +903,7 @@ final class AppEnvironment: ObservableObject {
             }
         }
         permissions.startPatrol(every: .seconds(5))
+        planQuota.start()
         Task { [permissions] in await permissions.refresh() }
         refreshHotkeyLabels()
         // 对话窗口热键:按下即开 / 关(不走按住判定;ADR-0021)

@@ -38,6 +38,8 @@ struct ChatView: View {
     var scheduleCapsule: ScheduleCapsuleOffer?
     /// 右上角的今日用量(组装根接线,不给就不出)
     var usageToday: UsageTodayOffer?
+    /// 今日用量左边的 Coding Plan 额度(组装根接线,不给就不出)
+    var planQuota: PlanQuotaMonitor?
 
     /// 各轮的过程展开还是收起:只记用户点过的;没点过的按默认——跑完的收起,还在跑或没有最终回复的摊开
     @State var historyOverrides: [Int: Bool] = [:]
@@ -118,6 +120,7 @@ struct ChatView: View {
             // 占满中间剩下的宽:它按这个宽挑写法,挤不下就不出
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
+                if let planQuota { PlanQuotaLabel(monitor: planQuota).layoutPriority(2) } // 挤的时候先让今日用量退
                 if let usageToday { UsageTodayButton(offer: usageToday).layoutPriority(1) }
             }
             pinButton

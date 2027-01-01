@@ -34,6 +34,14 @@ protocol ReminderCenter: Sendable {
     func post(_ reminder: Reminder) async
 }
 
+extension ReminderCenter {
+    /// 现在能不能发;还没问过用户就先问
+    func isAllowed() async -> Bool {
+        let access = await authorization()
+        return await (access == .notDetermined ? requestAuthorization() : access) == .authorized
+    }
+}
+
 /// `UNUserNotificationCenter` 的实现。每次调用现取中心,自己不留状态
 final class SystemReminderCenter: ReminderCenter {
     func requestAuthorization() async -> ReminderAuthorization {
@@ -124,9 +132,9 @@ enum ReminderDelivery {
     static func install() {
         let delegate = ReminderDelegate()
         delegate.onOpen = { identifier in
-            // 只认待办的提醒、晨报与一轮收尾的通知:点开回到对话窗口,不替用户填话、不开一轮
+            // 只认待办的提醒、晨报、一轮收尾与套餐额度的通知:点开回到对话窗口,不替用户填话、不开一轮
             guard TodoReminderPlanner.itemID(from: identifier) != nil || identifier.hasPrefix(MorningBrief.prefix)
-                || identifier.hasPrefix(RunNotice.prefix) else { return }
+                || identifier.hasPrefix(RunNotice.prefix) || identifier.hasPrefix(PlanQuotaMonitor.prefix) else { return }
             AppEnvironment.shared.chatWindow.show()
         }
         delegate.onAction = { action, identifier in

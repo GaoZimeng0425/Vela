@@ -65,6 +65,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     private let todoCapsule: TodoCapsuleOffer?
     private let scheduleCapsule: ScheduleCapsuleOffer?
     private let usageToday: UsageTodayOffer?
+    private let planQuota: PlanQuotaMonitor?
 
     init(feed: ChatFeed, voice: ChatVoiceInput, clocks: TurnClockMonitor? = nil, permissions: PermissionOptions? = nil,
          taskActions: ChatTaskActions = .inert, pinDefaults: UserDefaults = .standard,
@@ -75,6 +76,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
          speak: (@MainActor (String) -> Void)? = nil,
          fork: (@MainActor (Int) -> Void)? = nil,
          todoCapsule: TodoCapsuleOffer? = nil, scheduleCapsule: ScheduleCapsuleOffer? = nil, usageToday: UsageTodayOffer? = nil,
+         planQuota: PlanQuotaMonitor? = nil,
          onSend: @escaping (String, [InputAttachment], DraftPointingBatch?) -> Void) {
         self.attachmentImage = attachmentImage
         self.feed = feed
@@ -92,6 +94,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         self.todoCapsule = todoCapsule
         self.scheduleCapsule = scheduleCapsule
         self.usageToday = usageToday
+        self.planQuota = planQuota
         self.composerMenu = ComposerMenuModel(actions: commands)
         let viewer = ImageViewerCenter()
         self.viewer = viewer
@@ -397,7 +400,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
                                taskActions: taskActions, messageActions: messageActions, permissions: permissions,
                                composerMenu: composerMenu, modelInfo: modelInfo, clocks: clocks,
                                attachmentImage: attachmentImage, gallery: gallery, todoCapsule: todoCapsule,
-                               scheduleCapsule: scheduleCapsule, usageToday: usageToday)
+                               scheduleCapsule: scheduleCapsule, usageToday: usageToday, planQuota: planQuota)
         let host = ChatHostingView(rootView: CardWindowRoot(in: window, minSize: NSSize(width: 360, height: 392)) { content })
         host.drop = AttachmentDrop(input: input)
         window.contentView = host

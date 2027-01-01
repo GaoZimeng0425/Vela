@@ -68,9 +68,7 @@ final class RunNotice {
         let reminder = Reminder(identifier: Self.prefix + UUID().uuidString, title: title, subtitle: subtitle, body: body,
                                 category: "", fireAt: nil)
         return Task { [center, sayOnPanel] in
-            var access = await center.authorization()
-            if access == .notDetermined { access = await center.requestAuthorization() }
-            if access == .authorized {
+            if await center.isAllowed() {
                 await center.post(reminder)
             } else {
                 let line = "\(title):\(body)"
