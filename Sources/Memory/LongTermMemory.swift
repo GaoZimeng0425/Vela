@@ -59,9 +59,14 @@ public struct LongTermDraft: Sendable, Equatable {
         return found
     }
 
-    /// 这个文件里的各条(「- 」开头的行)
+    /// 这个文件里的各条:空行与「#」标题之外的行(用户手写的可能没带「- 」)
     public func entries(of file: LongTermFile) -> [String] {
-        lines(of: file).filter { $0.hasPrefix("- ") }
+        lines(of: file).filter(Self.isEntry)
+    }
+
+    private static func isEntry(_ line: String) -> Bool {
+        let text = line.trimmingCharacters(in: .whitespaces)
+        return !text.isEmpty && !text.hasPrefix("#")
     }
 
     private func lines(of file: LongTermFile) -> [String] {
@@ -70,11 +75,11 @@ public struct LongTermDraft: Sendable, Equatable {
 
     /// 含这几个字的那一条:整条对上的优先;一条都没有、或不止一条,都不猜
     private func locate(_ needle: String, in file: LongTermFile) throws -> (Int, String) {
-        let wanted = Self.undated(MemoryMarkdown.flat(needle))
+        let wanted = Self.plain(MemoryMarkdown.flat(needle))
         guard !wanted.isEmpty else { throw LongTermRejected(description: "没写要动哪一行") }
-        let all = lines(of: file).enumerated().filter { $0.element.hasPrefix("- ") }
-        let exact = all.filter { Self.undated($0.element) == wanted }
-        let found = exact.isEmpty ? all.filter { $0.element.contains(wanted) } : exact
+        let all = lines(of: file).enumerated().filter { Self.isEntry($0.element) }
+        let exact = all.filter { Self.plain($0.element) == wanted }
+        let found = exact.isEmpty ? all.filter { Self.plain($0.element).contains(wanted) } : exact
         guard let only = found.first else { throw LongTermRejected(description: "\(file.rawValue) 里没有哪一行含「\(wanted.prefix(40))」") }
         guard found.count == 1 else {
             throw LongTermRejected(description: "\(file.rawValue) 里有 \(found.count) 行都含「\(wanted.prefix(40))」,把那一行写全")
@@ -96,6 +101,11 @@ public struct LongTermDraft: Sendable, Equatable {
         guard content.count >= 4 else { throw LongTermRejected(description: "太短,写成以后单独看也看得懂、能照着做的一句话") }
         guard SecretRedactor.redact(content) == content else { throw LongTermRejected(description: "这句话里有密钥,不能记") }
         return content
+    }
+
+    /// 认行用的:模型看到的那份没有尖括号(`render`),照抄回来要对得上
+    private static func plain(_ line: String) -> String {
+        undated(line).filter { $0 != "<" && $0 != ">" }
     }
 
     /// 去掉行首的「- 」与行尾的日期
