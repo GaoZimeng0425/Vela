@@ -153,9 +153,11 @@ final class AppEnvironment: ObservableObject {
             nextOwner: { [weak self] in self?.agents.pins.nextOwner() ?? 0 },
             speak: { [speech] text in Task { await speech.speak(text) } }, // 「朗读这条」(ADR-0059 第三批)
             fork: { [commands] seq in Task { await commands.fork(afterReply: seq) } }, // 「从这里另开一条对话」(第四批)
-            todoCapsule: todoCapsule) { [weak self] text, attachments, pointed in
-                self?.sendTyped(text, attachments: attachments, pointed: pointed)
-            }
+            todoCapsule: todoCapsule,
+            usageToday: UsageTodayOffer(open: { Self.settingsOpener.open(at: .usage) }, rows: { [weak self] in await self?.recountUsage() ?? [] })
+        ) { [weak self] text, attachments, pointed in
+            self?.sendTyped(text, attachments: attachments, pointed: pointed)
+        }
         // 胶囊的摆法(ADR-0049 第二轮真机反馈):窗口收起前所在屏的底部中央,离屏底与状态浮窗同距
         controller.capsulePlacer = { [pointingSurface] visible in
             pointingSurface.layoutCapsule(bottomCenterIn: visible, margin: ChatWindowController.capsuleBottomMargin)

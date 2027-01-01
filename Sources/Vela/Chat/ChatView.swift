@@ -34,6 +34,8 @@ struct ChatView: View {
     var gallery: AttachmentGallery?
     /// 输入卡片上方的待办胶囊(2026-12-31 真机反馈;组装根接线,不给就不出):没做完的待办有几条、点一下开关待办面板
     var todoCapsule: TodoCapsuleOffer?
+    /// 右上角的今日用量(组装根接线,不给就不出)
+    var usageToday: UsageTodayOffer?
 
     /// 各轮的过程展开还是收起:只记用户点过的;没点过的按默认——跑完的收起,还在跑或没有最终回复的摊开
     @State var historyOverrides: [Int: Bool] = [:]
@@ -109,9 +111,14 @@ struct ChatView: View {
     private var header: some View {
         HStack(spacing: DesignTokens.Spacing.md) {
             if let usage = feed.contextUsage { ContextGauge(usage: usage) }
-            Spacer(minLength: 0)
+            // 占满中间剩下的宽:它按这个宽挑写法,挤不下就不出
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                if let usageToday { UsageTodayButton(offer: usageToday).layoutPriority(1) }
+            }
             pinButton
         }
+        .modifier(UsageTodayRefresh(offer: usageToday, feed: feed))
         .padding(.leading, CardWindowKeys.contentLeading) // 左上角是系统的关闭键
         .padding(.trailing, 20)
         // 这一行的竖向中线对齐系统的关闭键
@@ -377,7 +384,7 @@ struct ChatView: View {
     }
 
     /// 图标按钮(置顶)的点击区(DESIGN.md「图标按钮」:28pt)
-    private static let iconButtonHit: CGFloat = 28
+    static let iconButtonHit: CGFloat = 28
 
     /// 轮与轮之间隔开多少;一轮里面,消息与消息隔开多少。都要比一条回复里段与段的空(16)大,才看得出是两条消息
     private static let listSpacing = DesignTokens.Spacing.xxl + DesignTokens.Spacing.lg

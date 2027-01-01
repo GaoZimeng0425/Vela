@@ -62,6 +62,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
     let clocks: TurnClockMonitor
     /// 输入卡片上方的待办胶囊(组装根接线);nil = 不出
     private let todoCapsule: TodoCapsuleOffer?
+    private let usageToday: UsageTodayOffer?
 
     init(feed: ChatFeed, voice: ChatVoiceInput, clocks: TurnClockMonitor? = nil, permissions: PermissionOptions? = nil,
          taskActions: ChatTaskActions = .inert, pinDefaults: UserDefaults = .standard,
@@ -71,7 +72,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
          pointing: PointingController? = nil, nextOwner: @escaping @MainActor () -> UInt64 = { 0 },
          speak: (@MainActor (String) -> Void)? = nil,
          fork: (@MainActor (Int) -> Void)? = nil,
-         todoCapsule: TodoCapsuleOffer? = nil,
+         todoCapsule: TodoCapsuleOffer? = nil, usageToday: UsageTodayOffer? = nil,
          onSend: @escaping (String, [InputAttachment], DraftPointingBatch?) -> Void) {
         self.attachmentImage = attachmentImage
         self.feed = feed
@@ -87,6 +88,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         self.speak = speak
         self.fork = fork
         self.todoCapsule = todoCapsule
+        self.usageToday = usageToday
         self.composerMenu = ComposerMenuModel(actions: commands)
         let viewer = ImageViewerCenter()
         self.viewer = viewer
@@ -363,7 +365,7 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         let content = ChatView(feed: feed, input: input, pin: pin, voice: voice, onSend: onSend,
                                taskActions: taskActions, messageActions: messageActions, permissions: permissions,
                                composerMenu: composerMenu, modelInfo: modelInfo, clocks: clocks,
-                               attachmentImage: attachmentImage, gallery: gallery, todoCapsule: todoCapsule)
+                               attachmentImage: attachmentImage, gallery: gallery, todoCapsule: todoCapsule, usageToday: usageToday)
         let host = ChatHostingView(rootView: CardWindowRoot(in: window, minSize: NSSize(width: 360, height: 392)) { content })
         host.drop = AttachmentDrop(input: input)
         window.contentView = host
