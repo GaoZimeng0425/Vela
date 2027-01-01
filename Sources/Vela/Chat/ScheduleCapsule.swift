@@ -36,9 +36,9 @@ final class ScheduleCapsuleOffer {
         if latest.isEmpty { isOpen = false }
     }
 
-    /// 已结束的一次性项不列(设置页里还在);最先响的在前,暂停的在最后
+    /// 建的与内置的梦境都列,已结束的一次性项不列(设置页里还在);最先响的在前,暂停的在最后
     static func entries(_ snapshot: ScheduleSnapshot, now: Date, calendar: Calendar) -> [Entry] {
-        snapshot.load.config.schedules
+        snapshot.load.config.allSchedules
             .filter { !ScheduleStatus.isFinished($0, history: snapshot.history[$0.name], now: now, calendar: calendar) }
             .map { item in (item, item.paused ? .distantFuture : item.spec.nextSlot(after: now, calendar: calendar) ?? .distantFuture) }
             .sorted { $0.1 < $1.1 }

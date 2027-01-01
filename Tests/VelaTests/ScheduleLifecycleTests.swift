@@ -92,9 +92,9 @@ struct ScheduleLifecycleTests {
         let offer = ScheduleCapsuleOffer(snapshot: { ScheduleSnapshot(load: load, history: rig.source.history) }, manage: {})
         rig.source.onEvaluated = { offer.refresh(now: rig.now, calendar: calendar) }
         await run(rig, items, at: date(26, 8))
-        #expect(offer.entries.map(\.id) == ["once", "daily", "paused"])
+        #expect(offer.entries.map(\.id) == ["once", "daily", "dream", "paused"])
         await run(rig, items, at: date(26, 9))
-        #expect(offer.entries.map(\.id) == ["daily", "paused"])
+        #expect(offer.entries.map(\.id) == ["daily", "dream", "paused"])
     }
 
     @Test("错过超过 6 小时的一次性项:不补,记着没响过,状态与响过的分得开")
