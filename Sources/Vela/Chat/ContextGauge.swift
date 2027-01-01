@@ -48,8 +48,9 @@ struct ContextGauge: View {
 }
 
 /// 容量条:一条胶囊形的槽,填到当前值的位置。语义与读屏由系统的 Gauge 给,这里只画样子
-private struct CapacityBarStyle: GaugeStyle {
-    private static let width: CGFloat = 56
+struct CapacityBarStyle: GaugeStyle {
+    /// 顶栏上是 56;明细里与那一行同宽
+    var width: CGFloat = 56
     private static let height: CGFloat = 4
     /// 有占用但很少时填充至少这么宽,看得见
     private static let minimumFill: CGFloat = 4
@@ -57,12 +58,12 @@ private struct CapacityBarStyle: GaugeStyle {
     func makeBody(configuration: Configuration) -> some View {
         Capsule()
             .fill(SurfaceColors.fillActive)
-            .frame(width: Self.width, height: Self.height)
+            .frame(width: width, height: Self.height)
             .overlay(alignment: .leading) {
                 if configuration.value > 0 {
                     Capsule()
                         .fill(SurfaceColors.secondaryText)
-                        .frame(width: max(Self.minimumFill, Self.width * configuration.value))
+                        .frame(width: max(Self.minimumFill, width * configuration.value))
                 }
             }
     }

@@ -12,7 +12,7 @@ struct PlanQuotaTests {
         }
     }
 
-    @Test("旧版套餐只有 5 小时一个窗口;联网工具的月额度不混进来(2027-01-01 真实返回的样子)")
+    @Test("旧版套餐只有 5 小时一个窗口;联网工具的月额度另算(2027-01-01 真实返回的样子)")
     func legacyPlan() async throws {
         let quota = try await fetch("""
         {"code":200,"msg":"操作成功","success":true,"data":{"level":"pro","limits":[
@@ -21,7 +21,7 @@ struct PlanQuotaTests {
         """)
         #expect(quota == PlanQuota(windows: [
             .init(span: .fiveHours, usedPercent: 50, resetsAt: Date(timeIntervalSince1970: 1_798_790_424)),
-        ]))
+        ], tools: .init(used: 334, limit: 1_000, resetsAt: Date(timeIntervalSince1970: 1_801_101_113.981)), level: "pro"))
     }
 
     @Test("积分套餐有两个窗口;还没开始用的没有重置时间")

@@ -63,6 +63,8 @@ struct ChatView: View {
     @State private var selectorMenu = SelectorMenuState()
     /// 点开着哪一条回复的本轮用量明细(ADR-0059 第二批b);明细浮层挂在这一层(见 usageDetailLayer)
     @State private var usageDetail = TurnUsageDetail()
+    /// 顶栏那粒套餐额度的明细开没开
+    @State private var quotaDetailOpen = false
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -79,6 +81,7 @@ struct ChatView: View {
                 }
         }
         .environment(\.attachmentGallery, gallery)
+        .modifier(PlanQuotaDetailHookup(monitor: planQuota, isOpen: $quotaDetailOpen))
         .modifier(ComposerSelectorHookup(menu: $selectorMenu, permissions: permissions, modelInfo: modelInfo, input: input))
         .modifier(ComposerMenuHookup(model: composerMenu, permissionMenuOpen: permissions.map { _ in $selectorMenu.open.isOpen(.permission) }))
         .modifier(ComposerCoverHookup(approvals: taskActions.approvals, questions: taskActions.questions, tasks: feed.tasks, voice: voice,
@@ -118,7 +121,7 @@ struct ChatView: View {
             // 占满中间剩下的宽:它按这个宽挑写法,挤不下就不出
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
-                if let planQuota { PlanQuotaLabel(monitor: planQuota).layoutPriority(2) } // 挤的时候先让今日用量退
+                if let planQuota { PlanQuotaButton(monitor: planQuota, isOpen: $quotaDetailOpen).layoutPriority(2) } // 挤的时候先让今日用量退
                 if let usageToday { UsageTodayButton(offer: usageToday).layoutPriority(1) }
             }
             pinButton
@@ -268,8 +271,9 @@ struct ChatView: View {
     @ViewBuilder
     private func usageDetailLayer(_ anchor: Anchor<CGRect>?, inputCard: Anchor<CGRect>?) -> some View {
         if let anchor, let id = usageDetail.openID, let summary = feed.messages.first(where: { $0.id == id })?.turn {
-            TurnUsageDetailLayer(anchor: anchor, inputCard: inputCard, rows: TurnUsageText.detail(summary, contextWindow: feed.contextWindow),
-                                 detail: usageDetail)
+            ChatDetailLayer(anchor: anchor, inputCard: inputCard, close: usageDetail.close) {
+                TurnUsageDetailCard(rows: TurnUsageText.detail(summary, contextWindow: feed.contextWindow))
+            }
         }
     }
 
