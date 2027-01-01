@@ -125,22 +125,19 @@ public struct MainTurnEnd: Sendable, Equatable {
     public let reason: String?
     /// 最终回复(没写出什么按结局给一句,同念出来的那句;出错时是原因)
     public let reply: String
-    /// 这件事是人在这台 Mac 上起的(说话、打字,或它们派出去的活回来了);手机、定时、Webhook、插件起的不算
-    public let startedHere: Bool
     /// 结局已经念过、上过浮窗了(语音开的轮做完或出错)
     public let announced: Bool
     /// 这一轮在办哪件事:最近读进账的那句话的原话,没有人说话的是来源标签的标题
     public let asked: String
 
     public init(inputs: [String], roots: [InputRoot], answeredPerson: Bool, ending: ChatFeed.Ending,
-                reason: String?, reply: String, startedHere: Bool = false, announced: Bool = false, asked: String = "") {
+                reason: String?, reply: String, announced: Bool = false, asked: String = "") {
         self.inputs = inputs
         self.roots = roots
         self.answeredPerson = answeredPerson
         self.ending = ending
         self.reason = reason
         self.reply = reply
-        self.startedHere = startedHere
         self.announced = announced
         self.asked = asked
     }
@@ -248,7 +245,7 @@ public final class MainAgentRunner {
     public private(set) var turnSpeaks = false { didSet { if turnSpeaks != oldValue { onTurnSpeaksChanged?() } } }
     /// `turnSpeaks` 变了(AgentCommands 据此重算 Esc 占不占)
     public var onTurnSpeaksChanged: (@MainActor () -> Void)?
-    /// 这一轮的事是人在这台 Mac 上起的(见 `MainTurnEnd.startedHere`)
+    /// 这一轮的事是人在这台 Mac 上起的(说话、打字,或它们派出去的活回来了);手机、定时、Webhook、插件起的不算
     private(set) var turnStartedHere = false
     /// 这一轮在办哪件事(见 `MainTurnEnd.asked`)
     private var turnAsked = ""
@@ -711,7 +708,7 @@ public final class MainAgentRunner {
         feed?.endTurn(ending, reason: reason)
         let turnEnd = MainTurnEnd(inputs: turnInputIDs, roots: turnRoots, answeredPerson: turnAnswersPerson,
                                   ending: ending, reason: reason, reply: finalReply ?? reason ?? "",
-                                  startedHere: turnStartedHere, announced: announced, asked: turnAsked)
+                                  announced: announced, asked: turnAsked)
         turnAnswersPerson = false
         refreshAnsweringPerson()
         onInputsSettled?(turnInputIDs)

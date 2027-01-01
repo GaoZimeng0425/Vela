@@ -9,10 +9,9 @@ import Testing
 struct RunNoticeTests {
     private final class Spoken { var lines: [(text: String, failed: Bool)] = [] }
 
-    private nonisolated static func end(_ ending: ChatFeed.Ending, reason: String? = nil, startedHere: Bool = true,
-                                        announced: Bool = false) -> MainTurnEnd {
+    private nonisolated static func end(_ ending: ChatFeed.Ending, reason: String? = nil, announced: Bool = false) -> MainTurnEnd {
         MainTurnEnd(inputs: ["event:1"], roots: [], answeredPerson: true, ending: ending, reason: reason, reply: reason ?? "**都**归好了",
-                    startedHere: startedHere, announced: announced, asked: "整理\n下载")
+                    announced: announced, asked: "整理\n下载")
     }
 
     private func make(open: Bool = false, access: ReminderAuthorization = .authorized) -> (RunNotice, FakeReminderCenter, Spoken) {
@@ -34,10 +33,9 @@ struct RunNoticeTests {
         #expect(posted.title == title && posted.subtitle == "整理 下载" && posted.body == body && posted.fireAt == nil)
     }
 
-    @Test("窗口在最前、不是这台 Mac 上起的、已经念过结局的:不弹")
+    @Test("窗口在最前、已经念过结局的:不弹")
     func staysQuiet() {
         #expect(make(open: true).0.turnEnded(Self.end(.done)) == nil)
-        #expect(make().0.turnEnded(Self.end(.done, startedHere: false)) == nil)
         #expect(make().0.turnEnded(Self.end(.done, announced: true)) == nil)
     }
 

@@ -24,8 +24,8 @@ enum RunOutcome: Equatable {
     }
 }
 
-/// 对话窗口不在最前时,一轮收尾弹一条系统通知:回复好了、没做完、停下了。只管人在这台 Mac 上起的事
-/// (手机、定时、Webhook、插件起的不弹;定时的推给手机,ADR-0061);语音那一轮已经念过结局的也不弹。
+/// 对话窗口不在最前时,一轮收尾弹一条系统通知:回复好了、没做完、停下了。哪种来源起的都弹
+/// (定时的另外推给手机,ADR-0061);只有语音那一轮已经念过结局的不弹。
 /// 系统没给通知权限时,改在状态浮窗上说一句
 @MainActor
 final class RunNotice {
@@ -48,7 +48,7 @@ final class RunNotice {
     /// 主 Agent 一轮收尾了。交回在发的那件事(测试等它)
     @discardableResult
     func turnEnded(_ end: MainTurnEnd) -> Task<Void, Never>? {
-        guard end.startedHere, !end.announced else { return nil }
+        guard !end.announced else { return nil }
         let outcome = RunOutcome(end.ending)
         let detail = outcome == .stopped ? "没做完就停了:按了 Esc、点了热键,或点了停止。"
             : SchedulePushCoordinator.excerpt(end.reason ?? end.reply)
