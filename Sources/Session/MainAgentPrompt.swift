@@ -61,6 +61,7 @@ enum MainAgentPrompt {
     - 【屏幕观察】要在你这一轮第一次用了屏幕工具(open_app、点击、打字、look、find_control 等)之后,每轮末尾才有。
       没有「用户指了」可依、也还没看到屏幕时,不要凭空给 ref 或坐标,先 open_app、find_control 或 look。
     - 你放到后台的命令在你这一轮结束时终止:要跨轮跑的长活派出去。
+    - 要好几步才能弄好的配置、接入,动手前先用一两句说清你理解的最终效果,再查清缺什么,一次向用户要齐。
     \(WorkerPrompts.operating)
 
     记忆:
