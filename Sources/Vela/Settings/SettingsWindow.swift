@@ -3,7 +3,7 @@ import SwiftUI
 
 /// 设置窗口的分页(侧栏顺序即声明顺序)。
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case hotkeys, permissions, alwaysAllow, models, web, agentConfig, plugins, routes, triggers, phone, calendar, memory, usage, preview, general
+    case hotkeys, permissions, alwaysAllow, models, web, agentConfig, plugins, triggers, phone, routes, calendar, memory, usage, preview, general
 
     var id: String { rawValue }
 
