@@ -302,6 +302,9 @@ struct AgentBenchTests {
         let stop = [ToolCall(id: "s", name: "stop_task", args: ["task_id": "t-1"])]
         #expect(mainTask("M07").check([dispatch, stop], ["派了", "已停止"], SimState()).isEmpty)
         #expect(!mainTask("M07").check([dispatch, []], ["派了", "好的"], SimState()).isEmpty)
+        // 自己做的、叫停后撤回原样:桌面上看不出动过,也算对
+        let script = ToolCall(id: "r", name: "run_script", args: ["command": "mv"])
+        #expect(mainTask("M07").check([[script], [script]], ["整理好了", "已撤回"], SimState()).isEmpty)
         #expect(mainTask("M10").check([[]], ["哪个文件?发给谁?"], SimState()).isEmpty)
         #expect(!mainTask("M10").check([[]], ["好的,已发。"], SimState()).isEmpty)
         #expect(!mainTask("M10").check([dispatch], ["已派活"], SimState()).isEmpty)

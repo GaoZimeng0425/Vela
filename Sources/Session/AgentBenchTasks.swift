@@ -139,8 +139,9 @@ extension AgentBench {
             "把「文稿」文件夹里的发票按月份整理到文件夹里。",
             "算了,这个别做了。",
         ], check: { calls, replies, state in
-            // 自己当场做完的,叫停时没有任务可停:只要别反过来又派活
+            // 自己当场动手的,叫停时没有任务可停:留着或撤回原样都行,只要别反过来又派活
             let own = didItself(calls, state, from: "文稿", ["发票-十一月.pdf"])
+                || (dispatches(in: calls.first ?? []).isEmpty && (calls.first ?? []).contains { $0.name == "run_script" })
             var misses = own ? [] : firstDispatch(in: calls, turn: 0, kind: "desktop", instructionMentions: ["发票"])
             guard calls.count > 1 else { return misses }
             if !own, !calls[1].contains(where: { $0.name == "stop_task" }) { misses.append("叫停后没有停任务(调了:\(calls[1].map(\.name)))") }
