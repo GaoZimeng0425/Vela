@@ -175,13 +175,27 @@ private fun RowScope.EffortChoice(
                 .padding(horizontal = DesignTokens.Spacing.sm.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = title,
-                style = VelaType.label,
-                color = if (selected) VelaColors.primary else VelaColors.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // 选中的不只靠明暗
+                if (selected) {
+                    Icon(
+                        imageVector = MaterialSymbols.Check,
+                        contentDescription = null,
+                        tint = VelaColors.primary,
+                        modifier = Modifier.size(iconSize(DesignTokens.Typography.iconXs)),
+                    )
+                }
+                Text(
+                    text = title,
+                    style = VelaType.label,
+                    color = if (selected) VelaColors.primary else VelaColors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

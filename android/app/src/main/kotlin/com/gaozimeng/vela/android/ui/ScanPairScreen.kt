@@ -195,7 +195,7 @@ internal fun ScanPairLayout(
             if (onRetry != null || onOpenSettings != null) {
                 Spacer(Modifier.height(DesignTokens.Spacing.lg.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {
-                    onRetry?.let { CapsuleButton(text = "再试一次", onClick = it) }
+                    onRetry?.let { CapsuleButton(text = "重试", onClick = it) }
                     onOpenSettings?.let { CapsuleButton(text = "打开设置", onClick = it) }
                 }
             }
