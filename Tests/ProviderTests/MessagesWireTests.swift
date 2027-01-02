@@ -7,8 +7,8 @@ import Testing
 @Suite("MessagesWire")
 struct MessagesWireTests {
     private static func client(_ lines: [String] = []) -> OpenAICompatibleClient {
-        var config = OpenAICompatibleClient.Config(apiKey: "k", baseURL: URL(string: "https://open.bigmodel.cn/api/anthropic/v1/messages")!)
-        config.wire = .messages
+        var config = OpenAICompatibleClient.Config(apiKey: "k", baseURL: URL(string: "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions")!)
+        config.messagesURL = URL(string: "https://open.bigmodel.cn/api/anthropic/v1/messages")
         config.carryReasoning = true
         return OpenAICompatibleClient(config: config) { _ in
             (AsyncThrowingStream { continuation in
@@ -26,7 +26,7 @@ struct MessagesWireTests {
                                                           ToolCall(id: "b", name: "look", args: ["q": "屏"])], reasoning: "先加载")),
             .toolResult(callID: "a", name: "find_tools", result: loaded),
             .toolResult(callID: "b", name: "look", result: .success("桌面")),
-        ], tools: tools, runtimeContext: "现在 12:00"))
+        ], tools: tools, runtimeContext: "现在 12:00", sessionID: "s-1"))
         return (request, try #require(JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]))
     }
 
@@ -35,6 +35,7 @@ struct MessagesWireTests {
         let calendar = ToolSpec(name: "calendar_events", description: "查日程", parameters: [], deferred: true)
         let (request, body) = try sent(tools: [ToolLoading.spec, calendar])
         #expect(request.value(forHTTPHeaderField: "anthropic-beta") != nil)
+        #expect(request.value(forHTTPHeaderField: "x-session-id") == "s-1")
         let tools = try #require(body["tools"] as? [[String: Any]])
         #expect(tools.map { $0["defer_loading"] as? Bool } == [nil, true])
         let messages = try #require(body["messages"] as? [[String: Any]])
@@ -47,9 +48,19 @@ struct MessagesWireTests {
         #expect((results[1]["content"] as? String)?.contains("桌面") == true)
     }
 
-    @Test("加载过的工具一个都不在了(MCP 断开、收尾一问不带工具):不写引用,否则接口拒收整个请求")
+    @Test("只有带着加载工具的请求走这个格式;干活 Agent、收尾一问这些照旧走 chat/completions")
+    func onlyWhenLoading() throws {
+        #expect(try sent(tools: [ToolLoading.spec]).request.url?.path == "/api/anthropic/v1/messages")
+        for tools in [[], [ToolSpec(name: "look", description: "看", parameters: [])]] {
+            let (request, body) = try sent(tools: tools)
+            #expect(request.url?.path == "/api/coding/paas/v4/chat/completions")
+            #expect(body["system"] == nil)
+        }
+    }
+
+    @Test("加载过的工具一个都不在了(MCP 断开):不写引用,否则接口拒收整个请求")
     func droppedTools() throws {
-        let messages = try #require(try sent(tools: []).body["messages"] as? [[String: Any]])
+        let messages = try #require(try sent(tools: [ToolLoading.spec]).body["messages"] as? [[String: Any]])
         let results = try #require(messages[2]["content"] as? [[String: Any]])
         #expect(results[0]["content"] is String)
     }
@@ -71,7 +82,7 @@ struct MessagesWireTests {
             #"{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"\"2027-01-03\"}"}}"#,
             #"{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"input_tokens":78,"cache_read_input_tokens":10304,"output_tokens":9}}"#,
             #"{"type":"message_stop"}"#,
-        ]).stream(ModelRequest(system: "s", items: [.user("x")])) {
+        ]).stream(ModelRequest(system: "s", items: [.user("x")], tools: [ToolLoading.spec])) {
             switch event {
             case .textDelta(let text): deltas += text
             case .usage(let reported): usage = reported

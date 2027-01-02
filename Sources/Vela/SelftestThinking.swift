@@ -46,8 +46,8 @@ extension Selftest {
             var options = AgentBench.Options(workerToolSpecs: workerSpecs, mainToolSpecs: mainSpecs,
                                              dispatchKinds: kinds.map(\.id)) { mode in
                 // 照组装根给主模型的配置;两种模式只差回传与保留式思考这两项
-                var config = OpenAICompatibleClient.Config(apiKey: brain.key, baseURL: brain.messagesURL ?? brain.endpoint.requestURL)
-                if brain.messagesURL != nil { config.wire = .messages }
+                var config = OpenAICompatibleClient.Config(apiKey: brain.key, baseURL: brain.endpoint.requestURL)
+                config.messagesURL = brain.messagesURL
                 config.model = brain.model
                 config.reasoningEffort = effort
                 config.maxTokens = brain.maxOutputTokens

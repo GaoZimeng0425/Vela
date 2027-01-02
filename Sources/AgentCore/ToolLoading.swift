@@ -56,7 +56,7 @@ public enum ToolLoading {
     }
 
     /// 按名字找,对不上的当关键词在名字与说明里找
-    static func search(_ query: String, in specs: [ToolSpec]) -> (found: [ToolSpec], missing: [String]) {
+    static func search(_ query: String, in specs: [ToolSpec]) -> (found: [ToolSpec], left: [ToolSpec], missing: [String]) {
         var found: [ToolSpec] = []
         var missing: [String] = []
         for term in query.components(separatedBy: separators) where !term.isEmpty {
@@ -67,16 +67,17 @@ public enum ToolLoading {
             if hits.isEmpty { missing.append(term) }
             found += hits.filter { hit in !found.contains { $0.name == hit.name } }
         }
-        return (Array(found.prefix(limit)), missing)
+        return (Array(found.prefix(limit)), Array(found.dropFirst(limit)), missing)
     }
 
     static func result(for query: String, in specs: [ToolSpec]) -> ToolResult {
-        let (found, missing) = search(query, in: specs)
+        let (found, left, missing) = search(query, in: specs)
         let fresh = found.filter(\.deferred).map(\.name)
         let resident = found.filter { !$0.deferred }.map(\.name)
         let lines = [
             fresh.isEmpty ? nil : loadedPrefix + fresh.joined(separator: "、"),
             resident.isEmpty ? nil : "本来就在,直接调用:" + resident.joined(separator: "、"),
+            left.isEmpty ? nil : "一次最多加载 \(limit) 个,这些还没加载:" + left.map(\.name).joined(separator: "、"),
             missing.isEmpty ? nil : "没有找到:" + missing.joined(separator: "、"),
         ].compactMap(\.self)
         guard !found.isEmpty else { return .failure(lines.first ?? "要填 names:工具名,逗号隔开") }

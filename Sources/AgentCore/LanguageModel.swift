@@ -11,14 +11,17 @@ public struct ModelRequest: Sendable, Equatable {
     public let runtimeContext: String?
     /// 控制项(ADR-0028):「请求发出前」的挂钩给的;一项都没动 = 照客户端自己的设置
     public let controls: RequestControls
+    /// 哪一场会话发的(nil = 不属于会话)。服务端据此把同一场的请求分给同一台机器,前缀缓存才接得上(ADR-0026 第 23 节)
+    public let sessionID: String?
 
     public init(system: String, items: [ConversationItem], tools: [ToolSpec] = [], runtimeContext: String? = nil,
-                controls: RequestControls = RequestControls()) {
+                controls: RequestControls = RequestControls(), sessionID: String? = nil) {
         self.system = system
         self.items = items
         self.tools = tools
         self.runtimeContext = runtimeContext
         self.controls = controls
+        self.sessionID = sessionID
     }
 }
 

@@ -10,20 +10,17 @@ import Foundation
 /// 流式:SSE `data:` 行 → 文本增量即时上报;tool_calls 分片按 index 拼接,结束时一次给出。
 /// 模型名恒为 `model`;带图请求发给哪个模型由外层的 `ImageRoutingModel` 定。
 /// 智谱专有的参数(`tool_stream`、`thinking`、`reasoning_effort`)只发给智谱的主机(按 `baseURL` 判),别家会拒未知字段。
-/// `config.wire` 为 `.messages` 时改说 Anthropic Messages 格式(`MessagesWire`),往返、重试、报错同一套。
+/// 给了 `config.messagesURL` 时,带着加载工具的请求改说 Anthropic Messages 格式(`MessagesWire`),往返、重试、报错同一套。
 public struct OpenAICompatibleClient: LanguageModel {
     /// 一次流式 HTTP 往返:返回响应行流 + 响应头(注入点:真实现 URLSession.bytes,单测喂固定行)。
     public typealias Transporting = @Sendable (_ request: URLRequest) async throws
         -> (lines: AsyncThrowingStream<String, Error>, response: HTTPURLResponse)
 
-    /// 线上协议
-    public enum Wire: Sendable {
-        case chatCompletions, messages
-    }
-
     public struct Config: Sendable {
         public let apiKey: String
-        public var wire = Wire.chatCompletions
+        /// Anthropic Messages 格式的接口地址(nil = 没有)。只有对话中途要加载工具的请求走它:别的请求在 chat/completions 上
+        /// 连新会话的第一次都能命中缓存,它做不到(ADR-0026 第 23 节)
+        public var messagesURL: URL?
         public var model: String = "glm-5.3"
         public var baseURL: URL
         public var timeout: TimeInterval = 60
@@ -71,14 +68,15 @@ public struct OpenAICompatibleClient: LanguageModel {
             let task = Task {
                 do {
                     let urlRequest = try buildRequest(request)
+                    let accumulator: any ReplyAccumulating = messagesURL(for: request) == nil ? StreamAccumulator() : MessagesAccumulator()
                     // 首个增量之前的瞬时失败(网络/5xx/429)重试一次;已吐出增量后不重试(面板文字会重复);
                     // 取消、超时、4xx 绝不重试
                     var yielded = false
                     let reply: ModelReply
                     do {
-                        reply = try await attempt(urlRequest) { yielded = true; continuation.yield(.textDelta($0)) }
+                        reply = try await attempt(urlRequest, accumulator) { yielded = true; continuation.yield(.textDelta($0)) }
                     } catch let error as ModelError where !yielded && error.isRetryable && !Task.isCancelled {
-                        reply = try await attempt(urlRequest) { continuation.yield(.textDelta($0)) }
+                        reply = try await attempt(urlRequest, accumulator) { continuation.yield(.textDelta($0)) }
                     }
                     // 用量与结束原因在结束事件之前发(ADR-0026 第 3 节、4.2):抛错的那次尝试不发,重试成功了只发成功那次的
                     // 先结束原因、后用量:与数据块里的先后一样(用量在最后一块)
@@ -103,7 +101,12 @@ public struct OpenAICompatibleClient: LanguageModel {
         let finish: ModelFinishReason?
     }
 
-    private func attempt(_ request: URLRequest, onText: (String) -> Void) async throws -> ModelReply {
+    /// 这次请求走不走 Anthropic Messages 格式;不走为 nil
+    private func messagesURL(for request: ModelRequest) -> URL? {
+        request.tools.contains { $0.name == ToolLoading.toolName } ? config.messagesURL : nil
+    }
+
+    private func attempt(_ request: URLRequest, _ empty: any ReplyAccumulating, onText: (String) -> Void) async throws -> ModelReply {
         let lines: AsyncThrowingStream<String, Error>
         let response: HTTPURLResponse
         do {
@@ -121,7 +124,7 @@ public struct OpenAICompatibleClient: LanguageModel {
             throw ModelError.http(response.statusCode, scrubbed(body), retryAfter: Self.retryAfter(response))
         }
 
-        var accumulator: any ReplyAccumulating = config.wire == .messages ? MessagesAccumulator() : StreamAccumulator()
+        var accumulator = empty
         var sawDone = false
         var emittedText = false
         do {
@@ -204,7 +207,8 @@ public struct OpenAICompatibleClient: LanguageModel {
     // MARK: - 请求构造(内部可见,单测直测)
 
     func buildRequest(_ request: ModelRequest) throws -> URLRequest {
-        var urlRequest = URLRequest(url: config.baseURL)
+        let messagesURL = messagesURL(for: request)
+        var urlRequest = URLRequest(url: messagesURL ?? config.baseURL)
         urlRequest.httpMethod = "POST"
         urlRequest.timeoutInterval = config.timeout
         // 本机服务可以没有 key:不发空的 Authorization
@@ -213,8 +217,9 @@ public struct OpenAICompatibleClient: LanguageModel {
 
         // 一个请求里回传开关只读一次:发出去的思考与 thinking 参数要么配对、要么都不带,不因为设置恰好在这中间被改而不配对
         let carries = config.carriesReasoning
-        if config.wire == .messages {
+        if messagesURL != nil {
             urlRequest.setValue(MessagesWire.version, forHTTPHeaderField: "anthropic-version")
+            if let session = request.sessionID { urlRequest.setValue(session, forHTTPHeaderField: MessagesWire.sessionHeader) }
             if request.tools.contains(where: \.deferred) { urlRequest.setValue(MessagesWire.deferredToolsBeta, forHTTPHeaderField: "anthropic-beta") }
             urlRequest.httpBody = try JSONSerialization.data(
                 withJSONObject: MessagesWire.body(request, config: config, carryReasoning: carries), options: [.sortedKeys])

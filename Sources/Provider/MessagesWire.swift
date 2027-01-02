@@ -17,6 +17,8 @@ protocol ReplyAccumulating {
 /// 引用了清单里没有的工具报 1210;思考没有签名、或历史里不带思考都收。
 enum MessagesWire {
     static let version = "2023-06-01"
+    /// 同一场会话的请求靠它落在同一份缓存上;不带时每场 9 次请求有 4 到 7 次整段落空,带上只有第一次(2027-01-02 实测,做法照 ZCode)
+    static let sessionHeader = "x-session-id"
     /// 请求里有用到才加载的工具时带的头
     static let deferredToolsBeta = "advanced-tool-use-2025-11-20"
 
@@ -76,8 +78,11 @@ enum MessagesWire {
     /// 加载工具的结果放工具引用:定义由接口接在这个位置。引用的工具这次清单里没有(MCP 断开了)接口会拒收整个请求,那些不引用
     private static func content(of result: ToolResult, tool name: String, loadable: Set<String>) -> Any {
         let loaded = name == ToolLoading.toolName ? ToolLoading.names(in: result).filter(loadable.contains) : []
-        guard loaded.isEmpty else { return loaded.map { ["type": "tool_reference", "tool_name": $0] } }
-        return OpenAICompatibleClient.resultText(name: name, result)
+        let text = OpenAICompatibleClient.resultText(name: name, result)
+        guard !loaded.isEmpty else { return text }
+        let references = loaded.map { ["type": "tool_reference", "tool_name": $0] }
+        // 只加载了一部分的,剩下那几行(没有找到、还没加载)也要让模型看到
+        return result.detail.contains("\n") ? references + [["type": "text", "text": text]] : references
     }
 
     private static func user(_ text: String, jpegs: [Data]) -> [String: Any] {

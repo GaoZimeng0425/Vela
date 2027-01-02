@@ -28,6 +28,7 @@ struct ToolLoadingTests {
             ["find_tools", "look"], ["find_tools", "look", "calendar_events"], ["find_tools", "look", "calendar_events"],
         ])
         #expect(first[0].system.contains("- mcp__pulse__clean"))
+        #expect(first.allSatisfy { $0.sessionID == session.id })
 
         // MCP 断开、又多了一个插件工具:开头照旧,只在历史里追加新的目录
         let second = try await run([.say("好")], tools: ["look", "calendar_events", "send_event"], in: session, say: "再看看")

@@ -614,7 +614,7 @@ public struct AgentLoop: Sendable {
             let controls = try await events.emit(asked)
             try ensureRequestHeader(specs: specs, controls: controls)
             try recordRequestTail(tail, controls: controls)
-            return ModelRequest(system: system, items: items, tools: specs, runtimeContext: tail.text, controls: controls)
+            return ModelRequest(system: system, items: items, tools: specs, runtimeContext: tail.text, controls: controls, sessionID: session.id)
         }
 
         /// 发一次请求,收完这条流:文字增量边收边攒(`spoken`,被打断时入账)、边播报;结束原因与用量在 `done` 之前到。

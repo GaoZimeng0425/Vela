@@ -10,7 +10,7 @@ struct ModelTarget: Equatable {
     let model: String
     var maxOutputTokens = ModelPreferences.defaultMaxOutputTokens
 
-    /// 有 Anthropic 格式的接口就走它:工具能中途加载,缓存不断(ADR-0026 第 23 节)
+    /// Anthropic 格式的接口:有它,主 Agent 的工具才能中途加载(ADR-0026 第 23 节)
     var messagesURL: URL? { endpoint.messagesURL(model: model) }
 }
 
@@ -117,10 +117,7 @@ struct ModelPlan {
         var config = AppEnvironment.brainConfig(apiKey: target.key, endpoint: target.endpoint, model: target.model,
                                                 maxOutputTokens: target.maxOutputTokens)
         if let effort { config.reasoningEffortSource = { effort } }
-        if let url = target.messagesURL {
-            config.baseURL = url
-            config.wire = .messages
-        }
+        config.messagesURL = target.messagesURL
         return OpenAICompatibleClient(config: config, transport: transport)
     }
 
