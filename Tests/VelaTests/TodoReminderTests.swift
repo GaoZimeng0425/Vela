@@ -135,6 +135,21 @@ struct TodoReminderTests {
         #expect(plan.first?.fireAt == at(today, 10, 30))
     }
 
+    @Test("提前 N 分钟:多排一条提前的,到点那条照排;提前的时刻过了只剩到点那条")
+    func remindBefore() {
+        var early = item(1, due: evening, hasTime: true)
+        early.remindBefore = 90
+        var late = item(2, due: at(today, 8, 10), hasTime: true)
+        late.remindBefore = 30
+        let plan = TodoReminderPlanner.plan(TodoBook(items: [early, late]), allDayTime: (9, 0), now: now, calendar: calendar)
+        #expect(plan.map(\.identifier) == ["todo-1-early", "todo-1", "todo-2"])
+        #expect(plan.first?.fireAt == at(today, 17))
+        #expect(plan.first?.body == "还有 1 小时 30 分钟到期")
+        #expect(plan.first?.category == TodoReminderPlanner.earlyCategory)
+        #expect(plan.map(\.pinned) == [true, true, true])
+        #expect(TodoReminderPlanner.itemID(from: "todo-1-early") == 1)
+    }
+
     @Test("从标识认待办编号:只认 todo- 开头的")
     func itemID() {
         #expect(TodoReminderPlanner.itemID(from: "todo-7") == 7)

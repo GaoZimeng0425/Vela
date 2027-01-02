@@ -51,7 +51,7 @@ final class FakeCalendarStore: CalendarStoring, @unchecked Sendable {
     func add(_ draft: EventDraft) async throws -> CalendarEvent {
         let event = CalendarEvent(id: "new-\(items.count + 1)", title: draft.title, start: draft.start, end: draft.end, allDay: draft.allDay,
                                   location: draft.location, notes: draft.notes, calendarID: draft.calendarID, calendarTitle: nil,
-                                  recurring: false, hasAttendees: false)
+                                  recurring: false, hasAttendees: false, timeZone: draft.timeZone)
         lock.withLock { items.append(event) }
         return event
     }
@@ -61,7 +61,7 @@ final class FakeCalendarStore: CalendarStoring, @unchecked Sendable {
         let old = items[index]
         let event = CalendarEvent(id: old.id, title: draft.title, start: draft.start, end: draft.end, allDay: draft.allDay,
                                   location: draft.location, notes: draft.notes, calendarID: old.calendarID, calendarTitle: old.calendarTitle,
-                                  recurring: old.recurring, hasAttendees: old.hasAttendees)
+                                  recurring: old.recurring, hasAttendees: old.hasAttendees, timeZone: draft.timeZone ?? old.timeZone)
         lock.withLock { items[index] = event }
         return event
     }

@@ -3,7 +3,7 @@ import Foundation
 import Session
 
 /// 主 Agent 写系统日历的三个工具(ADR-0055 第 9–11 条):建、改、取消。放行走 `CalendarWriteRule`(建、改跟随权限档,取消每次都问);
-/// 三个都只认用户亲自说的话,与待办同一条规矩;有参会人的、重复的不碰(这里查一遍,存储那头写之前再查一遍)。
+/// 三个都只认用户亲自说的话,与待办同一条规矩;有参会人的不碰,重复的只动指明了的那一次(这里查一遍,存储那头写之前再查一遍)。
 /// 时刻说法由程序换算(`TodoDue`),不让模型算日子;跨天的第一版不建、不改
 struct CalendarWriteTools: ToolExecuting {
     let store: any CalendarStoring
@@ -12,7 +12,7 @@ struct CalendarWriteTools: ToolExecuting {
     /// 这一轮读进账的用户的话(组装根接上,与 `TodoTools.userInputs` 同一个来源)
     var userInputs: @MainActor @Sendable () -> [TurnUserInput] = { [] }
     var now: @Sendable () -> Date = { Date() }
-    var calendar: Calendar = .current
+    var calendar: Calendar = .autoupdatingCurrent
 
     /// 没给 end 时:有时刻的是开始后这么久
     static let defaultLength: TimeInterval = 3600
@@ -87,7 +87,9 @@ struct CalendarWriteTools: ToolExecuting {
         do {
             let old = try await original(call)
             try await store.cancel(id: old.id)
-            return .success("已取消:\(CalendarTools.line(old, calendar: calendar))。要恢复就用 calendar_add 原样再加一条:\(Self.again(old, calendar: calendar))")
+            let scope = old.recurring ? "(只这一次,这串别的日子不动;加回来的是单独的一条)" : ""
+            return .success("已取消:\(CalendarTools.line(old, calendar: calendar))\(scope)。要恢复就用 calendar_add 原样再加一条:"
+                + Self.again(old, calendar: calendar))
         } catch {
             return .failure(CalendarTools.describe(error))
         }
@@ -97,10 +99,12 @@ struct CalendarWriteTools: ToolExecuting {
 
     private func draft(forAdding call: ToolCall) throws -> EventDraft {
         guard let title = text(call, "title") else { throw CalendarStoreProblem.missing("title") }
-        let beginning = try beginning(call)
+        let zone = try zone(call)
+        let beginning = try beginning(call, in: zone)
         var draft = EventDraft(title: title, start: beginning.date, end: beginning.date, allDay: !beginning.hasTime,
-                               location: text(call, "location"), notes: text(call, "notes"), calendarID: gate.state.newEventCalendarID)
-        if let end = try end(call, after: draft.start) {
+                               location: text(call, "location"), notes: text(call, "notes"), calendarID: gate.state.newEventCalendarID,
+                               timeZone: zone)
+        if let end = try end(call, after: draft.start, in: zone) {
             draft.end = end
         } else if beginning.hasTime {
             draft.end = draft.start.addingTimeInterval(Self.defaultLength)
@@ -109,39 +113,66 @@ struct CalendarWriteTools: ToolExecuting {
             draft.end = calendar.date(byAdding: .day, value: 1, to: draft.start) ?? draft.start
         }
         draft = Self.settled(draft, calendar: calendar)
-        try check(draft)
+        try check(draft, calendar: self.calendar(in: zone))
         return draft
     }
 
-    /// 只给要改的字段,没给的沿用原来的。只改 start:还在原来那一天就只挪开始(原结束晚于新开始的才留得住),换了一天就整条挪过去;
+    /// 只给要改的字段,没给的沿用原来的。只改 start 是挪:原来多长还多长;
     /// 只写日子的 start 把它改成全天,带时刻的 start 把全天的改成有时刻的(结束按默认长度)
     private func merge(_ call: ToolCall, into old: CalendarEvent) throws -> EventDraft {
         var draft = EventDraft(title: text(call, "title") ?? old.title, start: old.start, end: old.end, allDay: old.allDay,
                                location: text(call, "location") ?? old.location, notes: text(call, "notes") ?? old.notes,
                                calendarID: old.calendarID)
         let wantsEnd = text(call, "end") != nil
-        guard wantsEnd || text(call, "start") != nil || text(call, "title") != nil || text(call, "location") != nil
+        let zone = try zone(call)
+        draft.timeZone = zone
+        guard wantsEnd || zone != nil || text(call, "start") != nil || text(call, "title") != nil || text(call, "location") != nil
             || text(call, "notes") != nil else { throw CalendarStoreProblem.nothingToChange }
+        if zone != nil, old.allDay, text(call, "start") == nil { throw CalendarStoreProblem.allDayTimeZone }
         if text(call, "start") != nil {
-            let beginning = try beginning(call)
-            let sameDay = calendar.startOfDay(for: beginning.date) == calendar.startOfDay(for: old.start)
+            let beginning = try beginning(call, in: zone)
             draft.start = beginning.date
             draft.allDay = !beginning.hasTime
             if !wantsEnd {
                 if draft.allDay != old.allDay {
                     draft.end = draft.allDay ? old.end : draft.start.addingTimeInterval(Self.defaultLength)
-                } else if sameDay, draft.start < old.end {
-                    draft.end = old.end
                 } else {
                     draft.end = draft.start.addingTimeInterval(old.end.timeIntervalSince(old.start))
                 }
             }
         }
         // end 放在 start 之后算:写了 HH:mm 的算新开始那一天(与 calendar_add 的说明一致)
-        if wantsEnd, let newEnd = try end(call, after: draft.start) { draft.end = newEnd }
+        if wantsEnd, let newEnd = try end(call, after: draft.start, in: zone) { draft.end = newEnd }
         draft = Self.settled(draft, calendar: calendar)
-        try check(draft)
+        // 时刻没动的不查跨天:本来就跨夜(或在别的时区看着跨夜)的日程,改个名字不该被拦
+        let before = Self.settled(EventDraft(title: old.title, start: old.start, end: old.end, allDay: old.allDay), calendar: calendar)
+        if (draft.start, draft.end, draft.allDay) != (before.start, before.end, before.allDay) {
+            try check(draft, calendar: self.calendar(in: zone))
+        }
         return draft
+    }
+
+    /// timezone 参数:没给 nil;只认 IANA 名字
+    private func zone(_ call: ToolCall) throws -> TimeZone? {
+        guard let written = text(call, "timezone") else { return nil }
+        guard TimeZone.knownTimeZoneIdentifiers.contains(written) || written == "UTC", let zone = TimeZone(identifier: written) else {
+            throw CalendarStoreProblem.unknownTimeZone(written)
+        }
+        return zone
+    }
+
+    private func calendar(in zone: TimeZone?) -> Calendar {
+        guard let zone else { return calendar }
+        var zoned = calendar
+        zoned.timeZone = zone
+        return zoned
+    }
+
+    /// 换算出来的钟点当成那个时区的钟点:「明天 15:00」的「明天」按本机数,15:00 是那边的。「N 分钟后」是一瞬间,不换
+    private func placed(_ date: Date, written: String, in zone: TimeZone?) -> Date {
+        guard let zone, TodoDue.minutesFromNow(written.filter { !$0.isWhitespace }) == nil else { return date }
+        let wall = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        return self.calendar(in: zone).date(from: wall) ?? date
     }
 
     /// start 换算出来:哪一刻、带没带时刻
@@ -150,23 +181,24 @@ struct CalendarWriteTools: ToolExecuting {
         let hasTime: Bool
     }
 
-    private func beginning(_ call: ToolCall) throws -> Beginning {
+    private func beginning(_ call: ToolCall, in zone: TimeZone?) throws -> Beginning {
         guard let written = text(call, "start") else { throw CalendarStoreProblem.missing("start") }
         guard let parsed = TodoDue.parse(written, now: now(), calendar: calendar) else { throw CalendarStoreProblem.unknownTime(written) }
-        return Beginning(date: parsed.date, hasTime: parsed.hasTime)
+        if zone != nil, !parsed.hasTime { throw CalendarStoreProblem.allDayTimeZone }
+        return Beginning(date: placed(parsed.date, written: written, in: zone), hasTime: parsed.hasTime)
     }
 
     /// end:「HH:mm」算开始那一天的时刻;别的说法交给 `TodoDue`(拿开始的时刻当「现在」)。没给 nil
-    private func end(_ call: ToolCall, after start: Date) throws -> Date? {
+    private func end(_ call: ToolCall, after start: Date, in zone: TimeZone?) throws -> Date? {
         guard let written = text(call, "end") else { return nil }
         if let time = CalendarTools.clock(written) {
-            guard let date = calendar.date(bySettingHour: time.hour, minute: time.minute, second: 0, of: start) else {
+            guard let date = self.calendar(in: zone).date(bySettingHour: time.hour, minute: time.minute, second: 0, of: start) else {
                 throw CalendarStoreProblem.unknownTime(written)
             }
             return date
         }
         guard let parsed = TodoDue.parse(written, now: start, calendar: calendar) else { throw CalendarStoreProblem.unknownTime(written) }
-        return parsed.date
+        return placed(parsed.date, written: written, in: zone)
     }
 
     /// 全天的结束归到第二天 0 点;别的原样
@@ -180,18 +212,18 @@ struct CalendarWriteTools: ToolExecuting {
     }
 
     /// 结束晚于开始、不跨天(全天的:结束是第二天 0 点,算不跨)
-    private func check(_ draft: EventDraft) throws {
+    private func check(_ draft: EventDraft, calendar: Calendar) throws {
         guard draft.end > draft.start else { throw CalendarStoreProblem.badRange }
         guard calendar.startOfDay(for: draft.end.addingTimeInterval(-1)) == calendar.startOfDay(for: draft.start) else { throw CalendarStoreProblem.crossDay }
     }
 
-    /// 要改、要取消的那一条:按编号取,只认勾选了的日历里的;重复的、有参会人的不碰
+    /// 要改、要取消的那一条:按编号取,只认勾选了的日历里的;重复的要指明是哪一次,有参会人的不碰
     private func original(_ call: ToolCall) async throws -> CalendarEvent {
         guard let id = text(call, "id") else { throw CalendarStoreProblem.missing("id") }
         guard let event = try await store.event(id: id) else { throw CalendarStoreProblem.notFound }
         let selected = gate.state.calendarIDs
         if !selected.isEmpty, let owner = event.calendarID, !selected.contains(owner) { throw CalendarStoreProblem.notFound }
-        if event.recurring { throw CalendarStoreProblem.recurring }
+        if event.recurring, EventReference(id).occurrence == nil { throw CalendarStoreProblem.recurring }
         if event.hasAttendees { throw CalendarStoreProblem.hasAttendees }
         return event
     }
@@ -228,28 +260,32 @@ struct CalendarWriteTools: ToolExecuting {
         ToolSpec(name: MainAgentToolName.calendarAdd, description: """
         往系统日历建一条日程,放进设置「日程」页选的那个日历。title 是名字;start 是开始(明天 14:00、1月10日 9:30、周四、20分钟后、\
         2027-01-05 09:00;只写日子的算全天);end 是结束(HH:mm 算开始那一天;不填:有时刻的是开始后 1 小时,全天的一天)。\
+        timezone 只在用户说的是别处的时间时给(IANA 名字,如 America/New_York):start、end 的钟点就按那边算,全天的不给。\
         location、notes 可选。不能跨天。要用户亲口说;写之前会弹放行卡。
         """, parameters: [
             ToolParam(type: "string", name: "title", description: "日程的名字", required: true),
             ToolParam(type: "string", name: "start", description: "开始的时刻或日子", required: true),
             ToolParam(type: "string", name: "end", description: "结束的时刻或日子,不填见说明", required: false),
+            ToolParam(type: "string", name: "timezone", description: "钟点按哪个时区算,不填是本机", required: false),
             ToolParam(type: "string", name: "location", description: "地点", required: false),
             ToolParam(type: "string", name: "notes", description: "备注", required: false),
         ], needsFreshObservation: false),
         ToolSpec(name: MainAgentToolName.calendarUpdate, description: """
-        改一条日程,只给要改的字段:id(calendar_events 每行末尾的编号)、title、start、end、location、notes(说法同 calendar_add)。\
-        只改 start 不填 end:还在原来那一天就只挪开始,换了一天就整条挪过去。有参会人的、重复的改不了。要用户亲口说;写之前会弹放行卡。
+        改一条日程,只给要改的字段:id(calendar_events 每行末尾的编号)、title、start、end、timezone、location、notes(说法同 calendar_add)。\
+        只改 start 不填 end 是挪:原来多长还多长;要改长短就给 end。重复的日程只改这一次(用 calendar_events 给的完整编号),\
+        改整串请用户去日历应用。有参会人的改不了。要用户亲口说;写之前会弹放行卡。
         """, parameters: [
             ToolParam(type: "string", name: "id", description: "日程的编号", required: true),
             ToolParam(type: "string", name: "title", description: "新的名字", required: false),
             ToolParam(type: "string", name: "start", description: "新的开始", required: false),
             ToolParam(type: "string", name: "end", description: "新的结束", required: false),
+            ToolParam(type: "string", name: "timezone", description: "钟点按哪个时区算;只给它就只换记着的时区,时刻不动", required: false),
             ToolParam(type: "string", name: "location", description: "新的地点", required: false),
             ToolParam(type: "string", name: "notes", description: "新的备注", required: false),
         ], needsFreshObservation: false),
         ToolSpec(name: MainAgentToolName.calendarCancel, description: """
-        取消(删掉)一条日程,id 是 calendar_events 每行末尾的编号;结果里带着原文,用户要恢复就原样再建。有参会人的、重复的取消不了。\
-        要用户亲口说;每次都弹放行卡。
+        取消(删掉)一条日程,id 是 calendar_events 每行末尾的编号;结果里带着原文,用户要恢复就原样再建。重复的日程只取消这一次,\
+        整串取消请用户去日历应用。有参会人的取消不了。要用户亲口说;每次都弹放行卡。
         """, parameters: [
             ToolParam(type: "string", name: "id", description: "日程的编号", required: true),
         ], needsFreshObservation: false),

@@ -5,6 +5,8 @@ import Foundation
 /// 三个动作各记一类;参数原文上卡,显示不下或带不可见字符的直接拒
 public struct CalendarWriteRule: GateRule {
     public static let prefix = "calendar-write:"
+    /// 重复日程里某一次的编号长这样:`<系统编号>#at=<那一次原定时刻的秒数>`
+    public static let occurrenceMarker = "#at="
 
     /// 三个动作:工具名以这里为准(`MainAgentToolName` 引用它)
     public enum Action: String, CaseIterable, Sendable {
@@ -21,11 +23,11 @@ public struct CalendarWriteRule: GateRule {
             }
         }
 
-        var question: String {
+        func question(oneOccurrence: Bool) -> String {
             switch self {
             case .add: "往系统日历里建这条日程?"
-            case .update: "改这条日程?"
-            case .cancel: "取消这条日程?"
+            case .update: oneOccurrence ? "改重复日程里的这一次?" : "改这条日程?"
+            case .cancel: oneOccurrence ? "取消重复日程里的这一次?" : "取消这条日程?"
             }
         }
     }
@@ -38,6 +40,7 @@ public struct CalendarWriteRule: GateRule {
         if let refusal = ExternalToolCheck.refusal(of: arguments, subject: "日程的参数") { return .reject(refusal) }
         let kind = GateClass(key: Self.prefix + action.label, scope: action.label)
         return .ask([GateAsk(ruleID: kind.key, kind: kind, always: action == .cancel ? nil : kind.always,
-                             question: action.question, detail: "参数:\(arguments)")])
+                             question: action.question(oneOccurrence: call.string("id")?.contains(Self.occurrenceMarker) == true),
+                             detail: "参数:\(arguments)")])
     }
 }
