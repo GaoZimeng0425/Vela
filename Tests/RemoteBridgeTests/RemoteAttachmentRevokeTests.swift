@@ -83,7 +83,7 @@ extension RemoteAttachmentServiceTests {
         let service = RemoteAttachmentService(source: files)
         let chat = RemoteConversationServiceTests.FakeSource(RemoteConversation(rows: [], generation: .init()))
         let bridge = RemoteBridge(
-            version: AppVersion(version: "1", build: "1"), tokenURL: tokenURL, port: 0, host: "127.0.0.1", deviceName: "测试的 Mac",
+            version: AppVersion(version: "1", build: "1"), tokens: FileTokenStore(url: tokenURL), port: 0, host: "127.0.0.1", deviceName: "测试的 Mac",
             probe: { Facts.empty() }, extraServices: { [service] })
         await bridge.setListening(true)
         let old = try readTokenFile(at: tokenURL)

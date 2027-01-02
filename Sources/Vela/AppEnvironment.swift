@@ -260,7 +260,9 @@ final class AppEnvironment: ObservableObject {
         stats: any UsageStatsRecording = JSONUsageStatsStore(),
         shortcuts: any ShortcutsRunning = CLIShortcutsRunner(),
         modelKeychain: any KeychainStoring = SecItemKeychainStore(service: ModelKeyStore.service),
-        configKeychain: any KeychainStoring = SecItemKeychainStore(service: ConfigSecrets.service)
+        configKeychain: any KeychainStoring = SecItemKeychainStore(service: ConfigSecrets.service),
+        sessionKeychain: any KeychainStoring = SecItemKeychainStore(service: SessionSecretStore.service),
+        pairingKeychain: any KeychainStoring = SecItemKeychainStore(service: KeychainTokenStore.service)
     ) {
         // 全局热键:KeyboardShortcuts 注册用户在设置里录的组合(无需权限,ADR-0012)
         let hotkeyPrefs = HotkeyPreferences()
@@ -308,7 +310,8 @@ final class AppEnvironment: ObservableObject {
         // 对外是两个固定的转发对象,设置里改了下一次请求就用新的。解析器一建就取走 ZAI_API_KEY(ADR-0040),钥匙串里有 key 也照取
         let modelKeys = ModelKeyResolver.live(keychain: modelKeychain)
         // 密钥不进模型(ADR-0040):每个模型客户端都套一层,发出去之前把认出来的密钥换成引用;工具执行时再换回真值
-        let secrets = SecretMasker(vault: KeychainVault(store: SessionSecretStore(counterFile: VelaHome.url("secret-counter"))))
+        let sessionSecrets = SessionSecretStore(counterFile: VelaHome.url("secret-counter"), keychain: sessionKeychain)
+        let secrets = SecretMasker(vault: KeychainVault(store: sessionSecrets), restore: { sessionSecrets.restore() })
         let configSecrets = ConfigSecrets(store: configKeychain, onValue: { secrets.watch($0) })
         let models = ModelAssembly(defaults: .standard, keys: modelKeys, watch: { secrets.watch($0) },
                                    wrapping: { MaskingModel(inner: $0, masker: secrets) })
@@ -836,7 +839,8 @@ final class AppEnvironment: ObservableObject {
         let questionServices = phoneQuestions.services
         let pushServices = phonePush.services
         let remote = RemoteBridge(
-            version: .runningApp, tokenURL: VelaHome.url("remote-token"),
+            version: .runningApp,
+            tokens: KeychainTokenStore(keychain: pairingKeychain, legacyFile: VelaHome.url("remote-token")),
             deviceName: Host.current().localizedName ?? "Mac",
             extraServices: {
                 conversationServices() + commandServices() + taskServices() + approvalServices() + questionServices() + pushServices()

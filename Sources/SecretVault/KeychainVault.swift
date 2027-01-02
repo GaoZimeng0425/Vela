@@ -7,6 +7,13 @@ public actor KeychainVault: SecretVault {
     /// 记序号的那条条目的 account:自己管序号存哪的存取层要认得它
     public static let counterAccount = VaultAccounts.counter
 
+    /// 会话类条目的 account 对应哪个引用;别的条目为 nil
+    public static func sessionRef(account: String) -> SecretRef? {
+        let prefix = VaultAccounts.prefix(.session)
+        guard account.hasPrefix(prefix) else { return nil }
+        return Int(account.dropFirst(prefix.count)).flatMap(SecretRef.init(id:))
+    }
+
     private let store: any KeychainStoring
 
     public init(store: any KeychainStoring) {
@@ -54,9 +61,20 @@ public actor KeychainVault: SecretVault {
         return ref
     }
 
-    /// 上次发出的序号:没有计数条目是第一次用,从 0 起;有而不是 0 或正整数就报错,不猜
+    private func highestID() throws -> Int {
+        let ids = try store.fetchAccounts().compactMap { account in
+            SecretScope.allCases.lazy.compactMap { scope -> Int? in
+                let prefix = VaultAccounts.prefix(scope)
+                return account.hasPrefix(prefix) ? Int(account.dropFirst(prefix.count)) : nil
+            }.first
+        }
+        return ids.max() ?? 0
+    }
+
+    /// 上次发出的序号。没有计数条目:按现存最大号接着发(第一次用就是 0)——从 1 重来的话,
+    /// 空出来的旧号给了别的密钥,旧引用就指错了。有而不是 0 或正整数就报错,不猜
     private func readCounter() throws -> Int {
-        guard let data = try store.data(forAccount: VaultAccounts.counter) else { return 0 }
+        guard let data = try store.data(forAccount: VaultAccounts.counter) else { return try highestID() }
         guard let last = Int(String(decoding: data, as: UTF8.self)), last >= 0 else { throw VaultError.counterInvalid }
         return last
     }
