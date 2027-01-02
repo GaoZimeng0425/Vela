@@ -66,6 +66,8 @@ struct ScheduleRunnerTests {
         }.get()
         #expect(rig.targets("water") == ["desktop"])
         #expect(await rig.sources.scheduleRunners().current == ["water": "desktop"])
+        // 主 Agent 的定时工具照这一份说由谁跑
+        #expect(await rig.sources.scheduleSnapshot().runner(of: "water") == "由谁跑:desktop")
         _ = try await rig.sources.save(assigning: ScheduleAssignment(name: "water", runner: AgentProfile.mainID)) { $0 }.get()
         #expect(rig.targets("water") == ["main"])
         #expect(try rig.written("water") == [])
@@ -94,6 +96,24 @@ struct ScheduleRunnerTests {
             #expect(try rig.written(name) == [])
             #expect(rig.targets(name) == ["main"])
         }
+    }
+
+    @Test("手改文件删掉的定时留下的路由,同名新建时不沿用")
+    func staleRouteNotInherited() async throws {
+        let rig = try rig([water])
+        defer { try? FileManager.default.removeItem(at: rig.dir) }
+        _ = try await rig.sources.save(assigning: ScheduleAssignment(name: "water", runner: "desktop")) { $0 }.get()
+        try RegularFile.write(try TriggerConfig.fileData(TriggerConfig()), to: rig.dir.appendingPathComponent("triggers.json"))
+        #expect(await rig.sources.perform(.create(water), redelivered: false) == nil)
+        #expect(try rig.written("water") == [])
+        #expect(rig.targets("water") == ["main"])
+    }
+
+    @Test("手写了几条同名的精确路由:几个都写出来,不只第一个")
+    func severalRunners() {
+        let routes = ["desktop", "main", "desktop"].map { Route(from: "schedule.water", to: $0) }
+        #expect(RouteEdits.scheduleRunners(in: RouteTable(nodes: [:], routes: routes)) == ["water": "desktop、main"])
+        #expect(RouteEdits.scheduleRunners(in: RouteTable(nodes: [:], routes: [routes[1]])) == [:])
     }
 
     @Test("下拉里没有外部 agent;指给接不了的就整次不存")

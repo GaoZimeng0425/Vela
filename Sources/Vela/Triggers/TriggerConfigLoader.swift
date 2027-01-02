@@ -38,6 +38,7 @@ final class TriggerConfigLoader: @unchecked Sendable {
     private let userID: uid_t
     private let lock = NSLock()
     private var lastValid = TriggerConfig.empty
+    private var adopted = false
 
     /// userID:文件属主必须是它(测试可注入别的 uid 模拟「不是自己的文件」)
     init(url: URL, userID: uid_t = getuid(), queue: DispatchQueue? = nil) {
@@ -48,6 +49,9 @@ final class TriggerConfigLoader: @unchecked Sendable {
 
     /// 现在生效的配置
     var current: TriggerConfig { lock.withLock { lastValid } }
+
+    /// `current` 说了算没有:读到过一份能用的文件(或确认没有文件)。没有时它只是个占位的空配置
+    var isAuthoritative: Bool { lock.withLock { adopted } }
 
     /// 配置文件名(提示里用)
     var fileName: String { url.lastPathComponent }
@@ -71,12 +75,14 @@ final class TriggerConfigLoader: @unchecked Sendable {
             switch parsed {
             case nil:
                 lastValid = .empty
+                adopted = true
                 return TriggerConfigLoad(config: .empty, origin: .none, problems: [])
             case .failure(let errors)?:
                 return rejected(errors.problems)
             case .success(let config)?:
                 guard refused.isEmpty else { return rejected(refused) }
                 lastValid = config
+                adopted = true
                 return TriggerConfigLoad(config: config, origin: .file, problems: [])
             }
         }

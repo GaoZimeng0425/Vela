@@ -602,6 +602,7 @@ final class AppEnvironment: ObservableObject {
         models.runtime.mainChoice = AgentModelChoice(mainProfile)
         chatFeed.setContextWindow(models.runtime.contextWindow(for: models.runtime.mainChoice))
         models.runtime.problems(for: [mainProfile] + workerProfiles).forEach { notice.announce(.error($0, area: .node)) }
+        HomeSeed.startupFailure.map { notice.announce(.error("用户目录初始化没做完,下次启动再试:\($0)", area: .storage)) }
         // 翻记录与改长期记忆(4.9 第 3 条、ADR-0068):记忆 + 干活 Agent 的会话记录(按任务号给原文)。
         // 待办的账先建:`dispatch_task` 带待办编号时在它上面验与记交接(ADR-0056 第 9 条)
         let todoStore = TodoFileStore(url: VelaHome.url("todos.json"))
@@ -705,14 +706,15 @@ final class AppEnvironment: ObservableObject {
         modelSettings = models.settings(announce: { notice.announce(.error($0, area: .node)) },
                                         changed: { [weak chatFeed, composerModel] runtime in
                                             chatFeed?.setContextWindow(runtime.contextWindow(for: runtime.mainChoice))
-                                            composerModel.update(runtime.config)
+                                            composerModel.update(runtime.config, main: runtime.mainChoice)
                                             Task { await planQuota.refresh() }
                                         })
-        composerModel.update(models.runtime.config)
-        composerModel.pickModel = { [modelSettings] ref in
+        composerModel.follow(models.runtime, select: { [modelSettings] ref in
             guard !modelSettings.setDecision(ref) else { return }
             notice.announce(.error(modelSettings.problem ?? "模型没换成,设置没存下", area: .node))
-        }
+        }, changed: { [weak chatFeed, runtime = models.runtime] in
+            chatFeed?.setContextWindow(runtime.contextWindow(for: runtime.mainChoice))
+        })
         composerModel.openSettings = { Self.settingsOpener.open(at: .models) }
         let agents = AgentAssembly(.init(
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
@@ -794,6 +796,7 @@ final class AppEnvironment: ObservableObject {
         // 对话与附件两个服务经 extraServices 注册:发话走打字入口(带 via,ADR-0036 第 3.4 节),停止走上面那条 Esc 路
         let phoneConversation = PhoneConversationSource.wired(
             feed: chatFeed, clocks: turnClocks, permissions: permissionState,
+            mainEffort: { [runtime = models.runtime] in runtime.mainChoice.effort },
             imageURL: { [sessions] name, session in sessions.imageURL(name: name, session: session) },
             send: { [weak agents, pathAltered] text, attachments in
                 agents?.entries.sendTyped(text, via: InputEntries.phoneVia, attachments: attachments, altered: pathAltered)

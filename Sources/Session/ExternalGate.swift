@@ -27,8 +27,20 @@ struct ExternalGate {
             return contained && mode == .autoApprove ? .allow : ask("改文件", call, always: contained)
         case "read", "search", "fetch", "think":
             return mode == .autoApprove ? .allow : ask(Self.names[call.kind ?? ""] ?? "动手", call, always: true)
-        default: return ask(Self.names[call.kind ?? ""] ?? "用一个工具", call, always: false)
+        case "delete", "move": return ask(Self.names[call.kind ?? ""] ?? "动手", call, always: false)
+        default: return unknown(call)
         }
+    }
+
+    /// 认不出类别的:标题之外把参数也写上卡,太长只写开头
+    private func unknown(_ call: ACPToolCall) -> Verdict {
+        var parts = [call.title ?? "它没说要动什么"] + call.paths
+        if case .object(let fields)? = call.input, !fields.isEmpty, let input = call.input {
+            // 参数只占卡上剩下的地方:标题与路径之后
+            let room = ScriptCommand.maxCharacters - parts.joined(separator: "\n").count - 1
+            parts.append(ScriptCommand.cardExcerpt(input.encoded(), limit: room))
+        }
+        return card("\(agent) 要用一个工具,允许吗?", parts.joined(separator: "\n"), always: false)
     }
 
     private static let names = ["read": "读文件", "search": "搜文件", "fetch": "读网页", "think": "派一个子任务", "delete": "删文件", "move": "移动文件"]
@@ -37,7 +49,11 @@ struct ExternalGate {
         // 只认写在输入里的命令:标题是给人看的说法,与真跑的可以不一样
         guard let command = call.command else { return ask("跑一条命令(没给出命令原文)", call, always: false) }
         if let reason = ScriptCommand.undisplayableReason(command) ?? RiskyCommand.rejection(of: command) { return .refuse(reason) }
-        let isHighRisk = RiskyCommand.risks(in: command).contains(where: \.isHighRisk)
+        let risks = RiskyCommand.risks(in: command)
+        // 交给别的程序去做的(open -a、docker、tmux……)与 Vela 自己的命令同一条规矩:按高危问
+        let handoff = SandboxHandoff.found(in: command)
+        let handsOff = handoff.asks && !(risks.contains(.ui) && handoff.lifts == [.apps])
+        let isHighRisk = handsOff || risks.contains(where: \.isHighRisk)
         if mode == .autoApprove, !isHighRisk { return .allow }
         let place = ["workdir", "cwd"].lazy.compactMap { call.input?[$0]?.stringValue }.first ?? folder
         return card("\(agent) 要在 \(place) 里跑命令,允许吗?", command, always: !isHighRisk)

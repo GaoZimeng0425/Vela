@@ -169,7 +169,7 @@ final class PhoneCommandSource: RemoteCommandSource {
             compact: { await main.compact() },
             resumableConversations: { await main.resumableConversations() },
             reload: reload, permissions: permissions, loadSkills: loadSkills,
-            setEffort: { defaults.set($0, forKey: ModelPreferences.effortKey) })
+            setEffort: { ModelPreferences.chooseEffort($0, in: defaults) })
         let service = RemoteCommandService(source: source)
         return (source, service, { [service] in [service] })
     }

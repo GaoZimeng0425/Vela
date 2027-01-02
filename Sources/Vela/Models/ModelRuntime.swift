@@ -21,7 +21,10 @@ final class ModelRuntime: @unchecked Sendable {
     private var state: State
     /// 按 agent 配的模型建好的那几份(ADR-0047),换设置时清掉
     private var chosen: [AgentModelChoice: State] = [:]
+    /// 主 Agent 的 `main.json` 写的;`picked` 是对话里临时改的,盖在它上面(ADR-0047 第 4 条)
     private var main = AgentModelChoice()
+    private var picked = AgentModelChoice()
+    private var effortWatch: NSObjectProtocol?
     private let keys: ModelKeyResolver
     private let transport: OpenAICompatibleClient.Transporting
     private let watch: @Sendable (String) -> Void
@@ -72,13 +75,55 @@ final class ModelRuntime: @unchecked Sendable {
 
     private var current: State { lock.withLock { state } }
 
-    /// 主 Agent 现在配的模型:配置换了由组装根改
+    /// 主 Agent 现在用的模型:配置换了由组装根改;换了内容,对话里临时改的就作废
     var mainChoice: AgentModelChoice {
-        get { lock.withLock { main } }
-        set { lock.withLock { main = newValue } }
+        get { lock.withLock { AgentModelChoice(model: picked.model ?? main.model, effort: picked.effort ?? main.effort) } }
+        set {
+            let changed = lock.withLock {
+                guard newValue != main else { return false }
+                (main, picked) = (newValue, AgentModelChoice())
+                return true
+            }
+            if changed { announceMainChoice() }
+        }
     }
 
-    /// 某个 agent 用的模型:每次请求按当时的设置与它的配置取。没配、或引用认不出的就是全局那个
+    /// `main.json` 写了 model 时,对话里选的模型只盖住它、不动全局;返回 false = 没写,照旧改全局那一项
+    func overrideMainModel(_ ref: ModelRef) -> Bool {
+        let overridden = lock.withLock {
+            guard main.model != nil, let provider = state.config.providers.first(where: { $0.id == ref.provider }) else { return false }
+            picked.model = "\(provider.name)/\(ref.model)"
+            return true
+        }
+        if overridden { announceMainChoice() }
+        return overridden
+    }
+
+    /// 对话里改思考强度(/effort、输入框、手机):`main.json` 写了 effort 的临时盖住它
+    func followEffortChoices(in defaults: UserDefaults) {
+        effortWatch = NotificationCenter.default.addObserver(
+            forName: ModelPreferences.effortChosen, object: defaults, queue: nil) { [weak self] note in
+                guard let self, let level = note.userInfo?["level"] as? String else { return }
+                let overridden = lock.withLock {
+                    guard main.effort != nil else { return false }
+                    picked.effort = level
+                    return true
+                }
+                if overridden { announceMainChoice() }
+            }
+    }
+
+    deinit {
+        if let effortWatch { NotificationCenter.default.removeObserver(effortWatch) }
+    }
+
+    static let mainChoiceChanged = Notification.Name("vela.mainModelChoiceChanged")
+
+    private func announceMainChoice() {
+        NotificationCenter.default.post(name: Self.mainChoiceChanged, object: self)
+    }
+
+    /// 某个 agent 用的模型:每次请求按当时的设置与它的配置取。没配的就是全局那个;指了却用不了的,请求直接报错
     func model(for choice: @escaping @Sendable () -> AgentModelChoice) -> any LanguageModel {
         SwitchingModel { [self] in resolved(choice()).brain }
     }
@@ -89,13 +134,19 @@ final class ModelRuntime: @unchecked Sendable {
     /// 这个 agent 现用的接口支不支持对话中途加载工具
     func loadsToolsOnDemand(for choice: AgentModelChoice) -> Bool { resolved(choice).loadsToolsOnDemand }
 
-    /// 配置里写了、现在认不出的模型引用(`文件名:原因`)
+    /// 配置里写了、现在用不了的模型(`文件名:原因`)
     func problems(for profiles: [AgentProfile]) -> [String] {
         let config = config
         return profiles.compactMap { profile in
-            guard let reference = profile.model, case .failure(let problem) = config.resolve(reference: reference) else { return nil }
-            return "\(profile.id).json:\(problem.message)"
+            guard let reference = profile.model, let reason = unusable(reference, in: config) else { return nil }
+            return "\(profile.id).json:\(reason.description)"
         }
+    }
+
+    private func unusable(_ reference: String, in config: ModelConfig) -> ModelChoiceUnusable? {
+        if case .failure(let problem) = config.resolve(reference: reference) { return ModelChoiceUnusable(description: problem.message) }
+        guard ModelPlan(config: config.choosing(reference), keys: keys).brain == nil else { return nil }
+        return ModelChoiceUnusable(description: "模型「\(reference)」的供应商没填密钥或地址不对\(ModelChoiceUnusable.consequence)")
     }
 
     private func resolved(_ choice: AgentModelChoice) -> State {
@@ -104,8 +155,11 @@ final class ModelRuntime: @unchecked Sendable {
         if let cached { return cached }
         let config = global.config.choosing(choice.model)
         var built = Self.build(config, effort: choice.effort, keys: keys, transport: transport, watch: watch, wrapping: wrapping)
-        // 指的那个没配好(没 key、地址非法):退回全局
-        if ModelPlan(config: config, keys: keys).brain == nil { built = global }
+        if let reference = choice.model, let reason = unusable(reference, in: global.config) {
+            built.brain = BlockedModel(reason: reason)
+            built.vision = nil
+            built.decisionModelName = reference
+        }
         lock.withLock { if state.config == global.config { chosen[choice] = built } }
         return built
     }

@@ -54,6 +54,12 @@ private struct TriggerSettingsForm: View {
 
     var body: some View {
         Form {
+            if model.routesDisabled {
+                Section {
+                    Text("routes.json 没有采用,Webhook 与定时没有读进来,下面是空的不代表没有。到「路由表」页看原因,改好后自动读回。")
+                        .foregroundStyle(SurfaceColors.secondaryText)
+                }
+            }
             Section {
                 LabeledContent {
                     Button("更改…") { editor = .listener }

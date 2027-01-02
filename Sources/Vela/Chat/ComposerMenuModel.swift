@@ -197,7 +197,7 @@ final class ComposerMenuModel: ObservableObject {
         case .settings: actions.openSettings(nil)
         case .model: actions.openSettings(.models)
         case .permission: openPermissionMenu?()
-        case .effort(let level): defaults.set(level, forKey: ModelPreferences.effortKey)
+        case .effort(let level): ModelPreferences.chooseEffort(level, in: defaults)
         case .mcp: openMCPConfig()
         case .skills: openSkillsFolder()
         case .tasks: actions.toggleTaskPanel()

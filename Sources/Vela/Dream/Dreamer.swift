@@ -265,13 +265,17 @@ extension Dreamer {
     static func live(store: MemoryStore, longTerm: LongTermMemory, sessions: AgentSessions, models: ModelRuntime, usageDays: UsageDays,
                      feed: ChatFeed, isBusy: @escaping @MainActor () -> Bool) -> Dreamer {
         // 这次请求不进会话记录,用量在这里记一笔(ADR-0071)
-        let model = MeteredModel(inner: models.brain) { usage in
-            let name = models.decisionModelName ?? ""
+        let model = MeteredModel(inner: Self.model(in: models)) { usage in
+            let name = models.modelName(for: models.mainChoice) ?? ""
             Task { await usageDays.add(usage, model: name, use: .dream) }
         }
         return Dreamer(Parts(store: store, longTerm: longTerm, material: { await sessions.dayMaterial(from: $0, to: $1) }, model: model,
-                             limit: { models.contextWindow / 2 }, isBusy: isBusy, say: { [weak feed] in feed?.addNotice($0, opens: $1) }))
+                             limit: { models.contextWindow(for: models.mainChoice) / 2 }, isBusy: isBusy,
+                             say: { [weak feed] in feed?.addNotice($0, opens: $1) }))
     }
+
+    /// 梦境请求跟主 Agent 实际指定的模型(ADR-0047):指了用不了就报错,不退回全局
+    static func model(in models: ModelRuntime) -> any LanguageModel { models.model { models.mainChoice } }
 
     /// 最近整理的那一篇(设置「记忆」页)
     var last: (summary: String, url: URL)? {

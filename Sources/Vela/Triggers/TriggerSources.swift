@@ -259,7 +259,7 @@ final class TriggerSources: @unchecked Sendable {
                                         history: history) {
             case .failure(let refusal): return .failure(.refused([refusal.reason]))
             case .success(nil): return .success(outcome)
-            case .success(let config?): return write(config, storing: [])
+            case .success(let config?): return write(config, storing: [], assigning: reloader.freshAssignment(for: request))
             }
         }
         switch result {
@@ -278,7 +278,7 @@ final class TriggerSources: @unchecked Sendable {
     @MainActor
     func scheduleSnapshot() -> ScheduleSnapshot {
         let load = latestLoad() ?? TriggerConfigLoad(config: reloader.triggers.current, origin: .none, problems: [])
-        return ScheduleSnapshot(load: load, history: schedule.history)
+        return ScheduleSnapshot(load: load, history: schedule.history, runners: RouteEdits.scheduleRunners(in: reloader.routes.current))
     }
 
     /// 用户点了「存进钥匙串」:现读文件,把明文的都搬进去。不拿最近一次的结果(`latestLoad`)当文件此刻的内容:
@@ -378,6 +378,7 @@ final class TriggerSources: @unchecked Sendable {
         if let routes = outcome.routes {
             notices.routeLoad(routes)
             onRoutes?(routes)
+            if routes.origin == .user { reportOrphans(in: routes.table) }
         }
         guard let load = outcome.triggers else { return }
         loadLock.withLock { lastLoad = load }
@@ -386,6 +387,14 @@ final class TriggerSources: @unchecked Sendable {
         guard load.origin == .previous, let first = load.problems.first else { return }
         let rest = load.problems.count > 1 ? "(另有 \(load.problems.count - 1) 处,见日志)" : ""
         notices.problem(.error("\(reloader.triggers.fileName) 没有采用,沿用上一份有效的配置:\(first)\(rest)", area: .routeTable))
+    }
+
+    /// 指给了没读进来的身份的入口:节点照认、表照用,但到点没人做,说出来
+    private func reportOrphans(in table: RouteTable) {
+        for route in reloader.orphanedEntryRoutes(in: table) {
+            notices.problem(.error("\(route.from) 指给了 \(route.to),但 agents/\(route.to).json 没读进来,现在来了也没人处理;改好那个文件,或改由谁跑",
+                                   area: .routeTable))
+        }
     }
 
     /// 在 queue 上调用:把入口配置换给两个入口源
@@ -400,7 +409,8 @@ final class TriggerSources: @unchecked Sendable {
             notices.problem(.error("Webhook「\(webhook.title ?? webhook.name)」收不了请求:\(problem)。在设置的「Webhook 与定时」里编辑它,重新填一次密钥", area: .intake))
         }
         let schedule = schedule
-        DispatchQueue.main.async { MainActor.assumeIsolated { _ = schedule.update(config.allSchedules) } }
+        let isPlaceholder = !reloader.triggers.isAuthoritative
+        DispatchQueue.main.async { MainActor.assumeIsolated { _ = schedule.update(config.allSchedules, keepingUnlisted: isPlaceholder) } }
         let wanted: UInt16? = config.webhooks.isEmpty ? nil : port(config)
         if wanted != listening {
             listening = wanted

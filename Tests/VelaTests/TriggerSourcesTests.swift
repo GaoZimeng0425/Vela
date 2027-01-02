@@ -108,6 +108,62 @@ struct TriggerSourcesTests {
         #expect(try rig.store.events(ofType: "webhook.*").events.map(\.type) == ["webhook.ci"])
     }
 
+    @MainActor
+    private func sources(in dir: URL, sync: RouteSync? = nil, stateURL: URL? = nil,
+                         problem: @escaping @Sendable (EventCoreProblem) -> Void = { _ in }) -> TriggerSources {
+        let dormant = sync?.dormant(BuiltinRoutes.workerKinds) ?? []
+        let routes = RouteTableLoader(userTableURL: dir.appendingPathComponent("routes.json"),
+                                      rules: BuiltinRoutes.routeRules(for: .empty, dormant: dormant).all)
+        let reloader = TriggerRouteReloader.make(routes: routes, triggersURL: dir.appendingPathComponent("triggers.json"), sync: sync)
+        let startup = reloader.reloadRoutes()
+        let sources = TriggerSources(reloader: reloader, hub: EventHub(store: EventStore.inMemory(), routes: routes.current),
+                                     notices: .init(routeLoad: { _ in }, problem: problem, message: { _ in }),
+                                     stateURL: stateURL, port: { _ in 0 })
+        sources.report(startup)
+        return sources
+    }
+
+    private func folder() throws -> URL {
+        let dir = TestTempRoot.url.appendingPathComponent("vela-triggers-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @Test("路由表停用时启动:定时没读进来,原有的运行记录不清")
+    func disabledTableKeepsScheduleState() async throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let stateURL = dir.appendingPathComponent("schedule-state.json")
+        await MainActor.run {
+            let item = ScheduleTrigger(name: "brief", title: nil, instruction: "做事", spec: .every(minutes: 30))
+            ScheduleState(url: stateURL).sync([item], now: Date())
+        }
+        try Data("{".utf8).write(to: dir.appendingPathComponent("routes.json"))
+        let sources = await sources(in: dir, stateURL: stateURL)
+        sources.start()
+        #expect(await TestWaits.untilOnMain { sources.scheduleSnapshot().history["dream"] != nil })
+        #expect(await sources.scheduleSnapshot().history["brief"] != nil)
+        await sources.stop()
+    }
+
+    @Test("入口指给了配置没读进来的身份:说出来这件事没人处理")
+    func routeToUnloadedAgentIsReported() async throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("agents"), withIntermediateDirectories: true)
+        try Data("{".utf8).write(to: dir.appendingPathComponent("agents/broken.json"))
+        var table = BuiltinRoutes.table
+        table.nodes["broken"] = NodeDeclaration(consumes: ["schedule.brief"])
+        table.routes.append(Route(from: "schedule.brief", to: "broken"))
+        try writeRoutes(table, in: dir)
+        let (problems, sink) = AsyncStream.makeStream(of: String.self)
+        let sources = await sources(in: dir, sync: RouteSync(home: dir)) { sink.yield($0.message) }
+        var next = problems.makeAsyncIterator()
+        let text = try #require(await TestWaits.bounded { await next.next() } ?? nil)
+        #expect(text.contains("schedule.brief") && text.contains("broken"))
+        await sources.stop()
+    }
+
     @Test("端口被占:不换端口,消息列表提示到设置里换端口")
     func portInUse() async throws {
         let occupant = WebhookSource { _ in .refused }

@@ -1,3 +1,5 @@
+import AgentCore
+import Foundation
 import Session
 
 /// 一个 agent 要用的模型与思考强度(ADR-0047);nil = 沿用全局
@@ -18,6 +20,24 @@ struct AgentModelChoice: Hashable, Sendable {
     var isGlobal: Bool { model == nil && effort == nil }
 }
 
+/// 指了模型、这个模型现在发不出请求:不改用别的(内容不发给没指过的供应商,ADR-0047 修订)
+struct ModelChoiceUnusable: LocalizedError, CustomStringConvertible, ModelFailureCarrying, Equatable {
+    static let consequence = ";请求不会发出,也不改用别的模型"
+    let description: String
+
+    var errorDescription: String? { description }
+    var modelFailure: ModelFailure { ModelFailure(kind: .rejected) }
+}
+
+/// 一用就报原因的占位模型
+struct BlockedModel: LanguageModel {
+    let reason: ModelChoiceUnusable
+
+    func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
+        AsyncThrowingStream { $0.finish(throwing: reason) }
+    }
+}
+
 extension ModelConfig {
     enum ReferenceProblem: Error, Equatable {
         case unknown(String)
@@ -25,8 +45,8 @@ extension ModelConfig {
 
         var message: String {
             switch self {
-            case .unknown(let text): "模型「\(text)」找不到,退回全局决策模型"
-            case .ambiguous(let text): "模型「\(text)」不止一家供应商有,写成 供应商名/模型名;现在退回全局决策模型"
+            case .unknown(let text): "模型「\(text)」找不到\(ModelChoiceUnusable.consequence)"
+            case .ambiguous(let text): "模型「\(text)」不止一家供应商有,写成 供应商名/模型名\(ModelChoiceUnusable.consequence)"
             }
         }
     }

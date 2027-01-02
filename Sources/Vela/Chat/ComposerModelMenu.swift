@@ -87,6 +87,13 @@ struct ModelMenuList: View {
                     .padding(.horizontal, ComposerPopup.rowSideInset)
                     .padding(.bottom, ComposerPopup.rowVerticalInset)
             }
+            if !info.pinned.isGlobal {
+                Text("main.json 写了主 Agent 的模型或强度,在这里改只到下次重启或改配置为止")
+                    .font(DesignTokens.Typography.caption)
+                    .foregroundStyle(ComposerPopup.detailColor)
+                    .padding(.horizontal, ComposerPopup.rowSideInset)
+                    .padding(.bottom, ComposerPopup.rowVerticalInset)
+            }
         }
     }
 }

@@ -87,6 +87,21 @@ final class TriggerRouteReloader: @unchecked Sendable {
         }
     }
 
+    /// 新建的定时归主 Agent:手改文件删掉、改名的定时留下的同名精确路由不沿用
+    func freshAssignment(for request: ScheduleRequest) -> ScheduleAssignment? {
+        guard case .create(let item) = request, !triggers.current.schedules.contains(where: { $0.name == item.name }),
+              scheduleRunners().current[item.name] != nil else { return nil }
+        return ScheduleAssignment(name: item.name, runner: AgentProfile.mainID)
+    }
+
+    /// 定时与 Webhook 事件里,指给没读进来的身份的那几条
+    func orphanedEntryRoutes(in table: RouteTable) -> [Route] {
+        let prefixes = [TriggerConfig.scheduleEntry, TriggerConfig.webhookEntry].map { "\($0)." }
+        return queue.sync {
+            table.routes.filter { route in dormant.contains(route.to) && prefixes.contains { route.from.hasPrefix($0) } }
+        }
+    }
+
     /// 在 queue 上调用:现在的规则
     private var rules: TaskRouteRules {
         BuiltinRoutes.routeRules(for: triggers.current, workers: kinds, dormant: dormant)
