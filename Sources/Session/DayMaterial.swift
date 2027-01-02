@@ -36,6 +36,8 @@ public struct DayMaterial: Sendable, Equatable {
     public internal(set) var lines: [Line] = []
     public internal(set) var tasks: [Task] = []
     public internal(set) var pages: [Page] = []
+    /// 读不出来、没算进来的会话有几场
+    public internal(set) var unread = 0
 
     public init() {}
 
@@ -71,6 +73,7 @@ extension AgentSessions {
             // 分出来的对话不算带过来的旧事件,否则同一句话算两遍
             guard let events = try? await events(of: snapshot.header.id, ownOnly: true) else {
                 DebugLog.write("整理记忆时会话 \(snapshot.header.id) 读不出来,跳过")
+                material.unread += 1
                 continue
             }
             let today = events.filter(inDay)

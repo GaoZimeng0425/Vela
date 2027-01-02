@@ -331,14 +331,14 @@ struct WorkerAgentRunnerTests {
         permissions.setMode(.readOnly)
         let approvals = TaskCardApprover()
         let model = ControlledModel([ControlledModel.call("click", id: "c1"),
-                                     ControlledModel.call("run_script", ["command": "ls"], id: "c2"),
+                                     ControlledModel.call("run_script", ["command": "rm -rf build"], id: "c2"),
                                      ControlledModel.call("look", id: "c3"), ControlledModel.say("只能看")])
         let log = ProgressLog()
         let worker = WorkerAgentRunner(profile: .desktop, occupancy: ScreenOccupancy(), model: model, tools: Mixed(), sensors: BlankScreenSensor(),
                                        approvals: approvals, permissions: permissions, frontmostBundleID: { nil }, landing: { $0 },
                                        modelName: "m", maxSteps: 30)
         let result = await worker.run(task) { log.all.append($0) }
-        #expect(model.requests.allSatisfy { $0.tools.map(\.name) == ["look", "list_apps"] })
+        #expect(model.requests.allSatisfy { $0.tools.map(\.name) == ["look", "list_apps", "run_script"] })
         #expect(log.all.contains { if case .step(let tool, let note, _, _, false) = $0 { tool == "click" && note.contains("只读规划档") } else { false } })
         #expect(log.all.contains { if case .step(let tool, let note, _, _, false) = $0 { tool == "run_script" && note.contains("只读规划档") } else { false } })
         #expect(log.all.contains { if case .step(let tool, let note, _, _, true) = $0 { tool == "look" && note == "look 完成" } else { false } })

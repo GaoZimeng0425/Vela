@@ -4,7 +4,7 @@ import Foundation
 /// 跟着 Agent 走:哪种来源开的轮、起头的任务(语音、打字、手机、Webhook、定时、任务结果)都一样按它(2026-12-24 用户定)。
 /// 声明的次序就是选单里的次序(Mac 与手机同一份):从紧到松,越往下越开放
 public enum PermissionMode: String, Sendable, Equatable, CaseIterable, Codable {
-    /// 只读规划:只留只看不动的工具,其余不给——没有沙箱,保证不了一条命令只读,跑脚本整个不可用
+    /// 只读规划:只留只看不动的工具,其余不给;run_script 跑在只读、断网的沙箱里(ADR-0025 第 11 节)
     case readOnly
     /// 标准:规则表要确认的弹审批,其余直通,再叠上「始终允许」清单
     case standard
@@ -24,7 +24,7 @@ public enum PermissionMode: String, Sendable, Equatable, CaseIterable, Codable {
         switch self {
         case .standard: "要确认的动作弹审批卡,其余直接做"
         case .autoApprove: "只有高危动作才问,其余直接做"
-        case .readOnly: "只看屏幕、读图、查控件、查应用、打开应用、搜索和读网页(搜索词和网址会发给联网服务),别的都不做"
+        case .readOnly: "只看屏幕、读图、查控件、查应用、打开应用、搜索和读网页(搜索词和网址会发给联网服务)、跑不改东西不联网的命令,别的都不做"
         }
     }
 }
