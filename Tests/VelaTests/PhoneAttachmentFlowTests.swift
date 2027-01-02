@@ -26,7 +26,7 @@ struct PhoneAttachmentFlowTests {
             incoming: sandbox.incoming, store: sandbox.store,
             send: { entries.sendTyped($0, via: InputEntries.phoneVia, attachments: $1, store: sandbox.store) }, stop: {})
         let tokenURL = sandbox.base.appendingPathComponent("token")
-        let bridge = RemoteBridge(version: .runningApp, tokenURL: tokenURL, port: 0, host: "127.0.0.1", deviceName: "测试的 Mac",
+        let bridge = RemoteBridge(version: .runningApp, tokens: FileTokenStore(url: tokenURL), port: 0, host: "127.0.0.1", deviceName: "测试的 Mac",
                                   probe: { ListenFacts(tailscaleIPs: nil, local: [], defaultInterface: nil) }, extraServices: wired.services)
         await bridge.setListening(true)
         let port = try #require(bridge.status.listeners.first?.port)
