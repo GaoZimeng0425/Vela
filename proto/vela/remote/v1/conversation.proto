@@ -184,6 +184,30 @@ message ToolCall {
   ToolStatus status = 4;
   string result = 5;    // OK / FAILED 时那一句结果(Mac 原样);RUNNING 为空
   string action = 6;    // 动作名,人话,如「翻记录」;空 = 旧的 Mac 没发,显示 name
+  // 这次调用的结果画成一张卡(ADR-0069、0070);没有就照旧一行。相邻、标题相同的几次合成一张,挂在第一行上
+  ToolCard card = 7;
+  int64 drawn_in = 8;   // 内容已经合进哪一行的卡(行号),这一行自己不画;0 = 没有
+}
+
+// 工具卡:标题加几行。合并、哪些按钮还给、点没点过,都由 Mac 算好;先露几行、点开看全归手机
+message ToolCard {
+  string title = 1;
+  repeated ToolCardRow rows = 2;
+  int32 dropped = 3;  // 太多、没发下来的行数
+}
+
+message ToolCardRow {
+  string lead = 1;  // 行首,如「10:00」;空 = 没有
+  string text = 2;
+  string note = 3;  // 次要文字,如地点;空 = 没有
+  ToolCardButton button = 4;  // 缺省 = 没有按钮(再聊过别的之后也没有了)
+}
+
+// 点一下等于用户说 say 这句话:手机照普通消息 Send,该放行的照样放行
+message ToolCardButton {
+  string title = 1;
+  string say = 2;
+  bool used = 3;  // 已经说过这一句:变灰,点不了
 }
 
 enum ToolStatus {

@@ -244,6 +244,8 @@ fun ChatScreen(
                     taskCard = taskCard,
                     onOpenTask = onOpenTask,
                     taskKinship = taskKinship,
+                    // 没连着时不给点:卡是断开前的样子,排队等连上再说就不一定对了
+                    onSay = { text: String -> chat.send(text) }.takeIf { linkState is LinkState.Connected },
                     modifier = Modifier
                         .fillMaxSize()
                         .then(behindPicker)

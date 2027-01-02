@@ -157,7 +157,7 @@ struct ChatView: View {
 
     private func messageList(_ proxy: ScrollViewProxy) -> some View {
         let blocks = ChatTurns.blocks(messages: feed.messages, isRunning: feed.isRunning)
-        let liveCards = ChatTurns.liveCardTurns(in: blocks, said: Set(cardSayings.map(\.text)))
+        let liveCards = ChatTurns.liveCardTurns(in: blocks)
         return ScrollView {
             VStack(spacing: 0) {
                 // 不用 LazyVStack:它靠估值定高,估错了列表会停在一段空白里。只排最近的一段,更早的翻上去再接(见 ChatHistory)
@@ -169,9 +169,9 @@ struct ChatView: View {
                             ForEach(messages) { message in row(message).padding(.top, Self.listSpacing) }
                         case .turn(let turn):
                             let anchor = MessageRailAnchor(model: scrollScratch.rail, turn: turn.firstID)
-                            let offersSaying = liveCards.contains(turn.firstID)
-                            let settled = SettledTurn(state: settledState(of: turn, offersSaying: offersSaying)) {
-                                turnBody(turn, offersSaying: offersSaying)
+                            let spoken = liveCards[turn.firstID]
+                            let settled = SettledTurn(state: settledState(of: turn, spoken: spoken)) {
+                                turnBody(turn, spoken: spoken)
                             }.equatable()
                             if let room = room(underSentTurn: turn, in: blocks) {
                                 // 发出的那句话的这一轮:底下留出可视范围剩下的高,它才贴得到顶上。列表始终对齐到最末,
@@ -255,7 +255,7 @@ struct ChatView: View {
                         onExpansionChange: { key, open in toggleHistory(key, open: open) })
                 .id(message.id)
         } else if message.card != nil {
-            toolCard([message], offersSaying: false) // 散行里的(开头被截断的历史);轮里的在 turnBody
+            toolCard([message], spoken: nil) // 散行里的(开头被截断的历史);轮里的在 turnBody
         } else if let text = ActivityText(tool: message.kind) {
             toolRow(message, text).id(message.id)
         } else {
@@ -302,7 +302,7 @@ struct ChatView: View {
     /// 一轮:输入、任务卡、提示行与最终回复露在外面,过程(工具调用、最终回复之前的文字)收在组头下。
     /// 还在这次运行里的轮(正在跑的,和它后面还没轮到的)过程摊开、不出组头;没有最终回复的轮(出错、被打断)也摊开
     @ViewBuilder
-    private func turnBody(_ turn: ChatTurns.Turn, offersSaying: Bool) -> some View {
+    private func turnBody(_ turn: ChatTurns.Turn, spoken: Set<String>?) -> some View {
         let firstHistory = turn.items.firstIndex { item in if case .history = item { true } else { false } }
         VStack(alignment: .leading, spacing: Self.turnSpacing) {
             ForEach(Array(turn.items.enumerated()), id: \.element.id) { index, item in
@@ -323,7 +323,7 @@ struct ChatView: View {
                 case .shown(let message):
                     row(message, ask: turnInput(turn))
                 case .card(let messages):
-                    toolCard(messages, offersSaying: offersSaying)
+                    toolCard(messages, spoken: spoken)
                 }
             }
         }

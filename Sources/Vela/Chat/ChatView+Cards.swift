@@ -5,13 +5,14 @@ import SwiftUI
 
 /// 对话窗口里的工具卡(ADR-0069)接的线:点按钮等于在对话里打字发出去一句,看原文用的还是那几行工具行
 extension ChatView {
+    /// `spoken`:这一轮之后从卡上说过的话(`ChatTurns.liveCardTurns`);nil = 已经聊过别的,「替你说一句」不给了
     @ViewBuilder
-    func toolCard(_ messages: [ChatFeed.Message], offersSaying: Bool) -> some View {
+    func toolCard(_ messages: [ChatFeed.Message], spoken: Set<String>?) -> some View {
         if let first = messages.first, let card = ToolCard.merged(messages.compactMap(\.card)) {
             let isOpen = messages.contains { openTools.contains($0.id) }
             ToolCardRow(card: card, isDetailOpen: isOpen, actions: ToolCardActions(
-                offersSaying: offersSaying,
-                said: Set(cardSayings.filter { $0.cardID == first.id }.map(\.text)),
+                offersSaying: spoken != nil,
+                said: (spoken ?? []).union(cardSayings.filter { $0.cardID == first.id }.map(\.text)),
                 say: { text in
                     // 点两下只发一句:按钮变灰要等下一次刷新
                     guard !taskActions.covered, cardSayings.insert(ToolCardSaying(cardID: first.id, text: text)).inserted else { return }

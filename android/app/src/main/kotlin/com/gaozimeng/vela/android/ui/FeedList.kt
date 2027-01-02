@@ -76,6 +76,7 @@ internal fun FeedList(
     taskCard: (String) -> TaskCard? = { null },
     onOpenTask: (String) -> Unit = {},
     taskKinship: (TaskCard) -> TaskKinship = { TaskKinship.None },
+    onSay: ((String) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
 
@@ -134,6 +135,7 @@ internal fun FeedList(
                     taskCard = taskCard,
                     onOpenTask = onOpenTask,
                     taskKinship = taskKinship,
+                    onSay = onSay,
                 )
             }
         }

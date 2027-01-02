@@ -106,15 +106,30 @@ enum ChatTurns {
         return messages.last(where: startsTurn)?.id // 一句开了头的都没有(不该出现):照旧算最后一轮
     }
 
-    /// 哪几轮的工具卡上还有「替你说一句」的按钮(轮首条消息的号):最近一轮。卡是当时的样子,再聊别的之后就不给改的按钮了;
-    /// 从卡上点出来的那几轮不算「再聊」——一张清单上要能接着点第二条、第三条。`said` 是从卡上点出去的话
-    static func liveCardTurns(in blocks: [Block], said: Set<String>) -> Set<Int> {
-        var live: Set<Int> = []
+    /// 哪几轮的工具卡上还有「替你说一句」的按钮:轮首条消息的号 → 那之后从卡上说过的话(对应的按钮变灰)。
+    /// 只有最近一轮有:卡是当时的样子,再聊别的之后就不给改的按钮了。从卡上点出来的那几轮不算「再聊」——
+    /// 一张清单上要能接着点第二条、第三条。是不是点出来的看那句话与哪张卡上的一样:在手机上点的、重启之前点的都认得
+    static func liveCardTurns(in blocks: [Block]) -> [Int: Set<String>] {
+        lazy var offered = Set(blocks.flatMap(sayings))
+        var live: [Int: Set<String>] = [:]
+        var spoken: Set<String> = []
         for case .turn(let turn) in blocks.reversed() {
-            live.insert(turn.firstID)
-            guard case .shown(let opener)? = turn.items.first, case .user(let text, _) = opener.kind, said.contains(text) else { break }
+            live[turn.firstID] = spoken
+            guard case .shown(let opener)? = turn.items.first, case .user(let text, _) = opener.kind, offered.contains(text) else { break }
+            spoken.insert(text)
         }
         return live
+    }
+
+    /// 一块里的卡上「替你说一句」的那些话
+    private static func sayings(in block: Block) -> [String] {
+        guard case .turn(let turn) = block else { return [] }
+        return turn.items.flatMap { item -> [String] in
+            guard case .card(let messages) = item else { return [] }
+            return messages.flatMap { $0.card?.rows ?? [] }.compactMap { row in
+                if case .say(let text)? = row.button?.action { text } else { nil }
+            }
+        }
     }
 
     /// 组头的文案:量到了时长写「已工作 N 秒」,量不到(回填的历史)写「已处理」

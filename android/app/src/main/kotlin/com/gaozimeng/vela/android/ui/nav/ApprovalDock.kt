@@ -10,11 +10,16 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import com.gaozimeng.vela.android.Page
 import com.gaozimeng.vela.android.approvals.ApprovalNotice
@@ -25,6 +30,7 @@ import com.gaozimeng.vela.android.questions.QuestionActions
 import com.gaozimeng.vela.android.questions.QuestionView
 import com.gaozimeng.vela.android.ui.ApprovalRoom
 import com.gaozimeng.vela.android.ui.ApprovalStack
+import com.gaozimeng.vela.android.ui.FoldedLine
 import com.gaozimeng.vela.android.ui.QuestionStack
 import com.gaozimeng.vela.android.ui.components.BottomPanel
 import com.gaozimeng.vela.android.ui.components.pullResist
@@ -134,10 +140,34 @@ internal fun ApprovalDock(
                 )
                 val asking = last.question
                 if (asking != null && questionActions != null) {
-                    QuestionStack(asking, questionActions, highlightId = highlightId, now = now)
+                    DockedQuestion(asking, questionActions, typing, highlightId, now)
                 }
             }
         }
+    }
+}
+
+/** 在别的页上正打着字时来的提问收成一行,不压住那页的输入框与「发出」;字打在卡自己的输入行里时不收 */
+@Composable
+private fun DockedQuestion(
+    asking: QuestionView,
+    actions: QuestionActions,
+    typing: Boolean,
+    highlightId: String?,
+    now: Long,
+) {
+    var answering by remember { mutableStateOf(false) }
+    if (typing && !answering && !asking.sending && asking.state.pending != null) {
+        val focus = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        val putKeyboardAway = {
+            focus.clearFocus()
+            keyboard?.hide()
+            Unit
+        }
+        FoldedLine("Vela 在等你回答,收起键盘再看", putKeyboardAway, "question-folded")
+    } else {
+        QuestionStack(asking, actions, Modifier.onFocusChanged { answering = it.hasFocus }, highlightId, now)
     }
 }
 

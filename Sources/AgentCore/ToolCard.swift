@@ -97,6 +97,6 @@ public struct ToolCard: Sendable, Equatable, Codable {
         self.init(json: data.meta?["card"])
     }
 
-    /// 接在列清单的几个工具的说明后面。手机还不画卡(ADR-0070),语音那一轮用户可能没在看屏幕,都照旧说全
-    public static let listingNote = "结果会在对话窗口里列成一张卡:「打字」开的那一轮只说重点,不用把清单再抄一遍;「语音」「手机」的照旧说全。"
+    /// 接在列清单的几个工具的说明后面。语音那一轮用户可能没在看屏幕,照旧说全
+    public static let listingNote = "结果会在对话里列成一张卡:「打字」「手机」开的那一轮只说重点,不用把清单再抄一遍;「语音」的照旧说全。"
 }

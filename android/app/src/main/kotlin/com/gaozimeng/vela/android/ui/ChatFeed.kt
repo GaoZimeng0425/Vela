@@ -81,9 +81,11 @@ fun FeedItemView(
     onDiscard: (String) -> Unit = {},
     /** 点消息下面那枚「复制」:整条消息的文字交给上面(对话页写进剪贴板、报一声「已复制」) */
     onCopy: (String) -> Unit = {},
+    /** 点工具卡上的按钮:替用户说那句话;null = 现在说不了 */
+    onSay: ((String) -> Unit)? = null,
 ) {
     when (item) {
-        is FeedItem.RowItem -> RowView(item.row, modifier, continuing, now, taskCard, onOpenTask, taskKinship, onCopy = onCopy)
+        is FeedItem.RowItem -> RowView(item.row, modifier, continuing, now, taskCard, onOpenTask, taskKinship, onCopy, onSay)
 
         is FeedItem.TurnHeader -> TurnHeaderView(item, onToggle, modifier)
 
@@ -137,6 +139,7 @@ private fun RowView(
     onOpenTask: (String) -> Unit = {},
     taskKinship: (TaskCard) -> TaskKinship = { TaskKinship.None },
     onCopy: (String) -> Unit = {},
+    onSay: ((String) -> Unit)? = null,
 ) {
     when (row.kindCase) {
         Row.KindCase.USER ->
@@ -170,7 +173,12 @@ private fun RowView(
                 modifier = modifier,
             )
 
-        Row.KindCase.TOOL -> ToolRowView(row, modifier)
+        Row.KindCase.TOOL ->
+            if (row.tool.hasCard()) {
+                ToolCardView(row.tool.card, onSay, modifier.padding(vertical = DesignTokens.Spacing.xs.dp))
+            } else {
+                ToolRowView(row, modifier)
+            }
 
         Row.KindCase.NOTICE ->
             Text(
