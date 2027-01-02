@@ -110,6 +110,23 @@ struct DreamerTests {
         #expect(store.entry(id: "Vela 插件")?.line == "Slack 接好了,收短过。")
     }
 
+    @Test("主题页的标题带着文件名里不能用的字:换掉再建,不整页丢掉")
+    func slashInTopicTitle() async throws {
+        let root = TestTempRoot.url.appendingPathComponent("dreamer-\(UUID().uuidString)")
+        let store = MemoryStore(directory: root)
+        let calendar = ScheduleDay.gregorian(.current)
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 3)))
+        let model = Model(failing: [])
+        model.topics = #"<topics>[{"title":"Slack/Gmail 插件"}]</topics>"#
+        model.page = #"<page title="Slack-Gmail 插件">接好了。</page>"#
+        let dreamer = Dreamer(.init(store: store, longTerm: LongTermMemory(directory: root), material: { start, _ in
+            start >= now.addingTimeInterval(-86400 - 3 * 3600) ? DayMaterial().adding(said: [(start, "接 Slack")]) : DayMaterial()
+        }, model: model, limit: { 10_000 }, isBusy: { false }, say: { _, _ in }), retryAfter: .zero, now: { now })
+        await dreamer.run()
+        #expect(model.asked.last?.contains("主题页「Slack-Gmail 插件」") == true)
+        #expect(store.entry(id: "Slack-Gmail 插件")?.line == "接好了。")
+    }
+
     @Test("请求发给主 Agent 指定的模型;指了用不了就报错,一条也不发给别家")
     func followsMainModel() async throws {
         let wire = Wire()

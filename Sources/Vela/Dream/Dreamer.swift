@@ -131,7 +131,8 @@ final class Dreamer {
     private func write(_ topics: [DreamTopic], day: String, existing: [MemoryEntry], recent: [MemoryEntry],
                        material: DayMaterial) async -> (pages: [TopicPage], missed: [String], merging: [String: [String]]) {
         // 大小写不同的算同一页;用原来的标题
-        var pages = topics.reduce(into: [(topic: DreamTopic, text: String)]()) { pages, topic in
+        let named = topics.map { DreamTopic(title: TopicPage.fileSafe(title: $0.title), why: $0.why, merge: $0.merge) }
+        var pages = named.reduce(into: [(topic: DreamTopic, text: String)]()) { pages, topic in
             guard !pages.contains(where: { $0.topic.title.caseInsensitiveCompare(topic.title) == .orderedSame }) else { return }
             let found = existing.first { $0.id.caseInsensitiveCompare(topic.title) == .orderedSame }
             pages.append((DreamTopic(title: found?.id ?? topic.title, why: topic.why, merge: topic.merge),
