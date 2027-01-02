@@ -44,7 +44,7 @@ struct TaskKinshipTests {
                     entry("h", "又一件", by: "p", at: 3), entry("i", "第三件", by: "p", at: 4)]
         let top = kinship("p", tree)
         #expect(top.leftover?.line == "它派出的还有 3 件没做完:孙、又一件…")
-        #expect(top.stopLeftoverTitle == "停掉这 3 件" && top.waitingLine == nil)
+        #expect(top.stopLeftoverTitle == "停止这 3 件" && top.waitingLine == nil)
         #expect(kinship("m", tree).leftover?.count == "它派出的还有 1 件没做完")
         #expect(kinship("g", tree).leftover == nil && kinship("g", tree).stopHint == "停止这件任务")
     }

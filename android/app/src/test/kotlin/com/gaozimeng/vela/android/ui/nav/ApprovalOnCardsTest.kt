@@ -72,7 +72,7 @@ class ApprovalOnCardsTest {
         compose.onNodeWithText("等你 1").assertDoesNotExist()
         compose.onNodeWithText("1 件").assertIsDisplayed()
 
-        tap("撤回")
+        tap("撤销")
         compose.onNodeWithText("等你 1").assertIsDisplayed()
         assertEquals(emptyList<Any>(), app.answerer.answers)
     }
@@ -93,7 +93,7 @@ class ApprovalOnCardsTest {
         compose.onNodeWithText("刚允许").assertIsDisplayed()
         shoot("NowPanelAllowedUndoable")
 
-        tap("撤回")
+        tap("撤销")
         compose.onNodeWithText("等放行").assertIsDisplayed()
         compose.onNodeWithText("刚允许").assertDoesNotExist()
         compose.onNodeWithText("允许").assertIsDisplayed()
@@ -108,14 +108,14 @@ class ApprovalOnCardsTest {
 
         tap("允许")
         compose.onNodeWithTag("approval-dock").assertDoesNotExist()
-        compose.onNodeWithText("撤回").assertIsDisplayed()
+        compose.onNodeWithText("撤销").assertIsDisplayed()
         compose.onNodeWithText("等放行").assertDoesNotExist()
         shoot("TaskDetailAllowedUndoable")
 
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(4))
         settle()
         assertEquals(listOf("r1" to ApprovalDecision.APPROVAL_DECISION_ALLOW), app.answerer.answers)
-        compose.onNodeWithText("撤回").assertDoesNotExist()
+        compose.onNodeWithText("撤销").assertDoesNotExist()
         compose.onNodeWithText("允许").assertDoesNotExist()
     }
 
@@ -183,7 +183,7 @@ class ApprovalOnCardsTest {
         settle()
         compose.onNodeWithText("等你").assertIsDisplayed()
         tap("允许")
-        compose.onNodeWithText("撤回").assertIsDisplayed()
+        compose.onNodeWithText("撤销").assertIsDisplayed()
         compose.onNodeWithTag("approval-dock").assertDoesNotExist()
     }
 }

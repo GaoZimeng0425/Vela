@@ -46,6 +46,9 @@ final class WorkerAgentPool {
         var notices: [UserMessage] = []
         /// 等结果之后接着同一轮:卡还是进行中,不再发「开工」
         var continuation = false
+        /// 排进队的时刻;因为锁屏等过(ADR-0073 决定 15)
+        var queuedAt = Date()
+        var heldByLock = false
     }
 
     struct Running {
@@ -111,6 +114,10 @@ final class WorkerAgentPool {
     }
 
     var makeTaskID: @MainActor () -> String = MainAgentTools.randomTaskID
+    /// 判锁屏排队过没过期用(测试换)
+    var now: @MainActor () -> Date = { Date() }
+    /// 队列看过一遍之后(组装根据此重算防睡)
+    var onPumped: (@MainActor () -> Void)?
     /// 同一条链派到 `chainReminderCount` 件时提醒用户一次
     var onLongChain: (@MainActor (_ count: Int, _ topTaskID: String) -> Void)?
     /// 测试用:派活事件刚交出、还没送到
@@ -218,6 +225,7 @@ final class WorkerAgentPool {
             }
             waiting.append(Waiting(task: task, dispatch: emit))
             pump()
+            supersedeIfLocked(task)
         case .notice(let kind) where kind == node:
             let text: String
             if case .object(let body) = event.body, case .string(let said)? = body["text"] { text = said } else { text = event.summary }
@@ -319,6 +327,7 @@ final class WorkerAgentPool {
 
     /// 按先后看排队的任务,有空位就起。
     func pump() {
+        settleLockWait()
         var index = 0
         while index < waiting.count {
             let next = waiting[index]
@@ -330,12 +339,13 @@ final class WorkerAgentPool {
             start(next, runner: runner)
         }
         resumeStranded()
+        onPumped?()
     }
 
     private func hasRoom(for profile: AgentProfile) -> Bool {
         let busy = running.values
         if busy.filter({ $0.profile.id == profile.id }).count >= profile.maxConcurrent { return false }
-        return !(profile.usesScreen && screen.holder != nil)
+        return !(profile.usesScreen && (screen.holder != nil || screen.isLocked))
     }
 
     private func start(_ item: Waiting, runner: any WorkerRunning) {

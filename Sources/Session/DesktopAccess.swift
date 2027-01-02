@@ -70,6 +70,12 @@ public struct DesktopAccess: Sendable {
     public static var none: DesktopAccess { DesktopAccess() }
 }
 
+/// 这次动不了屏幕的原因
+enum ScreenBlock: Equatable {
+    case locked
+    case heldBy(ScreenOccupancy.Holder)
+}
+
 /// 一次运行(干活 Agent 的一件任务、主 Agent 的一轮)与屏幕的关系:占没占、这一步看不看。
 /// 运行开头 `begin`、收尾 `end`(出错、被停都要走到)
 @MainActor
@@ -103,7 +109,9 @@ final class ScreenSession {
 
     /// 这一步要不要采屏幕观察、带状态块
     var observing: Bool {
-        switch observation {
+        // 锁着时不采:看到的只会是锁屏
+        guard !occupancy.isLocked else { return false }
+        return switch observation {
         case .never: false
         // 别人占着屏幕时不采:采回来的是它正在操作的画面,还会摘掉它这轮的元素(ref 表是全机一份的)
         case .onDemand: (used || requested) && (occupancy.holder.map { $0.id == holder.id } ?? true)
@@ -119,10 +127,11 @@ final class ScreenSession {
         if observing { await context?.beginNewConversation() } else { owesFreshState = true }
     }
 
-    /// 要动屏幕了:占上(或本来就是自己的)返回 nil,别人在用返回那一方
-    func use() async -> ScreenOccupancy.Holder? {
+    /// 要动屏幕了:占上(或本来就是自己的)返回 nil,动不了返回原因
+    func use() async -> ScreenBlock? {
         switch occupancy.claim(holder) {
-        case .busy(let other): return other
+        case .locked: return .locked
+        case .busy(let other): return .heldBy(other)
         case .acquired: acquired = true
         case .alreadyHeld: break
         }
@@ -157,6 +166,8 @@ final class ScreenSession {
         guard !used else { return } // 动过屏幕的已经清过
         await context?.beginNewConversation()
     }
+
+    nonisolated var isMainAgent: Bool { holder.id == AgentProfile.mainID }
 
     /// 前台用完了就说一声;取走即清,可以多调几次
     func endForeground() {
@@ -209,10 +220,21 @@ struct ScreenClaimingExecutor: ToolExecuting {
     var specs: [ToolSpec] { inner.specs }
 
     func execute(_ call: ToolCall) async throws -> ToolResult {
-        guard names.contains(call.name), drivesScreen(call), let other = await screen.use() else {
+        guard names.contains(call.name), drivesScreen(call), let block = await screen.use() else {
             return try await inner.execute(call)
         }
-        return ToolResult(effect: .refused, detail: Self.busy(call.name, by: other, names: names))
+        let detail = switch block {
+        case .locked: Self.locked(call.name, mainAgent: screen.isMainAgent)
+        case .heldBy(let other): Self.busy(call.name, by: other, names: names)
+        }
+        return ToolResult(effect: .refused, detail: detail)
+    }
+
+    static func locked(_ tool: String, mainAgent: Bool) -> String {
+        let advice = mainAgent
+            ? "别原样再试,也别原地等:要动屏幕的部分用 dispatch_task 派给电脑操作,解锁后自动开工。"
+            : "别原样再试:先做不用屏幕的部分,做不下去就收口,写明做到哪一步了(解锁后可以接着做)。"
+        return "屏幕锁着,\(tool) 没有执行。\(advice)"
     }
 
     static func busy(_ tool: String, by holder: ScreenOccupancy.Holder, names: Set<String>) -> String {
@@ -220,6 +242,25 @@ struct ScreenClaimingExecutor: ToolExecuting {
             ? "别原样再试,也别干等:可以用 dispatch_task 带 task_id 与 notice 给它捎话、先做不用屏幕的部分,或等它的结果回来再动屏幕。"
             : "别原样再试:先做不用屏幕的部分,做不下去就收口,写明屏幕被谁占着。"
         return "屏幕现在归\(holder.label)在用,\(tool) 没有执行。\(advice)"
+    }
+}
+
+/// 放行卡可能答得晚(解锁时弹、点「允许」时又锁上了):工具执行前再认一次锁屏(ADR-0073 决定 18)。
+/// 包在门控里面
+struct LockRecheckExecutor: ToolExecuting {
+    let inner: any ToolExecuting
+    let screen: ScreenSession
+    let occupancy: ScreenOccupancy
+    let drivesScreen: @Sendable (ToolCall) -> Bool
+
+    var specs: [ToolSpec] { inner.specs }
+
+    func execute(_ call: ToolCall) async throws -> ToolResult {
+        if drivesScreen(call), await occupancy.isLocked {
+            let detail = ScreenClaimingExecutor.locked(call.name, mainAgent: screen.isMainAgent)
+            return ToolResult(effect: .refused, detail: detail)
+        }
+        return try await inner.execute(call)
     }
 }
 
@@ -258,8 +299,10 @@ func agentExecutorChain(tools: any ToolExecuting, desktop: DesktopAccess, screen
                         approver: any Approving, permissions: PermissionState?,
                         conversation: ConversationApprovals, session: SessionLog) -> any ToolExecuting {
     // 规则链每条执行器链建一份:「这次运行动没动过手」记在前台规则里
+    let unlocked = LockRecheckExecutor(inner: tools, screen: screen, occupancy: desktop.occupancy,
+                                       drivesScreen: desktop.drivesScreen)
     let gated = GatedExecutor(
-        inner: tools, chain: .standard(shown: desktop.shown), approver: approver,
+        inner: unlocked, chain: .standard(shown: desktop.shown), approver: approver,
         scene: { call in
             GateScene(bundleID: await desktop.frontmostBundleID(), appName: desktop.landingName(),
                       appPID: desktop.landingPID(), controls: { desktop.landingControls(call) })

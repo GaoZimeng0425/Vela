@@ -104,7 +104,7 @@ private fun PickMark(
     }
 }
 
-/** 卡自己的输入行。单选与自由回答时键盘上是「发送」,直接交;多选时只收键盘,点「确定」一起交 */
+/** 卡自己的输入行。单选与自由回答时键盘上是「发送」,直接交;多选时只收键盘,点「提交」一起交 */
 @Composable
 internal fun QuestionInput(
     field: TextFieldState,

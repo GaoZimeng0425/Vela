@@ -180,9 +180,11 @@ final class AgentAssembly {
     }
 
     /// 防睡保跑(ADR-0017 第 5 条前半句):主 Agent 在跑一轮、看板上有没结束的任务、入口里还有没交完的话,
-    /// 任一在就持一个「阻止空闲睡眠」断言,全部结束立刻放(停在等放行上的卡也算在途)
+    /// 任一在就持一个「阻止空闲睡眠」断言,全部结束立刻放(停在等放行上的卡也算在途;
+    /// 只是在等解锁的不算,ADR-0073 决定 17)
     private func updatePowerAssertion() {
-        let tasksInFlight = board.allCards.contains { !$0.column.isFinished }
+        let held = pool?.awaitingUnlock ?? []
+        let tasksInFlight = board.allCards.contains { !$0.column.isFinished && !held.contains($0.taskID) }
         power?.setActive(main.isRunning || tasksInFlight || !entries.isDrained)
     }
 
@@ -240,6 +242,9 @@ final class AgentAssembly {
             feed.addNotice("\(subject)这件事已经接连派出 \(count) 件,还在继续。不想让它再派,在它的卡上停掉。")
         }
         self.pool = pool
+        // 锁屏排队(ADR-0073):派活回执说一声;只是在等解锁的不算在跑
+        tools.dispatchNote = { [weak pool] in pool?.lockNote(kind: $0) }
+        pool.onPumped = { [weak self] in self?.updatePowerAssertion() }
         pool.plugins = plugins
         pool.reissueOutcome = { event, parent in _ = await hub.receive(event, from: PluginRoutes.nodeID, after: parent) }
         if let plugins {

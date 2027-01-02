@@ -62,7 +62,7 @@ fun StartScreen(
         )
         Spacer(Modifier.height(DesignTokens.Spacing.xl.dp))
         CapsuleButton(
-            text = "扫码配对",
+            text = "扫码配对…",
             onClick = onScan,
             background = VelaColors.fillEmphasis,
             icon = MaterialSymbols.QrCodeScanner,

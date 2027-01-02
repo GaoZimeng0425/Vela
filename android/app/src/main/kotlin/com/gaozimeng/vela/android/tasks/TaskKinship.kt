@@ -32,7 +32,7 @@ data class TaskKinship(
     val sectionTitle: String? get() = if (children.isEmpty()) null else "它派出的 ${children.size} 件"
     val listed: List<Item> get() = children.take(LISTED_LIMIT)
     val moreLine: String? get() = if (children.size > LISTED_LIMIT) "还有 ${children.size - LISTED_LIMIT} 件" else null
-    val stopLeftoverTitle: String get() = "停掉这 $unfinishedCount 件"
+    val stopLeftoverTitle: String get() = "停止这 $unfinishedCount 件…"
 
     /** 卡上停止图标的读屏,与 Mac 同一句 */
     val stopHint: String get() = if (unfinishedCount == 0) "停止这件任务" else "停止这件任务和它派出的 $unfinishedCount 件"
