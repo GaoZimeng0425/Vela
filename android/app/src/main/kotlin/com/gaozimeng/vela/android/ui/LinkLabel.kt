@@ -56,18 +56,17 @@ fun chatStatusLabel(
 
 /**
  * 列表空着的时候写什么。[known]:知道这场对话里有什么(连上过,或摆着上次存的那份)。
- * 还不知道的时候不能说「还没有消息」
+ * 还不知道的时候不能说「还没有消息」;null = 还在取,出骨架屏
  */
 fun emptyChatText(
     known: Boolean,
     state: LinkState,
-): String =
+): String? =
     when {
         known -> "还没有消息。在 Mac 上说一句,或在这里说一句,就开始了。"
         state == LinkState.Disconnected -> "已断开。点「连上」,就能看到对话。"
-        state is LinkState.Connected -> "正在取对话…"
         linkLabel(state).tone == Tone.Failed -> "连不上 Mac。连上之后,对话会出现在这里。"
-        else -> "正在连 Mac…"
+        else -> null
     }
 
 /** 多久以前:只到分钟,免得数字一直跳 */

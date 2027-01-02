@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,9 +25,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gaozimeng.vela.android.commands.CommandModel
 import com.gaozimeng.vela.android.commands.ComposerHints
 import com.gaozimeng.vela.android.commands.ResumeList
+import com.gaozimeng.vela.android.ui.components.EmptyStateCard
 import com.gaozimeng.vela.android.ui.components.GlassCard
 import com.gaozimeng.vela.android.ui.components.PageHeader
 import com.gaozimeng.vela.android.ui.components.PressTarget
+import com.gaozimeng.vela.android.ui.components.Skeleton
+import com.gaozimeng.vela.android.ui.components.SkeletonBlock
+import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
@@ -74,20 +79,7 @@ internal fun ConversationsScreen(
     Column(modifier.fillMaxSize().statusBarsPadding()) {
         PageHeader(title = "会话", subtitle = macName, onBack = onBack)
         if (days.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text(
-                    text =
-                    when {
-                        resumes.loading -> ComposerHints.LOADING_RESUMES
-                        resumes.failed -> ComposerHints.FAILED_RESUMES
-                        else -> ComposerHints.NO_RESUMES
-                    },
-                    style = VelaType.body,
-                    color = VelaColors.textSecondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(DesignTokens.Spacing.xl.dp),
-                )
-            }
+            ConversationsBlank(resumes, Modifier.weight(1f).fillMaxWidth())
             return@Column
         }
         LazyColumn(
@@ -124,6 +116,38 @@ internal fun ConversationsScreen(
     }
 }
 
+/** 一段都摆不出来时:还在读是几张卡的骨架,读不出是一句说明,读完确实没有是空白页卡片 */
+@Composable
+private fun ConversationsBlank(
+    resumes: ResumeList,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier
+            .navigationBarsPadding()
+            .padding(horizontal = DesignTokens.Spacing.lg.dp)
+            .padding(top = DesignTokens.Spacing.sm.dp, bottom = DesignTokens.Spacing.lg.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            resumes.loading ->
+                Skeleton(label = "正在读取旧对话", modifier = Modifier.fillMaxSize(), spacing = DesignTokens.Spacing.sm.dp) {
+                    repeat(SKELETON_ROWS) { SkeletonBlock(SkeletonRowHeight, DesignTokens.Radius.md, Modifier.fillMaxWidth()) }
+                }
+
+            resumes.failed ->
+                Text(
+                    text = ComposerHints.FAILED_RESUMES,
+                    style = VelaType.body,
+                    color = VelaColors.textSecondary,
+                    textAlign = TextAlign.Center,
+                )
+
+            else -> EmptyStateCard(icon = MaterialSymbols.Forum, text = ComposerHints.NO_RESUMES)
+        }
+    }
+}
+
 @Composable
 private fun ConversationRow(
     line: ConversationLine,
@@ -151,3 +175,6 @@ private fun ConversationRow(
 
 /** 「今天」「昨天」隔多久重算一次 */
 private const val DAY_CHECK_MS = 60_000L
+
+private const val SKELETON_ROWS = 3
+private val SkeletonRowHeight = 72.dp

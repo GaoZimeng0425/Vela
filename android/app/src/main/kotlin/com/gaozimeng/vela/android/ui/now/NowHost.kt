@@ -89,6 +89,7 @@ internal fun NowHost(
                     now = now,
                     onOpenTask = onOpenTask,
                     onStopTask = tasks::stop,
+                    offline = offline,
                     onLoadOlder = tasks::loadOlderFinished,
                     pendings = pendings,
                     holds = holds,
