@@ -386,10 +386,10 @@ struct AgentBenchTests {
         #expect(rows.map(\.ending) == ["error:timeout", "error:timeout"])
     }
 
-    @Test("任务集:电脑操作 10 条、主 Agent 11 条,编号不重复")
+    @Test("任务集:电脑操作 10 条、主 Agent 12 条,编号不重复")
     func taskSets() {
         #expect(AgentBench.workerTasks.map(\.id) == (1...10).map { "W\($0.padding2)" })
-        #expect(AgentBench.mainTasks.map(\.id) == (1...11).map { "M\($0.padding2)" })
+        #expect(AgentBench.mainTasks.map(\.id) == (1...12).map { "M\($0.padding2)" })
     }
 }
 

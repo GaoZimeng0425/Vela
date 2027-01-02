@@ -125,7 +125,8 @@ public struct TokenEstimator: Sendable, Equatable {
         // 那次发出去的系统提示词是面上开头那条;之后追加的更新算在条目里
         let system = try SessionRequestAssembly.systemPrompt(before: try SessionSeq(replySeq), in: session, events: events)
         guard envelope.system == system,
-              header.tools == (envelope.tools.isEmpty ? nil : envelope.tools.map(SessionRequestAssembly.schema(of:))) else { return nil }
+              SessionRequestAssembly.leading(header.tools)
+              == SessionRequestAssembly.leading(envelope.tools.map(SessionRequestAssembly.schema(of:))) else { return nil }
         if let latest = events.last(where: { if case .requestHeader = $0.data { return true }; return false }),
            case .requestHeader(let data) = latest.data, data.header.config.model != header.config.model { return nil }
         // 那次请求的估算量原样算出来:头部按它之前的请求头(系统提示词、工具定义)与尾部;条目按那次请求发出时的

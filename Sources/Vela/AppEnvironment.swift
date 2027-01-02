@@ -686,7 +686,9 @@ final class AppEnvironment: ObservableObject {
             mountHooks: { events in await hooks.mount(events) },
             // 设置「日程」页打开了读日历,系统提示词才多一段日程的说明(ADR-0055)
             calendarEnabled: { calendarParts.settings.canRead },
-            desktop: desktop, backgroundScripts: makeScripts)
+            desktop: desktop,
+            loadsToolsOnDemand: { [runtime = models.runtime] in runtime.loadsToolsOnDemand(for: runtime.mainChoice) },
+            backgroundScripts: makeScripts)
         main.seesImages = { [models] in models.runtime.seesImages(for: models.runtime.mainChoice) }
         dreamer = Dreamer.live(store: memory, longTerm: longTerm, sessions: sessions, models: models.runtime, usageDays: usageDays,
                                feed: chatFeed, isBusy: { [weak main, taskBoard] in

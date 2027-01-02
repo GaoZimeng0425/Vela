@@ -75,8 +75,10 @@ extension MainAgentRunner {
     /// 日志里没有就照运行时的拼法现拼(配置里的系统提示词 + skill 正文 + skill 目录;不为它拉起 server)。
     /// 不带状态块——只影响记账,手动压缩不看触发线
     private func manualEnvelope(_ session: SessionLog) async -> RequestEnvelope {
-        var system = (try? SessionRequestAssembly.history(of: session, images: NoSessionImages()))?.system
+        let history = try? SessionRequestAssembly.history(of: session, images: NoSessionImages())
+        var system = history?.system
         if system?.isEmpty != false { system = await systemPrompt(for: profile, tools: tools).map(\.text).joined() }
-        return RequestEnvelope(system: system ?? profile.systemPrompt, tools: tools.specs, runtimeContext: nil, runFirstSeq: nil, observes: false)
+        return RequestEnvelope(system: system ?? profile.systemPrompt, tools: ToolLoading.sent(tools.specs, in: history?.items ?? []),
+                               runtimeContext: nil, runFirstSeq: nil, observes: false)
     }
 }

@@ -26,6 +26,8 @@ public enum AgentBench {
         public var limit = Duration.seconds(300)
         /// 替模拟桌面执行 run_script:第二个参数是这张桌面的主目录(临时目录)。nil = 桌面上跑不了命令
         public var shell: Shell?
+        /// 主 Agent 的工具分常驻与用到才加载(ADR-0026 第 23 节),与生产一样看接口支不支持
+        public var loadsToolsOnDemand = false
         /// 派活工具里列着的活的类型(与 `mainToolSpecs` 里写的一致)
         public var dispatchKinds: [String]
         /// 电脑操作干活 Agent 的工具目录(真目录:模型看到的说明与生产一样,执行落到模拟桌面)
@@ -61,6 +63,8 @@ public enum AgentBench {
         public let inputTokens: Int
         public let outputTokens: Int
         public let reasoningTokens: Int
+        /// 输入里命中前缀缓存的那部分
+        public let cachedTokens: Int
         public let seconds: Double
         /// 怎么收的场:done / stuck / stepLimit / truncated / error:…(主 Agent 有几轮的,保留收得最差的那一轮)
         public let ending: String
@@ -217,7 +221,7 @@ public enum AgentBench {
         let misses = ending.hasPrefix("error") ? ["运行出错:\(ending)"] : task.check(state, finalText)
         return Row(task: task.id, title: task.title, mode: mode.label, rep: rep, success: misses.isEmpty, misses: misses,
                    steps: steps, requests: tap.requests, inputTokens: tap.input, outputTokens: tap.output,
-                   reasoningTokens: tap.reasoning, seconds: Self.seconds(clock.now - started), ending: ending,
+                   reasoningTokens: tap.reasoning, cachedTokens: tap.cached, seconds: Self.seconds(clock.now - started), ending: ending,
                    calls: await desktop.trail(), replies: [String(finalText.prefix(160))])
     }
 
@@ -248,11 +252,14 @@ public enum AgentBench {
             let screen = ScreenSession(holder: .init(id: AgentProfile.mainID, label: "主 Agent"), occupancy: occupancy,
                                        observation: .onDemand, context: nil)
             defer { screen.end() }
-            let tools = ScreenClaimingExecutor(inner: board, screen: screen, drivesScreen: Self.drivesSimScreen,
-                                               names: Set(board.specs.map(\.name)))
+            let onDemand = options.loadsToolsOnDemand
+            let catalog = OnDemandTools(inner: board, resident: MainAgentToolName.resident, isOn: { onDemand })
+            let claiming = ScreenClaimingExecutor(inner: catalog, screen: screen, drivesScreen: Self.drivesSimScreen,
+                                                  names: Set(board.specs.map(\.name)))
+            let tools = LiveCatalog(catalog: catalog, chain: claiming)
             let loop = AgentLoop(model: tap, tools: tools, sensors: OnDemandSensor(inner: desktop, screen: screen),
-                                 system: MainAgentPrompt.text, inbox: AgentInbox(session: session, handle: sessions.inboxHandle),
-                                 events: makeEvents())
+                                 system: MainAgentPrompt.text + ToolLoading.catalog(of: catalog.specs),
+                                 inbox: AgentInbox(session: session, handle: sessions.inboxHandle), events: makeEvents())
             do {
                 let outcome = try await loop.run(session, opening: [OpeningInput(id: nil, text: text)])
                 replies.append(outcome.finalText)
@@ -268,7 +275,7 @@ public enum AgentBench {
         let misses = ending.hasPrefix("error") ? ["运行出错:\(ending)"] : task.check(calls, replies, await desktop.report().0)
         return Row(task: task.id, title: task.title, mode: mode.label, rep: rep, success: misses.isEmpty, misses: misses,
                    steps: calls.reduce(0) { $0 + $1.count }, requests: tap.requests, inputTokens: tap.input,
-                   outputTokens: tap.output, reasoningTokens: tap.reasoning, seconds: Self.seconds(clock.now - started),
+                   outputTokens: tap.output, reasoningTokens: tap.reasoning, cachedTokens: tap.cached, seconds: Self.seconds(clock.now - started),
                    ending: ending,
                    calls: calls.enumerated().flatMap { index, turn in turn.map { "第\(index + 1)轮 " + describe($0) } },
                    replies: replies.map { String($0.prefix(160)) })
@@ -306,6 +313,7 @@ final class UsageTap: LanguageModel, @unchecked Sendable {
     private var inTokens = 0
     private var outTokens = 0
     private var thoughtTokens = 0
+    private var hitTokens = 0
 
     init(_ inner: any LanguageModel) { self.inner = inner }
 
@@ -313,6 +321,7 @@ final class UsageTap: LanguageModel, @unchecked Sendable {
     var input: Int { lock.withLock { inTokens } }
     var output: Int { lock.withLock { outTokens } }
     var reasoning: Int { lock.withLock { thoughtTokens } }
+    var cached: Int { lock.withLock { hitTokens } }
 
     func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
         lock.withLock { seen += 1 }
@@ -325,6 +334,7 @@ final class UsageTap: LanguageModel, @unchecked Sendable {
                                 self.inTokens += usage.input
                                 self.outTokens += usage.output
                                 self.thoughtTokens += usage.reasoningOutput ?? 0
+                                self.hitTokens += usage.cachedInput ?? 0
                             }
                         }
                         continuation.yield(event)
