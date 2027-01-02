@@ -43,6 +43,7 @@ import com.gaozimeng.vela.android.tasks.TaskKinship
 import com.gaozimeng.vela.android.ui.components.PressTarget
 import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
+import com.gaozimeng.vela.android.ui.theme.FeedStartInset
 import com.gaozimeng.vela.android.ui.theme.Hairline
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
@@ -107,7 +108,7 @@ internal fun FeedList(
         reverseLayout = true,
         contentPadding =
         PaddingValues(
-            start = DesignTokens.Spacing.lg.dp,
+            start = FeedStartInset,
             end = DesignTokens.Spacing.lg.dp,
             top = topClear,
             bottom = bottomClear,

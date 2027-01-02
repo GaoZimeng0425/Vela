@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -51,6 +52,7 @@ import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.Hairline
 import com.gaozimeng.vela.android.ui.theme.RailBandWidth
 import com.gaozimeng.vela.android.ui.theme.RailBarThickness
+import com.gaozimeng.vela.android.ui.theme.RailReach
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
 import kotlin.math.floor
@@ -149,26 +151,32 @@ private fun Rail(
         }
     val pitch = fit.pitch.dp
     val top = (available - pitch * fit.shown) / 2
+    // 话少时整列只有几十 dp 高,手指落不准:上下各多接一截
+    val reach = RailReach.coerceAtMost(top)
 
-    Column(
+    Box(
         Modifier
-            .padding(top = top)
+            .padding(top = top - reach)
             .width(RailBandWidth)
-            .testTag("message-rail")
-            .scrubbing(marks, { start }, pitch, { scrub = it }, onJump),
+            // 贴着屏幕边:不让系统的「从边上滑进来返回」把手指抢走
+            .systemGestureExclusion()
+            .scrubbing(marks, { start }, pitch, reach, { scrub = it }, onJump)
+            .padding(vertical = reach),
     ) {
-        for (position in 0 until fit.shown) {
-            val index = start + position
-            val mark = marks.getOrNull(index) ?: break
-            key(mark.key) {
-                RailBar(
-                    label = mark.label,
-                    index = index,
-                    current = current,
-                    fade = railFade(position, start, fit.shown, marks.size),
-                    pitch = pitch,
-                    onJump = { onJump(mark.key) },
-                )
+        Column(Modifier.testTag("message-rail")) {
+            for (position in 0 until fit.shown) {
+                val index = start + position
+                val mark = marks.getOrNull(index) ?: break
+                key(mark.key) {
+                    RailBar(
+                        label = mark.label,
+                        index = index,
+                        current = current,
+                        fade = railFade(position, start, fit.shown, marks.size),
+                        pitch = pitch,
+                        onJump = { onJump(mark.key) },
+                    )
+                }
             }
         }
     }
@@ -185,6 +193,8 @@ private fun Modifier.scrubbing(
     marks: List<RailMark>,
     start: () -> Int,
     pitch: Dp,
+    /** 第一条上面、最后一条下面多接的那一截 */
+    reach: Dp,
     onScrub: (Scrub?) -> Unit,
     onJump: (Any) -> Unit,
 ): Modifier {
@@ -192,6 +202,7 @@ private fun Modifier.scrubbing(
     val latestMarks by rememberUpdatedState(marks)
     val latestStart by rememberUpdatedState(start)
     val latestPitch by rememberUpdatedState(pitch)
+    val latestReach by rememberUpdatedState(reach)
     val latestOnScrub by rememberUpdatedState(onScrub)
     val latestOnJump by rememberUpdatedState(onJump)
     return pointerInput(Unit) {
@@ -199,10 +210,14 @@ private fun Modifier.scrubbing(
         fun markAt(
             y: Float,
             from: Int,
-        ): Any = latestMarks[(from + floor(y / latestPitch.toPx()).toInt()).coerceIn(0, latestMarks.lastIndex)].key
+        ): Any = latestMarks[(from + floor((y - latestReach.toPx()) / latestPitch.toPx()).toInt()).coerceIn(0, latestMarks.lastIndex)].key
         var held: Scrub? = null
         railGestures(
-            onTap = { latestOnJump(markAt(it, latestStart())) },
+            // 点在多接的那一截里算最靠边的那一条
+            onTap = { y ->
+                val edge = latestReach.toPx()
+                latestOnJump(markAt(y.coerceIn(edge, (size.height - edge - 1).coerceAtLeast(edge)), latestStart()))
+            },
             onScrub = { y ->
                 val from = held?.from ?: latestMarks[latestStart()].key
                 val at = markAt(y, latestMarks.indexOfFirst { it.key == from }.coerceAtLeast(0))
