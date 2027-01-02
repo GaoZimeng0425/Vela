@@ -43,6 +43,7 @@ import com.gaozimeng.vela.android.tasks.isFinished
 import com.gaozimeng.vela.android.tasks.justFinished
 import com.gaozimeng.vela.android.tasks.nowLine
 import com.gaozimeng.vela.android.ui.components.PressTarget
+import com.gaozimeng.vela.android.ui.components.frosted
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.Hairline
 import com.gaozimeng.vela.android.ui.theme.StatusDotSize
@@ -170,6 +171,7 @@ internal fun NowBar(
                 Modifier
                     .fillMaxWidth()
                     .clip(shape)
+                    .frosted()
                     .background(VelaColors.fill)
                     .border(Hairline, VelaColors.glassEdge, shape),
                 label = "nowLine",

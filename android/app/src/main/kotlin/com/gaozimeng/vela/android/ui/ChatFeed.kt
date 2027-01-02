@@ -270,7 +270,7 @@ internal fun UserBubble(
                 // 只附了文件没打字:不画空气泡
                 if (text.isNotBlank()) {
                     Bubble(fill = VelaColors.fillActive, modifier = Modifier) {
-                        Selectable(selectable) { Text(text = text, style = VelaType.body, color = VelaColors.primary) }
+                        LongSaid(text, selectable)
                     }
                 }
                 // 只附了文件没打字的不出「复制」;这行(标记·来源·时间加「复制」)跟着有话才摆

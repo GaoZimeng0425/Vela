@@ -1,7 +1,6 @@
 package com.gaozimeng.vela.android.ui
 
 import android.content.ClipData
-import android.os.Build
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -32,7 +31,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboard
@@ -58,14 +56,16 @@ import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.TaskCard
 import com.gaozimeng.vela.android.tasks.TaskKinship
+import com.gaozimeng.vela.android.ui.components.LocalFrost
 import com.gaozimeng.vela.android.ui.components.ScrimBack
-import com.gaozimeng.vela.android.ui.components.recordForScrim
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.TouchTarget
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.velaEffects
 import com.gaozimeng.vela.android.voice.DictationController
 import com.gaozimeng.vela.android.voice.SystemDictationEngine
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -167,9 +167,8 @@ fun ChatScreen(
     val scroll = rememberFeedScroll()
     val awayFromLatest by remember(scroll) { derivedStateOf { !scroll.atLatest } }
 
-    // 浮层的身后:API 31+ 且列表有内容时才把内容记进层、真的糊开;更早的系统铺实底(ScrimBack)
-    val layer = rememberGraphicsLayer()
-    val blurEnabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && feed.isNotEmpty()
+    // 浮层的身后:消息列表交给毛玻璃,顶栏与底下那一叠糊它
+    val frost = rememberHazeState()
 
     // 浮条自己的高度(连外沿那一段渐变),列表的留白跟着它们走:停住时第一条、最后一条都不在渐变里。
     // 底下那一条量的是键盘之上的可见高度;列表铺到键盘底下,所以底部的留白要连键盘让出的那一段一起算
@@ -236,7 +235,7 @@ fun ChatScreen(
                     .fillMaxSize()
                     .then(behindPicker)
                     .endEditingOnTap(focusManager, dictation)
-                    .recordForScrim(layer, blurEnabled),
+                    .hazeSource(frost),
             )
         }
 
@@ -251,86 +250,82 @@ fun ChatScreen(
         LatestPill(
             visible = awayFromLatest,
             onClick = { scope.launch { scroll.glideToLatest() } },
-            // 触控区比画出来的多一圈 sm:让出这一圈,画出来的底边正好停在渐变外面
-            modifier = Modifier.align(Alignment.BottomCenter).then(behindPicker).padding(bottom = (bottomClear - DesignTokens.Spacing.sm.dp).coerceAtLeast(0.dp)),
+            modifier = Modifier.align(Alignment.BottomEnd).then(behindPicker).padding(end = DesignTokens.Spacing.md.dp, bottom = bottomClear),
         )
 
-        ScrimBack(
-            layer = layer,
-            blurEnabled = blurEnabled,
-            fromTop = true,
-            modifier =
-            Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .then(behindPicker)
-                .onSizeChanged { topBarHeight = it.height },
-        ) {
-            ChatTopBar(
-                linkState = linkState,
-                health = health,
-                macName = macName,
-                now = now,
-                onOpenStatus = onOpenStatus,
-                actions = topBarActions,
+        CompositionLocalProvider(LocalFrost provides frost) {
+            ScrimBack(
+                modifier =
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .then(behindPicker)
+                    .onSizeChanged { topBarHeight = it.height },
+            ) {
+                ChatTopBar(
+                    linkState = linkState,
+                    health = health,
+                    macName = macName,
+                    now = now,
+                    onOpenStatus = onOpenStatus,
+                    actions = topBarActions,
+                )
+            }
+
+            ChatBottomDock(
+                bottomInset = keyboard,
+                onHeight = { inputBarHeight = it },
+                reserveTop = if (talking) topClear + TalkConversationRoom else 0.dp,
+                waiting = approvals.pending.map { it.requestId },
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                approvals = {
+                    ApprovalStack(
+                        state = approvals,
+                        answeringIds = answeringIds,
+                        notice = approvalNotice,
+                        highlightId = highlightId,
+                        onAnswer = onAnswer,
+                        onDismissNotice = onDismissApprovalNotice,
+                        now = now,
+                        modifier = Modifier.then(behindPicker).padding(horizontal = DesignTokens.Spacing.lg.dp),
+                    )
+                    question?.let { Box(behindPicker.padding(horizontal = DesignTokens.Spacing.lg.dp)) { it() } }
+                },
+                now = { Box(behindPicker) { nowBar() } },
+                cover = { PickerBackdrop(visible = pickerOpen, onClose = { pickerOpen = false }) },
+                input = {
+                    ComposerSlot(disconnected = disconnected, onConnect = onConnect) {
+                        ComposerBar(
+                            running = chatState.running,
+                            mode = chatState.permissionMode,
+                            permissionOptions = chatState.permissionModes,
+                            effort = chatState.effort,
+                            efforts = chatState.efforts,
+                            commands = commands,
+                            dictation = dictation,
+                            talk = talk,
+                            onDictationFailed = chat::announce,
+                            onSend = {
+                                scroll.returnToLatest()
+                                chat.send(it)
+                            },
+                            onStop = chat::stop,
+                            pickerOpen = pickerOpen,
+                            onPickerOpenChange = { pickerOpen = it },
+                            onPickPermission = { commands?.setPermissionMode(it) },
+                            onPickEffort = { commands?.setEffort(it) },
+                            attachments =
+                            attachments?.let { real ->
+                                ComposerAttachments(real.uploader, real.offer) { text, files ->
+                                    scroll.returnToLatest()
+                                    real.send(text, files)
+                                }
+                            },
+                        )
+                    }
+                },
             )
         }
-
-        ChatBottomDock(
-            layer = layer,
-            blurEnabled = blurEnabled,
-            bottomInset = keyboard,
-            onHeight = { inputBarHeight = it },
-            reserveTop = if (talking) topClear + TalkConversationRoom else 0.dp,
-            waiting = approvals.pending.map { it.requestId },
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-            approvals = {
-                ApprovalStack(
-                    state = approvals,
-                    answeringIds = answeringIds,
-                    notice = approvalNotice,
-                    highlightId = highlightId,
-                    onAnswer = onAnswer,
-                    onDismissNotice = onDismissApprovalNotice,
-                    now = now,
-                    modifier = Modifier.then(behindPicker).padding(horizontal = DesignTokens.Spacing.lg.dp),
-                )
-                question?.let { Box(behindPicker.padding(horizontal = DesignTokens.Spacing.lg.dp)) { it() } }
-            },
-            now = { Box(behindPicker) { nowBar() } },
-            cover = { PickerBackdrop(visible = pickerOpen, onClose = { pickerOpen = false }) },
-            input = {
-                ComposerSlot(disconnected = disconnected, onConnect = onConnect) {
-                    ComposerBar(
-                        running = chatState.running,
-                        mode = chatState.permissionMode,
-                        permissionOptions = chatState.permissionModes,
-                        effort = chatState.effort,
-                        efforts = chatState.efforts,
-                        commands = commands,
-                        dictation = dictation,
-                        talk = talk,
-                        onDictationFailed = chat::announce,
-                        onSend = {
-                            scroll.returnToLatest()
-                            chat.send(it)
-                        },
-                        onStop = chat::stop,
-                        pickerOpen = pickerOpen,
-                        onPickerOpenChange = { pickerOpen = it },
-                        onPickPermission = { commands?.setPermissionMode(it) },
-                        onPickEffort = { commands?.setEffort(it) },
-                        attachments =
-                        attachments?.let { real ->
-                            ComposerAttachments(real.uploader, real.offer) { text, files ->
-                                scroll.returnToLatest()
-                                real.send(text, files)
-                            }
-                        },
-                    )
-                }
-            },
-        )
     }
 }
 
