@@ -702,14 +702,15 @@ final class AppEnvironment: ObservableObject {
         modelSettings = models.settings(announce: { notice.announce(.error($0, area: .node)) },
                                         changed: { [weak chatFeed, composerModel] runtime in
                                             chatFeed?.setContextWindow(runtime.contextWindow(for: runtime.mainChoice))
-                                            composerModel.update(runtime.config)
+                                            composerModel.update(runtime.config, main: runtime.mainChoice)
                                             Task { await planQuota.refresh() }
                                         })
-        composerModel.update(models.runtime.config)
-        composerModel.pickModel = { [modelSettings] ref in
+        composerModel.follow(models.runtime, select: { [modelSettings] ref in
             guard !modelSettings.setDecision(ref) else { return }
             notice.announce(.error(modelSettings.problem ?? "模型没换成,设置没存下", area: .node))
-        }
+        }, changed: { [weak chatFeed, runtime = models.runtime] in
+            chatFeed?.setContextWindow(runtime.contextWindow(for: runtime.mainChoice))
+        })
         composerModel.openSettings = { Self.settingsOpener.open(at: .models) }
         let agents = AgentAssembly(.init(
             hub: eventHub, board: taskBoard, feed: chatFeed, main: main, tools: mainTools, workers: workers,
@@ -791,6 +792,7 @@ final class AppEnvironment: ObservableObject {
         // 对话与附件两个服务经 extraServices 注册:发话走打字入口(带 via,ADR-0036 第 3.4 节),停止走上面那条 Esc 路
         let phoneConversation = PhoneConversationSource.wired(
             feed: chatFeed, clocks: turnClocks, permissions: permissionState,
+            mainEffort: { [runtime = models.runtime] in runtime.mainChoice.effort },
             imageURL: { [sessions] name, session in sessions.imageURL(name: name, session: session) },
             send: { [weak agents, pathAltered] text, attachments in
                 agents?.entries.sendTyped(text, via: InputEntries.phoneVia, attachments: attachments, altered: pathAltered)

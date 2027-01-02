@@ -30,6 +30,7 @@ struct ModelAssembly {
         // Vela 自己用的密钥没在对话里出现过,认不出来:先盯着,哪天从命令输出里冒出来照样换掉
         [fallback, zaiKey].compactMap { $0 }.forEach(watch)
         runtime = ModelRuntime(config: launched.config, keys: keys, transport: transport, watch: watch, wrapping: wrapping)
+        runtime.followEffortChoices(in: defaults)
     }
 
     var brain: any LanguageModel { runtime.brain }

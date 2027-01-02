@@ -329,12 +329,13 @@ fun cardTimeLine(card: TaskCard, now: Long): String =
     }
 
 /**
- * 任务种类的叫法,用内建干活 Agent 说明里的话(Sources/Session/AgentProfile.swift);
- * 认不得的种类不写:种类 id 是内部名。
+ * 任务种类的叫法,用出厂身份说明里的话(Sources/Session/AgentProfile.swift);
+ * rewrite 是老安装升级后留下的身份,也认。认不得的种类不写:种类 id 是内部名。
  */
 fun taskKindLabel(kind: String): String =
     when (kind) {
         "desktop" -> "操作电脑"
+        "rewrite" -> "改写"
         else -> ""
     }
 

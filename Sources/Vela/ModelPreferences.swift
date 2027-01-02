@@ -49,6 +49,14 @@ enum ModelPreferences {
     /// 思考强度 low | high | max(非法值回落 low)。
     static var reasoningEffort: String { reasoningEffort(in: .standard) }
 
+    static let effortChosen = Notification.Name("vela.effortChosen")
+
+    /// 在对话里改强度(/effort、输入框、手机):先告诉模型这一层(main.json 写死了的要临时盖住),再存全局那一项
+    static func chooseEffort(_ level: String, in defaults: UserDefaults) {
+        NotificationCenter.default.post(name: effortChosen, object: defaults, userInfo: ["level": level])
+        defaults.set(level, forKey: effortKey)
+    }
+
     static func reasoningEffort(in defaults: UserDefaults) -> String {
         let value = defaults.string(forKey: effortKey) ?? defaultEffort
         return effortLevels.contains(value) ? value : defaultEffort

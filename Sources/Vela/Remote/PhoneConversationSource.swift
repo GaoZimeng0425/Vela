@@ -44,6 +44,9 @@ final class PhoneConversationSource: RemoteConversationSource {
     private var permissionToken: UUID?
     /// 思考强度从这里读(设置页写的那份;测试各给各的)
     private let defaults: UserDefaults
+    /// 主 Agent 在 `main.json` 里写死(或对话里临时改)的强度;nil = 跟全局
+    private let mainEffort: @MainActor () -> String?
+    private var currentEffort: String { mainEffort() ?? ModelPreferences.reasoningEffort(in: defaults) }
     private var defaultsObserver: NSObjectProtocol?
     private var beatScheduled = false
     /// 上一拍读到的样子:四样有变才叫变化
@@ -55,6 +58,7 @@ final class PhoneConversationSource: RemoteConversationSource {
     private var lastEffort: String
 
     init(feed: ChatFeed, clocks: TurnClockMonitor, permissions: PermissionState, defaults: UserDefaults,
+         mainEffort: @escaping @MainActor () -> String? = { nil },
          adopt: @escaping @MainActor ([RemoteStoredAttachment]) throws -> [InputAttachment],
          imageURL: @escaping @MainActor (String, String) -> URL?,
          send: @escaping @MainActor (String, [InputAttachment]) -> Void, stop: @escaping @MainActor () -> Void) {
@@ -62,6 +66,7 @@ final class PhoneConversationSource: RemoteConversationSource {
         self.clocks = clocks
         self.permissions = permissions
         self.defaults = defaults
+        self.mainEffort = mainEffort
         self.adopt = adopt
         self.imageURL = imageURL
         self.deliver = send
@@ -70,7 +75,7 @@ final class PhoneConversationSource: RemoteConversationSource {
         lastDraftID = feed.draftID
         lastRunning = feed.isRunning
         lastConversationID = feed.conversationID
-        lastEffort = ModelPreferences.reasoningEffort(in: defaults)
+        lastEffort = mainEffort() ?? ModelPreferences.reasoningEffort(in: defaults)
         subscription = feed.objectWillChange.sink { [weak self] _ in self?.scheduleBeat() }
         permissionToken = permissions.onChange { [weak self] change in
             guard case .mode = change else { return }
@@ -154,7 +159,7 @@ final class PhoneConversationSource: RemoteConversationSource {
             permissionOptions: PermissionMode.allCases.map { mode in
                 .with { $0.mode = PhoneOptionMapping.proto(mode); $0.label = mode.title; $0.detail = mode.detail }
             },
-            effort: PhoneOptionMapping.proto(ModelPreferences.reasoningEffort(in: defaults)),
+            effort: PhoneOptionMapping.proto(currentEffort),
             effortOptions: ModelPreferences.effortLevels.map { level in
                 .with { $0.effort = PhoneOptionMapping.proto(level); $0.label = ComposerCommands.effortLabel(level) }
             })
@@ -203,7 +208,7 @@ final class PhoneConversationSource: RemoteConversationSource {
 
     /// 设置里切了思考强度:值变了才叫
     private func effortChanged() {
-        let effort = ModelPreferences.reasoningEffort(in: defaults)
+        let effort = currentEffort
         guard effort != lastEffort else { return }
         lastEffort = effort
         onChange?()
@@ -391,6 +396,7 @@ final class PhoneConversationSource: RemoteConversationSource {
     /// 单独成函数,接线测试从这里核对(AppEnvironment 在单测里建不起来,测试直接调它)
     @MainActor
     static func wired(feed: ChatFeed, clocks: TurnClockMonitor, permissions: PermissionState, defaults: UserDefaults = .standard,
+                      mainEffort: @escaping @MainActor () -> String? = { nil },
                       incoming: AttachmentStore = .phoneIncoming, store: AttachmentStore = .standard,
                       imageURL: @escaping @MainActor (String, String) -> URL? = { _, _ in nil },
                       send: @escaping @MainActor (String, [InputAttachment]) -> Void,
@@ -398,7 +404,7 @@ final class PhoneConversationSource: RemoteConversationSource {
     ) -> (source: PhoneConversationSource, service: RemoteConversationService,
           services: @Sendable () -> [any RegistrableRPCService]) {
         let source = PhoneConversationSource(
-            feed: feed, clocks: clocks, permissions: permissions, defaults: defaults,
+            feed: feed, clocks: clocks, permissions: permissions, defaults: defaults, mainEffort: mainEffort,
             adopt: { try store.adopt($0, from: incoming) }, imageURL: imageURL, send: send, stop: stop)
         let attachments = RemoteAttachmentService(
             source: PhoneAttachmentSource(incoming: incoming, picture: { [weak source] in source?.picture($0) }))
