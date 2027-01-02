@@ -55,7 +55,8 @@ extension SecretMasker {
         if ([system, context ?? ""] + items.map(\.searchableText)).contains(where: { $0.contains(SecretRef.openingMark) }) {
             context = [context, MaskingModel.note].compactMap(\.self).joined(separator: "\n")
         }
-        return ModelRequest(system: system, items: items, tools: request.tools, runtimeContext: context, controls: request.controls)
+        return ModelRequest(system: system, items: items, tools: request.tools, runtimeContext: context, controls: request.controls,
+                            sessionID: request.sessionID)
     }
 
     private func mask(_ item: ConversationItem) async -> ConversationItem {

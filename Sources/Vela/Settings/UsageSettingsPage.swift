@@ -38,6 +38,7 @@ struct UsageForm: View {
                     UsageCards(figures: figures)
                 }
                 Section("走势") { UsageTrendChart(figures: figures) }
+                year
                 Section {
                     ForEach(figures.models) { UsageModelRow(model: $0, largest: figures.models.first?.tally.total ?? 0) }
                 } header: {
@@ -53,6 +54,19 @@ struct UsageForm: View {
             if rows?.isEmpty == true {
                 EmptyStateCard(icon: SettingsPage.usage.symbol, text: "还没有用量").padding(DesignTokens.Spacing.xl)
             }
+        }
+    }
+
+    /// 一年的日历,不随上面的范围变
+    private var year: some View {
+        let year = UsageCalendar(rows: rows ?? [], now: now)
+        return Section {
+            UsageCalendarView(year: year)
+        } header: {
+            Text("一年")
+        } footer: {
+            let since = year.since.map { "账从 \($0.formatted(.dateTime.year().month().day())) 起,之前没有记录。" } ?? ""
+            SectionFooter("过去 52 周有 \(year.used) 天用过,合计 \(TokenCount.short(year.total))。\(since)")
         }
     }
 }

@@ -13,17 +13,6 @@ enum QuotaErrorCodes {
 
     /// 响应体里的业务码在不在名单上;认不出业务码(不是 JSON、没有 code)为 false——那种 429 照旧按被限流对待
     static func isTerminal(_ body: String) -> Bool {
-        guard let data = body.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let error = object["error"] as? [String: Any] else { return false }
-        let code: String?
-        if let text = error["code"] as? String {
-            code = text
-        } else if let number = error["code"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
-            code = number.stringValue
-        } else {
-            code = nil
-        }
-        return code.map(terminal.contains) ?? false
+        ContextOverflowMatcher.errorCode(in: body).map(terminal.contains) ?? false
     }
 }

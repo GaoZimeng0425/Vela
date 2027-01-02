@@ -37,11 +37,15 @@ public actor ScriptJobs: BackgroundScripting {
         let id = "job-\(next)"
         next += 1
         let runner = runner
+        // detached 不带任务局部值,只读规划档要自己递进去
+        let readOnly = ReadOnlyRun.isOn
         // detached:命令属于这次运行,不属于调它的那一方——那次调用返回、被取消,都不影响它;
         // 只有 stop(_:) 与 terminateAll() 取消这个任务(取消传进 runner → 终止整个进程组)
         jobs[id] = Job(startedAt: .now, ending: Task.detached(priority: .utility) {
             do {
-                let result = try await runner.run(command: command, writeFolders: writeFolders, timeout: ScriptJobs.lifetime)
+                let result = try await ReadOnlyRun.$isOn.withValue(readOnly) {
+                    try await runner.run(command: command, writeFolders: writeFolders, timeout: ScriptJobs.lifetime)
+                }
                 return .finished(exitCode: result.exitCode, output: result.output)
             } catch is CancellationError {
                 return .cancelled

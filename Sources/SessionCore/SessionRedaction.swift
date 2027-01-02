@@ -49,9 +49,13 @@ extension SessionEventData {
     /// 收件口里排着的话;观察文字、门控理由、听写终稿在自有记录的键名表里。其余事件没有自由文本,原样返回
     func redactingFreeText(_ transform: (String) -> String) -> SessionEventData {
         switch self {
-        case .turnStart, .turnEnd, .stepStart, .stepEnd, .sessionEndSeed,
-             .requestHeader, .requestContext, .compactionStart, .compactionEnd:
+        case .turnStart, .stepStart, .stepEnd, .sessionEndSeed, .requestHeader, .requestContext, .compactionStart:
             return self
+        case .turnEnd(let data):
+            return .turnEnd(TurnEndData(turn: data.turn, reason: data.reason.redactingFreeText(transform)))
+        case .compactionEnd(let data):
+            return .compactionEnd(CompactionEndData(compactionId: data.compactionId, sourceCommandId: data.sourceCommandId,
+                                                    turn: data.turn, error: data.error.map(transform)))
         case .userMessage(let message):
             return .userMessage(message.redactingFreeText(transform))
         case .developerMessage(let data):
@@ -117,6 +121,21 @@ extension SessionEventData {
         "vela/retry": ["error"],
         "vela/dictation-end": ["reason"],
     ]
+}
+
+extension TurnEndReason {
+    /// 出错的描述与插件叫停的理由:提供方、应用的报错偶尔回显请求内容
+    func redactingFreeText(_ transform: (String) -> String) -> TurnEndReason {
+        switch self {
+        case .error(var failure):
+            failure.message = transform(failure.message)
+            return .error(failure)
+        case .aborted(.hook(let reason)):
+            return .aborted(reason: .hook(reason: transform(reason)))
+        default:
+            return self
+        }
+    }
 }
 
 extension UserMessage {

@@ -136,6 +136,18 @@ public final class StdioServerProcess: @unchecked Sendable {
         await waitForStderr(for: Self.stderrDrain)
     }
 
+    /// `stop()` 之后组里还剩的(它放到后台、没另立进程组的):整组 SIGTERM,最多等 `grace`,还在的 SIGKILL
+    public func reapGroup(grace: Duration = .seconds(1)) async {
+        guard groupIsAlive else { return }
+        lock.withLock { group }?.signal(SIGTERM)
+        let deadline = ContinuousClock.now + grace
+        while groupIsAlive, ContinuousClock.now < deadline {
+            // 调用方被取消时睡不着:不空转,直接强杀
+            guard (try? await Task.sleep(for: .milliseconds(25))) != nil else { break }
+        }
+        killGroup()
+    }
+
     /// 短时限的收尾(插件:退出时外层只等得起一两秒):关 stdin 与整组 SIGTERM 一起发,不等。随后用 `groupIsAlive`、`killGroup`
     public func terminate() {
         let input = lock.withLock {

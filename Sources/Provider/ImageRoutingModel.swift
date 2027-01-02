@@ -61,6 +61,6 @@ public struct ImageRoutingModel: LanguageModel {
 
     private static func replacingItems(_ request: ModelRequest, _ items: [ConversationItem]) -> ModelRequest {
         ModelRequest(system: request.system, items: items, tools: request.tools,
-                     runtimeContext: request.runtimeContext, controls: request.controls)
+                     runtimeContext: request.runtimeContext, controls: request.controls, sessionID: request.sessionID)
     }
 }

@@ -91,10 +91,10 @@ class ChatCoverTest {
         compose.onRoot().performTouchInput { click(middle) }
         compose.runOnIdle { assertEquals(1, opened.size) }
 
-        // 输入条以下直到屏幕底,看不见,但有一张卡在那儿
-        val covered = generateSequence(composer().bottom + 2f) { it + 2f }.takeWhile { it < pageBottom() - 1f }.map { Offset(x, it) }.firstOrNull { cardAt(it) != null }
-        assertNotNull("输入条底下没有卡,这一条测不出东西", covered)
-        compose.onRoot().performTouchInput { click(covered!!) }
+        // 输入条自己身后的卡糊在毛玻璃里:落在输入条上的手指不能点开它
+        val covered = Offset(x, composer().top + 2f)
+        assertNotNull("输入条身后没有卡,这一条测不出东西", cardAt(covered))
+        compose.onRoot().performTouchInput { click(covered) }
 
         compose.runOnIdle { assertEquals("盖住的卡被点开了", 1, opened.size) }
     }
@@ -105,7 +105,7 @@ class ChatCoverTest {
         compose.setContent {
             Box(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize().clickable { reached += 1 })
-                ScrimBack(layer = null, blurEnabled = false, fromTop = true, modifier = Modifier.fillMaxWidth()) {
+                ScrimBack(modifier = Modifier.fillMaxWidth()) {
                     Box(Modifier.height(STRIP))
                 }
             }

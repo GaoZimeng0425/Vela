@@ -23,7 +23,7 @@ struct AgentModelTests {
         #expect(config.resolve(reference: "别家/flash") == .success(ModelRef(provider: "o", model: "flash")))
     }
 
-    @Test("配了模型的发给它,窗口与记录里的名字跟着;认不出的退回全局并报出来")
+    @Test("配了模型的发给它,窗口与记录里的名字跟着")
     func choosesModel() async throws {
         let wire = Wire()
         let runtime = try runtime(wire)
@@ -32,12 +32,39 @@ struct AgentModelTests {
         _ = try await runtime.model { choice }.complete(request)
         #expect(wire.drain().map(\.model) == ["eyes"])
         #expect(runtime.modelName(for: choice) == "eyes" && runtime.contextWindow(for: choice) == 128_000)
+    }
 
-        let missing = AgentModelChoice(model: "没有")
-        _ = try await runtime.model { missing }.complete(request)
-        #expect(wire.drain().map(\.model) == ["flash"])
-        let profile = AgentProfile(id: "git", summary: "s", systemPrompt: "p", model: "没有")
-        #expect(runtime.problems(for: [profile]) == ["git.json:模型「没有」找不到,退回全局决策模型"])
+    @Test("指的那个没密钥、或认不出:报出来,请求一条也不发给别家")
+    func neverFallsBackToAnotherProvider() async throws {
+        let wire = Wire()
+        let runtime = ModelRuntime(config: Fixtures.config(), keys: try Fixtures.resolver(otherKey: nil), transport: wire.transport,
+                                   watch: { _ in }, wrapping: { $0 })
+        let request = ModelRequest(system: "s", items: [.user("hi")])
+        for reference in ["别家/eyes", "没有"] {
+            let choice = AgentModelChoice(model: reference)
+            await #expect(throws: ModelChoiceUnusable.self) { try await runtime.model { choice }.complete(request) }
+            let profile = AgentProfile(id: "git", summary: "s", systemPrompt: "p", model: reference)
+            #expect(runtime.problems(for: [profile]).first?.hasPrefix("git.json:模型「\(reference)」") == true)
+        }
+        #expect(wire.drain().isEmpty)
+    }
+
+    @Test("main.json 写了模型与强度时,对话里改的盖在它上面;配置换了就按新的来")
+    func conversationOverride() async throws {
+        let defaults = TempDefaults()
+        let runtime = try runtime(Wire())
+        runtime.followEffortChoices(in: defaults.defaults)
+        let pinned = AgentModelChoice(model: "别家/eyes", effort: "max")
+        runtime.mainChoice = pinned
+        ModelPreferences.chooseEffort("high", in: defaults.defaults)
+        #expect(runtime.overrideMainModel(ModelRef(provider: "z", model: "text")))
+        #expect(runtime.mainChoice == AgentModelChoice(model: "智谱/text", effort: "high"))
+        runtime.mainChoice = pinned // 重载读到同一份:临时改的留着
+        #expect(runtime.mainChoice.effort == "high")
+        runtime.mainChoice = AgentModelChoice()
+        #expect(runtime.mainChoice.isGlobal && !runtime.overrideMainModel(ModelRef(provider: "z", model: "text")))
+        ModelPreferences.chooseEffort("low", in: defaults.defaults)
+        #expect(runtime.mainChoice.isGlobal)
     }
 
     @Test("配置文件里的 model、effort 读得进、写得回;强度只认那几档,外部 agent 不收")

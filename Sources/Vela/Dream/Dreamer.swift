@@ -60,6 +60,8 @@ final class Dreamer {
             onFinished()
         }
         let days = pendingDays()
+        // 记下从哪天开始:一篇都还没写成时失败了,窗口往后移也不丢那一天
+        if parts.store.dreamtDays().isEmpty, let first = days.first { parts.store.rememberFirstDay(first) }
         guard !days.isEmpty else {
             if asked { parts.say("到昨天为止都整理过了,今天的今晚做", nil) }
             return
@@ -93,9 +95,10 @@ final class Dreamer {
         let calendar = ScheduleDay.gregorian(.current)
         let today = calendar.startOfDay(for: now())
         let last = parts.store.dreamtDays().last
-        let back = last == nil ? Self.firstDays : Self.maximumDays
+        let first = last == nil ? parts.store.firstDay() : nil
+        let back = last == nil && first == nil ? Self.firstDays : Self.maximumDays
         return (1...back).reversed().compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
-            .map { ScheduleDay($0, calendar: calendar).text }.filter { $0 > (last ?? "") }
+            .map { ScheduleDay($0, calendar: calendar).text }.filter { $0 > (last ?? "") && $0 >= (first ?? "") }
     }
 
     // MARK: - 做一天
@@ -115,33 +118,55 @@ final class Dreamer {
         let recent = entries.filter { $0.kind == .day && $0.id < day }.suffix(Self.recentDays)
         let request = DreamPrompt.request(day: named, memory: memory, topics: topics, recent: Array(recent), material: material, limit: parts.limit())
         let reply = try await ask(DreamPrompt.system, request, DreamReply.init(parsing:))
-        let (pages, missed) = await write(reply.topics, day: named, existing: topics, recent: Array(recent), material: material)
-        let outcome = try parts.longTerm.dream(reply.changes, pages: pages, said: Set(material.said.map(\.number)), day: day)
+        let (pages, missed, merging) = await write(reply.topics, day: named, existing: topics, recent: Array(recent), material: material)
+        let outcome = try parts.longTerm.dream(reply.changes, pages: pages, merging: merging, said: Set(material.said.map(\.number)), day: day)
         // 长期记忆与主题页先改好再写这一篇:断在中间,下次重做这一天,已经加过的那几行会被认出来
         try parts.store.saveDay(.init(day: day, writtenAt: now(), counts: outcome.counts,
-                                      body: Self.body(reply.article, outcome: outcome, missed: missed, said: material.said)))
+                                      body: Self.body(reply.article, outcome: outcome, missed: missed, unread: material.unread,
+                                                      said: material.said)))
         return outcome.counts
     }
 
     /// 要动的那几页请模型写好。没写成就先不动,标题记进 `missed`:当天那一篇照写,后面几晚看得到它,会再补
     private func write(_ topics: [DreamTopic], day: String, existing: [MemoryEntry], recent: [MemoryEntry],
-                       material: DayMaterial) async -> (pages: [TopicPage], missed: [String]) {
+                       material: DayMaterial) async -> (pages: [TopicPage], missed: [String], merging: [String: [String]]) {
         // 大小写不同的算同一页;用原来的标题
-        let pages = topics.reduce(into: [(topic: DreamTopic, text: String)]()) { pages, topic in
+        var pages = topics.reduce(into: [(topic: DreamTopic, text: String)]()) { pages, topic in
             guard !pages.contains(where: { $0.topic.title.caseInsensitiveCompare(topic.title) == .orderedSame }) else { return }
             let found = existing.first { $0.id.caseInsensitiveCompare(topic.title) == .orderedSame }
-            pages.append((DreamTopic(title: found?.id ?? topic.title, why: topic.why), found.map { TopicPage($0).body } ?? ""))
+            pages.append((DreamTopic(title: found?.id ?? topic.title, why: topic.why, merge: topic.merge),
+                          found.map { TopicPage($0).body } ?? ""))
         }
-        guard !pages.isEmpty else { return ([], []) }
+        guard !pages.isEmpty else { return ([], [], [:]) }
+        let merging = Self.merging(pages.map(\.topic), existing: existing)
+        // 要并进来的旧页一起给它看
+        pages = pages.map { page in
+            let old = (merging[page.topic.title] ?? []).compactMap { title in existing.first { $0.id == title } }
+                .map { "\n\n(下面是要并进这一页的旧页「\($0.id)」)\n" + TopicPage($0).body }
+            return (page.topic, page.text + old.joined())
+        }
         let request = DreamPrompt.topicRequest(day: day, pages: pages, recent: recent, material: material, limit: parts.limit())
         do {
             let written = try await ask(DreamPrompt.topicSystem, request) { text in
                 TopicPage.parse(text).filter { page in pages.contains { $0.topic.title == page.title } }
             }
-            return (written, [])
+            return (written, [], merging)
         } catch {
             DebugLog.write("梦境 \(day) 的主题页没写成:\(error)")
-            return ([], pages.map(\.topic.title))
+            return ([], pages.map(\.topic.title), [:])
+        }
+    }
+
+    /// 并页只认这几条:页多到目录列不下了;并掉的是已有的页、今晚没在单独改、也没并给别处
+    static func merging(_ topics: [DreamTopic], existing: [MemoryEntry]) -> [String: [String]] {
+        guard existing.count > MemoryCatalog.pageLimit else { return [:] }
+        var taken = Set(topics.map { $0.title.lowercased() })
+        return topics.reduce(into: [:]) { result, topic in
+            let sources = (topic.merge ?? []).compactMap { name -> String? in
+                guard let found = existing.first(where: { $0.id == name }), taken.insert(name.lowercased()).inserted else { return nil }
+                return found.id
+            }
+            if !sources.isEmpty { result[topic.title] = Array(sources.prefix(TopicPage.mergedAtOnce)) }
         }
     }
 
@@ -191,7 +216,9 @@ final class Dreamer {
     // MARK: - 写给人看的
 
     /// 当天那一篇的正文:模型写的,后面由程序列出长期记忆的每处改动、理由与出处
-    static func body(_ article: String, outcome: DreamOutcome, missed: [String] = [], said: [DayMaterial.Said]) -> String {
+    static func body(_ article: String, outcome: DreamOutcome, missed: [String] = [], unread: Int = 0,
+                     said: [DayMaterial.Said]) -> String {
+        let article = unread > 0 ? article + "\n\n(有 \(unread) 场会话读不出来,这一篇没算上)" : article
         let quotes = Dictionary(said.map { ($0.number, $0) }, uniquingKeysWith: { first, _ in first })
         func source(_ change: DreamChange) -> String {
             let why = change.why.map { "。" + $0 } ?? ""
@@ -200,6 +227,7 @@ final class Dreamer {
             return why + "(你在 \(MessageTime.stamp(quote.at)) 说:「\(text.prefix(60))\(text.count > 60 ? "…" : "")」)"
         }
         let done = outcome.done.map { "- \($0.text)\(source($0.change))" } + outcome.pages.map { "- 主题页「\($0)」更新了" }
+            + outcome.absorbed.sorted { $0.key < $1.key }.map { "- 主题页「\($0.key)」并进了「\($0.value)」" }
         let skipped = outcome.skipped.map { "- 没做(\($0.reason)):\($0.change.line ?? $0.change.old ?? "")" }
             + (outcome.skippedPages + missed.map { "\($0)(请求没成)" }).map { "- 主题页没写:\($0)" }
         guard !(done + skipped).isEmpty else { return article }
@@ -237,13 +265,17 @@ extension Dreamer {
     static func live(store: MemoryStore, longTerm: LongTermMemory, sessions: AgentSessions, models: ModelRuntime, usageDays: UsageDays,
                      feed: ChatFeed, isBusy: @escaping @MainActor () -> Bool) -> Dreamer {
         // 这次请求不进会话记录,用量在这里记一笔(ADR-0071)
-        let model = MeteredModel(inner: models.brain) { usage in
-            let name = models.decisionModelName ?? ""
+        let model = MeteredModel(inner: Self.model(in: models)) { usage in
+            let name = models.modelName(for: models.mainChoice) ?? ""
             Task { await usageDays.add(usage, model: name, use: .dream) }
         }
         return Dreamer(Parts(store: store, longTerm: longTerm, material: { await sessions.dayMaterial(from: $0, to: $1) }, model: model,
-                             limit: { models.contextWindow / 2 }, isBusy: isBusy, say: { [weak feed] in feed?.addNotice($0, opens: $1) }))
+                             limit: { models.contextWindow(for: models.mainChoice) / 2 }, isBusy: isBusy,
+                             say: { [weak feed] in feed?.addNotice($0, opens: $1) }))
     }
+
+    /// 梦境请求跟主 Agent 实际指定的模型(ADR-0047):指了用不了就报错,不退回全局
+    static func model(in models: ModelRuntime) -> any LanguageModel { models.model { models.mainChoice } }
 
     /// 最近整理的那一篇(设置「记忆」页)
     var last: (summary: String, url: URL)? {

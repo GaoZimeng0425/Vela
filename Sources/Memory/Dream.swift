@@ -75,10 +75,13 @@ public struct DreamReply: Sendable, Equatable {
 public struct DreamTopic: Codable, Sendable, Equatable {
     public let title: String
     public let why: String?
+    /// 说的是同一件事、要并进这一页的旧页(主题页太多时才认)
+    public let merge: [String]?
 
-    public init(title: String, why: String? = nil) {
+    public init(title: String, why: String? = nil, merge: [String]? = nil) {
         self.title = title
         self.why = why
+        self.merge = merge
     }
 }
 
@@ -101,6 +104,8 @@ public struct DreamOutcome: Sendable, Equatable {
     public internal(set) var pages: [String] = []
     /// 没写成的主题页与原因
     public internal(set) var skippedPages: [String] = []
+    /// 并掉的旧页:并掉的 → 并进了哪一页
+    public internal(set) var absorbed: [String: String] = [:]
 
     public init() {}
 
@@ -141,8 +146,9 @@ extension LongTermMemory {
 
     /// 照清单改(ADR-0068 第 11 条):过不了把关的那几条不做,其余照做。`said` 是材料里用户那几句话的序号,
     /// `day` 是整理的那一天(新写的行尾带它)
-    /// `pages`:改好的主题页,与长期记忆算同一次改动,一起退得回
-    public func dream(_ changes: [DreamChange], pages: [TopicPage] = [], said: Set<Int>, day: String) throws -> DreamOutcome {
+    /// `pages`:改好的主题页,与长期记忆算同一次改动,一起退得回。`merging`:某页写成了才拿掉的旧页
+    public func dream(_ changes: [DreamChange], pages: [TopicPage] = [], merging: [String: [String]] = [:], said: Set<Int>,
+                      day: String) throws -> DreamOutcome {
         var blank = DreamOutcome()
         var texts: [String: String] = [:]
         for page in pages {
@@ -152,6 +158,10 @@ extension LongTermMemory {
                 guard TopicPage.split(old, title: page.title).body != checked.body else { continue }
                 texts[page.title] = checked.text(day: day)
                 blank.pages.append(page.title)
+                for source in merging[page.title] ?? [] {
+                    texts[source] = ""
+                    blank.absorbed[source] = page.title
+                }
             } catch {
                 blank.skippedPages.append("\(page.title)(\(error))")
             }

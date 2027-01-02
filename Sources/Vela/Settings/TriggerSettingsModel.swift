@@ -15,6 +15,9 @@ final class TriggerSettingsModel: ObservableObject {
     /// 上一次删除、存进钥匙串、拷贝密钥没做成的原因;入口配置换了一份就清掉
     @Published private(set) var failures: [String] = []
 
+    /// 路由表停用:配置根本没读进来,页面上的空不是真的空
+    @Published private(set) var routesDisabled = false
+
     private let triggers: TriggerSources
 
     init(triggers: TriggerSources) {
@@ -71,12 +74,18 @@ final class TriggerSettingsModel: ObservableObject {
     /// 重载后换上(观察点转回主线程后调)
     func apply(_ load: TriggerConfigLoad) {
         self.load = load
+        rereadRoutes()
+    }
+
+    private func rereadRoutes() {
+        routesDisabled = [.invalid, .missing].contains(triggers.reloader.routes.lastLoad?.origin)
     }
 
     /// 打开页面时对一遍,兜底:观察点接上之前发出去的那几次结果(测试、别的装法会这样)从这里补上;
     /// 上一次打开时留下的原因不带过来
     func refresh() {
         failures = []
+        rereadRoutes()
         if let latest = triggers.latestLoad() { load = latest }
     }
 

@@ -25,14 +25,17 @@ struct ScheduleRunners: Sendable, Equatable {
 extension RouteEdits {
     private static let schedulePrefix = "schedule."
 
-    /// 由谁跑就是 routes.json 里的一条精确路由 `schedule.名字 → 身份`(看板那种旁听的不算)
+    /// 由谁跑就是 routes.json 里的一条精确路由 `schedule.名字 → 身份`(看板那种旁听的不算)。
+    /// 手写了几条的几个都写出来(下拉里照样是一项,不动就都留着);只指给主 Agent 的不列
     static func scheduleRunners(in table: RouteTable) -> [String: String] {
-        let exact = table.routes.compactMap { route -> (String, String)? in
-            guard route.from.hasPrefix(schedulePrefix), !route.from.hasSuffix(".*"),
-                  route.to != TaskRouteRules.mainNodeID, route.to != TaskRouteRules.boardNodeID else { return nil }
-            return (String(route.from.dropFirst(schedulePrefix.count)), route.to)
+        let exact = table.routes.filter {
+            $0.from.hasPrefix(schedulePrefix) && !$0.from.hasSuffix(".*") && $0.to != TaskRouteRules.boardNodeID
         }
-        return Dictionary(exact) { first, _ in first }
+        return Dictionary(grouping: exact) { String($0.from.dropFirst(schedulePrefix.count)) }.compactMapValues { routes in
+            var seen: Set<String> = []
+            let targets = routes.map(\.to).filter { seen.insert($0).inserted }
+            return targets == [TaskRouteRules.mainNodeID] ? nil : targets.joined(separator: "、")
+        }
     }
 
     /// 换掉这条定时的精确路由;指给主 Agent 就是不写(通配的 schedule.* 本来就送它)。

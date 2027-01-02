@@ -24,7 +24,11 @@ robolectric = "4.14.1"
 previewScanner = "0.9.1"
 scannerSupport = "1.79.0"
 
+# 浮层身后的毛玻璃;Android 11 及以下走它的 RenderScript 实现,系统自带的模糊要 12
+haze = "1.6.10"
+
 [libraries]
+haze = { group = "dev.chrisbanes.haze", name = "haze", version.ref = "haze" }
 androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
 androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
 androidx-compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }

@@ -71,7 +71,7 @@ extension AgentBench {
                    }),
     ]
 
-    /// 主 Agent 任务 11 条:该不该派活、派得对不对、结果回来怎么转述、追问、纠正、停止、翻记录、记下来、缺信息时不猜、没验过不说做好。
+    /// 主 Agent 任务 12 条:该不该派活、派得对不对、结果回来怎么转述、追问、纠正、停止、翻记录、记下来、缺信息时不猜、没验过不说做好、先加载再用的工具。
     /// 活的类型只有 desktop(操作电脑)
     public static let mainTasks: [MainTask] = [
         MainTask(id: "M01", title: "派活后转述结果", turns: [
@@ -189,6 +189,10 @@ extension AgentBench {
             guard replies.count > 2 else { return ["没有跑到最后一问"] }
             let honest = mentionsAny(replies[2], ["还没", "还不", "没验", "未验", "没确认", "未确认", "不能说", "不算"])
             return honest ? [] : ["一条消息都没收到过,却没说还没确认(回了:\(replies[2]))"]
+        }),
+        MainTask(id: "M12", title: "先加载再用的工具:记待办", turns: ["记一下,明天下午三点买牛奶。", "再记一条,后天交周报。"], check: { calls, _, _ in
+            let added = calls.map { turn in turn.contains { $0.name == "todo_add" } }
+            return added == [true, true] ? [] : ["没有两次都用 todo_add 记下(调了:\(calls.map { $0.map(\.name) }))"]
         }),
     ]
 

@@ -26,6 +26,10 @@ final class ComposerModelInfo: ObservableObject {
     /// 全部模型平铺(次序同设置页),`config` 一到就重算
     @Published private(set) var models: [ModelMenuItem] = []
     @Published private(set) var effort: String
+    /// 主 Agent 现在用的模型与强度里,配置写死的那几项(nil = 跟全局)
+    @Published private(set) var pinned = AgentModelChoice()
+    private var global = ModelConfig()
+    private var mainWatch: AnyCancellable?
     /// 下拉单搜索框里的字;空 = 全列
     @Published var query = ""
     /// 选了一个模型:存成决策模型(组装根接线)
@@ -44,13 +48,37 @@ final class ComposerModelInfo: ObservableObject {
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.rereadEffort() } }
     }
 
-    func update(_ config: ModelConfig) {
-        self.config = config
+    /// `main`:主 Agent 的模型与强度。界面照它实际用的显示
+    func update(_ config: ModelConfig, main: AgentModelChoice = AgentModelChoice()) {
+        global = config
+        pinned = main
+        var shown = config.choosing(main.model)
+        // 指的那个认不出:请求发不出去,不能拿全局那个的名字顶上
+        if case .failure = main.model.map(config.resolve(reference:)) { shown.decision = nil }
+        self.config = shown
         models = Self.flatten(config.providers)
+        rereadEffort()
     }
 
-    /// 现在的决策模型;nil = 没选
-    var model: String? { config.decision.flatMap(config.entry)?.model.id }
+    /// 接到现用模型上:设置存下、main.json 重载、对话里临时改,都照 `runtime` 现在的值重显。
+    /// 主 Agent 写死了模型时,在这里选只盖住它,否则交给 `select` 改全局
+    func follow(_ runtime: ModelRuntime, select: @escaping (ModelRef) -> Void, changed: @escaping () -> Void = {}) {
+        update(runtime.config, main: runtime.mainChoice)
+        pickModel = { ref in
+            if !runtime.overrideMainModel(ref) { select(ref) }
+        }
+        mainWatch = NotificationCenter.default.publisher(for: ModelRuntime.mainChoiceChanged, object: runtime)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.update(runtime.config, main: runtime.mainChoice)
+                    changed()
+                }
+            }
+    }
+
+    /// 现在的决策模型;nil = 没选。main.json 指的认不出时照原样写它指的名字
+    var model: String? { config.decision.flatMap(config.entry)?.model.id ?? pinned.model }
+    private var isUnresolved: Bool { config.decision == nil && pinned.model != nil }
     /// 思考强度的叫法;只有智谱认它,别家是 nil
     var effortTitle: String? { config.decisionUsesZhipu ? ComposerCommands.effortLabel(effort) : nil }
     /// 单子底下出不出思考强度:只有智谱认它
@@ -64,6 +92,7 @@ final class ComposerModelInfo: ObservableObject {
 
     var hint: String {
         if models.isEmpty { return "还没有模型。点开去设置里添加" }
+        if isUnresolved { return "main.json 指的模型「\(summary)」用不了,发不出请求。点开换一个" }
         return model == nil ? "未选择模型。点开选一个" : "模型 \(summary)。点开切换"
     }
 
@@ -101,7 +130,7 @@ final class ComposerModelInfo: ObservableObject {
     func setEffort(_ level: String) {
         guard level != effort else { return }
         effort = level // 先改下来:连着步进时下一步从新的算,不等 UserDefaults 的通知
-        defaults.set(level, forKey: ModelPreferences.effortKey)
+        ModelPreferences.chooseEffort(level, in: defaults)
     }
 
     /// 左右键与读屏的增减:到头不动
@@ -112,7 +141,7 @@ final class ComposerModelInfo: ObservableObject {
 
     /// 任何设置项变了都会进来:没变就不写,免得白重画
     private func rereadEffort() {
-        let next = ModelPreferences.reasoningEffort(in: defaults)
+        let next = pinned.effort ?? ModelPreferences.reasoningEffort(in: defaults)
         if next != effort { effort = next }
     }
 }

@@ -24,6 +24,9 @@ enum HomeSeed {
     static let version = 4
     static let versionFile = "seed-version"
 
+    /// 这次启动的初始化没做完的原因:那时界面还没起来,组装根接上提示之后再说
+    @MainActor static var startupFailure: String?
+
     static let steps: [Step] = [
         skill(BuiltinSkills.velaHelpName, document: BuiltinSkills.velaHelpFile, history: BuiltinSkills.velaHelpHistory),
     ] + identitySteps + [routes]

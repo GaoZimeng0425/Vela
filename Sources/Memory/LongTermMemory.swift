@@ -197,7 +197,8 @@ public final class LongTermMemory: @unchecked Sendable {
             for title in changedPages.keys { try write(pagesBefore[title] ?? "", to: Self.url(ofPage: title, in: folder)) }
             try write(note(result), to: folder.appendingPathComponent(Self.noteName))
             for file in changed { try write(after.texts[file] ?? "", to: url(of: file)) }
-            for (title, text) in changedPages {
+            // 先写后删:并页时旧页要等新页落了盘才拿掉,写不成就两边都还在
+            for (title, text) in changedPages.sorted(by: { !$0.value.isEmpty && $1.value.isEmpty }) {
                 let url = Self.url(ofPage: title, in: directory)
                 if text.isEmpty { try FileManager.default.removeItem(at: url) } else { try write(text, to: url) }
             }

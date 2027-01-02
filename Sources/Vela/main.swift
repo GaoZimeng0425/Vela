@@ -34,6 +34,7 @@ struct VelaApp: App {
         // 出厂内容写进用户目录(ADR-0064):要赶在任何读 ~/.vela 配置的组件之前
         if case .failed(let reason) = HomeSeed.run(home: VelaHome.root) {
             DebugLog.write("用户目录初始化没做完,下次启动再试:\(reason)")
+            HomeSeed.startupFailure = reason
         }
     }
 

@@ -157,6 +157,24 @@ struct TaskBoardStartupTests {
         denyPending(after)
     }
 
+    @Test("路由表停用时启动:先不补发,改好后那次启动照样补上")
+    func disabledTableDefersReissue() async throws {
+        let url = tempURL()
+        do {
+            let store = try EventStore(url: url)
+            let root = try #require(try store.append(typed(), source: BuiltinRoutes.keyboardEntry, hops: 0, rootSeq: nil,
+                                                     recordedAt: 1, targets: []))
+            _ = try store.append(SourceEvent(id: "d", type: "task.desktop", subject: "left", body: .object(["instruction": .string("x")])),
+                                 source: "main", hops: 1, rootSeq: root.seq, recordedAt: 2, targets: ["board"])
+        }
+        func start(_ table: RouteTable) async throws -> TaskBoardStartup.Outcome {
+            let hub = EventHub(store: try EventStore(url: url), routes: table)
+            return await TaskBoardStartup.run(hub: hub, board: TaskLedger(appSource: BuiltinRoutes.appSource), onProblem: { _ in })
+        }
+        #expect(try await start(.empty).reissued.isEmpty)
+        #expect(try await start(BuiltinRoutes.table).reissued == ["left"])
+    }
+
     @Test("链已经很长:重启后失败照样收得进,接在链尾;深度只记录、不设上限(ADR-0023 第 5 条)")
     func longChainStillReceivesFailure() async throws {
         let url = tempURL()

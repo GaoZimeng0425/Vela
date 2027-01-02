@@ -255,6 +255,7 @@ struct ScheduleToolsFlowTests {
         #expect(list.first?.hasPrefix("现在:2026-12-26(周六)12:00,时区 Asia/Shanghai") == true)
         #expect(list.dropFirst().first?.contains("water") == true && list.dropFirst().first?.contains("已暂停") == true)
         #expect(try await run("schedule_view", ["name": "water"]).detail.contains("第一行\n第二行"))
+        #expect(list.dropFirst().first?.contains("由谁跑:主 Agent") == true)
         #expect(try await run("schedule_view", ["name": "nope"]).ok == false)
         await finish(rig)
     }

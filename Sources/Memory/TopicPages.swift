@@ -7,6 +7,8 @@ public struct TopicPage: Sendable, Equatable {
     public static let limit = 3_000
     /// 一晚最多动几页
     public static let perNight = 5
+    /// 一页最多并进几页旧的
+    public static let mergedAtOnce = 3
     static let dateField = "更新"
     static let indexName = "index"
 

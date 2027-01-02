@@ -33,20 +33,30 @@ public struct ToolSpec: Sendable, Equatable, Codable {
     /// 写法里 `{参数名}` 换成这次调用的参数值(换行并成空格、截到 80 字),没给的参数换成空串。
     /// 只放在不等放行的工具上——要放行的工具,卡本身就是提醒,而且告知比卡先出会说在前面。不下发给模型
     public let toast: String?
+    /// 用到才加载(ADR-0026 第 23 节):定义不放在请求开头,模型用 `find_tools` 加载之后才带上
+    public let deferred: Bool
 
     public init(name: String, description: String, parameters: [ToolParam],
-                needsFreshObservation: Bool = true, runsConcurrently: Bool = false, toast: String? = nil) {
+                needsFreshObservation: Bool = true, runsConcurrently: Bool = false, toast: String? = nil, deferred: Bool = false) {
         self.name = name
         self.description = description
         self.parameters = parameters
         self.needsFreshObservation = needsFreshObservation
         self.runsConcurrently = runsConcurrently
         self.toast = toast
+        self.deferred = deferred
     }
 
-    private enum CodingKeys: String, CodingKey { case name, description, parameters, needsFreshObservation, runsConcurrently, toast }
+    var loadedOnDemand: ToolSpec {
+        ToolSpec(name: name, description: description, parameters: parameters, needsFreshObservation: needsFreshObservation,
+                 runsConcurrently: runsConcurrently, toast: toast, deferred: true)
+    }
 
-    /// 后三项是后加的:旧记录(请求配置里的工具清单)没有,读回按默认
+    private enum CodingKeys: String, CodingKey {
+        case name, description, parameters, needsFreshObservation, runsConcurrently, toast, deferred
+    }
+
+    /// 后四项是后加的:旧记录(请求配置里的工具清单)没有,读回按默认
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         name = try container.decode(String.self, forKey: .name)
@@ -55,6 +65,7 @@ public struct ToolSpec: Sendable, Equatable, Codable {
         needsFreshObservation = try container.decodeIfPresent(Bool.self, forKey: .needsFreshObservation) ?? true
         runsConcurrently = try container.decodeIfPresent(Bool.self, forKey: .runsConcurrently) ?? false
         toast = try container.decodeIfPresent(String.self, forKey: .toast)
+        deferred = try container.decodeIfPresent(Bool.self, forKey: .deferred) ?? false
     }
 
     /// 默认值不写:工具清单都是默认时,落盘的样子与加这几项之前一样
@@ -66,6 +77,7 @@ public struct ToolSpec: Sendable, Equatable, Codable {
         if !needsFreshObservation { try container.encode(false, forKey: .needsFreshObservation) }
         if runsConcurrently { try container.encode(true, forKey: .runsConcurrently) }
         try container.encodeIfPresent(toast, forKey: .toast)
+        if deferred { try container.encode(true, forKey: .deferred) }
     }
 
     /// 把 `toast` 写法里的 `{参数名}` 换成这次调用的参数值(字符串原样,数字与布尔也写成字;换行并成空格、截到 80 字),没给的换成空串

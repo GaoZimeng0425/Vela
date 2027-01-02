@@ -68,6 +68,16 @@ struct SchedulePushCoordinatorTests {
         #expect(push.finishedAtMs == 1_700_000_000_000)
     }
 
+    @Test("直通给干活 Agent 的定时:它还在做时中途捎话叫起的那一轮不推")
+    func directTaskDefersThePush() async throws {
+        // 直通套出来的派活事件,编号就是任务号,不带 `:dispatch`
+        let chain = Self.scheduleChain() + [Self.event("ev-7-desktop", "task.desktop", subject: "ev-7-desktop", summary: "早报", seq: 8, root: 7)]
+        let (coordinator, recorder) = make(chains: [7: chain], running: ["ev-7-desktop"])
+        coordinator.handle(Self.end(reply: "收到进展"), turnRowID: 12)
+        #expect(await Self.quiet())
+        #expect(recorder.pushes.isEmpty)
+    }
+
     @Test("人插了话的、被人停掉的、根不是定时的:都不推")
     func personStoppedOrOtherRootsPushNothing() async throws {
         let (coordinator, recorder) = make(chains: [7: Self.scheduleChain(), 3: [Self.event("w", "webhook.ci", subject: nil, summary: "ci", seq: 3, root: 3)]])

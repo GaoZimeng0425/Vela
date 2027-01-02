@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layout
@@ -39,6 +40,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import com.gaozimeng.vela.android.ui.components.LocalFrost
+import com.gaozimeng.vela.android.ui.components.frosted
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.Hairline
 import com.gaozimeng.vela.android.ui.theme.HighlightInset
@@ -207,11 +210,18 @@ internal val BottomBarMargins =
         bottom = DesignTokens.Spacing.lg.dp,
     )
 
-/** 底部那一条的外壳:实底、描边、顶上受光 */
+/** 底部那一条的外壳:毛玻璃(身后没有内容可糊时实底)、描边、顶上受光;落在它上面的手指不漏给身后的消息 */
+@Composable
 internal fun Modifier.barSurface(shape: Shape): Modifier =
     clip(shape)
-        .background(VelaColors.backdrop)
-        .background(VelaColors.fill)
+        .then(
+            if (LocalFrost.current == null) {
+                Modifier.background(VelaColors.backdrop).background(VelaColors.fill)
+            } else {
+                Modifier.frosted()
+            },
+        )
+        .pointerInput(Unit) {}
         .border(Hairline, VelaColors.glassEdge, shape)
         .drawBehind {
             // 卡顶受光那一条(GlassCard 同一张方子)

@@ -139,10 +139,11 @@ public final class ACPConnection: Sendable {
         }
     }
 
-    /// 收掉子进程(先断输入,再逐级杀整组)
+    /// 收掉子进程(先断输入,再逐级杀整组),它放到后台、还在组里的一起收
     public func stop() async {
         close(ACPError("连接已关"))
         await process.stop()
+        await process.reapGroup()
     }
 
     // MARK: - 收发

@@ -68,9 +68,9 @@ final class ScheduleSource {
 
     /// 换配置(启动与 triggers.json 变了):对一遍状态,再看一遍
     @discardableResult
-    func update(_ schedules: [ScheduleTrigger]) -> Task<Void, Never> {
+    func update(_ schedules: [ScheduleTrigger], keepingUnlisted: Bool = false) -> Task<Void, Never> {
         items = schedules.filter { !$0.paused }
-        state.sync(schedules, now: now())
+        state.sync(schedules, now: now(), keepingUnlisted: keepingUnlisted)
         return refresh()
     }
 
