@@ -1,6 +1,6 @@
 # 手表的睡眠记录:做成插件,记账与查询都在插件里,主程序不动
 
-2026-12-31。用户原话:「我希望 Vela 能做我全方位的个人助手, 首先我用华为手表, 每天都记录我的睡眠情况, 我希望Vela 能播报并且记录」;同日对齐口径:「我理解睡眠情况是个单独的服务, 有完整的记录和查询功能。1 记账可以是 plugin 里的工具 2 我不需要念出来 3 查询“这周睡得怎么样”可以是plugin 提供工具」「我倾向全放插件」;最后定「先写 ADR, 不实现」。**本篇是方案,未开工。** 主程序一行不动,不给 agent 核心加能力,不对照 DSH。
+2026-12-31。用户原话:「我希望 Vela 能做我全方位的个人助手, 首先我用华为手表, 每天都记录我的睡眠情况, 我希望Vela 能播报并且记录」;同日对齐口径:「我理解睡眠情况是个单独的服务, 有完整的记录和查询功能。1 记账可以是 plugin 里的工具 2 我不需要念出来 3 查询“这周睡得怎么样”可以是plugin 提供工具」「我倾向全放插件」;最后定「先写 ADR, 不实现」。**2027-01-02 插件已写好,在 `vela-plugins` 的 `main` 上;真云的登录与取数验过,装进 Vela 后的六条验收还没跑,见文末「实施记录」。** 主程序一行不动,不给 agent 核心加能力,不对照 DSH。
 
 ## 背景
 
@@ -57,7 +57,7 @@
 
 ## 代价与已知风险
 
-- **非官方接口**。运动健康升级可能改协议;开源实现按 16.1.6.320 逆向,他手机上是 17.0.11.310,国区地址是从安装包里找到的,字段有没有变过**没验证**。所以实施第一步是「登录 + 取一次」的最小验证,不通就先停在这里。
+- **非官方接口**。运动健康升级可能改协议;开源实现按 16.1.6.320 逆向,他手机上是 17.0.11.310,国区地址是从安装包里找到的,字段有没有变过**没验证**(2027-01-02 验过:没变,见文末)。所以实施第一步是「登录 + 取一次」的最小验证,不通就先停在这里。
 - **华为会不会当成异常**:用运动健康自己的应用号从 Mac 发请求,开源实现在 Home Assistant 用户里用了很久,我没查到因此被封的说法——但这不是证明。
 - **每 180 天要重新登录一次**;登录过期到重新登录之间没有日报,也查不了。
 - **问一句两轮**,比同步工具多几秒。
@@ -113,5 +113,26 @@
 - **授权页**:参数 `client_id=10414141`、`response_type=code`、`access_type=offline`、`display=touch`、`scope=https://www.huawei.com/auth/account/base.profile https://www.huawei.com/healthkit/step.both https://www.huawei.com/healthkit/activityrecord.both`(三个,空格分开)、`redirect_uri=hms://redirect_url`、`state=<8 位随机>`、`lang=en`、`prompt=consent`。「允许」按钮只认触摸,桌面浏览器要切到手机模式。跳转后地址栏里 `code=` 后面那串约 360 个字符、带 URL 转义,要按查询串解析取,不能手工截。
 - **应用号**:换 / 刷令牌用 `10414141`,取数用 `com.huawei.health`。请求头 `x-version: and_health_16.1.6.320`。
 - **换令牌**:`POST {换令牌地址}/commonAbility/userAccessToken/obtain`,正文 `{"authorizationCode": "<code>", "appId": "10414141"}`。**刷新**:`{换令牌地址}/commonAbility/userAccessToken/refresh`,正文 `{"refreshToken": "<refresh>", "appId": "10414141"}`。头 `x-ts`(毫秒)、`x-version`、`Content-Type: application/json`,可选 `x-huid`;回 20010004 时去掉 `x-huid` 再试。响应 `accessToken`、`accessTokenExpireTime`(毫秒)、`refreshToken`、`uid`、`siteId`。
-- **取睡眠**:`POST {数据地址}/dataQuery/health/getHealthStat`,正文 `startTime`、`endTime`(YYYYMMDD 整数,秒级时间戳会被拒)、`types: [9]`、`deviceCode: 0`、`dataSource: 2`、`token`、`tokenType: 2`、`appId: "com.huawei.health"`、`ts`(毫秒)、`source: 1`、`siteId`(可有可无)。头 `Authorization: Bearer <access>`、`x-token`、`x-token-type: 2`、`x-huid`、`x-version`、`Content-Type: application/json;charset=UTF-8`、`Accept-Encoding: identity`、`User-Agent: Mozilla/5.0 (Linux; Android 12) huawei-health-ha/1.0`、`x-request-id`。响应 `resultCode == 0`,数据在 `professionalSleepTotal[].professionalSleep`:`allSleepTime`、`deepSleepTime`、`lightSleepTime`、`dreamTime`(快速眼动)、`awakeTime`(都是分钟)、`sleepScore`、`sleepEfficiency`、`sleepLatency`、`wakeupCnt`、`fallAsleepTime`、`wakeupTime`(毫秒)、`lastAvgHeartrate`、`lastAvgHrv`、`lastAvgSpO2`;0 和 -1 表示没测到。起止日期按哪个时区算没核实,实施时对一下返回的入睡 / 醒来时刻。
+- **取睡眠**:`POST {数据地址}/dataQuery/health/getHealthStat`,正文 `startTime`、`endTime`(YYYYMMDD 整数,秒级时间戳会被拒)、`types: [9]`、`deviceCode: 0`、`dataSource: 2`、`token`、`tokenType: 2`、`appId: "com.huawei.health"`、`ts`(毫秒)、`source: 1`、`siteId`(可有可无)。头 `Authorization: Bearer <access>`、`x-token`、`x-token-type: 2`、`x-huid`、`x-version`、`Content-Type: application/json;charset=UTF-8`、`Accept-Encoding: identity`、`User-Agent: Mozilla/5.0 (Linux; Android 12) huawei-health-ha/1.0`、`x-request-id`。响应 `resultCode == 0`,数据在 `professionalSleepTotal[].professionalSleep`:`allSleepTime`、`deepSleepTime`、`lightSleepTime`、`dreamTime`(快速眼动)、`awakeTime`(都是分钟)、`sleepScore`、`sleepEfficiency`、`sleepLatency`、`wakeupCnt`、`fallAsleepTime`、`wakeupTime`(毫秒)、`lastAvgHeartrate`、`lastAvgHrv`、`lastAvgSpO2`;0 和 -1 表示没测到(2027-01-02 的数据里见到的都是 0,-1 没见到)。**数全是字符串**(`"sleepScore": "82"`、`"wakeupTime": "1798864980000"`),不是数;时刻是毫秒,`recordDay` 是醒来那天的日期,起止日期按日历天算(2027-01-02 验的)。
 - **错误**:没登录是 HTTP 200 加 `resultCode 1005`。致命码 20020003、20020001、20010004、1002、1004、1005;1002、1004 先刷新令牌重试一次。
+
+## 实施记录(2027-01-02)
+
+- **真云验过(落地第 1 步)**。用户在浏览器里登录了华为账号,让我替他点「允许」,拿到授权码。换令牌回 HTTP 200、`resultCode 0`,响应里是 `accessToken`、`accessTokenExpireTime`(毫秒时刻)、`refreshToken`、`uid`、`timeStamp`,**没有 `siteId`**。取 2026-12-27 到 2027-01-02 的睡眠回 HTTP 200、`resultCode 0`,`professionalSleepTotal` 7 条,一天一条。附录里的字段名一个没变。
+- **数全是字符串**,附录原来没写;解析两种写法都认。
+- **时刻与时区**:入睡、醒来是毫秒时刻,换成本机时间就是手表上的钟点;`recordDay` 是醒来那天的日期(7 条都对上;1 月 2 日那条 00:30 睡着、12:43 醒,记在 1 月 2 日);起止日期按日历天给,回的就是这几天的记录。
+- **没测到给 0**(心率、血氧的最小最大值、鼾声次数都是 `"0"`),-1 这次没见到;用到的 `lastAvgHeartrate`、`lastAvgHrv`、`lastAvgSpO2` 七夜都有值。
+- 插件自己的解析拿这份原文跑过一遍,七夜都出来。1 月 2 日那夜报出去是这样:
+  ```
+  昨夜睡眠:1 月 2 日
+  睡着 00:30,醒来 12:43,一共 10 小时 35 分
+  深睡 1 小时 45 分,浅睡 6 小时 06 分,快速眼动 2 小时 44 分,清醒 1 小时 38 分
+  评分 69,睡眠效率 85%,入睡用了 6 分,醒了 5 次
+  ```
+- **与十条决定不一样的地方**:
+  - 第 2 条:参数「登录授权码」贴整条跳转地址(`hms://redirect_url?code=…`)也行,插件按查询串把 `code` 取出来——三百多个字符还带转义,手抄容易错。用过的码、报过「登录过期」的码,指纹另存一份 `data/login.json`。
+  - 第 5 条:评分、睡眠效率、入睡用时没测到(0)的那夜,正文那一行和 `meta` 里对应的项不写,不报「评分 0」。
+  - 第 3 条:云回 `resultCode 0` 却没有 `professionalSleepTotal` 这一段,当协议变了:记一次日志,这一轮不记账、不报。
+- **没验的**:刷新令牌(`/refresh`)没真打过(验的时候访问令牌是新换的);错误码 1002、1004、1005、20010004 只在假云里走过;同一天两条(午睡)这次的数据里没有。取数回 1005 直接当登录过期,不先刷新一次。
+- 代码在 `vela-plugins` 的 `main` 上(6096577 到 84558fd 六个提交):产品代码 679 行(`HuaweiHealthAPI.swift` 344、`SleepBook.swift` 225、`HuaweiHealthPlugin.swift` 110,不含拷来的 `VelaLink.swift`),比估算多一百来行;测试连假华为云 828 行(估算 450)。假云上的测试 40 条,连仓库一致性、启动脚本的 7 条,共 47 条绿。全量 `swift test` 与 `scripts/check-sandbox.sh` 还没跑(重活,等用户点头)。Vela 一行没改。
+- **验收六条都还没跑**:要先把插件装进 Vela、填一个新的授权码(验证用的那个已经作废,换到的令牌没有留)。
