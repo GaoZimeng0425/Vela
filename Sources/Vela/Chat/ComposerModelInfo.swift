@@ -52,7 +52,10 @@ final class ComposerModelInfo: ObservableObject {
     func update(_ config: ModelConfig, main: AgentModelChoice = AgentModelChoice()) {
         global = config
         pinned = main
-        self.config = config.choosing(main.model)
+        var shown = config.choosing(main.model)
+        // 指的那个认不出:请求发不出去,不能拿全局那个的名字顶上
+        if case .failure = main.model.map(config.resolve(reference:)) { shown.decision = nil }
+        self.config = shown
         models = Self.flatten(config.providers)
         rereadEffort()
     }
@@ -73,8 +76,9 @@ final class ComposerModelInfo: ObservableObject {
             }
     }
 
-    /// 现在的决策模型;nil = 没选
-    var model: String? { config.decision.flatMap(config.entry)?.model.id }
+    /// 现在的决策模型;nil = 没选。main.json 指的认不出时照原样写它指的名字
+    var model: String? { config.decision.flatMap(config.entry)?.model.id ?? pinned.model }
+    private var isUnresolved: Bool { config.decision == nil && pinned.model != nil }
     /// 思考强度的叫法;只有智谱认它,别家是 nil
     var effortTitle: String? { config.decisionUsesZhipu ? ComposerCommands.effortLabel(effort) : nil }
     /// 单子底下出不出思考强度:只有智谱认它
@@ -88,6 +92,7 @@ final class ComposerModelInfo: ObservableObject {
 
     var hint: String {
         if models.isEmpty { return "还没有模型。点开去设置里添加" }
+        if isUnresolved { return "main.json 指的模型「\(summary)」用不了,发不出请求。点开换一个" }
         return model == nil ? "未选择模型。点开选一个" : "模型 \(summary)。点开切换"
     }
 

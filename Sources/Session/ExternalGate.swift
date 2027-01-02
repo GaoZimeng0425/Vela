@@ -36,7 +36,9 @@ struct ExternalGate {
     private func unknown(_ call: ACPToolCall) -> Verdict {
         var parts = [call.title ?? "它没说要动什么"] + call.paths
         if case .object(let fields)? = call.input, !fields.isEmpty, let input = call.input {
-            parts.append(ScriptCommand.cardExcerpt(input.encoded()))
+            // 参数只占卡上剩下的地方:标题与路径之后
+            let room = ScriptCommand.maxCharacters - parts.joined(separator: "\n").count - 1
+            parts.append(ScriptCommand.cardExcerpt(input.encoded(), limit: room))
         }
         return card("\(agent) 要用一个工具,允许吗?", parts.joined(separator: "\n"), always: false)
     }

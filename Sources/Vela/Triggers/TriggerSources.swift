@@ -259,7 +259,7 @@ final class TriggerSources: @unchecked Sendable {
                                         history: history) {
             case .failure(let refusal): return .failure(.refused([refusal.reason]))
             case .success(nil): return .success(outcome)
-            case .success(let config?): return write(config, storing: [])
+            case .success(let config?): return write(config, storing: [], assigning: reloader.freshAssignment(for: request))
             }
         }
         switch result {

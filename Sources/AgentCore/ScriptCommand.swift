@@ -180,12 +180,13 @@ public enum ScriptCommand {
         command.unicodeScalars.contains(where: isHidden)
     }
 
-    /// 放不下的只留开头并注明
-    public static func cardExcerpt(_ text: String) -> String {
+    /// 放不下的只留开头并注明;连注明在内不超过 `limit`(卡上还有别的内容时由调用处扣掉)
+    public static func cardExcerpt(_ text: String, limit: Int = maxCharacters) -> String {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-        guard text.count > maxCharacters || lines.count > maxLines else { return text }
-        let head = String(lines.prefix(maxLines - 1).joined(separator: "\n").prefix(maxCharacters))
-        return head + "\n(只显示开头,共 \(text.count) 字)"
+        guard text.count > limit || lines.count > maxLines else { return text }
+        let note = "\n(只显示开头,共 \(text.count) 字)"
+        let head = String(lines.prefix(maxLines - 1).joined(separator: "\n").prefix(max(0, limit - note.count)))
+        return head + note
     }
 
     /// 是不是一条普通命令:run_script、写了命令、认不出会动界面。认不出不等于不会(如 `open -a`),

@@ -88,6 +88,21 @@ struct DreamerTests {
         #expect(store.entry(id: "2026-12-19")?.body.contains("主题页没写:Vela 记忆(请求没成)") == true)
     }
 
+    @Test("请求发给主 Agent 指定的模型;指了用不了就报错,一条也不发给别家")
+    func followsMainModel() async throws {
+        let wire = Wire()
+        let models = ModelRuntime(config: Fixtures.config(), keys: try Fixtures.resolver(otherKey: nil), transport: wire.transport,
+                                  watch: { _ in }, wrapping: { $0 })
+        let model = Dreamer.model(in: models)
+        let request = ModelRequest(system: "s", items: [.user("今天说的话")])
+        models.mainChoice = AgentModelChoice(model: "智谱/text")
+        _ = try await model.complete(request)
+        #expect(wire.drain().map(\.model) == ["text"])
+        models.mainChoice = AgentModelChoice(model: "别家/eyes")
+        await #expect(throws: ModelChoiceUnusable.self) { try await model.complete(request) }
+        #expect(wire.drain().isEmpty)
+    }
+
     @Test("内置的定时:没写就是每天 03:00;能改时刻、暂停,存了读得回;不能删、不能改成别的")
     func builtinSchedule() throws {
         let config = try TriggerConfig.parse(Data("{}".utf8)).get()

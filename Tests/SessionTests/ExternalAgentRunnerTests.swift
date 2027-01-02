@@ -264,6 +264,12 @@ struct ExternalAgentRunnerTests {
         let tool = #"{"toolCallId":"1","kind":"other","title":"create_issue","rawInput":{"repo":"a/b"}}"#
         guard case .ask(let reason, false) = try verdict(tool, .standard) else { Issue.record("没问"); return }
         #expect(reason.contains("create_issue") && reason.contains(#""repo":"a/b""#) || reason.contains(#"a\/b"#), "\(reason)")
+        // 参数长:截短了照问,不能因为卡上放不下就直接拒
+        let long = JSONValue.object(["toolCallId": .string("1"), "kind": .string("other"), "title": .string("create_issue"),
+                                     "locations": .array([.object(["path": .string("src/a.swift")])]),
+                                     "rawInput": .object(["body": .string(String(repeating: "长", count: 5_000))])])
+        guard case .ask(let card, false) = try verdict(long.encoded(), .autoApprove) else { Issue.record("长参数没问"); return }
+        #expect(card.contains("create_issue") && card.contains("src/a.swift") && card.contains("只显示开头"), "\(card)")
     }
 
     @Test("自动放行档:改 Vela 的配置、shell 启动文件这类受保护的,在干活目录里也照问")
