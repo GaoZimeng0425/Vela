@@ -11,6 +11,7 @@ final class ModelRuntime: @unchecked Sendable {
         var brain: any LanguageModel
         var vision: (any LanguageModel)?
         var seesImages: Bool
+        var loadsToolsOnDemand: Bool
         var decisionModelName: String?
         var contextWindow: Int
         var problems: [String]
@@ -85,6 +86,8 @@ final class ModelRuntime: @unchecked Sendable {
     func modelName(for choice: AgentModelChoice) -> String? { resolved(choice).decisionModelName }
     func contextWindow(for choice: AgentModelChoice) -> Int { resolved(choice).contextWindow }
     func seesImages(for choice: AgentModelChoice) -> Bool { resolved(choice).seesImages }
+    /// 这个 agent 现用的接口支不支持对话中途加载工具
+    func loadsToolsOnDemand(for choice: AgentModelChoice) -> Bool { resolved(choice).loadsToolsOnDemand }
 
     /// 配置里写了、现在认不出的模型引用(`文件名:原因`)
     func problems(for profiles: [AgentProfile]) -> [String] {
@@ -120,6 +123,7 @@ final class ModelRuntime: @unchecked Sendable {
         let models = plan.models(transport: transport, effort: effort, wrapping: wrapping)
         let decision = config.decision.flatMap(config.entry)?.model
         return State(config: config, brain: models.brain, vision: models.vision, seesImages: plan.imageRoute != .none,
+                     loadsToolsOnDemand: plan.brain?.messagesURL != nil,
                      decisionModelName: decision?.id,
                      contextWindow: decision?.contextWindow ?? ModelPreferences.defaultContextWindow,
                      problems: plan.problems)

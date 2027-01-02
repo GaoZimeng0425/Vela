@@ -45,6 +45,8 @@ actor SimMainTools: ToolExecuting {
             return .success("记忆:\n- n-7:开会都用腾讯会议(用户 12-10 说的)\n- n-3:周报周五交")
         case "edit_memory":
             return .success("USER.md 加了一行:- \(call.arg("line") ?? "")")
+        case "todo_add":
+            return .success("记下了 t7「\(call.arg("title") ?? "")」,到期 \(call.arg("due") ?? "没有")")
         default:
             guard let desktop else { return .init(effect: .rejected, detail: "模拟的任务看板不支持 \(call.name)") }
             return try await desktop.execute(call)

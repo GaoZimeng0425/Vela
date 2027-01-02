@@ -8,7 +8,7 @@ import Session
 // MARK: - `--selftest thinking [pilot]`:思考回传开 / 关的固定任务集对照(ADR-0026 第 5 节探针第二步)
 
 extension Selftest {
-    /// 真模型、模拟桌面与模拟看板:不发到真桌面。不带参数是全量(21 条任务,两种模式各两遍);
+    /// 真模型、模拟桌面与模拟看板:不发到真桌面。不带参数是全量(22 条任务,两种模式各两遍);
     /// `pilot` 是试跑(电脑操作、主 Agent 各两条,各跑一遍),先看形状与花费再跑全量;
     /// 也可以直接给任务编号(逗号隔开,如 W06,M03;每种模式跑一遍),改了模拟桌面之后单验几条。
     /// 思考强度不读这台机器的设置,默认取出厂档;换档用环境变量 VELA_BENCH_EFFORT(low / high / max),开跑前打进设置行。
@@ -42,10 +42,12 @@ extension Selftest {
             // 与真机的目录一样带上 look、read_image、find_control:执行落到模拟桌面,这里给的依赖不会被用到
             let workerSpecs = ToolRegistry(vision: UnconfiguredModel(), screenshot: { nil },
                                            finder: { _ in ControlSearch(elements: [], truncated: false) }).specs
-            var options = AgentBench.Options(workerToolSpecs: workerSpecs, mainToolSpecs: MainAgentTools.specs(kinds: kinds) + workerSpecs,
+            let mainSpecs = MainAgentTools.specs(kinds: kinds) + TodoTools.all + ScheduleTools.all + workerSpecs
+            var options = AgentBench.Options(workerToolSpecs: workerSpecs, mainToolSpecs: mainSpecs,
                                              dispatchKinds: kinds.map(\.id)) { mode in
                 // 照组装根给主模型的配置;两种模式只差回传与保留式思考这两项
-                var config = OpenAICompatibleClient.Config(apiKey: brain.key, baseURL: brain.endpoint.requestURL)
+                var config = OpenAICompatibleClient.Config(apiKey: brain.key, baseURL: brain.messagesURL ?? brain.endpoint.requestURL)
+                if brain.messagesURL != nil { config.wire = .messages }
                 config.model = brain.model
                 config.reasoningEffort = effort
                 config.maxTokens = brain.maxOutputTokens
@@ -53,6 +55,7 @@ extension Selftest {
                 config.clearThinking = mode.carry
                 return OpenAICompatibleClient(config: config)
             }
+            options.loadsToolsOnDemand = brain.messagesURL != nil
             options.shell = { call, home in await RunScriptTool(runner: BenchScriptRunner(home: home)).execute(call) }
             if scope == "pilot" {
                 options.reps = 1
