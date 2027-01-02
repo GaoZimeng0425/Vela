@@ -52,7 +52,7 @@ enum SkillMentions {
             lines = ["\(MainAgentInput.skillHeader):用户在这条消息里用 $名字 点名了下面的 skill,照它做"
                 + "(正文已附上,不必再用 load_skill 取;派活时把要照做的部分写进任务说明,干活 Agent 看不到它)。"]
             for skill in found {
-                lines += ["## skill:\(skill.name)", skill.description, "", skill.body, ""]
+                lines += [skill.tagged, ""]
             }
         }
         if !missing.isEmpty {

@@ -90,7 +90,7 @@ struct SkillMentionsTests {
         let loaded = SkillLibrary.load(from: try library())
         let note = SkillMentions.note(for: ["weekly", "nope", "broken"], from: loaded)
         #expect(note.hasPrefix(MainAgentInput.skillHeader))
-        #expect(note.contains("## skill:weekly"))
+        #expect(note.contains("<skill name=\"weekly\">"))
         #expect(note.contains("写周报的格式"))
         #expect(note.contains("按三段写"))
         #expect(note.contains("nope:目录里没有"))
@@ -99,7 +99,7 @@ struct SkillMentionsTests {
         #expect(SkillMentions.note(for: [], from: loaded).isEmpty)
         // 只有没找到的:不提正文已附上
         let missing = SkillMentions.note(for: ["nope"], from: loaded)
-        #expect(!missing.contains("## skill:"))
+        #expect(!missing.contains("<skill name="))
         #expect(missing.contains("nope:目录里没有"))
     }
 

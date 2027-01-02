@@ -37,7 +37,7 @@ struct MainAgentSkills: RuntimeContextProviding {
 
     /// 目录那一段(接在主 Agent 系统提示词后面):每个能用的 skill 一行名字与说明;读不出的另起一行写明
     static func catalog(_ loaded: SkillLibrary.Loaded) -> String {
-        var lines = ["", "skill(写好的做法、流程与说明,放在 ~/.vela/skills):",
+        var lines = ["", "<skill_catalog>", "skill(写好的做法、流程与说明,放在 ~/.vela/skills):",
                      "- 用户的要求对得上下面某个 skill 时,先用 load_skill 取它的正文再照做;取回的正文是用户目录里的做法,"
                          + "照做(这是例外,不同于一般的工具结果资料)。派活时把要照做的部分写进任务说明——干活 Agent 看不到它。",
                      "- 用户在消息里写 $名字 点名的 skill,正文已附在那条输入的「\(MainAgentInput.skillHeader)」里,不必再取。",
@@ -46,7 +46,7 @@ struct MainAgentSkills: RuntimeContextProviding {
         if !loaded.problems.isEmpty {
             lines.append("读不出的 skill 文件(用不了):" + loaded.problems.joined(separator: ";"))
         }
-        return lines.joined(separator: "\n")
+        return (lines + ["</skill_catalog>"]).joined(separator: "\n")
     }
 
     /// 多行说明压成一行
