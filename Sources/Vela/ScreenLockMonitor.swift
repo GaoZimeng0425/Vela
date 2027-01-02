@@ -20,8 +20,8 @@ enum ScreenLockMonitor {
     /// 全机那一份屏幕占用登记:认锁屏,锁上、解开时叫订阅方看队列。监听跟着进程走,不撤
     static func occupancy() -> ScreenOccupancy {
         let occupancy = ScreenOccupancy(isLocked: { isLocked() })
-        observe(DistributedNotificationCenter.default(), "com.apple.screenIsLocked") { occupancy.lockChanged() }
-        observe(DistributedNotificationCenter.default(), "com.apple.screenIsUnlocked") { settleUnlock(occupancy) }
+        observeDistributed("com.apple.screenIsLocked") { occupancy.lockChanged() }
+        observeDistributed("com.apple.screenIsUnlocked") { settleUnlock(occupancy) }
         for name in [NSWorkspace.sessionDidBecomeActiveNotification, NSWorkspace.screensDidWakeNotification,
                      NSWorkspace.didActivateApplicationNotification] {
             observe(NSWorkspace.shared.notificationCenter, name.rawValue) {
@@ -29,6 +29,15 @@ enum ScreenLockMonitor {
             }
         }
         return occupancy
+    }
+
+    /// 分布式通知在应用不在最前时默认压着不投,Vela 多数时候不在最前:要声明立刻投,块版监听设不了这一项
+    private static func observeDistributed(_ name: String, _ action: @escaping @MainActor () -> Void) {
+        let relay = LockNoticeRelay(action)
+        DistributedNotificationCenter.default().addObserver(relay, selector: #selector(LockNoticeRelay.fire),
+                                                            name: Notification.Name(name), object: nil,
+                                                            suspensionBehavior: .deliverImmediately)
+        observers.append(relay)
     }
 
     private static func observe(_ center: NotificationCenter, _ name: String, _ action: @escaping @MainActor () -> Void) {
@@ -45,5 +54,17 @@ enum ScreenLockMonitor {
             }
             occupancy.lockChanged()
         }
+    }
+}
+
+private final class LockNoticeRelay: NSObject {
+    private let action: @MainActor () -> Void
+
+    init(_ action: @escaping @MainActor () -> Void) {
+        self.action = action
+    }
+
+    @objc func fire() {
+        Task { @MainActor [action] in action() }
     }
 }

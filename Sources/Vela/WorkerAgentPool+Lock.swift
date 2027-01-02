@@ -49,7 +49,7 @@ extension WorkerAgentPool {
 
     private func supersede(by newest: WorkerTask) async {
         guard let schedule = await scheduleType(root: newest.rootSeq) else { return }
-        let older = waiting.filter { needsScreen($0) && !$0.continuation && $0.task.rootSeq < newest.rootSeq }
+        let older = waiting.filter { needsScreen($0) && !$0.continuation && $0.task.resumes == nil && $0.task.rootSeq < newest.rootSeq }
         for item in older where await scheduleType(root: item.task.rootSeq) == schedule {
             drop(item.task.taskID, outcome: .failed(.stopped, detail: "锁屏期间这条定时又到点了,只做最新的一次"),
                  halt: .stopped)
