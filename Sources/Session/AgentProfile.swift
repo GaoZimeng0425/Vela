@@ -137,7 +137,8 @@ extension AgentProfile {
     /// 只读规划档留下的工具(ADR-0025):看屏、读图、查控件、查应用、打开应用——打开只是把窗口换到前面,不改任何东西;
     /// 读图只读文件、不改它,把图发给视觉模型之前照样要放行(门控规则 7)。
     /// 搜索与读网页也只读(ADR-0048)。
-    /// 没有沙箱,保证不了一条命令只读,所以 run_script 不在其中。其余工具这一档不给,连目录里都不出现
+    /// run_script 跑在只读沙箱里(第 11 节),连同等结果、停命令的两个。其余工具这一档不给,连目录里都不出现
     public static let planningTools: Set<String> = ["look", "read_image", "find_control", "list_apps", "open_app",
-                                                    "web_search", "web_fetch", EventTools.list, EventTools.status]
+                                                    "web_search", "web_fetch", EventTools.list, EventTools.status,
+                                                    "run_script", "wait_script", "stop_script"]
 }

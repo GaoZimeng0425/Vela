@@ -497,14 +497,18 @@ struct PlanningLimitedTools: ToolExecuting {
     }
 
     func execute(_ call: ToolCall) async throws -> ToolResult {
-        guard limiting, !keeps(call.name) else { return try await inner.execute(call) }
+        // 这一档放过去的调用带着记号走:run_script 的门控与沙箱按只读的那一套
+        let readOnly = limiting
+        guard readOnly, !keeps(call.name) else {
+            return try await ReadOnlyRun.$isOn.withValue(readOnly) { try await inner.execute(call) }
+        }
         return .failure("现在是只读规划档,做不了 \(call.name):\(allowance(of: call.name))")
     }
 
     private func allowance(of name: String) -> String {
         if MCPToolName.isMCP(name) { return "挂着的 MCP 工具这一档都不能调" }
         if name == EventTools.send { return "插件的动作这一档都不能调" }
-        return "只能看屏幕、读图、查控件、查应用、打开应用、搜索和读网页"
+        return "只能看屏幕、读图、查控件、查应用、打开应用、搜索和读网页、跑只读的命令"
     }
 
     private var limiting: Bool { permissions?.mode == .readOnly }

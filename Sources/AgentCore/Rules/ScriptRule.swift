@@ -29,6 +29,7 @@ public struct ScriptRule: GateRule {
         if let problem = ScriptCommand.undisplayableReason(command) ?? RiskyCommand.rejection(of: command) {
             return .reject(problem)
         }
+        if ReadOnlyRun.isOn { return readOnly(call, command) }
         var risks = Self.ordered(RiskyCommand.risks(in: command))
         var writes: [(path: String, everyTime: Bool)] = []
         if sandboxed {
@@ -70,6 +71,22 @@ public struct ScriptRule: GateRule {
                            question: "允许往 \(shown) 里写吗?", detail: command, askEvenWhenAuto: true)
         }
         return asks.isEmpty ? .pass : .ask(asks)
+    }
+
+    /// 只读规划档:写文件、联网、指挥别的程序由只读沙箱拦,做不成的事不弹卡、直接回绝;
+    /// 只剩读凭据要问——读到的东西能随联网搜索出去
+    private func readOnly(_ call: ToolCall, _ command: String) -> GateJudgement {
+        guard sandboxed else { return .reject("只读规划档靠沙箱保证只读,现在沙箱关着,命令跑不了") }
+        guard folders.requested(in: call).isEmpty else { return .reject("只读规划档什么目录都写不了,去掉 write_folders") }
+        let risks = RiskyCommand.risks(in: command)
+        // 这三类只是看不清或要落盘,沙箱兜得住
+        let harmful = risks.subtracting([.run, .fetch, .opaque, .exfil])
+        guard harmful.isEmpty, SandboxHandoff.found(in: command).lifts.isEmpty, !ScriptCommand.usesForeground(command) else {
+            return .reject("只读规划档只能跑不改东西、不联网、不指挥别的程序的命令,这条没有执行")
+        }
+        guard risks.contains(.exfil) else { return .pass }
+        return .ask([GateAsk(ruleID: Self.idPrefix + command, kind: Self.kind(.exfil), always: nil,
+                             question: "执行命令?\(Self.warning([Self.harm(.exfil)].compactMap(\.self)))", detail: command)])
     }
 
     /// 规则 id 的前缀,后面是命令原文

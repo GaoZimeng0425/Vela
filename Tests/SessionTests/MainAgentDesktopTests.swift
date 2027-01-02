@@ -296,7 +296,7 @@ struct MainAgentDesktopTests {
         await settle(r.main)
         #expect(r.tools.executed.isEmpty)
         #expect(r.sensor.observed == 0)
-        #expect(model.requests[0].tools.map(\.name) == ["list_apps", "dispatch_task"])
+        #expect(model.requests[0].tools.map(\.name) == ["list_apps", "run_script", "dispatch_task"])
         #expect(results(model.requests[1]).first?.contains("只读规划档") == true)
     }
 
