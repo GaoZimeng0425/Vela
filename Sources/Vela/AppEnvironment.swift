@@ -976,7 +976,7 @@ final class AppEnvironment: ObservableObject {
     @MainActor static func sendPointing(_ pointed: DraftPointingBatch, transcript: String,
                                         pins: PointingPins, pointing: PointingController) -> String {
         pins.hold(owner: pointed.owner, pointedCount: pointed.inputs.count,
-                  refs: pointed.inputs.compactMap { $0.target?.ref })
+                  refs: pointed.inputs.flatMap(\.refs))
         pointing.settleNow(owner: pointed.owner, handedOver: true) // 交出收尾:钉移交、批账摘走
         var fallbackJPEG: Data?
         for (index, input) in pointed.inputs.enumerated() where input.imageJPEG != nil {

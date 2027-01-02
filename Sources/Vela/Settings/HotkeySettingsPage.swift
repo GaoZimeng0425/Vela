@@ -5,6 +5,7 @@ import SwiftUI
 /// 冲突校验在 `HotkeyRecorder` 里(系统快捷键、菜单由库查;三个热键之间不得重复)。
 struct HotkeySettingsPage: View {
     @EnvironmentObject private var env: AppEnvironment
+    @AppStorage(PointingToolbar.onDemandKey) private var toolbarOnDemand = false
 
     var body: some View {
         Form {
@@ -27,11 +28,13 @@ struct HotkeySettingsPage: View {
                 ForEach(PointingToolKey.allCases, id: \.rawValue) { key in
                     PointingToolKeyRecorder(key) { env.hotkeyComboChanged() }
                 }
+                Toggle("指点工具栏用到才显示", isOn: $toolbarOnDemand)
             } header: {
                 Text("指点工具键")
             } footer: {
                 SectionFooter("按住 Agent 键说话时按住它,就装填那个指点工具;松手卸下。只在说话期间生效,平时不占键。"
-                    + "默认是 Agent 键的修饰键加数字;清掉就恢复默认。")
+                    + "默认是 Agent 键的修饰键加数字;清掉就恢复默认。"
+                    + "打开「用到才显示」后,说话时先不浮出工具栏,按了工具键才出来。")
             }
             Section {
                 ChatWindowHotkeyRecorder { env.hotkeyComboChanged() } // 与别的录制控件同一个收口:没录过的指点工具键跟着让路

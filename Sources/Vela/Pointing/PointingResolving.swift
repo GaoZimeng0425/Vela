@@ -24,6 +24,14 @@ enum PointingResolving {
                                                                  anchor: CGPoint(x: box.midX, y: box.midY))])
             }
             return ResolvedPointing(targets: found.map { ResolvedTarget(element: $0.element, anchor: $0.anchor) })
+        case .arrow(let from, let to):
+            // 两端各认一个元素;没拖开(手抖点了一下)只认那一点
+            let start = ResolvedTarget(element: snapshotter.resolvePoint(from, generation: generation), anchor: from)
+            guard hypot(to.x - from.x, to.y - from.y) >= PointingOverlay.dragThreshold else {
+                return ResolvedPointing(targets: [start])
+            }
+            let end = PointingDestination(point: to, target: snapshotter.resolvePoint(to, generation: generation))
+            return ResolvedPointing(targets: [start], destination: end)
         case .lasso, .screenshot, .screenshotWindow:
             return ResolvedPointing(target: nil, point: gesture.anchor) // 圈选走 `resolveLassoCrop`、截图走 `resolveScreenshot`;这里到不了
         }
@@ -62,7 +70,7 @@ enum PointingResolving {
         case .screenshotWindow(let tapped):
             point = tapped
             rect = windowBounds(tapped) ?? displayFrame(tapped)
-        case .pin, .select, .selectBox, .lasso:
+        case .pin, .select, .selectBox, .lasso, .arrow:
             return ResolvedPointing(target: nil, point: gesture.anchor) // 只有截图手势会到这里
         }
         guard let rect else { return ResolvedPointing(target: nil, point: point) }

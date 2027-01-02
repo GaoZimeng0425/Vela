@@ -3,12 +3,13 @@ import KeyboardShortcuts
 import SwiftUI
 
 extension KeyboardShortcuts.Name {
-    /// 指点的三个工具键(ADR-0019 第 3 条)。不设 `initial`:默认组合跟着 Agent 热键的修饰键走,
+    /// 指点的工具键(ADR-0019 第 3 条)。不设 `initial`:默认组合跟着 Agent 热键的修饰键走,
     /// 由 `PointingToolKeys` 在会话开始时补上。第一件原是图钉,2026-12-29 起归选择器
     /// (ADR-0050):存储名不变,用户给图钉录过的组合原样归选择器用
     static let velaPointingSelector = Self("velaPointingPin")
     static let velaPointingLasso = Self("velaPointingLasso")
     static let velaPointingScreenshot = Self("velaPointingScreenshot")
+    static let velaPointingArrow = Self("velaPointingArrow")
 }
 
 /// 指点的工具键(ADR-0019 第 3 条):Agent 修饰键 + 数字,按住即装填、松手即卸。只在 Agent 收音期间启用,
@@ -17,12 +18,14 @@ public enum PointingToolKey: Int, CaseIterable, Sendable {
     case selector = 1
     case lasso = 2
     case screenshot = 3
+    case arrow = 4
 
     public var displayName: String {
         switch self {
         case .selector: "选择器"
         case .lasso: "圈选"
         case .screenshot: "截图"
+        case .arrow: "箭头"
         }
     }
 
@@ -34,6 +37,7 @@ public enum PointingToolKey: Int, CaseIterable, Sendable {
         case .selector: .velaPointingSelector
         case .lasso: .velaPointingLasso
         case .screenshot: .velaPointingScreenshot
+        case .arrow: .velaPointingArrow
         }
     }
 
@@ -42,6 +46,7 @@ public enum PointingToolKey: Int, CaseIterable, Sendable {
         case .selector: .one
         case .lasso: .two
         case .screenshot: .three
+        case .arrow: .four
         }
     }
 
@@ -64,7 +69,7 @@ public enum PointingToolKey: Int, CaseIterable, Sendable {
     }
 }
 
-/// 指点的三个工具键(ADR-0019 第 3 条):按下、松开各报一次;会话开始启用、结束停用;
+/// 指点的工具键(ADR-0019 第 3 条):按下、松开各报一次;会话开始启用、结束停用;
 /// 没录过的补默认组合。按住判定用松开事件,与 `GlobalHotkeySource` 同款机制
 @MainActor
 public final class PointingToolKeys {

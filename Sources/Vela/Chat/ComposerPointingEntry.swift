@@ -34,6 +34,7 @@ extension PointingTool {
         case .selector: "cursorarrow.click.2"
         case .lasso: "circle.dashed"
         case .screenshot: "camera.viewfinder"
+        case .arrow: "arrow.up.right"
         }
     }
 
@@ -45,6 +46,7 @@ extension PointingTool {
         case .selector: "cursorarrow.click.2"
         case .lasso: "circle.dashed.inset.filled"
         case .screenshot: "camera.circle.fill"
+        case .arrow: "arrow.up.right" // 没有实心款,装填靠底色区分
         }
     }
 
@@ -55,6 +57,7 @@ extension PointingTool {
         case .selector: "移到哪高亮到哪,点一下选中;滚轮换层级,到顶是整个应用"
         case .lasso: "围着它画一圈,说不清是哪个控件时用"
         case .screenshot: "拖个框或点一下窗口,想让 Vela 看这块画面时用"
+        case .arrow: "从一处拖到另一处,要说「把这个弄到那里」时用"
         }
     }
 }
@@ -156,6 +159,10 @@ struct PointingChip: View {
             if target.role == "AXWindow" { return "窗口「\(ScreenSensor.clean(target.label))」" }
             let role = ScreenSensor.clean(AXSnapshot.Element.shortRole(target.role))
             return "\(role)「\(ScreenSensor.clean(target.label))」"
+        case .arrow:
+            let end = { (target: PointedElement?) in target.map { "「\(ScreenSensor.clean($0.label))」" } ?? "没认出" }
+            guard let destination = input.destination else { return end(input.target) }
+            return "\(end(input.target)) → \(end(destination.target))"
         case .lasso, .screenshot:
             guard let region = input.region else { return input.tool.rawValue }
             return "\(input.tool.rawValue) \(Int(region.width.rounded()))×\(Int(region.height.rounded()))"
