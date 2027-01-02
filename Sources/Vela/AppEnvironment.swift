@@ -556,6 +556,7 @@ final class AppEnvironment: ObservableObject {
             landingName: { actionTarget.landingName }, // 要前台时卡上写的那个应用(与门控、守卫同一个落点)
             landing: { LandingExecutor(inner: $0, target: actionTarget, elements: snapshotter) },
             drivesScreen: { ScreenTools.drivesScreen($0) },
+            occupancy: ScreenLockMonitor.occupancy(), // 锁着时谁都动不了屏幕(ADR-0073)
             landingPID: { actionTarget.current().app?.pid }, shown: shownApp,
             // 高危规则认这次会按到的控件名(ADR-0025 第 9 节)
             landingControls: { actionTarget.controls(for: $0, elements: snapshotter) },

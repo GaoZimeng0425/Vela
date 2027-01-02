@@ -50,7 +50,9 @@ enum TodoExchange {
             guard !title.isEmpty, known.insert(key(source)).inserted else { continue }
             let columnID = incoming.column(of: source).flatMap { book.column(named: $0.name)?.id }
             var item = TodoItem(id: book.nextID, title: title, note: source.note, priority: source.priority,
-                                due: source.due, dueHasTime: source.dueHasTime, createdAt: source.createdAt,
+                                due: source.due, dueHasTime: source.dueHasTime,
+                                remindBefore: source.remindBefore.flatMap { (1...TodoReminderPlanner.maxRemindBefore).contains($0) ? $0 : nil },
+                                createdAt: source.createdAt,
                                 completedAt: source.completedAt, doToday: source.doToday, columnID: columnID)
             item.tags = TodoTags.normalize(source.tags ?? [])
             item.repeats = source.repeats

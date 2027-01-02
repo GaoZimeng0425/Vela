@@ -73,4 +73,4 @@ internal fun ReplyCode(
 }
 
 /** 「已复制」停多久变回来 */
-private const val COPIED_MS = 2_000L
+internal const val COPIED_MS = 2_000L

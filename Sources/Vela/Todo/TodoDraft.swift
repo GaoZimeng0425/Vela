@@ -18,6 +18,8 @@ struct TodoDraft: Equatable, Sendable {
     var priority: TodoPriority?
     /// 到期照对话里的说法写(「明天 18:30」「2027-01-05」);空的是不设
     var due = ""
+    /// 到期前几分钟再提醒一次;到期没填就不存
+    var remindBefore: Int?
     var tags = ""
     var repeats: TodoRepeat.Unit?
     var columnID: String?
@@ -35,6 +37,7 @@ struct TodoDraft: Equatable, Sendable {
         due = item.due.map { Self.written($0, hasTime: item.dueHasTime, calendar: calendar) } ?? ""
         tags = (item.tags ?? []).joined(separator: " ")
         repeats = item.repeats?.unit
+        remindBefore = item.remindBefore
         columnID = item.columnID
         doToday = item.doToday
     }
@@ -90,6 +93,7 @@ struct TodoDraft: Equatable, Sendable {
         if repeats != item.repeats?.unit { item.repeats = repeats.map { TodoRepeat($0) } }
         item.columnID = columnID
         item.doToday = doToday
+        item.remindBefore = trimmedDue.isEmpty ? nil : remindBefore
     }
 
     /// 存着的到期写回格子里(`TodoDue.parse` 认得回来的写法)

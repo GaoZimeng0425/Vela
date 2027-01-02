@@ -32,7 +32,7 @@ struct TodoPanelEditingTests {
     func readsPreviousVersion() throws {
         let json = """
         {"version":2,"nextID":2,"deleted":[],"columns":[{"id":"a","name":"收件箱"}],
-         "items":[{"id":1,"title":"买牛奶","note":"两盒","priority":"high","due":"2027-01-05T00:00:00Z","dueHasTime":false,
+         "items":[{"id":1,"title":"买牛奶","note":"两盒","priority":"high","due":"2027-01-05T00:00:00Z","dueHasTime":false,"remindBefore":15,
                    "createdAt":"2027-01-01T00:00:00Z","doToday":true,"columnID":"a",
                    "handoff":{"taskID":"t-1","dispatchedAt":"2027-01-02T00:00:00Z"}}]}
         """
@@ -42,7 +42,7 @@ struct TodoPanelEditingTests {
         let first = try #require(read.items.first)
         #expect(read.version == TodoBook.currentVersion)
         #expect(first.note == "两盒" && first.priority == .high && first.doToday && first.columnID == "a")
-        #expect(first.handoff?.taskID == "t-1")
+        #expect(first.handoff?.taskID == "t-1" && first.remindBefore == 15)
         #expect(first.tags == nil && first.repeats == nil && read.columns.first?.sort == nil)
     }
 
@@ -51,11 +51,12 @@ struct TodoPanelEditingTests {
         var source = item(1, "交周报", due: day(1, 4))
         source.repeats = TodoRepeat(.week)
         source.tags = ["工作"]
+        source.remindBefore = 15
         var book = book([source])
         book.complete(1, at: day(1, 4), calendar: calendar)
         book.complete(1, at: day(1, 4), calendar: calendar)
         #expect(book.items.map(\.id) == [1, 2])
-        #expect(book.items[1].due == day(1, 11) && book.items[1].tags == ["工作"] && book.items[1].repeats?.unit == .week)
+        #expect(book.items[1].due == day(1, 11) && book.items[1].tags == ["工作"] && book.items[1].repeats?.unit == .week && book.items[1].remindBefore == 15)
         book.reopen(1)
         #expect(book.items.map(\.id) == [1] && book.items[0].repeats?.unit == .week && !book.items[0].isDone)
         book.complete(1, at: day(1, 4), calendar: calendar)

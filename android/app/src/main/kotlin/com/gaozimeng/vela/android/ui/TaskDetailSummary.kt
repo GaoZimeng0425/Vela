@@ -1,10 +1,12 @@
 package com.gaozimeng.vela.android.ui
 
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.proto.TaskCard
@@ -14,6 +16,7 @@ import com.gaozimeng.vela.android.tasks.currentStepText
 import com.gaozimeng.vela.android.tasks.stepSummary
 import com.gaozimeng.vela.android.ui.components.GlassCard
 import com.gaozimeng.vela.android.ui.components.PressTarget
+import com.gaozimeng.vela.android.ui.components.RowArrow
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
@@ -67,7 +70,10 @@ internal fun TaskStepsCard(
                 Text(text = it, style = VelaType.body, color = VelaColors.primary)
             }
             Spacer(Modifier.height(DesignTokens.Spacing.xs.dp))
-            Text(text = if (expanded) "收起" else "看每一步", style = VelaType.caption, color = VelaColors.textTertiary)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(text = if (expanded) "收起" else "看每一步", style = VelaType.caption, color = VelaColors.textTertiary)
+                RowArrow(open = expanded)
+            }
         }
     }
 }

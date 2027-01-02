@@ -53,6 +53,80 @@ struct WorkerScreenOccupancyTests {
         func showHeard(_ text: String?) {}
     }
 
+    private final class Lock: @unchecked Sendable {
+        private let mutex = NSLock()
+        private var value = true
+        var locked: Bool {
+            get { mutex.withLock { value } }
+            set { mutex.withLock { value = newValue } }
+        }
+    }
+
+    private func dispatch(_ rig: WorkerAgentPoolTests.Rig, _ taskID: String) async {
+        await rig.hub.receive(SourceEvent(id: "d-\(taskID)", type: "task.desktop", subject: taskID,
+                                          body: .object(["instruction": .string("打开备忘录")])), from: "main")
+    }
+
+    @Test("锁屏时派的电脑操作排队、不算在跑;解锁后开工")
+    func waitsForUnlock() async throws {
+        let model = WorkerAgentPoolTests.Model([WorkerAgentPoolTests.say("做完了")])
+        let lock = Lock()
+        let screen = ScreenOccupancy(isLocked: { lock.locked })
+        let rig = await pool.makeRig(model, screen: screen)
+        await dispatch(rig, "t1")
+        try await rig.until { rig.pool.waitingTaskIDs == ["t1"] }
+        #expect(model.requests.isEmpty)
+        #expect(rig.pool.awaitingUnlock == ["t1"])
+        #expect(rig.pool.lockNote(kind: "desktop") != nil)
+        lock.locked = false
+        screen.lockChanged()
+        try await rig.until { rig.board.card(taskID: "t1")?.column == .completed }
+    }
+
+    @Test("锁屏期间同一条定时又到点:排着的旧那件撤掉,只留最新的")
+    func keepsLatestPerSchedule() async throws {
+        let model = WorkerAgentPoolTests.Model([WorkerAgentPoolTests.say("做完了")])
+        let base = BuiltinRoutes.testTable
+        var nodes = base.nodes
+        let desktop = try #require(nodes["desktop"])
+        nodes["desktop"] = NodeDeclaration(consumes: desktop.consumes + ["schedule.daily"],
+                                           produces: desktop.produces + ["task.desktop"])
+        let routes = RouteTable(nodes: nodes, routes: base.routes + [Route(from: "schedule.daily", to: "desktop")])
+        let rig = await pool.makeRig(model, routes: routes, screen: ScreenOccupancy(isLocked: { true }))
+        var ids: [String] = []
+        for slot in 1...2 {
+            let event = SourceEvent(id: "daily@\(slot)", type: "schedule.daily", summary: "每天",
+                                    body: .object(["name": .string("daily"), "instruction": .string("打开备忘录")]))
+            let entry = try #require(await rig.hub.submit(event, from: TriggerConfig.scheduleEntry).recorded)
+            ids.append("ev-\(entry.seq)-desktop")
+            try await rig.until { rig.pool.waitingTaskIDs.contains(ids[slot - 1]) }
+        }
+        try await rig.until { rig.board.card(taskID: ids[0])?.column == .stopped }
+        #expect(rig.pool.waitingTaskIDs == [ids[1]])
+    }
+
+    @Test("解锁时排了超过 6 小时的不开工,记失败")
+    func expiresAfterSixHours() async throws {
+        let model = WorkerAgentPoolTests.Model([WorkerAgentPoolTests.say("做完了")])
+        let lock = Lock()
+        let screen = ScreenOccupancy(isLocked: { lock.locked })
+        let rig = await pool.makeRig(model, screen: screen)
+        await dispatch(rig, "t1")
+        try await rig.until { rig.pool.waitingTaskIDs == ["t1"] }
+        rig.pool.now = { Date().addingTimeInterval(WorkerAgentPool.lockWaitLimit + 60) }
+        lock.locked = false
+        screen.lockChanged()
+        try await rig.until { rig.board.card(taskID: "t1")?.column == .failed }
+        #expect(model.requests.isEmpty)
+    }
+
+    @Test("只在明确读到锁着时算锁屏")
+    func readsLockState() {
+        #expect(ScreenLockMonitor.isLocked(session: ["CGSSessionScreenIsLocked": true]))
+        #expect(!ScreenLockMonitor.isLocked(session: [:]))
+        #expect(!ScreenLockMonitor.isLocked(session: nil))
+    }
+
     @Test("任务出错收尾也放开屏幕")
     func releasesOnFailure() async throws {
         let model = WorkerAgentPoolTests.Model([WorkerAgentPoolTests.click], holding: [1])

@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,6 +21,7 @@ import com.gaozimeng.vela.android.proto.ToolCard
 import com.gaozimeng.vela.android.proto.ToolCardRow
 import com.gaozimeng.vela.android.ui.components.CapsuleButton
 import com.gaozimeng.vela.android.ui.components.GlassCard
+import com.gaozimeng.vela.android.ui.components.RowArrow
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.TouchTarget
 import com.gaozimeng.vela.android.ui.theme.VelaColors
@@ -58,12 +58,17 @@ internal fun ToolCardView(
                 )
             }
             if (folded) {
-                Text(
-                    text = "还有 ${card.rowsCount + card.dropped - FOLDED_ROWS} 件",
-                    style = VelaType.caption,
-                    color = VelaColors.textSecondary,
-                    modifier = Modifier.fillMaxWidth().clickable { showsAll = true }.heightIn(min = TouchTarget).wrapContentHeight(),
-                )
+                Row(
+                    Modifier.fillMaxWidth().clickable { showsAll = true }.heightIn(min = TouchTarget),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "还有 ${card.rowsCount + card.dropped - FOLDED_ROWS} 件",
+                        style = VelaType.caption,
+                        color = VelaColors.textSecondary,
+                    )
+                    RowArrow()
+                }
             } else if (card.dropped > 0) {
                 Text("另有 ${card.dropped} 件没列出", style = VelaType.caption, color = VelaColors.textSecondary)
             }

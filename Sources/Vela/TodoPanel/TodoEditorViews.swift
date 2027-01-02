@@ -18,6 +18,11 @@ struct TodoItemEditor: View {
             Hinted(hint: "今天、明天 18:30、下周一、1月10日、2027-01-05;留空是不设。") {
                 TextField("到期", text: $draft.due, prompt: Text("不设"))
             }
+            Picker("提前提醒", selection: $draft.remindBefore) {
+                Text("不提前").tag(Int?.none)
+                ForEach(remindChoices, id: \.self) { Text(TodoReminderPlanner.span($0)).tag(Int?.some($0)) }
+            }
+            .disabled(draft.due.trimmingCharacters(in: .whitespaces).isEmpty)
             Hinted(hint: "几个用空格分开。") {
                 TextField("标签", text: $draft.tags, prompt: Text("工作 报销"))
             }
@@ -35,6 +40,11 @@ struct TodoItemEditor: View {
             Toggle("今天做", isOn: $draft.doToday)
         }
         .frame(width: 420, height: 520)
+    }
+
+    /// 常用的几档;对话里定的别的分钟数也列出来,免得一打开就丢
+    private var remindChoices: [Int] {
+        Set([5, 15, 30, 60, 120, 1440] + [draft.remindBefore].compactMap(\.self)).sorted()
     }
 
     /// 没填列、或指到已删的列,选中第一列(与看板同一个算法)

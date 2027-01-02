@@ -12,7 +12,7 @@ extension TodoBook {
         let anchored = rule.anchored(to: base, calendar: calendar)
         var next = TodoItem(id: nextID, title: done.title, note: done.note, priority: done.priority,
                             due: anchored.next(after: base, completedAt: time, calendar: calendar), dueHasTime: done.dueHasTime,
-                            createdAt: time, completedAt: nil, doToday: false, columnID: done.columnID)
+                            remindBefore: done.remindBefore, createdAt: time, completedAt: nil, doToday: false, columnID: done.columnID)
         next.tags = done.tags
         next.repeats = anchored
         next.rank = done.rank
@@ -28,7 +28,8 @@ extension TodoBook {
         items[index].completedAt = nil
         let item = items[index]
         guard let follow = items.first(where: { $0.id == item.followUpID }), !follow.isDone, follow.handoff == nil,
-              follow.title == item.title, follow.note == item.note, follow.priority == item.priority, follow.tags == item.tags
+              follow.title == item.title, follow.note == item.note, follow.priority == item.priority, follow.tags == item.tags,
+              follow.remindBefore == item.remindBefore
         else { return }
         items[index].repeats = follow.repeats
         items[index].followUpID = nil

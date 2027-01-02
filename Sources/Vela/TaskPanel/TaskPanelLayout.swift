@@ -25,7 +25,7 @@ enum TaskPanelLayout {
     static let finishedLimit = 30
 
     /// 列表:没结束的按派出先后、新的在上;已结束的按结束时刻、新的在上,最多 `finishedLimit` 张
-    /// (名下还有没做完的不受这个上限:「停掉这 N 件」在它卡上)
+    /// (名下还有没做完的不受这个上限:「停止这 N 件」在它卡上)
     static func list(_ tasks: [ChatFeed.TaskEntry]) -> (active: [ChatFeed.TaskEntry], finished: [ChatFeed.TaskEntry]) {
         let active = tasks.filter { !$0.stage.isFinished }.sorted { newer($0.dispatchedAt, $1.dispatchedAt, $0, $1) }
         let finished = tasks.filter(\.stage.isFinished)

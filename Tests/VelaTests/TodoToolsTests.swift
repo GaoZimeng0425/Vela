@@ -30,14 +30,16 @@ struct TodoToolsTests {
         return TodoTools(store: store, userInputs: inputs, now: now, calendar: calendar)
     }
 
-    private func call(_ name: String, _ args: [String: String], bools: [String: Bool] = [:]) -> ToolCall {
+    private func call(_ name: String, _ args: [String: String], bools: [String: Bool] = [:], numbers: [String: Double] = [:]) -> ToolCall {
         var arguments: [String: JSONValue] = args.mapValues { .string($0) }
         for (key, value) in bools { arguments[key] = .bool(value) }
+        for (key, value) in numbers { arguments[key] = .number(value) }
         return ToolCall(id: "c1", name: name, arguments: .object(arguments))
     }
 
-    private func run(_ tool: TodoTools, _ name: String, _ args: [String: String], bools: [String: Bool] = [:]) async -> ToolResult {
-        (try? await tool.execute(call(name, args, bools: bools))) ?? .failure("抛错了")
+    private func run(_ tool: TodoTools, _ name: String, _ args: [String: String], bools: [String: Bool] = [:],
+                     numbers: [String: Double] = [:]) async -> ToolResult {
+        (try? await tool.execute(call(name, args, bools: bools, numbers: numbers))) ?? .failure("抛错了")
     }
 
     @Test("todo_add:结果是人话,编号 t1 起;到期由程序算")
@@ -67,6 +69,20 @@ struct TodoToolsTests {
         #expect(!(await run(tool, MainAgentToolName.todoUpdate, ["id": "t3", "repeat": "偶尔"]).ok))
         _ = await run(tool, MainAgentToolName.todoUpdate, ["id": "t3", "repeat": "不重复", "tags": "无"])
         #expect(store.read().items.last?.repeats == nil && store.read().items.last?.tags == nil)
+    }
+
+    @Test("remind_before:要有到期、要是整数分钟;改成 0 是不提前了")
+    func remindBefore() async {
+        let store = InMemoryTodoStore()
+        let tool = tools(store, now: { self.now })
+        let noDue = await run(tool, MainAgentToolName.todoAdd, ["title": "交房租"], numbers: ["remind_before": 10])
+        #expect(!noDue.ok && store.read().items.isEmpty)
+        let added = await run(tool, MainAgentToolName.todoAdd, ["title": "开会", "due": "明天 10:00"], numbers: ["remind_before": 15])
+        #expect(added.detail == "已记下 1 条待办:t1 开会,明天 10:00到期,提前 15 分钟提醒")
+        let negative = await run(tool, MainAgentToolName.todoUpdate, ["id": "t1"], numbers: ["remind_before": -5])
+        #expect(!negative.ok && store.read().items.first?.remindBefore == 15)
+        let cleared = await run(tool, MainAgentToolName.todoUpdate, ["id": "t1"], numbers: ["remind_before": 0])
+        #expect(cleared.ok && store.read().items.first?.remindBefore == nil)
     }
 
     @Test("到期认不出:原样回给模型并说明认法")

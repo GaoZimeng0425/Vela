@@ -81,7 +81,7 @@ class BackToChatTest {
     }
 
     private fun openConversations() {
-        compose.onNodeWithContentDescription("菜单").performClick()
+        compose.onNodeWithContentDescription("打开菜单").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("会话").performClick()
         compose.waitForIdle()

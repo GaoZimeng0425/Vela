@@ -11,7 +11,7 @@ struct TodoTools: ToolExecuting {
     /// 这一轮读进账的用户的话(组装根接上,与 `MainAgentTools.userInputs` 同一个来源)
     var userInputs: @MainActor @Sendable () -> [TurnUserInput] = { [] }
     var now: @Sendable () -> Date = { Date() }
-    var calendar: Calendar = .current
+    var calendar: Calendar = .autoupdatingCurrent
 
     var specs: [ToolSpec] { Self.all }
 
@@ -48,6 +48,9 @@ struct TodoTools: ToolExecuting {
         } else {
             due = nil
         }
+        let remind = Self.remindBefore(call)
+        if case .invalid = remind { return Self.badRemind }
+        if case .minutes = remind, due == nil { return .failure("提前提醒要先有到期:给 due") }
         // 放进看板的哪一列(ADR-0065):按列名找;不填算第一列
         let columnID: String?
         if let written = text(call, "column") {
@@ -67,7 +70,8 @@ struct TodoTools: ToolExecuting {
             book = try store.modify { current in
                 var item = TodoItem(id: current.nextID, title: title, note: note, priority: priority,
                                     due: due?.date, dueHasTime: due?.hasTime ?? false,
-                                    createdAt: time, completedAt: nil, doToday: doToday, columnID: columnID)
+                                    remindBefore: remind.value, createdAt: time, completedAt: nil,
+                                    doToday: doToday, columnID: columnID)
                 item.tags = tags
                 item.repeats = repeats
                 current.items.append(item)
@@ -81,6 +85,7 @@ struct TodoTools: ToolExecuting {
         if let due {
             line += ",\(TodoDue.describe(due.date, hasTime: due.hasTime, now: time, calendar: calendar))到期"
         }
+        if let minutes = created.remindBefore { line += ",提前 \(TodoReminderPlanner.span(minutes))提醒" }
         if created.doToday { line += ",已标「今天做」" }
         if let repeats = created.repeats { line += ",\(repeats.unit.label)重复" }
         if let column = book.column(of: created), book.columns.first != column { line += ",在「\(column.name)」列" }
@@ -169,9 +174,11 @@ struct TodoTools: ToolExecuting {
         let repeatWritten = text(call, "repeat")
         let repeats = repeatWritten.flatMap { TodoRepeat.Unit(accepting: $0) }.map { TodoRepeat($0) }
         if let written = repeatWritten, repeats == nil, !Self.noRepeat.contains(written) { return Self.badRepeat }
+        let remind = Self.remindBefore(call)
+        if case .invalid = remind { return Self.badRemind }
         guard title != nil || note != nil || priorityWritten != nil || due != nil || doToday != nil || done != nil || columnWritten != nil
-            || tagsWritten != nil || repeatWritten != nil else {
-            return .failure("没有要改的:给 title、note、priority、due、do_today、done、column、tags、repeat 里要改的那些")
+            || tagsWritten != nil || repeatWritten != nil || remind != .unchanged else {
+            return .failure("没有要改的:给 title、note、priority、due、remind_before、do_today、done、column、tags、repeat 里要改的那些")
         }
         if let refusal = await refusesWithoutPerson("改") { return refusal }
         let columnID: String?
@@ -181,7 +188,8 @@ struct TodoTools: ToolExecuting {
         } else {
             columnID = nil
         }
-        guard store.read().items.contains(where: { $0.id == id }) else { return Self.noItem("t\(id)") }
+        guard let existing = store.read().items.first(where: { $0.id == id }) else { return Self.noItem("t\(id)") }
+        if case .minutes = remind, due == nil, existing.due == nil { return .failure("提前提醒要先有到期:给 due") }
         let time = now()
         let calendar = calendar
         let book: TodoBook
@@ -196,6 +204,7 @@ struct TodoTools: ToolExecuting {
                     current.items[index].dueHasTime = due?.hasTime ?? false
                     current.items[index].repeats?.monthDay = nil // 换了到期日,每月几号跟着重认
                 }
+                if remind != .unchanged { current.items[index].remindBefore = remind.value }
                 if let doToday { current.items[index].doToday = doToday }
                 if let columnID { current.items[index].columnID = columnID }
                 if let tagsWritten { current.items[index].tags = Self.noTags.contains(tagsWritten) ? nil : TodoTags.parse(tagsWritten) }
@@ -214,6 +223,7 @@ struct TodoTools: ToolExecuting {
         if note != nil { changed.append("备注") }
         if priorityWritten != nil { changed.append("优先级") }
         if due != nil { changed.append("到期") }
+        if remind != .unchanged { changed.append("提前提醒") }
         if doToday != nil { changed.append("「今天做」") }
         if tagsWritten != nil { changed.append("标签") }
         if repeatWritten != nil { changed.append("重复") }
@@ -263,6 +273,10 @@ struct TodoTools: ToolExecuting {
             detail += ",\(phrase)到期"
             again += ",due「\(phrase)」"
         }
+        if let minutes = item.remindBefore {
+            detail += ",提前 \(TodoReminderPlanner.span(minutes))提醒"
+            again += ",remind_before \(minutes)"
+        }
         if item.doToday {
             again += ",do_today true"
         }
@@ -272,6 +286,26 @@ struct TodoTools: ToolExecuting {
     }
 
     // MARK: - 公共
+
+    /// remind_before 给了什么:没给、取消(0)、N 分钟、认不出
+    enum RemindBefore: Equatable {
+        case unchanged
+        case cleared
+        case minutes(Int)
+        case invalid
+
+        var value: Int? {
+            if case .minutes(let minutes) = self { minutes } else { nil }
+        }
+    }
+
+    static func remindBefore(_ call: ToolCall) -> RemindBefore {
+        guard let number = call.number("remind_before") else { return .unchanged }
+        guard number == number.rounded(), number >= 0, number <= Double(TodoReminderPlanner.maxRemindBefore) else { return .invalid }
+        return number == 0 ? .cleared : .minutes(Int(number))
+    }
+
+    private static let badRemind = ToolResult.failure("remind_before 要是 0 到 \(TodoReminderPlanner.maxRemindBefore) 的整数分钟")
 
     /// 现有的列,写成「收件箱」、「进行中」
     static func columnList(_ book: TodoBook) -> String {
@@ -325,6 +359,7 @@ struct TodoTools: ToolExecuting {
         if let due = item.due {
             parts.append(TodoDue.describe(due, hasTime: item.dueHasTime, now: now, calendar: calendar) + "到期")
         }
+        if let minutes = item.remindBefore { parts.append("提前 \(TodoReminderPlanner.span(minutes))提醒") }
         if item.doToday { parts.append("今天做") }
         if item.isDone { parts.append("已完成") }
         return parts.joined(separator: " | ")

@@ -7,7 +7,7 @@ import Session
 struct TodoTailContext: RuntimeContextProviding {
     let store: any TodoStoring
     var now: @Sendable () -> Date = { Date() }
-    var calendar: Calendar = .current
+    var calendar: Calendar = .autoupdatingCurrent
 
     /// 最多列几条
     static let listLimit = 10
