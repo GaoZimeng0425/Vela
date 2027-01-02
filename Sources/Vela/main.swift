@@ -31,6 +31,10 @@ struct VelaApp: App {
         NSApplication.shared.setActivationPolicy(.accessory)
         // 数据根目录先就位(含旧数据搬迁),再碰任何读写数据的组件(ADR-0020)
         VelaHome.prepare()
+        // 出厂内容写进用户目录(ADR-0064):要赶在任何读 ~/.vela 配置的组件之前
+        if case .failed(let reason) = HomeSeed.run(home: VelaHome.root) {
+            DebugLog.write("用户目录初始化没做完,下次启动再试:\(reason)")
+        }
     }
 
     var body: some Scene {

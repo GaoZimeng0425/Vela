@@ -1,20 +1,16 @@
-import Foundation
-
-/// 随应用自带的 skill(ADR-0030 第 4 节):讲 Vela 自己怎么用、怎么配,用户问起来模型照它答、照它改,不用去翻源码。
-/// 与 ~/.vela/skills 里的走同一套解析。正文里的 JSON 示例、设置页页名、命令与工具名由 BuiltinSkillTests 对着代码查:
-/// 改了配置写法或这些名字,这里跟着改
+/// 出厂 skill 的内容(ADR-0064 第 13 条):只给初始化用(`HomeSeed`),写成 `~/.vela/skills/<名字>.md` 之后与用户的 skill
+/// 没有区别。讲 Vela 自己怎么用、怎么配,用户问起来模型照它答、照它改,不用去翻源码。正文里的 JSON 示例、设置页页名、
+/// 命令与工具名由 BuiltinSkillTests 对着代码查:改了配置写法或这些名字,这里跟着改
 enum BuiltinSkills {
     static let velaHelpName = "vela-help"
 
-    static let all: [Skill] = [velaHelp]
+    /// 写到盘上的全文
+    static var velaHelpFile: String { velaHelpDocument + "\n" }
 
-    /// 自带的没有文件可打开、可删:给一个不是文件的地址占位,设置页只列文件(`SkillLibrary.loadFiles`)
-    static let velaHelp: Skill = {
-        let file = URL(string: "builtin:\(velaHelpName)")!
-        switch SkillLibrary.parse(velaHelpDocument, expectedName: velaHelpName, file: file) {
-        case .success(let skill): return skill
-        // 内容是编进程序的常量,解不出就是写错了,测试会先红
-        case .failure(let problem): preconditionFailure("自带的 \(velaHelpName) 解不出:\(problem.reason)")
-        }
-    }()
+    /// 出过厂的各版:盘上内容还等于其中某一版(用户没改过),升级时换成现在这版。
+    /// 改了正文就在末尾添一行(新的版本号与全文的 SHA-256),同时把 `HomeSeed.version` 提到那个号;旧行不改不删。
+    /// 忘了的话 BuiltinSkillTests 会红
+    static let velaHelpHistory: [(version: Int, hash: String)] = [
+        (1, "9854160d5f1e6765bd8d1f3c23a6fcd548db2a6672e1fcf746ae9529b3858bd9"),
+    ]
 }

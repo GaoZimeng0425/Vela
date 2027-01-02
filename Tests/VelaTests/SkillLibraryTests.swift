@@ -134,7 +134,7 @@ struct SkillLibraryTests {
         // 带着大写的目录:一看就是想当 skill 的,名字不合规要报
         try write("---\nname: Bad_Name\ndescription: d\n---\n正文\n", to: dir.appendingPathComponent("Bad_Name/SKILL.md"))
 
-        let loaded = SkillLibrary.loadFiles(from: dir)
+        let loaded = SkillLibrary.load(from: dir)
         #expect(loaded.directoryExists)
         #expect(loaded.skills.map(\.name) == ["commit-style", "pdf"])
         #expect(loaded.skills.map(\.file.lastPathComponent) == ["commit-style.md", "SKILL.md"])
@@ -189,12 +189,12 @@ struct SkillLibraryTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         try write("---\nname: a\ndescription: 文件\n---\n正文\n", to: dir.appendingPathComponent("a.md"))
         try write("---\nname: a\ndescription: 目录\n---\n正文\n", to: dir.appendingPathComponent("a/SKILL.md"))
-        let loaded = SkillLibrary.loadFiles(from: dir)
+        let loaded = SkillLibrary.load(from: dir)
         // 按文件名排:目录 a 排在 a.md 前面,先读到的是目录里那个
         #expect(loaded.skills.map(\.description) == ["目录"])
         #expect(loaded.problems == ["a.md:与另一个 a 重名,只用了先读到的那个"])
 
-        let missing = SkillLibrary.loadFiles(from: dir.appendingPathComponent("nope"))
+        let missing = SkillLibrary.load(from: dir.appendingPathComponent("nope"))
         #expect(!missing.directoryExists)
         #expect(missing.skills.isEmpty && missing.problems.isEmpty)
     }
@@ -213,7 +213,7 @@ struct SkillLibraryTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         try write("---\nname: big\ndescription: d\n---\n" + String(repeating: "字", count: 30_000),
                   to: dir.appendingPathComponent("big.md"))
-        let loaded = SkillLibrary.loadFiles(from: dir)
+        let loaded = SkillLibrary.load(from: dir)
         #expect(loaded.skills.isEmpty)
         #expect(loaded.problems == ["big.md:文件超过 \(SkillLibrary.maxFileBytes / 1024) KiB"])
     }
