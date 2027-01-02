@@ -335,7 +335,6 @@ fun cardTimeLine(card: TaskCard, now: Long): String =
 fun taskKindLabel(kind: String): String =
     when (kind) {
         "desktop" -> "操作电脑"
-        "rewrite" -> "改写选中文字"
         else -> ""
     }
 

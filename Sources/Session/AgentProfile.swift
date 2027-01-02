@@ -15,8 +15,8 @@ public enum ScreenObservation: Sendable, Equatable, ExpressibleByBooleanLiteral 
 
 /// 一个 agent 的定义(ADR-0016 的 AgentProfile;ADR-0024 4.1 第 2 条):系统提示词、能用哪些工具、看不看屏幕、
 /// 同时能跑几个。它吃哪些事件不写在这里,写在路由表里——干活 Agent 的 `id` 就是路由表里的节点 id 与任务类型
-/// (`task.<id>`)。内建的几份写在这里;用户在 `~/.vela/agents/<id>.json` 里定义新的一种,或同名覆盖内建的
-/// (加载在组装根,ADR-0016 第 1 条)。主 Agent 也是其中一份(`main`,ADR-0037):同一个类型、同一个文件格式。
+/// (`task.<id>`)。运行时干活 Agent 的定义只来自 `~/.vela/agents/<id>.json`(ADR-0064);留在代码里生效的只有
+/// 主 Agent(`main`,ADR-0037,可被 `main.json` 覆盖)与外部 agent(启动命令不进配置,ADR-0072)。
 public struct AgentProfile: Sendable, Equatable {
     /// 节点 id / 任务类型(如 desktop)
     public let id: String
@@ -32,6 +32,10 @@ public struct AgentProfile: Sendable, Equatable {
     public let mcpServers: [String]
     /// 能用哪些插件(ADR-0045),按插件名:它能给这几个发事件。空 = 不用
     public let plugins: [String]
+    /// 用哪个模型(`供应商名/模型名` 或模型名,ADR-0047);nil = 沿用全局决策模型
+    public let model: String?
+    /// 思考强度(ADR-0047);nil = 沿用全局
+    public let effort: String?
     /// 看不看屏幕、什么时候看
     public let observesScreen: ScreenObservation
     /// 会动键鼠、抢前台:开工就占住屏幕,全机同一时刻只跑一件——两个 agent 同时对同一块屏幕点击打字会互相干扰(4.2 第 5 条)。
@@ -39,13 +43,16 @@ public struct AgentProfile: Sendable, Equatable {
     public let usesScreen: Bool
     /// 这种活同时最多跑几件(4.2 第 5 条;默认 1)。usesScreen 的另受全机一件的限制
     public let maxConcurrent: Int
-    /// 由外部编码 agent 干时,怎么拉起它(ADR-0072);nil = Vela 自己的循环。只有内建的带它:
+    /// 由外部编码 agent 干时,怎么拉起它(ADR-0072);nil = Vela 自己的循环。只有代码里的带它:
     /// 配置文件写得进,就等于沙箱里的命令能让 Vela 在沙箱外跑任意程序
     public let external: ExternalAgentCommand?
 
     public init(id: String, summary: String, systemPrompt: String, toolNames: Set<String>? = nil,
                 observesScreen: ScreenObservation = .everyStep, usesScreen: Bool = true, maxConcurrent: Int = 1,
-                skillNames: [String] = [], mcpServers: [String] = [], plugins: [String] = [], external: ExternalAgentCommand? = nil) {
+                skillNames: [String] = [], mcpServers: [String] = [], plugins: [String] = [], external: ExternalAgentCommand? = nil,
+                model: String? = nil, effort: String? = nil) {
+        self.model = model
+        self.effort = effort
         self.external = external
         self.id = id
         self.summary = summary
@@ -61,8 +68,12 @@ public struct AgentProfile: Sendable, Equatable {
 }
 
 extension AgentProfile {
-    /// 内建的干活 Agent(按 id 排序);主 Agent 不在其中,它在 `main`
-    public static let builtinWorkers: [AgentProfile] = [claudeCode, desktop, opencode, rewrite]
+    /// 新装出来有的干活 Agent(按 id 排序):代码里的外部 agent,加初始化写进用户目录的 desktop。
+    /// 运行时不看这份清单(ADR-0064);主 Agent 不在其中,它在 `main`
+    public static let builtinWorkers: [AgentProfile] = [claudeCode, desktop, opencode]
+
+    /// 整个定义留在代码里的干活 Agent:用户文件只能改 summary 与 maxConcurrent
+    public static let externalWorkers: [AgentProfile] = [claudeCode, opencode]
 
     /// 主 Agent 的 id:路由表里的主节点,也是它的配置文件名(`~/.vela/agents/main.json`)。组装根的路由规则从这里取
     public static let mainID = "main"
@@ -77,19 +88,14 @@ extension AgentProfile {
         systemPrompt: MainAgentPrompt.text,
         observesScreen: .onDemand, usesScreen: false)
 
-    /// 按任务类型找内建的干活 Agent
-    public static func worker(_ kind: String) -> AgentProfile? {
-        builtinWorkers.first { $0.id == kind }
-    }
-
-    /// 电脑操作:全套执行工具、每步看屏幕(原单 agent 的主体,ADR-0024 4.2)
+    /// 电脑操作的出厂模板:全套执行工具、每步看屏幕(原单 agent 的主体,ADR-0024 4.2)。只用于初始化与迁移
     public static let desktop = AgentProfile(
         id: "desktop",
         summary: "操作电脑:看屏幕、点击、打字、开关应用、跑命令、查文件",
         systemPrompt: WorkerPrompts.desktop)
 
-    /// 改写选中的文字:只有 type_text、不看屏幕(原「改写选区快路径」改成的专用干活 Agent)
-    public static let rewrite = AgentProfile(
+    /// 出厂不再带的改写身份(ADR-0064 决定 8):只给迁移把旧的 `rewrite.json` 填全
+    public static let retiredRewrite = AgentProfile(
         id: "rewrite",
         summary: "改写用户选中的那段文字并原地替换:任务说明里写明选中的原文和怎么改",
         systemPrompt: WorkerPrompts.rewrite,

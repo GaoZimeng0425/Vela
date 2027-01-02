@@ -38,11 +38,12 @@ struct PluginAgents: Sendable {
         }
     }
 
+    /// 主 Agent 的文件只记与代码里不同的;别的身份写完整定义(ADR-0064)
     private func draft(of profile: AgentProfile, plugin: String,
                        adding: Bool) throws(PluginControlError) -> AgentProfileFile.Draft {
-        var draft = try written(profile.id)
-        let builtin = profile.id == AgentProfile.mainID ? AgentProfile.main
-            : AgentProfile.builtinWorkers.first { $0.id == profile.id }
+        let onFile = try written(profile.id)
+        let builtin = profile.id == AgentProfile.mainID ? AgentProfile.main : nil
+        var draft = builtin == nil ? AgentProfileFile.Draft(complete: profile) : onFile
         let plugins = profile.plugins.filter { $0 != plugin } + (adding ? [plugin] : [])
         draft.plugins = plugins == (builtin?.plugins ?? []) ? nil : plugins
         if let names = profile.toolNames {

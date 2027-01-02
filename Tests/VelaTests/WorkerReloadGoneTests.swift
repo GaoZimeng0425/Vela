@@ -14,20 +14,20 @@ struct WorkerReloadGoneTests {
         (try? store.events(in: 0...Int.max).events) ?? []
     }
 
-    /// rewrite 节点先不取件;派活记下之后换掉运行器与路由表,再接上让它取
+    /// writer 节点先不取件;派活记下之后换掉运行器与路由表,再接上让它取
     private func removeRewrite(_ rig: DispatchRig, dispatch: () async throws -> Void) async throws {
         let pool = rig.rig.pool
-        await rig.rig.hub.disconnect("rewrite")
+        await rig.rig.hub.disconnect("writer")
         try await dispatch()
-        pool.replaceRunners(pool.runners.values.filter { $0.profile.id != "rewrite" })
+        pool.replaceRunners(pool.runners.values.filter { $0.profile.id != "writer" })
         await rig.rig.hub.install(BuiltinRoutes.defaultTable(workers: ["desktop"]))
-        await rig.rig.hub.connect(WorkerAgentNode(id: "rewrite", pool: pool))
+        await rig.rig.hub.connect(WorkerAgentNode(id: "writer", pool: pool))
     }
 
     @Test("主 Agent 派的:补一条失败,读得到,卡上「谁在做」不记 app,重启扫描不再补")
     func mainDispatch() async throws {
         let rig = try await DispatchRig.make(TaskScriptModel())
-        try await removeRewrite(rig) { await rig.dispatch("t1", kind: "rewrite") }
+        try await removeRewrite(rig) { await rig.dispatch("t1", kind: "writer") }
         try await rig.done("t1")
         let failed = rig.events("task.failed")
         #expect(failed.count == 1 && failed.first?.source == BuiltinRoutes.appSource)
@@ -40,7 +40,7 @@ struct WorkerReloadGoneTests {
     @Test("别的任务派的:派活方读到原因、接着做完")
     func workerDispatch() async throws {
         let model = TaskScriptModel()
-        model.script("t1", [DispatchRig.send("rewrite", "甲"), DispatchRig.say("等它"), DispatchRig.say("收口")], holding: [1])
+        model.script("t1", [DispatchRig.send("writer", "甲"), DispatchRig.say("等它"), DispatchRig.say("收口")], holding: [1])
         let rig = try await DispatchRig.make(model)
         await rig.dispatch("t1")
         try await rig.until { model.requests("t1").count == 1 }
@@ -49,7 +49,7 @@ struct WorkerReloadGoneTests {
             try await rig.until { model.requests("t1").count == 2 }
         }
         try await rig.done("t1")
-        #expect(model.requests("t1").contains { "\($0.items)".contains("没有 rewrite 这种干活 Agent") })
+        #expect(model.requests("t1").contains { "\($0.items)".contains("没有 writer 这种干活 Agent") })
         #expect(rig.events("task.failed").count == 1 && rig.column("c1") == .failed)
     }
 
@@ -70,7 +70,7 @@ struct WorkerReloadGoneTests {
         let model = TaskScriptModel()
         model.script("t1", [nil], holding: [1])
         let rig = try await DispatchRig.make(model)
-        await rig.dispatch("t1", kind: "rewrite")
+        await rig.dispatch("t1", kind: "writer")
         try await rig.until { model.requests("t1").count == 1 }
         await rig.rig.hub.install(BuiltinRoutes.defaultTable(workers: ["desktop"]))
         model.release("t1", 1)

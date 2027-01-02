@@ -166,9 +166,9 @@ struct TaskTargetRunTests {
         #expect(probe.all.count == 2)
     }
 
-    @Test("不看屏幕的任务(rewrite):不记目标,工具里读到 nil")
+    @Test("不看屏幕的任务(writer):不记目标,工具里读到 nil")
     func rewriteHasNoTarget() async {
-        let probe = await run(profile: .rewrite, kind: "rewrite", call: "type_text")
+        let probe = await run(profile: .writer, kind: "writer", call: "type_text")
         #expect(probe.all == [nil])
     }
 }

@@ -37,7 +37,7 @@ struct AgentDispatchTests {
     @Test("子结果到时派活方还在跑:下一步读到,不挂起")
     func resultWhileRunning() async throws {
         let model = TaskScriptModel()
-        model.script("t1", [send("rewrite"), say("还在忙"), say("都看到了")], holding: [2])
+        model.script("t1", [send("writer"), say("还在忙"), say("都看到了")], holding: [2])
         model.script("c1", [say("帮手好了")])
         let rig = try await DispatchRig.make(model)
         await rig.dispatch("t1")
@@ -51,7 +51,7 @@ struct AgentDispatchTests {
     @Test("子结果在派活方收尾的空当里到:不丢,接着做完才向上交")
     func resultWhileClosing() async throws {
         let model = TaskScriptModel()
-        model.script("t1", [send("rewrite"), say("等它"), say("收到了")])
+        model.script("t1", [send("writer"), say("等它"), say("收到了")])
         model.script("c1", [say("帮手好了")], holding: [1])
         let latch = DispatchLatch()
         let rig = try await DispatchRig.make(model, afterRunReturned: { taskID in
@@ -74,7 +74,7 @@ struct AgentDispatchTests {
     @Test("两份结果前后脚到、续跑的会话还没打开:合成一轮")
     func twoResultsOneRound() async throws {
         let model = TaskScriptModel()
-        model.script("t1", [send("rewrite", "甲"), send("rewrite", "乙"), say("等它们"), say("两个都收到")])
+        model.script("t1", [send("writer", "甲"), send("writer", "乙"), say("等它们"), say("两个都收到")])
         model.script("c1", [say("甲好了")], holding: [1])
         model.script("c2", [say("乙好了")], holding: [1])
         let latch = DispatchLatch()
@@ -102,7 +102,7 @@ struct AgentDispatchTests {
     @Test("派活方出错了,子结果回来:交给主 Agent;看板不出岔子")
     func failedParent() async throws {
         let model = TaskScriptModel()
-        model.script("t1", [send("rewrite"), nil])
+        model.script("t1", [send("writer"), nil])
         model.script("c1", [say("帮手好了")], holding: [1])
         let rig = try await DispatchRig.make(model)
         await rig.dispatch("t1")
@@ -118,7 +118,7 @@ struct AgentDispatchTests {
     @Test("结果进了插队格、派活方却出错了没读到:往上交给主 Agent")
     func unreadResultOfFailedParent() async throws {
         let model = TaskScriptModel()
-        model.script("t1", [send("rewrite"), nil], holding: [2])
+        model.script("t1", [send("writer"), nil], holding: [2])
         model.script("c1", [say("帮手好了")])
         let rig = try await DispatchRig.make(model)
         await rig.dispatch("t1")
@@ -138,7 +138,7 @@ struct AgentDispatchTests {
         try await rig.done("t1")
         await rig.rig.hub.receive(SourceEvent(id: "late", type: "task.completed", subject: "c9", body: .object([
             "conclusion": .string("晚到的"), "to": .string("t1"), "toKind": .string("desktop"),
-        ])), from: "rewrite")
+        ])), from: "writer")
         try await rig.until { !rig.upstream("c9").isEmpty }
         #expect(rig.upstream("c9").count == 1 && rig.rig.board.rejections.isEmpty)
         #expect(model.requests("t1").count == 1)
@@ -147,7 +147,7 @@ struct AgentDispatchTests {
     @Test("派活方收尾时到的话:接着同一轮,不另开一轮")
     func noticeWhileClosing() async throws {
         let model = TaskScriptModel()
-        model.script("t1", [send("rewrite"), say("等它"), say("收到话了"), say("总结")])
+        model.script("t1", [send("writer"), say("等它"), say("收到话了"), say("总结")])
         model.script("c1", [say("帮手好了")], holding: [1])
         let latch = DispatchLatch()
         let rig = try await DispatchRig.make(model, afterRunReturned: { taskID in
@@ -172,7 +172,7 @@ struct AgentDispatchTests {
     @Test("给做完的下级捎话后马上说完:等它这一轮回来")
     func notifyEndedChild() async throws {
         let model = TaskScriptModel()
-        model.script("t1", [send("rewrite"), say("等它"), DispatchRig.call("dispatch_task", ["task_id": "c1", "notice": "再改改"]),
+        model.script("t1", [send("writer"), say("等它"), DispatchRig.call("dispatch_task", ["task_id": "c1", "notice": "再改改"]),
                             say("说完了"), say("两轮都收到")])
         model.script("c1", [say("第一版"), say("第二版")])
         let rig = try await DispatchRig.make(model)
@@ -186,7 +186,7 @@ struct AgentDispatchTests {
     @Test("别的任务捎话叫醒等结果的任务:读到后接着等,算进连续次数;结果叫醒不算")
     func peerWakesSuspended() async throws {
         let model = TaskScriptModel()
-        model.script("t1", [send("rewrite"), say("等它"), say("知道了,继续等"), say("总结")])
+        model.script("t1", [send("writer"), say("等它"), say("知道了,继续等"), say("总结")])
         model.script("c1", [say("帮手好了")], holding: [1])
         let rig = try await DispatchRig.make(model)
         await rig.dispatch("t1")
@@ -206,13 +206,13 @@ struct AgentDispatchTests {
         let model = TaskScriptModel()
         var steps: [AgentCore.AssistantMessage] = []
         for index in 1...4 {
-            steps += [send("rewrite", "一样的活"), DispatchRig.call("type_text", ["text": "\(index)"])]
+            steps += [send("writer", "一样的活"), DispatchRig.call("type_text", ["text": "\(index)"])]
         }
         model.script("t1", steps + [say("好了")])
         let rig = try await DispatchRig.make(model)
         await rig.dispatch("t1")
         try await rig.done("t1")
-        #expect(rig.events("task.rewrite").count == 3)
+        #expect(rig.events("task.writer").count == 3)
         #expect(model.results("t1").contains { !$0.ok && $0.detail.contains("一模一样") })
     }
 
@@ -220,26 +220,26 @@ struct AgentDispatchTests {
     func chainReminder() async throws {
         #expect(WorkerAgentPool.chainReminderCount == 20)
         let model = TaskScriptModel()
-        let calls = (1...21).map { ToolCall(id: "c\($0)", name: "dispatch_task", args: ["kind": "rewrite", "instruction": "第 \($0) 件"]) }
+        let calls = (1...21).map { ToolCall(id: "c\($0)", name: "dispatch_task", args: ["kind": "writer", "instruction": "第 \($0) 件"]) }
         model.script("t1", [AgentCore.AssistantMessage(text: "", calls: calls), say("好了")])
         let rig = try await DispatchRig.make(model)
         var reminders: [Int] = []
         rig.rig.pool.onLongChain = { count, _ in reminders.append(count) }
         await rig.dispatch("t1")
         try await rig.done("t1")
-        #expect(rig.events("task.rewrite").count == 21 && reminders == [20])
+        #expect(rig.events("task.writer").count == 21 && reminders == [20])
     }
 
     @Test("路由表没写结果回给干活 Agent 的:回执说清,不发")
     func noRoute() async throws {
-        var table = BuiltinRoutes.table
+        var table = BuiltinRoutes.testTable
         table.routes.removeAll { $0.from == "task.completed" && $0.to != "main" && $0.to != "board" }
         let model = TaskScriptModel()
-        model.script("t1", [send("rewrite"), say("好了")])
+        model.script("t1", [send("writer"), say("好了")])
         let rig = try await DispatchRig.make(model, routes: table)
         await rig.dispatch("t1")
         try await rig.done("t1")
         #expect(model.results("t1").contains { !$0.ok && $0.detail.contains("路由表里没有这条") })
-        #expect(rig.events("task.rewrite").isEmpty && rig.upstream("t1").count == 1)
+        #expect(rig.events("task.writer").isEmpty && rig.upstream("t1").count == 1)
     }
 }

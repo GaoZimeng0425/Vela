@@ -2,10 +2,10 @@ import Session
 import StatusSurface
 import SwiftUI
 
-/// 添加或编辑一个 agent 的弹窗里的草稿:显示的是这一种 agent 现在生效的各项(内建的加上文件里改过的)
+/// 添加或编辑一个 agent 的弹窗里的草稿:显示的是这一种 agent 现在生效的各项
 struct AgentProfileDraft: Equatable {
     enum Tools: String, CaseIterable {
-        /// 只有内建的才有:文件里不写,沿用内建的
+        /// 只有主 Agent 有:文件里不写,沿用代码里的
         case inherit = "沿用内建"
         case all = "全部执行工具"
         case only = "只留这几个"
@@ -24,8 +24,11 @@ struct AgentProfileDraft: Equatable {
     var observesScreen = ScreenObservation.everyStep
     var usesScreen = true
     var maxConcurrent = "1"
+    /// 空 = 沿用全局
+    var model = ""
+    var effort = ""
 
-    /// `profile` 是这一种 agent 现在生效的(添加时是 nil);`base` 是内建的那一份(新 agent 与自定义的是 nil)
+    /// `profile` 是这一种 agent 现在生效的(添加时是 nil);`base` 是代码里那一份(只有主 Agent 与外部 agent 有)
     init(id: String, profile: AgentProfile?, base: AgentProfile?) {
         self.id = id
         if let names = profile?.toolNames {
@@ -42,14 +45,16 @@ struct AgentProfileDraft: Equatable {
         observesScreen = profile?.observesScreen ?? .everyStep
         usesScreen = profile?.usesScreen ?? true
         maxConcurrent = String(profile?.maxConcurrent ?? 1)
+        model = profile?.model ?? ""
+        effort = profile?.effort ?? ""
     }
 
-    /// 没有内建的没有「沿用内建」
+    /// 代码里没有那一份的没有「沿用内建」
     static func toolChoices(hasBuiltin: Bool) -> [Tools] { hasBuiltin ? Tools.allCases : [.all, .only] }
 
-    /// 文件里要写的:只留与内建不同的字段(`AgentProfileFile.Draft`);工具选「沿用内建」的不写。
+    /// 文件里要写的(`AgentProfileFile.Draft(form:)`):完整定义;有 `base` 的只留与它不同的,工具选「沿用内建」的不写。
     /// 选了的 skill、server 按清单的顺序排,清单里没有的排在后面
-    func delta(skillCatalog: [String], serverCatalog: [String], base: AgentProfile?) -> AgentProfileFile.Draft {
+    func fileDraft(skillCatalog: [String], serverCatalog: [String], base: AgentProfile?) -> AgentProfileFile.Draft {
         let written: AgentProfileFile.Draft.Tools?
         switch tools {
         case .inherit: written = nil
@@ -57,10 +62,11 @@ struct AgentProfileDraft: Equatable {
         case .only: written = .only(Set(SettingsText.names(toolNames)))
         }
         return AgentProfileFile.Draft(
-            summary: summary, systemPrompt: systemPrompt, tools: written,
+            form: summary, systemPrompt: systemPrompt, tools: written,
             skills: Self.ordered(skills, catalog: skillCatalog), mcp: Self.ordered(servers, catalog: serverCatalog),
             plugins: plugins,
-            observesScreen: observesScreen, usesScreen: usesScreen, maxConcurrent: Int(maxConcurrent) ?? 1, base: base)
+            observesScreen: observesScreen, usesScreen: usesScreen, maxConcurrent: Int(maxConcurrent) ?? 1,
+            model: model.isEmpty ? nil : model, effort: effort.isEmpty ? nil : effort, base: base)
     }
 
     /// 写不成结构的地方:读的那一套查不到(根本写不进文件),只能在这里查
@@ -83,7 +89,7 @@ struct AgentProfileEditor: View {
     @Environment(\.dismiss) private var dismiss
     /// 添加时是 nil
     private let existingID: String?
-    /// 内建的那一份(主 Agent、内建的干活 Agent);新 agent 与自定义的是 nil
+    /// 代码里那一份(主 Agent、外部 agent);别的是 nil
     private let base: AgentProfile?
 
     init(model: AgentConfigSettingsModel, id: String?) {
@@ -91,7 +97,7 @@ struct AgentProfileEditor: View {
         existingID = id
         let lookup = id ?? ""
         let isMain = lookup == AgentProfile.mainID
-        base = isMain ? AgentProfile.main : AgentProfile.builtinWorkers.first { $0.id == lookup }
+        base = isMain ? AgentProfile.main : AgentProfile.externalWorkers.first { $0.id == lookup }
         let profile = isMain ? model.agents.main : model.agents.profiles.first { $0.id == lookup }
         _draft = State(initialValue: AgentProfileDraft(id: lookup, profile: id == nil ? nil : profile, base: base))
     }
@@ -103,13 +109,13 @@ struct AgentProfileEditor: View {
     private var serverCatalog: [String] { model.mcp.config.servers.map(\.name) }
     private var id: String { draft.id.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var delta: AgentProfileFile.Draft {
-        draft.delta(skillCatalog: skillCatalog, serverCatalog: serverCatalog, base: base)
+    private var written: AgentProfileFile.Draft {
+        draft.fileDraft(skillCatalog: skillCatalog, serverCatalog: serverCatalog, base: base)
     }
 
     private var problems: [String] {
         draft.localProblems + (existingID == nil ? model.newAgentProblems(id: id) : [])
-            + AgentProfileStore.fileProblems(id: id, draft: delta) + failure
+            + AgentProfileStore.fileProblems(id: id, draft: written) + failure
     }
 
     var body: some View {
@@ -143,6 +149,7 @@ struct AgentProfileEditor: View {
             LongField(name: "工具名", text: $draft.toolNames, lines: 1...8, monospaced: true,
                       hint: "一行一个。MCP 的工具写成 mcp__<server>__<工具名>,或 mcp__<server>__* 表示这个 server 的全部工具。")
         }
+        AgentModelPickers(config: model.modelConfig(), model: $draft.model, effort: $draft.effort)
         Hinted(hint: "开工时把 skill 的正文接在它的系统提示词后面。") {
             LabeledContent("skill") {
                 toggles(catalog: skillCatalog, chosen: draft.skills, toggle: skillToggle)
@@ -195,7 +202,7 @@ struct AgentProfileEditor: View {
     }
 
     private func save() async {
-        switch await model.save(agent: id, draft: delta) {
+        switch await model.save(agent: id, draft: written) {
         case .success: dismiss()
         case .failure(let error): failure = error.texts
         }

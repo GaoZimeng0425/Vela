@@ -138,3 +138,13 @@ OpenClaw 与本篇同向:「If you configure nothing, OpenClaw runs one agent na
 - 决定 6 实现在 `RouteTable.targets`(`catchAllNode = "main"`)。
 - 决定 10:设置「路由表」页(状态、问题、按节点列收哪些事件、补齐、清掉对不上的节点、打开文件)。
 - 帮助正文的路由一节改写;示例仍是主干,不是出厂全表(正文 6500 字上限放不下)。
+
+### 第 3 批(身份,2027-01-02)
+
+- 留在代码里、运行时生效的身份只有 main 与外部 agent(claude-code、opencode,启动命令按 ADR-0072 不进配置)。`AgentProfileStore.resolve` 的参数改叫 `base`,只对这三个传;`Loaded.overridden` 删。
+- 初始化版本升到 3(`HomeSeed+Identities.swift`,排在路由那一步之前):desktop.json 没有就写完整定义,有就把没写的字段用出厂值补全;rewrite.json 有就同样补全,没有而表里有 rewrite 节点就摘掉节点(改写前存 `routes.json.before-identities`)。改写身份文件前原样存到 `~/.vela/agents-before-seed/`,保留原权限;读不出或写错的不动,下次启动再试。main.json 与外部 agent 的文件不碰。desktop 模板直接用代码里的整段提示词,没做占位符。
+- 设置页与插件指派对用户身份写完整定义;主 Agent、外部 agent 仍只记不同的。
+- 身份清单:拿得到派活工具的干活 Agent,系统提示词多一段(`AgentRoster`),第一行是主 Agent。
+- `dream` 进保留名;`agents/` 目录列不出时不摘路由。
+- 帮助正文身份与路由两节改写(版本 3)。思考自测 M03 改成「自己打字替换或派给电脑操作」。
+- ADR-0047 的两个键一并做了(`AgentModelChoice.swift`):引用按「供应商名/模型名」或唯一模型名认;认不出就退回全局,重载摘要与启动提示说原因;认得出但那个供应商没配好(没 key、地址非法)也退回全局,目前不提示。带图请求:配的模型看不了图而看图选「同决策模型」时,图仍给全局决策模型。编辑弹窗加「模型」「思考强度」两个下拉。主 Agent 换了模型,顶栏窗口大小跟着换;会话记录里主 Agent 与干活 Agent 记各自的模型名。

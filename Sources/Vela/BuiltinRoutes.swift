@@ -13,8 +13,8 @@ enum BuiltinRoutes {
     /// 语音、打字两个入口在配置里的 id(ADR-0023 第 9 节第 3 条)
     static let voiceEntry = "voice"
     static let keyboardEntry = "keyboard"
-    /// 内建的干活 Agent 类型(= 节点 id)。用户在 ~/.vela/agents 里还可以定义新的(ADR-0016 第 1 条):
-    /// 组装根启动时把全部类型交给入口重载器与 `routeRules`,这里只管内建的
+    /// 新装出来的干活 Agent 类型(= 节点 id),只用于生成出厂表。运行时的类型来自 ~/.vela/agents(ADR-0064):
+    /// 组装根启动时把全部类型交给入口重载器与 `routeRules`
     static let workerKinds = AgentProfile.builtinWorkers.map(\.id)
 
     /// app 配置的入口与各自产出的事件类型(规则 4 按这份清单查,不按表里写了的节点查):
@@ -86,6 +86,6 @@ enum BuiltinRoutes {
         return RouteTable(nodes: nodes, routes: routes)
     }
 
-    /// 只有内建干活 Agent 的出厂表
+    /// 新装出来那几种干活 Agent 的出厂表
     static let table: RouteTable = defaultTable()
 }

@@ -18,8 +18,8 @@ struct AgentDispatchStopTests {
     /// t1 → c1 → c2,c2 挂着;t1、c1 都在等
     private func tree() -> TaskScriptModel {
         let model = TaskScriptModel()
-        model.script("t1", [send("rewrite", "甲"), say("等它"), say("不该到")])
-        model.script("c1", [send("rewrite", "乙"), say("等它"), say("不该到")])
+        model.script("t1", [send("writer", "甲"), say("等它"), say("不该到")])
+        model.script("c1", [send("writer", "乙"), say("等它"), say("不该到")])
         model.script("c2", [say("不该到")], holding: [1])
         return model
     }
@@ -48,7 +48,7 @@ struct AgentDispatchStopTests {
     @Test("收尾的空当里来了停止:本该挂起的改交已停止,下级一起停", arguments: [true, false])
     func stopWhileClosing(fromCard: Bool) async throws {
         let model = TaskScriptModel()
-        model.script("t1", [send("rewrite"), say("等它")])
+        model.script("t1", [send("writer"), say("等它")])
         model.script("c1", [say("不该到")], holding: [1])
         let latch = DispatchLatch()
         let rig = try await DispatchRig.make(model, afterRunReturned: { taskID in
@@ -93,7 +93,7 @@ struct AgentDispatchStopTests {
     @Test("派活事件还没送到就连带停了:到了也不开工")
     func stopBeforeChildArrives() async throws {
         let model = TaskScriptModel()
-        model.script("t1", [send("rewrite"), say("不该到")])
+        model.script("t1", [send("writer"), say("不该到")])
         model.script("c1", [say("不该到")], holding: [1])
         let rig = try await DispatchRig.make(model)
         rig.rig.pool.afterDispatch = { _ in rig.rig.pool.stopFromCard(taskID: "t1") }
@@ -106,7 +106,7 @@ struct AgentDispatchStopTests {
     @Test("停一件已经结束的派活方:回「没送到」,还在跑的下级照停")
     func stopEndedParent() async throws {
         let model = TaskScriptModel()
-        model.script("t1", [send("rewrite"), nil])
+        model.script("t1", [send("writer"), nil])
         model.script("c1", [say("不该到")], holding: [1])
         let rig = try await DispatchRig.make(model)
         await rig.dispatch("t1")
@@ -121,11 +121,11 @@ struct AgentDispatchStopTests {
     func stopOnlyOwn() async throws {
         let model = TaskScriptModel()
         model.script("t9", [say("好")], holding: [1])
-        model.script("t1", [send("rewrite"), DispatchRig.call("stop_task", ["task_id": "t9"]),
+        model.script("t1", [send("writer"), DispatchRig.call("stop_task", ["task_id": "t9"]),
                             DispatchRig.call("stop_task", ["task_id": "c1"]), say("停掉了"), say("知道了")])
         model.script("c1", [say("不该到")], holding: [1])
         let rig = try await DispatchRig.make(model)
-        await rig.dispatch("t9", kind: "rewrite")
+        await rig.dispatch("t9", kind: "writer")
         await rig.dispatch("t1")
         try await rig.done("c1")
         try await rig.done("t1")
@@ -140,7 +140,7 @@ struct AgentDispatchStopTests {
     func restart() async throws {
         let database = TestTempRoot.url.appendingPathComponent("agent-dispatch-\(UUID().uuidString).sqlite")
         let first = TaskScriptModel()
-        first.script("t1", [send("rewrite"), say("等它")])
+        first.script("t1", [send("writer"), say("等它")])
         first.script("c1", [say("不该到")], holding: [1])
         let before = try await DispatchRig.make(first, store: try EventStore(url: database))
         await before.dispatch("t1")
@@ -163,7 +163,7 @@ struct AgentDispatchStopTests {
     func stopRevivedAfterRestart() async throws {
         let database = TestTempRoot.url.appendingPathComponent("agent-dispatch-\(UUID().uuidString).sqlite")
         let first = TaskScriptModel()
-        first.script("t1", [send("rewrite"), say("等它"), say("收口")])
+        first.script("t1", [send("writer"), say("等它"), say("收口")])
         first.script("c1", [say("第一版")])
         let root = TestTempRoot.url.appendingPathComponent("agent-dispatch-\(UUID().uuidString)")
         let before = try await DispatchRig.make(first, store: try EventStore(url: database), sessions: try DispatchRig.freshSessions(root))

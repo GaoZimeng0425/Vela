@@ -20,6 +20,8 @@ final class ConfigReloader {
         let replaceMain: @MainActor (AgentProfile) async -> Bool
         /// 插件目录重扫、该起的起该停的停;返回摘要里的那一段,一个插件也没有为 nil
         var reloadPlugins: @MainActor () async -> String? = { nil }
+        /// 配置里认不出的模型引用(ADR-0047):那份照用,模型退回全局,摘要里说原因
+        var modelProblems: @MainActor ([AgentProfile]) -> [String] = { _ in [] }
     }
 
     private let parts: Parts
@@ -91,7 +93,8 @@ final class ConfigReloader {
         let plugins = await parts.reloadPlugins()
         let summary = Self.summary(mcp: mcp, hooks: hooks, skills: skills, agentProblems: agents.problems, swap: swap,
                                    routeProblem: routeProblem, mainChanged: mainChanged)
-        let text = [summary, plugins].compactMap(\.self).joined(separator: ";")
+        let unknownModels = parts.modelProblems([agents.main] + agents.profiles)
+        let text = ([summary, plugins].compactMap(\.self) + unknownModels).joined(separator: ";")
         DebugLog.write(text)
         return text
     }

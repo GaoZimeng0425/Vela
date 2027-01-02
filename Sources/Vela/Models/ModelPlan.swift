@@ -86,15 +86,16 @@ struct ModelPlan {
     /// 决策模型与看图模型的客户端。思考强度等决策配置在带图请求换模型时照带,地址、key、名字换成视觉的。
     /// `transport` 是单测用的注入点:核对实际发出的地址、key、模型名。
     /// `wrapping` 套在每个真会发请求的客户端外面(应用里是换掉密钥的 `MaskingModel`);不给默认值,免得哪处漏套
+    /// `effort`:这个 agent 固定的思考强度(ADR-0047);nil = 每次请求读全局那一项
     func models(transport: @escaping OpenAICompatibleClient.Transporting = OpenAICompatibleClient.urlSessionTransport,
-                wrapping: (any LanguageModel) -> any LanguageModel)
+                effort: String? = nil, wrapping: (any LanguageModel) -> any LanguageModel)
         -> (brain: any LanguageModel, vision: (any LanguageModel)?) {
         guard let brain else { return (UnconfiguredModel(), nil) }
-        let text = wrapping(Self.decisionClient(brain, transport))
+        let text = wrapping(Self.decisionClient(brain, effort: effort, transport))
         let image: (any LanguageModel)?
         switch imageRoute {
         case .brain: image = text
-        case .vision(let target): image = wrapping(Self.decisionClient(target, transport))
+        case .vision(let target): image = wrapping(Self.decisionClient(target, effort: effort, transport))
         case .none: image = nil
         }
         let vision: (any LanguageModel)?
@@ -108,10 +109,11 @@ struct ModelPlan {
         return (ImageRoutingModel(text: text, image: image), vision)
     }
 
-    private static func decisionClient(_ target: ModelTarget,
+    private static func decisionClient(_ target: ModelTarget, effort: String?,
                                        _ transport: @escaping OpenAICompatibleClient.Transporting) -> OpenAICompatibleClient {
-        let config = AppEnvironment.brainConfig(apiKey: target.key, endpoint: target.endpoint, model: target.model,
+        var config = AppEnvironment.brainConfig(apiKey: target.key, endpoint: target.endpoint, model: target.model,
                                                 maxOutputTokens: target.maxOutputTokens)
+        if let effort { config.reasoningEffortSource = { effort } }
         return OpenAICompatibleClient(config: config, transport: transport)
     }
 

@@ -17,7 +17,7 @@ struct AgentDispatchHaltTests {
 
     private func say(_ text: String) -> AgentCore.AssistantMessage { DispatchRig.say(text) }
 
-    private func send(_ instruction: String) -> AgentCore.AssistantMessage { DispatchRig.send("rewrite", instruction) }
+    private func send(_ instruction: String) -> AgentCore.AssistantMessage { DispatchRig.send("writer", instruction) }
 
     /// t1 派 c1、c2:c1 做完了,c2 挂着,t1 停在读到 c1 结果之前的那次请求上
     private func family(_ model: TaskScriptModel) async throws -> DispatchRig {
@@ -38,11 +38,11 @@ struct AgentDispatchHaltTests {
         let pool = rig.rig.pool
         switch order {
         case .peerNoticeInTransit:
-            await rig.rig.hub.disconnect("rewrite")
+            await rig.rig.hub.disconnect("writer")
             model.release("c2", 1)
             try await rig.until { model.requests("c2").count == 2 }
             pool.stopFromCard(taskID: "t1")
-            await rig.rig.hub.connect(WorkerAgentNode(id: "rewrite", pool: pool))
+            await rig.rig.hub.connect(WorkerAgentNode(id: "writer", pool: pool))
             try await rig.until { !rig.events("task.undelivered").isEmpty }
         case .peerCallsAfterStop, .dispatcherCallsAfterStop:
             pool.stopFromCard(taskID: "t1")
@@ -60,7 +60,7 @@ struct AgentDispatchHaltTests {
         let model = TaskScriptModel()
         let rig = try await stopRoot(order, model)
         #expect(model.requests("c1").count == 1 && rig.rig.board.card(taskID: "c1")?.round == 1)
-        await rig.rig.hub.receive(SourceEvent(id: "m", type: "task.rewrite.notice", subject: "c1",
+        await rig.rig.hub.receive(SourceEvent(id: "m", type: "task.writer.notice", subject: "c1",
                                               body: .object(["text": .string("接着做")])), from: "main")
         try await rig.until { rig.rig.board.card(taskID: "c1")?.round == 2 && rig.column("c1") == .completed }
         await rig.rig.pool.drainEmits()
@@ -105,9 +105,9 @@ struct AgentDispatchHaltTests {
         latch.onArrive = { signal.fire() }
         await rig.dispatch("t1")
         try await rig.until { latch.arrived && rig.rig.pool.suspended["t1"] != nil }
-        await rig.rig.hub.receive(SourceEvent(id: "m", type: "task.rewrite.notice", subject: "c1",
+        await rig.rig.hub.receive(SourceEvent(id: "m", type: "task.writer.notice", subject: "c1",
                                               body: .object(["text": .string("接着做")])), from: "main")
-        try await rig.until { rig.rig.nodes["rewrite"]?.handledTypes.contains("task.rewrite.notice") == true
+        try await rig.until { rig.rig.nodes["writer"]?.handledTypes.contains("task.writer.notice") == true
             || !(rig.rig.pool.running["c1"]?.late.isEmpty ?? true)
         }
         rig.rig.pool.stopFromCard(taskID: "t1")

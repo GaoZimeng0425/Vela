@@ -24,6 +24,11 @@ final class AgentConfigSettingsModel: ObservableObject {
     /// MCP server 那几行的网页登录
     let logins: MCPLoginModel
 
+    /// 现在的模型设置(编辑弹窗的模型下拉,ADR-0047)
+    var modelConfig: () -> ModelConfig = {
+        if case .loaded(let config) = ModelConfigStore(defaults: .standard).load() { config } else { ModelConfig() }
+    }
+
     private let mcpSource: MCPMounting
     private let hookSource: HookMounting
     let store: AgentConfigStore
@@ -37,7 +42,7 @@ final class AgentConfigSettingsModel: ObservableObject {
         self.reload = reload
         self.mcp = MCPConfigLoad(config: .empty, origin: .none, problems: [])
         self.hooks = HookConfigLoad(config: .empty, origin: .none, problems: [], generation: 0)
-        agents = AgentProfileStore.Loaded(profiles: [], problems: [], added: [], overridden: [])
+        agents = AgentProfileStore.Loaded(profiles: [], problems: [], added: [])
         skills = SkillLibrary.Loaded()
     }
 

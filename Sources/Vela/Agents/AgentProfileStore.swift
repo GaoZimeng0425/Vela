@@ -5,7 +5,7 @@ import Plugins
 import Session
 import TaskBoard
 
-/// 一个 agent 配置文件里写了什么。没写的字段是 nil:覆盖内建的沿用内建的,新 agent 取默认
+/// 一个 agent 配置文件里写了什么。没写的字段是 nil:覆盖代码里那份的(主 Agent、外部 agent)沿用它的,别的取默认
 enum AgentProfileFile {
     struct Draft: Equatable {
         /// `tools` 写了什么:全部执行工具,或只留这几个(名字可带尾部的 `*`)
@@ -20,16 +20,20 @@ enum AgentProfileFile {
         var observesScreen: ScreenObservation?
         var usesScreen: Bool?
         var maxConcurrent: Int?
+        var model: String?
+        var effort: String?
 
         /// 一个字段都没写
         var isBlank: Bool {
             summary == nil && systemPrompt == nil && tools == nil && skills == nil && mcp == nil
                 && plugins == nil && observesScreen == nil && usesScreen == nil && maxConcurrent == nil
+                && model == nil && effort == nil
         }
     }
 
     static let allowedKeys: Set<String> = [
         "summary", "systemPrompt", "tools", "skills", "mcp", "plugins", "observesScreen", "usesScreen", "maxConcurrent",
+        "model", "effort",
     ]
     static let maxFileBytes = 256 * 1024
     /// `observesScreen` 的第三种写法:第一次用到屏幕之后才看
@@ -110,6 +114,20 @@ enum AgentProfileFile {
         default:
             problems.append("maxConcurrent 要是 \(maxConcurrentRange.lowerBound)–\(maxConcurrentRange.upperBound) 之间的整数")
         }
+        switch object["model"] {
+        case nil: break
+        case .string(let text)? where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+            draft.model = text
+        default:
+            problems.append("model 要是非空字符串(供应商名/模型名,或唯一的模型名)")
+        }
+        switch object["effort"] {
+        case nil: break
+        case .string(let text)? where ModelPreferences.effortLevels.contains(text):
+            draft.effort = text
+        default:
+            problems.append("effort 要是 \(ModelPreferences.effortLevels.joined(separator: "、")) 之一")
+        }
         return problems.isEmpty ? .success(draft) : .failure(AgentProfileFileErrors(problems))
     }
 
@@ -154,9 +172,9 @@ struct AgentProfileFileErrors: Error, Equatable {
 
 /// `~/.vela/agents/`:用户定义的干活 Agent(ADR-0016 第 1 条),以及主 Agent 的配置(ADR-0037)。
 ///
-/// 一个文件一种(`<id>.json`),文件名就是 id——任务类型、路由表里的节点 id。与内建的同名就覆盖它:写了的字段换掉,
-/// 没写的沿用内建的。认不得的字段一律算错(同 triggers.json);一个文件里的错一次报全。
-/// 坏的文件不采用(覆盖内建的那份坏了就用内建的),其余照用,问题逐个报出来。
+/// 一个文件一种(`<id>.json`),文件名就是 id——任务类型、路由表里的节点 id。每份是完整定义(ADR-0064),
+/// 只有主 Agent 与外部 agent 例外:它们留在代码里,文件里写了的字段换掉。认不得的字段一律算错(同 triggers.json);
+/// 一个文件里的错一次报全。坏的文件不采用(主 Agent 与外部 agent 的坏了就用代码里的),其余照用,问题逐个报出来。
 ///
 /// ```jsonc
 /// {
@@ -168,27 +186,27 @@ struct AgentProfileFileErrors: Error, Equatable {
 ///   "observesScreen": "onDemand",                   // 可省,默认 true:每一步发请求前采屏幕观察;false 不采;
 ///                                                   //   "onDemand" = 这次运行第一次用到屏幕之后才采
 ///   "usesScreen": false,                            // 可省,默认 true:开工就占住屏幕;false = 第一次动屏幕时才占
-///   "maxConcurrent": 2                              // 可省,默认 1
+///   "maxConcurrent": 2,                             // 可省,默认 1
+///   "model": "智谱/glm-5.3",                         // 可省:这个 agent 用的模型,默认全局决策模型(ADR-0047)
+///   "effort": "max"                                 // 可省:思考强度,默认全局那一项
 /// }
 /// ```
 ///
-/// `main.json` 是主 Agent 的配置:同一个格式,覆盖内建的主 Agent。它默认不整篇引用 skill、不挂 MCP server,
+/// `main.json` 是主 Agent 的配置:同一个格式,覆盖代码里的主 Agent。它默认不整篇引用 skill、不挂 MCP server,
 /// 只写 `{"mcp": ["pulse"]}` 就能给它挂上(调用要放行);它按需看屏幕、第一次动屏幕时才占
 /// (`observesScreen` 默认 "onDemand"、`usesScreen` 默认 false);它一次只跑一轮,所以 `maxConcurrent` 在这个文件里写了算错。
 ///
 /// 启动时读一次;运行中改了自动重新加载(`ConfigReloader.startWatching`,也可以打 /reload),不用重启 app。
 enum AgentProfileStore {
     struct Loaded: Equatable {
-        /// 内建的加用户的干活 Agent,按 id 排序(主 Agent 不在其中,在 `main`)
+        /// 外部 agent 加用户目录里的干活 Agent,按 id 排序(主 Agent 不在其中,在 `main`)
         var profiles: [AgentProfile]
         /// 主 Agent 的配置:内建的那份,或 `main.json` 覆盖后的
         var main: AgentProfile = .main
         /// 问题(`文件名:原因`),按文件名排
         var problems: [String]
-        /// 用户新定义的
+        /// 用户目录里定义的
         var added: [String]
-        /// 覆盖了内建的(主 Agent 的 `main.json` 也算)
-        var overridden: [String]
     }
 
     /// 不许拿来当干活 Agent id 的名字:路由表里系统占用的节点 id,与任务事件的保留后缀。
@@ -196,7 +214,7 @@ enum AgentProfileStore {
     static var reservedIDs: Set<String> {
         Set([TaskRouteRules.boardNodeID, BuiltinRoutes.appSource, BuiltinRoutes.voiceEntry,
              BuiltinRoutes.keyboardEntry, TriggerConfig.webhookEntry, TriggerConfig.scheduleEntry,
-             PluginRoutes.nodeID])
+             PluginRoutes.nodeID, DreamNode.nodeID])
             .union(TaskEventType.reservedSuffixes)
     }
 
@@ -206,12 +224,19 @@ enum AgentProfileStore {
     /// 文件名是系统留着的名字时的说明(同上)
     static func reservedMessage(_ id: String) -> String { "「\(id)」是系统留着的名字,换一个" }
 
-    static func load(from directory: URL, builtins: [AgentProfile] = AgentProfile.builtinWorkers,
-                     reserved: Set<String> = AgentProfileStore.reservedIDs) -> Loaded {
-        var profiles = Dictionary(uniqueKeysWithValues: builtins.map { ($0.id, $0) })
-        var loaded = Loaded(profiles: [], problems: [], added: [], overridden: [])
-        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil,
-                                                                  options: [.skipsHiddenFiles])) ?? []
+    static func load(from directory: URL, reserved: Set<String> = AgentProfileStore.reservedIDs) -> Loaded {
+        let external = AgentProfile.externalWorkers
+        var profiles = Dictionary(uniqueKeysWithValues: external.map { ($0.id, $0) })
+        var loaded = Loaded(profiles: [], problems: [], added: [])
+        var files: [URL] = []
+        do {
+            files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil,
+                                                                options: [.skipsHiddenFiles])
+        } catch CocoaError.fileReadNoSuchFile {
+            // 目录还没有:一个身份也没定义
+        } catch {
+            loaded.problems.append("agents 目录列不出:\(error.localizedDescription)")
+        }
         for file in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             let fileName = file.lastPathComponent
             guard fileName.lowercased().hasSuffix(".json") else {
@@ -236,18 +261,18 @@ enum AgentProfileStore {
                 loadMain(data, fileName: fileName, into: &loaded)
                 continue
             }
-            let builtin = builtins.first { $0.id == id }
+            let base = external.first { $0.id == id }
             let prefix: (String) -> String = { "\(fileName):\($0)" }
             switch AgentProfileFile.parse(data).mapError { AgentProfileFileErrors($0.problems.map(prefix)) } {
             case .failure(let problems):
                 loaded.problems += problems.problems
             case .success(let draft):
-                switch resolve(id: id, draft: draft, builtin: builtin).mapError({ AgentProfileFileErrors($0.problems.map(prefix)) }) {
+                switch resolve(id: id, draft: draft, base: base).mapError({ AgentProfileFileErrors($0.problems.map(prefix)) }) {
                 case .failure(let problems):
                     loaded.problems += problems.problems
                 case .success(let profile):
                     profiles[id] = profile
-                    if builtin != nil { loaded.overridden.append(id) } else { loaded.added.append(id) }
+                    if base == nil { loaded.added.append(id) }
                 }
             }
         }
@@ -258,7 +283,7 @@ enum AgentProfileStore {
     /// 主 Agent 用不上的字段:在 `main.json` 里写了算错(查在 `resolve` 里,加载与设置页保存共用)
     static let mainUnusedFields = ["maxConcurrent"]
 
-    /// 读 `main.json`(ADR-0037):与干活 Agent 同一个格式、同一条落地的路,内建的换成主 Agent 那份。
+    /// 读 `main.json`(ADR-0037):与干活 Agent 同一个格式、同一条落地的路,底子是代码里的主 Agent。
     /// 它一次只跑一轮,`maxConcurrent` 写了整个文件不采用——不静默忽略
     private static func loadMain(_ data: Data, fileName: String, into loaded: inout Loaded) {
         let prefix: (String) -> String = { "\(fileName):\($0)" }
@@ -268,44 +293,44 @@ enum AgentProfileStore {
         case .failure(let failure): loaded.problems += failure.problems; return
         case .success(let parsed): draft = parsed
         }
-        switch resolve(id: AgentProfile.mainID, draft: draft, builtin: .main).mapError(prefixed) {
+        switch resolve(id: AgentProfile.mainID, draft: draft, base: .main).mapError(prefixed) {
         case .failure(let failure): loaded.problems += failure.problems
-        case .success(let profile):
-            loaded.main = profile
-            loaded.overridden.append(AgentProfile.mainID)
+        case .success(let profile): loaded.main = profile
         }
     }
 
-    /// 一份草稿落到一种 agent 上:`id` 固定取文件名,其余字段写了的用写的、没写的沿用内建的(没有内建的取默认)
-    static func resolve(id: String, draft: AgentProfileFile.Draft, builtin: AgentProfile?) -> Result<AgentProfile, AgentProfileFileErrors> {
+    /// 一份草稿落到一种 agent 上:`id` 固定取文件名,其余字段写了的用写的。`base` 只有主 Agent 与外部 agent 有
+    /// (代码里那份,没写的沿用它);别的身份没写的取默认
+    static func resolve(id: String, draft: AgentProfileFile.Draft, base: AgentProfile?) -> Result<AgentProfile, AgentProfileFileErrors> {
         var problems: [String] = []
         if id == AgentProfile.mainID {
             if draft.maxConcurrent != nil {
                 problems.append("主 Agent 一次只跑一轮,\(mainUnusedFields.joined(separator: "、")) 用不上,写了不采用")
             }
         }
-        if builtin?.external != nil,
+        if base?.external != nil,
            draft.systemPrompt != nil || draft.tools != nil || draft.skills != nil || draft.mcp != nil || draft.plugins != nil
-           || draft.observesScreen != nil || draft.usesScreen != nil {
+           || draft.observesScreen != nil || draft.usesScreen != nil || draft.model != nil || draft.effort != nil {
             problems.append("\(id) 用它自己的模型、工具与设置,这里只能写 summary 与 maxConcurrent")
         }
-        let summary = draft.summary ?? builtin?.summary
-        let systemPrompt = draft.systemPrompt ?? builtin?.systemPrompt
+        let summary = draft.summary ?? base?.summary
+        let systemPrompt = draft.systemPrompt ?? base?.systemPrompt
         if summary == nil { problems.append("新 agent 要有 summary(一句话说明这种活管什么,主 Agent 据此挑类型)") }
         if systemPrompt == nil { problems.append("新 agent 要有 systemPrompt(整份系统提示词)") }
         guard problems.isEmpty, let summary, let systemPrompt else { return .failure(AgentProfileFileErrors(problems)) }
         let toolNames: Set<String>? = switch draft.tools {
         case .all?: nil
         case .only(let names)?: names
-        case nil: builtin?.toolNames
+        case nil: base?.toolNames
         }
         return .success(AgentProfile(
             id: id, summary: summary, systemPrompt: systemPrompt, toolNames: toolNames,
-            observesScreen: draft.observesScreen ?? builtin?.observesScreen ?? true,
-            usesScreen: draft.usesScreen ?? builtin?.usesScreen ?? true,
-            maxConcurrent: draft.maxConcurrent ?? builtin?.maxConcurrent ?? 1,
-            skillNames: draft.skills ?? builtin?.skillNames ?? [],
-            mcpServers: draft.mcp ?? builtin?.mcpServers ?? [],
-            plugins: draft.plugins ?? builtin?.plugins ?? [], external: builtin?.external))
+            observesScreen: draft.observesScreen ?? base?.observesScreen ?? true,
+            usesScreen: draft.usesScreen ?? base?.usesScreen ?? true,
+            maxConcurrent: draft.maxConcurrent ?? base?.maxConcurrent ?? 1,
+            skillNames: draft.skills ?? base?.skillNames ?? [],
+            mcpServers: draft.mcp ?? base?.mcpServers ?? [],
+            plugins: draft.plugins ?? base?.plugins ?? [], external: base?.external,
+            model: draft.model ?? base?.model, effort: draft.effort ?? base?.effort))
     }
 }

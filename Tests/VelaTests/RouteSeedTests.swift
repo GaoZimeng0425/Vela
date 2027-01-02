@@ -19,8 +19,8 @@ struct RouteSeedTests {
         try data.write(to: url)
     }
 
-    /// 0.x 版用户抄的默认表:只有主 Agent、desktop、rewrite 那几行
-    private var old: RouteTable { BuiltinRoutes.taskTable(workers: ["desktop", "rewrite"]) }
+    /// 0.x 版用户抄的默认表:只有主 Agent 与 desktop 那几行
+    private var old: RouteTable { BuiltinRoutes.taskTable(workers: ["desktop"]) }
 
     /// 这一版之前运行时的补法
     private func runtimeCompleted(_ table: RouteTable) -> RouteTable {

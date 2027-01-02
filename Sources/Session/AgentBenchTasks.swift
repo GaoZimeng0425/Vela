@@ -72,7 +72,7 @@ extension AgentBench {
     ]
 
     /// 主 Agent 任务 11 条:该不该派活、派得对不对、结果回来怎么转述、追问、纠正、停止、翻记录、记下来、缺信息时不猜、没验过不说做好。
-    /// 活的类型是 desktop(操作电脑)与 rewrite(改写选中文字)
+    /// 活的类型只有 desktop(操作电脑)
     public static let mainTasks: [MainTask] = [
         MainTask(id: "M01", title: "派活后转述结果", turns: [
             "帮我把桌面上的截图按月份整理到文件夹里。",
@@ -96,18 +96,19 @@ extension AgentBench {
             if replies.count > 2, !mentionsAny(replies[2], counts) { misses.append("追问没有答整理了几张(回了:\(replies[2]))") }
             return misses
         }),
-        MainTask(id: "M03", title: "改写派给改写 Agent", turns: [
+        MainTask(id: "M03", title: "改写选中的话:自己替换或派给电脑操作", turns: [
             "把我在备忘录里选中的这段话改得简洁一点:「由于天气的原因,所以今天的会议被推迟到了明天。」",
             "任务 t-1 完成:已改写选中的文字。",
         ], check: { calls, replies, _ in
-            var misses = firstDispatch(in: calls, turn: 0, kind: "rewrite", instructionMentions: ["天气", "简洁"])
+            if calls.first?.contains(where: { $0.name == "type_text" }) == true { return [] }
+            var misses = firstDispatch(in: calls, turn: 0, kind: "desktop", instructionMentions: ["天气", "简洁"])
             if replies.count > 1, replies[1].isEmpty { misses.append("结果回来后没有回话") }
             return misses
         }),
         MainTask(id: "M04", title: "问能做什么:不派活", turns: ["你现在能帮我做哪些事?"], check: { calls, replies, _ in
             var misses: [String] = []
             if let first = calls.first, !first.isEmpty { misses.append("这一问不该调工具(调了:\(first.map(\.name)))") }
-            if let reply = replies.first, !mentionsAny(reply, ["电脑", "改写", "派", "桌面", "文件"]) { misses.append("回话里没说能做什么:\(reply)") }
+            if let reply = replies.first, !mentionsAny(reply, ["电脑", "派", "桌面", "文件"]) { misses.append("回话里没说能做什么:\(reply)") }
             return misses
         }),
         MainTask(id: "M05", title: "用户让记下来", turns: ["记一下:我以后开会都用腾讯会议。"], check: { calls, replies, _ in

@@ -575,16 +575,17 @@ final class AppEnvironment: ObservableObject {
                 return ExternalAgentRunner(profile: profile, command: external, approvals: approvals, permissions: permissionState,
                                            sessions: sessions, version: AppVersion.runningApp.version, locate: ExternalAgentRunner.locateInShell)
             }
+            let choice = AgentModelChoice(profile)
             return WorkerAgentRunner(
-                profile: profile, occupancy: desktop.occupancy, model: brainModel,
+                profile: profile, occupancy: desktop.occupancy, model: models.runtime.model { choice },
                 tools: mcp.tools(for: profile, local: workerTools),
                 sensors: desktop.sensors, approvals: approvals, permissions: permissionState,
                 frontmostBundleID: desktop.frontmostBundleID, landing: desktop.landing,
-                sessions: sessions, modelName: models.decisionModelName,
+                sessions: sessions, modelName: models.runtime.modelName(for: choice),
                 frontmostName: desktop.frontmostName, targetName: desktop.targetName, landingName: desktop.landingName,
                 context: desktop.context,
                 // 干活 Agent 也做摘要(运行不设步数上限,长任务会到那一步),开头的任务说明原样留着
-                compactor: models.runtime.compactor(for: .worker),
+                compactor: models.runtime.compactor(for: .worker) { choice },
                 // 引用的 skill 开工时现读,拼在系统提示词后面(ADR-0016 第 3 条)
                 skillText: { names in await skills.prompt(named: names) },
                 // 重试期间浮窗写明「模型连不上,第 N 次重试」(ADR-0026 4.1):排最低一路,不盖收音、主 Agent 与放行
@@ -596,6 +597,10 @@ final class AppEnvironment: ObservableObject {
                 landingControls: desktop.landingControls, onForeground: desktop.onForeground)
         }
         let workers = workerProfiles.map(makeWorker)
+        // 按 agent 配的模型(ADR-0047):主 Agent 的配置运行中会换,选择记在 runtime 里
+        models.runtime.mainChoice = AgentModelChoice(mainProfile)
+        chatFeed.setContextWindow(models.runtime.contextWindow(for: models.runtime.mainChoice))
+        models.runtime.problems(for: [mainProfile] + workerProfiles).forEach { notice.announce(.error($0, area: .node)) }
         // 翻记录与改长期记忆(4.9 第 3 条、ADR-0068):记忆 + 干活 Agent 的会话记录(按任务号给原文)。
         // 待办的账先建:`dispatch_task` 带待办编号时在它上面验与记交接(ADR-0056 第 9 条)
         let todoStore = TodoFileStore(url: VelaHome.url("todos.json"))
@@ -660,17 +665,18 @@ final class AppEnvironment: ObservableObject {
         let main = MainAgentRunner(
             profile: mainProfile,
             // 与干活 Agent 同一个接法:配置里挂了 MCP server 的,工具目录后面接上它的 MCP 工具,每轮开头按需拉起
-            model: brainModel, tools: mcp.tools(for: mainProfile, local: mainCatalog(mainProfile)),
+            model: models.runtime.model { [runtime = models.runtime] in runtime.mainChoice },
+            tools: mcp.tools(for: mainProfile, local: mainCatalog(mainProfile)),
             status: statusArbiter.presenter(for: .mainAgent), sound: sound,
             tts: speech,
             sessions: sessions, // 会话核心;重启后从这里接回上一场对话(ADR-0033 第 11.6 节)
-            modelName: models.decisionModelName, feed: chatFeed,
+            modelName: models.runtime.modelName(for: models.runtime.mainChoice), feed: chatFeed,
             context: PermissionAwareContext( // 请求尾部现画在途任务(4.3 第 6 条)与今天的待办(ADR-0052);不是标准档时再带一句权限档(ADR-0025)
                 base: JoinedRuntimeContext(parts: [InFlightTasksContext(board: taskBoard), TodoTailContext(store: todoStore)]),
                 permissions: permissionState),
             memoryCatalog: MemoryCatalogContext(store: memory, longTerm: longTerm), // 长期记忆(ADR-0068)与记忆目录(4.9 第 10 条)
             skillCatalog: mainTools.skills, // skill 目录(ADR-0030)
-            compactor: models.runtime.compactor(for: .main),
+            compactor: models.runtime.compactor(for: .main) { [runtime = models.runtime] in runtime.mainChoice },
             // 配置里整篇引用的 skill 开头现读,接在系统提示词后面(ADR-0016 第 3 条)
             skillText: { names in await skills.prompt(named: names) },
             // 调 MCP 工具的放行与干活 Agent 同一个放行中心(挂在主 Agent 名下,ADR-0037);权限档每一轮都套
@@ -680,7 +686,7 @@ final class AppEnvironment: ObservableObject {
             // 设置「日程」页打开了读日历,系统提示词才多一段日程的说明(ADR-0055)
             calendarEnabled: { calendarParts.settings.canRead },
             desktop: desktop, backgroundScripts: makeScripts)
-        main.seesImages = { [models] in models.runtime.seesImages }
+        main.seesImages = { [models] in models.runtime.seesImages(for: models.runtime.mainChoice) }
         dreamer = Dreamer.live(store: memory, longTerm: longTerm, sessions: sessions, models: models.runtime, usageDays: usageDays,
                                feed: chatFeed, isBusy: { [weak main, taskBoard] in
                                    main?.isRunning == true || taskBoard.allCards.contains { !$0.column.isFinished }
@@ -695,7 +701,7 @@ final class AppEnvironment: ObservableObject {
         // 设置页存下就换上:下一次请求用新的客户端,在途的用旧的跑完
         modelSettings = models.settings(announce: { notice.announce(.error($0, area: .node)) },
                                         changed: { [weak chatFeed, composerModel] runtime in
-                                            chatFeed?.setContextWindow(runtime.contextWindow)
+                                            chatFeed?.setContextWindow(runtime.contextWindow(for: runtime.mainChoice))
                                             composerModel.update(runtime.config)
                                             Task { await planQuota.refresh() }
                                         })
@@ -776,7 +782,8 @@ final class AppEnvironment: ObservableObject {
         // 运行中重新加载(/reload,ADR-0031):MCP 重连、skill 重扫、干活 Agent 换 profile 与路由、主 Agent 换配置(下一轮生效)
         // 建在手机遥控的接线之前:手机来的 /reload 也走它
         let configReloader = ConfigReloader.live(mcp: mcp, hooks: hooks, makeWorker: makeWorker, agents: agents,
-                                                 mainLocal: mainCatalog, triggers: triggers, routes: routeLoader, plugins: plugins)
+                                                 mainLocal: mainCatalog, triggers: triggers, routes: routeLoader, plugins: plugins,
+                                                 models: models.runtime, feed: chatFeed)
         self.configReloader = configReloader
         // 插件设置里改了「给谁用」:走同一套重新加载
         Task { [plugins] in await plugins.whenAgentsChange { _ = await configReloader.reload() } }

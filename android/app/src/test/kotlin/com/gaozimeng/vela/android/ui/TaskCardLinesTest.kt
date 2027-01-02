@@ -32,7 +32,7 @@ class TaskCardLinesTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private val running = card("a", TaskColumn.TASK_COLUMN_RUNNING, "进行中", "周报", "rewrite", stepCount = 12)
+    private val running = card("a", TaskColumn.TASK_COLUMN_RUNNING, "进行中", "周报", "desktop", stepCount = 12)
 
     @Test
     fun theLineUnderTheTitleWrapsInsteadOfCuttingTheTime() {
@@ -42,7 +42,7 @@ class TaskCardLinesTest {
         }
         val layouts = mutableListOf<TextLayoutResult>()
         compose
-            .onNodeWithText("改写选中文字", substring = true, useUnmergedTree = true)
+            .onNodeWithText("操作电脑", substring = true, useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertEquals(2, layouts.single().lineCount)
         assertFalse(layouts.single().isLineEllipsized(1))
@@ -62,7 +62,7 @@ class TaskCardLinesTest {
     fun whoHandledItIsSaidInWordsOrNotAtAll() {
         assertEquals("Vela", actorLabel("main"))
         assertEquals("操作电脑", actorLabel("desktop"))
-        assertEquals("改写选中文字", actorLabel("rewrite"))
+        assertEquals("操作电脑", actorLabel("desktop"))
         assertEquals("语音", actorLabel("voice"))
         assertEquals("打字", actorLabel("keyboard"))
         assertEquals("定时", actorLabel("schedule"))

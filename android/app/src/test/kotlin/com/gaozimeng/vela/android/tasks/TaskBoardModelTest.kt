@@ -359,7 +359,7 @@ class TaskBoardModelTest {
     @Test
     fun theMetaLineSkipsEmptyFields() {
         assertEquals("操作电脑 · 3 步", taskMetaLine(taskCard("t1", kind = "desktop", stepCount = 3), 0))
-        assertEquals("改写选中文字 · 3 步", taskMetaLine(taskCard("t1", kind = "rewrite", stepCount = 3, worker = "worker-a"), 0))
+        assertEquals("操作电脑 · 3 步", taskMetaLine(taskCard("t1", kind = "desktop", stepCount = 3, worker = "worker-a"), 0))
         // 认不得的种类不写,不露内部名
         assertEquals("3 步", taskMetaLine(taskCard("t1", kind = "tidy", stepCount = 3, worker = "worker-a"), 0))
     }

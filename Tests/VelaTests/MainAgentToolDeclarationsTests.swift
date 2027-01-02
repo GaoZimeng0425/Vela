@@ -21,7 +21,7 @@ struct MainAgentToolDeclarationsTests {
     @Test("换能派的活(/reload):声明跟着走,新派活那几条同样不必先看最新观察")
     func replacedKindsKeepDeclarations() {
         let tools = MainAgentTools(kinds: [(id: "desktop", summary: "操作电脑")], board: TaskLedger(), port: nil)
-        tools.replaceKinds([(id: "rewrite", summary: "改写文字")])
+        tools.replaceKinds([(id: "writer", summary: "改写文字")])
         #expect(tools.specs.allSatisfy { !$0.needsFreshObservation })
         #expect(tools.specs.allSatisfy { !$0.runsConcurrently })
     }

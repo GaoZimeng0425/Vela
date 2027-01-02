@@ -221,7 +221,7 @@ struct AgentConfigForm: View {
         let profiles = [model.agents.main] + model.agents.profiles
         switch removal {
         case .agent(let id):
-            let builtin = id == AgentProfile.mainID || AgentProfile.builtinWorkers.contains { $0.id == id }
+            let builtin = id == AgentProfile.mainID || AgentProfile.externalWorkers.contains { $0.id == id }
             let gone = builtin ? "删掉后回到内建的 \(id)。" : "删掉后就没有「\(id)」这种干活 Agent 了。"
                 + "routes.json 里它的节点与路由一起删掉;它还有任务在跑时,跑完后再删。"
             return ("删除 \(id).json?", gone)

@@ -38,8 +38,7 @@ extension Selftest {
             }
             let effort = ProcessInfo.processInfo.environment["VELA_BENCH_EFFORT"]
                 .flatMap { ModelPreferences.effortLevels.contains($0) ? $0 : nil } ?? ModelPreferences.defaultEffort
-            let kinds: [(id: String, summary: String)] = [("desktop", "操作电脑:打开应用、点击、输入、整理文件"),
-                                                          ("rewrite", "改写选中文字")]
+            let kinds: [(id: String, summary: String)] = [("desktop", "操作电脑:打开应用、点击、输入、整理文件")]
             // 与真机的目录一样带上 look、read_image、find_control:执行落到模拟桌面,这里给的依赖不会被用到
             let workerSpecs = ToolRegistry(vision: UnconfiguredModel(), screenshot: { nil },
                                            finder: { _ in ControlSearch(elements: [], truncated: false) }).specs

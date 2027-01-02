@@ -12,14 +12,22 @@ struct RouteSync: Sendable {
     private var routesURL: URL { home.appendingPathComponent("routes.json") }
     private var recordURL: URL { home.appendingPathComponent(Self.recordName) }
 
-    /// 内建的之外的:用户定义的
+    /// 身份文件定义的那些(外部 agent 在代码里,它们的路由由迁移与设置页补)
     static func custom(_ kinds: [String]) -> Set<String> {
-        Set(kinds).subtracting(AgentProfile.builtinWorkers.map(\.id))
+        Set(kinds).subtracting(AgentProfile.externalWorkers.map(\.id))
     }
 
-    /// `agents/` 里有文件、但没读进来的名字(文件写错了):节点照认,只是派不到,不连累整张表
+    /// `agents/` 里有文件、但没读进来的名字(文件写错了):节点照认,只是派不到,不连累整张表。
+    /// 目录列不出来时不知道谁还在,记着的都照认(也就不会去摘)
     func dormant(_ kinds: [String]) -> Set<String> {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: home.appendingPathComponent("agents").path)) ?? []
+        let names: [String]
+        do {
+            names = try FileManager.default.contentsOfDirectory(atPath: home.appendingPathComponent("agents").path)
+        } catch CocoaError.fileReadNoSuchFile {
+            names = []
+        } catch {
+            return recorded.subtracting(kinds)
+        }
         let ids = names.filter { $0.hasSuffix(".json") }.map { ($0 as NSString).deletingPathExtension }
         return Set(ids.filter { TriggerConfig.isValidName($0) && !AgentProfileStore.reservedIDs.contains($0) })
             .subtracting(kinds + [AgentProfile.mainID])
@@ -30,7 +38,7 @@ struct RouteSync: Sendable {
         try Data(ids.sorted().map { $0 + "\n" }.joined().utf8).write(to: recordURL, options: .atomic)
     }
 
-    private var recorded: Set<String> {
+    var recorded: Set<String> {
         let text = (try? String(contentsOf: recordURL, encoding: .utf8)) ?? ""
         return Set(text.split(separator: "\n").map(String.init))
     }

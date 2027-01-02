@@ -7,13 +7,13 @@ import SwiftUI
 /// 清单里一个 agent 那一行:名字、是哪一种(主 Agent / 干活 Agent,内建的 / 改过内建的 / 自定义)、说明与它挂了什么
 struct AgentRow: View {
     let profile: AgentProfile
-    /// `~/.vela/agents` 里有它的配置文件(自定义的,或改过内建的);内建的没有文件,就没有东西可删
+    /// `~/.vela/agents` 里有它的配置文件;代码里的身份(主 Agent、外部 agent)没改过就没有文件,没有东西可删
     let hasFile: Bool
     let open: () -> Void
     let edit: () -> Void
     let remove: () -> Void
 
-    private static let builtinIDs = Set(AgentProfile.builtinWorkers.map(\.id)).union([AgentProfile.mainID])
+    private static let builtinIDs = Set(AgentProfile.externalWorkers.map(\.id)).union([AgentProfile.mainID])
 
     var body: some View {
         SettingsRow(title: profile.id, detail: kind, note: Self.note(profile), edit: edit, remove: hasFile ? remove : nil) {
@@ -23,8 +23,8 @@ struct AgentRow: View {
 
     private var kind: String {
         let role = profile.id == AgentProfile.mainID ? "主 Agent" : "干活 Agent"
-        guard hasFile else { return "\(role) · 内建" }
-        return Self.builtinIDs.contains(profile.id) ? "\(role) · 改过内建的" : "\(role) · 自定义"
+        guard Self.builtinIDs.contains(profile.id) else { return role }
+        return "\(role) · " + (hasFile ? "改过内建的" : "内建")
     }
 
     private static func note(_ profile: AgentProfile) -> String {

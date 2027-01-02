@@ -1,6 +1,7 @@
 import AgentCore
 import Foundation
 import Provider
+import Session
 import SessionCore
 
 /// 现在在用的模型(ADR-0041):对外是两个固定的转发对象,设置改了换掉里面的客户端,下一次请求就用新的
@@ -17,6 +18,9 @@ final class ModelRuntime: @unchecked Sendable {
 
     private let lock = NSLock()
     private var state: State
+    /// 按 agent 配的模型建好的那几份(ADR-0047),换设置时清掉
+    private var chosen: [AgentModelChoice: State] = [:]
+    private var main = AgentModelChoice()
     private let keys: ModelKeyResolver
     private let transport: OpenAICompatibleClient.Transporting
     private let watch: @Sendable (String) -> Void
@@ -38,7 +42,10 @@ final class ModelRuntime: @unchecked Sendable {
     @discardableResult
     func apply(_ config: ModelConfig) -> [String] {
         let next = Self.build(config, keys: keys, transport: transport, watch: watch, wrapping: wrapping)
-        lock.withLock { state = next }
+        lock.withLock {
+            state = next
+            chosen = [:]
+        }
         return next.problems
     }
 
@@ -64,7 +71,43 @@ final class ModelRuntime: @unchecked Sendable {
 
     private var current: State { lock.withLock { state } }
 
-    private static func build(_ config: ModelConfig, keys: ModelKeyResolver,
+    /// 主 Agent 现在配的模型:配置换了由组装根改
+    var mainChoice: AgentModelChoice {
+        get { lock.withLock { main } }
+        set { lock.withLock { main = newValue } }
+    }
+
+    /// 某个 agent 用的模型:每次请求按当时的设置与它的配置取。没配、或引用认不出的就是全局那个
+    func model(for choice: @escaping @Sendable () -> AgentModelChoice) -> any LanguageModel {
+        SwitchingModel { [self] in resolved(choice()).brain }
+    }
+
+    func modelName(for choice: AgentModelChoice) -> String? { resolved(choice).decisionModelName }
+    func contextWindow(for choice: AgentModelChoice) -> Int { resolved(choice).contextWindow }
+    func seesImages(for choice: AgentModelChoice) -> Bool { resolved(choice).seesImages }
+
+    /// 配置里写了、现在认不出的模型引用(`文件名:原因`)
+    func problems(for profiles: [AgentProfile]) -> [String] {
+        let config = config
+        return profiles.compactMap { profile in
+            guard let reference = profile.model, case .failure(let problem) = config.resolve(reference: reference) else { return nil }
+            return "\(profile.id).json:\(problem.message)"
+        }
+    }
+
+    private func resolved(_ choice: AgentModelChoice) -> State {
+        let (global, cached) = lock.withLock { (state, chosen[choice]) }
+        if choice.isGlobal { return global }
+        if let cached { return cached }
+        let config = global.config.choosing(choice.model)
+        var built = Self.build(config, effort: choice.effort, keys: keys, transport: transport, watch: watch, wrapping: wrapping)
+        // 指的那个没配好(没 key、地址非法):退回全局
+        if ModelPlan(config: config, keys: keys).brain == nil { built = global }
+        lock.withLock { if state.config == global.config { chosen[choice] = built } }
+        return built
+    }
+
+    private static func build(_ config: ModelConfig, effort: String? = nil, keys: ModelKeyResolver,
                               transport: @escaping OpenAICompatibleClient.Transporting,
                               watch: @Sendable (String) -> Void,
                               wrapping: (any LanguageModel) -> any LanguageModel) -> State {
@@ -74,7 +117,7 @@ final class ModelRuntime: @unchecked Sendable {
             provider.endpoint.flatMap { keys.resolve($0, provider: provider.keyID).key }
         }
         (stored + plan.keys).filter { !$0.isEmpty }.forEach(watch)
-        let models = plan.models(transport: transport, wrapping: wrapping)
+        let models = plan.models(transport: transport, effort: effort, wrapping: wrapping)
         let decision = config.decision.flatMap(config.entry)?.model
         return State(config: config, brain: models.brain, vision: models.vision, seesImages: plan.imageRoute != .none,
                      decisionModelName: decision?.id,
@@ -91,11 +134,14 @@ extension ModelRuntime {
 
     /// 步边界记账 + 压缩(ADR-0024 4.8),两类 Agent 同一个做法:估算达到窗口 80% 时先把超长工具结果换成短版,仍超就调模型做摘要。
     /// 干活 Agent 多一条:开头那条任务说明原样留着
-    func compactor(for role: CompactionRole) -> LiveCompactor {
+    /// 窗口与摘要用的模型按这个 agent 自己的算
+    func compactor(for role: CompactionRole,
+                   choice: @escaping @Sendable () -> AgentModelChoice = { AgentModelChoice() }) -> LiveCompactor {
         LiveCompactor { [self] in
-            SummaryCompaction(
-                slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: contextWindow)),
-                model: brain, modelName: decisionModelName, openingKept: role == .worker ? 1 : 0)
+            let choice = choice()
+            return SummaryCompaction(
+                slimming: ToolResultSlimming(budget: ContextBudget(windowTokens: contextWindow(for: choice))),
+                model: model { choice }, modelName: modelName(for: choice), openingKept: role == .worker ? 1 : 0)
         }
     }
 }
