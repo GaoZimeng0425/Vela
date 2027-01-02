@@ -9,18 +9,14 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -46,7 +42,6 @@ import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.FeedStartInset
 import com.gaozimeng.vela.android.ui.theme.Hairline
 import com.gaozimeng.vela.android.ui.theme.VelaColors
-import com.gaozimeng.vela.android.ui.theme.VelaType
 import com.gaozimeng.vela.android.ui.theme.iconSize
 import com.gaozimeng.vela.android.ui.theme.velaEffects
 import com.gaozimeng.vela.android.ui.theme.velaSpatial
@@ -143,6 +138,9 @@ internal fun FeedList(
     }
 }
 
+/** 圆钮画出来多大;触控区由 [PressTarget] 往外扩 */
+private val LatestSize = 36.dp
+
 /** 上一次的底部留白:只拿来比有没有变,不引起重画 */
 private class LastClear {
     var value: Dp = Dp.Unspecified
@@ -204,7 +202,7 @@ private fun Unfolding(
     }
 }
 
-/** 「回到最新」:翻上去之后浮在输入条上方正中的一粒。身后有字滚过,底是实的 */
+/** 「回到最新」:翻上去之后浮在输入条右上方的一粒圆钮。身后有字滚过,底是实的 */
 @Composable
 internal fun LatestPill(
     visible: Boolean,
@@ -218,24 +216,22 @@ internal fun LatestPill(
         modifier = modifier,
     ) {
         PressTarget(onClick = onClick, modifier = Modifier.testTag("feed-latest")) {
-            val shape = RoundedCornerShape(DesignTokens.Radius.full.dp)
-            Row(
+            val shape = CircleShape
+            Box(
                 Modifier
+                    .size(LatestSize)
                     .clip(shape)
                     .background(VelaColors.backdrop)
                     .background(VelaColors.fillActive)
-                    .border(Hairline, VelaColors.glassEdge, shape)
-                    .padding(horizontal = DesignTokens.Spacing.md.dp, vertical = DesignTokens.Spacing.sm.dp),
-                horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .border(Hairline, VelaColors.glassEdge, shape),
+                contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = MaterialSymbols.ExpandMore,
-                    contentDescription = null,
+                    contentDescription = "回到最新",
                     tint = VelaColors.primary,
                     modifier = Modifier.size(iconSize(DesignTokens.Typography.iconSm)),
                 )
-                Text(text = "回到最新", style = VelaType.label, color = VelaColors.primary)
             }
         }
     }
