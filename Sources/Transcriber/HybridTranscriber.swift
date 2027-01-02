@@ -32,15 +32,18 @@ public struct RealtimeSessionResult: Sendable {
     /// 引擎在会话末的定稿结局(工单 03):finalized = tail 全部已定稿;
     /// degraded = finalize 出错/超时,tail 含未定稿文本,直通终稿应标降级。
     public let finalization: SystemFinalization
+    /// 录音第一个采样的系统开机时刻(秒;nil = 不是麦克风来的)
+    public let startedAt: Double?
 
     public init(
         tail: String, segments: [TranscriptSegment] = [], recording: RecordingSession,
-        finalization: SystemFinalization = .finalized
+        finalization: SystemFinalization = .finalized, startedAt: Double? = nil
     ) {
         self.tail = tail
         self.segments = segments
         self.recording = recording
         self.finalization = finalization
+        self.startedAt = startedAt
     }
 }
 
@@ -72,10 +75,10 @@ public extension RealtimeTranscribingEngine {
 public extension RealtimeSessionResult {
     /// 便捷构造(测试/组装用,直接给原始采样,不触 AudioIn 类型)。
     init(tail: String, segments: [TranscriptSegment] = [], samples: [Float], sampleRate: Double = 16_000,
-         finalization: SystemFinalization = .finalized) {
+         finalization: SystemFinalization = .finalized, startedAt: Double? = nil) {
         self.init(tail: tail, segments: segments,
                   recording: RecordingSession(samples: samples, sampleRate: sampleRate),
-                  finalization: finalization)
+                  finalization: finalization, startedAt: startedAt)
     }
 }
 
@@ -158,7 +161,8 @@ public actor HybridTranscriber: Transcribing {
         let outcome = try await finalizer.finalize(
             recording: ended.recording, realtimeTail: ended.tail, realtimeSegments: ended.segments,
             systemFinalization: ended.finalization)
-            .with(audio: RecordedAudio(samples: ended.recording.samples, sampleRate: ended.recording.sampleRate))
+            .with(audio: RecordedAudio(samples: ended.recording.samples, sampleRate: ended.recording.sampleRate),
+                  startedAt: ended.startedAt)
         lastFinal = FinalTranscript(text: outcome.text, degraded: outcome.degraded, segments: outcome.segments) // 不长期持有录音
         return outcome
     }

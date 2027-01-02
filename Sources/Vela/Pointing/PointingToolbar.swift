@@ -31,6 +31,10 @@ final class PointingToolbar {
     private var placement: ((CGSize) -> NSRect)?
     /// 会话进行中(begin 与 end 之间):位置还没报来就不浮出,到了才浮出
     private var isBegun = false
+    /// 设置里开了「用到才显示」:说话那路先收着,装填了工具才浮出
+    private var isHeldBack = false
+    /// 那个开关存在哪(设置「热键」页写,默认关 = 说话就浮出)
+    static let onDemandKey = "vela.pointing.toolbarOnDemand"
 
     /// 常规入口:真面板
     init() {
@@ -55,11 +59,14 @@ final class PointingToolbar {
     /// 浮出。`keyLabels`:每个工具的工具键显示文字(如「⌥1」),印在悬停提示里(只有按住说话那路有)。
     /// `mode` 定样子:voice 是状态浮窗旁的小条;chat 是对话窗口那路的胶囊(有关闭钮,提示写各自的一句说明)。
     /// 位置还没报来(还没摆定)先不浮出——等第一份位置到了再浮出,不在旧位或屏幕原点闪一下
-    func begin(keyLabels: [PointingTool: String], mode: PointingToolbarModel.Mode = .voice) {
+    /// `onDemand` 只管说话那路(对话窗口那路的胶囊是挑工具的唯一入口,总要浮)
+    func begin(keyLabels: [PointingTool: String], mode: PointingToolbarModel.Mode = .voice, onDemand: Bool = false) {
         isBegun = true
         model.keyLabels = keyLabels
         model.mode = mode
-        guard placement != nil else { return }
+        isHeldBack = onDemand && mode == .voice && model.loaded == nil
+        if isHeldBack { panel?.orderOut() }
+        guard !isHeldBack, placement != nil else { return }
         floatOut(ensurePanel())
     }
 
@@ -72,6 +79,19 @@ final class PointingToolbar {
     /// 装填变了:那个工具亮着;nil = 都不亮
     func setLoaded(_ tool: PointingTool?) {
         model.loaded = tool
+        guard tool != nil, isHeldBack else { return }
+        isHeldBack = false // 浮出来就留到这一场结束,卸下不收——免得一按一松地闪
+        if isBegun, placement != nil { floatOut(ensurePanel()) }
+    }
+
+    /// 插拔显示器后:浮着的这一条若落在了所有屏之外,挪到第一块屏底部中央
+    func screensChanged(visibleFrames: [NSRect]) {
+        guard isBegun, !isHeldBack, let panel, let placement, let first = visibleFrames.first else { return }
+        let frame = placement(panel.contentSize)
+        if !visibleFrames.contains(where: { $0.intersects(frame) }) {
+            self.placement = { Self.frame(bottomCenterIn: first, margin: DesignTokens.Spacing.lg, size: $0) }
+        }
+        floatOut(panel)
     }
 
     /// 摆到状态浮窗的玻璃卡旁边。没浮出时只记下摆法,浮出时用它(收音开始时浮窗已经摆好了)
@@ -88,7 +108,7 @@ final class PointingToolbar {
     /// 记下摆法;浮出着就按新摆法挪位(组装方在浮出前报位置也走这里)
     func place(_ make: @escaping (CGSize) -> NSRect) {
         placement = make
-        guard isBegun else { return } // 没浮出:只记下摆法
+        guard isBegun, !isHeldBack else { return } // 没浮出:只记下摆法
         floatOut(ensurePanel())
     }
 
@@ -302,6 +322,7 @@ struct PointingToolbarView: View {
         case .selector: return "\(title):移到哪高亮到哪,点一下选中;滚轮换层级,到顶是整个应用;再点一下卸下"
         case .lasso: return "\(title):围着它画一圈,可以连画几个;再点一下卸下"
         case .screenshot: return "\(title):拖一个框截那一块,点一下截整个窗口,可以连截几张;再点一下卸下"
+        case .arrow: return "\(title):从一处按住拖到另一处,说明从哪儿到哪儿;再点一下卸下"
         }
     }
 }

@@ -17,5 +17,6 @@ enum BuiltinSkills {
         (4, "c6d44ca03e14744f449720f4a5213ee6dfb355f26bf2ce8625e37bae1aa7bc1f"),
         (5, "e3d25e1f34d5ff47bc4b14c7bd0c65f11925aa181f9ef1595f75c3d47a6ce4d7"),
         (6, "974e8a0b9510079bd4476c65803413794097bb0bdabc80c871915a45f142a022"),
+        (7, "ae8eba159bcf8b633117520f25a07fe29d794b5c7ba61cd2b3ebc2885e739500"),
     ]
 }

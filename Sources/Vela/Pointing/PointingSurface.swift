@@ -29,6 +29,8 @@ final class PointingSurface: PointingSurfacing {
     private var placements: [PointingToolbarAnchor: (CGSize) -> NSRect] = [:]
     /// 工具栏此刻跟谁(装填态归哪一批,开批时记下)
     private var anchor: PointingToolbarAnchor = .statusPanel
+    /// 插拔显示器的订阅(本对象活到退出,不撤)
+    private var screenObserver: (any NSObjectProtocol)?
 
     /// 常规入口;测试注入假面板的工具栏
     init(keyLabels: @escaping @MainActor () -> [PointingTool: String],
@@ -40,6 +42,23 @@ final class PointingSurface: PointingSurfacing {
         overlay.onMarkerRemove = { [weak self] owner, ordinal in self?.onMarkerRemove?(owner, ordinal) }
         toolbar.onTap = { [weak self] tool in self?.onToolbarTap?(tool) }
         toolbar.onClose = { [weak self] in self?.onCapsuleClose?() }
+        // 插拔显示器、改分辨率:覆盖窗跟着补收,浮在没了的那块屏上的胶囊挪回来
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.screensChanged() }
+        }
+    }
+
+    private func screensChanged() {
+        overlay.screensChanged()
+        toolbar.screensChanged(visibleFrames: NSScreen.screens.map(\.visibleFrame))
+    }
+
+    /// 按路别浮出工具栏(说话那路受「用到才显示」开关管)
+    private func beginToolbar(_ anchor: PointingToolbarAnchor) {
+        toolbar.begin(keyLabels: keyLabels(), mode: mode(of: anchor),
+                      onDemand: UserDefaults.standard.bool(forKey: PointingToolbar.onDemandKey))
     }
 
     /// 状态浮窗那路报来玻璃卡位置(组装根把 `StatusPanelController.onCardLayout` 接到这里):
@@ -73,7 +92,7 @@ final class PointingSurface: PointingSurfacing {
     func begin(_ options: PointingBatchOptions) {
         anchor = options.toolbarAnchor
         if options.showsToolbar {
-            toolbar.begin(keyLabels: keyLabels(), mode: mode(of: options.toolbarAnchor))
+            beginToolbar(options.toolbarAnchor)
             if let placement = placements[options.toolbarAnchor] {
                 toolbar.place(placement)
             }
@@ -87,7 +106,7 @@ final class PointingSurface: PointingSurfacing {
     func retakeArm(_ options: PointingBatchOptions) {
         anchor = options.toolbarAnchor
         if options.showsToolbar {
-            toolbar.begin(keyLabels: keyLabels(), mode: mode(of: options.toolbarAnchor))
+            beginToolbar(options.toolbarAnchor)
             if let placement = placements[options.toolbarAnchor] {
                 toolbar.place(placement)
             }

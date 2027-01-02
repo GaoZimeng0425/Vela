@@ -115,7 +115,7 @@ struct PointingHoveringTests {
 
     @Test("界面清单:可挑的三件是选择器、圈选、截图,没有图钉;工具键 1 归选择器;旧记录的「图钉」还能解码")
     func visibleTools() {
-        #expect(PointingTool.selectable == [.selector, .lasso, .screenshot])
+        #expect(PointingTool.selectable == [.selector, .lasso, .screenshot, .arrow])
         #expect(!PointingTool.selectable.contains(.pin))
         #expect(PointingTool.keyed(1) == .selector && PointingTool.keyed(2) == .lasso && PointingTool.keyed(3) == .screenshot)
         #expect(PointingTool(rawValue: "图钉") == .pin)

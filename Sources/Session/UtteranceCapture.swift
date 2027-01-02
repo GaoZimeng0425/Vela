@@ -115,7 +115,8 @@ public final class UtteranceCapture: SessionMode {
         let finalizeMs = released.duration(to: .now).milliseconds
         // 先交出这句话再写盘:写记录慢不拖住主 Agent 读到它
         if !Task.isCancelled, !release.isAbandoned {
-            await hand(over: final.text, pointed: await finishing?.value ?? [], pointedOwner: owner)
+            let timing = final.startedAt.flatMap { start in final.segments.map { SpeechTiming(segments: $0, startedAt: start) } }
+            await hand(over: final.text, pointed: await finishing?.value ?? [], pointedOwner: owner, timing: timing)
         } else {
             // 松手之后才被打断的:指点收完了,只是这句不交——钉住的元素放掉
             _ = await finishing?.value
@@ -130,7 +131,8 @@ public final class UtteranceCapture: SessionMode {
         await hand(over: transcript, pointed: pointed, pointedOwner: pointedOwner)
     }
 
-    private func hand(over transcript: String, pointed: [PointingInput], pointedOwner: UInt64?) async {
+    private func hand(over transcript: String, pointed: [PointingInput], pointedOwner: UInt64?,
+                      timing: SpeechTiming? = nil) async {
         let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
             status.show(.speaking(text: "(没听到内容)"))
@@ -148,9 +150,10 @@ public final class UtteranceCapture: SessionMode {
         }
         let fits = selection.count <= Self.selectionLimit
         status.showHeard(text) // 松手后原话常驻浮窗顶部
-        onUtterance(CapturedUtterance(transcript: text, said: PointingMessage.render(transcript: text, pointed: pointed),
+        let said = PointingMessage.render(transcript: text, pointed: pointed, timing: timing)
+        onUtterance(CapturedUtterance(transcript: text, said: said,
                                       selection: fits ? selection : "", omittedSelectionLength: fits ? 0 : selection.count,
-                                      pointedCount: pointed.count, pointedRefs: pointed.compactMap { $0.target?.ref },
+                                      pointedCount: pointed.count, pointedRefs: pointed.flatMap(\.refs),
                                       pointedOwner: pointedOwner))
         await settle(owner: pointedOwner, handedOver: true)
         status.show(.idle) // 收音这一路说完了:浮窗交回主 Agent(它在跑就接着显示它的)

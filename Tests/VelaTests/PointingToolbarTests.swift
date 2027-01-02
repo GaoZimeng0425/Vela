@@ -263,7 +263,7 @@ struct PointingToolbarPanelTests {
         let hosting = PointingToolbarHostingView(rootView: PointingToolbarView(model: model))
         let panel = PointingToolbar.makeRealPanel(contentView: hosting)
         #expect(panel.accessibilityTitle() == "指点工具栏")
-        /// 三个键现在各报没报「选中」
+        /// 几个键现在各报没报「选中」
         func selected() -> [Bool] {
             hosting.layoutSubtreeIfNeeded()
             var found: [Bool] = []
@@ -282,9 +282,9 @@ struct PointingToolbarPanelTests {
             await TestWaits.untilOnMain(within: ChatWindowApprovalProbe.patience, every: .milliseconds(50)) { selected() == expected }
         }
         await ChatWindowApprovalProbe.reading {
-            #expect(await settles([false, true, false]), "\(selected())")
+            #expect(await settles([false, true, false, false]), "\(selected())")
             model.loaded = nil
-            #expect(await settles([false, false, false]), "\(selected())")
+            #expect(await settles([false, false, false, false]), "\(selected())")
             // 装填着的换成实心图标,这一条不能因此变宽:窗口大小只在浮出时定
             let idle = hosting.fittingSize
             for tool in PointingTool.allCases {

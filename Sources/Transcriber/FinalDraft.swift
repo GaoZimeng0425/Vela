@@ -38,16 +38,22 @@ public struct FinalTranscript: Sendable, Equatable {
     /// 这句话的原始录音(编排层附上,供会话记录存档);不参与相等比较
     public let audio: RecordedAudio?
 
-    public init(text: String, degraded: Bool, segments: [TranscriptSegment]? = nil, audio: RecordedAudio? = nil) {
+    /// 录音第一个采样的系统开机时刻(秒;nil = 不知道,比如文件输入):片段时间的原点落在哪
+    public let startedAt: Double?
+
+    public init(text: String, degraded: Bool, segments: [TranscriptSegment]? = nil, audio: RecordedAudio? = nil,
+                startedAt: Double? = nil) {
         self.text = text
         self.degraded = degraded
         self.segments = segments
         self.audio = audio
+        self.startedAt = startedAt
     }
 
     /// 附上录音(终稿段实现不必关心录音,由编排层统一附加)。
-    public func with(audio: RecordedAudio) -> FinalTranscript {
-        FinalTranscript(text: text, degraded: degraded, segments: segments, audio: audio)
+    public func with(audio: RecordedAudio, startedAt: Double? = nil) -> FinalTranscript {
+        FinalTranscript(text: text, degraded: degraded, segments: segments, audio: audio,
+                        startedAt: startedAt ?? self.startedAt)
     }
 
     public static func == (lhs: FinalTranscript, rhs: FinalTranscript) -> Bool {

@@ -18,11 +18,14 @@ struct ResolvedPointing: Equatable, Sendable {
     var region: CGRect?
     /// 截图、圈选:截出的区域图(nil = 没截到)
     var imageJPEG: Data?
+    /// 箭头的终点(其余工具 nil;`targets` 里那一处是起点)
+    var destination: PointingDestination?
 
-    init(targets: [ResolvedTarget], region: CGRect? = nil, imageJPEG: Data? = nil) {
+    init(targets: [ResolvedTarget], region: CGRect? = nil, imageJPEG: Data? = nil, destination: PointingDestination? = nil) {
         self.targets = targets
         self.region = region
         self.imageJPEG = imageJPEG
+        self.destination = destination
     }
 
     /// 点选路径(恰好一处)的便利构造:与旧的单 target 形状同形
@@ -71,8 +74,13 @@ final class PointingController: PointingCollecting {
     private var target: UInt64?
     private var loader = PointingLoader()
     private var ordinal = 0
+    /// 系统开机时刻(秒),与说话时间同一只钟;正在做的那一笔按下的时刻记在 `pressedAt`
+    private let clock: @MainActor () -> Double?
+    private var pressedAt: Double?
 
-    init(surface: any PointingSurfacing, keys: any PointingKeySourcing, resolver: Resolver, screenshots: PointingScreenshots? = nil) {
+    init(surface: any PointingSurfacing, keys: any PointingKeySourcing, resolver: Resolver, screenshots: PointingScreenshots? = nil,
+         clock: @escaping @MainActor () -> Double? = { ProcessInfo.processInfo.systemUptime }) {
+        self.clock = clock
         self.surface = surface
         self.keys = keys
         self.resolver = resolver
@@ -293,6 +301,7 @@ final class PointingController: PointingCollecting {
             surface.cancelGesture()
             return
         }
+        pressedAt = clock()
     }
 
     private func gestureDone(_ gesture: PointingGesture) {
@@ -312,6 +321,7 @@ final class PointingController: PointingCollecting {
             surface.show(marker: PointingMarker(owner: owner, ordinal: order, gesture: gesture, target: nil))
         }
         let resolver = self.resolver
+        let at = pressedAt
         if !batch.ownsPins, gesture.tool.pinsElement {
             batch.ownsPins = true
             resolver.begin(owner) // 第一处要查元素的指点之前才登记代号(原来 prepare 的时机):
@@ -319,12 +329,12 @@ final class PointingController: PointingCollecting {
         }
         batch.pending.append((order, Task {
             let resolved = await resolver.resolve(gesture, owner) // generation 传的就是这批的 owner
-            self.settled(owner, order, gesture, resolved)
+            self.settled(owner, order, gesture, at: at, resolved)
         }))
         batches[owner] = batch
     }
 
-    private func settled(_ owner: UInt64, _ order: Int, _ gesture: PointingGesture, _ resolved: ResolvedPointing) {
+    private func settled(_ owner: UInt64, _ order: Int, _ gesture: PointingGesture, at: Double?, _ resolved: ResolvedPointing) {
         // 作废的批(账已摘走)、已经收走的批(收集关了):结果到了也不收,记号也不放,也不报;
         // 被撤掉的序号(查找在途时那一处被 x 掉了):同样不收
         guard batches[owner]?.collecting == true, order == 0 || !(batches[owner]?.removed.contains(order) ?? true)
@@ -342,7 +352,8 @@ final class PointingController: PointingCollecting {
                 ordinal = self.nextOrdinal()
             }
             let input = PointingInput(tool: gesture.tool, point: resolvedTarget.anchor, target: resolvedTarget.element,
-                                      region: resolved.region, imageJPEG: resolved.imageJPEG)
+                                      region: resolved.region, imageJPEG: resolved.imageJPEG,
+                                      destination: resolved.destination, at: at)
             surface.show(marker: PointingMarker(owner: owner, ordinal: ordinal, gesture: gesture,
                                                 target: resolvedTarget.element, anchor: resolvedTarget.anchor))
             batch.inputs.append((ordinal, input))
@@ -424,8 +435,8 @@ extension PointingController.Resolver {
                 case .lasso(let loop):
                     // 圈选只取图、不认元素(2026-12-29 用户定):外接矩形走截图同一条取图路
                     return await PointingResolving.resolveLassoCrop(loop, capture: captureRegion)
-                case .pin, .select, .selectBox:
-                    // 只有选择器(和旧图钉)查元素(同步 AX IPC 由它自己挪到后台线程)
+                case .pin, .select, .selectBox, .arrow:
+                    // 选择器、箭头(和旧图钉)查元素(同步 AX IPC 由它自己挪到后台线程)
                     return await Task.detached { PointingResolving.resolve(gesture, generation: generation, with: snapshotter) }.value
                 }
             })

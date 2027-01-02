@@ -55,6 +55,7 @@ final class PointingOverlayView: NSView {
     // 屏上留着的东西(带归属,overlay 按批清;记号由 overlay 推整表;进行中的笔画只有自己知道)
     private var finishedLoops: [(owner: UInt64, points: [CGPoint])] = []
     private var finishedFrames: [(owner: UInt64, rect: CGRect)] = [] // 截图截过的框,留到这一批收尾
+    private var finishedArrows: [(owner: UInt64, from: CGPoint, to: CGPoint)] = [] // 画过的箭头,同上
     private var markers: [Int: PointingMarker] = [:]
 
     /// 描边宽度:`DESIGN.md` 没有对应的令牌(它只管玻璃卡上的东西),这里照工单定死
@@ -101,6 +102,8 @@ final class PointingOverlayView: NSView {
             finishedLoops.append((owner, loop)) // 圈的轮廓留到这一批收尾,用户看得到自己圈了什么
         case .screenshot(let frame):
             finishedFrames.append((owner, frame)) // 截过的框留到这一批收尾,用户看得到自己截了哪块
+        case .arrow(let from, let to):
+            finishedArrows.append((owner, from, to))
         case .pin, .select, .selectBox, .screenshotWindow:
             break // 没有轮廓可留;框选的记号按收到的元素各放一处(ADR-0057)
         }
@@ -134,6 +137,7 @@ final class PointingOverlayView: NSView {
     func drop(owner: UInt64) {
         finishedLoops.removeAll { $0.owner == owner }
         finishedFrames.removeAll { $0.owner == owner }
+        finishedArrows.removeAll { $0.owner == owner }
         needsDisplay = true
     }
 
@@ -142,13 +146,14 @@ final class PointingOverlayView: NSView {
         switch gesture {
         case .lasso(let loop): finishedLoops.removeAll { $0.points == loop }
         case .screenshot(let rect): finishedFrames.removeAll { $0.rect == rect }
+        case .arrow(let from, let to): finishedArrows.removeAll { $0.from == from && $0.to == to }
         case .pin, .select, .selectBox, .screenshotWindow: break // 没有轮廓可收
         }
         needsDisplay = true
     }
 
     /// 测试与核对用:屏上笔迹的归属(画完的圈与截过的框)
-    var inkOwners: [UInt64] { finishedLoops.map(\.owner) + finishedFrames.map(\.owner) }
+    var inkOwners: [UInt64] { finishedLoops.map(\.owner) + finishedFrames.map(\.owner) + finishedArrows.map(\.owner) }
 
     /// 笔画采样:离上一个点不到 1pt 的点不加——手抖不该把笔画堆成一团
     static func stroke(byAppending point: CGPoint, to stroke: [CGPoint], minDistance: CGFloat = 1) -> [CGPoint] {
@@ -180,7 +185,12 @@ final class PointingOverlayView: NSView {
         for frame in finishedFrames {
             rectOutline(frame.rect, alpha: InkAlpha.finishedLoop, width: Self.finishedWidth)
         }
-        if pressTool == .screenshot || pressTool == .selector, let start = pressedAt, let last = stroke.last {
+        for arrow in finishedArrows {
+            strokeArrow(from: arrow.from, to: arrow.to, alpha: InkAlpha.finishedLoop, width: Self.finishedWidth)
+        }
+        if pressTool == .arrow, let start = pressedAt, let last = stroke.last {
+            strokeArrow(from: start, to: last, alpha: InkAlpha.inFlightStroke, width: Self.inFlightWidth)
+        } else if pressTool == .screenshot || pressTool == .selector, let start = pressedAt, let last = stroke.last {
             // 截图与选择器拖框(ADR-0057):画的是按下点到最后一笔的矩形,不是笔迹(同一支画法)
             rectOutline(PointingOverlay.frame(from: start, to: last), alpha: InkAlpha.inFlightStroke, width: Self.inFlightWidth)
         } else if stroke.count > 1 {
@@ -203,6 +213,19 @@ final class PointingOverlayView: NSView {
         path.lineWidth = width
         NSColor.white.withAlphaComponent(alpha).setStroke()
         path.stroke()
+    }
+
+    /// 箭头:直线加两撇箭尖,笔触与圈选同一张方子
+    private func strokeArrow(from: CGPoint, to: CGPoint, alpha: CGFloat, width: CGFloat) {
+        strokeOutline([from, to], alpha: alpha, width: width, closed: false)
+        strokeOutline(Self.arrowHead(from: from, to: to), alpha: alpha, width: width, closed: false)
+    }
+
+    /// 箭尖的三个点(一撇、尖、另一撇):撇长 12 点,各偏开 30 度
+    static func arrowHead(from: CGPoint, to: CGPoint) -> [CGPoint] {
+        let back = atan2(from.y - to.y, from.x - to.x)
+        let wing = { (turn: CGFloat) in CGPoint(x: to.x + 12 * cos(back + turn), y: to.y + 12 * sin(back + turn)) }
+        return [wing(.pi / 6), to, wing(-.pi / 6)]
     }
 
     private func strokeOutline(_ points: [CGPoint], alpha: CGFloat, width: CGFloat, closed: Bool) {
@@ -413,7 +436,7 @@ final class PointingOverlayView: NSView {
         switch tool {
         case .pin: Self.pinCursor ?? .crosshair
         case .selector: .pointingHand
-        case .lasso, .screenshot: .crosshair
+        case .lasso, .screenshot, .arrow: .crosshair
         }
     }
 

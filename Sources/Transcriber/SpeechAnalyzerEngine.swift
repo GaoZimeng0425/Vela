@@ -1,6 +1,7 @@
 import AudioIn
 import AVFoundation
 import Foundation
+import os
 import Speech
 import Synchronization
 
@@ -78,6 +79,8 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
     private var resultsTask: Task<Void, Never>? // transcriber.results → 部分结果流
     private var partialContinuation: AsyncStream<PartialTranscript>.Continuation?
     private var pcm: [Float] = []
+    /// 麦克风第一块采样的时刻(tap 回调线程写,收尾时读)
+    private let micStart = OSAllocatedUnfairLock<Double?>(initialState: nil)
     private var merger = TranscriptMerger()
     /// 引擎内部(非致命)错误,诊断用。
     public private(set) var lastEngineError: String?
@@ -148,7 +151,8 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
             tail: segments.map(\.text).joined(),
             segments: segments,
             recording: RecordingSession(samples: pcm, sampleRate: PCM.canonicalSampleRate),
-            finalization: finalization
+            finalization: finalization,
+            startedAt: micStart.withLock { $0 }
         )
         await teardown()
         return result
@@ -187,6 +191,7 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
 
     private func startEngine() async throws {
         pcm = []
+        micStart.withLock { $0 = nil }
         merger = TranscriptMerger()
 
         let module = try await makeModule()
@@ -325,9 +330,14 @@ public actor SpeechAnalyzerEngine: RealtimeTranscribingEngine {
             // macOS 27 新签名(installTapOnBus:bufferSize:format:error:block:,NS_REFINED_FOR_SWIFT):
             // throws + 尾随闭包;旧 installTap(onBus:bufferSize:format:block:) 已弃用
             let meter = levelMeter
-            try inputNode.installTap(onBus: 0, bufferSize: 2048, format: nativeFormat) { buffer, _ in
+            let micStart = micStart
+            try inputNode.installTap(onBus: 0, bufferSize: 2048, format: nativeFormat) { buffer, time in
                 // tap 回调由引擎单线程顺序派发;转换后送 AsyncStream(保序、线程安全)
                 if let floats = toCanonical.floats(from: buffer) {
+                    // 第一块送进识别的采样是什么时刻:片段时间的原点(指点按时间对齐用)
+                    if time.isHostTimeValid {
+                        micStart.withLock { $0 = $0 ?? AVAudioTime.seconds(forHostTime: time.hostTime) }
+                    }
                     meter?.record(floats)
                     pcmContinuation.yield(floats)
                 }

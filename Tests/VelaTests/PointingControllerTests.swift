@@ -137,7 +137,8 @@ struct PointingControllerTests {
                 await probes.noteResolved()
                 return await resolve(gesture)
             }),
-        screenshots: screenshots)
+        screenshots: screenshots,
+        clock: { nil }) // 按下时刻另有用例盯;这里对拍整条输入
     }
 
     /// 图钉认出「删除」、落点就是那一点;圈选认不出、落点是环的重心
@@ -146,7 +147,7 @@ struct PointingControllerTests {
         case .pin(let point): ResolvedPointing(target: PointedElement(ref: "e1", role: "AXButton", label: "删除", appName: "备忘录"), point: point)
         case .select(let point, _): ResolvedPointing(target: PointedElement(ref: "e9", role: "AXWindow", label: "未命名", appName: "备忘录"), point: point)
         case .lasso(let loop): ResolvedPointing(target: nil, point: LassoSampling.centroid(of: loop) ?? .zero)
-        case .selectBox, .screenshot, .screenshotWindow: ResolvedPointing(target: nil, point: gesture.anchor)
+        case .selectBox, .screenshot, .screenshotWindow, .arrow: ResolvedPointing(target: nil, point: gesture.anchor)
         }
     }
 
