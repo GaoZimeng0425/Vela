@@ -31,6 +31,8 @@ data class TaskState(
     val olderFinished: List<TaskCard> = emptyList(),
     /** 更早的还有没有(最后一次翻页的 more) */
     val olderMore: Boolean = false,
+    /** Mac 给过整份了。没给过时空清单不等于「没有任务」(上次存的那份只有已结束的卡,也不算) */
+    val known: Boolean = false,
 ) {
     /**
      * 还翻不翻得动:有游标,并且要么还没翻过、快照说更早还有,要么上一页说还有下一页。
@@ -53,6 +55,7 @@ fun TaskState.reduce(event: TaskEvent): TaskState =
                 finishedCursor = snapshot.nextCursor,
                 olderFinished = emptyList(),
                 olderMore = false,
+                known = true,
             )
         }
 

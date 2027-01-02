@@ -7,6 +7,7 @@ import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.net.VersionInfo
 import com.gaozimeng.vela.android.ui.components.Tone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -69,11 +70,11 @@ class LinkLabelTest {
     /** 还不知道有没有消息的时候,不说「还没有消息」 */
     @Test
     fun anEmptyListOnlySaysThereAreNoMessagesWhenItKnows() {
-        assertTrue(emptyChatText(known = true, state = connected).startsWith("还没有消息"))
-        assertEquals("正在连 Mac…", emptyChatText(known = false, state = LinkState.Connecting("a:1", 1, 1)))
-        assertEquals("连上了就不说还在连", "正在取对话…", emptyChatText(known = false, state = connected))
-        assertTrue(emptyChatText(known = false, state = LinkState.Unreachable(1)).startsWith("连不上"))
-        assertTrue(emptyChatText(known = false, state = LinkState.Disconnected).startsWith("已断开"))
+        assertTrue(emptyChatText(known = true, state = connected)!!.startsWith("还没有消息"))
+        assertNull("还在连就是还在取,出骨架屏", emptyChatText(known = false, state = LinkState.Connecting("a:1", 1, 1)))
+        assertNull(emptyChatText(known = false, state = connected))
+        assertTrue(emptyChatText(known = false, state = LinkState.Unreachable(1))!!.startsWith("连不上"))
+        assertTrue(emptyChatText(known = false, state = LinkState.Disconnected)!!.startsWith("已断开"))
     }
 
     /** 没送到的话底下写的:走到哪一步、要不要点 */

@@ -38,6 +38,9 @@ import com.gaozimeng.vela.android.tasks.taskMetaLine
 import com.gaozimeng.vela.android.tasks.taskUsageLine
 import com.gaozimeng.vela.android.ui.components.GlassCard
 import com.gaozimeng.vela.android.ui.components.PageHeader
+import com.gaozimeng.vela.android.ui.components.Skeleton
+import com.gaozimeng.vela.android.ui.components.SkeletonBlock
+import com.gaozimeng.vela.android.ui.components.SkeletonLines
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.TouchTarget
 import com.gaozimeng.vela.android.ui.theme.VelaColors
@@ -88,9 +91,11 @@ fun TaskDetailScreen(
                 title = "任务",
                 onBack = onBack,
             )
-            if (card == null) {
+            if (card == null && !loadFailed) {
+                TaskDetailSkeleton(Modifier.padding(horizontal = DesignTokens.Spacing.lg.dp))
+            } else if (card == null) {
                 Text(
-                    text = if (loadFailed) "读不出这件任务的详情。" else "读取中…",
+                    text = "读不出这件任务的详情。",
                     style = VelaType.body,
                     color = VelaColors.textSecondary,
                     modifier = Modifier.padding(DesignTokens.Spacing.xl.dp),
@@ -212,11 +217,11 @@ internal fun TaskDetailList(
             // 整份还没到、流上的卡又只带了部分步进:说一声(取不到就照实说)
             if (!loadedFull && card.stepsList.size < card.stepCount) {
                 item(key = "loading-steps") {
-                    Text(
-                        text = if (loadFailed) "整份没取到,这里只有流上最近的步骤。" else "正在取全部步骤…",
-                        style = VelaType.caption,
-                        color = VelaColors.textTertiary,
-                    )
+                    if (loadFailed) {
+                        Text(text = "整份没取到,这里只有流上最近的步骤。", style = VelaType.caption, color = VelaColors.textTertiary)
+                    } else {
+                        Skeleton(label = "正在取全部步骤") { SkeletonLines(listOf(0.dp, 60.dp)) }
+                    }
                 }
             }
             kinship.sectionTitle?.let { title ->
@@ -267,3 +272,15 @@ internal fun TaskDetailList(
         }
     }
 }
+
+/** 这件任务的卡还没取到:详情页上头两张卡(这一步、说明)的样子 */
+@Composable
+private fun TaskDetailSkeleton(modifier: Modifier = Modifier) {
+    Skeleton(label = "正在读任务", modifier = modifier, spacing = DesignTokens.Spacing.sm.dp) {
+        SkeletonBlock(SkeletonNowHeight, DesignTokens.Radius.md, Modifier.fillMaxWidth())
+        SkeletonBlock(SkeletonHeadHeight, DesignTokens.Radius.md, Modifier.fillMaxWidth())
+    }
+}
+
+private val SkeletonNowHeight = 72.dp
+private val SkeletonHeadHeight = 112.dp

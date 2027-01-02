@@ -21,6 +21,8 @@ import com.gaozimeng.vela.android.tasks.stepUsageLine
 import com.gaozimeng.vela.android.ui.components.DragSheet
 import com.gaozimeng.vela.android.ui.components.IconAction
 import com.gaozimeng.vela.android.ui.components.SheetState
+import com.gaozimeng.vela.android.ui.components.Skeleton
+import com.gaozimeng.vela.android.ui.components.SkeletonLines
 import com.gaozimeng.vela.android.ui.components.rememberSheetState
 import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
@@ -60,7 +62,7 @@ internal fun TaskStepDetailSheet(
     ) {
         Spacer(Modifier.height(DesignTokens.Spacing.sm.dp))
         if (detail.loading) {
-            Text(text = "读取中…", style = VelaType.body, color = VelaColors.textSecondary)
+            Skeleton(label = "正在读这一步的记录") { SkeletonLines(listOf(0.dp, 60.dp, 24.dp)) }
         } else {
             // 铺满宽:短行右边的空白也算在全文里,拖那儿同样先滚字
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {

@@ -308,6 +308,6 @@ class ComposerPlusTest {
         tap("composer-plus")
         tap("menu-Skill")
 
-        compose.onNodeWithText("正在读取 skill…").assertIsDisplayed()
+        compose.onNodeWithContentDescription("正在读取 skill").assertExists()
     }
 }

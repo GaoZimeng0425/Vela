@@ -30,6 +30,10 @@ import com.gaozimeng.vela.android.ui.ApprovalStack
 import com.gaozimeng.vela.android.ui.TaskCardView
 import com.gaozimeng.vela.android.ui.TaskSectionHeader
 import com.gaozimeng.vela.android.ui.components.CapsuleButton
+import com.gaozimeng.vela.android.ui.components.EmptyStateCard
+import com.gaozimeng.vela.android.ui.components.Skeleton
+import com.gaozimeng.vela.android.ui.components.SkeletonBlock
+import com.gaozimeng.vela.android.ui.icons.MaterialSymbols
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
@@ -46,6 +50,8 @@ internal fun NowList(
     onStopTask: (String) -> Unit,
     onLoadOlder: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 没连着 Mac:任务没取到过时写一句说明,不出骨架屏 */
+    offline: Boolean = false,
     pendings: List<ApprovalRequest> = emptyList(),
     onAnswer: (ApprovalRequest, ApprovalDecision) -> Unit = { _, _ -> },
     stopping: Set<String> = emptySet(),
@@ -58,7 +64,7 @@ internal fun NowList(
 ) {
     val hasLoose = loose.pending.isNotEmpty() || loose.held.isNotEmpty() || loose.endings.isNotEmpty()
     if (state.cards.isEmpty() && state.olderFinished.isEmpty() && !hasLoose) {
-        EmptyNow(modifier)
+        NowBlank(state.known, offline, modifier)
         return
     }
     val lineage = remember(state.cards, state.olderFinished) { TaskLineage(state) }
@@ -120,15 +126,40 @@ private fun LazyListScope.section(
     items(cards, key = { it.taskId }) { content(it) }
 }
 
+/** 面板空着时:取到过、确实没有任务是空白页卡片,还在取是几张收着的任务卡的骨架,没连着是一句说明 */
 @Composable
-private fun EmptyNow(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(
-            text = "还没有任务。在 Mac 上派一件活,或在这里说一句让它动手,就开始了。",
-            style = VelaType.body,
-            color = VelaColors.textSecondary,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(DesignTokens.Spacing.xl.dp),
-        )
+private fun NowBlank(
+    known: Boolean,
+    offline: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier.fillMaxSize().padding(vertical = DesignTokens.Spacing.sm.dp), contentAlignment = Alignment.Center) {
+        when {
+            known ->
+                EmptyStateCard(
+                    icon = MaterialSymbols.Checklist,
+                    text = "还没有任务。在 Mac 上派一件活,或在这里说一句让它动手,就开始了。",
+                )
+
+            offline ->
+                Text(
+                    text = "没连上 Mac。连上之后,任务会出现在这里。",
+                    style = VelaType.body,
+                    color = VelaColors.textSecondary,
+                    textAlign = TextAlign.Center,
+                )
+
+            else ->
+                Skeleton(
+                    label = "正在取任务",
+                    modifier = Modifier.fillMaxSize(),
+                    spacing = DesignTokens.Spacing.sm.dp,
+                ) {
+                    repeat(SKELETON_CARDS) { SkeletonBlock(SkeletonCardHeight, DesignTokens.Radius.md, Modifier.fillMaxWidth()) }
+                }
+        }
     }
 }
+
+private const val SKELETON_CARDS = 3
+private val SkeletonCardHeight = 56.dp

@@ -39,6 +39,8 @@ import com.gaozimeng.vela.android.commands.filterSkills
 import com.gaozimeng.vela.android.commands.resumeRows
 import com.gaozimeng.vela.android.proto.SkillCandidate
 import com.gaozimeng.vela.android.ui.components.PressTarget
+import com.gaozimeng.vela.android.ui.components.Skeleton
+import com.gaozimeng.vela.android.ui.components.SkeletonLine
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.TouchTarget
 import com.gaozimeng.vela.android.ui.theme.VelaColors
@@ -118,7 +120,7 @@ fun CommandSheet(
 
                             skills.items.isNotEmpty() -> SheetHint(ComposerHints.NO_MATCH)
 
-                            skills.loading -> SheetHint(ComposerHints.LOADING_SKILLS)
+                            skills.loading -> SheetSkeleton(ComposerHints.LOADING_SKILLS)
 
                             skills.failed -> SheetHint(ComposerHints.FAILED_SKILLS)
 
@@ -230,7 +232,23 @@ private fun SheetRow(
     }
 }
 
-/** 占位与提示的一行(还在读、一个都没有、读不出):不响应点 */
+/** 还在读:三行的样子,每行名称一条、说明一条,与 [SheetRow] 同一套内距 */
+@Composable
+private fun SheetSkeleton(label: String) {
+    Skeleton(label = label.removeSuffix("…")) {
+        SkeletonNameWidths.forEach { name ->
+            Column(
+                Modifier.padding(horizontal = DesignTokens.Spacing.md.dp, vertical = DesignTokens.Spacing.sm.dp),
+                verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp),
+            ) {
+                SkeletonLine(width = name)
+                SkeletonLine(width = SkeletonDetailWidth)
+            }
+        }
+    }
+}
+
+/** 占位与提示的一行(一个都没有、读不出):不响应点 */
 @Composable
 private fun SheetHint(text: String) {
     Text(
@@ -259,7 +277,7 @@ private fun ResumeListContent(
                     )
                 }
 
-            resumes.loading -> SheetHint(ComposerHints.LOADING_RESUMES)
+            resumes.loading -> SheetSkeleton(ComposerHints.LOADING_RESUMES)
 
             resumes.failed -> SheetHint(ComposerHints.FAILED_RESUMES)
 
@@ -273,3 +291,6 @@ private const val SEARCH_FROM = 8
 
 /** 弹窗的最高高度:DESIGN.md 没给手机的这一档,照 Mac「超过最大高度就在弹窗里滚动」取的布局约束,不进令牌 */
 private val SheetMaxHeight = 320.dp
+
+private val SkeletonNameWidths = listOf(96.dp, 72.dp, 112.dp)
+private val SkeletonDetailWidth = 160.dp
