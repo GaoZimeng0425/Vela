@@ -260,7 +260,9 @@ final class AppEnvironment: ObservableObject {
         stats: any UsageStatsRecording = JSONUsageStatsStore(),
         shortcuts: any ShortcutsRunning = CLIShortcutsRunner(),
         modelKeychain: any KeychainStoring = SecItemKeychainStore(service: ModelKeyStore.service),
-        configKeychain: any KeychainStoring = SecItemKeychainStore(service: ConfigSecrets.service)
+        configKeychain: any KeychainStoring = SecItemKeychainStore(service: ConfigSecrets.service),
+        sessionKeychain: any KeychainStoring = SecItemKeychainStore(service: SessionSecretStore.service),
+        pairingKeychain: any KeychainStoring = SecItemKeychainStore(service: KeychainTokenStore.service)
     ) {
         // 全局热键:KeyboardShortcuts 注册用户在设置里录的组合(无需权限,ADR-0012)
         let hotkeyPrefs = HotkeyPreferences()
@@ -308,7 +310,8 @@ final class AppEnvironment: ObservableObject {
         // 对外是两个固定的转发对象,设置里改了下一次请求就用新的。解析器一建就取走 ZAI_API_KEY(ADR-0040),钥匙串里有 key 也照取
         let modelKeys = ModelKeyResolver.live(keychain: modelKeychain)
         // 密钥不进模型(ADR-0040):每个模型客户端都套一层,发出去之前把认出来的密钥换成引用;工具执行时再换回真值
-        let secrets = SecretMasker(vault: KeychainVault(store: SessionSecretStore(counterFile: VelaHome.url("secret-counter"))))
+        let sessionSecrets = SessionSecretStore(counterFile: VelaHome.url("secret-counter"), keychain: sessionKeychain)
+        let secrets = SecretMasker(vault: KeychainVault(store: sessionSecrets), restore: { sessionSecrets.restore() })
         let configSecrets = ConfigSecrets(store: configKeychain, onValue: { secrets.watch($0) })
         let models = ModelAssembly(defaults: .standard, keys: modelKeys, watch: { secrets.watch($0) },
                                    wrapping: { MaskingModel(inner: $0, masker: secrets) })
@@ -421,7 +424,6 @@ final class AppEnvironment: ObservableObject {
             sound: sound, stats: stats, sessions: sessions
         )
         // 事件地基(ADR-0023):日志库 + 路由表 + EventHub。加载时按任务协议的规则校验(TaskRouteRules)。
-        // VELA_EVENT_DEMO=1 时启动数秒后注入一个 demo tick(无人接 → 只记录不唤醒),验证日志库管道。
         // 闭包体内取 shared(调用期求值;init 里报的问题等 init 完成后才在主线程上显示)
         let reportEventProblem: @Sendable (EventCoreProblem) -> Void = { notice.report($0) }
         // 用户定义的干活 Agent(~/.vela/agents,ADR-0016 第 1 条):启动时读一次,内建的加用户的,同名覆盖内建的。
@@ -836,7 +838,8 @@ final class AppEnvironment: ObservableObject {
         let questionServices = phoneQuestions.services
         let pushServices = phonePush.services
         let remote = RemoteBridge(
-            version: .runningApp, tokenURL: VelaHome.url("remote-token"),
+            version: .runningApp,
+            tokens: KeychainTokenStore(keychain: pairingKeychain, legacyFile: VelaHome.url("remote-token")),
             deviceName: Host.current().localizedName ?? "Mac",
             extraServices: {
                 conversationServices() + commandServices() + taskServices() + approvalServices() + questionServices() + pushServices()
@@ -882,18 +885,6 @@ final class AppEnvironment: ObservableObject {
         coordinator.onActivityChanged = { [weak commands] _ in commands?.refreshEscape() }
         main.onAnsweringPersonChanged = { [weak commands] _ in commands?.refreshEscape() }
         // 主 Agent 忙闲的接线(放指点、防睡保跑)在 AgentAssembly 里;AppEnvironment 不另挂一遍
-        if ProcessInfo.processInfo.environment["VELA_EVENT_DEMO"] == "1" {
-            let hub = eventHub
-            Task.detached {
-                try? await Task.sleep(for: .seconds(3))
-                let event = SourceEvent(
-                    id: "demo@\(Date().timeIntervalSince1970)", type: "demo.tick",
-                    summary: "事件管道演示", body: .object(["hello": .string("event-foundation")])
-                )
-                await hub.receive(event, from: "demo")
-                DebugLog.write("VELA_EVENT_DEMO tick 已投递(无人接,仅记录):\(event.id)")
-            }
-        }
         coordinator.onMissedUtterance = { [captureStatus, sound] in
             captureStatus.show(.error("上一个任务刚在收尾,这句没录到,请再说一次"))
             sound.playError()

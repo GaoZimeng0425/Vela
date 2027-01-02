@@ -41,7 +41,7 @@ struct RemoteBridgeTests {
             now = { nowDate }
         }
         return RemoteBridge(
-            version: version, tokenURL: tokenURL, port: port, host: host,
+            version: version, tokens: FileTokenStore(url: tokenURL), port: port, host: host,
             deviceName: "测试的 Mac", now: now, sweepInterval: sweepInterval,
             probe: probe ?? { Facts.empty() })
     }

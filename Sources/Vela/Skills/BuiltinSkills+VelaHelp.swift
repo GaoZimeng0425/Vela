@@ -15,14 +15,16 @@ extension BuiltinSkills {
     - 听写:按住听写热键说话,文字进当前输入框,不经过 agent。
     - 操作电脑:看屏、点击、打字、开应用、跑命令,先在设置「权限」页授权。说话时能用图钉、圈选、截图指给它看。
     - 派活:重活交给干活 Agent 或装好的 opencode、Claude Code(要说目录)后台做;任务卡上看进度、停。
-    - 记忆:「记住」记、「忘掉」删,`/memory` 看和改;每晚梦境整理,`/dream` 现在做;旧事翻记录;要办的记待办。
-    - 日程:设置「日程」页打开后能看、记系统日历,找空档,发晨报。
+    - 记忆:「记住」记、「忘掉」删,`/memory` 看和改;每晚梦境整理,`/dream` 现在做;旧事翻记录;要办的记待办。主题页超过 30 页时梦境会并页。
+    - 待办:可提前几分钟提醒;待办面板里能直接添加、编辑,加标签、设重复、排序,按象限看、复盘,导入导出。
+    - 日程:设置「日程」页打开后能看、记系统日历,找空档,发晨报;重复日程能只改、只取消某一次,能按别处时区说时间。
+    - 锁屏:锁着时不动屏幕;派给电脑操作的事排到解锁后做,排超 6 小时不做。
     - 用量:设置「用量」页。
     - 定时与 Webhook:到点或外部请求叫醒主 Agent,设置「Webhook 与定时」页管。
     - MCP(接外部工具)、skill(固定做法,消息里写 $名字 点名)、钩子(循环节点上跑命令):设置「Agent 配置」页。
     - 联网:搜索、读网页;词和网址发给「联网」页的服务。
     - 插件:常驻进程报事、提供动作。
-    - 权限三档(输入框下方切):只读规划(只看、开应用、联网)、标准(要确认的弹审批卡)、自动放行(只有高危才问)。
+    - 权限三档(输入框下方切):只读规划(只看、开应用、联网;能跑看东西的命令,不跑脚本与代码、写不了任何文件)、标准(要确认的弹审批卡)、自动放行(只有高危才问)。
     - 审批卡:拒绝、始终允许(同类以后不问,设置「始终允许」页可撤)、允许(只这一次,用前台的记到这场对话结束);30 分钟不答按拒绝。
       高危每次都问,卡上没有「始终允许」:发送、删除、付款、改系统、往外传、改写远端、看不清的命令。
     - 对话窗口的命令:`/new` `/resume` `/stop` `/compact` `/dream` `/settings` `/permission` `/model` `/effort low` `/effort high` `/effort max`
@@ -39,13 +41,13 @@ extension BuiltinSkills {
     |routes.json|事件路由表|设置「路由表」或改文件|自动|不要|
     |plugins/|插件|设置「插件」|立刻(手改的发 `/reload`)|不用管|
     |always-allow.json|始终允许清单|设置「始终允许」|立刻|你改不了|
-    |remote-token|手机配对令牌|设置「手机」|立刻|你改不了|
+    |(钥匙串)|手机配对令牌|设置「手机」|立刻|你读不到也改不了|
     其余是数据,别手改。
     模型与 key(设置「模型」页)、思考强度、权限档、热键不在这表里,只能在界面上改。
 
     ## 你自己怎么改配置
     - 定时:用 `schedule_create`、`schedule_list`、`schedule_view`、`schedule_edit`(改、暂停、删),不手改文件。只读规划档只能看。
-    - 其余:用 `run_script` 改 ~/.vela。写 mcp.json、hooks.json、plugins/ 算高危,每次都问用户。只读规划档跑不了命令。
+    - 其余:用 `run_script` 改 ~/.vela。写 mcp.json、hooks.json、plugins/ 算高危,每次都问用户。只读规划档改不了。
     - 先读原文件,只动要改的那项,其余与 ${keychain} 原样保留。认不得的字段会让整份不采用。mcp.json、triggers.json 写完确认权限是 600(整份替换会丢)。
 
     ## 示例
@@ -76,6 +78,7 @@ extension BuiltinSkills {
     别的 agents/名字.json 每份是完整定义,没有内建兜底;必写 summary(200 字内)与 systemPrompt。还可写 tools(数组或 "all")、skills、mcp、plugins、
     model(供应商名/模型名)、effort(low、high、max)、observesScreen(true、false 或 "onDemand")、usesScreen、maxConcurrent(1–8,main.json 不能写)。
     不碰屏幕的写上 usesScreen: false、observesScreen: false,否则占着屏幕让别的任务排队。它的路由自动增删。
+    指定的模型用不了时直接报错,不改用别的模型。main.json 写了 model 或 effort 时,在对话里改的只到下次重启或这份文件改动。
     ```json agents/git.json
     {"summary": "管 Git 仓库:提交、看改动", "systemPrompt": "你负责 Git 仓库的活。", "tools": ["run_script"], "skills": ["commit-style"],
      "usesScreen": false, "observesScreen": false}

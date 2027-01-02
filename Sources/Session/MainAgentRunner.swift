@@ -129,9 +129,12 @@ public struct MainTurnEnd: Sendable, Equatable {
     public let announced: Bool
     /// 这一轮在办哪件事:最近读进账的那句话的原话,没有人说话的是来源标签的标题
     public let asked: String
+    /// 主 Agent 判了这件事不用告诉用户(`SilentReply`)
+    public let quiet: Bool
 
     public init(inputs: [String], roots: [InputRoot], answeredPerson: Bool, ending: ChatFeed.Ending,
-                reason: String?, reply: String, announced: Bool = false, asked: String = "") {
+                reason: String?, reply: String, announced: Bool = false, asked: String = "",
+                quiet: Bool = false) {
         self.inputs = inputs
         self.roots = roots
         self.answeredPerson = answeredPerson
@@ -140,6 +143,7 @@ public struct MainTurnEnd: Sendable, Equatable {
         self.reply = reply
         self.announced = announced
         self.asked = asked
+        self.quiet = quiet
     }
 }
 
@@ -238,6 +242,9 @@ public final class MainAgentRunner {
     private var waitingPersonInputIDs: Set<String> = []
     /// 当前这一轮在回应用户的话
     private var turnAnswersPerson = false
+    /// 这一轮能不能不回(`SilentReply`),与这一轮有没有已经说过别的话
+    private var turnMaySkipReply: Bool?
+    private var turnSaidSomething = false
     /// 本进程见过的输入 id(收下的与重启前留下的):同一条事件只转述一轮
     var receivedIDs: Set<String> = []
     /// 这一轮读进账的输入(开轮那几条 + 轮中插队读到的)
@@ -622,6 +629,9 @@ public final class MainAgentRunner {
         turnOpeners = Dictionary(inputs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         currentInputID = inputs.last { !$0.id.hasPrefix(MainAgentInput.systemNoticeIDPrefix) }?.id
         streamedText = ""
+        turnSaidSomething = false
+        turnMaySkipReply = inputs.filter { !$0.id.hasPrefix(MainAgentInput.systemNoticeIDPrefix) }
+            .reduce(nil) { SilentReply.allowed($0, reading: $1.text) }
         refreshTypedTurn(isRunning: true)
     }
 
@@ -713,7 +723,9 @@ public final class MainAgentRunner {
         feed?.endTurn(ending, reason: reason)
         let turnEnd = MainTurnEnd(inputs: turnInputIDs, roots: turnRoots, answeredPerson: turnAnswersPerson,
                                   ending: ending, reason: reason, reply: finalReply ?? reason ?? "",
-                                  announced: announced, asked: turnAsked)
+                                  announced: announced, asked: turnAsked,
+                                  quiet: ending == .done && turnMaySkipReply == true && !turnSaidSomething
+                                      && SilentReply.isMarker(finalReply ?? ""))
         turnAnswersPerson = false
         refreshAnsweringPerson()
         onInputsSettled?(turnInputIDs)
@@ -809,6 +821,9 @@ public final class MainAgentRunner {
     /// (改长期记忆时要有它、据此定出处,ADR-0024 4.9 第 2 条)。序号与 id 都认循环报的,运行器不自己数
     private func inputRecorded(_ event: InputDidArrive) async {
         guard let id = event.id else { return }
+        if !id.hasPrefix(MainAgentInput.systemNoticeIDPrefix) {
+            turnMaySkipReply = SilentReply.allowed(turnMaySkipReply, reading: event.text)
+        }
         if !turnInputIDs.contains(id) { turnInputIDs.append(id) }
         let input = turnOpeners[id] ?? queued.removeValue(forKey: id)
         if let input {
@@ -839,14 +854,15 @@ public final class MainAgentRunner {
 
     private func thought() {
         feed?.handle(Thinking(step: 0)) // 消息列表只认「开新草稿位」,不看步数
+        if !streamedText.isEmpty, !SilentReply.isMarker(streamedText) { turnSaidSomething = true }
         streamedText = ""
         present(.thinking(detail: ""))
     }
 
     private func streamed(_ event: TextDelta) {
         feed?.handle(event)
-        guard turnSpeaks else { return }
         streamedText += event.text
+        guard turnSpeaks else { return }
         showDraft(streamedText)
     }
 

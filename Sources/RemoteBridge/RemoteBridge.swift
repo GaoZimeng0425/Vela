@@ -18,7 +18,7 @@ public final class RemoteBridge: RemoteServing {
     // MARK: - 注入的配置
 
     private let version: AppVersion
-    private let tokenURL: URL
+    private let tokens: any PairingTokenStoring
     /// 全部监听地址共用;0 = 内核随机(测试用)
     private let port: Int
     /// nil = 自动判定;`127.0.0.1` / `localhost` = 只监听回环(测试靠它)
@@ -52,7 +52,7 @@ public final class RemoteBridge: RemoteServing {
     private var connectedWhenReported: Set<String> = []
     /// 地址变化的通知一次只判一件:判的时候(跑 tailscale 子进程、起服务端)又来了通知,合并成「判完再判一遍」
     private let addressChanges = Coalescer()
-    /// 读进内存的令牌(监听期间用,关掉就清);落盘的原文在 `tokenURL`。一变就告诉各服务现在认哪份配对
+    /// 读进内存的令牌(监听期间用,关掉就清);存着的那份在 `tokens`。一变就告诉各服务现在认哪份配对
     private var token: String? {
         didSet {
             let pairing = token.map { RemoteCaller.pairing(of: $0) }
@@ -62,7 +62,7 @@ public final class RemoteBridge: RemoteServing {
 
     public init(
         version: AppVersion,
-        tokenURL: URL,
+        tokens: any PairingTokenStoring,
         port: Int = 7791,
         host: String? = nil,
         deviceName: String,
@@ -74,7 +74,7 @@ public final class RemoteBridge: RemoteServing {
         extraServices: @escaping @Sendable () -> [any RegistrableRPCService] = { [] }
     ) {
         self.version = version
-        self.tokenURL = tokenURL
+        self.tokens = tokens
         self.port = port
         self.host = host
         self.deviceName = deviceName
@@ -120,11 +120,11 @@ public final class RemoteBridge: RemoteServing {
         }
     }
 
-    /// 换令牌:生成新的写盘(写不了盘抛错、状态不变),旧的配对全部作废;
+    /// 换令牌:生成新的存好(存不了抛错、状态不变),旧的配对全部作废;
     /// 正在监听就带着新令牌把服务端重起一遍(先全停再全起),`peers` 清空。
     /// 在听的地址不动:重起前后听的是同一批地址,清了页面会闪一下「监听中但没有地址」。
     public func rotateToken() async throws {
-        let newToken = try TokenStore.replaceToken(at: tokenURL)
+        let newToken = try tokens.replaceToken()
         token = newToken
         generation += 1
         var cleared = status
@@ -177,13 +177,13 @@ public final class RemoteBridge: RemoteServing {
             if !old.isEmpty, plan == currentPlan, case .listening = status.phase { return }
             let token: String
             do {
-                token = try TokenStore.ensureToken(at: tokenURL)
+                token = try tokens.ensureToken()
                 self.token = token
             } catch {
                 guard gen == generation else { return }
                 setStatus(
                     RemoteStatus(
-                        phase: .blocked("令牌写不了盘,没法监听:\(error)"), listeners: [], peers: status.peers))
+                        phase: .blocked("令牌读不出或存不了,没法监听:\(error)"), listeners: [], peers: status.peers))
                 return
             }
             guard gen == generation else { return }

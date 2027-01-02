@@ -39,9 +39,24 @@ actor SecretMasker {
     /// 测试用:每扫一遍叫一次(在扫的那条线程上)
     private let onScan: @Sendable (String) -> Void
 
-    init(vault: any SecretVault, onScan: @escaping @Sendable (String) -> Void = { _ in }) {
+    /// 上次启动存下的密钥,第一次用到时读回来盯着;读过就清成 nil
+    private var restore: (@Sendable () -> [(ref: SecretRef, value: String)])?
+
+    init(vault: any SecretVault, onScan: @escaping @Sendable (String) -> Void = { _ in },
+         restore: (@Sendable () -> [(ref: SecretRef, value: String)])? = nil) {
         self.vault = vault
         self.onScan = onScan
+        self.restore = restore
+    }
+
+    /// 重启后命令把存下的密钥 `echo` 出来,没有键名可认:先盯上才换得掉。满了先忘这些旧的
+    private func restoreIfNeeded() {
+        guard let restore else { return }
+        self.restore = nil
+        let saved = restore()
+        shared.withLock { known in
+            known = saved.reduce(known) { $0.adding($1.value, $1.ref, bulk: true) }
+        }
     }
 
     /// 盯着 Vela 自己用的一条密钥:哪天它从命令输出里冒出来,没有键名、没有前缀也认得出。请求头的值按空格拆开盯,`Bearer` 不像密钥,自己会落选
@@ -83,6 +98,7 @@ actor SecretMasker {
     /// `byCount`:一次冒出很多条新的也算成批;来源明确是用户自己的传 false
     func mask(_ text: String, bulk: Bool, allowance: Allowance, caching: Bool, byCount: Bool = true) async -> String {
         guard !text.isEmpty else { return text }
+        restoreIfNeeded()
         if known.watchRevision != cacheRevision {
             cache = [:]
             cacheRevision = known.watchRevision
@@ -177,8 +193,9 @@ actor SecretMasker {
 
     // MARK: - 引用 → 真值
 
-    /// 取一个引用的真值;真值里还夹着引用的一并解开。金库里没有(Vela 重启过)为 nil
+    /// 取一个引用的真值;真值里还夹着引用的一并解开。金库里没有(过期清掉了)为 nil
     func value(of ref: SecretRef) async -> String? {
+        restoreIfNeeded()
         guard var value = (try? await vault.resolve(ref)) ?? nil else { return nil }
         shared.withLock { [value] in $0 = $0.using(value) }
         for _ in 0..<Self.nestingLimit {
@@ -210,11 +227,11 @@ actor SecretMasker {
     }
 }
 
-/// 引用对应的密钥不在了:金库里会话类的条目只活到 Vela 退出
+/// 引用对应的密钥不在了:会话类的条目超过 30 天没用会清掉,钥匙串存不进的只活到 Vela 退出
 struct SecretGone: Error, LocalizedError, Equatable {
     let refs: [SecretRef]
 
     var errorDescription: String? {
-        "\(refs.map(\.text).joined(separator: "、")) 对应的密钥已经不在了(Vela 重启过就会这样),这一步没有执行。请用户把密钥再说一遍"
+        "\(refs.map(\.text).joined(separator: "、")) 对应的密钥已经不在了(太久没用会清掉),这一步没有执行。请用户把密钥再说一遍"
     }
 }

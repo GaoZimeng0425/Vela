@@ -18,12 +18,16 @@ struct DreamerTests {
         private(set) var asked: [String] = []
         /// 第一步报要动哪几页,与第二步交的页;第二步以 nil 当没交
         var topics = "", page: String?
+        /// 说写长了之后再交的页
+        var shorter: String?
         init(failing: Set<Int>) { self.failing = failing }
 
         func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> {
             let (number, text) = lock.withLock { () -> (Int, String) in
                 asked.append("\(request.items)")
-                if request.system == DreamPrompt.topicSystem { return (asked.count, page ?? "") }
+                if request.system == DreamPrompt.topicSystem {
+                    return (asked.count, (asked.last?.contains("写长了") == true ? shorter : nil) ?? page ?? "")
+                }
                 return (asked.count, """
                 <day>
                 第 \(asked.count) 篇
@@ -86,6 +90,41 @@ struct DreamerTests {
         #expect(store.entry(id: "Vela 记忆")?.line == "定了分三层。" && store.entry(id: "没报的") == nil)
         #expect(store.dreamtDays() == ["2026-12-18", "2026-12-19"])
         #expect(store.entry(id: "2026-12-19")?.body.contains("主题页没写:Vela 记忆(请求没成)") == true)
+    }
+
+    @Test("主题页写长了:拿着写好的那份请它收短再写进去,不整页丢掉")
+    func longTopicPageIsShortened() async throws {
+        let root = TestTempRoot.url.appendingPathComponent("dreamer-\(UUID().uuidString)")
+        let store = MemoryStore(directory: root)
+        let calendar = ScheduleDay.gregorian(.current)
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 3)))
+        let model = Model(failing: [])
+        model.topics = #"<topics>[{"title":"Vela 插件"}]</topics>"#
+        model.page = "<page title=\"Vela 插件\">Slack 接好了。" + String(repeating: "细", count: TopicPage.limit) + "</page>"
+        model.shorter = #"<page title="Vela 插件">Slack 接好了,收短过。</page>"#
+        let dreamer = Dreamer(.init(store: store, longTerm: LongTermMemory(directory: root), material: { start, _ in
+            start >= now.addingTimeInterval(-86400 - 3 * 3600) ? DayMaterial().adding(said: [(start, "接 Slack")]) : DayMaterial()
+        }, model: model, limit: { 10_000 }, isBusy: { false }, say: { _, _ in }), retryAfter: .zero, now: { now })
+        await dreamer.run()
+        #expect(model.asked.count == 3 && model.asked.last?.contains("Slack 接好了。细细") == true)
+        #expect(store.entry(id: "Vela 插件")?.line == "Slack 接好了,收短过。")
+    }
+
+    @Test("主题页的标题带着文件名里不能用的字:换掉再建,不整页丢掉")
+    func slashInTopicTitle() async throws {
+        let root = TestTempRoot.url.appendingPathComponent("dreamer-\(UUID().uuidString)")
+        let store = MemoryStore(directory: root)
+        let calendar = ScheduleDay.gregorian(.current)
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 3)))
+        let model = Model(failing: [])
+        model.topics = #"<topics>[{"title":"Slack/Gmail 插件"}]</topics>"#
+        model.page = #"<page title="Slack-Gmail 插件">接好了。</page>"#
+        let dreamer = Dreamer(.init(store: store, longTerm: LongTermMemory(directory: root), material: { start, _ in
+            start >= now.addingTimeInterval(-86400 - 3 * 3600) ? DayMaterial().adding(said: [(start, "接 Slack")]) : DayMaterial()
+        }, model: model, limit: { 10_000 }, isBusy: { false }, say: { _, _ in }), retryAfter: .zero, now: { now })
+        await dreamer.run()
+        #expect(model.asked.last?.contains("主题页「Slack-Gmail 插件」") == true)
+        #expect(store.entry(id: "Slack-Gmail 插件")?.line == "接好了。")
     }
 
     @Test("请求发给主 Agent 指定的模型;指了用不了就报错,一条也不发给别家")

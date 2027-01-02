@@ -14,7 +14,7 @@ import SessionCore
 //
 // 没跑就被拦下的调用,结果以「未执行」开头:循环拦的自己这么写,挂钩拦的、放行规则拒的在这里补上,界面靠它与失败分开。
 //
-// 键名 "chat",stateVersion 8(2026-12-31 工具行带上卡,ADR-0069;同日一轮的合计多记最后一次调用的输入;2026-12-30 行记下打断与工具行的耗时、
+// 键名 "chat",stateVersion 9(2027-01-02 只读了插件、Webhook 的轮回「不用说」的记号不出行;8 是2026-12-31 工具行带上卡,ADR-0069;同日一轮的合计多记最后一次调用的输入;2026-12-30 行记下打断与工具行的耗时、
 // 一轮的合计挂到最后一条回复行上,ADR-0059 第二批;
 // 2026-12-23 工具行的一句话换了取法,2026-12-24 被拦下的结果补「未执行」、行记下时刻;旧缓存作废、从日志重折)。
 // 带视图(进投影缓存与变更通知),不进摘要(ADR-0033 第 11.9 节)。
@@ -85,6 +85,8 @@ struct ChatOpenTurn: Sendable, Equatable, Codable {
     var effort: String?
     /// 这一轮最后一条回复行的行号,关轮时挂到它上面;这一轮还没出过回复为 nil
     var lastReplyRowID: Int?
+    /// 这一轮读过的是不是全是可以不回的事(`SilentReply`);还没读过为 nil
+    var maySkipReply: Bool?
 
     /// 一条回复落地
     mutating func record(usage: AgentCore.TokenUsage?, model: String, effort: String?, replyRowID: Int?) {
@@ -173,7 +175,7 @@ public struct ChatView: Sendable, Equatable, Codable {
 /// `chat` 投影:把消息事件与收件口的改动折成消息列表的行
 public struct ChatProjection: SessionProjectionWiring {
     public static let key = "chat"
-    public static let stateVersion = 8
+    public static let stateVersion = 9
     /// 插件动作「做成了」那一条话的开头(Vela 的 `PluginOutcome` 照它写)
     public static let pluginResultPrefix = "〔插件结果〕"
     /// 给 agent 的插件清单的开头(Vela 的 `PluginRoster` 照它写);列表里不出行
@@ -246,6 +248,11 @@ public struct ChatProjection: SessionProjectionWiring {
             var next = state
             next.recordedInputs.insert(message.id)
             next.rowOfSeq[event.seq.value] = row
+            if !message.id.hasPrefix(MainAgentInput.systemNoticeIDPrefix) {
+                let soFar = next.openTurn?.maySkipReply
+                let text = SessionRequestAssembly.text(of: message.content)
+                next.openTurn?.maySkipReply = SilentReply.allowed(soFar, reading: text)
+            }
             return next
         case .toolResult(let data):
             // 瘦身的短版是替换进来的:列表里照旧留原文
@@ -265,7 +272,8 @@ public struct ChatProjection: SessionProjectionWiring {
             let reply = SessionRequestAssembly.reply(from: data.message.content)
             let text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
             var replyRowID: Int?
-            if !text.isEmpty {
+            let skipped = state.openTurn?.maySkipReply == true && SilentReply.isMarker(text)
+            if !text.isEmpty, !skipped {
                 replyRowID = next.append(.assistant(text), from: event)
                 if data.interrupted == true { next.rows[next.rows.count - 1].interrupted = true } // 被打断的半句
             }

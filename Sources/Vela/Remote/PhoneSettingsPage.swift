@@ -90,7 +90,7 @@ private struct PhoneSettingsForm: View {
             SectionFooter("换令牌后,配过对的手机全部作废,要重新扫码。")
             SectionFooter("手机与 Mac 之间不加密:局域网、飞连两路上,同一网络里的人看得到对话内容与任务里的屏幕文字;"
                 + "拿到配对码的设备能像你本人一样驱动 Vela,权限档选「自动放行」时只有高危动作才问,而卡在那台手机上就能答。")
-            SectionFooter("令牌文件在 ~/.vela/remote-token,只有本机本人的账户读得到。")
+            SectionFooter("配对令牌存在这台 Mac 的钥匙串里。")
         }
     }
 }
