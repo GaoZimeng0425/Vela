@@ -7,32 +7,41 @@ extension TodoBook {
         guard let index = items.firstIndex(where: { $0.id == id }), !items[index].isDone else { return }
         items[index].completedAt = time
         guard let rule = items[index].repeats else { return }
-        let done = items[index]
-        let base = done.due ?? calendar.startOfDay(for: time)
-        let anchored = rule.anchored(to: base, calendar: calendar)
-        var next = TodoItem(id: nextID, title: done.title, note: done.note, priority: done.priority,
-                            due: anchored.next(after: base, completedAt: time, calendar: calendar), dueHasTime: done.dueHasTime,
-                            remindBefore: done.remindBefore, createdAt: time, completedAt: nil, doToday: false, columnID: done.columnID)
-        next.tags = done.tags
-        next.repeats = anchored
-        next.rank = done.rank
+        var next = followUp(of: items[index], rule: rule, id: nextID, at: time, calendar: calendar)
+        next.rank = items[index].rank
         items[index].repeats = nil // 规则跟着下一条走:重开再勾不会记出第二条
+        items[index].followUpRule = rule
         items[index].followUpID = next.id
         nextID += 1
         items.append(next)
     }
 
-    /// 重开。勾掉时记出来的下一条若还没被动过,一并收回、规则还给这一条(点错圆圈不留两条)
-    mutating func reopen(_ id: Int) {
-        guard let index = items.firstIndex(where: { $0.id == id }), items[index].isDone else { return }
+    /// 重开。勾掉时记出来的下一条若还没被动过,一并收回、规则还给这一条(点错圆圈不留两条);改过任何一处就留着
+    mutating func reopen(_ id: Int, calendar: Calendar = .current) {
+        guard let index = items.firstIndex(where: { $0.id == id }), let completedAt = items[index].completedAt else { return }
         items[index].completedAt = nil
         let item = items[index]
-        guard let follow = items.first(where: { $0.id == item.followUpID }), !follow.isDone, follow.handoff == nil,
-              follow.title == item.title, follow.note == item.note, follow.priority == item.priority, follow.tags == item.tags,
-              follow.remindBefore == item.remindBefore
-        else { return }
-        items[index].repeats = follow.repeats
+        guard let rule = item.followUpRule, let follow = items.first(where: { $0.id == item.followUpID }) else { return }
+        var expected = followUp(of: item, rule: rule, id: follow.id, at: completedAt, calendar: calendar)
+        // 记下时刻只做记录;名次会随别的卡挪动重排,都不算动过
+        expected.createdAt = follow.createdAt
+        expected.rank = follow.rank
+        guard follow == expected else { return }
+        items[index].repeats = rule
+        items[index].followUpRule = nil
         items[index].followUpID = nil
         items.removeAll { $0.id == follow.id }
+    }
+
+    /// 带重复的一条在 `time` 勾掉后,下一条该长什么样
+    private func followUp(of item: TodoItem, rule: TodoRepeat, id: Int, at time: Date, calendar: Calendar) -> TodoItem {
+        let base = rule.anchor ?? item.due ?? calendar.startOfDay(for: time)
+        let carried = rule.carried(from: base, calendar: calendar)
+        var next = TodoItem(id: id, title: item.title, note: item.note, priority: item.priority,
+                            due: carried.next(after: base, completedAt: time, calendar: calendar), dueHasTime: item.dueHasTime,
+                            remindBefore: item.remindBefore, createdAt: time, completedAt: nil, doToday: false, columnID: item.columnID)
+        next.tags = item.tags
+        next.repeats = carried
+        return next
     }
 }

@@ -53,6 +53,8 @@ struct TodoItem: Codable, Equatable, Sendable {
     var repeats: TodoRepeat?
     /// 勾掉时接着记下的那一条的编号;重开时据此收回
     var followUpID: Int?
+    /// 勾掉时交给下一条之前的规则:重开收回时还给这一条,也据此认出下一条动没动过
+    var followUpRule: TodoRepeat?
     /// 手动排序的名次(列的排序是「手动」时按它排)
     var rank: Int?
 

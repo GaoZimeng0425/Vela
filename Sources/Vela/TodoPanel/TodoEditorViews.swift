@@ -5,14 +5,26 @@ import SwiftUI
 struct TodoItemEditor: View {
     @ObservedObject var controller: TodoPanelController
     let id: Int?
-    @State var draft: TodoDraft
+    /// 打开时填的内容:保存只写和它不同的格子
+    private let opened: TodoDraft
+    @State private var draft: TodoDraft
+    /// 上一次没存成的原因
+    @State private var failure: String?
     @Environment(\.dismiss) private var dismiss
+
+    init(controller: TodoPanelController, id: Int?, draft: TodoDraft) {
+        self.controller = controller
+        self.id = id
+        opened = draft
+        _draft = State(initialValue: draft)
+    }
 
     private var problems: [String] { draft.problems(now: Date(), calendar: .current) }
 
     var body: some View {
         EditorFrame(title: id == nil ? "添加待办" : "编辑待办", isSaving: false, problems: problems,
-                    cancel: { dismiss() }, save: { controller.save(draft, id: id) }, confirmTitle: id == nil ? "添加" : "保存") {
+                    cancel: { dismiss() }, save: { failure = controller.save(draft, id: id, opened: opened) },
+                    confirmTitle: id == nil ? "添加" : "保存", failure: failure) {
             TextField("标题", text: $draft.title, prompt: Text("要办的事"))
             LongField(name: "备注", text: $draft.note, lines: 1...4, hint: "数量、地点、给谁;可以不填。")
             Hinted(hint: "今天、明天 18:30、下周一、1月10日、2027-01-05;留空是不设。") {

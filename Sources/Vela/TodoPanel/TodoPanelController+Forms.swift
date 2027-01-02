@@ -32,17 +32,25 @@ extension TodoPanelController {
 
     func requestRenameColumn(_ column: TodoColumn) { sheet = .column(column) }
 
-    /// 表单按了确认键;有问题的表单点不了确认,这里再挡一次
-    func save(_ draft: TodoDraft, id: Int?) {
-        guard draft.problems(now: Date(), calendar: .current).isEmpty else { return }
-        modify { book in
+    /// 表单按了确认键;有问题的表单点不了确认,这里再挡一次。`opened` 是打开时填的内容。
+    /// 没存成返回原因,表单留着;存成了收起表单、返回 nil
+    @discardableResult
+    func save(_ draft: TodoDraft, id: Int?, opened: TodoDraft) -> String? {
+        if let problem = draft.problems(now: Date(), calendar: .current).first { return problem }
+        if let id, !store.read().items.contains(where: { $0.id == id }) {
+            refresh()
+            return "这条在你编辑时已经删掉了,没有保存。"
+        }
+        let saved = modify { book in
             if let id {
-                draft.apply(to: &book, id: id, now: Date(), calendar: .current)
+                draft.apply(to: &book, id: id, opened: opened, now: Date(), calendar: .current)
             } else {
                 draft.add(to: &book, now: Date(), calendar: .current)
             }
         }
+        guard saved else { return "没有保存:待办文件写不进去。" }
         sheet = nil
+        return nil
     }
 
     func saveColumn(_ name: String, renaming column: TodoColumn?) {

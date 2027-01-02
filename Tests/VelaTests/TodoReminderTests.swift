@@ -319,6 +319,33 @@ struct TodoReminderTests {
         #expect(items.map(\.dueHasTime) == [true, false, false, true])
     }
 
+    @Test("重复的待办推迟只挪这一次:勾掉后下一次仍按原来的日子与钟点;重开再勾也一样")
+    func snoozeKeepsSeries() async throws {
+        let scratch = scratchDefaults()
+        defer { scratch.defaults.removePersistentDomain(forName: scratch.name) }
+        let store = InMemoryTodoStore()
+        var daily = item(1, due: evening, hasTime: true)
+        daily.repeats = TodoRepeat(.week)
+        let source = daily
+        _ = try store.modify {
+            $0.items.append(source)
+            $0.nextID = 2
+        }
+        let coordinator = coordinator(store, center: FakeReminderCenter(), defaults: scratch.defaults)
+
+        await coordinator.handle(action: TodoReminderPlanner.snoozeAction, reminderID: "todo-1")
+        await coordinator.handle(action: TodoReminderPlanner.snoozeAction, reminderID: "todo-1")
+        await coordinator.handle(action: TodoReminderPlanner.completeAction, reminderID: "todo-1")
+        let next = at(day(7), 18, 30)
+        #expect(store.read().items.last?.due == next)
+
+        let calendar = calendar
+        _ = try store.modify { $0.reopen(1, calendar: calendar) }
+        #expect(store.read().items.count == 1)
+        await coordinator.handle(action: TodoReminderPlanner.completeAction, reminderID: "todo-1")
+        #expect(store.read().items.last?.due == next)
+    }
+
     @Test("按钮改不了账:立刻弹一条「没改成」")
     func buttonFails() async {
         let scratch = scratchDefaults()

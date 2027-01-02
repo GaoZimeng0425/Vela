@@ -279,6 +279,17 @@ struct TodoPanelControllerTests {
 
     // MARK: - 「挑日期」的小面板(评审意见 3)与关掉回「今天」(评审建议 4)
 
+    @Test("编辑表单开着时那条被删:保存说明原因,不悄悄丢")
+    func saveAfterRemoval() throws {
+        let rig = try rig(items: { book in book.items = [item(1)] }, open: true)
+        defer { rig.cleanup() }
+        rig.controller.requestEdit(1)
+        guard case .item(let id, let draft) = try #require(rig.controller.sheet) else { return }
+        _ = try rig.store.modify { $0.remove(1, at: Date()) }
+        #expect(rig.controller.save(draft, id: id, opened: draft) != nil)
+        #expect(rig.controller.sheet != nil)
+    }
+
     @Test("关掉再开回「看板」的看法")
     func viewResetsOnClose() throws {
         let rig = try rig(open: true)

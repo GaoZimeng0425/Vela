@@ -56,6 +56,7 @@ enum TodoExchange {
                                 completedAt: source.completedAt, doToday: source.doToday, columnID: columnID)
             item.tags = TodoTags.normalize(source.tags ?? [])
             item.repeats = source.repeats
+            item.repeats?.monthDay = source.repeats?.monthDay.map { min(max($0, 1), 31) }
             item.rank = source.rank
             book.items.append(item)
             book.nextID += 1

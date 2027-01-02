@@ -63,6 +63,23 @@ struct TodoPanelEditingTests {
         #expect(book.items.filter { !$0.isDone }.count == 1)
     }
 
+    @Test("重开时下一条改过到期、今天做、列或重复,就留着不删")
+    func reopenKeepsEditedFollowUp() {
+        let changes: [(inout TodoItem) -> Void] = [
+            { $0.due = $0.due?.addingTimeInterval(86400) }, { $0.doToday = true },
+            { $0.columnID = "别的" }, { $0.repeats = TodoRepeat(.day) },
+        ]
+        for change in changes {
+            var source = item(1, due: day(1, 4))
+            source.repeats = TodoRepeat(.week)
+            var book = book([source])
+            book.complete(1, at: day(1, 4), calendar: calendar)
+            change(&book.items[1])
+            book.reopen(1, calendar: calendar)
+            #expect(book.items.count == 2)
+        }
+    }
+
     @Test("下一次落在勾掉那天之后;工作日跳周末;每月 31 号过了 2 月还是 31 号")
     func repeatDates() {
         #expect(TodoRepeat(.day).next(after: day(1, 1), completedAt: day(1, 6), calendar: calendar) == day(1, 7))
@@ -98,9 +115,12 @@ struct TodoPanelEditingTests {
         #expect(added.title == "买牛奶" && added.due == day(1, 2) && added.tags == ["家"] && book.nextID == 2)
         book.items[0].due = day(1, 2).addingTimeInterval(9 * 3600 + 30)
         book.items[0].dueHasTime = true
-        var edit = TodoDraft(item: book.items[0], calendar: calendar)
+        let opened = TodoDraft(item: book.items[0], calendar: calendar)
+        var edit = opened
         edit.title = "买两盒"
-        edit.apply(to: &book, id: 1, now: day(1, 9), calendar: calendar)
+        book.items[0].priority = .high // 表单开着的时候在对话里改的
+        edit.apply(to: &book, id: 1, opened: opened, now: day(1, 9), calendar: calendar)
+        #expect(book.items[0].title == "买两盒" && book.items[0].priority == .high)
         #expect(book.items[0].due == day(1, 2).addingTimeInterval(9 * 3600 + 30))
         edit.due = "大概哪天"
         #expect(!edit.problems(now: day(1, 9), calendar: calendar).isEmpty)
@@ -112,6 +132,7 @@ struct TodoPanelEditingTests {
         source.addColumn(named: "等待")
         source.items[1].columnID = source.columns[2].id
         source.items[1].tags = ["工作"]
+        source.items[1].repeats = TodoRepeat(.month, monthDay: 99)
         source.items[1].handoff = TodoHandoff(taskID: "t-9", dispatchedAt: Date(timeIntervalSince1970: 300))
         let data = try TodoExchange.export(source)
         var target = book([item(7, "本来就有")])
@@ -120,7 +141,7 @@ struct TodoPanelEditingTests {
         #expect(target.items.map(\.title) == ["本来就有", "甲", "乙"])
         #expect(target.items.map(\.id) == [7, 8, 9])
         let moved = try #require(target.items.last)
-        #expect(target.column(of: moved)?.name == "等待" && moved.tags == ["工作"] && moved.handoff == nil)
+        #expect(target.column(of: moved)?.name == "等待" && moved.tags == ["工作"] && moved.handoff == nil && moved.repeats?.monthDay == 31)
         #expect(throws: TodoExchange.Failure.unreadable) { try TodoExchange.parse(Data("[1]".utf8)) }
     }
 }

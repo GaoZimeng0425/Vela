@@ -68,17 +68,28 @@ struct TodoDraft: Equatable, Sendable {
         book.nextID += 1
     }
 
-    /// 改已有的那一条;到期那一格没动过就不重算(「下周三」之类不会越存越往后)。已经不在了的不动
-    func apply(to book: inout TodoBook, id: Int, now: Date, calendar: Calendar) {
+    /// 改已有的那一条,只写和打开表单时(`opened`)不同的格子——其间对话里、通知上改过的别处不被盖回去。
+    /// 到期那一格没动过就不重算(「下周三」之类不会越存越往后)。已经不在了的不动
+    func apply(to book: inout TodoBook, id: Int, opened: TodoDraft, now: Date, calendar: Calendar) {
         guard let index = book.items.firstIndex(where: { $0.id == id }) else { return }
+        var edited = book.items[index]
+        fill(&edited)
         var item = book.items[index]
-        let dueChanged = trimmedDue != TodoDraft(item: item, calendar: calendar).due
-        fill(&item)
-        if dueChanged {
+        if title != opened.title { item.title = edited.title }
+        if note != opened.note { item.note = edited.note }
+        if priority != opened.priority { item.priority = edited.priority }
+        if tags != opened.tags { item.tags = edited.tags }
+        if repeats != opened.repeats { item.repeats = edited.repeats }
+        if columnID != opened.columnID { item.columnID = edited.columnID }
+        if doToday != opened.doToday { item.doToday = edited.doToday }
+        if remindBefore != opened.remindBefore { item.remindBefore = edited.remindBefore }
+        if due != opened.due {
             let parsed = TodoDue.parse(trimmedDue, now: now, calendar: calendar)
             item.due = parsed?.date
             item.dueHasTime = parsed?.hasTime ?? false
             item.repeats?.monthDay = nil // 换了到期日,每月几号跟着重认
+            item.repeats?.anchor = nil
+            if parsed == nil { item.remindBefore = nil }
         }
         book.items[index] = item
     }
@@ -90,7 +101,11 @@ struct TodoDraft: Equatable, Sendable {
         item.note = trimmedNote.isEmpty ? nil : trimmedNote
         item.priority = priority
         item.tags = TodoTags.parse(tags)
-        if repeats != item.repeats?.unit { item.repeats = repeats.map { TodoRepeat($0) } }
+        if repeats != item.repeats?.unit {
+            let anchor = item.repeats?.anchor
+            item.repeats = repeats.map { TodoRepeat($0) }
+            item.repeats?.anchor = anchor
+        }
         item.columnID = columnID
         item.doToday = doToday
         item.remindBefore = trimmedDue.isEmpty ? nil : remindBefore

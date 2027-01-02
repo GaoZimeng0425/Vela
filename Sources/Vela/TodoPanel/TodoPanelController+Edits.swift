@@ -25,7 +25,9 @@ extension TodoPanelController {
     func setRepeat(_ id: Int, _ unit: TodoRepeat.Unit?) {
         modify { book in
             guard let index = book.items.firstIndex(where: { $0.id == id }) else { return }
+            let anchor = book.items[index].repeats?.anchor
             book.items[index].repeats = unit.map { TodoRepeat($0) }
+            book.items[index].repeats?.anchor = anchor
         }
     }
 
@@ -44,6 +46,7 @@ extension TodoPanelController {
             book.items[index].due = due
             book.items[index].dueHasTime = false
             book.items[index].repeats?.monthDay = nil
+            book.items[index].repeats?.anchor = nil
         }
     }
 
@@ -101,12 +104,16 @@ extension TodoPanelController {
         }
     }
 
-    func modify(_ change: @escaping @Sendable (inout TodoBook) -> Void) {
+    /// 改账;写不了盘返回 false(账没动)
+    @discardableResult
+    func modify(_ change: @escaping @Sendable (inout TodoBook) -> Void) -> Bool {
+        defer { refresh() } // 写盘广播(组装根接的)也会叫一次;这里直接刷,不接广播的场合(测试)也看得到
         do {
             _ = try store.modify(change)
+            return true
         } catch {
             DebugLog.write("待办面板没改成账:\(error)") // 写不了盘:重读回旧账
+            return false
         }
-        refresh() // 写盘广播(组装根接的)也会叫一次;这里直接刷,不接广播的场合(测试)也看得到
     }
 }

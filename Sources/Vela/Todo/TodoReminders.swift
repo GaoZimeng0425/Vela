@@ -192,6 +192,8 @@ final class TodoReminderCoordinator {
                 _ = try store.modify { book in
                     guard let index = book.items.firstIndex(where: { $0.id == id }), !book.items[index].isDone,
                           let due = book.items[index].due else { return }
+                    // 重复的记住这一次原来的到期(连推两次也只记最早那个),下一次从它数
+                    if book.items[index].repeats?.anchor == nil { book.items[index].repeats?.anchor = due }
                     // 已经过了的从现在推迟,没到的从到期推迟;只有日期的挪到(今天或到期那天,取晚的)第二天
                     book.items[index].due = book.items[index].dueHasTime
                         ? max(time, due).addingTimeInterval(Self.snoozeInterval)

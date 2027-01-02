@@ -28,6 +28,8 @@ struct TodoRepeat: Codable, Equatable, Sendable {
     var unit: Unit
     /// 每月的几号。第一次勾掉时从到期日记下,免得 31 号经过 2 月之后一直停在 28 号
     var monthDay: Int?
+    /// 这一次原来的到期:只在通知上「推迟」过时记着,下一次从它往后数,推迟只挪这一次。用户自己改到期即清掉
+    var anchor: Date?
 
     init(_ unit: Unit, monthDay: Int? = nil) {
         self.unit = unit
@@ -48,6 +50,13 @@ struct TodoRepeat: Codable, Equatable, Sendable {
             if calendar.startOfDay(for: candidate) > completedDay, unit != .weekday || !calendar.isDateInWeekend(candidate) { break }
         }
         return result
+    }
+
+    /// 勾掉时下一条带的规则:记下每月几号,不带这一次的原到期
+    func carried(from base: Date, calendar: Calendar) -> TodoRepeat {
+        var rule = anchored(to: base, calendar: calendar)
+        rule.anchor = nil
+        return rule
     }
 
     /// 记下每月几号(别的单位原样)

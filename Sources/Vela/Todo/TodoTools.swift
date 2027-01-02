@@ -203,15 +203,20 @@ struct TodoTools: ToolExecuting {
                     current.items[index].due = due?.date
                     current.items[index].dueHasTime = due?.hasTime ?? false
                     current.items[index].repeats?.monthDay = nil // 换了到期日,每月几号跟着重认
+                    current.items[index].repeats?.anchor = nil
                 }
                 if remind != .unchanged { current.items[index].remindBefore = remind.value }
                 if let doToday { current.items[index].doToday = doToday }
                 if let columnID { current.items[index].columnID = columnID }
                 if let tagsWritten { current.items[index].tags = Self.noTags.contains(tagsWritten) ? nil : TodoTags.parse(tagsWritten) }
-                if repeatWritten != nil { current.items[index].repeats = repeats }
+                if repeatWritten != nil {
+                    let anchor = current.items[index].repeats?.anchor
+                    current.items[index].repeats = repeats
+                    current.items[index].repeats?.anchor = anchor
+                }
                 // 勾与重开放最后:下一次那一条要带着这次一起改的字段
                 if let done {
-                    if done { current.complete(id, at: time, calendar: calendar) } else { current.reopen(id) }
+                    if done { current.complete(id, at: time, calendar: calendar) } else { current.reopen(id, calendar: calendar) }
                 }
             }
         } catch {
