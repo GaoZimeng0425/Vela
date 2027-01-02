@@ -156,10 +156,7 @@ final class TodoReminderCoordinator {
         do {
             switch action {
             case TodoReminderPlanner.completeAction:
-                _ = try store.modify { book in
-                    guard let index = book.items.firstIndex(where: { $0.id == id }), !book.items[index].isDone else { return }
-                    book.items[index].completedAt = time
-                }
+                _ = try store.modify { $0.complete(id, at: time, calendar: calendar) }
             case TodoReminderPlanner.snoozeAction:
                 _ = try store.modify { book in
                     guard let index = book.items.firstIndex(where: { $0.id == id }), !book.items[index].isDone,
