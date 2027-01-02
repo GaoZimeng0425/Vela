@@ -181,7 +181,7 @@ public enum ScriptCommand {
     }
 
     /// 放不下的只留开头并注明
-    static func cardExcerpt(_ text: String) -> String {
+    public static func cardExcerpt(_ text: String) -> String {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
         guard text.count > maxCharacters || lines.count > maxLines else { return text }
         let head = String(lines.prefix(maxLines - 1).joined(separator: "\n").prefix(maxCharacters))

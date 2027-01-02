@@ -151,6 +151,19 @@ struct ExternalAgentRunnerTests {
         #expect(await TestWaits.untilOnMain { kill(gone, 0) != 0 })
     }
 
+    @Test("收尾:它放到后台、还在同一组里的进程一起收掉")
+    func reapsBackground() async throws {
+        let (sessions, root) = try tempSessions("acp")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let peer = try Peer(prompt: "sleep 600 >/dev/null 2>&1 & echo $! > pid; end end_turn")
+        let worker = runner(sessions)
+        _ = try await finish(Task { await worker.run(task(peer), notices: []) { _ in } })
+        let text = try String(contentsOf: peer.folder.appendingPathComponent("pid"), encoding: .utf8)
+        let left = try #require(pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+        defer { kill(left, SIGKILL) }
+        #expect(await TestWaits.untilOnMain { kill(left, 0) != 0 })
+    }
+
     @Test("停下之后才来问的:自动放行档也不放行")
     func asksAfterStop() async throws {
         let (sessions, root) = try tempSessions("acp")
@@ -239,6 +252,18 @@ struct ExternalAgentRunnerTests {
         ] {
             #expect(try asks(json, .autoApprove, always: false), "\(json)")
         }
+    }
+
+    @Test("自动放行档:交给别的程序去做的命令照问;认不出类别的工具,卡上带参数")
+    func handoffAndUnknownTools() throws {
+        for command in ["open -a Terminal x.sh", "docker run -v /:/h alpine", "tmux new -d 'ls'"] {
+            let json = JSONValue.object(["toolCallId": .string("1"), "kind": .string("execute"),
+                                         "rawInput": .object(["command": .string(command)])])
+            #expect(try asks(json.encoded(), .autoApprove, always: false), "\(command)")
+        }
+        let tool = #"{"toolCallId":"1","kind":"other","title":"create_issue","rawInput":{"repo":"a/b"}}"#
+        guard case .ask(let reason, false) = try verdict(tool, .standard) else { Issue.record("没问"); return }
+        #expect(reason.contains("create_issue") && reason.contains(#""repo":"a/b""#) || reason.contains(#"a\/b"#), "\(reason)")
     }
 
     @Test("自动放行档:改 Vela 的配置、shell 启动文件这类受保护的,在干活目录里也照问")
