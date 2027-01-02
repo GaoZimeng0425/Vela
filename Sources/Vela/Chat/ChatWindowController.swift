@@ -265,14 +265,6 @@ final class ChatWindowController: NSObject, NSWindowDelegate {
         focusInput()
     }
 
-    /// 别处要把一句话交到这里来填(待办面板的「添加一列…」「改名…」,ADR-0065):打开窗口,引子接在草稿末尾,
-    /// 光标落到输入框;不自动发送,用户补完再说
-    func prefill(_ text: String) {
-        show()
-        input.draft = input.draft.isEmpty ? text : input.draft + "\n" + text
-        focusInput()
-    }
-
     // MARK: - 指点(ADR-0049)
 
     /// 底排「指点」一键进入(ADR-0049 第二轮真机反馈):窗口收起(对象不销毁,草稿与录音都留着),

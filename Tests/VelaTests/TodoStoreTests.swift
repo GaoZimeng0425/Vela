@@ -14,7 +14,7 @@ final class InMemoryTodoStore: TodoStoring, @unchecked Sendable {
     }
 
     func modify(_ change: @Sendable (inout TodoBook) -> Void) throws -> TodoBook {
-        try lock.withLock {
+        lock.withLock {
             change(&book)
             return book
         }
@@ -122,7 +122,7 @@ struct TodoStoreTests {
         try Data(json.utf8).write(to: url, options: .atomic)
         let store = TodoFileStore(url: url)
         let book = store.read()
-        #expect(book.version == 2)
+        #expect(book.version == TodoBook.currentVersion)
         #expect(book.columns.map(\.name) == ["收件箱", "进行中"])
         #expect(book.items.map(\.title) == ["买牛奶", "交房租"])
         let milk = try #require(book.items.first { $0.id == 1 })

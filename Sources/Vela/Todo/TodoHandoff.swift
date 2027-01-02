@@ -99,7 +99,7 @@ final class TodoHandoffCoordinator: Sendable {
                           !book.items[index].isDone else { continue }
                     book.items[index].handoff?.outcome = outcome
                     book.items[index].handoff?.settledAt = ended
-                    if outcome == .completed { book.items[index].completedAt = ended }
+                    if outcome == .completed { book.complete(target.id, at: ended) }
                 }
             }
         } catch {

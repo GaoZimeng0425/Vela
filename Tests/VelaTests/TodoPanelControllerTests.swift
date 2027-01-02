@@ -97,8 +97,7 @@ struct TodoPanelControllerTests {
     }
 
     /// 组一套:临时文件的账、真看板、假面板工厂;开关记在独立的用户默认值里(默认关)
-    private func rig(items: @escaping @Sendable (inout TodoBook) -> Void = { _ in }, open: Bool? = nil,
-                     requestDraft: @escaping @MainActor (String) -> Void = { _ in }) throws -> Rig {
+    private func rig(items: @escaping @Sendable (inout TodoBook) -> Void = { _ in }, open: Bool? = nil) throws -> Rig {
         let suite = TestTempRoot.suiteName("todoPanel")
         let defaults = try #require(UserDefaults(suiteName: suite))
         let url = TestTempRoot.url.appendingPathComponent("todos-panel-\(UUID().uuidString).json")
@@ -116,7 +115,6 @@ struct TodoPanelControllerTests {
             handoffSend: { sent.send($0) },
             settleAfterRestore: { settled.add($0) },
             settings: settings,
-            requestDraft: requestDraft,
             makeWindow: { size in
                 let window = FakeWindow(size: size)
                 windows.value.append(window)
@@ -281,6 +279,17 @@ struct TodoPanelControllerTests {
 
     // MARK: - 「挑日期」的小面板(评审意见 3)与关掉回「今天」(评审建议 4)
 
+    @Test("编辑表单开着时那条被删:保存说明原因,不悄悄丢")
+    func saveAfterRemoval() throws {
+        let rig = try rig(items: { book in book.items = [item(1)] }, open: true)
+        defer { rig.cleanup() }
+        rig.controller.requestEdit(1)
+        guard case .item(let id, let draft) = try #require(rig.controller.sheet) else { return }
+        _ = try rig.store.modify { $0.remove(1, at: Date()) }
+        #expect(rig.controller.save(draft, id: id, opened: draft) != nil)
+        #expect(rig.controller.sheet != nil)
+    }
+
     @Test("关掉再开回「看板」的看法")
     func viewResetsOnClose() throws {
         let rig = try rig(open: true)
@@ -292,12 +301,11 @@ struct TodoPanelControllerTests {
         #expect(rig.controller.view == .board)
     }
 
-    @Test("看板:拖进「已完成」= 勾掉,拖回一列 = 重开并换列;删列后里面的待办在第一列;「添加一列…」「改名…」把引子交出去(ADR-0065)")
+    @Test("看板:拖进「已完成」= 勾掉,拖回一列 = 重开并换列;删列后里面的待办在第一列(ADR-0065)")
     func boardMovesAndColumns() throws {
-        var drafts: [String] = []
         let rig = try rig(items: { book in
             book.items = [item(1), item(2, title: "交房租"), item(3, title: "旧的", done: Date(timeIntervalSince1970: 5))]
-        }, open: true, requestDraft: { drafts.append($0) })
+        }, open: true)
         defer { rig.cleanup() }
         let controller = rig.controller
         let inbox = try #require(controller.boardColumns.first { $0.name == "收件箱" })
@@ -324,10 +332,6 @@ struct TodoPanelControllerTests {
         #expect(rig.store.read().items.first { $0.id == 2 }.flatMap(rig.store.read().column(of:))?.name == "收件箱")
         controller.removeColumn(inboxColumn)
         #expect(rig.store.read().columns.count == 1)
-
-        controller.requestAddColumn()
-        controller.requestRenameColumn(inboxColumn)
-        #expect(drafts == ["给待办面板加一列:", "把待办面板的「收件箱」改名为:"])
     }
 
     @Test("挑日期:选了日子 → 写账 → 关窗;清除到期 → 清账 → 关窗")

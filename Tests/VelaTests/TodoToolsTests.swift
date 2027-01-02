@@ -56,6 +56,21 @@ struct TodoToolsTests {
         #expect(store.read().items[1].due == calendar.date(from: DateComponents(year: 2027, month: 1, day: 5, hour: 9)))
     }
 
+    @Test("标签与重复:记时带上;按标签列;勾掉带重复的说明下一次记成哪条")
+    func tagsAndRepeat() async {
+        let store = InMemoryTodoStore()
+        let tool = tools(store, now: { self.now })
+        _ = await run(tool, MainAgentToolName.todoAdd, ["title": "交周报", "due": "明天", "tags": "#工作,周", "repeat": "每周"])
+        _ = await run(tool, MainAgentToolName.todoAdd, ["title": "买牛奶"])
+        let tagged = await run(tool, MainAgentToolName.todoList, ["tag": "工作"])
+        #expect(tagged.detail.contains("#工作 #周 | 每周重复") && !tagged.detail.contains("买牛奶"))
+        let done = await run(tool, MainAgentToolName.todoUpdate, ["id": "t1"], bools: ["done": true])
+        #expect(done.detail.contains("下一次记成 t3,2027年1月6日到期"))
+        #expect(!(await run(tool, MainAgentToolName.todoUpdate, ["id": "t3", "repeat": "偶尔"]).ok))
+        _ = await run(tool, MainAgentToolName.todoUpdate, ["id": "t3", "repeat": "不重复", "tags": "无"])
+        #expect(store.read().items.last?.repeats == nil && store.read().items.last?.tags == nil)
+    }
+
     @Test("remind_before:要有到期、要是整数分钟;改成 0 是不提前了")
     func remindBefore() async {
         let store = InMemoryTodoStore()

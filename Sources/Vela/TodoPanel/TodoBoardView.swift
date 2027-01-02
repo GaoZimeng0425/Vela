@@ -33,6 +33,12 @@ struct TodoBoardColumn: Identifiable, Equatable {
     }
 
     var isDone: Bool { column == nil }
+
+    /// 松手在高度 `y`:落在哪张卡前面(中线在它下面的第一张,拖着的那张不算);nil = 末尾
+    func card(below y: CGFloat, midYs: [Int: CGFloat], dragged: Int) -> Int? {
+        items.first { $0.id != dragged && (midYs[$0.id] ?? .infinity) > y }?.id
+    }
+
     var name: String { column?.name ?? TodoColumn.doneName }
 
     /// 拖着的卡带的载荷:`todo:` 加编号。带前缀是为了只认自家的卡——别的应用拖来一段恰好是数字的文字,落在列上不算(评审建议 5)
@@ -78,7 +84,7 @@ struct TodoBoardView: View {
         }
     }
 
-    /// 末尾那一竖条:面板不成为键盘焦点、打不了字,点一下把引子填进对话窗口的输入框,名字在那里补(ADR-0065 第 7 条)
+    /// 末尾那一竖条:点一下弹出填名字的表单
     private var addColumn: some View {
         Button { controller.requestAddColumn() } label: {
             VStack(spacing: DesignTokens.Spacing.xs) {
@@ -92,7 +98,7 @@ struct TodoBoardView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("在对话窗口里补一个列名")
+        .help("添加一列")
         .accessibilityLabel("添加一列")
     }
 }
@@ -106,6 +112,9 @@ private struct TodoBoardColumnView: View {
     @State private var isTargeted = false
     /// 删这一列等用户确认
     @State private var isConfirmingRemoval = false
+    /// 每张卡中线的高度(这一列的坐标里),松手时据此算插在谁前面
+    @State private var midYs: [Int: CGFloat] = [:]
+    private nonisolated static let space = "todo-column"
 
     private var canRemove: Bool { controller.book.columns.count > 1 }
 
@@ -120,10 +129,12 @@ private struct TodoBoardColumnView: View {
                 if let user = column.column { moreMenu(user) }
             }
             ScrollView(showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
+                // 不用懒加载:落点要知道每张卡现在摆在哪
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
                     if column.items.isEmpty { emptyText }
                     ForEach(column.items, id: \.id) { item in
                         TodoBoardCard(item: item, controller: controller)
+                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).midY } action: { midYs[item.id] = $0 }
                     }
                     if column.omitted > 0 {
                         Text("还有 \(column.omitted) 条做完的,在「已完成」清单里看")
@@ -134,18 +145,23 @@ private struct TodoBoardColumnView: View {
                 }
             }
             .scrollFade()
+            if let user = column.column {
+                TodoAddButton(title: "添加待办…") { controller.requestAdd(columnID: user.id) }
+            }
         }
         .padding(DesignTokens.Spacing.sm + 2)
         .frame(width: width)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(RoundedRectangle(cornerRadius: DesignTokens.Radius.lg, style: .continuous)
             .fill(isTargeted ? SurfaceColors.fillHover : SurfaceColors.fill))
-        .dropDestination(for: String.self) { payloads, _ in
+        .coordinateSpace(.named(Self.space))
+        .dropDestination(for: String.self) { payloads, location in
             guard let id = payloads.first.flatMap(TodoBoardColumn.itemID(from:)) else { return false }
+            let before = column.card(below: location.y, midYs: midYs, dragged: id)
             // 晚 0.35 秒再换位:盖过拖拽影像淡出的那一段(见文件头)
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(0.35))
-                controller.move(id, to: column)
+                controller.drop(id, to: column, before: before)
             }
             return true
         } isTargeted: { isTargeted = $0 }
@@ -155,6 +171,10 @@ private struct TodoBoardColumnView: View {
     private func moreMenu(_ user: TodoColumn) -> some View {
         MoreMenu(label: "\(user.name) 的更多操作") {
             Button("改名…") { controller.requestRenameColumn(user) }
+            Picker("排序", selection: Binding(get: { user.sort ?? .due }, set: { controller.setSort($0, column: user) })) {
+                ForEach(TodoSort.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.menu)
             Divider()
             Button("删除这一列…", role: .destructive) { isConfirmingRemoval = true }
                 .disabled(!canRemove)
