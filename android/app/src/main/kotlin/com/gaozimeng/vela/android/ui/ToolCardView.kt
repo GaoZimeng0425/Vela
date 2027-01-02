@@ -11,7 +11,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,8 +41,8 @@ internal fun ToolCardView(
     modifier: Modifier = Modifier,
 ) {
     var showsAll by rememberSaveable { mutableStateOf(false) }
-    // 刚点过的先变灰,不等 Mac 那边回来:连点两下只说一句
-    var tapped by remember { mutableStateOf(emptySet<String>()) }
+    // 刚点过的先变灰,不等 Mac 那边回来:连点两下、滚出屏幕再滚回来都只说一句
+    var tapped by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val folded = !showsAll && card.rowsCount > FOLDED_ROWS
     GlassCard(modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.sm.dp)) {

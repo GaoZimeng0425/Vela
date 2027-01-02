@@ -157,7 +157,7 @@ private fun DockedQuestion(
     now: Long,
 ) {
     var answering by remember { mutableStateOf(false) }
-    if (typing && !answering && asking.state.pending != null) {
+    if (typing && !answering && !asking.sending && asking.state.pending != null) {
         val focus = LocalFocusManager.current
         val keyboard = LocalSoftwareKeyboardController.current
         val putKeyboardAway = {
