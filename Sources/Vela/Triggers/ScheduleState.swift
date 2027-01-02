@@ -52,8 +52,9 @@ final class ScheduleState {
 
     /// 按当前配置对一遍:新的、时间表改了的记「第一次见到 = now」,去掉的删掉。暂停的也删(继续时从那一刻起算,
     /// 不补暂停期间的点);处理过的一次性项例外,留着记录,免得再响一次
-    func sync(_ schedules: [ScheduleTrigger], now: Date) {
-        var next: [String: Entry] = [:]
+    /// `keepingUnlisted`:清单还不算数(配置没读进来),不在清单里的记录留着
+    func sync(_ schedules: [ScheduleTrigger], now: Date, keepingUnlisted: Bool = false) {
+        var next: [String: Entry] = keepingUnlisted ? entries : [:]
         for item in schedules {
             let fingerprint = item.spec.fingerprint
             let old = entries[item.name].flatMap { $0.spec == fingerprint ? $0 : nil }

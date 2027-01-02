@@ -27,7 +27,9 @@ enum TaskBoardStartup {
     static func run(hub: EventHub, board: TaskLedger, onProblem: @escaping EventHub.ProblemHandler) async -> Outcome {
         let store = await hub.store
         var reissued: [String] = []
-        if let store {
+        // 路由表停用(空表)时不补:补了没有收件人,同一个编号又被去重,卡会永远停在进行中。留到表好了的那次启动
+        let isRouting = await !hub.routes.routes.isEmpty
+        if let store, isRouting {
             do {
                 // 接在原来那条派活后面(和干活 Agent 自己交回结果一样),不另起一条链:主 Agent 被它叫醒后重派的任务,
                 // 根事件还是原来那句话或那个定时,来源照旧认得(ADR-0025 第 5 节)
