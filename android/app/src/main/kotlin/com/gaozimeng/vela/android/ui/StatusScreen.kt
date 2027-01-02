@@ -80,12 +80,12 @@ fun StatusScreen(
                     DeviceActions(state, onConnect, onDisconnect, onRetry, onScanAgain)
                 }
             }
-            ActionCard("换一台 Mac", "扫另一台 Mac「手机」页的二维码。手机上存着的对话、没发出去的话会删掉") {
-                CapsuleButton(text = "扫码换一台", onClick = onScanAgain, icon = MaterialSymbols.QrCodeScanner)
+            ActionCard("换一台 Mac", "扫另一台 Mac「手机」页的二维码。手机上存着的对话、没发出去的话会删除") {
+                CapsuleButton(text = "扫码换一台…", onClick = onScanAgain, icon = MaterialSymbols.QrCodeScanner)
             }
             ActionCard(
                 "解除配对",
-                "删掉手机上的配对、存着的对话和没发出去的话。" +
+                "删除手机上的配对、存着的对话和没发出去的话。" +
                     "要让 Mac 也不认这台手机,在 Mac 的「手机」页换令牌",
             ) {
                 UnpairButton(onUnpair)
@@ -129,7 +129,7 @@ private fun DeviceActions(
 
         is LinkState.TokenRejected ->
             CapsuleButton(
-                text = "重新扫码",
+                text = "重新扫码…",
                 onClick = onScanAgain,
                 icon = MaterialSymbols.QrCodeScanner,
                 background = VelaColors.fillEmphasis,
@@ -171,7 +171,7 @@ private fun UnpairButton(onUnpair: () -> Unit) {
         }
     }
     CapsuleButton(
-        text = if (armed) "真的解除" else "解除配对",
+        text = if (armed) "真的解除" else "解除配对…",
         onClick = { if (armed) onUnpair() else armed = true },
         icon = MaterialSymbols.LinkOff,
         tint = VelaColors.red,

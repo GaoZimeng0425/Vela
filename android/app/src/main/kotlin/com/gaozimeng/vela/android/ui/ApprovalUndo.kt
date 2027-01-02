@@ -19,7 +19,7 @@ import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
 
-/** 点了允许之后卡收成的那一行:「已允许 · 撤回」;发出去以后撤回收掉,等 Mac 的结局 */
+/** 点了允许之后卡收成的那一行:「已允许 · 撤销」;发出去以后撤销收掉,等 Mac 的结局 */
 @Composable
 internal fun ApprovalHeldCard(
     hold: ApprovalHold,
@@ -42,7 +42,7 @@ internal fun ApprovalHeldCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (!hold.sending) CapsuleButton(text = "撤回", onClick = hold.undo)
+            if (!hold.sending) CapsuleButton(text = "撤销", onClick = hold.undo)
         }
     }
 }

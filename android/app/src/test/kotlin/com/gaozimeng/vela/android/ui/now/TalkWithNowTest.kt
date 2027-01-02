@@ -174,7 +174,7 @@ class TalkWithNowTest {
         compose.onNodeWithTag("composer-field").performTextInput("主框里的半句")
         compose.runOnUiThread { app.model.openTask("a") }
         compose.waitForIdle()
-        compose.onNodeWithText("捎句话").performClick()
+        compose.onNodeWithText("捎句话…").performClick()
         compose.onNodeWithText("主框里的半句").assertDoesNotExist()
         compose.onNodeWithTag("note-field").performTextInput("捎话里的半句")
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
@@ -209,7 +209,7 @@ class TalkWithNowTest {
         compose.waitForIdle()
         holdAndSay("说到一半")
 
-        compose.onNodeWithText("撤回").performTouchInput {
+        compose.onNodeWithText("撤销").performTouchInput {
             down(1, center)
             up(1)
         }

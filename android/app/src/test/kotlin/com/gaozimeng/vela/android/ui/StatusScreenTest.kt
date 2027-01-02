@@ -49,7 +49,7 @@ class StatusScreenTest {
     fun unpairingTakesTwoTaps() {
         show(connected)
         // 「解除配对」是卡的标题也是按钮的字:按钮是后一个
-        val button = { compose.onAllNodesWithTextLast("解除配对") }
+        val button = { compose.onAllNodesWithTextLast("解除配对…") }
 
         button().performScrollTo().performClick()
         compose.onNodeWithText("真的解除").assertIsDisplayed()
@@ -97,13 +97,15 @@ class StatusScreenTest {
     @Test
     fun anUnsentLineCanBeResentOrDiscarded() {
         compose.setContent {
-            PendingBubble(PendingSend("req-1", "你好", state = SendState.Unsure), { done += "重发 $it" }, { done += "删掉 $it" })
+            PendingBubble(PendingSend("req-1", "你好", state = SendState.Unsure), { done += "重发 $it" }, { done += "删除 $it" })
         }
 
-        compose.onNodeWithText("不确定送到没有,点一下再发一次").performClick()
-        compose.onNodeWithText("删掉").performClick()
+        compose.onNodeWithText("重发").performClick()
+        compose.onNodeWithText("删除…").performClick()
+        compose.mainClock.advanceTimeBy(SETTLE_MS * 2)
+        compose.onNodeWithText(DISCARD_FOR_REAL).performClick()
 
-        assertEquals(listOf("重发 req-1", "删掉 req-1"), done)
+        assertEquals(listOf("重发 req-1", "删除 req-1"), done)
     }
 
     private fun androidx.compose.ui.test.junit4.ComposeTestRule.onAllNodesWithTextLast(text: String) =

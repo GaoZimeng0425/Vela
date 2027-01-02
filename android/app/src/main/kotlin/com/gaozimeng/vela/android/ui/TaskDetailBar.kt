@@ -58,7 +58,7 @@ internal fun noteMessage(
 }
 
 /**
- * 详情页底下:「停下」(点两下)与「捎句话」。点「捎句话」就地换成一行输入框,发出走对话页那条发话与排队
+ * 详情页底下:「停止…」(点两下)与「捎句话…」。点「捎句话…」就地换成一行输入框,发出走对话页那条发话与排队
  * ([onNote]),发完说一声。[online] 与 [disconnected](用户点了「断开」)只决定那一声怎么说。[onTop] 为假时返回键不归它。
  */
 @Composable
@@ -118,11 +118,11 @@ internal fun TaskDetailBar(
             } else {
                 if (stop != null) {
                     StopTwice(step = rememberTwoStep(), enabled = !stopping, onStop = stop, icon = MaterialSymbols.StopCircle) { press ->
-                        CapsuleButton(text = "停下", onClick = press, enabled = !stopping, icon = MaterialSymbols.StopCircle)
+                        CapsuleButton(text = "停止…", onClick = press, enabled = !stopping, icon = MaterialSymbols.StopCircle)
                     }
                 }
                 if (onNote != null) {
-                    CapsuleButton(text = "捎句话", onClick = { writing = true }, wide = true, modifier = Modifier.weight(1f))
+                    CapsuleButton(text = "捎句话…", onClick = { writing = true }, wide = true, modifier = Modifier.weight(1f))
                 }
             }
         }

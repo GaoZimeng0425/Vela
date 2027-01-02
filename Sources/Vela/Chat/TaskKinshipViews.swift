@@ -18,7 +18,7 @@ struct TaskWaitingLine: View {
     }
 }
 
-/// 自己结束了、派出去的还有没做完的:一句话加「停掉这 N 件」。一行放不下时按钮换到下一行,按钮上的字不截
+/// 自己结束了、派出去的还有没做完的:一句话加「停止这 N 件」。一行放不下时按钮换到下一行,按钮上的字不截
 struct TaskLeftoverLine: View {
     let kinship: TaskKinship
     /// 没接停止时只写那句话

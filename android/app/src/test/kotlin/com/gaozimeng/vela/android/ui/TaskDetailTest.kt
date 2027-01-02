@@ -70,7 +70,7 @@ class TaskDetailTest {
     @Test
     fun aNoteGoesToTheMainAgentNamingTheTaskAndSaysSo() {
         show()
-        compose.onNodeWithText("捎句话").performClick()
+        compose.onNodeWithText("捎句话…").performClick()
         compose.onNodeWithTag("note-field").performTextInput("  照片别动  ")
         compose.onNodeWithText("发出").performClick()
         assertEquals(listOf("捎句话:照片别动\n给任务「整理下载目录。按月分开」"), notes)
@@ -81,7 +81,7 @@ class TaskDetailTest {
     @Test
     fun offlineItSaysTheNoteIsQueued() {
         show(online = false)
-        compose.onNodeWithText("捎句话").performClick()
+        compose.onNodeWithText("捎句话…").performClick()
         compose.onNodeWithTag("note-field").performTextInput("照片别动")
         compose.onNodeWithText("发出").performClick()
         compose.onNodeWithText("连不上,先排着,连上就发").assertExists()
@@ -104,7 +104,7 @@ class TaskDetailTest {
     @Test
     fun disconnectedItSaysToConnectFirst() {
         show(online = false, disconnected = true)
-        compose.onNodeWithText("捎句话").performClick()
+        compose.onNodeWithText("捎句话…").performClick()
         compose.onNodeWithTag("note-field").performTextInput("照片别动")
         compose.onNodeWithText("发出").performClick()
         compose.onNodeWithText("已断开,点「连上」后发").assertExists()
@@ -119,7 +119,7 @@ class TaskDetailTest {
     @Test
     fun nothingTypedSendsNothing() {
         show()
-        compose.onNodeWithText("捎句话").performClick()
+        compose.onNodeWithText("捎句话…").performClick()
         compose.onNodeWithText("发出").performClick()
         assertEquals(emptyList<String>(), notes)
     }
@@ -128,7 +128,7 @@ class TaskDetailTest {
     fun aFinishedTaskShowsTheResultAndHasNothingToStop() {
         show(card = card("d", TaskColumn.TASK_COLUMN_COMPLETED, "完成", "订会议室", "desktop", conclusion = "订到了 14:00"))
         compose.onNodeWithText("订到了 14:00").assertExists()
-        compose.onNodeWithText("停下").assertDoesNotExist()
-        compose.onNodeWithText("捎句话").assertExists()
+        compose.onNodeWithText("停止…").assertDoesNotExist()
+        compose.onNodeWithText("捎句话…").assertExists()
     }
 }

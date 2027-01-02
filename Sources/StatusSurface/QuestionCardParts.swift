@@ -146,7 +146,7 @@ public struct QuestionCardButtons: View {
                 .buttonStyle(GateBlockButton(fill: SurfaceColors.fillHover, size: size))
                 .help("不答这个问题,让 Vela 按它自己的判断往下做")
             if card.multiple {
-                Button("确定") { card.submit() }
+                Button("提交") { card.submit() }
                     .buttonStyle(GateBlockButton(fill: SurfaceColors.greenTint, size: size))
                     .disabled(!card.canSubmit)
             }
