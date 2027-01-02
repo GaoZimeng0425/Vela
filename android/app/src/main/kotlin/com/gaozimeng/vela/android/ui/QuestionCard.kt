@@ -32,7 +32,7 @@ import kotlinx.coroutines.delay
 
 /**
  * 问卡(ADR-0070 第 11 条,样子照放行卡、内容照 Mac 的问卡):徽标、小标题与剩余时间一行,问的话、说明、
- * 选项行、自己写的一行,底下「跳过」(多选时加「确定」)。出的位置与放行卡同一处,有放行在等时先出放行。
+ * 选项行、自己写的一行,底下「跳过」(多选时加「提交」)。出的位置与放行卡同一处,有放行在等时先出放行。
  * 一张结束时原处换成 Mac 给的那句结局。只有这张卡上的东西算回答。
  */
 @Composable
@@ -158,7 +158,7 @@ private fun QuestionHead(
     }
 }
 
-/** 「跳过」占满一行;多选时右边多一个「确定」(选了或写了才点得了),两个等宽 */
+/** 「跳过」占满一行;多选时右边多一个「提交」(选了或写了才点得了),两个等宽 */
 @Composable
 private fun QuestionButtons(
     multiple: Boolean,
@@ -171,7 +171,7 @@ private fun QuestionButtons(
         CapsuleButton(text = "跳过", onClick = onSkip, modifier = Modifier.weight(1f), enabled = enabled, wide = true)
         if (multiple) {
             CapsuleButton(
-                text = "确定",
+                text = "提交",
                 onClick = onSubmit,
                 modifier = Modifier.weight(1f),
                 background = VelaColors.greenTint,

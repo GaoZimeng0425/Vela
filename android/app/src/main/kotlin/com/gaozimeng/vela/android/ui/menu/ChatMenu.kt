@@ -63,7 +63,7 @@ fun ChatMenuButton(
 ) {
     val open = remember { MutableTransitionState(initiallyOpen) }
     Box(modifier) {
-        IconAction(icon = MaterialSymbols.MoreHoriz, contentDescription = "菜单", onClick = { open.targetState = true })
+        IconAction(icon = MaterialSymbols.MoreHoriz, contentDescription = "打开菜单", onClick = { open.targetState = true })
         if (open.currentState || open.targetState) {
             val shown by rememberTransition(open, label = "chatMenu").animateFloat({ velaSpatial() }, label = "shown") { if (it) 1f else 0f }
             Popup(
@@ -132,7 +132,7 @@ internal fun ChatMenuPanel(
                 .background(VelaColors.glassEdge),
         )
         MenuRow(
-            title = if (startOver.armed) "真的重新开始" else "重新开始对话",
+            title = if (startOver.armed) "真的重新开始" else "重新开始对话…",
             detail = if (startOver.armed) "再点一下" else "现在这段收进「会话」",
             dangerous = startOver.armed,
             onClick = {

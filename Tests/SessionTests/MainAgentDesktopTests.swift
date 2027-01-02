@@ -70,10 +70,11 @@ struct MainAgentDesktopTests {
     }
 
     private func rig(_ model: any LanguageModel, permissions: PermissionState? = nil,
-                     profile: AgentProfile = .main, context: ContextState? = nil, sensors: (any Sensing)? = nil) -> Rig {
+                     profile: AgentProfile = .main, context: ContextState? = nil, sensors: (any Sensing)? = nil,
+                     occupancy: ScreenOccupancy = ScreenOccupancy(),
+                     driving: Set<String> = ["click", "type_text"]) -> Rig {
         let tools = Tools()
         let sensor = CountingSensor()
-        let occupancy = ScreenOccupancy()
         tools.occupancy = occupancy
         let scripts = Scripts()
         let approvals = TaskCardApprover()
@@ -81,7 +82,7 @@ struct MainAgentDesktopTests {
             profile: profile, model: model, tools: tools, status: Panel(), sessions: AgentSessions(), modelName: "m", feed: ChatFeed(),
             approvals: approvals, permissions: permissions,
             desktop: DesktopAccess(sensors: sensors ?? sensor, context: context,
-                                   drivesScreen: { ["click", "type_text"].contains($0.name) }, occupancy: occupancy),
+                                   drivesScreen: { driving.contains($0.name) }, occupancy: occupancy),
             backgroundScripts: { scripts })
         return Rig(main: main, tools: tools, sensor: sensor, occupancy: occupancy, scripts: scripts, approvals: approvals)
     }
@@ -184,6 +185,40 @@ struct MainAgentDesktopTests {
         let refusal = results(model.requests[1]).first ?? ""
         #expect(refusal.contains("任务 t-1(desktop:整理桌面)") && refusal.contains("dispatch_task") && refusal.contains("等它的结果"))
         #expect(r.occupancy.holder?.id == "t-1") // 别人的占用不归它放
+    }
+
+    private final class Flag: @unchecked Sendable {
+        private let mutex = NSLock()
+        private var value = false
+        var isOn: Bool { mutex.withLock { value } }
+        func turnOn() { mutex.withLock { value = true } }
+    }
+
+    @Test("锁屏:动屏幕的调用不执行、不采屏,并说明派出去等解锁;不动屏幕的照做")
+    func lockedScreen() async {
+        let model = ControlledModel([ControlledModel.call("click", id: "c1"), ControlledModel.call("list_apps", id: "c2"),
+                                     ControlledModel.say("好")])
+        let r = rig(model, occupancy: ScreenOccupancy(isLocked: { true }))
+        r.main.receive(typed(1))
+        await settle(r.main)
+        #expect(r.tools.executed == ["list_apps"])
+        #expect(r.sensor.observed == 0)
+        let refusal = results(model.requests[1]).first ?? ""
+        #expect(refusal.contains("屏幕锁着") && refusal.contains("dispatch_task"))
+    }
+
+    @Test("放行卡答得晚:点允许时屏幕已经锁了,不执行")
+    func lockedWhileApproving() async {
+        let flag = Flag()
+        // 借一条要放行的命令当「动屏幕」的调用
+        let r = rig(gitStatus(), permissions: PermissionState(mode: .standard),
+                    occupancy: ScreenOccupancy(isLocked: { flag.isOn }), driving: ["run_script"])
+        r.main.receive(typed(1))
+        await TestWaits.untilOnMain { !r.approvals.pending.isEmpty }
+        flag.turnOn()
+        answerApproval(r.approvals, taskID: "main", approved: true)
+        await settle(r.main)
+        #expect(r.tools.executed.isEmpty)
     }
 
     @Test("动过屏幕的轮被停掉:屏幕放开,后台命令终止")
@@ -296,7 +331,7 @@ struct MainAgentDesktopTests {
         await settle(r.main)
         #expect(r.tools.executed.isEmpty)
         #expect(r.sensor.observed == 0)
-        #expect(model.requests[0].tools.map(\.name) == ["list_apps", "dispatch_task"])
+        #expect(model.requests[0].tools.map(\.name) == ["list_apps", "run_script", "dispatch_task"])
         #expect(results(model.requests[1]).first?.contains("只读规划档") == true)
     }
 

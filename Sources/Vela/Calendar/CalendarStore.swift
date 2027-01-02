@@ -1,3 +1,4 @@
+import AgentCore
 import EventKit
 import Foundation
 
@@ -24,6 +25,33 @@ struct CalendarEvent: Equatable, Identifiable, Sendable {
     let recurring: Bool
     /// 有参会人:改、取消会给别人发邀请或取消信
     let hasAttendees: Bool
+    /// 这条日程记着的时区;全天的、跟着本机走的为 nil
+    var timeZone: TimeZone?
+}
+
+/// 日程的编号:系统编号,重复日程里的某一次再带上它原定的时刻(整串的各次在系统里是同一个编号)
+struct EventReference: Equatable, Sendable {
+    let identifier: String
+    let occurrence: Date?
+
+    init(identifier: String, occurrence: Date?) {
+        self.identifier = identifier
+        self.occurrence = occurrence
+    }
+
+    init(_ text: String) {
+        if let marker = text.range(of: CalendarWriteRule.occurrenceMarker, options: .backwards),
+           let seconds = Int(text[marker.upperBound...]) {
+            self.init(identifier: String(text[..<marker.lowerBound]), occurrence: Date(timeIntervalSince1970: TimeInterval(seconds)))
+        } else {
+            self.init(identifier: text, occurrence: nil)
+        }
+    }
+
+    var text: String {
+        guard let occurrence else { return identifier }
+        return identifier + CalendarWriteRule.occurrenceMarker + String(Int(occurrence.timeIntervalSince1970))
+    }
 }
 
 /// 要建一条、或把一条改成什么样
@@ -36,6 +64,8 @@ struct EventDraft: Equatable, Sendable {
     var notes: String?
     /// 放进哪个日历;nil 是系统默认的那个
     var calendarID: String?
+    /// 要记成哪个时区;nil 是不动它(新建的就是本机的)
+    var timeZone: TimeZone?
 }
 
 /// 系统让不让 Vela 读日历。「家长控制」「只许写」这些读不到的都算没给(`denied`)
@@ -52,7 +82,7 @@ enum CalendarStoreProblem: Error, Equatable {
     case readOnly
     /// 没有这条日程(删了,或不在这几个日历里)
     case notFound
-    /// 重复的日程第一版不改、不取消
+    /// 重复的日程只能改、取消指明了的那一次
     case recurring
     /// 有参会人:改、取消会给别人发信
     case hasAttendees
@@ -64,6 +94,10 @@ enum CalendarStoreProblem: Error, Equatable {
     case unknownTime(String)
     /// 第一版不建、不改跨天的
     case crossDay
+    /// 时区名认不出
+    case unknownTimeZone(String)
+    /// 全天日程给了时区
+    case allDayTimeZone
     /// 改的时候一个字段都没给
     case nothingToChange
 
@@ -72,14 +106,17 @@ enum CalendarStoreProblem: Error, Equatable {
         case .denied: "系统没让 Vela 读日历"
         case .readOnly: "那个日历是只读的"
         case .notFound: "没有这条日程"
-        case .recurring: "这是一串重复的日程,现在只支持不重复的;要改请在日历应用里改"
+        case .recurring:
+            "这是一串重复的日程,只能改、取消其中某一次:先用 calendar_events 看那一天,用那一行末尾的完整编号;改整串请在日历应用里改"
+        case .unknownTimeZone(let written): "时区「\(written)」认不出:写 IANA 名字,如 America/New_York、Asia/Tokyo"
+        case .allDayTimeZone: "全天日程不分时区:要指定时区得给时刻"
         case .hasAttendees: "这条日程有参会人,改了或取消会给别人发信;请在日历应用里自己改"
         case .badRange: "结束要比开始晚"
         case .missing(let key): "缺 \(key)"
         case .unknownTime(let written):
             "时刻「\(written)」认不出:可以说今天、明天、明天 14:00、周X(如「周四」)、下周X、N 天后、N 分钟后、1月10日,或 2027-01-05 09:00"
         case .crossDay: "日程不能跨天:请拆成几条,或在日历应用里建"
-        case .nothingToChange: "没有要改的:给 title、start、end、location、notes 里要改的那些"
+        case .nothingToChange: "没有要改的:给 title、start、end、timezone、location、notes 里要改的那些"
         }
     }
 }
@@ -92,7 +129,7 @@ protocol CalendarStoring: Sendable {
     func calendars() async throws -> [CalendarList]
     /// `from` 到 `to` 之间的日程,按开始时刻排;`calendarIDs` 空的是全部
     func events(from: Date, to: Date, calendarIDs: [String]) async throws -> [CalendarEvent]
-    /// 按编号取一条(改、取消之前看一眼);没有 nil
+    /// 按编号(`EventReference`)取一条(改、取消之前看一眼);没有 nil
     func event(id: String) async throws -> CalendarEvent?
     func add(_ draft: EventDraft) async throws -> CalendarEvent
     func update(id: String, to draft: EventDraft) async throws -> CalendarEvent
@@ -159,7 +196,7 @@ final class EventKitCalendarStore: CalendarStoring, @unchecked Sendable {
     func event(id: String) async throws -> CalendarEvent? {
         try await run { store in
             try Self.checkAuthorized()
-            return store.event(withIdentifier: id).map(Self.view)
+            return Self.locate(id, in: store).map(Self.view)
         }
     }
 
@@ -181,8 +218,8 @@ final class EventKitCalendarStore: CalendarStoring, @unchecked Sendable {
     func update(id: String, to draft: EventDraft) async throws -> CalendarEvent {
         try await run { store in
             try Self.checkAuthorized()
-            guard let event = store.event(withIdentifier: id) else { throw CalendarStoreProblem.notFound }
-            try Self.checkEditable(event)
+            guard let event = Self.locate(id, in: store) else { throw CalendarStoreProblem.notFound }
+            try Self.checkEditable(event, as: id)
             Self.apply(draft, to: event)
             try store.save(event, span: .thisEvent, commit: true)
             return Self.view(event)
@@ -192,8 +229,8 @@ final class EventKitCalendarStore: CalendarStoring, @unchecked Sendable {
     func cancel(id: String) async throws {
         try await run { store in
             try Self.checkAuthorized()
-            guard let event = store.event(withIdentifier: id) else { throw CalendarStoreProblem.notFound }
-            try Self.checkEditable(event)
+            guard let event = Self.locate(id, in: store) else { throw CalendarStoreProblem.notFound }
+            try Self.checkEditable(event, as: id)
             try store.remove(event, span: .thisEvent, commit: true)
         }
     }
@@ -213,9 +250,22 @@ final class EventKitCalendarStore: CalendarStoring, @unchecked Sendable {
         guard reading(EKEventStore.authorizationStatus(for: .event)) == .authorized else { throw CalendarStoreProblem.denied }
     }
 
-    /// 改、取消之前:重复的一串与有参会人的不碰(前者只动这一次要另走一套,后者会给别人发信)
-    private static func checkEditable(_ event: EKEvent) throws {
-        if event.hasRecurrenceRules { throw CalendarStoreProblem.recurring }
+    /// 重复的某一次:系统按编号取只给得出第一次,要在原定时刻前后各一年里找(挪走过的那一次,开始时刻可能离原定的很远)
+    private static func locate(_ id: String, in store: EKEventStore) -> EKEvent? {
+        let reference = EventReference(id)
+        guard let occurrence = reference.occurrence else { return store.event(withIdentifier: reference.identifier) }
+        let year: TimeInterval = 366 * 86400
+        let window = store.predicateForEvents(withStart: occurrence - year, end: occurrence + year, calendars: nil)
+        return store.events(matching: window).first {
+            $0.eventIdentifier == reference.identifier && abs($0.occurrenceDate.timeIntervalSince(occurrence)) < 1
+        }
+    }
+
+    private static func isSeries(_ event: EKEvent) -> Bool { event.hasRecurrenceRules || event.isDetached }
+
+    /// 改、取消之前:重复的没指明哪一次不碰(写的时候一律只动这一次,`.thisEvent`);有参会人的会给别人发信,不碰
+    private static func checkEditable(_ event: EKEvent, as id: String) throws {
+        if isSeries(event), EventReference(id).occurrence == nil { throw CalendarStoreProblem.recurring }
         if !(event.attendees ?? []).isEmpty { throw CalendarStoreProblem.hasAttendees }
     }
 
@@ -226,18 +276,30 @@ final class EventKitCalendarStore: CalendarStoring, @unchecked Sendable {
     }
 
     private static func apply(_ draft: EventDraft, to event: EKEvent) {
+        let wasAllDay = event.isAllDay
         event.title = draft.title
-        event.startDate = draft.start
-        event.endDate = draft.end
         event.isAllDay = draft.allDay
+        event.startDate = draft.start
+        // 系统的全天日程结束含当天:写最后一天的末尾,不写第二天 0 点
+        event.endDate = draft.allDay ? draft.end.addingTimeInterval(-1) : draft.end
+        if !draft.allDay {
+            if let zone = draft.timeZone {
+                event.timeZone = zone
+            } else if wasAllDay {
+                event.timeZone = .current
+            }
+        }
         event.location = draft.location
         event.notes = draft.notes
     }
 
     private static func view(_ event: EKEvent) -> CalendarEvent {
-        CalendarEvent(id: event.eventIdentifier, title: event.title ?? "", start: event.startDate, end: event.endDate,
-                      allDay: event.isAllDay, location: event.location, notes: event.notes,
-                      calendarID: event.calendar?.calendarIdentifier, calendarTitle: event.calendar?.title,
-                      recurring: event.hasRecurrenceRules, hasAttendees: !(event.attendees ?? []).isEmpty)
+        let series = isSeries(event)
+        let reference = EventReference(identifier: event.eventIdentifier, occurrence: series ? event.occurrenceDate : nil)
+        return CalendarEvent(id: reference.text, title: event.title ?? "", start: event.startDate, end: event.endDate,
+                             allDay: event.isAllDay, location: event.location, notes: event.notes,
+                             calendarID: event.calendar?.calendarIdentifier, calendarTitle: event.calendar?.title,
+                             recurring: series, hasAttendees: !(event.attendees ?? []).isEmpty,
+                             timeZone: event.isAllDay ? nil : event.timeZone)
     }
 }

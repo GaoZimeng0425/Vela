@@ -30,6 +30,8 @@ final class MainAgentTools: ToolExecuting {
     /// 派出后自查(评审建议 6):任务极快结束时卡在交接记上之前就已结束,协调器没赶上,补一次收尾
     /// (组装根接交接协调器的 `settleAfterRestore(itemID:)`;nil = 不自查,测试)
     var settleHandoffAfterDispatch: (@MainActor (Int) -> Void)?
+    /// 派活回执里按种类补的一句(锁屏时排队,ADR-0073);没接时不补
+    var dispatchNote: (@MainActor (String) -> String?)?
     /// 记忆与干活 Agent 的会话记录;nil = 没接记忆(翻记录只查看板与会话记录原文,改不了长期记忆)
     let memory: MemoryAccess?
     /// 这一轮读进账的用户的话(改长期记忆要有它、定出处)。主 Agent 建好后由组装根接上
@@ -191,6 +193,7 @@ final class MainAgentTools: ToolExecuting {
         }
         dispatchedKinds[taskID] = kind
         var note = "结果回来会作为「任务结果」输入叫醒你,不必等。"
+        if let extra = dispatchNote?(kind) { note += "\n" + extra }
         if let number = todoNumber {
             do {
                 let time = Date()
@@ -342,7 +345,7 @@ struct InFlightTasksContext: RuntimeContextProviding {
 }
 
 /// 在途任务表后面再带一句权限档(ADR-0025):主 Agent 要知道现在的档——
-/// 只读规划时别动手、也别派执行类的活(做不了),先跟用户说清楚、出方案;自动放行时不必让用户「准备确认」。
+/// 只读规划时别动手、也别派要动手的活(做不了),先跟用户说清楚、出方案;自动放行时不必让用户「准备确认」。
 /// 标准档什么都不带(请求尾部与以前逐字相同);每次请求现画,切档下一步就生效
 struct PermissionAwareContext: RuntimeContextProviding {
     let base: any RuntimeContextProviding
@@ -362,8 +365,9 @@ struct PermissionAwareContext: RuntimeContextProviding {
         case .autoApprove:
             "权限档是「自动放行」:高危动作(发送、删除、付款、改系统、改 Vela 自己的配置、往外传……)仍会问用户,其余直接做。"
         case .readOnly:
-            "权限档是「只读规划」:现在只能看、不能动手——点击、打字、按键、跑脚本、跑快捷指令、退出应用都做不了,"
-                + "你和干活 Agent 手里都只有看屏幕、查控件、查应用、打开应用、搜索和读网页。要动手的事不要做、也不要派执行类的活;直接告诉用户现在是只读规划,"
+            "权限档是「只读规划」:现在只能看、不能动手——点击、打字、按键、跑快捷指令、退出应用都做不了,"
+                + "你和干活 Agent 手里都只有看屏幕、查控件、查应用、打开应用、搜索和读网页;run_script 只能跑看东西的命令(看文件、查状态),"
+                + "跑脚本与代码、写文件、推送、删除、发请求、指挥别的应用都会被拦。要动手的事不要做、也不要派这样的活;直接告诉用户现在是只读规划,"
                 + "可以先出方案。用户要动手,请他把对话窗口的权限档切回「标准」或「自动放行」。"
         }
     }

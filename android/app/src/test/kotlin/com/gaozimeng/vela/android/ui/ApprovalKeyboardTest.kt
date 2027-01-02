@@ -110,7 +110,7 @@ class ApprovalKeyboardTest {
         show()
         compose.runOnUiThread { app.model.openTask("a") }
         settle()
-        compose.onNodeWithText("捎句话").performClick()
+        compose.onNodeWithText("捎句话…").performClick()
         compose.onNodeWithTag("note-field").performTextInput("捎话里的半句")
         keyboard(visible = true)
         ask(task = "别的任务")
@@ -127,7 +127,7 @@ class ApprovalKeyboardTest {
         show()
         compose.runOnUiThread { app.model.openTask("a") }
         settle()
-        compose.onNodeWithText("捎句话").performClick()
+        compose.onNodeWithText("捎句话…").performClick()
         compose.onNodeWithTag("note-field").performTextInput("捎话里的半句")
         keyboard(visible = true)
         val send = bounds("发出").center

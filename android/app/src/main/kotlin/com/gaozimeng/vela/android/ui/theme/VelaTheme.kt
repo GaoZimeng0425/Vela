@@ -176,21 +176,14 @@ val Hairline: Dp = 1.dp
 /** 卡顶受光那一条线两头各让开的距离:与 Mac 的 GlassStyle.highlightInset 同值,两处手抄互认 */
 val HighlightInset: Dp = 10.dp
 
-/**
- * 浮在内容上的层(对话页的顶栏、输入条)身后真模糊的半径(API 31+ 才生效):
- * DESIGN.md 没给手机的模糊半径档,参照 Mac 的 `.ultraThinMaterial` 的观感取 20dp 一档;
- * 真机看过再调(截图基线是 Robolectric 画的,画不出 RenderEffect 的真实效果)。
- */
-val GlassBlurRadius: Dp = 20.dp
+/** 浮在内容上的层(对话页的顶栏、输入条、放行卡)身后模糊的半径;三个手机端同一个数 */
+val GlassBlurRadius: Dp = 24.dp
 
-/**
- * 浮层外沿的那一小段渐变:浮层自己的身后是实的(有模糊的系统上是模糊上再压一层),
- * 只在朝着消息的那一边留这么高的过渡,内容在这一段里没进去。取间距刻度最大的一档。
- */
-val ScrimFade: Dp = DesignTokens.Spacing.xxl.dp
+/** 顶栏朝着消息的下沿多出这么高的一段,模糊与底色在这里渐渐没掉;字不压在这一段上 */
+val ScrimFade: Dp = DesignTokens.Spacing.lg.dp
 
-/** 有模糊的系统上,糊开的内容上面再压多实的一层底色:糊开的字仍有明暗,不压的话标题与占位字读着费劲 */
-const val SCRIM_VEIL_ALPHA = 0.96f
+/** 糊开的内容上面压多实的一层底色(再叠一层 fill) */
+const val SCRIM_VEIL_ALPHA = 0.45f
 
 private val VelaColorScheme: ColorScheme = darkColorScheme(
     primary = VelaColors.primary,

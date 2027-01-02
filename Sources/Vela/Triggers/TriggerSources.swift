@@ -221,13 +221,22 @@ final class TriggerSources: @unchecked Sendable {
     /// (排在在途的装表之后),等换完再返回。没写成(路由表接不住、写不进)原样带回,文件没动。
     /// `change` 改的是保存这一刻文件里的内容:agent 建改定时走同一条队列,谁也盖不掉谁。
     /// 文件没采用时改的是上一份有效的,写回去会覆盖它(页面上写着)。
+    /// `assigning`:这次顺带改哪条定时由谁跑(nil = 不动 routes.json 里已有的)。
     /// `storing`:这几个 Webhook 的明文密钥先存进钥匙串,文件里只写记号;别的不动,那要用户自己点
-    func save(storing names: Set<String> = [], _ change: @escaping @Sendable (TriggerConfig) -> TriggerConfig)
+    func save(storing names: Set<String> = [], assigning assignment: ScheduleAssignment? = nil,
+              _ change: @escaping @Sendable (TriggerConfig) -> TriggerConfig)
         async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {
         await saving { [self] in
             let outcome = reloader.reloadForRewrite()
             take(outcome)
-            return write(change(outcome.triggers?.config ?? reloader.triggers.current), storing: names)
+            return write(change(outcome.triggers?.config ?? reloader.triggers.current), storing: names, assigning: assignment)
+        }
+    }
+
+    /// 定时表单「由谁跑」下拉的选项与现状
+    func scheduleRunners() async -> ScheduleRunners {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in continuation.resume(returning: reloader.scheduleRunners()) }
         }
     }
 
@@ -311,7 +320,8 @@ final class TriggerSources: @unchecked Sendable {
     }
 
     /// 在 queue 上调用:写文件,该进钥匙串的先进
-    private func write(_ config: TriggerConfig, storing names: Set<String>) -> Result<TriggerRouteReloader.Outcome, TriggerConfigSaveError> {
+    private func write(_ config: TriggerConfig, storing names: Set<String>, assigning assignment: ScheduleAssignment? = nil)
+        -> Result<TriggerRouteReloader.Outcome, TriggerConfigSaveError> {
         let dropped = reloader.triggers.current.storedSlots.subtracting(config.storedSlots)
         let values = config.plaintextSecrets(of: names)
         let result: Result<TriggerRouteReloader.Outcome, TriggerConfigSaveError>
@@ -319,9 +329,9 @@ final class TriggerSources: @unchecked Sendable {
             // 换成记号之后就看不出密钥太短了,先按原样查一遍
             let problems = TriggerConfig.fileProblems(config)
             guard problems.isEmpty else { return .failure(.refused(problems)) }
-            result = secrets.storing(values) { reloader.save(config.marking(values.keys)) }
+            result = secrets.storing(values) { reloader.save(config.marking(values.keys), assigning: assignment) }
         } else {
-            result = reloader.save(config)
+            result = reloader.save(config, assigning: assignment)
         }
         // 配置里已经没有的那几格,钥匙串里也不留;按读回来的算
         if case .success(let outcome) = result, let load = outcome.triggers, load.origin != .previous {

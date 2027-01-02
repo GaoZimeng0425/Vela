@@ -66,7 +66,7 @@ struct TaskKinship: Equatable {
         return (count, "\(count):\(Self.names(unfinished))")
     }
 
-    var stopLeftoverTitle: String { "停掉这 \(unfinished.count) 件" }
+    var stopLeftoverTitle: String { "停止这 \(unfinished.count) 件" }
 
     var stopHint: String { unfinished.isEmpty ? "停止这件任务" : "停止这件任务和它派出的 \(unfinished.count) 件" }
 

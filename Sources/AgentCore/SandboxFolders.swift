@@ -1,5 +1,11 @@
 import Foundation
 
+/// 只读规划档里跑的这一次(ADR-0025 第 11 节)。档位挡板定一次,门控与沙箱读同一个值:
+/// 半路切档不会出现「按只读放过、按标准去跑」
+public enum ReadOnlyRun {
+    @TaskLocal public static var isOn = false
+}
+
 /// run_script 沙箱的目录表(ADR-0025 第 6 节),只此一处:默认哪儿都不许写,只放开这几处;
 /// 「永远不许写的」盖过放开的。门控(圈里不问、写不进的直接拒)与沙箱拼规则都读它。
 /// `temporary` 可换是给测试的:测试的临时家目录本身就在系统临时目录里

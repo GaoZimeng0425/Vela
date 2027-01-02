@@ -78,12 +78,18 @@ final class ScriptSandbox: @unchecked Sendable {
     func launch(
         of shell: String, command: String, writeFolders: [String] = []
     ) async throws -> (executable: String, arguments: [String]) {
+        // 用户自己写的挂钩不跟着权限档变
+        let readOnly = ReadOnlyRun.isOn && policy == .agent
         // 逃生口每个实例自己现读,在查共享表之前就短路,不把自己的「关」留给别人
-        if environment["VELA_SCRIPT_SANDBOX"] == "0" { return (shell, ["-l", "-c", command]) }
+        if environment["VELA_SCRIPT_SANDBOX"] == "0" {
+            if readOnly { throw ProcessRunError.launchFailed("只读规划档不能关沙箱跑,命令没有执行") }
+            return (shell, ["-l", "-c", command])
+        }
         if case .broken(let reason) = try await sharedPlan() {
             throw ProcessRunError.launchFailed("沙箱套不上(\(reason)),命令没有执行")
         }
-        let rules = profile(for: command, granted: granted(), writeFolders: writeFolders)
+        let rules = readOnly ? Self.readOnlyProfile(home: folders.home)
+            : profile(for: command, granted: granted(), writeFolders: writeFolders)
         return (executable, ["-p", rules, shell, "-l", "-c", command])
     }
 
@@ -154,8 +160,6 @@ final class ScriptSandbox: @unchecked Sendable {
             sockets += [".config/herdr", ".config/herdr-app", ".local/state/herdr-core"]
                 .map { "(remote unix-socket (subpath \"\(escaped(home + "/" + $0))\"))" }
         }
-        let devices = ["null", "zero", "tty", "ptmx", "stdout", "stderr", "dtracehelper"].map { "(literal \"/dev/\($0)\")" }
-            + [##"(regex #"^/dev/ttys[0-9]+")"##, #"(subpath "/dev/fd")"#]
         let rules = [
             "(version 1)",
             "(allow default)",
@@ -174,6 +178,29 @@ final class ScriptSandbox: @unchecked Sendable {
             "(deny system-fcntl (fcntl-command 80 110))",
         ]
         return rules.filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    /// 怎么样都放开写的那几个设备节点
+    private static let devices = ["null", "zero", "tty", "ptmx", "stdout", "stderr", "dtracehelper"]
+        .map { "(literal \"/dev/\($0)\")" } + [##"(regex #"^/dev/ttys[0-9]+")"##, #"(subpath "/dev/fd")"#]
+
+    /// 只读规划档那一份:照 DSH 的 read-only(全允许 → 全禁写,只留设备节点),另外堵住不写文件也能改东西的几条路——
+    /// 联网(推送、发请求、docker 与 tmux 的套接字)、指挥别的程序、剪贴板、偏好、给别的进程发信号
+    static func readOnlyProfile(home: String) -> String {
+        [
+            "(version 1)",
+            "(allow default)",
+            #"(allow process-exec* (literal "/bin/ps") (with no-sandbox))"#,
+            "(deny file-write*)",
+            "(allow file-write* \(devices.joined(separator: " ")))",
+            "(deny file-read* \(secretLines(home).joined(separator: " ")))",
+            "(deny network*)",
+            "(deny appleevent-send lsopen file-mount job-creation user-preference-write)",
+            #"(deny mach-lookup (global-name "com.apple.pasteboard.1"))"#,
+            "(deny signal)",
+            "(allow signal (target same-sandbox))",
+            "(deny system-fcntl (fcntl-command 80 110))",
+        ].joined(separator: "\n")
     }
 
     private static func closedLines(_ paths: [String]) -> [String] {

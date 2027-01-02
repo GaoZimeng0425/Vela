@@ -23,7 +23,7 @@ import com.gaozimeng.vela.android.ui.theme.velaSpatialFast
 import kotlinx.coroutines.delay
 
 /** 停掉一件任务要点两下:第一下按钮就地变成这几个字 */
-internal const val STOP_FOR_REAL = "真的停掉"
+internal const val STOP_FOR_REAL = "真的停止"
 
 /**
  * 就地两下才算数的动作(停下任务、重新开始对话):第一下 [armed],按钮换成第二道的样子;
@@ -63,7 +63,7 @@ internal fun rememberTwoStep(): TwoStep {
     return step
 }
 
-/** 第一道:平时的样子 [idle];第二道:一粒红底的「真的停掉」。[enabled] 为假(停止发出去了、在等回应)时点不了 */
+/** 第一道:平时的样子 [idle];第二道:一粒红底的「真的停止」。[enabled] 为假(停止发出去了、在等回应)时点不了 */
 @Composable
 internal fun StopTwice(
     step: TwoStep,

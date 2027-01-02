@@ -18,7 +18,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.gaozimeng.vela.android.ui.theme.ScrimFade
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -117,7 +116,7 @@ class ChatBottomDockTest {
         assertEquals(px(KEYBOARD), gapBelowPx("input"))
         // 输入条自己还是那么高;报给列表的高度多外沿那一段渐变,不含键盘那一段
         assertEquals(px(INPUT), heightPx("input"))
-        assertEquals(px(INPUT) + px(ScrimFade), reported)
+        assertEquals(px(INPUT), reported)
     }
 
     @Test
@@ -129,7 +128,7 @@ class ChatBottomDockTest {
 
         // 放行卡只用剩下的高度(整叠 660dp 放不下):那一扇窗就是剩下的一块,放不下的在里面滚
         val (viewport, scrollRange) = approvalViewport()
-        assertEquals((rootHeightPx() - px(KEYBOARD) - px(INPUT) - px(ScrimFade)).toFloat(), viewport.toFloat(), 2f)
+        assertEquals((rootHeightPx() - px(KEYBOARD) - px(INPUT)).toFloat(), viewport.toFloat(), 2f)
         assertTrue("放不下时要能滚,可滚的量是 $scrollRange", scrollRange > 0f)
     }
 
@@ -142,7 +141,7 @@ class ChatBottomDockTest {
         assertEquals(px(INPUT), heightPx("input"))
 
         val (viewport, scrollRange) = approvalViewport()
-        assertEquals((rootHeightPx() - px(INPUT) - px(ScrimFade)).toFloat(), viewport.toFloat(), 2f)
+        assertEquals((rootHeightPx() - px(INPUT)).toFloat(), viewport.toFloat(), 2f)
         assertTrue(scrollRange > 0f)
     }
 
@@ -155,7 +154,7 @@ class ChatBottomDockTest {
         assertEquals(px(CARD_HEIGHT).toFloat(), viewport.toFloat(), 2f)
         assertEquals(0f, scrollRange, 0f)
         // 报给列表的是卡加输入条的实高,再加外沿那一小段渐变
-        assertEquals(px(CARD_HEIGHT) + px(INPUT) + px(ScrimFade), reported)
+        assertEquals(px(CARD_HEIGHT) + px(INPUT), reported)
     }
 
     private companion object {

@@ -32,6 +32,26 @@ extension MemoryStore {
         return (day, MemoryMarkdown.split(file: text).fields[Self.dreamField] ?? "")
     }
 
+    private var firstDayURL: URL { daysDirectory.appendingPathComponent(".first") }
+
+    /// 梦境头一次打算从哪天整理起;一篇都没写成之前靠它记着
+    public func firstDay() -> String? {
+        let day = try? String(contentsOf: firstDayURL, encoding: .utf8)
+        return day.flatMap { Self.noon(of: $0) == nil ? nil : $0 }
+    }
+
+    /// 已经记过的不改;写不进就算了,照旧按最近几天补
+    public func rememberFirstDay(_ day: String) {
+        guard firstDay() == nil else { return }
+        do {
+            try FileManager.default.createDirectory(at: daysDirectory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            try Data(day.utf8).write(to: firstDayURL, options: .atomic)
+        } catch {
+            return
+        }
+    }
+
     static let dreamField = "梦境"
 
     static func dayText(_ article: DayArticle) -> String {
