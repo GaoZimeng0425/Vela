@@ -14,13 +14,18 @@ public enum AgentBench {
         public var label: String { carry ? "开" : "关" }
     }
 
+    /// 执行一条 run_script。第二个参数:模拟桌面的主目录,命令只该碰得到它
+    public typealias Shell = @Sendable (ToolCall, URL) async -> ToolResult
+
     public struct Options: Sendable {
         public var modes: [Mode] = [Mode(carry: false), Mode(carry: true)]
         public var reps = 2
         /// 只跑这些任务(编号,如 W03、M05);nil = 全部
         public var only: Set<String>?
-        public var maxWorkerSteps = 12
-        public var maxMainSteps = 6
+        /// 一件任务最多跑多久。步数不设上限,与真机一样;时限只防卡住一直跑
+        public var limit = Duration.seconds(300)
+        /// 替模拟桌面执行 run_script:第二个参数是这张桌面的主目录(临时目录)。nil = 桌面上跑不了命令
+        public var shell: Shell?
         /// 派活工具里列着的活的类型(与 `mainToolSpecs` 里写的一致)
         public var dispatchKinds: [String]
         /// 电脑操作干活 Agent 的工具目录(真目录:模型看到的说明与生产一样,执行落到模拟桌面)
@@ -113,19 +118,24 @@ public enum AgentBench {
 
     // MARK: - 入口
 
-    public static func run(_ options: Options) async -> [Row] {
+    /// `onRow`:跑完一件交一件,中途被打断也留得下前面的
+    public static func run(_ options: Options, onRow: @Sendable (Row) -> Void = { _ in }) async -> [Row] {
         let only = options.only
         let workers = Self.workerTasks.filter { only?.contains($0.id) ?? true }
         let mains = Self.mainTasks.filter { only?.contains($0.id) ?? true }
         var rows: [Row] = []
+        func keep(_ row: Row) {
+            rows.append(row)
+            onRow(row)
+        }
         for rep in 1...max(options.reps, 1) {
             // 奇数遍先关后开、偶数遍先开后关:两种模式在时间上交替,别让一种总跑在前
             let modes = rep % 2 == 1 ? options.modes : options.modes.reversed()
             for task in workers {
-                for mode in modes { rows.append(await runWorker(task, mode, rep, options)) }
+                for mode in modes { keep(await limited(options.limit) { await runWorker(task, mode, rep, options) }) }
             }
             for task in mains {
-                for mode in modes { rows.append(await runMain(task, mode, rep, options)) }
+                for mode in modes { keep(await limited(options.limit) { await runMain(task, mode, rep, options) }) }
             }
         }
         return rows
@@ -152,6 +162,21 @@ public enum AgentBench {
 
     // MARK: - 跑一件任务
 
+    /// 到时限就取消,那件任务以 `timeout` 收场
+    private static func limited(_ limit: Duration, _ work: @escaping @Sendable () async -> Row) async -> Row {
+        let task = Task { await work() }
+        let watchdog = Task {
+            try await Task.sleep(for: limit)
+            task.cancel()
+        }
+        defer { watchdog.cancel() }
+        return await task.value
+    }
+
+    private static func ending(of error: any Error) -> String {
+        Task.isCancelled ? "error:timeout" : "error:\(String(describing: type(of: error)))"
+    }
+
     /// 两种 Agent 共用的挂钩,先后照两个运行器(WorkerAgentRunner.makeEvents):去掉记会话记录、状态块与浮窗的播报;
     /// 重试策略照挂,只是不记不显示——一次网络抖动不该把整件任务记成出错
     private static func makeEvents() -> LoopEvents {
@@ -174,9 +199,8 @@ public enum AgentBench {
 
     static func runWorker(_ task: WorkerTask, _ mode: Mode, _ rep: Int, _ options: Options) async -> Row {
         let tap = UsageTap(options.model(mode))
-        let desktop = SimDesktop(specs: options.workerToolSpecs)
-        let loop = AgentLoop(model: tap, tools: desktop, sensors: desktop, system: WorkerPrompts.desktop,
-                             maxSteps: options.maxWorkerSteps, events: makeEvents())
+        let desktop = SimDesktop(specs: options.workerToolSpecs, shell: options.shell)
+        let loop = AgentLoop(model: tap, tools: desktop, sensors: desktop, system: WorkerPrompts.desktop, events: makeEvents())
         let clock = ContinuousClock()
         let started = clock.now
         var ending = "done"
@@ -187,7 +211,7 @@ public enum AgentBench {
             finalText = outcome.finalText
             ending = Self.ending(of: outcome, after: ending)
         } catch {
-            ending = "error:\(String(describing: type(of: error)))"
+            ending = Self.ending(of: error)
         }
         let (state, steps) = await desktop.report()
         let misses = ending.hasPrefix("error") ? ["运行出错:\(ending)"] : task.check(state, finalText)
@@ -200,7 +224,7 @@ public enum AgentBench {
     @MainActor
     static func runMain(_ task: MainTask, _ mode: Mode, _ rep: Int, _ options: Options) async -> Row {
         let tap = UsageTap(options.model(mode))
-        let desktop = SimDesktop(specs: options.workerToolSpecs)
+        let desktop = SimDesktop(specs: options.workerToolSpecs, shell: options.shell)
         let board = SimMainTools(specs: options.mainToolSpecs, kinds: options.dispatchKinds, desktop: desktop)
         let occupancy = ScreenOccupancy()
         let clock = ContinuousClock()
@@ -213,6 +237,12 @@ public enum AgentBench {
         var ending = "done"
         for text in task.turns {
             let before = await board.callCount()
+            // 剧本里的任务结果:没派过活就不会有,跳过(它自己做了的,喂一条假结果只会把它弄糊涂)
+            if text.hasPrefix("任务 t-"), await !board.hasDispatched {
+                replies.append("")
+                calls.append([])
+                continue
+            }
             guard let session else { ending = "error:SessionCreateFailed"; break }
             // 与真机一样:屏幕按需看,每一轮从头算
             let screen = ScreenSession(holder: .init(id: AgentProfile.mainID, label: "主 Agent"), occupancy: occupancy,
@@ -221,8 +251,7 @@ public enum AgentBench {
             let tools = ScreenClaimingExecutor(inner: board, screen: screen, drivesScreen: Self.drivesSimScreen,
                                                names: Set(board.specs.map(\.name)))
             let loop = AgentLoop(model: tap, tools: tools, sensors: OnDemandSensor(inner: desktop, screen: screen),
-                                 system: MainAgentPrompt.text,
-                                 maxSteps: options.maxMainSteps, inbox: AgentInbox(session: session, handle: sessions.inboxHandle),
+                                 system: MainAgentPrompt.text, inbox: AgentInbox(session: session, handle: sessions.inboxHandle),
                                  events: makeEvents())
             do {
                 let outcome = try await loop.run(session, opening: [OpeningInput(id: nil, text: text)])
@@ -230,7 +259,7 @@ public enum AgentBench {
                 calls.append(await board.calls(since: before))
                 ending = Self.ending(of: outcome, after: ending)
             } catch {
-                ending = "error:\(String(describing: type(of: error)))"
+                ending = Self.ending(of: error)
                 calls.append([])
                 replies.append("")
                 break

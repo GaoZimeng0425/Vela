@@ -19,6 +19,7 @@ actor SimMainTools: ToolExecuting {
     }
 
     func callCount() -> Int { log.count }
+    var hasDispatched: Bool { dispatches > 0 }
 
     /// 第 `index` 次调用之后(含)的那些
     func calls(since index: Int) -> [ToolCall] { Array(log.dropFirst(index)) }

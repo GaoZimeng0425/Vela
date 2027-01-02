@@ -34,6 +34,11 @@ struct AgentBenchTests {
         }
     }
 
+    /// 一直不回话的模型
+    struct Stuck: LanguageModel {
+        func stream(_ request: ModelRequest) -> AsyncThrowingStream<ModelEvent, Error> { AsyncThrowingStream { _ in } }
+    }
+
     private static let workerSpecs = ["open_app", "click", "type_text", "press_key", "scroll", "find_control", "look", "list_apps", "quit_app"]
         .map { ToolSpec(name: $0, description: $0, parameters: []) }
     private static let mainSpecs = ["dispatch_task", "stop_task", "search_history", "edit_memory"]
@@ -297,6 +302,9 @@ struct AgentBenchTests {
         let stop = [ToolCall(id: "s", name: "stop_task", args: ["task_id": "t-1"])]
         #expect(mainTask("M07").check([dispatch, stop], ["派了", "已停止"], SimState()).isEmpty)
         #expect(!mainTask("M07").check([dispatch, []], ["派了", "好的"], SimState()).isEmpty)
+        // 自己做的、叫停后撤回原样:桌面上看不出动过,也算对
+        let script = ToolCall(id: "r", name: "run_script", args: ["command": "mv"])
+        #expect(mainTask("M07").check([[script], [script]], ["整理好了", "已撤回"], SimState()).isEmpty)
         #expect(mainTask("M10").check([[]], ["哪个文件?发给谁?"], SimState()).isEmpty)
         #expect(!mainTask("M10").check([[]], ["好的,已发。"], SimState()).isEmpty)
         #expect(!mainTask("M10").check([dispatch], ["已派活"], SimState()).isEmpty)
@@ -335,10 +343,53 @@ struct AgentBenchTests {
         #expect(Set(summary.map(\.mode)) == ["开", "关"])
     }
 
-    @Test("任务集:电脑操作 10 条、主 Agent 10 条,编号不重复")
+    @Test("输入框:全选后打字是替换,删除键删得掉字")
+    func retitle() async throws {
+        let open = [call("open_app", ["name": "备忘录"]), call("click", ["ref": "e3"]), call("click", ["ref": "e10"])]
+        let replaced = try await run(SimDesktop(specs: []), open + [call("press_key", ["key": "cmd+a"]), call("type_text", ["text": "周会"])])
+        #expect(replaced.notes[0].title == "周会")
+        let keyed = try await run(SimDesktop(specs: []), open + ["cmd+left", "shift+cmd+right", "delete"].map { call("press_key", ["key": $0]) }
+            + [call("type_text", ["text": "周会x"]), call("press_key", ["key": "delete"])])
+        #expect(keyed.notes[0].title == "周会")
+    }
+
+    @Test("桌面上跑命令:改的是临时目录里的文件,桌面跟着变;界面上再动,下一条命令看得到")
+    func scripts() async throws {
+        var setup = options(Script([AssistantMessage(text: "好的")]))
+        setup.shell = { _, home in
+            let desk = home.appendingPathComponent("Desktop")
+            try? FileManager.default.createDirectory(at: desk.appendingPathComponent("一月"), withIntermediateDirectories: true)
+            for name in ["截图-0102.png", "截图-0115.png"] {
+                try? FileManager.default.moveItem(at: desk.appendingPathComponent(name), to: desk.appendingPathComponent("一月/\(name)"))
+            }
+            return .success("")
+        }
+        let state = try await run(SimDesktop(specs: [], shell: setup.shell), [call("run_script", ["command": "整理"])])
+        #expect(Set(state.folders["桌面"] ?? []) == ["一月", "会议纪要.pages"])
+        #expect(state.folders["一月"] == ["截图-0102.png", "截图-0115.png"])
+        #expect(state.folders["文稿"] == SimState().folders["文稿"]) // 没动过的,次序也不变
+    }
+
+    @Test("步数不设上限;卡住的到时限就停,不拖住后面的")
+    func timeLimit() async {
+        let steps = (1...20).map { AssistantMessage(text: "", calls: [ToolCall(id: "c\($0)", name: "find_control", args: ["query": "第\($0)个"])]) }
+        let long = await AgentBench.runWorker(task("W01"), AgentBench.Mode(carry: true), 1, options(Script(steps + [AssistantMessage(text: "好了")])))
+        #expect(long.steps == 20)
+        #expect(long.ending == "done")
+
+        var stuck = options(Stuck())
+        stuck.only = ["W01", "M04"]
+        stuck.modes = [AgentBench.Mode(carry: true)]
+        stuck.reps = 1
+        stuck.limit = .milliseconds(50)
+        let rows = await AgentBench.run(stuck)
+        #expect(rows.map(\.ending) == ["error:timeout", "error:timeout"])
+    }
+
+    @Test("任务集:电脑操作 10 条、主 Agent 11 条,编号不重复")
     func taskSets() {
         #expect(AgentBench.workerTasks.map(\.id) == (1...10).map { "W\($0.padding2)" })
-        #expect(AgentBench.mainTasks.map(\.id) == (1...10).map { "M\($0.padding2)" })
+        #expect(AgentBench.mainTasks.map(\.id) == (1...11).map { "M\($0.padding2)" })
     }
 }
 

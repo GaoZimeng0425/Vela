@@ -125,12 +125,17 @@ struct SimCalculator {
 /// (`ToolRegistry` 的目录、`ScreenSensor.render`),动作的结果与报错也照真实的口吻。只认 ref 不认坐标——没有真屏幕可点。
 actor SimDesktop: ToolExecuting, Sensing {
     nonisolated let specs: [ToolSpec]
+    private let shell: AgentBench.Shell?
+    private var files: SimFiles?
+    /// 磁盘上现在是什么样:界面上又动过才重摆,免得盖掉命令写进去的内容
+    private var onDisk: [String: [String]]?
 
     /// 一个应用的界面状态:在哪个面板、各输入框里的字、焦点在哪、选中了哪一行
     private struct UI {
         var pane = ""
         var fields: [String: String] = [:]
         var focus: String?
+        var caret = SimCaret.end
         var selected: String?
         var note = -1 // 备忘录:打开的是第几条
         var menu = false // 系统设置:分辨率的菜单展没展开
@@ -181,7 +186,10 @@ actor SimDesktop: ToolExecuting, Sensing {
     private var executed = 0
     private var log: [String] = []
 
-    init(specs: [ToolSpec]) { self.specs = specs }
+    init(specs: [ToolSpec], shell: AgentBench.Shell? = nil) {
+        self.specs = specs
+        self.shell = shell
+    }
 
     /// 跑完后的最终状态与执行过的调用数(判据用)
     func report() -> (SimState, Int) { (state, executed) }
@@ -259,9 +267,34 @@ actor SimDesktop: ToolExecuting, Sensing {
         case "look":
             let text = front.map { pane($0).texts.joined(separator: "\n") } ?? ""
             return .success("截图里是这个窗口的文字:\n\(text.isEmpty ? "(空白)" : text)")
+        case "run_script":
+            return try await runScript(call)
         default:
             return reject("模拟桌面不支持 \(call.name):这台桌面上只能用 ref 点元素、打字、按键")
         }
+    }
+
+    /// 命令落在临时目录里的真文件上:跑之前把桌面上的文件夹摆过去,跑完读回来
+    private func runScript(_ call: ToolCall) async throws -> ToolResult {
+        guard let shell else { return reject("模拟桌面跑不了命令:只能用 ref 点元素、打字、按键") }
+        if case .object(let fields) = call.arguments, fields["background"] == .bool(true) {
+            return reject("模拟桌面没有后台命令,去掉 background 再跑")
+        }
+        let files = try self.files ?? SimFiles()
+        self.files = files
+        if onDisk != state.folders {
+            try files.write(state.folders)
+            onDisk = state.folders
+        }
+        let result = await shell(call, files.home)
+        // 原有的条目照旧排在前面:访达里的编号跟着次序走
+        let before = state.folders
+        state.folders = Dictionary(uniqueKeysWithValues: files.read().map { name, items in
+            let kept = (before[name] ?? []).filter(items.contains)
+            return (name, kept + items.filter { !kept.contains($0) })
+        })
+        onDisk = state.folders
+        return result
     }
 
     // MARK: 动作
@@ -384,7 +417,10 @@ actor SimDesktop: ToolExecuting, Sensing {
         ui[front] = v
         // 照真实的:点输入框是聚焦(有回执),点别的只是发出去、下一轮观察确认
         let name = "[\(ref)] \(control.role)「\(control.label)」"
-        return control.role == "textfield" || control.role == "textarea"
+        let isText = control.role == "textfield" || control.role == "textarea"
+        // 双击在真机上选中一个词,这里当全选
+        if isText { ui[front]?.caret = twice ? .all : .end }
+        return isText
             ? confirmed("已聚焦 \(name)") : ToolResult(effect: .delivered, detail: "已点击 \(name)")
     }
 
@@ -393,32 +429,41 @@ actor SimDesktop: ToolExecuting, Sensing {
         guard let front else { return reject("没有窗口在前台") }
         var v = view(front)
         guard let target = call.arg("ref") ?? v.focus else { return reject("当前没有焦点在输入框上:先 click 输入框") }
+        if v.focus != target { v.caret = .end }
         v.focus = target
-        switch (front, v.pane) {
-        case (.notes, "list") where target == "e1":
-            v.fields["e1", default: ""] += text
-        case (.notes, "note") where (target == "e10" || target == "e11") && state.notes.indices.contains(v.note):
-            if target == "e10" { state.notes[v.note].title += text } else { state.notes[v.note].body += text }
-        case (.safari, _) where target == "e1":
-            v.fields["e1", default: ""] += text
-        case (.calculator, _) where target == "e1":
+        if front == .calculator, target == "e1" {
             // 键盘输入照真计算器的按键语义:数字与小数点进显示栏,四则先记着,等号出结果,c 清除
             for character in text { if let key = SimCalculator.key(for: character) { v.calc.press(key) } }
             state.calculator = v.calc.display
-        case (.reminders, "new") where target == "e10" || target == "e11":
-            v.fields[target, default: ""] += text
-        case (.messages, _) where target == "e1":
-            v.fields["e1", default: ""] += text
-        case (.messages, _) where target == "e2":
-            guard v.contact != nil else { return reject("先在「收件人」里填人并回车,再写消息") }
-            v.draft += text
-        case (.music, _) where target == "e1":
-            v.fields["e1", default: ""] += text
-        default:
-            return reject("焦点不在输入框上(\(target)),没法输入:先 click 输入框")
+        } else if front == .messages, target == "e2", v.contact == nil {
+            return reject("先在「收件人」里填人并回车,再写消息")
+        } else {
+            var caret = v.caret
+            guard change(target, of: front, &v, { caret.type(text, into: &$0) }) else {
+                return reject("焦点不在输入框上(\(target)),没法输入:先 click 输入框")
+            }
+            v.caret = caret
         }
         ui[front] = v
         return ToolResult(effect: .delivered, detail: "已输入 \(text.count) 字")
+    }
+
+    /// 改 `target` 那个输入框里的字;不是输入框返回 false
+    private func change(_ target: String, of app: App, _ v: inout UI, _ edit: (inout String) -> Void) -> Bool {
+        switch (app, v.pane, target) {
+        case (.notes, "list", "e1"), (.safari, _, "e1"), (.messages, _, "e1"), (.music, _, "e1"),
+             (.reminders, "new", "e10"), (.reminders, "new", "e11"):
+            edit(&v.fields[target, default: ""])
+        case (.notes, "note", "e10") where state.notes.indices.contains(v.note):
+            edit(&state.notes[v.note].title)
+        case (.notes, "note", "e11") where state.notes.indices.contains(v.note):
+            edit(&state.notes[v.note].body)
+        case (.messages, _, "e2") where v.contact != nil:
+            edit(&v.draft)
+        default:
+            return false
+        }
+        return true
     }
 
     private func press(_ call: ToolCall) -> ToolResult {
@@ -436,6 +481,10 @@ actor SimDesktop: ToolExecuting, Sensing {
             state.calculator = v.calc.display
             ui[front] = v
             return ToolResult(effect: .delivered, detail: "已按 \(raw)")
+        }
+        if let focus = v.focus {
+            var caret = v.caret
+            if change(focus, of: front, &v, { caret.press(key, in: &$0) }) { v.caret = caret }
         }
         switch key {
         case "enter":
