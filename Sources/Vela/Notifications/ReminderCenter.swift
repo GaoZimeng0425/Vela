@@ -10,6 +10,8 @@ struct Reminder: Equatable, Sendable {
     /// 通知上的按钮属于哪一类(类别标识,开工时登记);没有按钮给空串
     let category: String
     let fireAt: Date?
+    /// 钉在这一刻:触发时刻带上排的时候的时区,之后换了时区也在同一瞬间弹;不钉的按当地钟点弹
+    var pinned = false
 }
 
 /// 系统让不让发通知
@@ -87,9 +89,9 @@ final class SystemReminderCenter: ReminderCenter {
         content.sound = .default
         content.interruptionLevel = .active // 普通级别:专注模式里由用户决定让不让它出声
         let trigger = reminder.fireAt.map { fireAt in
-            UNCalendarNotificationTrigger(
-                dateMatching: Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: fireAt),
-                repeats: false)
+            var when = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: fireAt)
+            if reminder.pinned { when.timeZone = Calendar.current.timeZone }
+            return UNCalendarNotificationTrigger(dateMatching: when, repeats: false)
         }
         return UNNotificationRequest(identifier: reminder.identifier, content: content, trigger: trigger)
     }

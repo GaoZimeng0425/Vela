@@ -24,14 +24,29 @@ public final class ScreenOccupancy {
         case alreadyHeld
         /// 别人在用
         case busy(Holder)
+        /// 屏幕锁着:谁都用不了,原来占着的也是(ADR-0073 决定 11)
+        case locked
     }
 
     public private(set) var holder: Holder?
     private var watchers: [@MainActor () -> Void] = []
 
-    public nonisolated init() {}
+    private let lockProbe: @Sendable () -> Bool
+
+    /// `isLocked`:现读锁屏状态;读不出要返回 false(只在明确读到锁着时拦)。不接的(测试)一律没锁
+    public nonisolated init(isLocked: @escaping @Sendable () -> Bool = { false }) {
+        lockProbe = isLocked
+    }
+
+    public var isLocked: Bool { lockProbe() }
+
+    /// 锁上或解开了:订阅方(任务池)看一遍队列。重复调不碍事
+    public func lockChanged() {
+        for watcher in watchers { watcher() }
+    }
 
     public func claim(_ claimant: Holder) -> Claim {
+        guard !isLocked else { return .locked }
         guard let holder else {
             self.holder = claimant
             return .acquired

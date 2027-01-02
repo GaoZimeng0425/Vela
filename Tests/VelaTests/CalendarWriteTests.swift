@@ -105,18 +105,16 @@ struct CalendarWriteTests {
 
     // MARK: - 改
 
-    @Test("改:只给要改的字段,没给的沿用;只挪开始、原结束还留得住就不动")
+    @Test("改:只给要改的字段,没给的沿用;只改开始是挪,原来多长还多长")
     func updateFields() async throws {
         let store = FakeCalendarStore(events: [event("e1", "牙医", day(1, 15), day(1, 17), location: "诊所")])
         let (tools, _) = tools(store)
         let renamed = await run(tools, MainAgentToolName.calendarUpdate, ["id": "e1", "title": "洗牙"])
         #expect(renamed == "已改日程:01-06 15:00–17:00 洗牙(诊所)·work id:e1(原来是 01-06 15:00–17:00 牙医(诊所)·work id:e1)")
         let moved = await run(tools, MainAgentToolName.calendarUpdate, ["id": "e1", "start": "明天 16:00"])
-        #expect(moved.hasPrefix("已改日程:01-06 16:00–17:00 洗牙"))
-        let later = await run(tools, MainAgentToolName.calendarUpdate, ["id": "e1", "start": "明天 17:00"])
-        #expect(later.hasPrefix("已改日程:01-06 17:00–18:00 洗牙")) // 挪到了原结束上:按原来多长顺延
-        let shorter = await run(tools, MainAgentToolName.calendarUpdate, ["id": "e1", "end": "17:30"])
-        #expect(shorter.hasPrefix("已改日程:01-06 17:00–17:30 洗牙"))
+        #expect(moved.hasPrefix("已改日程:01-06 16:00–18:00 洗牙"))
+        let shorter = await run(tools, MainAgentToolName.calendarUpdate, ["id": "e1", "end": "16:30"])
+        #expect(shorter.hasPrefix("已改日程:01-06 16:00–16:30 洗牙"))
     }
 
     @Test("改:换了一天就整条挪过去;只写日子的改成全天;全天的给了时刻就改成有时刻的(一小时)")
@@ -158,6 +156,55 @@ struct CalendarWriteTests {
         #expect(store.items.map(\.title) == ["牙医", "私人", "周会", "评审"])
         let cross = await run(tools, MainAgentToolName.calendarUpdate, ["id": "e1", "end": "后天 10:00"])
         #expect(cross == "失败:\(CalendarStoreProblem.crossDay.text)")
+    }
+
+    // MARK: - 重复日程的某一次
+
+    @Test("重复的:带着那一次的完整编号才改得了、取消得了,别的那几次不动;光给系统编号一律不动")
+    func oneOccurrence() async {
+        let first = EventReference(identifier: "w:周会@google.com", occurrence: day(1, 10)).text
+        let second = EventReference(identifier: "w:周会@google.com", occurrence: day(8, 10)).text
+        #expect(EventReference(first) == EventReference(identifier: "w:周会@google.com", occurrence: day(1, 10)))
+        #expect(EventReference("w:周会@google.com") == EventReference(identifier: "w:周会@google.com", occurrence: nil))
+        let store = FakeCalendarStore(events: [
+            event(first, "周会", day(1, 10), day(1, 11), recurring: true), event(second, "周会", day(8, 10), day(8, 11), recurring: true),
+            event("bare", "例会", day(1, 13), day(1, 14), recurring: true),
+        ])
+        let (tools, _) = tools(store)
+        let bare = await run(tools, MainAgentToolName.calendarCancel, ["id": "bare"])
+        #expect(bare == "失败:\(CalendarStoreProblem.recurring.text)")
+        let moved = await run(tools, MainAgentToolName.calendarUpdate, ["id": first, "start": "明天 15:00"])
+        #expect(moved.hasPrefix("已改日程:01-06 15:00–16:00 周会·work(重复)"))
+        #expect(store.items.first { $0.id == second }?.start == day(8, 10))
+        let gone = await run(tools, MainAgentToolName.calendarCancel, ["id": second])
+        #expect(gone.contains("只这一次"))
+        #expect(store.items.map(\.id) == [first, "bare"])
+    }
+
+    // MARK: - 时区
+
+    @Test("时区:钟点按那边算,记下时区;列出来是本机钟点带当地的;认不出的、全天给时区的不建")
+    func timeZones() async throws {
+        let store = FakeCalendarStore()
+        let (tools, _) = tools(store)
+        let line = await run(tools, MainAgentToolName.calendarAdd,
+                             ["title": "电话会", "start": "明天 15:00", "end": "16:00", "timezone": "Asia/Tokyo"])
+        #expect(line == "已建日程:01-06 14:00–15:00 电话会(Asia/Tokyo 当地 01-06 15:00) id:new-1")
+        #expect(store.items.first?.timeZone?.identifier == "Asia/Tokyo")
+        let soon = await run(tools, MainAgentToolName.calendarAdd, ["title": "马上", "start": "20分钟后", "timezone": "Asia/Tokyo"])
+        #expect(store.items.last?.start == day(0, 7, 20), "\(soon)")
+        let unknown = await run(tools, MainAgentToolName.calendarAdd, ["title": "x", "start": "明天 15:00", "timezone": "北京"])
+        #expect(unknown == "失败:\(CalendarStoreProblem.unknownTimeZone("北京").text)")
+        let allDay = await run(tools, MainAgentToolName.calendarAdd, ["title": "x", "start": "明天", "timezone": "Asia/Tokyo"])
+        #expect(allDay == "失败:\(CalendarStoreProblem.allDayTimeZone.text)")
+    }
+
+    @Test("时刻没动的不查跨天:跨夜的日程能改名")
+    func renameOvernight() async {
+        let store = FakeCalendarStore(events: [event("n", "夜班", day(1, 23), day(2, 1))])
+        let (tools, _) = tools(store)
+        let line = await run(tools, MainAgentToolName.calendarUpdate, ["id": "n", "title": "值班"])
+        #expect(line.hasPrefix("已改日程:01-06 跨天 值班"))
     }
 
     // MARK: - 取消

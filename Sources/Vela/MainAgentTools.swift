@@ -30,6 +30,8 @@ final class MainAgentTools: ToolExecuting {
     /// 派出后自查(评审建议 6):任务极快结束时卡在交接记上之前就已结束,协调器没赶上,补一次收尾
     /// (组装根接交接协调器的 `settleAfterRestore(itemID:)`;nil = 不自查,测试)
     var settleHandoffAfterDispatch: (@MainActor (Int) -> Void)?
+    /// 派活回执里按种类补的一句(锁屏时排队,ADR-0073);没接时不补
+    var dispatchNote: (@MainActor (String) -> String?)?
     /// 记忆与干活 Agent 的会话记录;nil = 没接记忆(翻记录只查看板与会话记录原文,改不了长期记忆)
     let memory: MemoryAccess?
     /// 这一轮读进账的用户的话(改长期记忆要有它、定出处)。主 Agent 建好后由组装根接上
@@ -191,6 +193,7 @@ final class MainAgentTools: ToolExecuting {
         }
         dispatchedKinds[taskID] = kind
         var note = "结果回来会作为「任务结果」输入叫醒你,不必等。"
+        if let extra = dispatchNote?(kind) { note += "\n" + extra }
         if let number = todoNumber {
             do {
                 let time = Date()

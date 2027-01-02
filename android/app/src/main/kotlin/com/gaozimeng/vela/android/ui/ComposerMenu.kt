@@ -118,7 +118,8 @@ private fun MenuRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(icon, contentDescription = null, tint = VelaColors.primary, modifier = Modifier.size(iconSize(DesignTokens.Typography.iconMd)))
-            Text(title, style = VelaType.body, color = VelaColors.primary)
+            // 点了都还要再选、再拍,末尾加省略号
+            Text("$title…", style = VelaType.body, color = VelaColors.primary)
         }
     }
 }

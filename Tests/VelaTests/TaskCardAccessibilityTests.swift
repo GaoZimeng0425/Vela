@@ -61,7 +61,7 @@ struct TaskCardAccessibilityTests {
         }
     }
 
-    @Test("家谱那几行小字并在标题那一句里,读屏不念两遍;「停掉这 N 件」单独读得到、按得动")
+    @Test("家谱那几行小字并在标题那一句里,读屏不念两遍;「停止这 N 件」单独读得到、按得动")
     func kinshipReadOnce() async throws {
         let stopped = Stopped()
         var parent = ChatFeed.TaskEntry(taskID: "p", kind: "desktop", instruction: "整理季度报告", stage: .running)
@@ -73,7 +73,7 @@ struct TaskCardAccessibilityTests {
                                                                                   stepDetail: { _, _ in nil }),
                                kinship: TaskKinship("t", in: lineage))
         try await Self.withWindow(card) { window in
-            let button = try await Self.item(window) { $0 == "停掉这 1 件" }
+            let button = try await Self.item(window) { $0 == "停止这 1 件" }
             let texts = ChatWindowApprovalProbe.items(in: window).map(\.text)
             #expect(texts.filter { $0.contains("由「整理季度报告」派出") }.count == 1, "\(texts)")
             #expect(texts.filter { $0.contains("它派出的还有 1 件没做完") }.count == 1, "\(texts)")
@@ -82,7 +82,7 @@ struct TaskCardAccessibilityTests {
         }
     }
 
-    @Test("「停掉这 N 件」那几行只在卡上缩进一级,浮窗里与上面对齐")
+    @Test("「停止这 N 件」那几行只在卡上缩进一级,浮窗里与上面对齐")
     func leftoverIndent() async throws {
         var mine = ChatFeed.TaskEntry(taskID: "t", kind: "desktop", instruction: "清理桌面", stage: .completed)
         mine.dispatchedAt = 1
@@ -92,14 +92,14 @@ struct TaskCardAccessibilityTests {
         for onCard in [true, false] {
             try await Self.withWindow(TaskLeftoverLine(kinship: kinship, stop: {}, onCard: onCard)
                 .frame(maxWidth: .infinity, alignment: .leading), width: 160) { window in
-                    let button = try await Self.item(window) { $0 == "停掉这 1 件" }
+                    let button = try await Self.item(window) { $0 == "停止这 1 件" }
                     left[onCard] = button.frame.minX - window.frame.minX
                 }
         }
         #expect(try #require(left[true]) - #require(left[false]) == ActivityMetrics.childInset, "\(left)")
     }
 
-    @Test("「停掉这 N 件」和那句话并排时,件数那半句写得全、后面还看得出有名字")
+    @Test("「停止这 N 件」和那句话并排时,件数那半句写得全、后面还看得出有名字")
     func leftoverSentenceWhole() async throws {
         let mine = ChatFeed.TaskEntry(taskID: "t", kind: "desktop", instruction: "清理桌面", stage: .completed)
         let child = ChatFeed.TaskEntry(taskID: "c", kind: "desktop", instruction: "导出今年全部的报销明细表", stage: .running,
@@ -110,7 +110,7 @@ struct TaskCardAccessibilityTests {
         for width in stride(from: CGFloat(216), through: 248, by: 4) {
             let view = TaskLeftoverLine(kinship: kinship, stop: {}, onCard: false).frame(maxWidth: .infinity, alignment: .leading)
             try await Self.withWindow(view, width: width) { window in
-                let button = try await Self.item(window) { $0 == "停掉这 1 件" }
+                let button = try await Self.item(window) { $0 == "停止这 1 件" }
                 let sentence = try await Self.item(window) { $0.hasPrefix("它派出的还有") }
                 if abs(button.frame.midY - sentence.frame.midY) < button.frame.height / 2 {
                     // 量出来的宽取过整,留 2pt

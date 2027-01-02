@@ -59,7 +59,9 @@ extension WorkerAgentPool {
         }
         afterDispatch?(child)
         return .success(TaskDispatchReceipt.render(
-            taskID: child, kind: kind, note: "派完就收口说一句在等什么:说完就让出,结果会叫醒你,不要轮询,也不要自己重做。"))
+            taskID: child, kind: kind,
+            note: (["派完就收口说一句在等什么:说完就让出,结果会叫醒你,不要轮询,也不要自己重做。", lockNote(kind: kind)]
+                .compactMap { $0 }).joined(separator: "\n")))
     }
 
     /// 只停得了自己派出的及其下级

@@ -31,7 +31,7 @@ final class MorningBrief {
 
     /// - Parameter observeWake: 睡眠醒来、时钟与时区变了就重看一遍(测试关掉,不挂系统的观察者)
     init(events: @escaping @MainActor (Date, Date) async -> [CalendarEvent], todos: any TodoStoring, center: any ReminderCenter,
-         defaults: UserDefaults, timer: any ScheduleTimer, now: @escaping @MainActor () -> Date = Date.init, calendar: Calendar = .current,
+         defaults: UserDefaults, timer: any ScheduleTimer, now: @escaping @MainActor () -> Date = Date.init, calendar: Calendar = .autoupdatingCurrent,
          isEnabled: @escaping @MainActor () -> Bool, time: @escaping @MainActor () -> (hour: Int, minute: Int), observeWake: Bool = true) {
         self.events = events
         self.todos = todos

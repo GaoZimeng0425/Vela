@@ -34,6 +34,13 @@ struct CalendarWriteGateTests {
         #expect(cancel.first?.question == "取消这条日程?")
     }
 
+    @Test("重复日程的某一次:卡上问的是「这一次」")
+    func asksForOneOccurrence() {
+        let id = JSONValue.object(["id": .string("e1\(CalendarWriteRule.occurrenceMarker)1800000000")])
+        #expect(keeper.asks(Self.call("calendar_cancel", id)).first?.question == "取消重复日程里的这一次?")
+        #expect(keeper.asks(Self.call("calendar_update", id)).first?.question == "改重复日程里的这一次?")
+    }
+
     @Test("自动放行档:建、改不问;取消照样问")
     func autoApprove() async throws {
         let (tools, approver) = (Tools(), Approver(.allowed))
