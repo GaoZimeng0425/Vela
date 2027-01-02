@@ -2,7 +2,7 @@
 
 - 状态:已接受(2026-10-16,票 05)
 - 部分被 ADR-0011 取代:工具清单收敛为 click/type_text/press_key/scroll/open_app/run_shortcut + look,元素按 ref 定位
-- 「不引 MCP」已被 ADR-0018 取代(2026-10-23;MCP 桥尚未实施)
+- 「不引 MCP」已被 ADR-0018 取代(2026-10-23;MCP 桥 2026-12-17 已实施)
 - 关联:spike `spikes/agent-loop/`(ToolSchema/AgentTool/ToolRegistry 已落地);ADR-0004
 
 ## 背景

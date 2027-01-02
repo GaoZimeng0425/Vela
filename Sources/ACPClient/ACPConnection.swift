@@ -44,6 +44,8 @@ public final class ACPConnection: Sendable {
         var session: String?
         /// 在等用户点的那些放行
         var asking: [UUID: Task<Void, Never>] = [:]
+        /// 在等回音的插话:插进去了要在读下一行之前做的事
+        var landings: [Int: @Sendable () async -> Void] = [:]
     }
 
     /// 握手、建会话这类不经模型的请求最多等多久
@@ -110,11 +112,17 @@ public final class ACPConnection: Sendable {
         ACPStopReason(try await request("session/prompt", try message(text), timeout: nil)["stopReason"]?.stringValue ?? "")
     }
 
-    /// 往正在跑的这一轮里插一句;它已经做完了、没插进去回 false
-    public func steer(_ text: String) async throws -> Bool {
+    /// 往正在跑的这一轮里插一句;它已经做完了、没插进去回 false。插进去了先做完 `landed` 再读它的下一行:
+    /// 紧跟着来的进展一定排在它后面。只靠返回值的话,调用方恢复执行可能落在那些进展之后
+    public func steer(_ text: String, landed: @escaping @Sendable () async -> Void) async throws -> Bool {
         let idle = JSONValue.object(["steering": .object(["idleBehavior": .string("promptRequired")])])
-        let reply = try await request(Self.steeringMethod, try message(text).merging(["_meta": idle]) { $1 }, timeout: Self.replyTimeout)
-        return reply["outcome"]?.stringValue == "injected"
+        let reply = try await request(Self.steeringMethod, try message(text).merging(["_meta": idle]) { $1 },
+                                      timeout: Self.replyTimeout, landed: landed)
+        return Self.isInjected(reply)
+    }
+
+    private static func isInjected(_ reply: JSONValue?) -> Bool {
+        reply?["outcome"]?.stringValue == "injected"
     }
 
     /// 停下正在跑的这一轮:挂着的放行按取消回,给它 `grace` 自己收尾,到点还没完就连进程一起收掉
@@ -139,7 +147,8 @@ public final class ACPConnection: Sendable {
 
     // MARK: - 收发
 
-    private func request(_ method: String, _ params: [String: JSONValue], timeout: Duration?) async throws -> JSONValue {
+    private func request(_ method: String, _ params: [String: JSONValue], timeout: Duration?,
+                         landed: (@Sendable () async -> Void)? = nil) async throws -> JSONValue {
         let id = state.withLock { state in
             state.lastID += 1
             return state.lastID
@@ -150,7 +159,11 @@ public final class ACPConnection: Sendable {
                 self?.settle(id, .failure(ACPError("\(method) 等了 \(limit.components.seconds) 秒没有回音")))
             }
         }
-        defer { timer?.cancel() }
+        defer {
+            timer?.cancel()
+            state.withLock { $0.landings[id] = nil }
+        }
+        if let landed { state.withLock { $0.landings[id] = landed } }
         return try await withCheckedThrowingContinuation { continuation in
             let failure = state.withLock { state in
                 if state.failure == nil { state.waiting[id] = continuation }
@@ -184,6 +197,8 @@ public final class ACPConnection: Sendable {
             refuse(id, code: -32601, "不支持 \(method)")
         case (nil, let id?):
             guard let number = id.doubleValue.map({ Int($0) }) else { return }
+            let landed = state.withLock { $0.landings.removeValue(forKey: number) }
+            if Self.isInjected(message["result"]) { await landed?() }
             settle(number, message["error"].map { .failure(ACPError(reply: $0)) } ?? .success(message["result"] ?? .null))
         default: break
         }

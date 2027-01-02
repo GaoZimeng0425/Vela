@@ -192,6 +192,8 @@ struct TodoPanelRow: View {
     @ObservedObject var controller: TodoPanelController
     /// 标题放几行
     var titleLines = 1
+    /// 「移到」能去的那几列;只有看板的卡片给,清单里不出这一项
+    var moveTargets: [TodoBoardColumn] = []
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -255,6 +257,7 @@ struct TodoPanelRow: View {
 
     private var moreMenu: some View {
         MoreMenu(label: "\(item.number) 的更多操作") {
+            if !moveTargets.isEmpty { columnPicker }
             priorityPicker
             Toggle("今天做", isOn: Binding(get: { item.doToday }, set: { controller.setDoToday(item.id, $0) }))
             dueMenu
@@ -263,6 +266,21 @@ struct TodoPanelRow: View {
             Divider()
             Button("删除", role: .destructive) { controller.remove(item.id) }
         }
+    }
+
+    /// 移到哪一列,结果同拖过去(拖进「已完成」= 勾掉);现在所在的那一列打勾
+    private var columnPicker: some View {
+        let current = item.isDone ? moveTargets.first(where: \.isDone)?.id : controller.book.column(of: item).map { "col-\($0.id)" }
+        return Picker("移到", selection: Binding(get: { current }, set: { id in
+            guard let column = moveTargets.first(where: { $0.id == id }) else { return }
+            controller.move(item.id, to: column)
+        })) {
+            ForEach(moveTargets) { column in
+                if column.isDone { Divider() }
+                Text(column.name).tag(Optional(column.id))
+            }
+        }
+        .pickerStyle(.menu)
     }
 
     /// 优先级:高 / 中 / 低 / 清除,现在选的打勾
