@@ -45,7 +45,8 @@ struct ChatTurnsTests {
     @Test("带卡的工具行跑完后不进折叠、留在原位;挨着的同标题合成一张,隔着别的就不合;从卡上点出来的那一轮不算「再聊」")
     func cardsStayOutside() {
         func carded(_ id: Int, _ title: String) -> ChatFeed.Message {
-            .init(id: id, kind: tool(id).kind, mark: nil, card: ToolCard(title: title, rows: [.init(text: "第 \(id) 条")]))
+            .init(id: id, kind: tool(id).kind, mark: nil,
+                  card: ToolCard(title: title, rows: [.init(text: "第 \(id) 条", button: .init(title: "勾掉", action: .say(text: "勾掉 \(id)")))]))
         }
         let messages = [
             message(1, .user("记三条", .text)),
@@ -62,10 +63,10 @@ struct ChatTurnsTests {
             shown(8, .assistant("记好了。")),
         ])])
 
-        let clicked = ChatTurns.blocks(messages: messages + [message(9, .user("勾掉待办「牛奶」(t3)", .text)), message(10, .assistant("勾了。"))],
-                                       isRunning: false)
-        #expect(ChatTurns.liveCardTurns(in: clicked, said: ["勾掉待办「牛奶」(t3)"]) == [1, 9])
-        #expect(ChatTurns.liveCardTurns(in: clicked, said: []) == [9])
+        let clicked = messages + [message(9, .user("勾掉 3", .phone)), message(10, .assistant("勾了。"))]
+        #expect(ChatTurns.liveCardTurns(in: ChatTurns.blocks(messages: clicked, isRunning: false)) == [1: ["勾掉 3"], 9: []])
+        let moved = clicked + [message(11, .user("今天天气", .text))]
+        #expect(ChatTurns.liveCardTurns(in: ChatTurns.blocks(messages: moved, isRunning: false)) == [11: []])
     }
 
     @Test("跑完的一轮:最后一段助手文字是最终回复,露在外面;它之前的工具调用与中间文字都收进过程;之后的提示行露在外面")

@@ -13,7 +13,7 @@ struct SettledTurnState: Equatable {
     let cards: Cards?
 
     struct Cards: Equatable {
-        let offersSaying: Bool
+        let spoken: Set<String>?
         let sayings: Set<ToolCardSaying>
     }
 }
@@ -31,7 +31,7 @@ struct SettledTurn<Content: View>: View, @MainActor Equatable {
 
 extension ChatView {
     /// 跑完了、也没有任务卡的轮才认「没变」:在跑的每一下都在变;任务卡读的是另一份数据
-    func settledState(of turn: ChatTurns.Turn, offersSaying: Bool) -> SettledTurnState? {
+    func settledState(of turn: ChatTurns.Turn, spoken: Set<String>?) -> SettledTurnState? {
         let messages = turn.items.flatMap { item in
             switch item {
             case .history(let messages): messages
@@ -46,6 +46,6 @@ extension ChatView {
                                 conversationID: feed.conversationID,
                                 workedSeconds: turn.duration ?? clocks.workedSeconds(of: turn.firstID, isLive: false, now: .now),
                                 cards: messages.contains { $0.card != nil }
-                                    ? .init(offersSaying: offersSaying, sayings: cardSayings.filter { ids.contains($0.cardID) }) : nil)
+                                    ? .init(spoken: spoken, sayings: cardSayings.filter { ids.contains($0.cardID) }) : nil)
     }
 }

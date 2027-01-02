@@ -907,6 +907,87 @@ public nonisolated struct Vela_Remote_V1_ToolCall: Sendable {
   /// 动作名,人话,如「翻记录」;空 = 旧的 Mac 没发,显示 name
   public var action: String = String()
 
+  /// 这次调用的结果画成一张卡(ADR-0069、0070);没有就照旧一行。相邻、标题相同的几次合成一张,挂在第一行上
+  public var card: Vela_Remote_V1_ToolCard {
+    get {_card ?? Vela_Remote_V1_ToolCard()}
+    set {_card = newValue}
+  }
+  /// Returns true if `card` has been explicitly set.
+  public var hasCard: Bool {self._card != nil}
+  /// Clears the value of `card`. Subsequent reads from it will return its default value.
+  public mutating func clearCard() {self._card = nil}
+
+  /// 内容已经合进哪一行的卡(行号),这一行自己不画;0 = 没有
+  public var drawnIn: Int64 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _card: Vela_Remote_V1_ToolCard? = nil
+}
+
+/// 工具卡:标题加几行。合并、哪些按钮还给、点没点过,都由 Mac 算好;先露几行、点开看全归手机
+public nonisolated struct Vela_Remote_V1_ToolCard: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var title: String = String()
+
+  public var rows: [Vela_Remote_V1_ToolCardRow] = []
+
+  /// 太多、没发下来的行数
+  public var dropped: Int32 = 0
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+}
+
+public nonisolated struct Vela_Remote_V1_ToolCardRow: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// 行首,如「10:00」;空 = 没有
+  public var lead: String = String()
+
+  public var text: String = String()
+
+  /// 次要文字,如地点;空 = 没有
+  public var note: String = String()
+
+  /// 缺省 = 没有按钮(再聊过别的之后也没有了)
+  public var button: Vela_Remote_V1_ToolCardButton {
+    get {_button ?? Vela_Remote_V1_ToolCardButton()}
+    set {_button = newValue}
+  }
+  /// Returns true if `button` has been explicitly set.
+  public var hasButton: Bool {self._button != nil}
+  /// Clears the value of `button`. Subsequent reads from it will return its default value.
+  public mutating func clearButton() {self._button = nil}
+
+  public var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  public init() {}
+
+  fileprivate var _button: Vela_Remote_V1_ToolCardButton? = nil
+}
+
+/// 点一下等于用户说 say 这句话:手机照普通消息 Send,该放行的照样放行
+public nonisolated struct Vela_Remote_V1_ToolCardButton: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  public var title: String = String()
+
+  public var say: String = String()
+
+  /// 已经说过这一句:变灰,点不了
+  public var used: Bool = false
+
   public var unknownFields = SwiftProtobuf.UnknownStorage()
 
   public init() {}
@@ -2063,7 +2144,7 @@ nonisolated extension Vela_Remote_V1_TurnUsage: SwiftProtobuf.Message, SwiftProt
 
 nonisolated extension Vela_Remote_V1_ToolCall: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   public static let protoMessageName: String = _protobuf_package + ".ToolCall"
-  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}call_id\0\u{1}name\0\u{1}summary\0\u{1}status\0\u{1}result\0\u{1}action\0")
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}call_id\0\u{1}name\0\u{1}summary\0\u{1}status\0\u{1}result\0\u{1}action\0\u{1}card\0\u{3}drawn_in\0")
 
   public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2077,12 +2158,18 @@ nonisolated extension Vela_Remote_V1_ToolCall: SwiftProtobuf.Message, SwiftProto
       case 4: try { try decoder.decodeSingularEnumField(value: &self.status) }()
       case 5: try { try decoder.decodeSingularStringField(value: &self.result) }()
       case 6: try { try decoder.decodeSingularStringField(value: &self.action) }()
+      case 7: try { try decoder.decodeSingularMessageField(value: &self._card) }()
+      case 8: try { try decoder.decodeSingularInt64Field(value: &self.drawnIn) }()
       default: break
       }
     }
   }
 
   public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
     if !self.callID.isEmpty {
       try visitor.visitSingularStringField(value: self.callID, fieldNumber: 1)
     }
@@ -2101,6 +2188,12 @@ nonisolated extension Vela_Remote_V1_ToolCall: SwiftProtobuf.Message, SwiftProto
     if !self.action.isEmpty {
       try visitor.visitSingularStringField(value: self.action, fieldNumber: 6)
     }
+    try { if let v = self._card {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
+    } }()
+    if self.drawnIn != 0 {
+      try visitor.visitSingularInt64Field(value: self.drawnIn, fieldNumber: 8)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2111,6 +2204,137 @@ nonisolated extension Vela_Remote_V1_ToolCall: SwiftProtobuf.Message, SwiftProto
     if lhs.status != rhs.status {return false}
     if lhs.result != rhs.result {return false}
     if lhs.action != rhs.action {return false}
+    if lhs._card != rhs._card {return false}
+    if lhs.drawnIn != rhs.drawnIn {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Vela_Remote_V1_ToolCard: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ToolCard"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}title\0\u{1}rows\0\u{1}dropped\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.title) }()
+      case 2: try { try decoder.decodeRepeatedMessageField(value: &self.rows) }()
+      case 3: try { try decoder.decodeSingularInt32Field(value: &self.dropped) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.title.isEmpty {
+      try visitor.visitSingularStringField(value: self.title, fieldNumber: 1)
+    }
+    if !self.rows.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.rows, fieldNumber: 2)
+    }
+    if self.dropped != 0 {
+      try visitor.visitSingularInt32Field(value: self.dropped, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Vela_Remote_V1_ToolCard, rhs: Vela_Remote_V1_ToolCard) -> Bool {
+    if lhs.title != rhs.title {return false}
+    if lhs.rows != rhs.rows {return false}
+    if lhs.dropped != rhs.dropped {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Vela_Remote_V1_ToolCardRow: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ToolCardRow"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}lead\0\u{1}text\0\u{1}note\0\u{1}button\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.lead) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.text) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.note) }()
+      case 4: try { try decoder.decodeSingularMessageField(value: &self._button) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if !self.lead.isEmpty {
+      try visitor.visitSingularStringField(value: self.lead, fieldNumber: 1)
+    }
+    if !self.text.isEmpty {
+      try visitor.visitSingularStringField(value: self.text, fieldNumber: 2)
+    }
+    if !self.note.isEmpty {
+      try visitor.visitSingularStringField(value: self.note, fieldNumber: 3)
+    }
+    try { if let v = self._button {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Vela_Remote_V1_ToolCardRow, rhs: Vela_Remote_V1_ToolCardRow) -> Bool {
+    if lhs.lead != rhs.lead {return false}
+    if lhs.text != rhs.text {return false}
+    if lhs.note != rhs.note {return false}
+    if lhs._button != rhs._button {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Vela_Remote_V1_ToolCardButton: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  public static let protoMessageName: String = _protobuf_package + ".ToolCardButton"
+  public static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}title\0\u{1}say\0\u{1}used\0")
+
+  public mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.title) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.say) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.used) }()
+      default: break
+      }
+    }
+  }
+
+  public func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.title.isEmpty {
+      try visitor.visitSingularStringField(value: self.title, fieldNumber: 1)
+    }
+    if !self.say.isEmpty {
+      try visitor.visitSingularStringField(value: self.say, fieldNumber: 2)
+    }
+    if self.used != false {
+      try visitor.visitSingularBoolField(value: self.used, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  public static func ==(lhs: Vela_Remote_V1_ToolCardButton, rhs: Vela_Remote_V1_ToolCardButton) -> Bool {
+    if lhs.title != rhs.title {return false}
+    if lhs.say != rhs.say {return false}
+    if lhs.used != rhs.used {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

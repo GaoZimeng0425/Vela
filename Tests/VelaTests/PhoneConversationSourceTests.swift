@@ -232,6 +232,18 @@ struct PhoneConversationSourceTests {
         #expect(!sent.contains("/a.png") && !sent.contains("/b.pdf")) // 路径不下发
     }
 
+    @Test("工具卡下发:最近一轮才带按钮,说过的那句标成用过;再聊过别的之后没有按钮")
+    func toolCardButtons() throws {
+        let card = try #require(ToolCard(title: "待办 · 2 条", rows: [
+            .init(text: "买牛奶", note: "今天", button: .init(title: "勾掉", action: .say(text: "勾掉 1"))),
+            .init(text: "交房租", button: .init(title: "勾掉", action: .say(text: "勾掉 2"))),
+        ], footer: .init(title: "在日历中打开", action: .openCalendar)))
+        let live = PhoneConversationSource.proto(card, spoken: ["勾掉 1"])
+        #expect(live.title == "待办 · 2 条" && live.rows.map(\.text) == ["买牛奶", "交房租"] && live.rows[0].note == "今天")
+        #expect(live.rows.map(\.button.say) == ["勾掉 1", "勾掉 2"] && live.rows.map(\.button.used) == [true, false])
+        #expect(PhoneConversationSource.proto(card, spoken: nil).rows.allSatisfy { !$0.hasButton })
+    }
+
     @Test("时刻与 Mac 气泡下面那个同源;提示行没有时刻,是 0")
     func messageTime() async throws {
         let rig = try Rig()

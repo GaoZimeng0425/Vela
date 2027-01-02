@@ -103,8 +103,18 @@ private fun FoldedApprovals(
     /** 点这一行收键盘;说话时为 null */
     onOpen: (() -> Unit)?,
 ) {
+    FoldedLine("有 $count 件等你放行," + if (onOpen == null) "说完再看" else "收起键盘再看", onOpen, "approval-folded")
+}
+
+/** 收成的那一行:放行卡与问卡共用 */
+@Composable
+internal fun FoldedLine(
+    text: String,
+    onOpen: (() -> Unit)?,
+    tag: String,
+) {
     Text(
-        text = "有 $count 件等你放行," + if (onOpen == null) "说完再看" else "收起键盘再看",
+        text = text,
         style = VelaType.body,
         color = VelaColors.amber,
         modifier =
@@ -117,7 +127,7 @@ private fun FoldedApprovals(
                 horizontal = DesignTokens.Spacing.lg.dp,
                 vertical = if (onOpen == null) DesignTokens.Spacing.sm.dp else 0.dp,
             )
-            .testTag("approval-folded"),
+            .testTag(tag),
     )
 }
 

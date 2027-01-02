@@ -5,6 +5,7 @@ import com.gaozimeng.vela.android.proto.Row
 import com.gaozimeng.vela.android.proto.RowGrouping
 import com.gaozimeng.vela.android.proto.RowPlacement
 import com.gaozimeng.vela.android.proto.ToolCall
+import com.gaozimeng.vela.android.proto.ToolCard
 import com.gaozimeng.vela.android.proto.ToolCategory
 import com.gaozimeng.vela.android.proto.ToolGroup
 import com.gaozimeng.vela.android.proto.TurnHeader
@@ -97,6 +98,17 @@ class FeedTest {
         val items = feed(loose(1), loose(2))
 
         assertEquals(listOf<FeedItem>(FeedItem.RowItem(loose(1)), FeedItem.RowItem(loose(2))), items)
+    }
+
+    /** 几次调用合成一张工具卡:只有挂着卡的那一行出现,合进去的不再各占一行 */
+    @Test
+    fun rowsDrawnInACardAreNotRepeated() {
+        val holder = tool(2, turnId = 1).toBuilder().apply { toolBuilder.setCard(ToolCard.newBuilder().setTitle("已记下待办")) }.build()
+        val merged = tool(3, turnId = 1).toBuilder().apply { toolBuilder.setDrawnIn(2) }.build()
+
+        val items = feed(holder, merged, reply(4, turnId = 1), running = true)
+
+        assertEquals(listOf<FeedItem>(FeedItem.RowItem(holder), FeedItem.RowItem(reply(4, turnId = 1)), FeedItem.Running), items)
     }
 
     /** 还在跑的轮:过程摊开,不出组头 */

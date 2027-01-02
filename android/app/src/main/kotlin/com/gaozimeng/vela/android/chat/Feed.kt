@@ -86,6 +86,8 @@ fun buildFeed(
     }
 
     for (row in state.rows) {
+        // 内容已经合进前面那张工具卡
+        if (row.hasTool() && row.tool.drawnIn != 0L) continue
         val grouping = row.grouping
         if (grouping.hasTurn()) headers[grouping.turnId] = grouping.turn
         when (grouping.placement) {

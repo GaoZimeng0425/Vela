@@ -93,12 +93,16 @@ final class PhoneConversationSource: RemoteConversationSource {
         let messages = feed.messages
         var rows: [Vela_Remote_V1_Row] = []
         var blockStarts = Set<Int64>()
-        for block in ChatTurns.blocks(messages: messages, isRunning: isRunning) {
+        let blocks = ChatTurns.blocks(messages: messages, isRunning: isRunning)
+        let liveCards = ChatTurns.liveCardTurns(in: blocks)
+        for block in blocks {
             switch block {
             case .loose(let loose):
                 // 散行:照原样排,不折叠(开头被截断的历史、「已重新开始」提示等)
                 if let first = loose.first { blockStarts.insert(Int64(first.id)) }
-                rows += loose.map { row($0, placement: .loose) }
+                rows += loose.flatMap { message in
+                    message.card == nil ? [row(message, placement: .loose)] : cardRows([message], placement: .loose, spoken: nil)
+                }
             case .turn(let turn):
                 blockStarts.insert(Int64(turn.firstID))
                 for (index, item) in turn.items.enumerated() {
@@ -106,8 +110,7 @@ final class PhoneConversationSource: RemoteConversationSource {
                     case .shown(let message):
                         rows.append(row(message, placement: .shown, turnID: Int64(turn.firstID)))
                     case .card(let messages):
-                        // 手机还不画卡(ADR-0070 第 2 批),照样露在外面,一次调用一行
-                        rows += messages.map { row($0, placement: .shown, turnID: Int64(turn.firstID)) }
+                        rows += cardRows(messages, placement: .shown, turnID: Int64(turn.firstID), spoken: liveCards[turn.firstID])
                     case .history(let segment):
                         // 一段过程:连着的工具行(≥2 行)合成一组,组里每行带 ToolGroup
                         let segmentID = Int64(segment.first?.id ?? 0)
@@ -281,6 +284,37 @@ final class PhoneConversationSource: RemoteConversationSource {
                 case .unsent: $0.mark = .unsent
                 }
                 $0.markLabel = mark.labelName
+            }
+        }
+    }
+
+    /// 画成一张卡的几次调用(ADR-0070 第 14 条):卡挂在第一行上,其余的行写明合进了哪一行
+    private func cardRows(_ messages: [ChatFeed.Message], placement: Vela_Remote_V1_RowPlacement, turnID: Int64 = 0,
+                          spoken: Set<String>?) -> [Vela_Remote_V1_Row] {
+        var rows = messages.map { row($0, placement: placement, turnID: turnID) }
+        guard let first = rows.first, let card = ToolCard.merged(messages.compactMap(\.card)) else { return rows }
+        rows[0].tool.card = Self.proto(card, spoken: spoken)
+        for index in rows.indices.dropFirst() { rows[index].tool.drawnIn = first.id }
+        return rows
+    }
+
+    /// 卡底的「在日历中打开」不发:打开的是 Mac 的日历(第 15 条)。`spoken` 见 `ChatTurns.liveCardTurns`
+    static func proto(_ card: ToolCard, spoken: Set<String>?) -> Vela_Remote_V1_ToolCard {
+        .with {
+            $0.title = card.title
+            $0.dropped = Int32(card.dropped)
+            $0.rows = card.rows.map { row in
+                .with {
+                    $0.lead = row.lead ?? ""
+                    $0.text = row.text
+                    $0.note = row.note ?? ""
+                    guard let spoken, let button = row.button, case .say(let text) = button.action else { return }
+                    $0.button = .with {
+                        $0.title = button.title
+                        $0.say = text
+                        $0.used = spoken.contains(text)
+                    }
+                }
             }
         }
     }
