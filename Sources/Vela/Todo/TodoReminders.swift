@@ -10,19 +10,30 @@ enum TodoReminderPlanner {
     static let timedCategory = "todo-due"
     /// 只有日期的到期的类别(通知上:完成、推迟到明天)
     static let allDayCategory = "todo-day"
+    /// 提前的那一条的类别(通知上只有「完成」:这时候还没到期,没有「推迟」可言)
+    static let earlyCategory = "todo-early"
+    /// 提前的那一条的标识后缀(`todo-<编号>-early`)
+    static let earlySuffix = "-early"
+    /// 最多提前几分钟(一周)
+    static let maxRemindBefore = 7 * 24 * 60
     static let completeAction = "complete"
     static let snoozeAction = "snooze"
 
     /// 开工时登记的两个类别:同一个动作名,按钮文字与图标不同(苹果规范:每个按钮配一个认得出的系统图标)
     static var categories: Set<UNNotificationCategory> {
         [category(timedCategory, snoozeTitle: "推迟 1 小时", snoozeIcon: "clock.arrow.circlepath"),
-         category(allDayCategory, snoozeTitle: "推迟到明天", snoozeIcon: "calendar.badge.clock")]
+         category(allDayCategory, snoozeTitle: "推迟到明天", snoozeIcon: "calendar.badge.clock"),
+         UNNotificationCategory(identifier: earlyCategory, actions: [complete], intentIdentifiers: [], options: [])]
+    }
+
+    private static var complete: UNNotificationAction {
+        UNNotificationAction(identifier: completeAction, title: "完成", options: [],
+                             icon: UNNotificationActionIcon(systemImageName: "checkmark"))
     }
 
     private static func category(_ identifier: String, snoozeTitle: String, snoozeIcon: String) -> UNNotificationCategory {
         UNNotificationCategory(identifier: identifier, actions: [
-            UNNotificationAction(identifier: completeAction, title: "完成", options: [],
-                                 icon: UNNotificationActionIcon(systemImageName: "checkmark")),
+            complete,
             UNNotificationAction(identifier: snoozeAction, title: snoozeTitle, options: [],
                                  icon: UNNotificationActionIcon(systemImageName: snoozeIcon)),
         ], intentIdentifiers: [], options: [])
@@ -35,24 +46,44 @@ enum TodoReminderPlanner {
         return calendar.date(bySettingHour: allDayTime.hour, minute: allDayTime.minute, second: 0, of: due)
     }
 
-    /// 该排的几条:没做完、有到期、提醒时刻还在将来的。已经过期的不排——一打开提醒不该被一串过期通知轰炸
+    /// 该排的几条:没做完、有到期、提醒时刻还在将来的。已经过期的不排——一打开提醒不该被一串过期通知轰炸。
+    /// 定了「提前 N 分钟」的多排一条提前的,到点那条照排
     static func plan(_ book: TodoBook, allDayTime: (hour: Int, minute: Int), now: Date, calendar: Calendar) -> [Reminder] {
-        book.items.compactMap { item in
+        book.items.flatMap { item -> [Reminder] in
             guard !item.isDone, let due = item.due,
-                  let fireAt = fireAt(for: item, allDayTime: allDayTime, calendar: calendar), fireAt > now else { return nil }
-            return Reminder(identifier: prefix + String(item.id),
-                            title: TodoTailContext.clean(item.title),
-                            subtitle: "",
-                            body: TodoDue.describe(due, hasTime: item.dueHasTime, now: now, calendar: calendar) + "到期",
-                            category: item.dueHasTime ? timedCategory : allDayCategory,
-                            fireAt: fireAt)
+                  let fireAt = fireAt(for: item, allDayTime: allDayTime, calendar: calendar) else { return [] }
+            var reminders: [Reminder] = []
+            if let minutes = item.remindBefore {
+                let early = fireAt.addingTimeInterval(-TimeInterval(minutes * 60))
+                if early > now {
+                    reminders.append(Reminder(identifier: prefix + String(item.id) + earlySuffix,
+                                              title: TodoTailContext.clean(item.title), subtitle: "",
+                                              body: "还有 \(span(minutes))" + (item.dueHasTime ? "到期" : ""),
+                                              category: earlyCategory, fireAt: early, pinned: item.dueHasTime))
+                }
+            }
+            if fireAt > now {
+                reminders.append(Reminder(identifier: prefix + String(item.id), title: TodoTailContext.clean(item.title), subtitle: "",
+                                          body: TodoDue.describe(due, hasTime: item.dueHasTime, now: now, calendar: calendar) + "到期",
+                                          category: item.dueHasTime ? timedCategory : allDayCategory,
+                                          fireAt: fireAt, pinned: item.dueHasTime))
+            }
+            return reminders
         }
     }
 
-    /// `todo-7` → 7;不是待办的提醒 nil
+    /// 90 → 「1 小时 30 分钟」
+    static func span(_ minutes: Int) -> String {
+        let parts = [(minutes / 1440, "天"), (minutes % 1440 / 60, "小时"), (minutes % 60, "分钟")]
+        return parts.filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }.joined(separator: " ")
+    }
+
+    /// `todo-7`、`todo-7-early` → 7;不是待办的提醒 nil
     static func itemID(from identifier: String) -> Int? {
         guard identifier.hasPrefix(prefix) else { return nil }
-        return Int(identifier.dropFirst(prefix.count))
+        var number = identifier.dropFirst(prefix.count)
+        if number.hasSuffix(earlySuffix) { number = number.dropLast(earlySuffix.count) }
+        return Int(number)
     }
 }
 
@@ -84,7 +115,7 @@ final class TodoReminderCoordinator {
     private var debounced: Task<Void, Never>?
 
     init(store: any TodoStoring, center: any ReminderCenter, defaults: UserDefaults,
-         now: @escaping @MainActor () -> Date = Date.init, calendar: Calendar = .current) {
+         now: @escaping @MainActor () -> Date = Date.init, calendar: Calendar = .autoupdatingCurrent) {
         self.store = store
         self.center = center
         self.defaults = defaults
