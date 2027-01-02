@@ -51,7 +51,7 @@ final class ChatMiniController: NSObject {
 
     /// 一轮收尾了。窗口开着就不留;语音那一轮已经念过结局的也不留
     func turnEnded(_ end: MainTurnEnd) {
-        guard !end.announced else { return }
+        guard !end.announced, !end.quiet else { return }
         let outcome = RunOutcome(end.ending)
         let detail = outcome == .stopped ? "" : SchedulePushCoordinator.excerpt(end.reason ?? end.reply)
         keep(ChatMiniStatus(asked: end.asked, outcome: outcome, detail: detail))

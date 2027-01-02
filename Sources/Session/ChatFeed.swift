@@ -198,9 +198,12 @@ public final class ChatFeed: ObservableObject {
             }
             if let anchored = after.removeValue(forKey: row.id) { next += anchored.map { Message($0) } }
         }
-        if let draft { next.append(Message(draft)) }
+        // 草稿还可能是「不用说」的记号时先不上屏,免得闪一下又消失
+        var shown = draft
+        if case .assistant(let text) = draft?.kind, SilentReply.mayBecomeMarker(text) { shown = nil }
+        if let shown { next.append(Message(shown)) }
         if next != messages { messages = next }
-        if draftID != draft?.id { draftID = draft?.id }
+        if draftID != shown?.id { draftID = shown?.id }
         if isRunning != running { isRunning = running }
         if !running, isStopping { isStopping = false }
         if latestReplyUsage != usage { latestReplyUsage = usage }

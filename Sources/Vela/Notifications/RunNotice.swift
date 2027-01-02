@@ -48,7 +48,7 @@ final class RunNotice {
     /// 主 Agent 一轮收尾了。交回在发的那件事(测试等它)
     @discardableResult
     func turnEnded(_ end: MainTurnEnd) -> Task<Void, Never>? {
-        guard !end.announced else { return nil }
+        guard !end.announced, !end.quiet else { return nil }
         let outcome = RunOutcome(end.ending)
         let detail = outcome == .stopped ? "没做完就停了:按了 Esc、点了热键,或点了停止。"
             : SchedulePushCoordinator.excerpt(end.reason ?? end.reply)
