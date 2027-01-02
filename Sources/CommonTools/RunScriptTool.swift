@@ -190,6 +190,9 @@ public struct RunScriptTool: AgentTool {
     static func sandboxHintIfLikely(exitCode: Int32, output: String) -> String {
         guard exitCode != 0,
               output.range(of: "operation not permitted", options: .caseInsensitive) != nil else { return "" }
+        if ReadOnlyRun.isOn {
+            return "\n(注:现在是只读规划档,沙箱里写不了文件、连不了网;别重试,也别填 write_folders)"
+        }
         return "\n(注:输出里有 operation not permitted,可能是沙箱拦的:圈外的目录默认不许写。确实要写的,把目录写进 write_folders"
             + "(每行一个,绝对路径或 ~ 开头)、原样重提一次,会问用户;被拒了就停下来说明,别绕道终端或别的应用。"
             + "~/.ssh、shell 启动文件等申请了也写不进;改 ~/.vela 里的 mcp.json、hooks.json、plugins 要把那一项本身写进 write_folders,申请 ~/.vela 没用)"
