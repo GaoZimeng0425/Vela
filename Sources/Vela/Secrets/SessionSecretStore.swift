@@ -83,11 +83,24 @@ final class SessionSecretStore: KeychainStoring, @unchecked Sendable {
             guard let keychain else { return [] }
             let kept = expire(keptAccounts(), in: keychain)
             let refs = kept.compactMap { account in KeychainVault.sessionRef(account: account).map { (account, $0) } }
-            return refs.sorted { $0.1.id < $1.1.id }.suffix(Self.restoreLimit).compactMap { account, ref in
-                let data = (try? keychain.data(forAccount: account)) ?? nil
-                return data.map { (ref, String(decoding: $0, as: UTF8.self)) }
+            return read(refs.sorted { $0.1.id < $1.1.id }.suffix(Self.restoreLimit), from: keychain)
+        }
+    }
+
+    /// 读到一条出错就停:签名身份变了的话,每一条都会弹授权框,连读下去会弹上百个
+    private func read(_ refs: some Sequence<(String, SecretRef)>, from keychain: any KeychainStoring)
+        -> [(ref: SecretRef, value: String)] {
+        var saved: [(ref: SecretRef, value: String)] = []
+        for (account, ref) in refs {
+            do {
+                guard let data = try keychain.data(forAccount: account) else { continue }
+                saved.append((ref, String(decoding: data, as: UTF8.self)))
+            } catch {
+                DebugLog.write("钥匙串里的密钥读不出来,剩下的不读了:\(ModelKeyError.describe(error))")
+                break
             }
         }
+        return saved
     }
 
     private func keptAccounts() -> [String] {
