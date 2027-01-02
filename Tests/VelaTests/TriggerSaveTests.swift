@@ -150,7 +150,7 @@ struct TriggerSaveTests {
     func reloaderSaves() throws {
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let routes = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: dir.appendingPathComponent("routes.json"),
+        let routes = RouteTableLoader(seeding: BuiltinRoutes.table, userTableURL: dir.appendingPathComponent("routes.json"),
                                       rules: BuiltinRoutes.taskRules.all)
         let file = dir.appendingPathComponent("triggers.json")
         let reloader = TriggerRouteReloader(routes: routes, triggers: TriggerConfigLoader(url: file))
@@ -188,7 +188,7 @@ struct TriggerSaveTests {
         let leftover = dir.appendingPathComponent(".triggers.json.\(UUID().uuidString).tmp")
         let unrelated = dir.appendingPathComponent("triggers.json.backup")
         for url in [leftover, unrelated] { try Data("x".utf8).write(to: url) }
-        _ = TriggerRouteReloader.make(routes: RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: nil),
+        _ = TriggerRouteReloader.make(routes: RouteTableLoader(seeding: BuiltinRoutes.table, userTableURL: nil),
                                       triggersURL: dir.appendingPathComponent("triggers.json"))
         #expect(!FileManager.default.fileExists(atPath: leftover.path))
         #expect(FileManager.default.fileExists(atPath: unrelated.path))
@@ -232,7 +232,7 @@ struct TriggerSaveTests {
         initial.webhooks = [hook]
         try write(initial, to: dir.appendingPathComponent("triggers.json"))
         if let table { try JSONEncoder().encode(table).write(to: dir.appendingPathComponent("routes.json"), options: .atomic) }
-        let routes = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: dir.appendingPathComponent("routes.json"),
+        let routes = RouteTableLoader(seeding: BuiltinRoutes.table, userTableURL: dir.appendingPathComponent("routes.json"),
                                       rules: BuiltinRoutes.taskRules.all)
         let reloader = TriggerRouteReloader.make(routes: routes, triggersURL: dir.appendingPathComponent("triggers.json"))
         let startup = reloader.reloadRoutes()

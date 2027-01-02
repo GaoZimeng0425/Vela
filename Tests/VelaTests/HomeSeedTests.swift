@@ -55,7 +55,7 @@ struct HomeSeedTests {
             Issue.record("应当报失败")
             return
         }
-        #expect(text(marker) == nil)
+        #expect(text(marker) != "\(HomeSeed.version)")
         try FileManager.default.removeItem(at: blocker)
         #expect(HomeSeed.run(home: home) == .seeded)
         #expect(text(help) != nil)

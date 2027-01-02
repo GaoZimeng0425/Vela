@@ -12,5 +12,6 @@ enum BuiltinSkills {
     /// 忘了的话 BuiltinSkillTests 会红
     static let velaHelpHistory: [(version: Int, hash: String)] = [
         (1, "9854160d5f1e6765bd8d1f3c23a6fcd548db2a6672e1fcf746ae9529b3858bd9"),
+        (2, "bfd77b18115bb488f8eb2c991fbbd3e2c522848b23b8ff2596000da1aaf9ba4c"),
     ]
 }

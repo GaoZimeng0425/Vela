@@ -12,7 +12,7 @@ struct TriggerRouteReloaderTests {
     private func setUp() throws -> (dir: URL, reloader: TriggerRouteReloader) {
         let dir = TestTempRoot.url.appendingPathComponent("vela-reload-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let routes = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: dir.appendingPathComponent("routes.json"),
+        let routes = RouteTableLoader(seeding: BuiltinRoutes.table, userTableURL: dir.appendingPathComponent("routes.json"),
                                       rules: BuiltinRoutes.taskRules.all)
         let triggers = TriggerConfigLoader(url: dir.appendingPathComponent("triggers.json"))
         return (dir, TriggerRouteReloader(routes: routes, triggers: triggers))
@@ -78,7 +78,7 @@ struct TriggerRouteReloaderTests {
         reloader.reloadRoutes()
         try writeTriggers(brief, in: dir)
         let load = reloader.reloadTriggers()
-        #expect(load.triggers?.origin == .file && load.routes?.origin == .builtin)
+        #expect(load.triggers?.origin == .file && load.routes?.origin == .user)
         #expect(reloader.unroutedProblems.isEmpty)
     }
 

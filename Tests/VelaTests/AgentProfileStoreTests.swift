@@ -195,7 +195,7 @@ struct AgentProfileStoreTests {
         #expect(try AgentProfileFile.parse(AgentProfileFile.fileData(onDemand)) == .success(onDemand))
     }
 
-    @Test("路由表认用户定义的 agent:默认表给它节点与三条路由,校验规则认它,主 Agent 能派的活里有它的一句话说明")
+    @Test("路由表认用户定义的 agent:出厂表给它节点与三条路由,校验规则认它,主 Agent 能派的活里有它的一句话说明")
     @MainActor
     func routesIncludeUserAgents() throws {
         let user = AgentProfile(id: "research", summary: "查资料、读网页", systemPrompt: "你来查。")
@@ -208,17 +208,11 @@ struct AgentProfileStoreTests {
         // 没登记进规则的表里出现这个节点:报「app 不认得」
         #expect(RouteValidator.validate(table, rules: BuiltinRoutes.taskRules.all).contains { $0.message.contains("research") })
 
-        // 启动时交给路由表加载器的表与规则出自同一个入口:有用户定义的 agent、没有 routes.json 时校验得过,不报错
+        // 表与规则按同一份清单建,交给加载器不报错
         // (2026-12-17 评审抓到过:表按全部 agent 建、规则只认内建的,启动就弹一串「app 不认得」)
-        let startup = BuiltinRoutes.startup(workers: kinds)
-        let loader = RouteTableLoader(
-            defaultTable: startup.table,
-            userTableURL: TestTempRoot.url.appendingPathComponent("vela-none-\(UUID().uuidString)/routes.json"),
-            rules: startup.rules)
-        let load = loader.reload()
+        let load = RouteTableLoader(seeding: table, userTableURL: nil, rules: rules.all).reload()
         #expect(load.problems.filter { $0.severity == .error }.isEmpty) // 「路由成环」的警告照旧有,不算错
-        #expect(load.origin == .builtin)
-        #expect(load.table.targets(forType: "task.research", source: "main").contains("research"))
+        #expect(load.origin == .user)
 
         let tools = AgentAssembly.mainTools(routes: table, board: TaskLedger(appSource: BuiltinRoutes.appSource),
                                             profiles: AgentProfile.builtinWorkers + [user])

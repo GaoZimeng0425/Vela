@@ -3,7 +3,7 @@ import EventCore
 /// 插件在事件表里的那几行(ADR-0045、插件设计 d.4)。装了的插件合起来是一个节点 `plugin`,是哪个插件写在事件类型里:
 /// `plugin.<插件>` 外面来了什么事,`action.<插件>.<动作>` 要它做一件事,
 /// `outcome.failed | answered | completed.<插件>.<动作>` 结果(completed 不写去处,只记录)。
-/// 默认表带着这几行;用户的 routes.json 完全没提插件时由加载器整份补上,提了一个字就照用户写的来。
+/// 出厂表带着这几行;routes.json 完全没提插件时由初始化迁移与设置页「补齐」整份写进去,提了一个字就照写的来。
 enum PluginRoutes {
     static let nodeID = "plugin"
     private static let events = "plugin.*"
