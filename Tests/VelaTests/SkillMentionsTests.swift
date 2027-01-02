@@ -117,14 +117,13 @@ struct SkillMentionsTests {
         #expect(!text.contains("按三段写")) // 只列目录,正文不进系统提示词
     }
 
-    @Test("用户一个 skill 都没有(目录不存在、只有坏文件):目录里仍列着自带的")
-    func builtinOnlyCatalog() throws {
+    @Test("一个能用的 skill 都没有(目录不存在、只有坏文件):不凭空列出什么,读不出的照报")
+    func emptyCatalog() throws {
         let missing = TestTempRoot.url.appendingPathComponent("vela-none-\(UUID().uuidString)")
-        #expect(MainAgentSkills.catalog(SkillLibrary.load(from: missing)).contains("- vela-help:"))
+        #expect(!MainAgentSkills.catalog(SkillLibrary.load(from: missing)).contains("- vela-help:"))
         let dir = try tempDirectory()
         try write("---\nname: broken\n---\n正文\n", to: dir.appendingPathComponent("broken.md"))
         let text = MainAgentSkills.catalog(SkillLibrary.load(from: dir))
-        #expect(text.contains("- vela-help:"))
         #expect(text.contains("broken.md"))
     }
 

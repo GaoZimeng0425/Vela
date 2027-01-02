@@ -81,7 +81,7 @@ extension BuiltinSkills {
      "usesScreen": false, "observesScreen": false}
     ```
 
-    skills/名字.md,name 与文件名一致;同名的盖过自带的。
+    skills/名字.md,name 与文件名一致。
     ```markdown skills/commit-style.md
     ---
     name: commit-style

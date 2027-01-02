@@ -10,49 +10,34 @@ import TestTempRoot
 @testable import StatusSurface
 @testable import Vela
 
-/// 随应用自带的 vela-help(ADR-0030 第 4 节):各处取得到、同名用户优先;正文里的示例与名字对着代码查,过时了就红。
+/// 出厂的 vela-help(ADR-0064 第 13 条):正文里的示例与名字对着代码查,过时了就红。写进用户目录的行为在 HomeSeedTests
 @Suite("BuiltinSkill", .timeLimit(.minutes(5)))
 struct BuiltinSkillTests {
-    private var body: String { BuiltinSkills.velaHelp.body }
+    private let skill: Skill?
+    private var body: String { skill?.body ?? "" }
 
-    private func emptyDirectory() -> URL {
-        TestTempRoot.url.appendingPathComponent("vela-builtin-\(UUID().uuidString)")
+    init() {
+        skill = try? SkillLibrary.parse(BuiltinSkills.velaHelpFile, expectedName: BuiltinSkills.velaHelpName,
+                                        file: URL(fileURLWithPath: "/vela-help.md")).get()
     }
 
-    // MARK: - 接法
-
-    @Test("没有 skills 目录:目录里列着 vela-help,load_skill 取得到正文,$ 点名附正文;只管文件的那个口不列它")
-    func availableWithoutDirectory() async {
-        let directory = emptyDirectory()
-        let skills = MainAgentSkills(directory: directory)
-        #expect(await skills.render().contains("- vela-help:"))
-        let result = skills.loadResult("vela-help")
-        #expect(result.ok && result.detail.contains(body))
-        #expect(await skills.note(for: "$vela-help 怎么接 MCP").contains(body))
-        #expect(SkillLibrary.loadFiles(from: directory).skills.isEmpty)
-        #expect(SkillLibrary.promptSection(named: ["vela-help"], from: SkillLibrary.load(from: directory)).contains(body))
+    @Test("解得出;正文不超过 6500 字,说明不超过开放标准的上限")
+    func size() throws {
+        let skill = try #require(skill)
+        #expect(skill.body.count <= 6_500)
+        #expect(skill.description.count <= SkillLibrary.maxDescriptionLength)
     }
 
-    @Test("同名文件用用户那份;那份坏了的用自带的,并报出来")
-    func userFileOverrides() throws {
-        let directory = emptyDirectory()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let file = directory.appendingPathComponent("vela-help.md")
-        try Data("---\nname: vela-help\ndescription: 我的\n---\n我的正文\n".utf8).write(to: file)
-        let mine = SkillLibrary.load(from: directory)
-        #expect(mine.skills.map(\.name) == ["vela-help"])
-        #expect(mine.skill(named: "vela-help")?.body == "我的正文")
-
-        try Data("没有 front-matter".utf8).write(to: file)
-        let broken = SkillLibrary.load(from: directory)
-        #expect(broken.skill(named: "vela-help")?.body == body)
-        #expect(broken.problem(for: "vela-help") != nil)
-    }
-
-    @Test("正文不超过 6500 字,说明不超过开放标准的上限")
-    func size() {
-        #expect(body.count <= 6_500)
-        #expect(BuiltinSkills.velaHelp.description.count <= SkillLibrary.maxDescriptionLength)
+    @Test("改了正文就得记一版:末行的哈希对得上现在的全文,版本号递增且没超过初始化版本")
+    func history() throws {
+        let history = BuiltinSkills.velaHelpHistory
+        let latest = try #require(history.last)
+        #expect(latest.hash == HomeSeed.hash(Data(BuiltinSkills.velaHelpFile.utf8)),
+                "正文改了:在 velaHelpHistory 末尾添一行,并提高 HomeSeed.version")
+        let versions = history.map(\.version)
+        #expect(zip(versions, versions.dropFirst()).allSatisfy { $0 < $1 })
+        #expect(latest.version <= HomeSeed.version, "提高 HomeSeed.version,老安装才换得到新版")
+        #expect(Set(history.map(\.hash)).count == history.count)
     }
 
     // MARK: - 示例

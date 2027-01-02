@@ -1,6 +1,6 @@
 # 指点输入:会话内工具栏 + 快捷键装填,指到的元素直接解析成可执行 ref
 
-2026-10-26 起草,2026-10-27 梳理会话定案(状态:已接受;P0 / P1 / P2 已实施并合入 develop,P3 待做;实施中的偏差与发现见文末「实施记录」;调研 `docs/research/screenpipe-todois-todayai.md` §十七 scrawl 与 `docs/research/voiceos-analysis.md` 手势节支撑;用户三轮对齐:工具栏 → 快捷键图例 → 裸键之辨)。用户说「把这个删掉」时「这个」悬空:`AgentFlow.systemPrompt` 的兜底是「观察里信息不够时用 `look` 看截图拿坐标再 click」——多一次视觉模型调用、拿到的是坐标不是元素、还容易点偏。Vela 已有 `[eN]` 元素表(`AXSnapshotter`,`handles` 按 `CFEqual` 键控元素身份、每项带 `frame`),却没有把「用户指的位置」接进来的通道。本票修订 ADR-0012(热键集合扩为「三主键 + 会话期工具键」)。
+2026-10-26 起草,2026-10-27 梳理会话定案(状态:已接受;P0 / P1 / P2 已实施并合入 develop,P3 2026-12-22 已实施;实施中的偏差与发现见文末「实施记录」;调研 `docs/research/screenpipe-todois-todayai.md` §十七 scrawl 与 `docs/research/voiceos-analysis.md` 手势节支撑;用户三轮对齐:工具栏 → 快捷键图例 → 裸键之辨)。用户说「把这个删掉」时「这个」悬空:`AgentFlow.systemPrompt` 的兜底是「观察里信息不够时用 `look` 看截图拿坐标再 click」——多一次视觉模型调用、拿到的是坐标不是元素、还容易点偏。Vela 已有 `[eN]` 元素表(`AXSnapshotter`,`handles` 按 `CFEqual` 键控元素身份、每项带 `frame`),却没有把「用户指的位置」接进来的通道。本票修订 ADR-0012(热键集合扩为「三主键 + 会话期工具键」)。
 
 ## 决策
 

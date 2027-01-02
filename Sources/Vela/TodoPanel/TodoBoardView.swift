@@ -185,7 +185,7 @@ private struct TodoBoardCard: View {
     @ObservedObject var controller: TodoPanelController
 
     var body: some View {
-        TodoPanelRow(item: item, controller: controller, titleLines: 2)
+        TodoPanelRow(item: item, controller: controller, titleLines: 2, moveTargets: controller.boardColumns)
             .padding(.horizontal, DesignTokens.Spacing.sm + 2)
             .padding(.vertical, DesignTokens.Spacing.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
