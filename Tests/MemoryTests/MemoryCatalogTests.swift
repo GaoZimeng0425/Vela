@@ -35,6 +35,16 @@ struct MemoryCatalogTests {
         #expect(MemoryCatalog(all, limit: 3).entries.filter { $0.kind == .note }.count == 5)
     }
 
+    @Test("主题页多了只列最近更新的,任务档案还进得来;说明没列出几页")
+    func pagesAreCapped() {
+        let pages = (0..<MemoryCatalog.pageLimit + 5).map { entry("页\($0)", .page, Double($0)) }
+        let catalog = MemoryCatalog(pages + [entry("t-1", .taskArchive, 1_000)])
+        #expect(catalog.entries.filter { $0.kind == .page }.count == MemoryCatalog.pageLimit)
+        #expect(!catalog.entries.contains { $0.id == "页4" } && catalog.entries.contains { $0.id == "页5" })
+        #expect(catalog.entries.contains { $0.id == "t-1" } && catalog.omittedPages == 5)
+        #expect(catalog.render().contains("其中 5 页是主题页"))
+    }
+
     @Test("候选清单:范围内字面对得上的在前,对不上的也在、按新到旧;截到上限")
     func candidates() {
         let all = [

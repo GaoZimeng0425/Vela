@@ -66,6 +66,22 @@ struct DreamTests {
         #expect(store.entry(id: "装修") != nil && memory.render().contains("回答用中文"))
     }
 
+    @Test("并页:留下的那页写成了才拿掉旧页,退得回;没写成的旧页不动")
+    func mergedPages() throws {
+        let memory = try make([])
+        let store = MemoryStore(directory: memory.directory)
+        _ = try memory.dream([], pages: [TopicPage(title: "搬家", body: "在看房。"), TopicPage(title: "看房", body: "城西两套。")],
+                             said: [], day: "2026-12-10")
+        let failed = try memory.dream([], pages: [TopicPage(title: "搬家", body: String(repeating: "长", count: TopicPage.limit + 1))],
+                                      merging: ["搬家": ["看房"]], said: [], day: "2026-12-11")
+        #expect(failed.absorbed.isEmpty && store.entry(id: "看房") != nil)
+        let merged = try memory.dream([], pages: [TopicPage(title: "搬家", body: "在看城西两套。")],
+                                      merging: ["搬家": ["看房"]], said: [], day: "2026-12-12")
+        #expect(merged.absorbed == ["看房": "搬家"] && store.entry(id: "看房") == nil)
+        try memory.restore(try #require(memory.versions().first).id)
+        #expect(store.entry(id: "看房")?.line == "城西两套。")
+    }
+
     @Test("主题页手改过:没了头部、没了空行的,正文一个字不少;模型把头部照抄回来的不留两份", arguments: [
         ("# 搬家\n更新:2026-12-10\n在看房。\n预算八千。", "在看房。\n预算八千。"),
         ("在看房。\n\n预算八千。", "在看房。\n\n预算八千。"),
