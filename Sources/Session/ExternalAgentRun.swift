@@ -182,10 +182,17 @@ final class ExternalAgentRun {
         steering = Task {
             await earlier?.value
             // 没回音的也重说一遍:宁可说两遍,不丢
-            let isIn = (try? await connection.steer(SessionRequestAssembly.text(of: message.content))) ?? false
-            if isIn { injected.append(message) } else { queue.append(message) }
+            let isIn = (try? await connection.steer(SessionRequestAssembly.text(of: message.content)) { [weak self] in
+                await self?.landed(message)
+            }) ?? false
+            if !isIn { queue.append(message) }
         }
         return true
+    }
+
+    /// 它说插进去了:连接在读它的下一行之前调这里
+    private func landed(_ message: UserMessage) {
+        injected.append(message)
     }
 
     private func admit(_ message: UserMessage) {
