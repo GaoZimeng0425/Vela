@@ -10,13 +10,20 @@ import Foundation
 /// 流式:SSE `data:` 行 → 文本增量即时上报;tool_calls 分片按 index 拼接,结束时一次给出。
 /// 模型名恒为 `model`;带图请求发给哪个模型由外层的 `ImageRoutingModel` 定。
 /// 智谱专有的参数(`tool_stream`、`thinking`、`reasoning_effort`)只发给智谱的主机(按 `baseURL` 判),别家会拒未知字段。
+/// `config.wire` 为 `.messages` 时改说 Anthropic Messages 格式(`MessagesWire`),往返、重试、报错同一套。
 public struct OpenAICompatibleClient: LanguageModel {
     /// 一次流式 HTTP 往返:返回响应行流 + 响应头(注入点:真实现 URLSession.bytes,单测喂固定行)。
     public typealias Transporting = @Sendable (_ request: URLRequest) async throws
         -> (lines: AsyncThrowingStream<String, Error>, response: HTTPURLResponse)
 
+    /// 线上协议
+    public enum Wire: Sendable {
+        case chatCompletions, messages
+    }
+
     public struct Config: Sendable {
         public let apiKey: String
+        public var wire = Wire.chatCompletions
         public var model: String = "glm-5.3"
         public var baseURL: URL
         public var timeout: TimeInterval = 60
@@ -114,7 +121,7 @@ public struct OpenAICompatibleClient: LanguageModel {
             throw ModelError.http(response.statusCode, scrubbed(body), retryAfter: Self.retryAfter(response))
         }
 
-        var accumulator = StreamAccumulator()
+        var accumulator: any ReplyAccumulating = config.wire == .messages ? MessagesAccumulator() : StreamAccumulator()
         var sawDone = false
         var emittedText = false
         do {
@@ -206,6 +213,13 @@ public struct OpenAICompatibleClient: LanguageModel {
 
         // 一个请求里回传开关只读一次:发出去的思考与 thinking 参数要么配对、要么都不带,不因为设置恰好在这中间被改而不配对
         let carries = config.carriesReasoning
+        if config.wire == .messages {
+            urlRequest.setValue(MessagesWire.version, forHTTPHeaderField: "anthropic-version")
+            if request.tools.contains(where: \.deferred) { urlRequest.setValue(MessagesWire.deferredToolsBeta, forHTTPHeaderField: "anthropic-beta") }
+            urlRequest.httpBody = try JSONSerialization.data(
+                withJSONObject: MessagesWire.body(request, config: config, carryReasoning: carries), options: [.sortedKeys])
+            return urlRequest
+        }
         var body: [String: Any] = [
             "model": config.model,
             "messages": Self.messages(system: request.system, items: request.items, runtimeContext: request.runtimeContext,
@@ -244,13 +258,7 @@ public struct OpenAICompatibleClient: LanguageModel {
             case .assistant(let reply):
                 messages.append(assistantMessage(reply, carryingReasoning: carryReasoning))
             case .toolResult(let callID, let name, let result):
-                // 票 A-2:效果分档说给模型听(重试语义);nil(只读工具/参数校验)不加标签
-                let tag = result.effect?.modelTag.map { "\n\($0)" } ?? ""
-                messages.append([
-                    "role": "tool",
-                    "tool_call_id": callID,
-                    "content": "工具 \(name) 执行\(result.ok ? "成功" : "失败"):\(result.detail)\(tag)",
-                ])
+                messages.append(["role": "tool", "tool_call_id": callID, "content": resultText(name: name, result)])
             }
         }
         // 状态块沉到请求尾部(前缀缓存友好):易变内容绝不进 system
@@ -258,6 +266,12 @@ public struct OpenAICompatibleClient: LanguageModel {
             messages.append(["role": "system", "content": runtimeContext])
         }
         return messages
+    }
+
+    /// 工具结果说给模型听的样子。票 A-2:效果分档带上(重试语义);nil(只读工具/参数校验)不加标签
+    static func resultText(name: String, _ result: ToolResult) -> String {
+        let tag = result.effect?.modelTag.map { "\n\($0)" } ?? ""
+        return "工具 \(name) 执行\(result.ok ? "成功" : "失败"):\(result.detail)\(tag)"
     }
 
     /// user 消息:有图 → content 数组(image_url 依次在前、text 在后);无图 → 纯文本。
@@ -291,23 +305,18 @@ public struct OpenAICompatibleClient: LanguageModel {
     /// [ToolSpec] → OpenAI 风格 tools 数组。
     static func toolsArray(_ specs: [ToolSpec]) -> [[String: Any]] {
         specs.map { spec in
-            var properties: [String: Any] = [:]
-            for p in spec.parameters {
-                properties[p.name] = ["type": p.type, "description": p.description]
-            }
-            return [
-                "type": "function",
-                "function": [
-                    "name": spec.name,
-                    "description": spec.description,
-                    "parameters": [
-                        "type": "object",
-                        "properties": properties,
-                        "required": spec.parameters.filter(\.required).map(\.name),
-                    ] as [String: Any],
-                ] as [String: Any],
-            ]
+            ["type": "function",
+             "function": ["name": spec.name, "description": spec.description, "parameters": parameterSchema(spec)] as [String: Any]]
         }
+    }
+
+    /// 参数表写成 JSON Schema
+    static func parameterSchema(_ spec: ToolSpec) -> [String: Any] {
+        var properties: [String: Any] = [:]
+        for p in spec.parameters {
+            properties[p.name] = ["type": p.type, "description": p.description]
+        }
+        return ["type": "object", "properties": properties, "required": spec.parameters.filter(\.required).map(\.name)]
     }
 
     /// URLSession 真传输(逐行)。重定向一律不跟:307 / 308 会把整段对话原样发给对方指定的主机,3xx 按 HTTP 错误报
@@ -355,7 +364,7 @@ final class RedirectRefuser: NSObject, URLSessionTaskDelegate {
 }
 
 /// SSE chunk 累加器(纯逻辑):文本增量直通,tool_calls 分片按 index 拼接。
-struct StreamAccumulator {
+struct StreamAccumulator: ReplyAccumulating {
     private(set) var text = ""
     private(set) var finishReason: String?
     /// 接口回报的用量(ADR-0026 第 3 节):流式在最后一个数据块,没回报为 nil。只认数字,编不出来
@@ -424,7 +433,11 @@ struct StreamAccumulator {
 
     /// 汇总;既无文本也无调用 → nil。
     func message() -> AssistantMessage? {
-        let assembled = calls.sorted { $0.key < $1.key }.compactMap { _, entry -> ToolCall? in
+        Self.assemble(text: text, reasoning: reasoning, calls: calls.sorted { $0.key < $1.key }.map(\.value))
+    }
+
+    static func assemble(text: String, reasoning: String, calls: [(id: String, name: String, arguments: String)]) -> AssistantMessage? {
+        let assembled = calls.compactMap { entry -> ToolCall? in
             guard !entry.name.isEmpty else { return nil }
             let arguments = JSONValue.parse(entry.arguments) ?? .object([:])
             // 接口没给 id:兜底带一段随机串,连续两步调同一个工具也不撞(任务卡按调用 id 对步)

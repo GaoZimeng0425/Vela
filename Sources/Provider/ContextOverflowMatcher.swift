@@ -32,15 +32,15 @@ enum ContextOverflowMatcher {
         return phrases.contains { lowered.contains($0) }
     }
 
-    /// `{"error":{"code":…}}` 里的错误码(字符串或数字都认)。
+    /// 错误码:`{"error":{"code":…}}`(字符串或数字都认);没有的看文字开头的 `[1308][…]`——智谱的 Anthropic 格式接口这样写
+    /// (依据 ZCode 的失败分类),流里报的错只剩文字时也靠它
     static func errorCode(in body: String) -> String? {
-        guard let data = body.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let error = object["error"] as? [String: Any] else { return nil }
-        switch error["code"] {
+        let object = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any]
+        let error = object?["error"] as? [String: Any]
+        switch error?["code"] {
         case let code as String: return code
-        case let code as NSNumber: return code.stringValue
-        default: return nil
+        case let code as NSNumber where CFGetTypeID(code) != CFBooleanGetTypeID(): return code.stringValue
+        default: return ((error?["message"] as? String) ?? body).prefixMatch(of: /\s*\[(\d{4})\]/).map { String($0.1) }
         }
     }
 }

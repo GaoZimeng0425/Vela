@@ -47,6 +47,15 @@ public struct ModelEndpoint: Sendable, Equatable {
         return endpoint
     }()
 
+    /// 这个地址加这个模型有没有 Anthropic Messages 格式的接口(对话中途加载工具要它,ADR-0026 第 23 节);没有为 nil。
+    /// 只认智谱编程套餐:同一个 key、同一份额度,它的这个接口只有下面几个模型(依据 ZCode 自带的供应商表)
+    public func messagesURL(model: String) -> URL? {
+        guard isGLM, requestURL.path == Self.codingPlanPath, Self.messagesModels.contains(model.lowercased()) else { return nil }
+        return URL(string: origin + "/api/anthropic/v1/messages")
+    }
+
+    private static let codingPlanPath = "/api/coding/paas/v4/chat/completions"
+    private static let messagesModels: Set<String> = ["glm-5.4", "glm-5.3", "glm-5.3-flash"]
     private static let completionsPath = "/chat/completions"
     private static let defaultPorts = ["http": 80, "https": 443]
     private static let loopbackHosts: Set<String> = ["localhost", "127.0.0.1", "::1"]
