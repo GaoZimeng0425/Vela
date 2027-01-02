@@ -421,7 +421,6 @@ final class AppEnvironment: ObservableObject {
             sound: sound, stats: stats, sessions: sessions
         )
         // 事件地基(ADR-0023):日志库 + 路由表 + EventHub。加载时按任务协议的规则校验(TaskRouteRules)。
-        // VELA_EVENT_DEMO=1 时启动数秒后注入一个 demo tick(无人接 → 只记录不唤醒),验证日志库管道。
         // 闭包体内取 shared(调用期求值;init 里报的问题等 init 完成后才在主线程上显示)
         let reportEventProblem: @Sendable (EventCoreProblem) -> Void = { notice.report($0) }
         // 用户定义的干活 Agent(~/.vela/agents,ADR-0016 第 1 条):启动时读一次,内建的加用户的,同名覆盖内建的。
@@ -882,18 +881,6 @@ final class AppEnvironment: ObservableObject {
         coordinator.onActivityChanged = { [weak commands] _ in commands?.refreshEscape() }
         main.onAnsweringPersonChanged = { [weak commands] _ in commands?.refreshEscape() }
         // 主 Agent 忙闲的接线(放指点、防睡保跑)在 AgentAssembly 里;AppEnvironment 不另挂一遍
-        if ProcessInfo.processInfo.environment["VELA_EVENT_DEMO"] == "1" {
-            let hub = eventHub
-            Task.detached {
-                try? await Task.sleep(for: .seconds(3))
-                let event = SourceEvent(
-                    id: "demo@\(Date().timeIntervalSince1970)", type: "demo.tick",
-                    summary: "事件管道演示", body: .object(["hello": .string("event-foundation")])
-                )
-                await hub.receive(event, from: "demo")
-                DebugLog.write("VELA_EVENT_DEMO tick 已投递(无人接,仅记录):\(event.id)")
-            }
-        }
         coordinator.onMissedUtterance = { [captureStatus, sound] in
             captureStatus.show(.error("上一个任务刚在收尾,这句没录到,请再说一次"))
             sound.playError()
