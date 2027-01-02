@@ -56,7 +56,7 @@ struct ScheduleToolsFlowTests {
             try Data(existing.utf8).write(to: file)
             try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: file.path)
         }
-        let loader = RouteTableLoader(defaultTable: routes, userTableURL: base.appendingPathComponent("routes.json"))
+        let loader = RouteTableLoader(seeding: routes, userTableURL: base.appendingPathComponent("routes.json"))
         let reloader = TriggerRouteReloader.make(routes: loader, triggersURL: file)
         let startup = reloader.reloadRoutes()
         let store = EventStore.inMemory()

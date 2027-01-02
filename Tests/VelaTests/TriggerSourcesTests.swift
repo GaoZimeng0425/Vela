@@ -53,7 +53,7 @@ struct TriggerSourcesTests {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try writeTriggers(config(hosts: hosts), in: dir)
         if let table { try writeRoutes(table, in: dir) }
-        let routes = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: dir.appendingPathComponent("routes.json"),
+        let routes = RouteTableLoader(seeding: BuiltinRoutes.table, userTableURL: dir.appendingPathComponent("routes.json"),
                                       rules: BuiltinRoutes.taskRules.all)
         let reloader = TriggerRouteReloader.make(routes: routes, triggersURL: dir.appendingPathComponent("triggers.json"))
         let startup = reloader.reloadRoutes()

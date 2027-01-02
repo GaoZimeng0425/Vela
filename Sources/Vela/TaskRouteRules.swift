@@ -3,7 +3,7 @@ import Session
 import TaskBoard
 
 /// 任务协议对路由表的校验规则(ADR-0024 4.5 第 7 条):EventCore 不认识任务,这些规则由 app 交给加载器。
-/// 用户表不满足任一条就不采用,沿用上一份有效的表并提示(ADR-0023 第 8 条;启动时即默认表)。
+/// routes.json 不满足任一条就不采用:沿用上一份有效的表,启动时没有上一份就停用并提示(ADR-0064 决定 4)。
 ///
 /// 规则:
 /// 1. 表里的每个节点 app 都认得:主 Agent、看板、组装根、入口,或一种干活 Agent(内建 profile 的类型)——拼错的节点过不了;
@@ -44,6 +44,8 @@ struct TaskRouteRules: Sendable {
     let entries: [String: [String]]
     /// 组装根作为事件来源的 id(补发「进程重启」的失败事件)
     let appSource: String
+    /// 有配置文件但没读进来的干活 Agent:节点照认(一份写错的文件不连累整张表),派不到
+    var dormant: Set<String> = []
 
     /// 交给加载器的规则
     var all: [RouteRule] {
@@ -81,12 +83,16 @@ struct TaskRouteRules: Sendable {
 
     // MARK: - 规则
 
+    /// 表里写着、app 不认得的节点
+    func strangers(in table: RouteTable) -> [String] {
+        let known = workerKinds.union(entries.keys).union(dormant)
+            .union([Self.mainNodeID, Self.boardNodeID, PluginRoutes.nodeID, DreamNode.nodeID, appSource])
+        return Set(table.nodes.keys).union(table.routes.map(\.to)).subtracting(known).sorted()
+    }
+
     /// 规则 1:表里的节点 app 都认得
     func unknownNodes(_ table: RouteTable) -> [EventCoreProblem] {
-        let known = workerKinds.union(entries.keys)
-            .union([Self.mainNodeID, Self.boardNodeID, PluginRoutes.nodeID, DreamNode.nodeID, appSource])
-        let mentioned = Set(table.nodes.keys).union(table.routes.map(\.to))
-        return mentioned.subtracting(known).sorted().map { id in
+        strangers(in: table).map { id in
             .error("节点 \(id) app 不认得:只能是 \(Self.mainNodeID)、\(Self.boardNodeID)、入口(\(entries.keys.sorted().joined(separator: "、")))"
                 + "或一种干活 Agent(\(workerKinds.sorted().joined(separator: "、"))),检查是不是拼错了")
         }

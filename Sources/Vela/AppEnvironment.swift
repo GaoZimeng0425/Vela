@@ -49,8 +49,9 @@ final class AppEnvironment: ObservableObject {
     let coordinator: SessionCoordinator
     /// 事件总线(ADR-0015 / ADR-0023):入向事实 → 去重 → 日志库(events.sqlite)→ 按路由表投给节点;无人接只记录
     let eventHub: EventHub
-    /// 路由表加载器:内建默认表 + ~/.vela/routes.json(存在就整份替换),监视热重载
+    /// 路由表加载器:只读 ~/.vela/routes.json(ADR-0064),监视热重载
     let routeLoader: RouteTableLoader
+    let routeSettings: RouteSettingsModel
     /// Webhook、定时两个入口与两份配置的热重载
     let triggers: TriggerSources
     /// 「Webhook 与定时」设置页的数据(ADR-0035)
@@ -420,12 +421,12 @@ final class AppEnvironment: ObservableObject {
             transcriber: transcriber, injector: injector, status: captureStatus,
             sound: sound, stats: stats, sessions: sessions
         )
-        // 事件地基(ADR-0023):日志库 + 路由表 + EventHub。内建默认表见 BuiltinRoutes;加载时按任务协议的规则校验(TaskRouteRules)。
+        // 事件地基(ADR-0023):日志库 + 路由表 + EventHub。加载时按任务协议的规则校验(TaskRouteRules)。
         // VELA_EVENT_DEMO=1 时启动数秒后注入一个 demo tick(无人接 → 只记录不唤醒),验证日志库管道。
         // 闭包体内取 shared(调用期求值;init 里报的问题等 init 完成后才在主线程上显示)
         let reportEventProblem: @Sendable (EventCoreProblem) -> Void = { notice.report($0) }
         // 用户定义的干活 Agent(~/.vela/agents,ADR-0016 第 1 条):启动时读一次,内建的加用户的,同名覆盖内建的。
-        // 要在建路由表之前读:默认表里的节点、入口重载器换表用的 agent 类型清单都从它来。
+        // 要在建路由表之前读:校验规则与 routes.json 的增删都按这份清单。
         // 同一个目录里的 main.json 是主 Agent 的配置(ADR-0037):默认不挂 MCP、不整篇引用 skill
         let agentStore = AgentProfileStore.load(from: VelaHome.url("agents"))
         let workerProfiles = agentStore.profiles
@@ -450,20 +451,18 @@ final class AppEnvironment: ObservableObject {
                                  announce: { text in notice.announce(.error(text, area: .node)) })
         self.hooks = hooks
         let workerKinds = workerProfiles.map(\.id)
-        // 默认表与校验它的规则按同一份 agent 类型清单建(BuiltinRoutes.startup),入口重载器换规则时也用这份清单
-        let startupRoutes = BuiltinRoutes.startup(workers: workerKinds)
-        let routeLoader = RouteTableLoader(defaultTable: startupRoutes.table,
-                                           userTableURL: VelaHome.url("routes.json"),
-                                           rules: startupRoutes.rules, completing: { table in
-                                               let agents = PluginRoutes.completing(ExternalAgentRoutes.completing(table))
-                                               return DreamRoutes.completing(ScheduleRoutes.completing(agents))
-                                           })
+        // 路由表只读 ~/.vela/routes.json(ADR-0064);应用没开时增减过的干活 Agent,先写进去再读
+        let routeSync = RouteSync(home: VelaHome.root)
+        routeSync.run(kinds: workerKinds)
+        let routeLoader = RouteTableLoader(
+            userTableURL: VelaHome.url("routes.json"),
+            rules: BuiltinRoutes.routeRules(for: .empty, workers: workerKinds, dormant: routeSync.dormant(workerKinds)).all)
         self.routeLoader = routeLoader
         // 入口配置(triggers.json)与路由表共用一条重载队列(TriggerSources):启动时先读路由表,被采用再读入口配置;
         // hub 要拿表构造,这一次在主线程上同步读(与原先 routeLoader.reload() 同口径:监视器未开、队列空,只等读盘),
         // 之后的变动都经监视器在后台队列上重读
         let triggerReloader = TriggerRouteReloader.make(routes: routeLoader, triggersURL: VelaHome.url("triggers.json"),
-                                                        workerKinds: workerKinds)
+                                                        workerKinds: workerKinds, sync: routeSync)
         let startupLoad = triggerReloader.reloadRoutes()
         let initialTable = routeLoader.current
         do {
@@ -721,6 +720,14 @@ final class AppEnvironment: ObservableObject {
             // 待办交接(ADR-0056 第 10 条):看板的卡完成 / 失败 / 停止 → 待办自动勾掉或标「没办成」,对话里说一声
             todoHandoff: todoHandoff))
         self.agents = agents
+        let routeSettings = RouteSettingsModel(loader: routeLoader, triggers: triggers)
+        self.routeSettings = routeSettings
+        triggers.onRoutes = { [weak agents, weak routeSettings] load in
+            Task { @MainActor in
+                agents?.routesChanged(load.table)
+                await routeSettings?.refresh()
+            }
+        }
         // MCP 出了问题让该知道的 agent 知道(ADR-0018,2026-12-21):挂了这个 server 的、正在跑的,往插队格捎一句事实;
         // 派出去的活,任务结果带上这段时间的问题
         mcp.onAgentProblem = { [weak agents] problem in

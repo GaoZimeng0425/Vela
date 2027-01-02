@@ -18,7 +18,7 @@ extension AgentAssembly {
     }
 
     /// 换成 `runners` 这一批干活 Agent。在跑的任务握着开工时的那份(旧配置跑完),排队的与之后来的用新的。
-    /// `installRoutes`:按全部类型换默认路由表与校验规则并装进 hub,交回装好的表(主 Agent 能派的活按它算)。
+    /// `installRoutes`:按全部类型改 routes.json、换校验规则并装进 hub,交回装好的表(主 Agent 能派的活按它算)。
     ///
     /// 先后顺序保证任何时刻投到的事件都有人接、交回的事件都有声明:先换池子、接新节点 → 装新表 → 换主 Agent 能派的活 →
     /// 最后断开已去掉的节点。去掉的类型(包括先留着的)先从主 Agent 能派的活里拿掉,装表前就不再往那里派
@@ -34,6 +34,7 @@ extension AgentAssembly {
         let allKinds = Set(all.map(\.profile.id))
         let removed = oldKinds.subtracting(allKinds)
         workers = all
+        retiredKinds = Set(kept)
         pool?.replaceRunners(all)
         tools.replaceKinds(dispatchable(in: routes, kinds: newKinds))
         if let pool {
@@ -49,6 +50,11 @@ extension AgentAssembly {
         }
         return WorkerSwap(kinds: allKinds.sorted(), added: allKinds.subtracting(oldKinds).sorted(), removed: removed.sorted(),
                           kept: kept.sorted())
+    }
+
+    /// 路由表变了(手改、设置页补齐、从停用里修好):主 Agent 能派的活跟着换
+    func routesChanged(_ table: RouteTable) {
+        tools.replaceKinds(dispatchable(in: table, kinds: Set(workers.map(\.profile.id)).subtracting(retiredKinds)))
     }
 
     /// 装新表前刚记下、投给去掉那种的派活,节点可能还没取:断开前让它取完(取到会回「没有这种 Agent」),

@@ -1,7 +1,7 @@
 import EventCore
 
 /// 定时请求在事件表里的那几行(ADR-0046):主 Agent 发 `scheduling.create | edit | delete` 给定时节点,
-/// 没做成的 `scheduling.failed` 回主 Agent。默认表带着;用户的 routes.json 完全没提 `scheduling.` 时由加载器补上,
+/// 没做成的 `scheduling.failed` 回主 Agent。出厂表带着;routes.json 完全没提 `scheduling.` 时由初始化迁移与设置页「补齐」写进去,
 /// 提了就照用户写的来(同插件,`PluginRoutes`)。
 enum ScheduleRoutes {
     private static let requests = [ScheduleRequest.createType, ScheduleRequest.editType, ScheduleRequest.deleteType]

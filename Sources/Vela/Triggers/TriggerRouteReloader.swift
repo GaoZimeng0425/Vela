@@ -20,6 +20,10 @@ final class TriggerRouteReloader: @unchecked Sendable {
     /// app 认得的全部干活 Agent 类型:换路由校验规则时要用(内建的加用户定义的,ADR-0016 第 1 条)。
     /// 运行中重新加载会换(replaceWorkers),只在 queue 上读写
     private var kinds: [String]
+    /// 配置文件写错、没读进来的干活 Agent(只在 queue 上读写)
+    private var dormant: Set<String>
+    /// 干活 Agent 增减时改 routes.json(nil = 不改,测试直接构造)
+    private let sync: RouteSync?
     private let queue: DispatchQueue
     /// 只在 queue 上读写
     private var unrouted: [String] = []
@@ -27,23 +31,55 @@ final class TriggerRouteReloader: @unchecked Sendable {
     private var seen: (routes: ConfigFileFingerprint, triggers: ConfigFileFingerprint)?
 
     /// 入口配置加载器没给队列(测试直接构造)时自建一条
-    init(routes: RouteTableLoader, triggers: TriggerConfigLoader, workerKinds: [String] = BuiltinRoutes.workerKinds) {
+    init(routes: RouteTableLoader, triggers: TriggerConfigLoader, workerKinds: [String] = BuiltinRoutes.workerKinds,
+         sync: RouteSync? = nil) {
         self.routes = routes
         self.triggers = triggers
         self.kinds = workerKinds
+        self.sync = sync
+        self.dormant = sync?.dormant(workerKinds) ?? []
         self.queue = triggers.queue ?? DispatchQueue(label: "vela.triggers.reload")
     }
 
     /// 组装根用:入口配置加载器与重载共用一条新队列
     static func make(routes: RouteTableLoader, triggersURL: URL,
-                     workerKinds: [String] = BuiltinRoutes.workerKinds) -> TriggerRouteReloader {
+                     workerKinds: [String] = BuiltinRoutes.workerKinds, sync: RouteSync? = nil) -> TriggerRouteReloader {
         // 设置页保存时写到一半被杀留下的临时文件(`.triggers.json.<UUID>.tmp`,里面有密钥)启动时清掉(ADR-0035)
         RegularFile.removeLeftovers(of: triggersURL)
         return TriggerRouteReloader(routes: routes,
                                     triggers: TriggerConfigLoader(url: triggersURL,
                                                                   queue: DispatchQueue(label: "vela.triggers.reload")),
-                                    workerKinds: workerKinds)
+                                    workerKinds: workerKinds, sync: sync)
     }
+
+    /// 设置页改路由表(ADR-0064 决定 10):现读文件、改、过一遍现在的规则、写、重读,都在重载队列上。
+    /// `change` 拿到 nil = 文件不存在;改完没变就不写。读不出的不改——改的会是一份看不见的内容
+    func editRoutes(_ change: (RouteTable?, TaskRouteRules) -> RouteTable?) -> Result<Outcome, ConfigFileSaveError> {
+        queue.sync {
+            guard let url = routes.userTableURL else { return .failure(.unwritable("没有路由表文件")) }
+            do {
+                let table = HomeSeed.exists(url)
+                    ? try JSONDecoder().decode(RouteTable.self, from: Data(contentsOf: url)) : nil
+                if let next = change(table, rules), next != table {
+                    let errors = routes.problems(with: next).filter { $0.severity == .error }
+                    guard errors.isEmpty else { return .failure(.refused(errors.map(\.message))) }
+                    try RouteFile.write(next, to: url)
+                }
+            } catch {
+                return .failure(.unwritable("\(routes.userTableName) 没改成:\(error.localizedDescription)"))
+            }
+            markSeen()
+            return .success(reloadRoutesOnQueue())
+        }
+    }
+
+    /// 在 queue 上调用:现在的规则
+    private var rules: TaskRouteRules {
+        BuiltinRoutes.routeRules(for: triggers.current, workers: kinds, dormant: dormant)
+    }
+
+    /// 现在校验路由表用的规则
+    var routeRules: TaskRouteRules { queue.sync { rules } }
 
     /// 设置页保存入口配置(ADR-0035):先看当前路由表接不接得住这份新配置——接不住就不写,问题带回去
     /// (写下去也只是整份不采用);接得住才写文件,写完立刻按「triggers.json 变了」重读。
@@ -115,7 +151,8 @@ final class TriggerRouteReloader: @unchecked Sendable {
     /// 在 queue 上调用
     private func reloadRoutesOnQueue() -> Outcome {
         let routeLoad = routes.reload()
-        guard routeLoad.origin != .previous else { return Outcome(routes: routeLoad, triggers: nil) }
+        // 表没采用(含停用):入口配置不读,免得对着空表把它整份判成「接不住」
+        guard routeLoad.origin == .user else { return Outcome(routes: routeLoad, triggers: nil) }
         let (triggerLoad, ruleLoad) = reloadTriggersOnQueue()
         return Outcome(routes: ruleLoad ?? routeLoad, triggers: triggerLoad)
     }
@@ -123,17 +160,17 @@ final class TriggerRouteReloader: @unchecked Sendable {
     /// 现在认得的干活 Agent 类型
     var workerKinds: [String] { queue.sync { kinds } }
 
-    /// 运行中重新加载了干活 Agent(ADR-0031):按新的类型清单换默认表与校验规则、重读路由表;
-    /// 被采用了再读一次入口配置(同 reloadRoutes:此前接不住的入口配置也许现在接得住了)
+    /// 运行中重新加载了干活 Agent(ADR-0031):新加的、删掉的先写进 routes.json(RouteSync),按新的类型清单换校验规则、
+    /// 重读路由表;被采用了再读一次入口配置(同 reloadRoutes:此前接不住的入口配置也许现在接得住了)
     @discardableResult
     func replaceWorkers(_ workerKinds: [String]) -> Outcome {
         queue.sync {
             kinds = workerKinds
+            sync?.run(kinds: workerKinds)
+            dormant = sync?.dormant(workerKinds) ?? []
             markSeen()
-            let routeLoad = routes.replaceDefaults(
-                table: BuiltinRoutes.defaultTable(workers: workerKinds),
-                rules: BuiltinRoutes.routeRules(for: triggers.current, workers: workerKinds).all)
-            guard routeLoad.origin != .previous else { return Outcome(routes: routeLoad, triggers: nil) }
+            let routeLoad = routes.replaceRules(rules.all)
+            guard routeLoad.origin == .user else { return Outcome(routes: routeLoad, triggers: nil) }
             let (triggerLoad, ruleLoad) = reloadTriggersOnQueue()
             return Outcome(routes: ruleLoad ?? routeLoad, triggers: triggerLoad)
         }
@@ -158,8 +195,7 @@ final class TriggerRouteReloader: @unchecked Sendable {
             return gaps
         }
         unrouted = gaps
-        let now = triggers.current
-        guard now != before else { return (load, nil) }
-        return (load, routes.replaceRules(BuiltinRoutes.routeRules(for: now, workers: kinds).all))
+        guard triggers.current != before else { return (load, nil) }
+        return (load, routes.replaceRules(rules.all))
     }
 }

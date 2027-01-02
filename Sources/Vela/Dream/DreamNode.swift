@@ -11,7 +11,7 @@ struct DreamNode: EventNode {
     func handle(_ event: SubscriberEvent, emit: EmitHandle) async throws { await run() }
 }
 
-/// 梦境在事件表里的那一行:定时节点发 `dream.due` 给它。默认表带着;用户的 routes.json 没提时由加载器补上(同 `ScheduleRoutes`)
+/// 梦境在事件表里的那一行:定时节点发 `dream.due` 给它。出厂表带着;routes.json 没提时由初始化迁移与设置页「补齐」写进去(同 `ScheduleRoutes`)
 enum DreamRoutes {
     static func completing(_ table: RouteTable) -> RouteTable {
         let mentioned = table.nodes[DreamNode.nodeID] != nil || table.routes.contains { $0.from == DreamNode.dueType }

@@ -34,6 +34,8 @@ struct BuiltinSkillTests {
         let latest = try #require(history.last)
         #expect(latest.hash == HomeSeed.hash(Data(BuiltinSkills.velaHelpFile.utf8)),
                 "正文改了:在 velaHelpHistory 末尾添一行,并提高 HomeSeed.version")
+        // 旧行不改:改了正文却直接改末行哈希,装着第 1 版的就换不到新版
+        #expect(history.first?.hash == "9854160d5f1e6765bd8d1f3c23a6fcd548db2a6672e1fcf746ae9529b3858bd9")
         let versions = history.map(\.version)
         #expect(zip(versions, versions.dropFirst()).allSatisfy { $0 < $1 })
         #expect(latest.version <= HomeSeed.version, "提高 HomeSeed.version,老安装才换得到新版")
@@ -99,11 +101,10 @@ struct BuiltinSkillTests {
         _ = try SkillLibrary.parse(text, expectedName: "commit-style", file: URL(fileURLWithPath: "/commit-style.md")).get()
     }
 
-    @Test("routes.json 的示例过得了校验,去处与默认表一样")
+    @Test("routes.json 的示例补上系统几类后过得了校验,去处与出厂表一样")
     func routesExample() throws {
         let written = try JSONDecoder().decode(RouteTable.self, from: example("routes.json"))
-        let agents = PluginRoutes.completing(ExternalAgentRoutes.completing(written))
-        let table = DreamRoutes.completing(ScheduleRoutes.completing(agents))
+        let table = RouteEdits.completingSystem(written)
         let triggers = try TriggerConfig.parse(triggersWithSecret()).get()
         let problems = RouteValidator.validate(table, rules: BuiltinRoutes.routeRules(for: triggers).all)
         #expect(problems.filter { $0.severity == .error }.isEmpty, "\(problems)")

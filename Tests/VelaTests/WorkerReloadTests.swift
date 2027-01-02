@@ -246,13 +246,14 @@ extension WorkerReloadTests {
         #expect(!swap.removed.contains("rewrite"))
     }
 
-    @Test("真实链路:TriggerSources 换默认表与规则并装进 hub,新加的 agent 主 Agent 能派、派过去做完")
+    @Test("真实链路:TriggerSources 改 routes.json、换规则并装进 hub,新加的 agent 主 Agent 能派、派过去做完")
     func liveRouteChain() async throws {
         let dir = TestTempRoot.url.appendingPathComponent("vela-reload-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let routes = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: dir.appendingPathComponent("routes.json"),
+        let routes = RouteTableLoader(seeding: BuiltinRoutes.table, userTableURL: dir.appendingPathComponent("routes.json"),
                                       rules: BuiltinRoutes.taskRules.all)
-        let reloader = TriggerRouteReloader.make(routes: routes, triggersURL: dir.appendingPathComponent("triggers.json"))
+        let reloader = TriggerRouteReloader.make(routes: routes, triggersURL: dir.appendingPathComponent("triggers.json"),
+                                                 sync: RouteSync(home: dir))
         reloader.reloadRoutes()
         let model = Model([WorkerAgentPoolTests.say("查到了")])
         let rig = await makeRig(worker: model, routes: routes.current)
@@ -262,11 +263,11 @@ extension WorkerReloadTests {
         let runners = (AgentProfile.builtinWorkers + [Self.research]).map { rig.runner($0, model) }
         let swap = await rig.agents.replaceWorkers(runners) { kinds in
             let outcome = await sources.reloadWorkers(kinds)
-            #expect(outcome.routes?.origin == .builtin)
+            #expect(outcome.routes?.origin == .user)
             return routes.current
         }
         #expect(swap.added == ["research"])
-        #expect(await rig.hub.routes == BuiltinRoutes.defaultTable(workers: BuiltinRoutes.workerKinds + ["research"]))
+        #expect(await rig.hub.routes == RouteEdits.adding(["research"], to: BuiltinRoutes.table))
         #expect(await rig.hub.routes.declares(node: "main", produces: "task.research") == true)
         #expect(rig.agents.tools.kindIDs == (BuiltinRoutes.workerKinds + ["research"]).sorted())
         await rig.dispatch("t1", kind: "research")
@@ -323,28 +324,21 @@ struct ConfigReloaderTests {
             + "Agent 配置 5 份(主 Agent 的配置已换,下一轮生效;新增 notes;1 处问题,相应文件没采用:research.json:新 agent 要有 systemPrompt(整份系统提示词))")
     }
 
-    @Test("换类型清单:没有 routes.json 时默认表换成新的;routes.json 引用了新 agent 的,之前不认、换完就采用(produces 照 hub 同一判定)")
+    @Test("换类型清单:routes.json 引用了新 agent 的,之前停用、换完就采用(produces 照 hub 同一判定)")
     func routesFollowWorkerKinds() throws {
         let dir = try tempDirectory()
         let url = dir.appendingPathComponent("routes.json")
-        let routes = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: url, rules: BuiltinRoutes.taskRules.all)
-        let reloader = TriggerRouteReloader(routes: routes, triggers: TriggerConfigLoader(url: dir.appendingPathComponent("triggers.json")))
         let kinds = AgentProfile.builtinWorkers.map(\.id) + ["research"]
-        // 用户表引用 research:只认内建时不采用,换上含 research 的清单才采用
         try JSONEncoder().encode(BuiltinRoutes.defaultTable(workers: kinds)).write(to: url)
-        #expect(reloader.reloadRoutes().routes?.origin == .previous)
-        #expect(routes.current.nodes["research"] == nil)
+        let routes = RouteTableLoader(userTableURL: url, rules: BuiltinRoutes.taskRules.all)
+        let reloader = TriggerRouteReloader(routes: routes, triggers: TriggerConfigLoader(url: dir.appendingPathComponent("triggers.json")))
+        #expect(reloader.reloadRoutes().routes?.origin == .invalid)
+        #expect(routes.current == .empty)
         let adopted = reloader.replaceWorkers(kinds)
         #expect(adopted.routes?.origin == .user)
         #expect(reloader.workerKinds == kinds)
         #expect(routes.current.declares(node: "research", produces: "task.completed") == true)
         #expect(routes.current.declares(node: "main", produces: "task.research") == true)
-
-        // 没有用户表:默认表换成按新清单建的那份
-        try FileManager.default.removeItem(at: url)
-        let builtin = reloader.replaceWorkers(kinds)
-        #expect(builtin.routes?.origin == .builtin)
-        #expect(routes.current == BuiltinRoutes.defaultTable(workers: kinds))
     }
 
     @Test("agents 目录改了自动重新加载:新建、原地改都认,摘要交出来;内容与用着的一样就不动")
