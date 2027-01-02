@@ -1,5 +1,6 @@
 import EventCore
 import Foundation
+import Session
 
 /// 入口配置(triggers.json)与路由表(routes.json)的重载放在同一条串行队列上(8a 评审定的接线约定):
 /// - 读入口配置:新配置要当前路由表接得住才采用(整体不采用,2026-12-14 拍板);采用了就按新的入口清单换路由校验规则。
@@ -56,20 +57,33 @@ final class TriggerRouteReloader: @unchecked Sendable {
     /// `change` 拿到 nil = 文件不存在;改完没变就不写。读不出的不改——改的会是一份看不见的内容
     func editRoutes(_ change: (RouteTable?, TaskRouteRules) -> RouteTable?) -> Result<Outcome, ConfigFileSaveError> {
         queue.sync {
-            guard let url = routes.userTableURL else { return .failure(.unwritable("没有路由表文件")) }
-            do {
-                let table = HomeSeed.exists(url)
-                    ? try JSONDecoder().decode(RouteTable.self, from: Data(contentsOf: url)) : nil
-                if let next = change(table, rules), next != table {
-                    let errors = routes.problems(with: next).filter { $0.severity == .error }
-                    guard errors.isEmpty else { return .failure(.refused(errors.map(\.message))) }
-                    try RouteFile.write(next, to: url)
-                }
-            } catch {
-                return .failure(.unwritable("\(routes.userTableName) 没改成:\(error.localizedDescription)"))
-            }
+            if case .failure(let error) = writeRoutes(change) { return .failure(error) }
             markSeen()
             return .success(reloadRoutesOnQueue())
+        }
+    }
+
+    /// 在 queue 上调用:现读、改、过规则、写。写了就交回改之前的表,没什么要改是 nil
+    private func writeRoutes(_ change: (RouteTable?, TaskRouteRules) -> RouteTable?) -> Result<RouteTable?, ConfigFileSaveError> {
+        guard let url = routes.userTableURL else { return .failure(.unwritable("没有路由表文件")) }
+        do {
+            let table = HomeSeed.exists(url) ? try JSONDecoder().decode(RouteTable.self, from: Data(contentsOf: url)) : nil
+            guard let next = change(table, rules), next != table else { return .success(nil) }
+            let errors = routes.problems(with: next).filter { $0.severity == .error }
+            guard errors.isEmpty else { return .failure(.refused(errors.map(\.message))) }
+            try RouteFile.write(next, to: url)
+            return .success(table)
+        } catch {
+            return .failure(.unwritable("\(routes.userTableName) 没改成:\(error.localizedDescription)"))
+        }
+    }
+
+    /// 定时表单「由谁跑」下拉要的两样
+    func scheduleRunners() -> ScheduleRunners {
+        queue.sync {
+            let table = routes.current
+            return ScheduleRunners(choices: ScheduleRunners.choices(in: table, rules: rules),
+                                   current: RouteEdits.scheduleRunners(in: table))
         }
     }
 
@@ -83,21 +97,70 @@ final class TriggerRouteReloader: @unchecked Sendable {
 
     /// 设置页保存入口配置(ADR-0035):先看当前路由表接不接得住这份新配置——接不住就不写,问题带回去
     /// (写下去也只是整份不采用);接得住才写文件,写完立刻按「triggers.json 变了」重读。
-    /// 重读前先记指纹:随后监视器那一下动静看出没变,不会再读一遍、再报一次
-    func save(_ config: TriggerConfig) -> Result<Outcome, TriggerConfigSaveError> {
+    /// 重读前先记指纹:随后监视器那一下动静看出没变,不会再读一遍、再报一次。
+    /// `assigning`:顺带把这条定时指给谁写进 routes.json(先写它,写不成整次不存);
+    /// 这次存盘里没了的定时项,路由一起摘掉
+    func save(_ config: TriggerConfig, assigning assignment: ScheduleAssignment? = nil) -> Result<Outcome, TriggerConfigSaveError> {
         queue.sync {
             let gaps = config.routeGaps(in: routes.current, tableName: routes.userTableName)
             guard gaps.isEmpty else { return .failure(.refused(gaps)) }
+            let before = Set(triggers.current.schedules.map(\.name))
+            var previous: RouteTable?
+            if let assignment {
+                switch assign(assignment, for: config) {
+                case .success(let table): previous = table
+                case .failure(let error): return .failure(.refused(error.texts))
+                }
+            }
             do {
                 try triggers.save(config)
-            } catch let error as TriggerConfigSaveError {
-                return .failure(error)
             } catch {
-                return .failure(.unwritable(error.localizedDescription))
+                restore(previous)
+                return .failure(error as? TriggerConfigSaveError ?? .unwritable(error.localizedDescription))
             }
             markSeen()
             let (triggerLoad, ruleLoad) = reloadTriggersOnQueue()
-            return .success(Outcome(routes: ruleLoad, triggers: triggerLoad))
+            let dropped = triggerLoad.origin == .previous ? nil : drop(before.subtracting(triggerLoad.config.schedules.map(\.name)))
+            let assigned = previous == nil ? nil : routes.lastLoad
+            return .success(Outcome(routes: dropped ?? ruleLoad ?? assigned, triggers: triggerLoad))
+        }
+    }
+
+    /// 在 queue 上调用:写进这条定时的精确路由并重读,交回改之前的表(本来就是这样是 nil)
+    private func assign(_ assignment: ScheduleAssignment, for config: TriggerConfig) -> Result<RouteTable?, ConfigFileSaveError> {
+        // 配置本身写不下去的(名字不合格之类)不动路由,让下面的写盘去报
+        guard TriggerConfig.fileProblems(config).isEmpty else { return .success(nil) }
+        guard routes.userTableURL.map(HomeSeed.exists) == true else {
+            return .failure(.unwritable("\(routes.userTableName) 不存在,改不了由谁跑"))
+        }
+        let result = writeRoutes { table, _ in table.map { RouteEdits.assigning(assignment, in: $0) } }
+        if case .success(.some) = result { routes.reload() }
+        return result
+    }
+
+    /// 在 queue 上调用:定时项没写成,路由也退回去
+    private func restore(_ table: RouteTable?) {
+        guard let table, let url = routes.userTableURL else { return }
+        do {
+            try RouteFile.write(table, to: url)
+            routes.reload()
+        } catch {
+            DebugLog.write("routes.json 没退回去:\(error)")
+        }
+    }
+
+    /// 在 queue 上调用:摘掉没了的定时项的路由。摘了就交回重读的结果;改不成只记日志(定时已经存好了)
+    private func drop(_ names: Set<String>) -> RouteTableLoad? {
+        guard !names.isEmpty else { return nil }
+        switch writeRoutes({ table, _ in table.map { RouteEdits.removingSchedules(names, from: $0) } }) {
+        case .success(.some):
+            markSeen()
+            return routes.reload()
+        case .success(nil):
+            return nil
+        case .failure(let error):
+            DebugLog.write("已删定时的路由没摘掉:\(error.texts.joined(separator: " "))")
+            return nil
         }
     }
 

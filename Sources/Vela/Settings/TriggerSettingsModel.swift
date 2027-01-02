@@ -80,11 +80,15 @@ final class TriggerSettingsModel: ObservableObject {
         if let latest = triggers.latestLoad() { load = latest }
     }
 
+    /// 定时表单「由谁跑」下拉的选项与现状
+    func scheduleRunners() async -> ScheduleRunners { await triggers.scheduleRunners() }
+
     /// 保存:写进了文件并换给了入口源才回 `.success`,读回来的结果原样带出(写了却没采用的也在这里,页面照列问题);
     /// 没写成回 `.failure`,文件没动。`change` 改的是保存这一刻文件里的内容(见 `TriggerSources.save`)
-    func save(storing names: Set<String> = [], _ change: @escaping @Sendable (TriggerConfig) -> TriggerConfig)
+    func save(storing names: Set<String> = [], assigning assignment: ScheduleAssignment? = nil,
+              _ change: @escaping @Sendable (TriggerConfig) -> TriggerConfig)
         async -> Result<TriggerConfigLoad, TriggerConfigSaveError> {
-        await saving { [triggers] in await triggers.save(storing: names, change) }
+        await saving { [triggers] in await triggers.save(storing: names, assigning: assignment, change) }
     }
 
     /// 整份换掉文件里的内容

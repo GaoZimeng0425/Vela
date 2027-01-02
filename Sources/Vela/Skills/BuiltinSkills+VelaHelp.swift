@@ -97,7 +97,7 @@ extension BuiltinSkills {
     ```
 
     routes.json 就是全部路由,没列的事件没人处理。下面是主干,盘上那份还有别的几类,别删。
-    让某个 Webhook 直接给 desktop:desktop 的 consumes 加 "webhook.*",再加路由 webhook.名字 → desktop,主 Agent 就不收这一件;定时同理。
+    让某个 Webhook 直接给 desktop:desktop 的 consumes 加 "webhook.*",再加路由 webhook.名字 → desktop,主 Agent 就不收这一件;定时在它的编辑表单里选「由谁跑」。
     ```json routes.json
     {"nodes":{
      "voice":{"produces":["input.utterance"]},"keyboard":{"produces":["input.typed"]},
