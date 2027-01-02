@@ -64,8 +64,8 @@ class ChatFeedMotionTest {
 
         val bounds = compose.onNodeWithText(text, substring = true).getUnclippedBoundsInRoot()
 
-        // 屏宽 360,列表两边各 16,气泡里左右各 12
-        assertEquals(304f, (bounds.right - bounds.left).value, 1f)
+        // 屏宽 360,列表左边 24(让开指示条)、右边 16,气泡里左右各 12
+        assertEquals(296f, (bounds.right - bounds.left).value, 1f)
     }
 
     @Test

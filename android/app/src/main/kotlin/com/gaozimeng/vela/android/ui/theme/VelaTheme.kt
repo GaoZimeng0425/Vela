@@ -155,11 +155,17 @@ const val PRESSED_ALPHA = 0.65f
 val StatusDotSize: Dp = 7.dp
 
 /**
- * 对话页左边缘用户消息指示条的触摸带宽(ui/MessageRail.kt);画着的短横线在页面左留白(16dp)之内。
- * 取舍:带比留白宽 12dp。气泡从 16dp 起、字从 28dp 起,盖住的只是气泡的左内边;收到 16dp 手指太难点中。
- * 不在气泡里的行(组头、来源标签、工具行的图标)最左 12dp 落在带里,那一小条点了算指示条的(只在整列那么高的范围内)。
+ * 对话页左边缘用户消息指示条的触摸带宽(ui/MessageRail.kt);画着的短横线最长到 16dp,消息从 [FeedStartInset] 起,
+ * 中间空出 8dp。带一直接到气泡里的字跟前,盖住的只是气泡的左内边:再窄手指落不准,真机上会变成滚列表。
+ * 不在气泡里的行(组头、来源标签、工具行的图标)最左 12dp 点了算指示条的(只在带那么高的范围内)。
  */
-val RailBandWidth: Dp = 28.dp
+val RailBandWidth: Dp = 36.dp
+
+/** 触摸带在第一条上面、最后一条下面各多接的一截:话少时整列只有几十 dp 高,手指落不准 */
+val RailReach: Dp = DesignTokens.Spacing.xxl.dp
+
+/** 消息列表的左留白:比右边多 8dp,让开指示条 */
+val FeedStartInset: Dp = DesignTokens.Spacing.xxl.dp
 
 /** 指示条短横线的粗细;长短与间距取间距刻度 */
 val RailBarThickness: Dp = 2.dp

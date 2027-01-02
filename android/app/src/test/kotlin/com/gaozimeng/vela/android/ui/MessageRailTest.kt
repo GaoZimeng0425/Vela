@@ -143,7 +143,7 @@ class MessageRailTest {
         assertEquals(4, marks())
         val band = rail().getUnclippedBoundsInRoot()
         assertEquals(0f, band.left.value, 0.5f)
-        assertEquals(28f, band.right.value, 0.5f)
+        assertEquals(36f, band.right.value, 0.5f)
         assertEquals(48f, (band.bottom - band.top).value, 0.5f)
         val middle = (topBarBottom() + composerTop()) / 2
         // 输入条自己的玻璃面外面还有一段渐变,居中按可视区算,差不出这一段
@@ -243,6 +243,37 @@ class MessageRailTest {
         compose.onNodeWithTag("rail-peek").assertDoesNotExist()
         said(3).assertIsDisplayed()
         assertTrue(said(3).getUnclippedBoundsInRoot().top <= topBarBottom() + 90.dp)
+    }
+
+    /** 话少时整列很矮:手指落在它下面一点、往上滑,也算在指示条上滑 */
+    @Test
+    fun aSlideMayStartJustOutsideTheBars() {
+        setPage(ConversationState(rows = turns(4)))
+
+        rail().performTouchInput {
+            down(bottomCenter.copy(y = bottom + 16.dp.toPx()))
+            moveTo(bottomCenter.copy(y = 18.dp.toPx()))
+            up()
+        }
+        compose.waitForIdle()
+
+        mark(2).assertIsSelected()
+        said(2).assertIsDisplayed()
+    }
+
+    /** 滑到一半手指被系统收走(锤子的长按菜单):跳到滑到的那一条 */
+    @Test
+    fun aSlideTakenAwayBySystemStillJumps() {
+        setPage(ConversationState(rows = turns(6)))
+
+        rail().performTouchInput {
+            down(topCenter.copy(y = 1.dp.toPx()))
+            moveTo(topCenter.copy(y = 22.dp.toPx()))
+            cancel()
+        }
+        compose.waitForIdle()
+
+        mark(2).assertIsSelected()
     }
 
     /** 一甩就松手:中间一帧都没画,照样得跳 */
