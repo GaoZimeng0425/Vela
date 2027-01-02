@@ -16,7 +16,7 @@ struct ReadOnlyScriptTests {
         if case .reject(let reason) = verdict { reason.contains("只读规划档") } else { false }
     }
 
-    @Test("看的命令直接过,不问", arguments: ["ls -la", "git status", "python3 stats.py"])
+    @Test("看的命令直接过,不问", arguments: ["ls -la", "git status", "grep -rn foo . | wc -l"])
     func reading(command: String) {
         #expect(verdict(command) == .pass)
     }
@@ -24,6 +24,10 @@ struct ReadOnlyScriptTests {
     @Test("做不成的直接回绝,不弹卡", arguments: [
         "rm -rf build", "git push", "sudo ls", "kill 123", "open https://example.com", "docker ps",
         "osascript -e 'tell application \"Mail\" to send message 1'",
+        // 跑代码的:子进程能借 Vela 的辅助功能授权动别的应用,也能自己调 shortcuts
+        "python3 stats.py", "python3 -c 'print(1)'", "swift -e 'print(1)'", "bash x.sh", "./x.sh", "npx cowsay", "eval \"$CMD\"",
+        "security delete-generic-password -s y", "/usr/bin/security delete-internet-password -s y",
+        "ls; security add-generic-password -s y -a z -w w",
     ])
     func harmful(command: String) {
         #expect(rejected(verdict(command)))

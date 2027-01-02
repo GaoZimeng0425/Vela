@@ -79,14 +79,22 @@ public struct ScriptRule: GateRule {
         guard sandboxed else { return .reject("只读规划档靠沙箱保证只读,现在沙箱关着,命令跑不了") }
         guard folders.requested(in: call).isEmpty else { return .reject("只读规划档什么目录都写不了,去掉 write_folders") }
         let risks = RiskyCommand.risks(in: command)
-        // 这三类只是看不清或要落盘,沙箱兜得住
-        let harmful = risks.subtracting([.run, .fetch, .opaque, .exfil])
-        guard harmful.isEmpty, SandboxHandoff.found(in: command).lifts.isEmpty, !ScriptCommand.usesForeground(command) else {
-            return .reject("只读规划档只能跑不改东西、不联网、不指挥别的程序的命令,这条没有执行")
+        // 跑脚本与代码的也回绝:子进程能借 Vela 的辅助功能授权动别的应用、自己调起别的程序,沙箱拦不住
+        let harmful = risks.subtracting([.exfil])
+        guard harmful.isEmpty, !Self.changesKeychain(command), SandboxHandoff.found(in: command).lifts.isEmpty, !ScriptCommand.usesForeground(command) else {
+            return .reject("只读规划档只能跑看东西的命令:改东西、联网、指挥别的程序、跑脚本与代码的都没有执行")
         }
         guard risks.contains(.exfil) else { return .pass }
         return .ask([GateAsk(ruleID: Self.idPrefix + command, kind: Self.kind(.exfil), always: nil,
                              question: "执行命令?\(Self.warning([Self.harm(.exfil)].compactMap(\.self)))", detail: command)])
+    }
+
+    /// `security` 增删改钥匙串走系统服务,沙箱的禁写拦不住
+    private static func changesKeychain(_ command: String) -> Bool {
+        RiskyCommand.segments(of: command).contains { segment in
+            guard segment.program == "security", let verb = segment.arguments.first(where: { !$0.hasPrefix("-") }) else { return false }
+            return ["add-", "delete-", "set-"].contains(where: verb.hasPrefix)
+        }
     }
 
     /// 规则 id 的前缀,后面是命令原文
