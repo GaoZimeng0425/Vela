@@ -9,6 +9,10 @@ struct ScheduleSnapshot: Sendable {
     let load: TriggerConfigLoad
     /// 各项处理到哪了(状态文件里有的)
     let history: [String: ScheduleHistory]
+    /// 名字 → 指定由哪个干活 Agent 跑(routes.json 里的精确路由);不在里面的是主 Agent
+    var runners: [String: String] = [:]
+
+    func runner(of name: String) -> String { "由谁跑:\(runners[name] ?? "主 Agent")" }
 }
 
 /// 主 Agent 的四个定时工具(ADR-0046):列、看直接读当前配置;建、改、删只发请求事件,定时那一方收下就返回,
@@ -50,7 +54,7 @@ struct ScheduleTools: ToolExecuting {
         lines += items.map { item in
             ([item.name, item.title ?? item.name, item.spec.summary]
                 + ScheduleStatus.parts(item, history: current.history[item.name], now: time, calendar: calendar)
-                + [ScheduleStatus.author(item)]).joined(separator: " | ")
+                + [ScheduleStatus.author(item), current.runner(of: item.name)]).joined(separator: " | ")
         }
         return .success(lines.joined(separator: "\n"), card: ToolCard(title: "定时 · \(items.count) 条", rows: items.map { item in
             let history = current.history[item.name]
@@ -74,7 +78,7 @@ struct ScheduleTools: ToolExecuting {
         }
         let lines = ["名字:\(item.name)", "标题:\(item.title ?? "(没有)")", "时间表:\(item.spec.summary)",
                      ScheduleStatus.parts(item, history: current.history[name], now: now(), calendar: calendar).joined(separator: ","),
-                     "谁写的:\(ScheduleStatus.author(item))", "任务说明:\(item.instruction)"]
+                     "谁写的:\(ScheduleStatus.author(item))", current.runner(of: name), "任务说明:\(item.instruction)"]
         return .success(lines.joined(separator: "\n"))
     }
 

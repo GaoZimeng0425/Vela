@@ -278,7 +278,7 @@ final class TriggerSources: @unchecked Sendable {
     @MainActor
     func scheduleSnapshot() -> ScheduleSnapshot {
         let load = latestLoad() ?? TriggerConfigLoad(config: reloader.triggers.current, origin: .none, problems: [])
-        return ScheduleSnapshot(load: load, history: schedule.history)
+        return ScheduleSnapshot(load: load, history: schedule.history, runners: RouteEdits.scheduleRunners(in: reloader.routes.current))
     }
 
     /// 用户点了「存进钥匙串」:现读文件,把明文的都搬进去。不拿最近一次的结果(`latestLoad`)当文件此刻的内容:

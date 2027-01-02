@@ -66,6 +66,8 @@ struct ScheduleRunnerTests {
         }.get()
         #expect(rig.targets("water") == ["desktop"])
         #expect(await rig.sources.scheduleRunners().current == ["water": "desktop"])
+        // 主 Agent 的定时工具照这一份说由谁跑
+        #expect(await rig.sources.scheduleSnapshot().runner(of: "water") == "由谁跑:desktop")
         _ = try await rig.sources.save(assigning: ScheduleAssignment(name: "water", runner: AgentProfile.mainID)) { $0 }.get()
         #expect(rig.targets("water") == ["main"])
         #expect(try rig.written("water") == [])

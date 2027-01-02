@@ -155,3 +155,4 @@ OpenClaw 与本篇同向:「If you configure nothing, OpenClaw runs one agent na
 - 写入在重载队列上:先写路由(过不了校验整次不存),再写 `triggers.json`,后者写不成把路由退回去。
 - 经应用删掉或改名的定时项(设置页、面板、主 Agent 的工具),它的精确路由一起摘掉。手改 `triggers.json` 删掉、改名的不跟着摘:两个文件都是用户在手改,应用不猜他改到哪一步。
 - 主 Agent 的建定时工具不带这一项。帮助正文补一句(版本 4)。
+- 2027-01-02 评审遗留两处:定时的 `schedule_list` / `schedule_view` 写出由谁跑;直通的活还在做时,中途捎话叫起的那一轮不再提前推「做完了」。

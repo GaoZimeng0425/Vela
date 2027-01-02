@@ -2,6 +2,7 @@ import EventCore
 import Foundation
 import RemoteBridgeProto
 import Session
+import TaskBoard
 
 /// 「定时开的那一串事情做完了」→ 推给手机(ADR-0061)。听主 Agent 每一轮收尾,三条都成立才推一条:
 /// 这一轮有输入的根是定时事件;这一轮里没人插话;这条链上没有还在跑的任务
@@ -69,11 +70,12 @@ final class SchedulePushCoordinator {
 
     // MARK: - 判定(纯函数)
 
-    /// 这条链上派出去的任务里还有在跑的:认派活那条事件(`task.<类型>`,编号以 `:dispatch` 结尾、主体是任务号)
+    /// 这条链上派出去的任务里还有在跑的:认派活那条事件(`task.<类型>`,主体是任务号)。
+    /// 主 Agent 派的与直通套出来的编号写法不同,按事件类型认
     static func hasRunningTask(in chain: [SubscriberEvent], unfinished: (String) -> Bool) -> Bool {
         chain.contains { event in
-            event.type.hasPrefix("task.") && event.id.hasSuffix(":dispatch")
-                && event.subject.map(unfinished) == true
+            guard case .dispatch? = TaskEventType(event.type) else { return false }
+            return event.subject.map(unfinished) == true
         }
     }
 
