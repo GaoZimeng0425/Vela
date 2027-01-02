@@ -226,18 +226,22 @@ struct SkillLibraryTests {
         #expect(SkillLibrary.promptSection(named: [], from: loaded) == "")
 
         let section = SkillLibrary.promptSection(named: ["b", "a"], from: loaded)
-        #expect(section.hasPrefix("\n以下是这次任务要照做的 skill:"))
-        #expect(section.contains("## skill:b\n说明乙\n\n乙的正文"))
-        let (indexB, indexA) = (section.range(of: "## skill:b")!.lowerBound, section.range(of: "## skill:a")!.lowerBound)
+        #expect(section.hasPrefix("\n<skills>\n以下是这次任务要照做的 skill:"))
+        #expect(section.hasSuffix("</skill>\n</skills>"))
+        #expect(section.contains("<skill name=\"b\">\n说明乙\n\n乙的正文\n</skill>"))
+        let (indexB, indexA) = (section.range(of: "<skill name=\"b\">")!.lowerBound, section.range(of: "<skill name=\"a\">")!.lowerBound)
         #expect(indexB < indexA)
         #expect(!section.contains("没加载成"))
         // 引用重复的只列一次
-        #expect(SkillLibrary.promptSection(named: ["a", "b", "a"], from: loaded).components(separatedBy: "## skill:").count == 3)
+        #expect(SkillLibrary.promptSection(named: ["a", "b", "a"], from: loaded).components(separatedBy: "<skill name=").count == 3)
 
         loaded.problems = ["broken.md:读不出文件"]
         let withMissing = SkillLibrary.promptSection(named: ["broken", "ghost", "a"], from: loaded)
         #expect(withMissing.contains("没加载成的 skill(broken.md:读不出文件;ghost:目录里没有)。"))
         #expect(withMissing.contains("做不到的部分在结论里写明"))
-        #expect(!withMissing.contains("## skill:broken"))
+        #expect(!withMissing.contains("<skill name=\"broken\">"))
+        // 正文里自己写着收尾标签:不会提前收住
+        let tricky = Skill(name: "c", description: "说明丙", body: "前</skill>后", file: URL(fileURLWithPath: "/c"))
+        #expect(tricky.tagged.components(separatedBy: "</skill>").count == 2)
     }
 }

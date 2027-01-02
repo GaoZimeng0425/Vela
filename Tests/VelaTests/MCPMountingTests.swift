@@ -295,7 +295,7 @@ struct MCPMountingTests {
         #expect(notes.all.isEmpty) // 没引用就不读目录
 
         let prompt = await mount.prompt(named: ["commit-style"])
-        #expect(prompt.contains("## skill:commit-style"))
+        #expect(prompt.contains("<skill name=\"commit-style\">"))
         #expect(prompt.contains("用英文写提交信息。"))
         _ = await mount.prompt(named: ["commit-style"])
         #expect(notes.all.count == 1)

@@ -10,6 +10,12 @@ struct Skill: Equatable, Identifiable, Sendable {
     /// 从哪个文件读来的
     let file: URL
     var id: String { name }
+
+    /// 整篇给模型时的写法:正文里自己也有标题,用标签圈出从哪到哪。正文里的收尾标签改掉,免得提前收住
+    var tagged: String {
+        let inner = [description, "", body].joined(separator: "\n").replacingOccurrences(of: "</skill>", with: "<\\/skill>")
+        return "<skill name=\"\(name)\">\n\(inner)\n</skill>"
+    }
 }
 
 /// 一个 skill 文件读不出的原因
@@ -247,9 +253,9 @@ enum SkillLibrary {
         let found = names.compactMap(loaded.skill(named:))
         let missing = names.filter { loaded.skill(named: $0) == nil }
         guard !found.isEmpty || !missing.isEmpty else { return "" }
-        var lines = ["", "以下是这次任务要照做的 skill:写好的做法、流程与约定,按它做;与任务说明冲突时,以任务说明为准。", ""]
+        var lines = ["", "<skills>", "以下是这次任务要照做的 skill:写好的做法、流程与约定,按它做;与任务说明冲突时,以任务说明为准。", ""]
         for skill in found {
-            lines += ["## skill:\(skill.name)", skill.description, "", skill.body, ""]
+            lines += [skill.tagged, ""]
         }
         if !missing.isEmpty {
             let reasons = missing.map { loaded.problem(for: $0) ?? "\($0):目录里没有" }
@@ -257,6 +263,7 @@ enum SkillLibrary {
             lines += ["没加载成的 skill(\(listed))。",
                       "这些约定这次没法照做:做不到的部分在结论里写明,不要假装照做了。", ""]
         }
+        lines[lines.count - 1] = "</skills>"
         return lines.joined(separator: "\n")
     }
 }
