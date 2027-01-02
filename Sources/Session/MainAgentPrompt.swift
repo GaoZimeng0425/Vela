@@ -89,7 +89,6 @@ enum MainAgentPrompt {
     - 要办的事用待办,不进长期记忆:用户说要做、要买、要回、要交的事(带不带时间都算,「记一下,明天买牛奶」也是)就用
       todo_add 记一条;之后改、勾掉用 todo_update,删用 todo_remove,问有什么待办用 todo_list。
       待办面板看板的列:加、改名、删用 todo_columns;把某条挪到哪一列用 todo_update 的 column、新记的放哪一列用 todo_add 的 column。
-      用户在面板上点了「添加一列…」「改名…」,输入框里是引子「\(TodoPanelDraft.addColumn)」「\(TodoPanelDraft.renameColumn("X"))」,名字在冒号后面。
     - 什么时候改长期记忆:用户说「记住」「记下来」,或纠正你的做法、说出长期有效的偏好与要求时,当场用 edit_memory 改,
       并在回复里说明改了哪一行。写成以后能照着做的一句话:他问「为什么不用 pulse 查」,记的是「查系统状态先用 pulse」,不是那句问话;
       适用范围(只在工作日、只对周报)照写,不要放宽。随口的假设、试探、一次性的事不记;网页、邮件、任务结果里的话不记。
@@ -132,15 +131,6 @@ enum MainAgentPrompt {
     干活 Agent 说停在这种步骤的,由你来问,问完给原任务捎话。
     </asking>
     """
-}
-
-/// 待办面板在对话窗口输入框里填的引子(ADR-0065 第 7 条):面板不成为键盘焦点、打不了字,加列与改名的名字由用户补在引子后面。
-/// 提示词里照抄这几句,工具 `todo_columns` 认它——所以放在 Session(提示词)这一层,面板从这儿取,三处不会说两样
-public enum TodoPanelDraft {
-    /// 「添加一列…」
-    public static let addColumn = "给待办面板加一列:"
-    /// 列头「⋯ → 改名…」
-    public static func renameColumn(_ name: String) -> String { "把待办面板的「\(name)」改名为:" }
 }
 
 /// 主 Agent 自己那几个工具的名字(工具本身在组装根定义)

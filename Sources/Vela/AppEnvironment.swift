@@ -198,8 +198,7 @@ final class AppEnvironment: ObservableObject {
             store: todoStore, board: taskBoard,
             handoffSend: { [weak self] text in self?.sendTyped(text) }, // 经对话发起,不由程序直接派(第 8 条)
             settleAfterRestore: { [todoHandoff] id in todoHandoff.settleAfterRestore(itemID: id) },
-            schedule: (scheduleCapsule, triggerSettings), memory: memoryPanel,
-            requestDraft: { [weak self] text in self?.chatWindow.prefill(text) }) // 「添加一列…」「改名…」:面板打不了字,引子进对话窗口
+            schedule: (scheduleCapsule, triggerSettings), memory: memoryPanel)
         // 账写了一次盘就重读(与到点提醒的重排同一条广播,第 6 条)
         todoStore.addCommitObserver { [weak controller] _ in Task { @MainActor in controller?.refresh() } }
         // 对话窗口输入卡片上方的待办胶囊(2026-12-31 真机反馈)跟着账走:同一条广播;开工时先看一眼现在的账
