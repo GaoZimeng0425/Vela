@@ -131,7 +131,8 @@ final class Dreamer {
     private func write(_ topics: [DreamTopic], day: String, existing: [MemoryEntry], recent: [MemoryEntry],
                        material: DayMaterial) async -> (pages: [TopicPage], missed: [String], merging: [String: [String]]) {
         // 大小写不同的算同一页;用原来的标题
-        var pages = topics.reduce(into: [(topic: DreamTopic, text: String)]()) { pages, topic in
+        let named = topics.map { DreamTopic(title: TopicPage.fileSafe(title: $0.title), why: $0.why, merge: $0.merge) }
+        var pages = named.reduce(into: [(topic: DreamTopic, text: String)]()) { pages, topic in
             guard !pages.contains(where: { $0.topic.title.caseInsensitiveCompare(topic.title) == .orderedSame }) else { return }
             let found = existing.first { $0.id.caseInsensitiveCompare(topic.title) == .orderedSame }
             pages.append((DreamTopic(title: found?.id ?? topic.title, why: topic.why, merge: topic.merge),
@@ -150,10 +151,27 @@ final class Dreamer {
             let written = try await ask(DreamPrompt.topicSystem, request) { text in
                 TopicPage.parse(text).filter { page in pages.contains { $0.topic.title == page.title } }
             }
-            return (written, [], merging)
+            return (await shortened(written), [], merging)
         } catch {
             DebugLog.write("梦境 \(day) 的主题页没写成:\(error)")
             return ([], pages.map(\.topic.title), [:])
+        }
+    }
+
+    /// 写长了的拿着写好的那份再请它收短一次:整页丢掉的话,那一天的进展就进不了主题页。
+    /// 没收成的照旧交出去,由写盘那一步挡下并记进当天那一篇
+    private func shortened(_ pages: [TopicPage]) async -> [TopicPage] {
+        let long = pages.filter { $0.body.count > TopicPage.limit }
+        guard !long.isEmpty else { return pages }
+        do {
+            let shorter = try await ask(DreamPrompt.topicSystem, DreamPrompt.shortenRequest(long), TopicPage.parse)
+            return pages.map { page in
+                guard page.body.count > TopicPage.limit else { return page }
+                return shorter.first { $0.title == page.title && !$0.body.isEmpty } ?? page
+            }
+        } catch {
+            DebugLog.write("主题页没收短:\(error)")
+            return pages
         }
     }
 

@@ -38,10 +38,17 @@ public struct TopicPage: Sendable, Equatable {
         return (day, lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
+    /// 模型起的标题里,文件名不能用的字换成「-」(「Slack/Gmail 插件」→「Slack-Gmail 插件」):不为一个字丢掉整页
+    public static func fileSafe(title: String) -> String {
+        String(title.map { forbidden.contains($0) ? "-" : $0 }).trimmingCharacters(in: .whitespaces)
+    }
+
+    private static let forbidden = "/\\:<>\""
+
     /// 标题要当文件名,也要当编号:不能和别的记忆的编号撞上
     public static func isValid(title: String) -> Bool {
         (2...40).contains(title.count) && title == title.trimmingCharacters(in: .whitespaces) && !title.hasPrefix(".")
-            && !title.contains { $0.isNewline || "/\\:<>\"".contains($0) } && title.lowercased() != indexName
+            && !title.contains { $0.isNewline || forbidden.contains($0) } && title.lowercased() != indexName
             && MemoryStore.noon(of: title) == nil && !MemoryStore.isWellFormedFileID(title) && !title.hasPrefix("t-")
     }
 

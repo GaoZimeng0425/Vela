@@ -295,7 +295,7 @@ final class MainAgentTools: ToolExecuting {
             ToolSpec(name: memoryToolName, description: """
             改长期记忆:USER.md(用户是谁、偏好)与 MEMORY.md(别的长期有用的事),整份在请求末尾的 <vela:longterm> 里。\
             只记用户这一轮亲口说的、以后还用得上的;要办的事(「记一下,明天买牛奶」)不用它,用 todo_add。\
-            一行一条,写成以后能照着做的一句话,可以总结,适用范围要写进去;日期由程序加。\
+            一行一条,写成以后能照着做的一句话,可以总结,适用范围要写进去,他没说的不加;日期由程序加,line 里不写日期。\
             已有对得上的一行就 change,不新旧并存;「别记这个了」用 remove;「退回去」「退回昨晚的」用 restore。
             """, parameters: [
                 ToolParam(type: "string", name: "action", description: "add 加一行 / change 改一行 / remove 删一行 / restore 两个文件与主题页退回到某次改动之前"),
