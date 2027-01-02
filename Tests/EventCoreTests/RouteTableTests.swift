@@ -166,59 +166,59 @@ struct RouteTableTests {
         try JSONEncoder().encode(table).write(to: url, options: .atomic)
     }
 
-    @Test("用户表不存在 → 默认表;存在且合法 → 整份替换")
-    func loaderDefaultAndUser() throws {
+    @Test("文件不存在 → 空表并说明;存在且合法 → 整份采用")
+    func loaderMissingAndUser() throws {
         let url = tempURL("json")
-        let loader = RouteTableLoader(defaultTable: sample, userTableURL: url)
+        let loader = RouteTableLoader(userTableURL: url)
         let initial = loader.reload()
-        #expect(initial.origin == .builtin && initial.table == sample)
-        let user = RouteTable(nodes: ["keyboard": NodeDeclaration(produces: ["input.typed"])], routes: [])
-        try write(user, to: url)
-        let replaced = loader.reload()
-        #expect(replaced.origin == .user && replaced.table == user && loader.current == user)
+        #expect(initial.origin == .missing && initial.table == .empty)
+        #expect(initial.problems.contains { $0.severity == .error && $0.message.contains("不存在") })
+        try write(sample, to: url)
+        let load = loader.reload()
+        #expect(load.origin == .user && load.table == sample && loader.current == sample)
     }
 
-    @Test("用户表坏(读不出 / 校验不过)→ 默认表 + 问题说明")
-    func loaderBadUserTableFallsBack() throws {
+    @Test("启动时就读不出 / 校验不过 → 空表 + 问题说明")
+    func loaderBadTableDisables() throws {
         let url = tempURL("json")
         try Data("{ not json".utf8).write(to: url)
-        let loader = RouteTableLoader(defaultTable: sample, userTableURL: url)
+        let loader = RouteTableLoader(userTableURL: url)
         let broken = loader.reload()
-        #expect(broken.origin == .previous && broken.table == sample)
+        #expect(broken.origin == .invalid && broken.table == .empty)
         #expect(broken.problems.contains { $0.severity == .error && $0.message.contains("读不出") })
 
         var invalid = sample
         invalid.routes.append(Route(from: "task.desktop", to: "desktip"))
         try write(invalid, to: url)
         let rejected = loader.reload()
-        #expect(rejected.table == sample)
+        #expect(rejected.origin == .invalid && rejected.table == .empty)
         #expect(rejected.problems.contains { $0.message.contains("desktip") })
-        #expect(rejected.origin == .previous)
     }
 
-    @Test("热重载失败保留上一份有效的表(不是退回默认表);删掉用户表回到默认表")
+    @Test("热重载失败沿用上一份有效的表;删掉文件是空表,之后写坏了也不捡回旧的")
     func reloadKeepsLastValid() throws {
         let url = tempURL("json")
         var good = sample
         good.nodes["voice"] = NodeDeclaration(produces: ["input.utterance"])
         try write(good, to: url)
-        let loader = RouteTableLoader(defaultTable: .empty, userTableURL: url)
+        let loader = RouteTableLoader(userTableURL: url)
         #expect(loader.reload().table == good)
         try Data("[]".utf8).write(to: url)
         let failed = loader.reload()
         #expect(failed.origin == .previous && failed.table == good && loader.current == good)
         try FileManager.default.removeItem(at: url)
         #expect(loader.reload().table == .empty)
+        try Data("[]".utf8).write(to: url)
+        #expect(loader.reload().origin == .invalid && loader.current == .empty)
     }
 
-    @Test("app 规则不过:用户表被拒,用默认表")
+    @Test("app 规则不过:表不采用")
     func loaderAppliesRules() throws {
         let url = tempURL("json")
         try write(RouteTable(nodes: ["keyboard": NodeDeclaration(produces: ["input.typed"])], routes: []), to: url)
-        let loader = RouteTableLoader(defaultTable: .empty, userTableURL: url,
-                                      rules: [{ $0.nodes["main"] == nil ? [.error("缺主 Agent")] : [] }])
+        let loader = RouteTableLoader(userTableURL: url, rules: [{ $0.nodes["main"] == nil ? [.error("缺主 Agent")] : [] }])
         let load = loader.reload()
-        #expect(load.origin == .previous && load.table == .empty)
+        #expect(load.origin == .invalid && load.table == .empty)
         #expect(load.problems.contains { $0.message == "缺主 Agent" })
     }
 
@@ -227,7 +227,7 @@ struct RouteTableTests {
         let url = tempURL("json")
         let user = RouteTable(nodes: ["keyboard": NodeDeclaration(produces: ["input.typed"])], routes: [])
         try write(user, to: url)
-        let loader = RouteTableLoader(defaultTable: .empty, userTableURL: url)
+        let loader = RouteTableLoader(userTableURL: url)
         #expect(loader.reload().origin == .user)
         let strict = loader.replaceRules([{ $0.nodes["main"] == nil ? [.error("缺主 Agent")] : [] }])
         #expect(strict.origin == .previous && strict.table == user && loader.current == user)
@@ -245,7 +245,7 @@ struct RouteTableTests {
         let dir = TestTempRoot.url.appendingPathComponent("vela-routes-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent("routes.json")
-        let loader = RouteTableLoader(defaultTable: .empty, userTableURL: url)
+        let loader = RouteTableLoader(userTableURL: url)
         loader.reload()
         let seen = LoadSink()
         loader.startWatching { seen.append($0) }
@@ -275,7 +275,7 @@ extension RouteTableTests {
         let url = dir.appendingPathComponent("routes.json")
         let good = RouteTable(nodes: ["keyboard": NodeDeclaration(produces: ["input.typed"])], routes: [])
         try write(good, to: url)
-        let loader = RouteTableLoader(defaultTable: sample, userTableURL: url)
+        let loader = RouteTableLoader(userTableURL: url)
         #expect(loader.reload().table == good)
         let hub = EventHub(store: .inMemory(), routes: .empty) // 起点故意不是 good:看重载后装进去的是哪份
         let seen = LoadSink()
@@ -296,7 +296,7 @@ extension RouteTableTests {
         let url = tempURL("json")
         let first = RouteTable(nodes: ["keyboard": NodeDeclaration(produces: ["input.typed"])], routes: [])
         let second = RouteTable(nodes: ["voice": NodeDeclaration(produces: ["input.utterance"])], routes: [])
-        let loader = RouteTableLoader(defaultTable: .empty, userTableURL: url)
+        let loader = RouteTableLoader(userTableURL: url)
         let hub = EventHub(store: .inMemory(), routes: .empty)
         let queued = WorkSink()
         let handle = loader.installer(into: hub, schedule: { queued.append($0) }, onReload: { _ in })

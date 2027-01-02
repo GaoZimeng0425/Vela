@@ -20,15 +20,19 @@ public struct RouteTable: Sendable, Equatable, Codable {
         routes = try container.decodeIfPresent([Route].self, forKey: .routes) ?? []
     }
 
+    /// 兜底节点(主 Agent):通配路由交给它的事,有精确路由点名交给别的节点时不再给它(ADR-0064 决定 6)
+    public static let catchAllNode = "main"
+
     /// 一条事件该投给哪些节点(第 3 条):命中几条路由投几个节点;同一节点只投一次;
-    /// 精确与通配同时命中都算。顺序按路由在表里首次命中的先后,结果稳定。
+    /// 精确与通配同时命中都算,只有一处收窄:命中了一条去别处的精确路由,指向兜底节点的通配路由不算。
+    /// 顺序按路由在表里首次命中的先后,结果稳定。
     public func targets(forType type: String, source: String) -> [String] {
+        let hits = routes.filter { $0.matches(type: type, source: source) }
+        let claimed = hits.contains { TypePattern.wildcardPrefix($0.from) == nil && $0.to != Self.catchAllNode }
         var seen = Set<String>()
-        var result: [String] = []
-        for route in routes where route.matches(type: type, source: source) {
-            if seen.insert(route.to).inserted { result.append(route.to) }
-        }
-        return result
+        return hits
+            .filter { !(claimed && $0.to == Self.catchAllNode && TypePattern.wildcardPrefix($0.from) != nil) }
+            .compactMap { seen.insert($0.to).inserted ? $0.to : nil }
     }
 
     /// 节点声明的产出是否包含这类事件(声明里可以写通配);未声明的节点返回 nil

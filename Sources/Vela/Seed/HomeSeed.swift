@@ -4,7 +4,8 @@ import Foundation
 /// 用户目录的初始化(ADR-0064):出厂内容只在这里写进 `~/.vela`,运行时只读用户目录里的文件。
 ///
 /// 有序步骤 + 一个整数版本号,版本记在 `~/.vela/seed-version`。记下的版本比 `version` 小时按顺序跑全部步骤,
-/// 每步拿到记下的版本(0 = 从没初始化过)自己决定做什么;全部成功才记新版本,有一步失败下次启动整轮重来,所以每步要能重跑
+/// 每步拿到记下的版本(0 = 从没初始化过)自己决定做什么。全部成功就只记新版本;有一步失败,别的步骤照跑,
+/// 做成了的逐个记在文件的后几行(「步骤名 版本」),下次启动只重来没做成的——做成过的步骤,用户之后删掉的不会补回
 enum HomeSeed {
     struct Step: Sendable {
         let name: String
@@ -20,12 +21,23 @@ enum HomeSeed {
     }
 
     /// 出厂内容一变就加一(见 `BuiltinSkills.velaHelpHistory`)
-    static let version = 1
+    static let version = 2
     static let versionFile = "seed-version"
 
     static let steps: [Step] = [
         skill(BuiltinSkills.velaHelpName, document: BuiltinSkills.velaHelpFile, history: BuiltinSkills.velaHelpHistory),
+        routes,
     ]
+
+    /// `seed-version` 的内容:整轮做完的版本,加上版本没记时各个已经做成的步骤
+    private struct Record {
+        var done = 0
+        var steps: [String: Int] = [:]
+
+        var text: String {
+            (["\(done)"] + steps.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }).joined(separator: "\n")
+        }
+    }
 
     private struct UnreadableVersion: Error, CustomStringConvertible {
         var description: String { "\(versionFile) 读不懂,为免把删掉的东西补回来,什么都没动" }
@@ -34,29 +46,42 @@ enum HomeSeed {
     /// 在任何读用户目录配置的组件之前调用
     @discardableResult
     static func run(home: URL, version: Int = version, steps: [Step] = steps) -> Outcome {
-        var current = versionFile
         do {
-            let recorded = try recordedVersion(in: home)
-            guard recorded < version else { return .current }
+            var record = try record(in: home)
+            guard record.done < version else { return .current }
+            var failures: [String] = []
             for step in steps {
-                current = step.name
-                try step.run(home, recorded)
+                let recorded = max(record.done, record.steps[step.name] ?? 0)
+                guard recorded < version else { continue }
+                do {
+                    try step.run(home, recorded)
+                    record.steps[step.name] = version
+                } catch {
+                    failures.append("\(step.name):\(error)")
+                }
             }
-            current = versionFile
+            if failures.isEmpty { record = Record(done: version) }
             try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-            try Data("\(version)".utf8).write(to: home.appendingPathComponent(versionFile), options: .atomic)
-            return .seeded
+            try Data(record.text.utf8).write(to: home.appendingPathComponent(versionFile), options: .atomic)
+            return failures.isEmpty ? .seeded : .failed(failures.joined(separator: ";"))
         } catch {
-            return .failed("\(current):\(error)")
+            return .failed("\(versionFile):\(error)")
         }
     }
 
-    private static func recordedVersion(in home: URL) throws -> Int {
+    private static func record(in home: URL) throws -> Record {
         let file = home.appendingPathComponent(versionFile)
-        guard exists(file) else { return 0 }
+        guard exists(file) else { return Record() }
         let text = try String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let version = Int(text), version > 0 else { throw UnreadableVersion() }
-        return version
+        var lines = text.split(separator: "\n").map { $0.split(separator: " ") }
+        guard let first = lines.first, first.count == 1, let done = Int(first[0]), done >= 0 else { throw UnreadableVersion() }
+        lines.removeFirst()
+        var record = Record(done: done)
+        for line in lines {
+            guard line.count == 2, let version = Int(line[1]) else { throw UnreadableVersion() }
+            record.steps[String(line[0])] = version
+        }
+        return record
     }
 
     /// 一篇出厂 skill:从没初始化过、盘上又没有同名的才写;之后只把没改过的旧版换新。删掉的不补回
@@ -84,7 +109,7 @@ enum HomeSeed {
     }
 
     /// 不跟链接:指向不存在处的链接也算"已经有了"
-    private static func exists(_ url: URL) -> Bool {
+    static func exists(_ url: URL) -> Bool {
         (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil
     }
 

@@ -154,7 +154,7 @@ struct ConfigSecretsTests {
     private func makeRig(_ config: TriggerConfig, keychain: MemoryKeychain) async throws -> Rig {
         let dir = try tempDirectory()
         try RegularFile.write(try TriggerConfig.fileData(config), to: dir.appendingPathComponent("triggers.json"))
-        let routes = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: dir.appendingPathComponent("routes.json"),
+        let routes = RouteTableLoader(seeding: BuiltinRoutes.table, userTableURL: dir.appendingPathComponent("routes.json"),
                                       rules: BuiltinRoutes.taskRules.all)
         let reloader = TriggerRouteReloader.make(routes: routes, triggersURL: dir.appendingPathComponent("triggers.json"))
         let startup = reloader.reloadRoutes()

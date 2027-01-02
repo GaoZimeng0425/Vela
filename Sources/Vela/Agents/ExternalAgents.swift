@@ -24,8 +24,8 @@ enum ExternalFolder {
     }
 }
 
-/// 外部 agent 在事件表里的那几行:默认表带着;用户自己写的 routes.json 早于它们,没提到的由加载器补上,
-/// 提了就照用户写的来(同插件,`PluginRoutes`)
+/// 外部 agent 在事件表里的那几行:出厂表带着;早于它们的 routes.json 没提到的,由初始化迁移与设置页「补齐」写进去,
+/// 提了就照写的来(同插件,`PluginRoutes`)
 enum ExternalAgentRoutes {
     static func completing(_ table: RouteTable) -> RouteTable {
         let main = TaskRouteRules.mainNodeID

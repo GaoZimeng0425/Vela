@@ -29,8 +29,7 @@ struct PluginRoutesTests {
         let url = TestTempRoot.url.appendingPathComponent("routes-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: url) }
         try JSONEncoder().encode(table).write(to: url)
-        return RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: url, rules: rules.all,
-                                completing: PluginRoutes.completing).reload()
+        return RouteTableLoader(seeding: table, userTableURL: url, rules: rules.all).reload()
     }
 
     @Test("默认表:报的事到主 Agent,动作到插件节点,失败与查到的内容两类 Agent 都收得到,做成了只记录")
@@ -49,12 +48,12 @@ struct PluginRoutesTests {
         }
     }
 
-    @Test("用户表完全没提插件:整份补上,报的事收得到,动作两头的路通")
+    @Test("表里完全没提插件:整份补上,校验过得了,报的事收得到,动作两头的路通")
     func completesUserTable() throws {
         let old = Self.withoutPlugins
         #expect(old.targets(forType: "plugin.slack", source: "plugin").isEmpty)
-        let load = try load(old)
-        #expect(load.origin == .user && load.completed)
+        let load = try load(PluginRoutes.completing(old))
+        #expect(load.origin == .user)
         #expect(load.table.targets(forType: "plugin.slack", source: "plugin") == ["main"])
         #expect(load.table.targets(forType: "action.slack.reply", source: "desktop") == ["plugin"])
         #expect(load.table.targets(forType: "outcome.failed.slack.reply", source: "plugin").contains("desktop"))
@@ -66,9 +65,8 @@ struct PluginRoutesTests {
         table.nodes[PluginRoutes.nodeID] = NodeDeclaration(produces: ["plugin.*"])
         table.nodes["main"]?.consumes.append("plugin.*")
         table.routes.append(Route(from: "plugin.slack", to: "main"))
-        let load = try load(table)
-        #expect(load.origin == .user && !load.completed)
-        #expect(load.table == table)
+        #expect(try load(table).origin == .user)
+        #expect(PluginRoutes.completing(table) == table)
     }
 
     @Test("只写了路由、没写节点的也算提过,不补", arguments: ["plugin.slack", "action.slack.reply", "outcome.failed.*"])

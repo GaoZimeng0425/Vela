@@ -3,81 +3,64 @@ import Foundation
 /// 一次加载的结果:现在生效的表、它从哪来、这次加载发现的问题(错误 + 警告)。
 public struct RouteTableLoad: Sendable, Equatable {
     public enum Origin: Sendable, Equatable {
-        /// app 内建的默认表(用户表不存在)
-        case builtin
-        /// 用户表(~/.vela/routes.json),校验通过
+        /// 路由表文件,校验通过
         case user
-        /// 用户表读不出或有错误,沿用上一份有效的表(启动时即默认表)
+        /// 文件读不出或有错误,沿用改坏之前那份
         case previous
+        /// 文件读不出或有错误,手里也没有有效的表:装空表,什么都不投
+        case invalid
+        /// 文件不存在:装空表
+        case missing
     }
 
     public let table: RouteTable
     public let origin: Origin
     public let problems: [EventCoreProblem]
-    /// 这次读到的用户表被应用补过几行(见 `RouteTableLoader.completing`)
-    public var completed = false
 }
 
-/// 路由表加载器(ADR-0023 第 8 条):内建默认表 + 可选用户表(存在就整份替换,不逐条合并)+ app 规则。
-/// 用户表读不出或有错误 → 继续用上一份有效的表并给出问题说明;支持热重载与目录监视。
+/// 路由表加载器(ADR-0023 第 8 条、ADR-0064 决定 4):表只来自一个文件,没有内建的默认表。
+/// 文件不存在 → 空表;读不出或有错误 → 沿用上一份有效的表,没有就空表;支持热重载与目录监视。
 public final class RouteTableLoader: @unchecked Sendable {
-    /// 用户表不存在时用的表(锁内读写;app 认得的节点变了由 replaceDefaults 换)
-    public var defaultTable: RouteTable { lock.withLock { builtin } }
-    private var builtin: RouteTable
     public let userTableURL: URL?
-    /// app 交来的规则(锁内读写;入口配置变了由 replaceRules 换)
+    /// app 交来的规则(锁内读写;入口配置或干活 Agent 变了由 replaceRules 换)
     private var rules: [RouteRule]
-    /// 应用给的补全:用户表解码后、校验前过一道,把它没写的那部分按默认接上。默认表不过
-    private let completing: @Sendable (RouteTable) -> RouteTable
     private let lock = NSLock()
-    private var lastValid: RouteTable
+    /// 最近一次采用的表;nil = 还没有过,或文件删掉了
+    private var lastValid: RouteTable?
+    private var latest: RouteTableLoad?
     /// 监视器上次看到的用户表指纹(nil = 还没看过);指纹没变的目录事件不读文件
     private var lastSeen: FileFingerprint?
     private var watcher: DirectoryWatcher?
 
-    public init(defaultTable: RouteTable, userTableURL: URL?, rules: [RouteRule] = [],
-                completing: @escaping @Sendable (RouteTable) -> RouteTable = { $0 }) {
-        self.completing = completing
-        self.builtin = defaultTable
+    public init(userTableURL: URL?, rules: [RouteRule] = []) {
         self.userTableURL = userTableURL
         self.rules = rules
-        self.lastValid = defaultTable
     }
 
     /// 现在生效的表
-    public var current: RouteTable { lock.withLock { lastValid } }
+    public var current: RouteTable { lock.withLock { lastValid ?? .empty } }
 
-    /// 重新读用户表并校验;失败保留上一份有效的表。启动时调一次就是初次加载。
-    @discardableResult
-    public func reload() -> RouteTableLoad {
-        lock.withLock {
-            lastSeen = FileFingerprint(userTableURL)
-            return apply(userTableURL.flatMap { try? Data(contentsOf: $0) })
-        }
+    /// 最近一次加载的结果(还没加载过是 nil)
+    public var lastLoad: RouteTableLoad? { lock.withLock { latest } }
+
+    /// app 交来的规则对一份表的判定(写表之前先过一遍)
+    public func problems(with table: RouteTable) -> [EventCoreProblem] {
+        RouteValidator.validate(table, rules: lock.withLock { rules })
     }
 
-    /// 换 app 交来的规则(入口配置变了,ADR-0024 4.5 第 7 条「入口配置或路由表变了就重新校验」),
-    /// 并按新规则重读用户表、重新校验——口径与 reload 相同:用户表合格就采用;不合格沿用上一份有效的表
-    /// (它在旧规则下合格,新规则下未必,问题照报);用户表不存在就是默认表。
-    /// 只换加载器里的表,装进 hub 由调用方做(`await hub.install(loader.current)`)。
+    /// 重新读文件并校验。启动时调一次就是初次加载。
+    @discardableResult
+    public func reload() -> RouteTableLoad {
+        lock.withLock { readAndApply() }
+    }
+
+    /// 换 app 交来的规则(ADR-0024 4.5 第 7 条「入口配置或路由表变了就重新校验」),并按新规则重读文件——
+    /// 口径与 reload 相同。只换加载器里的表,装进 hub 由调用方做(`await hub.install(loader.current)`)。
     @discardableResult
     public func replaceRules(_ newRules: [RouteRule]) -> RouteTableLoad {
         lock.withLock {
             rules = newRules
-            lastSeen = FileFingerprint(userTableURL)
-            return apply(userTableURL.flatMap { try? Data(contentsOf: $0) })
-        }
-    }
-
-    /// 默认表与规则一起换(app 认得的节点变了:运行中重新加载了干活 Agent),再按新规则重读用户表——口径同 replaceRules。
-    /// 用户表不存在时现在生效的就是新的默认表
-    @discardableResult
-    public func replaceDefaults(table: RouteTable, rules newRules: [RouteRule]) -> RouteTableLoad {
-        lock.withLock {
-            builtin = table
-            rules = newRules
-            lastSeen = FileFingerprint(userTableURL)
-            return apply(userTableURL.flatMap { try? Data(contentsOf: $0) })
+            return readAndApply()
         }
     }
 
@@ -129,38 +112,41 @@ public final class RouteTableLoader: @unchecked Sendable {
 
     private func reloadIfChanged() -> RouteTableLoad? {
         lock.withLock {
-            let fingerprint = FileFingerprint(userTableURL)
-            guard fingerprint != lastSeen else { return nil }
-            lastSeen = fingerprint
-            return apply(userTableURL.flatMap { try? Data(contentsOf: $0) })
+            guard FileFingerprint(userTableURL) != lastSeen else { return nil }
+            return readAndApply()
         }
     }
 
-    /// 在锁内调用
-    private func apply(_ content: Data?) -> RouteTableLoad {
-        guard let content else {
-            // 用户表不存在:用默认表(内建表有错也只能用它,问题照报)
-            lastValid = builtin
-            return RouteTableLoad(table: builtin, origin: .builtin,
-                                  problems: RouteValidator.validate(builtin, rules: rules))
-        }
+    /// 在锁内调用:先记指纹再读,读的途中又改了,下一次动静照样看得出变了
+    private func readAndApply() -> RouteTableLoad {
+        lastSeen = FileFingerprint(userTableURL)
+        let load = apply()
+        latest = load
+        return load
+    }
+
+    private func apply() -> RouteTableLoad {
         let name = userTableName
-        let written: RouteTable
+        guard let url = userTableURL, FileFingerprint(url).exists else {
+            lastValid = nil
+            return RouteTableLoad(table: .empty, origin: .missing,
+                                  problems: [.error("\(name) 不存在,Agent 功能已停用")])
+        }
+        let table: RouteTable
         do {
-            written = try JSONDecoder().decode(RouteTable.self, from: content)
+            table = try JSONDecoder().decode(RouteTable.self, from: Data(contentsOf: url))
         } catch {
-            return RouteTableLoad(table: lastValid, origin: .previous, problems: [
-                .error("用户路由表 \(name) 读不出(\(Self.describe(error)))"),
-            ])
+            return rejected([.error("路由表 \(name) 读不出(\(Self.describe(error)))")])
         }
-        let candidate = completing(written)
-        let problems = RouteValidator.validate(candidate, rules: rules)
-        guard !problems.contains(where: { $0.severity == .error }) else {
-            // 「没采用、沿用上一份」由 origin == .previous 表达,提示文字由组装根按它拼
-            return RouteTableLoad(table: lastValid, origin: .previous, problems: problems)
-        }
-        lastValid = candidate
-        return RouteTableLoad(table: candidate, origin: .user, problems: problems, completed: candidate != written)
+        let problems = RouteValidator.validate(table, rules: rules)
+        guard !problems.contains(where: { $0.severity == .error }) else { return rejected(problems) }
+        lastValid = table
+        return RouteTableLoad(table: table, origin: .user, problems: problems)
+    }
+
+    /// 「没采用」由 origin 表达,提示文字由组装根按它拼
+    private func rejected(_ problems: [EventCoreProblem]) -> RouteTableLoad {
+        RouteTableLoad(table: lastValid ?? .empty, origin: lastValid == nil ? .invalid : .previous, problems: problems)
     }
 
     private static func describe(_ error: Error) -> String {

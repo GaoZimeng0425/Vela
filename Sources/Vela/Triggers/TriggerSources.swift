@@ -39,6 +39,8 @@ final class TriggerSources: @unchecked Sendable {
     /// 每次重载后带这次读入口配置的结果调,在本类的队列上(启动那一次是组装根在主线程上直接发的)。
     /// 设置页靠它跟着文件变;要在启动那一次之前设好,之后不再改
     var onReloaded: (@Sendable (TriggerConfigLoad) -> Void)?
+    /// 路由表每次重载后调(主 Agent 能派的活、设置页跟着它);同样只在接线时设一次
+    var onRoutes: (@Sendable (RouteTableLoad) -> Void)?
     private let loadLock = NSLock()
     private var lastLoad: TriggerConfigLoad?
     // 以下只在 queue 上读写
@@ -176,7 +178,7 @@ final class TriggerSources: @unchecked Sendable {
         }
     }
 
-    /// 运行中重新加载了干活 Agent(ADR-0031):在本类队列上换默认表与规则、报加载结果,装表与随后的换入口照常串在
+    /// 运行中重新加载了干活 Agent(ADR-0031):在本类队列上改 routes.json、换规则、报加载结果,装表与随后的换入口照常串在
     /// 在途装表之后;等新表装进 hub、随后的换入口也做完再返回(调用方随后按它算主 Agent 能派的活)
     func reloadWorkers(_ kinds: [String]) async -> TriggerRouteReloader.Outcome {
         let (outcome, installed): (TriggerRouteReloader.Outcome, Task<Void, Never>?) = await withCheckedContinuation { continuation in
@@ -189,6 +191,24 @@ final class TriggerSources: @unchecked Sendable {
         }
         await installed?.value
         return outcome
+    }
+
+    /// 设置页改路由表(ADR-0064 决定 10):在重载队列上改写并重读,装进 hub 后返回
+    func editRoutes(_ change: @escaping @Sendable (RouteTable?, TaskRouteRules) -> RouteTable?)
+        async -> Result<Void, ConfigFileSaveError> {
+        let (result, installed): (Result<Void, ConfigFileSaveError>, Task<Void, Never>?) = await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                switch reloader.editRoutes(change) {
+                case .failure(let error):
+                    continuation.resume(returning: (.failure(error), nil))
+                case .success(let outcome):
+                    take(outcome)
+                    continuation.resume(returning: (.success(()), installTail))
+                }
+            }
+        }
+        await installed?.value
+        return result
     }
 
     /// 最近一次读入口配置的结果(启动之后还没有过就是 nil)。设置页打开时对一遍,兜底:结果发出去的时候观察点还没挂上
@@ -345,7 +365,10 @@ final class TriggerSources: @unchecked Sendable {
 
     /// 一次重载的提示:路由表照路由表的口径;入口配置没采用的合成一条弹出,全文记日志
     func report(_ outcome: TriggerRouteReloader.Outcome) {
-        if let routes = outcome.routes { notices.routeLoad(routes) }
+        if let routes = outcome.routes {
+            notices.routeLoad(routes)
+            onRoutes?(routes)
+        }
         guard let load = outcome.triggers else { return }
         loadLock.withLock { lastLoad = load }
         onReloaded?(load)

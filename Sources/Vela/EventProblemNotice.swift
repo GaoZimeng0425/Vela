@@ -32,15 +32,16 @@ final class EventProblemNotice: @unchecked Sendable {
     }
 
     /// 一次路由表加载 / 重载的全部问题:逐条记日志,要弹的错误合并成一条摘要。
-    /// 用户表没采用(`origin == .previous`)时摘要写明没采用、沿用的是哪份
+    /// 表没采用时摘要写明:沿用改坏之前那份,或没有可沿用的、Agent 功能停用
     func reportLoad(_ load: RouteTableLoad, tableName: String = "routes.json") {
         load.problems.forEach { DebugLog.write("EventCore \($0.area.rawValue) \($0)") }
         let shown = load.problems.filter(Self.shouldShow)
-        if load.origin == .previous {
+        if load.origin == .previous || load.origin == .invalid {
+            let count = max(shown.count, 1)
             let first = shown.first?.message ?? "见日志"
-            let summary = EventCoreProblem.error(
-                "\(tableName) 没采用(\(max(shown.count, 1)) 处错误,首条:\(first)),沿用上一份有效的表(启动时即默认表)",
-                area: .routeTable)
+            let summary = EventCoreProblem.error(load.origin == .previous
+                ? "\(tableName) 没采用(\(count) 处错误,首条:\(first)),沿用改坏之前的表"
+                : "\(tableName) 有 \(count) 处错误,Agent 功能已停用(首条:\(first))", area: .routeTable)
             DebugLog.write("EventCore \(summary.area.rawValue) \(summary)")
             notify(summary)
             return

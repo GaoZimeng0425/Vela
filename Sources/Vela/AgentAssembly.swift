@@ -26,6 +26,8 @@ final class AgentAssembly {
     let entries: InputEntries
     /// 干活 Agent(/reload 会换,见 AgentAssembly+Reload)
     var workers: [any WorkerRunning]
+    /// 配置里已经去掉、还有任务没结束而先留着的:不再派新活
+    var retiredKinds: Set<String> = []
     let tools: MainAgentTools
     let hub: EventHub
     let board: TaskLedger

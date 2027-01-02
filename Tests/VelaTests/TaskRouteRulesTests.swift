@@ -264,7 +264,7 @@ struct TaskRouteRulesTests {
         let url = dir.appendingPathComponent("routes.json")
         let withoutSchedule = table(removing: [Route(from: "schedule.*", to: "main")])
         try JSONEncoder().encode(withoutSchedule).write(to: url)
-        let loader = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: url, rules: rules.all)
+        let loader = RouteTableLoader(seeding: BuiltinRoutes.table, userTableURL: url, rules: rules.all)
         #expect(loader.reload().origin == .user)
         let load = loader.replaceRules(BuiltinRoutes.routeRules(for: triggers(schedules: ["brief"])).all)
         #expect(load.origin == .previous)
@@ -294,19 +294,19 @@ struct TaskRouteRulesTests {
         #expect(errors(BuiltinRoutes.table, rules: bad).contains { $0.contains("不能叫 stop") })
     }
 
-    @Test("启动时用户表不合格:换成默认表并提示缺了哪条")
-    func startupFallsBackToBuiltin() throws {
+    @Test("启动时表不合格:停用(空表)并提示缺了哪条")
+    func startupDisablesBrokenTable() throws {
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("routes.json")
         let broken = table(removing: [Route(from: "task.failed", to: "main")])
         try JSONEncoder().encode(broken).write(to: url)
-        let loader = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: url, rules: rules.all)
+        let loader = RouteTableLoader(seeding: BuiltinRoutes.table, userTableURL: url, rules: rules.all)
         let load = loader.reload()
-        #expect(load.origin == .previous)
-        #expect(load.table == BuiltinRoutes.table)
+        #expect(load.origin == .invalid)
+        #expect(load.table == .empty)
         #expect(load.problems.contains { $0.severity == .error && $0.message.contains("task.failed") })
-        #expect(loader.current == BuiltinRoutes.table)
+        #expect(loader.current == .empty)
     }
 
     @Test("合格的用户表:按来源过滤的结果路由、通配入口路由、分开写的看板路由都能过")
@@ -341,7 +341,7 @@ struct TaskRouteRulesTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("routes.json")
         try JSONEncoder().encode(BuiltinRoutes.table).write(to: url)
-        let load = RouteTableLoader(defaultTable: BuiltinRoutes.table, userTableURL: url, rules: rules.all).reload()
+        let load = RouteTableLoader(seeding: BuiltinRoutes.table, userTableURL: url, rules: rules.all).reload()
         #expect(load.origin == .user)
         #expect(!load.problems.contains { $0.severity == .error })
     }

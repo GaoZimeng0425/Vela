@@ -36,7 +36,7 @@ extension BuiltinSkills {
     |hooks.json|钩子规则|设置「Agent 配置」|自动|不要|
     |agents/|agent 配置|设置「Agent 配置」|自动重新加载|不要|
     |skills/|skill|设置「Agent 配置」(正文用编辑器)|下一轮 / 下一件任务|不要|
-    |routes.json|事件路由表|只能改文件|自动|不要|
+    |routes.json|事件路由表|设置「路由表」或改文件|自动|不要|
     |plugins/|插件|设置「插件」|立刻(手改的发 `/reload`)|不用管|
     |always-allow.json|始终允许清单|设置「始终允许」|立刻|你改不了|
     |remote-token|手机配对令牌|设置「手机」|立刻|你改不了|
@@ -75,7 +75,7 @@ extension BuiltinSkills {
     ```
     新的干活 Agent 必写 summary(200 字内)与 systemPrompt。还可写 tools(数组或 "all")、skills、mcp、plugins、
     observesScreen(true、false 或 "onDemand")、usesScreen、maxConcurrent(1–8,main.json 不能写)。
-    不碰屏幕的写上 usesScreen: false、observesScreen: false,否则占着屏幕让别的任务排队。已有 routes.json 的,新 agent 也要补进去,不然派不到。
+    不碰屏幕的写上 usesScreen: false、observesScreen: false,否则占着屏幕让别的任务排队。它的路由自动增删。
     ```json agents/git.json
     {"summary": "管 Git 仓库:提交、看改动", "systemPrompt": "你负责 Git 仓库的活。", "tools": ["run_script"], "skills": ["commit-style"],
      "usesScreen": false, "observesScreen": false}
@@ -96,8 +96,8 @@ extension BuiltinSkills {
     {"hooks": {"agent/turn-end": [{"command": "cat >> ~/vela-turns.log", "timeout": 5}]}}
     ```
 
-    routes.json 决定事件交给谁,整份替换默认表,没必要别建。下面等同默认表(定时工具、插件、外部 agent、梦境没写的自动补);自己加的干活 Agent 照 desktop 补。
-    让某个 Webhook 也直接给 desktop:desktop 的 consumes 加 "webhook.*",再加一条 webhook.名字 → desktop 的路由。
+    routes.json 就是全部路由,没列的事件没人处理。下面是主干,盘上那份还有别的几类,别删。
+    让某个 Webhook 直接给 desktop:desktop 的 consumes 加 "webhook.*",再加路由 webhook.名字 → desktop,主 Agent 就不收这一件;定时同理。
     ```json routes.json
     {"nodes":{
      "voice":{"produces":["input.utterance"]},"keyboard":{"produces":["input.typed"]},
@@ -137,8 +137,8 @@ extension BuiltinSkills {
     - mcp.json 的 env、headers 也能写 ${变量名},取 Vela 进程的环境变量;从访达启动的应用拿不到终端里 export 的变量。
 
     ## 改了没生效
-    1. 写错或权限不对:triggers.json、mcp.json、hooks.json、routes.json 沿用上一份;agents/ 里坏的那份不采用(覆盖内建的退回内建,新定义的就没有);坏的 skill 不加载。
-       原因列在对应设置页;routes.json 看弹出的提示,插件看设置「插件」页。
+    1. 写错或权限不对:triggers.json、mcp.json、hooks.json 沿用上一份;agents/ 里坏的那份不采用(覆盖内建的退回内建,新定义的就没有);坏的 skill 不加载。
+       routes.json 改坏了沿用改坏前的;启动时坏了或缺失,Agent 功能停用(设置「路由表」处理)。原因在对应设置页。
     2. 权限不对:`chmod 600 ~/.vela/mcp.json`(或 triggers.json)。
     3. 查 JSON 写法与多余字段;按上表等下一件任务,或发 `/reload`。
     """#

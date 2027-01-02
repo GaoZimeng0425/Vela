@@ -4,7 +4,7 @@ import Foundation
 import Session
 
 extension ConfigReloader {
-    /// 组装根用的接线:~/.vela 下的 agents、skills,MCP 重连,钩子规则重读,干活 Agent 换好后按全部类型换默认路由表与规则、装进 hub;
+    /// 组装根用的接线:~/.vela 下的 agents、skills,MCP 重连,钩子规则重读,干活 Agent 换好后改 routes.json、按全部类型换校验规则、装进 hub;
     /// 主 Agent 的配置也换(下一轮生效),挂了 MCP 的按新配置重新接工具目录
     static func live(mcp: MCPMounting, hooks: HookMounting,
                      makeWorker: @escaping @MainActor (AgentProfile) -> any WorkerRunning,
@@ -19,11 +19,10 @@ extension ConfigReloader {
                 let swap = await agents.replaceWorkers(runners) { kinds in
                     let outcome = await triggers.reloadWorkers(kinds)
                     // 没采用的那份照常经 TriggerSources 弹提示;摘要里也说一句
-                    if let load = outcome.routes, load.origin == .previous,
+                    if let load = outcome.routes, load.origin != .user,
                        let first = load.problems.first(where: { $0.severity == .error }) {
-                        routeProblem = "\(routes.userTableName) 没采用,沿用上一份:\(first.message)"
-                    } else if outcome.routes?.completed == true {
-                        routeProblem = "\(routes.userTableName) 没写全(插件、外部 agent),缺的按默认接上了"
+                        let effect = load.origin == .previous ? "没采用,沿用上一份" : "没采用,Agent 功能停用"
+                        routeProblem = load.origin == .missing ? first.message : "\(routes.userTableName) \(effect):\(first.message)"
                     }
                     return routes.current
                 }
