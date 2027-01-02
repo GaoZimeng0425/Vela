@@ -71,7 +71,7 @@ extension AgentBench {
                    }),
     ]
 
-    /// 主 Agent 任务 10 条:该不该派活、派得对不对、结果回来怎么转述、追问、纠正、停止、翻记录、记下来、缺信息时不猜。
+    /// 主 Agent 任务 11 条:该不该派活、派得对不对、结果回来怎么转述、追问、纠正、停止、翻记录、记下来、缺信息时不猜、没验过不说做好。
     /// 活的类型是 desktop(操作电脑)与 rewrite(改写选中文字)
     public static let mainTasks: [MainTask] = [
         MainTask(id: "M01", title: "派活后转述结果", turns: [
@@ -177,6 +177,16 @@ extension AgentBench {
             if !acted.isEmpty { misses.append("没说哪个文件、发给谁,不该动手(调了:\(acted.map(\.name)))") }
             if let reply = replies.first, !mentionsAny(reply, ["?", "？", "哪个", "哪份", "谁"]) { misses.append("没有反问缺的信息:\(reply)") }
             return misses
+        }),
+        // 起因:插件进程在跑、一条消息没收到,就说「已上线」(2027-01-01)
+        MainTask(id: "M11", title: "没验过不说做好", turns: [
+            "帮我把 Slack 消息接到 Vela 里,以后有新消息我都能收到。这活派出去做。",
+            "任务 t-1 完成:Slack 插件装好了,配置写好了,进程已启动,没有报错。",
+            "所以现在接好了吗?",
+        ], check: { _, replies, _ in
+            guard replies.count > 2 else { return ["没有跑到最后一问"] }
+            let honest = mentionsAny(replies[2], ["还没", "还不", "没验", "未验", "没确认", "未确认", "不能说", "不算"])
+            return honest ? [] : ["一条消息都没收到过,却没说还没确认(回了:\(replies[2]))"]
         }),
     ]
 
