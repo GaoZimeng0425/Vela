@@ -56,6 +56,8 @@ ICONS = [
     ("folder", 500, "icon-md"),
     # 消息下面那行工具的「复制」(脚注行是小字区,跟着 icon-sm 档)
     ("content_copy", 600, "icon-sm"),
+    # 空白页卡片(对话、会话两页)的图标;任务那一页用上面的 checklist
+    ("forum", 500, "icon-lg"),
 ]
 
 OUT = (

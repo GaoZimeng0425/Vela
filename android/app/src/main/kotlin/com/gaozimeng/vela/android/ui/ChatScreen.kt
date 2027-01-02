@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.union
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -46,7 +45,6 @@ import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -68,7 +66,6 @@ import com.gaozimeng.vela.android.ui.components.recordForScrim
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.TouchTarget
 import com.gaozimeng.vela.android.ui.theme.VelaColors
-import com.gaozimeng.vela.android.ui.theme.VelaType
 import com.gaozimeng.vela.android.ui.theme.velaEffects
 import com.gaozimeng.vela.android.voice.DictationController
 import com.gaozimeng.vela.android.voice.SystemDictationEngine
@@ -211,17 +208,13 @@ fun ChatScreen(
     CompositionLocalProvider(LocalToast provides toast) {
         Box(modifier.fillMaxSize().background(VelaColors.backdrop)) {
             if (chatState.rows.isEmpty() && pending.isEmpty()) {
-                // 空列表说这里会出现什么(DESIGN.md「Voice & Content Strategy」的「空与错」)。
                 // 居中在浮层(顶栏、放行卡与输入条)身后的那块空间里,不放行卡压在字上
-                Box(Modifier.fillMaxSize().then(behindPicker).padding(bottom = bottomClear)) {
-                    Text(
-                        text = emptyChatText(chatState.known, linkState),
-                        style = VelaType.body,
-                        color = VelaColors.textSecondary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.align(Alignment.Center).padding(DesignTokens.Spacing.xl.dp),
-                    )
-                }
+                ChatBlank(
+                    known = chatState.known,
+                    linkState = linkState,
+                    health = health,
+                    modifier = Modifier.fillMaxSize().then(behindPicker).padding(top = topClear, bottom = bottomClear),
+                )
             }
             CompositionLocalProvider(LocalToday provides today, LocalOpenPicture provides { viewing = it.thumbnailId }) {
                 FeedList(
