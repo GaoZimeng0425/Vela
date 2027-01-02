@@ -601,6 +601,7 @@ final class AppEnvironment: ObservableObject {
         models.runtime.mainChoice = AgentModelChoice(mainProfile)
         chatFeed.setContextWindow(models.runtime.contextWindow(for: models.runtime.mainChoice))
         models.runtime.problems(for: [mainProfile] + workerProfiles).forEach { notice.announce(.error($0, area: .node)) }
+        HomeSeed.startupFailure.map { notice.announce(.error("用户目录初始化没做完,下次启动再试:\($0)", area: .storage)) }
         // 翻记录与改长期记忆(4.9 第 3 条、ADR-0068):记忆 + 干活 Agent 的会话记录(按任务号给原文)。
         // 待办的账先建:`dispatch_task` 带待办编号时在它上面验与记交接(ADR-0056 第 9 条)
         let todoStore = TodoFileStore(url: VelaHome.url("todos.json"))
