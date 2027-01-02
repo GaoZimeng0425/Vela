@@ -58,7 +58,7 @@ struct AgentProfileStoreTests {
         guard case .failure(let failure) = bad else { Issue.record("没拒"); return }
         let problems = failure.problems
         #expect(problems == [
-            "有认不得的字段「colour」(只认 maxConcurrent、mcp、observesScreen、plugins、skills、summary、systemPrompt、tools、usesScreen)",
+            "有认不得的字段「colour」(只认 effort、maxConcurrent、mcp、model、observesScreen、plugins、skills、summary、systemPrompt、tools、usesScreen)",
             "summary 要是非空字符串,不超过 200 字(一句话说明这种活管什么)",
             "systemPrompt 要是非空字符串(整份系统提示词)",
             AgentProfileFile.toolsMessage,
@@ -121,7 +121,7 @@ struct AgentProfileStoreTests {
         #expect(loaded.profiles.first { $0.id == "opencode" }?.summary == "看代码")
         #expect(loaded.problems == [
             "board.json:「board」是系统留着的名字,换一个",
-            "broken.json:有认不得的字段「colour」(只认 maxConcurrent、mcp、observesScreen、plugins、skills、summary、systemPrompt、tools、usesScreen)",
+            "broken.json:有认不得的字段「colour」(只认 effort、maxConcurrent、mcp、model、observesScreen、plugins、skills、summary、systemPrompt、tools、usesScreen)",
             "desktop.json:新 agent 要有 summary(一句话说明这种活管什么,主 Agent 据此挑类型)",
             "desktop.json:新 agent 要有 systemPrompt(整份系统提示词)",
             "dream.json:「dream」是系统留着的名字,换一个",

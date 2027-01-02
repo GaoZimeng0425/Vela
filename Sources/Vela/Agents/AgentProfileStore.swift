@@ -20,16 +20,20 @@ enum AgentProfileFile {
         var observesScreen: ScreenObservation?
         var usesScreen: Bool?
         var maxConcurrent: Int?
+        var model: String?
+        var effort: String?
 
         /// 一个字段都没写
         var isBlank: Bool {
             summary == nil && systemPrompt == nil && tools == nil && skills == nil && mcp == nil
                 && plugins == nil && observesScreen == nil && usesScreen == nil && maxConcurrent == nil
+                && model == nil && effort == nil
         }
     }
 
     static let allowedKeys: Set<String> = [
         "summary", "systemPrompt", "tools", "skills", "mcp", "plugins", "observesScreen", "usesScreen", "maxConcurrent",
+        "model", "effort",
     ]
     static let maxFileBytes = 256 * 1024
     /// `observesScreen` 的第三种写法:第一次用到屏幕之后才看
@@ -110,6 +114,20 @@ enum AgentProfileFile {
         default:
             problems.append("maxConcurrent 要是 \(maxConcurrentRange.lowerBound)–\(maxConcurrentRange.upperBound) 之间的整数")
         }
+        switch object["model"] {
+        case nil: break
+        case .string(let text)? where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+            draft.model = text
+        default:
+            problems.append("model 要是非空字符串(供应商名/模型名,或唯一的模型名)")
+        }
+        switch object["effort"] {
+        case nil: break
+        case .string(let text)? where ModelPreferences.effortLevels.contains(text):
+            draft.effort = text
+        default:
+            problems.append("effort 要是 \(ModelPreferences.effortLevels.joined(separator: "、")) 之一")
+        }
         return problems.isEmpty ? .success(draft) : .failure(AgentProfileFileErrors(problems))
     }
 
@@ -168,7 +186,9 @@ struct AgentProfileFileErrors: Error, Equatable {
 ///   "observesScreen": "onDemand",                   // 可省,默认 true:每一步发请求前采屏幕观察;false 不采;
 ///                                                   //   "onDemand" = 这次运行第一次用到屏幕之后才采
 ///   "usesScreen": false,                            // 可省,默认 true:开工就占住屏幕;false = 第一次动屏幕时才占
-///   "maxConcurrent": 2                              // 可省,默认 1
+///   "maxConcurrent": 2,                             // 可省,默认 1
+///   "model": "智谱/glm-5.3",                         // 可省:这个 agent 用的模型,默认全局决策模型(ADR-0047)
+///   "effort": "max"                                 // 可省:思考强度,默认全局那一项
 /// }
 /// ```
 ///
@@ -290,7 +310,7 @@ enum AgentProfileStore {
         }
         if base?.external != nil,
            draft.systemPrompt != nil || draft.tools != nil || draft.skills != nil || draft.mcp != nil || draft.plugins != nil
-           || draft.observesScreen != nil || draft.usesScreen != nil {
+           || draft.observesScreen != nil || draft.usesScreen != nil || draft.model != nil || draft.effort != nil {
             problems.append("\(id) 用它自己的模型、工具与设置,这里只能写 summary 与 maxConcurrent")
         }
         let summary = draft.summary ?? base?.summary
@@ -310,6 +330,7 @@ enum AgentProfileStore {
             maxConcurrent: draft.maxConcurrent ?? base?.maxConcurrent ?? 1,
             skillNames: draft.skills ?? base?.skillNames ?? [],
             mcpServers: draft.mcp ?? base?.mcpServers ?? [],
-            plugins: draft.plugins ?? base?.plugins ?? [], external: base?.external))
+            plugins: draft.plugins ?? base?.plugins ?? [], external: base?.external,
+            model: draft.model ?? base?.model, effort: draft.effort ?? base?.effort))
     }
 }

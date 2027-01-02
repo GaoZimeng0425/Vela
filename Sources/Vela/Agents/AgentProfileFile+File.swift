@@ -24,7 +24,7 @@ extension AgentProfileFile.Draft {
             summary: profile.summary, systemPrompt: profile.systemPrompt,
             tools: profile.toolNames.map(Tools.only) ?? .all, skills: profile.skillNames, mcp: profile.mcpServers,
             plugins: profile.plugins, observesScreen: profile.observesScreen, usesScreen: profile.usesScreen,
-            maxConcurrent: profile.maxConcurrent)
+            maxConcurrent: profile.maxConcurrent, model: profile.model, effort: profile.effort)
     }
 
     /// 没写的字段从 `full` 补上,写过的原样
@@ -32,14 +32,15 @@ extension AgentProfileFile.Draft {
         Self(summary: summary ?? full.summary, systemPrompt: systemPrompt ?? full.systemPrompt, tools: tools ?? full.tools,
              skills: skills ?? full.skills, mcp: mcp ?? full.mcp, plugins: plugins ?? full.plugins,
              observesScreen: observesScreen ?? full.observesScreen, usesScreen: usesScreen ?? full.usesScreen,
-             maxConcurrent: maxConcurrent ?? full.maxConcurrent)
+             maxConcurrent: maxConcurrent ?? full.maxConcurrent, model: model ?? full.model, effort: effort ?? full.effort)
     }
 
     /// 表单里的值落成文件里要写的(设置页保存用,ADR-0038)。`base` 是代码里那一份,只有主 Agent 与外部 agent 有:
     /// 只留与它不同的字段。别的身份(nil)写完整定义(ADR-0064);文字留空的不写,由检查报缺。
     /// 主 Agent 一次只跑一轮:maxConcurrent 在它的文件里写了算错(ADR-0037),所以永远不写,不管表单里填的是什么
     init(form summary: String, systemPrompt: String, tools: Tools?, skills: [String], mcp: [String], plugins: [String] = [],
-         observesScreen: ScreenObservation, usesScreen: Bool, maxConcurrent: Int, base: AgentProfile?) {
+         observesScreen: ScreenObservation, usesScreen: Bool, maxConcurrent: Int, model: String? = nil, effort: String? = nil,
+         base: AgentProfile?) {
         func written(_ text: String, against known: String?) -> String? {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty || text == known ? nil : text
@@ -52,7 +53,8 @@ extension AgentProfileFile.Draft {
             skills: changed(skills, base?.skillNames), mcp: changed(mcp, base?.mcpServers),
             plugins: changed(plugins, base?.plugins), observesScreen: changed(observesScreen, base?.observesScreen),
             usesScreen: changed(usesScreen, base?.usesScreen),
-            maxConcurrent: isMain ? nil : changed(maxConcurrent, base?.maxConcurrent))
+            maxConcurrent: isMain ? nil : changed(maxConcurrent, base?.maxConcurrent),
+            model: model == base?.model ? nil : model, effort: effort == base?.effort ? nil : effort)
     }
 }
 
@@ -92,6 +94,8 @@ private struct File: Encodable {
     let observesScreen: FileObservation?
     let usesScreen: Bool?
     let maxConcurrent: Int?
+    let model: String?
+    let effort: String?
 
     init(_ draft: AgentProfileFile.Draft) {
         summary = draft.summary
@@ -108,6 +112,8 @@ private struct File: Encodable {
         observesScreen = draft.observesScreen.map(FileObservation.init)
         usesScreen = draft.usesScreen
         maxConcurrent = draft.maxConcurrent
+        model = draft.model
+        effort = draft.effort
     }
 }
 

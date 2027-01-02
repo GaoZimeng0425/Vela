@@ -32,6 +32,10 @@ public struct AgentProfile: Sendable, Equatable {
     public let mcpServers: [String]
     /// 能用哪些插件(ADR-0045),按插件名:它能给这几个发事件。空 = 不用
     public let plugins: [String]
+    /// 用哪个模型(`供应商名/模型名` 或模型名,ADR-0047);nil = 沿用全局决策模型
+    public let model: String?
+    /// 思考强度(ADR-0047);nil = 沿用全局
+    public let effort: String?
     /// 看不看屏幕、什么时候看
     public let observesScreen: ScreenObservation
     /// 会动键鼠、抢前台:开工就占住屏幕,全机同一时刻只跑一件——两个 agent 同时对同一块屏幕点击打字会互相干扰(4.2 第 5 条)。
@@ -45,7 +49,10 @@ public struct AgentProfile: Sendable, Equatable {
 
     public init(id: String, summary: String, systemPrompt: String, toolNames: Set<String>? = nil,
                 observesScreen: ScreenObservation = .everyStep, usesScreen: Bool = true, maxConcurrent: Int = 1,
-                skillNames: [String] = [], mcpServers: [String] = [], plugins: [String] = [], external: ExternalAgentCommand? = nil) {
+                skillNames: [String] = [], mcpServers: [String] = [], plugins: [String] = [], external: ExternalAgentCommand? = nil,
+                model: String? = nil, effort: String? = nil) {
+        self.model = model
+        self.effort = effort
         self.external = external
         self.id = id
         self.summary = summary

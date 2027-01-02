@@ -74,7 +74,7 @@ extension BuiltinSkills {
     {"mcp": ["files"]}
     ```
     别的 agents/名字.json 每份是完整定义,没有内建兜底;必写 summary(200 字内)与 systemPrompt。还可写 tools(数组或 "all")、skills、mcp、plugins、
-    observesScreen(true、false 或 "onDemand")、usesScreen、maxConcurrent(1–8,main.json 不能写)。
+    model(供应商名/模型名)、effort(low、high、max)、observesScreen(true、false 或 "onDemand")、usesScreen、maxConcurrent(1–8,main.json 不能写)。
     不碰屏幕的写上 usesScreen: false、observesScreen: false,否则占着屏幕让别的任务排队。它的路由自动增删。
     ```json agents/git.json
     {"summary": "管 Git 仓库:提交、看改动", "systemPrompt": "你负责 Git 仓库的活。", "tools": ["run_script"], "skills": ["commit-style"],

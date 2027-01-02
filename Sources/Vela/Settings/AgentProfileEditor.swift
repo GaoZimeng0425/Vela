@@ -24,6 +24,9 @@ struct AgentProfileDraft: Equatable {
     var observesScreen = ScreenObservation.everyStep
     var usesScreen = true
     var maxConcurrent = "1"
+    /// 空 = 沿用全局
+    var model = ""
+    var effort = ""
 
     /// `profile` 是这一种 agent 现在生效的(添加时是 nil);`base` 是代码里那一份(只有主 Agent 与外部 agent 有)
     init(id: String, profile: AgentProfile?, base: AgentProfile?) {
@@ -42,6 +45,8 @@ struct AgentProfileDraft: Equatable {
         observesScreen = profile?.observesScreen ?? .everyStep
         usesScreen = profile?.usesScreen ?? true
         maxConcurrent = String(profile?.maxConcurrent ?? 1)
+        model = profile?.model ?? ""
+        effort = profile?.effort ?? ""
     }
 
     /// 代码里没有那一份的没有「沿用内建」
@@ -60,7 +65,8 @@ struct AgentProfileDraft: Equatable {
             form: summary, systemPrompt: systemPrompt, tools: written,
             skills: Self.ordered(skills, catalog: skillCatalog), mcp: Self.ordered(servers, catalog: serverCatalog),
             plugins: plugins,
-            observesScreen: observesScreen, usesScreen: usesScreen, maxConcurrent: Int(maxConcurrent) ?? 1, base: base)
+            observesScreen: observesScreen, usesScreen: usesScreen, maxConcurrent: Int(maxConcurrent) ?? 1,
+            model: model.isEmpty ? nil : model, effort: effort.isEmpty ? nil : effort, base: base)
     }
 
     /// 写不成结构的地方:读的那一套查不到(根本写不进文件),只能在这里查
@@ -143,6 +149,7 @@ struct AgentProfileEditor: View {
             LongField(name: "工具名", text: $draft.toolNames, lines: 1...8, monospaced: true,
                       hint: "一行一个。MCP 的工具写成 mcp__<server>__<工具名>,或 mcp__<server>__* 表示这个 server 的全部工具。")
         }
+        AgentModelPickers(config: model.modelConfig(), model: $draft.model, effort: $draft.effort)
         Hinted(hint: "开工时把 skill 的正文接在它的系统提示词后面。") {
             LabeledContent("skill") {
                 toggles(catalog: skillCatalog, chosen: draft.skills, toggle: skillToggle)

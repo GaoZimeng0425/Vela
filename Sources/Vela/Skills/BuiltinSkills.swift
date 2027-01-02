@@ -13,6 +13,6 @@ enum BuiltinSkills {
     static let velaHelpHistory: [(version: Int, hash: String)] = [
         (1, "9854160d5f1e6765bd8d1f3c23a6fcd548db2a6672e1fcf746ae9529b3858bd9"),
         (2, "bfd77b18115bb488f8eb2c991fbbd3e2c522848b23b8ff2596000da1aaf9ba4c"),
-        (3, "bdeddd44e51b282b69bc4b7d45f0a6e3b3d469a6fe02dc914656b66e00593007"),
+        (3, "79af9fd59eaddc9532e4bfe74b3a721cb1b9bf1201311427326bdaf06f68bd40"),
     ]
 }
