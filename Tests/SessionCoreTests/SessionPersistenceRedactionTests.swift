@@ -318,6 +318,28 @@ struct SessionPersistenceRedactionTests {
         await waitUntilClosed(binding, "e")
     }
 
+    @Test("强类型事件里的错误描述也抹:出错收尾、插件叫停、压缩失败")
+    func typedErrorsRedacted() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (store, binding) = try makeStack(root, redactor: Self.fakeRedactor)
+        let session = try store.create("f")
+        try session.append(.turnStart(TurnStartData(turn: 0)))
+        try session.append(.turnEnd(TurnEndData(turn: 0, reason: .error(LlmFailure(message: "回显了 \(Self.secret)", code: "UNKNOWN")))))
+        try session.append(.turnStart(TurnStartData(turn: 1)))
+        try session.append(.turnEnd(TurnEndData(turn: 1, reason: .aborted(reason: .hook(reason: "钩子说 \(Self.secret)")))))
+        try session.append(.compactionStart(CompactionStartData(compactionId: "c", turn: nil)))
+        try session.append(.compactionEnd(CompactionEndData(compactionId: "c", error: "摘要失败 \(Self.secret)")))
+        #expect(try await store.flush(session) == true)
+
+        let disk = try logFile(root, "f")
+        #expect(!disk.contains(Self.secret))
+        #expect(disk.contains("回显了 \(Self.mark)") && disk.contains("钩子说 \(Self.mark)") && disk.contains("摘要失败 \(Self.mark)"))
+        #expect(disk.contains("UNKNOWN"))
+        store.remove("f")
+        await waitUntilClosed(binding, "f")
+    }
+
     // MARK: 投影缓存文档
 
     @Test("投影缓存文档也抹:收件口与任务步的自由文本替换,调用 id 不动")
