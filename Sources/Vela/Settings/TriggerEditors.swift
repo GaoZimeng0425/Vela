@@ -1,3 +1,4 @@
+import Session
 import StatusSurface
 import SwiftUI
 
@@ -134,6 +135,10 @@ struct ScheduleEditor: View {
     /// 「一次」的日期选择器同样
     @State private var date: Date
     @State private var failure: [String] = []
+    /// 「由谁跑」:它不在定时项里,是 routes.json 的一条路由(ADR-0064 决定 12)
+    @State private var runners = ScheduleRunners()
+    /// 下拉里动过才有值;没动过的保存不碰 routes.json
+    @State private var picked: String?
     @Environment(\.dismiss) private var dismiss
     /// 改已有的那一条时名字不能改
     private let isExisting: Bool
@@ -190,6 +195,27 @@ struct ScheduleEditor: View {
             }
         }
         .onChange(of: draft) { _, _ in failure = [] }
+        .onChange(of: picked) { _, _ in failure = [] }
+        .task { runners = await model.scheduleRunners() }
+    }
+
+    private var trimmedName: String { draft.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// 表里现在指给了谁(新加的按填的名字查:手写过的路由要认)
+    private var currentRunner: String { runners.current[trimmedName] ?? AgentProfile.mainID }
+
+    /// 手写指给别处的(比如外部 agent)也列出来,看得见、不动就不丢
+    @ViewBuilder private var runnerPicker: some View {
+        let listed = runners.choices.contains(currentRunner) || currentRunner == AgentProfile.mainID
+        let options = runners.choices + (listed ? [] : [currentRunner])
+        if !options.isEmpty {
+            Hinted(hint: "选别的 agent:到点直接交给它做,做完把结果告诉主 Agent。") {
+                Picker("由谁跑", selection: Binding(get: { picked ?? currentRunner }, set: { picked = $0 })) {
+                    Text("主 Agent").tag(AgentProfile.mainID)
+                    ForEach(options, id: \.self) { Text($0).tag($0) }
+                }
+            }
+        }
     }
 
     /// 内置的只有时刻可改,这些都不出
@@ -203,6 +229,7 @@ struct ScheduleEditor: View {
             TextField("任务说明", text: $draft.instruction, axis: .vertical)
                 .lineLimit(3...8)
         }
+        runnerPicker
         Picker("时间表", selection: $draft.kind) {
             ForEach(ScheduleDraft.Kind.allCases) { kind in
                 Text(kind.rawValue).tag(kind)
@@ -256,7 +283,8 @@ struct ScheduleEditor: View {
         // 表单开着的工夫时刻可能过去了,按下保存这一刻再查
         let late = draft.timeProblems(now: Date(), calendar: .current)
         guard late.isEmpty else { return failure = late }
-        switch await model.save({ draft.applying(to: $0) }) {
+        let changed = picked.flatMap { $0 == currentRunner ? nil : ScheduleAssignment(name: trimmedName, runner: $0) }
+        switch await model.save(assigning: changed, { draft.applying(to: $0) }) {
         case .success: dismiss()
         case .failure(let error): failure = error.texts
         }

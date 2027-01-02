@@ -21,7 +21,7 @@ enum HomeSeed {
     }
 
     /// 出厂内容一变就加一(见 `BuiltinSkills.velaHelpHistory`)
-    static let version = 3
+    static let version = 4
     static let versionFile = "seed-version"
 
     static let steps: [Step] = [
