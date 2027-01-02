@@ -603,10 +603,11 @@ public struct AgentLoop: Sendable {
         }
 
         /// 拼一次请求:问「请求发出前」拿控制项,记下请求头与请求尾部。条目取自给模型的历史,尾部按请求尾部记录的拼法。
-        func request(step number: Int, tail: StepTail, specs: [ToolSpec]) async throws -> ModelRequest {
+        func request(step number: Int, tail: StepTail, wrapping: Bool) async throws -> ModelRequest {
             try ensureSystemPrompt()
             let history = try SessionRequestAssembly.history(of: session, images: images)
             let items = history.items
+            let specs = wrapping ? [] : ToolLoading.sent(tools.specs, in: items)
             let system = history.system ?? ""
             let asked = RequestWillSend(step: number, request: ModelRequest(system: system, items: items, tools: specs, runtimeContext: tail.text),
                                         controls: RequestControls())
@@ -716,12 +717,17 @@ public struct AgentLoop: Sendable {
             if !wrapping { try await readSteer() }
             try await recordAdded(boundary.added)
             let tail = StepTail(boundary.tail.merging(wrapUp ?? .noOpinion))
-            let specs = wrapping ? [] : tools.specs
+            /// 请求里带的工具:收尾一问不带;用到才加载的只带历史里加载过的(压缩可能盖掉,每次现算)
+            func sentSpecs() -> [ToolSpec] {
+                guard !wrapping else { return [] }
+                let items = (try? SessionRequestAssembly.history(of: session, images: NoSessionImages()))?.items ?? []
+                return ToolLoading.sent(tools.specs, in: items)
+            }
             // 这一步看不看屏幕,一步只问一次
             let due: (any Sensing)? = if let sensors, await sensors.isDue() { sensors } else { nil }
             // 每次用时现算:压缩之后开头可能被并过,不能留旧值
             func envelope() -> RequestEnvelope {
-                RequestEnvelope(system: systemHead(), tools: specs, runtimeContext: tail.text,
+                RequestEnvelope(system: systemHead(), tools: sentSpecs(), runtimeContext: tail.text,
                                 runFirstSeq: runFirstSeq, observes: due != nil)
             }
 
@@ -751,7 +757,7 @@ public struct AgentLoop: Sendable {
                 var resent = false
                 do {
                     do {
-                        let sent = try await request(step: number, tail: tail, specs: specs)
+                        let sent = try await request(step: number, tail: tail, wrapping: wrapping)
                         reply = try await ask(sent, spoken: &spoken, stream: &stream)
                     } catch let overflow as ContextWindowExceeded {
                         // 接口报上下文超长(ADR-0024 4.8 第 3 条):强制压缩一次再重发一次(强制压缩不问「压缩之前」);
@@ -762,7 +768,7 @@ public struct AgentLoop: Sendable {
                         }
                         try Task.checkCancellation()
                         resent = true
-                        let sent = try await request(step: number, tail: tail, specs: specs)
+                        let sent = try await request(step: number, tail: tail, wrapping: wrapping)
                         reply = try await ask(sent, spoken: &spoken, stream: &stream)
                     }
                 } catch let aborted as LoopAborted {

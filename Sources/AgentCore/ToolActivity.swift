@@ -49,6 +49,7 @@ public enum ToolActivity {
         "edit_memory": ("改记忆", ["line", "old", "version"]),
         "save_note": ("记下", ["text", "delete"]), // 已退役,旧对话里还有
         "load_skill": ("读技能", ["name"]),
+        ToolLoading.toolName: ("加载工具", ["names"]),
         EventTools.send: ("发事件", []),
         EventTools.list: ("查事件", ["plugin"]),
         EventTools.status: ("查插件", ["plugin"]),

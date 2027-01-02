@@ -172,7 +172,14 @@ public enum MainAgentToolName {
     /// 问用户(ADR-0063):拿不准时停下来让用户选,只给主 Agent;问问题不是动作,只读规划档也照给
     public static let askUser = "ask_user"
 
+    /// 接口支持中途加载工具时,主 Agent 一直带着的那些;不在这里的(日程、定时、待办、插件、MCP……)用到才加载
+    public static let resident: Set<String> = [dispatchTask, stopTask, searchHistory, editMemory, loadSkill, askUser,
+                                               "look", "read_image", "find_control", "click", "type_text", "press_key", "scroll",
+                                               "list_apps", "open_app", "quit_app", "run_script", "wait_script", "stop_script", "run_shortcut",
+                                               "web_search", "web_fetch"]
+
     /// 只读规划档照旧给的:派活、停任务这些只动 Vela 自己的东西,定时只留看的两个,待办的五个都给,日程只留看的两个,问用户
     public static let all: Set<String> = [dispatchTask, stopTask, searchHistory, editMemory, loadSkill, scheduleList, scheduleView,
-                                          todoAdd, todoList, todoUpdate, todoRemove, todoColumns, calendarEvents, calendarFree, askUser]
+                                          todoAdd, todoList, todoUpdate, todoRemove, todoColumns, calendarEvents, calendarFree, askUser,
+                                          ToolLoading.toolName]
 }

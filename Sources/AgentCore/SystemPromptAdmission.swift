@@ -146,11 +146,11 @@ extension SystemPromptAdmission {
     /// 前缀缓存反正已经断了:还没发过请求;或提供方、模型、工具清单与上一条请求头不同;或之后压缩过。
     /// 只看日志,重启后结论一样。思考强度与输出上限不算。
     /// `tools` 是这个 Agent 平时带的工具:收尾一问那次不带工具,不算清单变了——有工具的跳过没有工具的请求头,
-    /// 和最近一条带工具的比,压缩也从那一条往后看
+    /// 和最近一条带工具的比,压缩也从那一条往后看。用到才加载的不在开头,多了少了都不算断(第 23 节)
     static func prefixBroken(in events: [SessionEvent], provider: String, model: String, tools: [ToolSpec]) -> Bool {
         guard let last = latestRequestHeader(in: events, withTools: !tools.isEmpty) else { return true }
-        let schemas = tools.isEmpty ? nil : tools.map(SessionRequestAssembly.schema(of:))
-        if last.header.config.provider != provider || last.header.config.model != model || last.header.tools != schemas { return true }
+        if last.header.config.provider != provider || last.header.config.model != model { return true }
+        if SessionRequestAssembly.leading(last.header.tools) != SessionRequestAssembly.leading(tools.map(SessionRequestAssembly.schema(of:))) { return true }
         return events[events.index(after: last.index)...].contains { if case .compactionSummary = $0.data { true } else { false } }
     }
 
