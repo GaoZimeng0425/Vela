@@ -116,7 +116,7 @@ struct WorkerAgentPoolTests {
     }
 
     /// 直通的测试(WorkerPassThroughTests)也用它;store 不给就用内存库
-    func makeRig(_ model: Model, routes: RouteTable = BuiltinRoutes.table, store given: EventStore? = nil,
+    func makeRig(_ model: Model, routes: RouteTable = BuiltinRoutes.testTable, store given: EventStore? = nil,
                  approvalTimeout: Duration = .seconds(60), boundary: Int? = nil,
                  profiles: [AgentProfile]? = nil, mcp: MCPMounting? = nil,
                  screen: ScreenOccupancy = ScreenOccupancy(),
@@ -136,7 +136,7 @@ struct WorkerAgentPoolTests {
         await before(hub)
         let approvals = TaskCardApprover(timeout: approvalTimeout)
         signal.watch(approvals.$pending)
-        let runners = (profiles ?? AgentProfile.builtinWorkers).map { profile in
+        let runners = (profiles ?? AgentProfile.testWorkers).map { profile in
             WorkerAgentRunner(profile: profile, occupancy: screen, model: wrap(model), tools: tools,
                               sensors: Screen(), approvals: approvals, permissions: permissions ?? PermissionState(),
                               frontmostBundleID: { nil }, landing: { $0 }, sessions: sessions)
@@ -149,7 +149,7 @@ struct WorkerAgentPoolTests {
         afterRunReturned: afterRunReturned)
         pool.reissueFailure = AgentAssembly.appFailureReissue(hub: hub)
         var nodes: [String: SignallingNode] = [:]
-        for kind in BuiltinRoutes.workerKinds {
+        for kind in BuiltinRoutes.testKinds {
             let node = SignallingNode(WorkerAgentNode(id: kind, pool: pool), signal: signal)
             nodes[kind] = node
             await hub.connect(node)
@@ -457,7 +457,7 @@ struct WorkerAgentPoolTests {
         let model = Model([Self.say("电脑操作好了"), Self.say("改好了")], holding: [1])
         let rig = await makeRig(model)
         await dispatch(rig.hub, "t1")
-        await dispatch(rig.hub, "t2", kind: "rewrite", "把选中的改正式些")
+        await dispatch(rig.hub, "t2", kind: "writer", "把选中的改正式些")
         try await rig.until { model.requests.count == 1 && rig.pool.waitingTaskIDs == ["t2"] }
         model.release(1)
         try await rig.until { column(rig, "t2") == .completed }

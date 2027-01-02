@@ -221,14 +221,14 @@ struct LoopEventRegistrationTests {
     @Test("干活 Agent:每件任务开工时调一次,调的时候内建的都已注册;实例随任务销毁")
     func mountHooksOnWorker() async {
         let seen = Notes()
-        let runner = WorkerAgentRunner(profile: .rewrite, occupancy: ScreenOccupancy(), model: ControlledModel([ControlledModel.say("好了")]),
+        let runner = WorkerAgentRunner(profile: .writer, occupancy: ScreenOccupancy(), model: ControlledModel([ControlledModel.say("好了")]),
                                        tools: FakeWorkerTools(), sensors: nil, approvals: TaskCardApprover(),
                                        permissions: PermissionState(), frontmostBundleID: { nil }, landing: { $0 },
                                        mountHooks: { events in
                                            seen.note(events.hookNames(for: PlanCalls.self).joined(separator: ","))
                                        })
         for id in ["t-1", "t-2"] {
-            _ = await runner.run(WorkerTask(taskID: id, kind: "rewrite", instruction: "改得正式些", triggerSeq: 1, rootSeq: 1)) { _ in }
+            _ = await runner.run(WorkerTask(taskID: id, kind: "writer", instruction: "改得正式些", triggerSeq: 1, rootSeq: 1)) { _ in }
         }
         #expect(seen.all == ["空转识别,调用规则", "空转识别,调用规则"])
     }

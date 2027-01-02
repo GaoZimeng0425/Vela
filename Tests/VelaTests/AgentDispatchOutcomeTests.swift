@@ -16,14 +16,14 @@ struct AgentDispatchOutcomeTests {
 
     private func say(_ text: String) -> AgentCore.AssistantMessage { DispatchRig.say(text) }
 
-    private func send(_ instruction: String = "子任务") -> AgentCore.AssistantMessage { DispatchRig.send("rewrite", instruction) }
+    private func send(_ instruction: String = "子任务") -> AgentCore.AssistantMessage { DispatchRig.send("writer", instruction) }
 
     private func heardAll(_ model: TaskScriptModel, _ task: String) -> String { model.heard(task, model.requests(task).count) }
 
     private func result(_ rig: DispatchRig, _ id: String, to recipient: String, subject: String = "c9") async {
         await rig.rig.hub.receive(SourceEvent(id: id, type: "task.completed", subject: subject, body: .object([
             "conclusion": .string("晚到的"), "to": .string(recipient), "toKind": .string("desktop"),
-        ])), from: "rewrite")
+        ])), from: "writer")
     }
 
     enum Ending: CaseIterable { case failed, card, main, parent, queued, beforeArrival, waiting }
@@ -31,7 +31,7 @@ struct AgentDispatchOutcomeTests {
     private func script(_ ending: Ending) -> TaskScriptModel {
         let model = TaskScriptModel()
         let stop = DispatchRig.call("stop_task", ["task_id": "c1"])
-        let opening = DispatchRig.send(ending == .queued ? "desktop" : "rewrite", "子任务")
+        let opening = DispatchRig.send(ending == .queued ? "desktop" : "writer", "子任务")
         model.script("t9", [say("好")], holding: [1])
         model.script("t1", ending == .parent ? [opening, stop, say("停了")] : [opening, say("等它"), say("总结")])
         model.script("c1", ending == .waiting ? [send("孙任务"), say("等它")] : [ending == .failed ? nil : say("不该到")],
@@ -47,14 +47,14 @@ struct AgentDispatchOutcomeTests {
         let pool = rig.rig.pool
         if ending == .beforeArrival { pool.afterDispatch = { pool.stopFromCard(taskID: $0) } }
         if ending == .queued { await rig.dispatch("t9") }
-        await rig.dispatch("t1", kind: "rewrite")
+        await rig.dispatch("t1", kind: "writer")
         if ending != .parent, ending != .beforeArrival {
             try await rig.until { pool.suspended["t1"] != nil && (ending != .waiting || pool.suspended["c1"] != nil) }
         }
         switch ending {
         case .failed: model.release("c1", 1)
         case .card, .queued, .waiting: pool.stopFromCard(taskID: "c1")
-        case .main: await rig.rig.hub.receive(SourceEvent(id: "s", type: "task.rewrite.stop", subject: "c1"), from: "main")
+        case .main: await rig.rig.hub.receive(SourceEvent(id: "s", type: "task.writer.stop", subject: "c1"), from: "main")
         case .parent, .beforeArrival: break
         }
         try await rig.done("t1")
@@ -87,7 +87,7 @@ struct AgentDispatchOutcomeTests {
         try await rig.until { model.requests("c2").count == 1 && !model.requests("c1").isEmpty }
         switch stopper {
         case .card: rig.rig.pool.stopFromCard(taskID: "c1")
-        case .main: await rig.rig.hub.receive(SourceEvent(id: "s", type: "task.rewrite.stop", subject: "c1"), from: "main")
+        case .main: await rig.rig.hub.receive(SourceEvent(id: "s", type: "task.writer.stop", subject: "c1"), from: "main")
         }
         try await rig.done("c1")
         try await rig.until { heardAll(model, "t1").contains("任务 c1") && rig.rig.pool.suspended["t1"] != nil }
@@ -135,7 +135,7 @@ struct AgentDispatchOutcomeTests {
         try await rig.until { model.requests("t1").count == 3 && rig.rig.pool.suspended["t1"] != nil }
         model.release("c1", 1)
         try await rig.until { model.requests("t1").count == 4 && rig.rig.pool.suspended["t1"] != nil }
-        await rig.rig.hub.receive(SourceEvent(id: "n", type: "task.rewrite.notice", subject: "c1",
+        await rig.rig.hub.receive(SourceEvent(id: "n", type: "task.writer.notice", subject: "c1",
                                               body: .object(["text": .string("重做")])), from: "main")
         try await rig.until { latch.arrived }
         model.release("c2", 1)
@@ -170,7 +170,7 @@ struct AgentDispatchOutcomeTests {
         await rig.dispatch("t1")
         try await rig.until { rig.rig.pool.suspended["t1"] != nil }
         await rig.rig.hub.receive(SourceEvent(id: "c1:completed", type: "task.progress", subject: "zz",
-                                              body: .object(["phase": .string("start")])), from: "rewrite")
+                                              body: .object(["phase": .string("start")])), from: "writer")
         model.release("c1", 1)
         try await rig.done("t1")
         #expect(heardAll(model, "t1").contains("帮手好了"))
@@ -219,7 +219,7 @@ struct AgentDispatchOutcomeTests {
     func maskedRecipient(_ masked: Masked) async throws {
         let masker = SecretMasker(vault: InMemoryVault())
         let parent = masked == .parent ? "ev-16-desktop" : "t1"
-        let child = masked == .child ? "ev-17-rewrite" : "c1"
+        let child = masked == .child ? "ev-17-writer" : "c1"
         let secret = switch masked {
         case .parent: parent
         case .child: child
@@ -246,7 +246,7 @@ struct AgentDispatchOutcomeTests {
         #expect(redact("编号 \(secret)") != "编号 \(secret)", "前提:它已经被记成密钥")
         model.release(childKey, 1)
         try await rig.done(parent)
-        let dispatched = rig.events("task.rewrite").first
+        let dispatched = rig.events("task.writer").first
         #expect(MainAgentPort.fields(dispatched?.body ?? .null)["by"] == parent)
         let returned = rig.events("task.completed").first { $0.subject == child }.flatMap { ResultAddress($0.body) }
         #expect(returned?.taskID == parent && returned?.kind == "desktop")
@@ -263,7 +263,7 @@ struct AgentDispatchOutcomeTests {
         try await rig.until { rig.rig.pool.suspended["t1"] != nil }
         // 挂起着的那种 agent 还算有活:重载配置时不会被摘掉
         #expect(rig.rig.pool.hasWork(kind: "desktop"))
-        var table = BuiltinRoutes.table
+        var table = BuiltinRoutes.testTable
         table.routes.removeAll { $0.from == "task.completed" && $0.to == "desktop" }
         await rig.rig.hub.install(table)
         model.release("c1", 1)

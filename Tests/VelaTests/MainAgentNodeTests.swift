@@ -45,7 +45,7 @@ struct MainAgentNodeTests {
                  skills: MainAgentSkills? = nil, mainApprovals: TaskCardApprover? = nil, maxSteps: Int? = nil,
                  workerSessions: AgentSessions = AgentSessions(),
                  before: (EventHub) async -> Void = { _ in }) async -> Rig {
-        let hub = EventHub(store: store, routes: BuiltinRoutes.table)
+        let hub = EventHub(store: store, routes: BuiltinRoutes.testTable)
         let board = TaskLedger(appSource: BuiltinRoutes.appSource)
         let signal = ChangeSignal()
         signal.watch(board)
@@ -55,16 +55,16 @@ struct MainAgentNodeTests {
         await TaskBoardStartup.run(hub: hub, board: board, onProblem: { _ in })
         await before(hub)
         let approvals = TaskCardApprover()
-        let runners = AgentProfile.builtinWorkers.map {
+        let runners = AgentProfile.testWorkers.map {
             WorkerAgentRunner(profile: $0, occupancy: ScreenOccupancy(), model: workerModel, tools: WorkerAgentPoolTests.Tools(),
                               sensors: WorkerAgentPoolTests.Screen(), approvals: approvals, permissions: PermissionState(),
                               frontmostBundleID: { nil }, landing: { $0 }, sessions: workerSessions)
         }
         let pool = WorkerAgentPool(runners: runners, startupBoundary: boundary, eventsUnderRoot: { _ in [] }, screen: ScreenOccupancy())
-        for kind in BuiltinRoutes.workerKinds { await hub.connect(WorkerAgentNode(id: kind, pool: pool)) }
+        for kind in BuiltinRoutes.testKinds { await hub.connect(WorkerAgentNode(id: kind, pool: pool)) }
         var counter = 0
-        let kinds = BuiltinRoutes.taskRules.dispatchableKinds(in: BuiltinRoutes.table).map { kind in
-            (id: kind, summary: AgentProfile.worker(kind)?.summary ?? kind)
+        let kinds = BuiltinRoutes.routeRules(for: .empty, workers: BuiltinRoutes.testKinds).dispatchableKinds(in: BuiltinRoutes.testTable).map { kind in
+            (id: kind, summary: AgentProfile.testWorkers.first { $0.id == kind }?.summary ?? kind)
         }
         let tools = MainAgentTools(kinds: kinds, board: board, port: nil, skills: skills,
                                    makeTaskID: { counter += 1; return "t-\(counter)" })
@@ -116,7 +116,7 @@ struct MainAgentNodeTests {
         let rig = await makeRig(main: Model([WorkerAgentPoolTests.say("好")]), worker: Model([WorkerAgentPoolTests.say("x")]))
         #expect(rig.tools.specs.map(\.name) == ["dispatch_task", "stop_task", "search_history", "edit_memory"])
         #expect(rig.tools.specs[0].description.contains("desktop"))
-        #expect(rig.tools.specs[0].description.contains("rewrite"))
+        #expect(rig.tools.specs[0].description.contains("writer"))
     }
 
     @Test("系统插话到得太晚、自己单开一轮:那一轮照样派得出活(用最近一条输入的句柄)")
@@ -393,7 +393,7 @@ struct MainAgentNodeTests {
                                    tools: MainAgentTools(kinds: [], board: TaskLedger(), port: nil), status: Panel())
         var ends: [MainTurnEnd] = []
         main.onTurnEnded { ends.append($0) }
-        let hub = EventHub(store: .inMemory(), routes: BuiltinRoutes.table)
+        let hub = EventHub(store: .inMemory(), routes: BuiltinRoutes.testTable)
         // 日志里 7 号是条定时事件(任务结果那条的根)
         let port = MainAgentPort(runner: main, startupBoundary: 0) { seq in seq == 7 ? "schedule.morning" : nil }
 
@@ -419,7 +419,7 @@ struct MainAgentNodeTests {
         let sessions = try AgentSessions(root: dir) { _ in }
         let main = MainAgentRunner(model: Model([WorkerAgentPoolTests.say("x")]), tools: MainAgentTools(kinds: [], board: TaskLedger(), port: nil),
                                    status: Panel(), sessions: sessions)
-        let hub = EventHub(store: .inMemory(), routes: BuiltinRoutes.table)
+        let hub = EventHub(store: .inMemory(), routes: BuiltinRoutes.testTable)
         let port = MainAgentPort(runner: main, startupBoundary: 0) { _ in nil }
         for (seq, text) in [(1, "第一句"), (2, "插一句")] {
             let event = subscriberEvent(seq: seq, type: "input.typed", body: .object(["text": .string(text)]))
@@ -435,7 +435,7 @@ struct MainAgentNodeTests {
         let model = Model([WorkerAgentPoolTests.say("不该跑")])
         let main = MainAgentRunner(model: model, tools: MainAgentTools(kinds: [], board: TaskLedger(), port: nil),
                                    status: Panel(), feed: feed)
-        let hub = EventHub(store: .inMemory(), routes: BuiltinRoutes.table)
+        let hub = EventHub(store: .inMemory(), routes: BuiltinRoutes.testTable)
         let port = MainAgentPort(runner: main, startupBoundary: 10, pendingAtStartup: [5, 6]) { _ in nil }
         let webhook = subscriberEvent(seq: 5, type: "webhook.github", body: .object([:]), summary: "新 issue", recordedAt: 1_798_093_920)
         await #expect(throws: WorkerDeliveryRejected.self) {
@@ -455,7 +455,7 @@ struct MainAgentNodeTests {
     func duplicateDeliveryHoldsNoHandle() async throws {
         let main = MainAgentRunner(model: Model([WorkerAgentPoolTests.say("好")]), tools: MainAgentTools(kinds: [], board: TaskLedger(), port: nil),
                                    status: Panel())
-        let hub = EventHub(store: .inMemory(), routes: BuiltinRoutes.table)
+        let hub = EventHub(store: .inMemory(), routes: BuiltinRoutes.testTable)
         let port = MainAgentPort(runner: main, startupBoundary: 0) { _ in nil }
         let event = subscriberEvent(seq: 3, type: "input.typed", body: .object(["text": .string("一")]))
         try await port.receive(event, emit: EmitHandle(nodeID: "main", event: event, hub: hub))

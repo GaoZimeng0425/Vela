@@ -58,7 +58,7 @@ struct AgentBenchTests {
 
     private func options(_ model: some LanguageModel) -> AgentBench.Options {
         AgentBench.Options(workerToolSpecs: Self.workerSpecs, mainToolSpecs: Self.mainSpecs,
-                           dispatchKinds: ["desktop", "rewrite"]) { _ in model }
+                           dispatchKinds: ["desktop", "writer"]) { _ in model }
     }
 
     // MARK: - 模拟桌面

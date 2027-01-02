@@ -13,7 +13,7 @@ import TestTempRoot
 struct AgentDispatchTransitTests {
     private func say(_ text: String) -> AgentCore.AssistantMessage { DispatchRig.say(text) }
 
-    private func send(_ instruction: String) -> AgentCore.AssistantMessage { DispatchRig.send("rewrite", instruction) }
+    private func send(_ instruction: String) -> AgentCore.AssistantMessage { DispatchRig.send("writer", instruction) }
 
     private func toolCall(_ name: String, _ args: [String: String]) -> ToolCall { ToolCall(id: "n", name: name, args: args) }
 
@@ -27,26 +27,26 @@ struct AgentDispatchTransitTests {
         let pool = rig.rig.pool
         await rig.dispatch("t1")
         try await rig.until { model.requests("t1").count == 3 && model.requests("c1").count == 1 && model.requests("c2").count == 1 }
-        var table = BuiltinRoutes.table
-        table.routes.removeAll { $0.from == "task.rewrite.notice" }
+        var table = BuiltinRoutes.testTable
+        table.routes.removeAll { $0.from == "task.writer.notice" }
         let hub = rig.rig.hub
         pool.beforeNoticeEmit = { await hub.install(table) }
         let result = await pool.perform(toolCall("dispatch_task", ["task_id": "c1", "notice": "再改改"]), by: sender)
         #expect(!result.ok)
         #expect(pool.delegations.noticesInTransit["c1"] == nil && pool.delegations.peerNoticesInTransit["c1"] == nil)
-        await hub.install(BuiltinRoutes.table)
+        await hub.install(BuiltinRoutes.testTable)
         pool.stopFromCard(taskID: "t1")
         try await rig.until { rig.column("t1") == .stopped }
     }
 
     /// 交给 hub 之前把这几条路由抽掉,之后 (`restored`) 装回去
     private func swap(_ rig: DispatchRig, on type: String, restored: Bool, drop: @escaping @Sendable (Route) -> Bool) {
-        var table = BuiltinRoutes.table
+        var table = BuiltinRoutes.testTable
         table.routes.removeAll(where: drop)
         let hub = rig.rig.hub
         rig.rig.pool.routeProbe = { emitted, sent in
             guard emitted == type, !sent || restored else { return }
-            await hub.install(sent ? BuiltinRoutes.table : table)
+            await hub.install(sent ? BuiltinRoutes.testTable : table)
         }
     }
 
@@ -55,7 +55,7 @@ struct AgentDispatchTransitTests {
         let model = TaskScriptModel()
         model.script("t1", [send("甲"), say("收口")])
         let rig = try await DispatchRig.make(model)
-        swap(rig, on: "task.rewrite", restored: restored) { $0.from == "task.rewrite" }
+        swap(rig, on: "task.writer", restored: restored) { $0.from == "task.writer" }
         await rig.dispatch("t1")
         try await rig.done("t1")
         #expect(model.results("t1").last?.ok == false, "\(model.results("t1"))")
@@ -69,8 +69,8 @@ struct AgentDispatchTransitTests {
         model.script("t1", [send("甲"), say("等它"), say("收口")])
         model.script("c1", [say("下级的结论")])
         let rig = try await DispatchRig.make(model)
-        swap(rig, on: "task.completed", restored: true) { $0.from == "task.completed" && $0.to == "rewrite" }
-        await rig.dispatch("t1", kind: "rewrite")
+        swap(rig, on: "task.completed", restored: true) { $0.from == "task.completed" && $0.to == "writer" }
+        await rig.dispatch("t1", kind: "writer")
         try await rig.done("t1")
         #expect(model.requests("t1").contains { "\($0.items)".contains("下级的结论") })
     }
@@ -84,7 +84,7 @@ struct AgentDispatchTransitTests {
         let pool = rig.rig.pool
         await rig.dispatch("t1")
         try await rig.until { model.requests("t1").count == 2 && model.requests("c1").count == 1 }
-        swap(rig, on: "task.rewrite.stop", restored: true) { $0.from == "task.rewrite.stop" }
+        swap(rig, on: "task.writer.stop", restored: true) { $0.from == "task.writer.stop" }
         let result = await pool.perform(toolCall("stop_task", ["task_id": "c1"]), by: "t1")
         #expect(!result.ok, "\(result.detail)")
         #expect(pool.delegations.marks["c1"]?.stoppedByParent != true && rig.column("c1") == .running)
@@ -100,15 +100,15 @@ struct AgentDispatchTransitTests {
                                                     say("好")], holding: [2, 3])
         let worker = WorkerAgentPoolTests.Model([say("不该到")], holding: [1])
         let rig = await MainAgentNodeTests().makeRig(main: mainModel, worker: worker)
-        var table = BuiltinRoutes.table
+        var table = BuiltinRoutes.testTable
         table.routes.removeAll { $0.from == "task.desktop" }
         await rig.hub.install(table)
         await MainAgentNodeTests().type(rig.hub, "做两件")
         try await rig.until { mainModel.requests.count == 2 }
-        await rig.hub.install(BuiltinRoutes.table)
+        await rig.hub.install(BuiltinRoutes.testTable)
         mainModel.release(2)
         try await rig.until { mainModel.requests.count == 3 }
-        table = BuiltinRoutes.table
+        table = BuiltinRoutes.testTable
         table.routes.removeAll { $0.from == "task.desktop.stop" }
         await rig.hub.install(table)
         mainModel.release(3)

@@ -30,7 +30,7 @@ struct ApprovalWiringTests {
         let permissions = PermissionState()
         let book = permissions.conversations
         let model = TaskScriptModel()
-        model.script("t1", [DispatchRig.send("rewrite", "子任务"), DispatchRig.say("收口")])
+        model.script("t1", [DispatchRig.send("writer", "子任务"), DispatchRig.say("收口")])
         model.script("c1", [DispatchRig.say("好")], holding: [1])
         let rig = try await DispatchRig.make(model, permissions: permissions)
         let parents = book.current

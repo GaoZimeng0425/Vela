@@ -41,6 +41,8 @@ public final class WorkerAgentRunner: WorkerRunning {
     public var stepNotes: (@MainActor @Sendable (_ taskID: String) async -> [String])?
     /// 步边界上对一遍的插件清单,变了才追加。给 nil = 还不知道有哪些
     public var pluginRoster: (@MainActor @Sendable () async -> PluginRosterNote?)?
+    /// 别的身份有谁(ADR-0064 决定 11),开工时取一次;拿得到派活工具的才写进系统提示词
+    public var identities: (@MainActor @Sendable () -> [(id: String, summary: String)])?
     /// 后台命令的登记处(ADR-0039):每次运行新建一份(run_script 放后台的命令记在这里),运行结束全部终止;
     /// 不给 = 这次运行的 run_script 放不了后台
     private let backgroundScripts: (@Sendable () -> any BackgroundScripting)?
@@ -206,6 +208,8 @@ public final class WorkerAgentRunner: WorkerRunning {
         // 引用的 skill 这时现读,接在系统提示词后面(ADR-0016 第 3 条);两段分开记,变了只追加那一段(ADR-0026 第 22 节)
         let skills = profile.skillNames.isEmpty ? "" : await skillText(profile.skillNames)
         let prompt = WorkerPrompts.fitting(profile.systemPrompt, toolNames: tools.specs.map(\.name))
+        let dispatches = tools.specs.contains { $0.name == MainAgentToolName.dispatchTask }
+        let roster = dispatches ? identities.map { AgentRoster.text($0()) } ?? "" : ""
         let approver = approvals.approver(for: task.taskID, onPending: { progress(.approvalPending) },
                                           onSettled: { _ in progress(.approvalSettled) })
         let chain = agentExecutorChain(
@@ -217,7 +221,8 @@ public final class WorkerAgentRunner: WorkerRunning {
             model: model, tools: chain,
             sensors: watching,
             systemParts: [SystemPromptPart(name: AgentLoop.systemPromptPartName, text: prompt),
-                          SystemPromptPart(name: "引用的 skill", text: skills)],
+                          SystemPromptPart(name: "引用的 skill", text: skills),
+                          SystemPromptPart(name: "身份清单", text: roster)],
             maxSteps: maxSteps, inbox: inbox,
             compactor: compactor, modelName: modelName, checkpointPolicy: sessions.checkpointPolicy,
             images: sessions.images, events: events, persistedText: sessions.redacted)

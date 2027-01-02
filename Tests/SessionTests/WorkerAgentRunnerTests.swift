@@ -224,14 +224,27 @@ struct WorkerAgentRunnerTests {
     func rewriteProfile() async {
         let model = ControlledModel([ControlledModel.call("type_text", ["text": "新文字"]), ControlledModel.say("已改写选中的文字")])
         let tools = FakeWorkerTools()
-        let rewriteTask = WorkerTask(taskID: "t-2", kind: "rewrite", instruction: "改得正式些", triggerSeq: 1, rootSeq: 1)
-        let result = await runner(model, tools: tools, profile: .rewrite).run(rewriteTask) { _ in }
+        let rewriteTask = WorkerTask(taskID: "t-2", kind: "writer", instruction: "改得正式些", triggerSeq: 1, rootSeq: 1)
+        let result = await runner(model, tools: tools, profile: .writer).run(rewriteTask) { _ in }
         #expect(result.outcome == .completed(conclusion: "已改写选中的文字"))
         #expect(model.requests.allSatisfy { $0.tools.map(\.name) == ["type_text"] })
         #expect(model.requests.allSatisfy { request in
             !request.items.contains { if case .observation = $0 { true } else { false } }
         })
-        #expect(model.requests[0].system == AgentProfile.rewrite.systemPrompt)
+        #expect(model.requests[0].system == AgentProfile.writer.systemPrompt)
+    }
+
+    @Test("拿得到派活工具的,系统提示词里有身份清单,第一行是主 Agent;拿不到的没有")
+    func identityRoster() async {
+        for (names, listed) in [(["dispatch_task"], true), (["click"], false)] {
+            let model = ControlledModel([ControlledModel.say("好了")])
+            let runner = runner(model, tools: FakeWorkerTools(names: names))
+            runner.identities = { [(id: "writer", summary: "改写文字")] }
+            _ = await runner.run(task) { _ in }
+            let system = model.requests[0].system
+            #expect(system.contains("- main:主 Agent") == listed)
+            #expect(system.contains("- writer:改写文字") == listed)
+        }
     }
 
     @Test("停止路径也清掉「等过时限」的记号,不留给同号的下一次")

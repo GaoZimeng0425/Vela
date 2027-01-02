@@ -7,7 +7,7 @@ import Session
 enum ExternalFolder {
     static let key = "folder"
     static let description = "在哪个目录里干(绝对路径或 ~ 开头):派给 \(kinds.joined(separator: "、")) 时必填,别的不填"
-    private static let kinds = AgentProfile.builtinWorkers.filter { $0.external != nil }.map(\.id)
+    private static let kinds = AgentProfile.externalWorkers.map(\.id)
 
     struct Problem: Error { let message: String }
 
@@ -30,7 +30,7 @@ enum ExternalAgentRoutes {
     static func completing(_ table: RouteTable) -> RouteTable {
         let main = TaskRouteRules.mainNodeID
         guard let mainNode = table.nodes[main] else { return table }
-        let missing = AgentProfile.builtinWorkers.filter { $0.external != nil }.map(\.id).filter { id in
+        let missing = AgentProfile.externalWorkers.map(\.id).filter { id in
             table.nodes[id] == nil && !table.routes.contains { $0.to == id || $0.from.hasPrefix("task.\(id)") }
         }
         let added = BuiltinRoutes.taskTable(workers: missing)

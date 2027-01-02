@@ -31,14 +31,14 @@ struct AgentConfigStore: Sendable {
 
     func agentFileURL(id: String) -> URL { agentsDirectory.appendingPathComponent("\(id).json") }
 
-    /// 新建一个 agent 时名字能不能用:已有同名的(内建的,或目录里已有它的文件)都不行。`existing` 是 `agentFileIDs()` 读到的
+    /// 新建一个 agent 时名字能不能用:已有同名的(代码里的,或目录里已有它的文件)都不行。`existing` 是 `agentFileIDs()` 读到的
     func newAgentProblems(id: String, existing: Set<String>) -> [String] {
-        let builtin = id == AgentProfile.mainID || AgentProfile.builtinWorkers.contains { $0.id == id }
+        let builtin = id == AgentProfile.mainID || AgentProfile.externalWorkers.contains { $0.id == id }
         return builtin || existing.contains(id) ? ["已经有「\(id)」这个 agent 了"] : []
     }
 
     /// 写一个 agent 的配置文件:先按加载时那一套查一遍,有问题不写;过了原子写(`ConfigFile.save`)。
-    /// 没有一项与内建不同的不写文件:读出来与内建一样,留着文件只会让清单说它「改过内建的」——已有的那一份移进废纸篓
+    /// 主 Agent、外部 agent 没有一项与代码里不同的不写文件,已有的那一份移进废纸篓(别的身份的空白草稿过不了检查)
     func saveAgent(id: String, draft: AgentProfileFile.Draft) throws(ConfigFileSaveError) {
         if draft.isBlank, AgentProfileStore.fileProblems(id: id, draft: draft).isEmpty {
             if agentFileIDs().contains(id) { try deleteAgentFile(id: id) }
@@ -48,7 +48,7 @@ struct AgentConfigStore: Sendable {
                             problems: { AgentProfileStore.fileProblems(id: id, in: $0) })
     }
 
-    /// 删掉一个 agent 的配置文件:覆盖内建的回到内建的,自定义的就没有了
+    /// 删掉一个 agent 的配置文件:主 Agent、外部 agent 回到代码里那份,别的身份就没有了
     func deleteAgentFile(id: String) throws(ConfigFileSaveError) {
         try discard(agentFileURL(id: id), missing: "没有找到 \(id).json")
     }

@@ -25,7 +25,7 @@ func quiesce(_ pool: WorkerAgentPool, _ store: EventStore, requests: () -> Int, 
 @MainActor
 private func leftover(_ pool: WorkerAgentPool, _ store: EventStore) -> String {
     let tree = pool.delegations
-    let pending = BuiltinRoutes.workerKinds.flatMap { (try? store.deliveries(for: $0, states: [.pending])) ?? [] }.map(\.seq)
+    let pending = BuiltinRoutes.testKinds.flatMap { (try? store.deliveries(for: $0, states: [.pending])) ?? [] }.map(\.seq)
     let parts: [(String, [String])] = [
         ("在跑", Array(pool.running.keys)), ("排队", pool.waiting.map(\.task.taskID)), ("在等", Array(pool.suspended.keys)),
         ("在重开", Array(pool.reviving.keys)), ("派活没送到", Array(tree.unarrived)), ("捎话在路上", Array(tree.noticesInTransit.keys)),

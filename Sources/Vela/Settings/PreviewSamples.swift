@@ -108,7 +108,7 @@ final class PreviewSamples: ObservableObject {
         awaitingTask,
         .init(taskID: "preview-spawned", kind: "desktop", instruction: "查三家竞品的定价", stage: .running, worker: "desktop",
               dispatchedBy: "preview-running"),
-        .init(taskID: "preview-completed", kind: "rewrite", instruction: "把选中的那段话改写得更正式一点", stage: .completed,
+        .init(taskID: "preview-completed", kind: "desktop", instruction: "把选中的那段话改写得更正式一点", stage: .completed,
               conclusion: "改好了,已经替换了原文。"),
         .init(taskID: "preview-failed", kind: "desktop", instruction: "看看官网通不通", stage: .failed, failure: "连不上网"),
     ]

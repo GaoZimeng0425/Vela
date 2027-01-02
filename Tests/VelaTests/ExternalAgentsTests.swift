@@ -52,7 +52,7 @@ struct ExternalAgentsTests {
 
     @Test("用户自己的 routes.json 早于外部 agent:没提到的补上,能派;提了的照用户写的")
     func completesUserTable() {
-        let old = BuiltinRoutes.defaultTable(workers: ["desktop", "rewrite"])
+        let old = BuiltinRoutes.defaultTable(workers: ["desktop"])
         let table = ExternalAgentRoutes.completing(old)
         #expect(BuiltinRoutes.taskRules.dispatchableKinds(in: table) == BuiltinRoutes.workerKinds)
         #expect(!RouteValidator.validate(table, rules: BuiltinRoutes.taskRules.all).contains { $0.severity == .error })

@@ -73,6 +73,17 @@ struct RouteSyncTests {
         #expect(errors(table, kinds: builtin, dormant: ["notes"]).isEmpty)
     }
 
+    @Test("agents 目录列不出来:一条路由也不摘")
+    func unlistableDirectory() throws {
+        routeSync.run(kinds: builtin + ["notes"])
+        let table = try read()
+        let agents = home.appendingPathComponent("agents")
+        try FileManager.default.removeItem(at: agents)
+        try Data().write(to: agents)
+        routeSync.run(kinds: AgentProfileStore.load(from: agents).profiles.map(\.id))
+        #expect(try read() == table)
+    }
+
     @Test("设置页:补齐缺的、清掉不认得的")
     func settingsButtons() throws {
         let rules = BuiltinRoutes.routeRules(for: .empty, workers: builtin)
@@ -80,7 +91,7 @@ struct RouteSyncTests {
         #expect(RouteEdits.filled(nil, rules: rules) == factory)
         let bare = RouteEdits.filled(BuiltinRoutes.taskTable(workers: ["desktop"]), rules: rules)
         #expect(errors(bare, kinds: builtin).isEmpty)
-        #expect(bare.targets(forType: "task.rewrite", source: "main").contains("rewrite"))
+        #expect(bare.targets(forType: "task.opencode", source: "main").contains("opencode"))
         let stale = RouteEdits.adding(["gone"], to: factory)
         #expect(!errors(stale, kinds: builtin).isEmpty)
         #expect(RouteEdits.cleaned(stale, rules: rules) == factory)

@@ -17,7 +17,7 @@ struct WorkerPassThroughTests {
 
     /// 默认表加直通:webhook.ci → 给定的干活 Agent(各自声明收它、产出自己的 task.<kind>)
     static func table(to kinds: [String]) -> RouteTable {
-        let base = BuiltinRoutes.table
+        let base = BuiltinRoutes.testTable
         var nodes = base.nodes
         for kind in kinds {
             let declared = nodes[kind]!
@@ -62,11 +62,11 @@ struct WorkerPassThroughTests {
     @Test("一条入口直通两种干活 Agent:两张卡、各自结果")
     func twoWorkers() async throws {
         let model = Model([WorkerAgentPoolTests.say("甲"), WorkerAgentPoolTests.say("乙")])
-        let rig = await pool.makeRig(model, routes: Self.table(to: ["desktop", "rewrite"]))
+        let rig = await pool.makeRig(model, routes: Self.table(to: ["desktop", "writer"]))
         let entry = try #require(await rig.hub.submit(Self.entry(), from: TriggerConfig.webhookEntry).recorded)
-        let ids = ["ev-\(entry.seq)-desktop", "ev-\(entry.seq)-rewrite"]
+        let ids = ["ev-\(entry.seq)-desktop", "ev-\(entry.seq)-writer"]
         try await rig.until { ids.allSatisfy { column(rig, $0) == .completed } }
-        #expect(ids.map { rig.board.card(taskID: $0)?.kind } == ["desktop", "rewrite"])
+        #expect(ids.map { rig.board.card(taskID: $0)?.kind } == ["desktop", "writer"])
         #expect(Set(ids.compactMap { rig.board.card(taskID: $0)?.conclusion }) == ["甲", "乙"])
     }
 
@@ -74,11 +74,11 @@ struct WorkerPassThroughTests {
     func twoWorkersRestart() async throws {
         let url = TestTempRoot.url.appendingPathComponent("vela-pass-\(UUID().uuidString).sqlite")
         defer { try? FileManager.default.removeItem(at: url) }
-        let routes = Self.table(to: ["desktop", "rewrite"])
+        let routes = Self.table(to: ["desktop", "writer"])
         let model = Model([WorkerAgentPoolTests.say("不会到")], holding: [1, 2])
         let rig = await pool.makeRig(model, routes: routes, store: try EventStore(url: url))
         let entry = try #require(await rig.hub.submit(Self.entry(), from: TriggerConfig.webhookEntry).recorded)
-        let ids = ["ev-\(entry.seq)-desktop", "ev-\(entry.seq)-rewrite"]
+        let ids = ["ev-\(entry.seq)-desktop", "ev-\(entry.seq)-writer"]
         // 两种干活 Agent 都动键鼠,全机同一时刻只跑一件:一件在跑(问到模型)、另一件排队
         try await rig.until { model.requests.count == 1 && ids.allSatisfy { column(rig, $0) != nil } }
         // 「重启」:同一个日志库重新打开,看板从头接上

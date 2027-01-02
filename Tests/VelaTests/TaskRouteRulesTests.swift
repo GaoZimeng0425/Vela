@@ -52,7 +52,7 @@ struct TaskRouteRulesTests {
 
     @Test("能派的类型:app 认得的干活 Agent 里逐字声明 task.<自己的 id> 的;看板吃 task.* 不算,保留后缀不算")
     func dispatchableKinds() {
-        #expect(rules.dispatchableKinds(in: BuiltinRoutes.table) == ["claude-code", "desktop", "opencode", "rewrite"])
+        #expect(rules.dispatchableKinds(in: BuiltinRoutes.table) == ["claude-code", "desktop", "opencode"])
         let withResearch = table { table in
             table.nodes["research"] = NodeDeclaration(consumes: TaskRouteRules.taskTypes(of: "research"))
             table.nodes["progress"] = NodeDeclaration(consumes: ["task.progress"])

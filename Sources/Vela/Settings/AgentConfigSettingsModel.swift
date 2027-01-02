@@ -37,7 +37,7 @@ final class AgentConfigSettingsModel: ObservableObject {
         self.reload = reload
         self.mcp = MCPConfigLoad(config: .empty, origin: .none, problems: [])
         self.hooks = HookConfigLoad(config: .empty, origin: .none, problems: [], generation: 0)
-        agents = AgentProfileStore.Loaded(profiles: [], problems: [], added: [], overridden: [])
+        agents = AgentProfileStore.Loaded(profiles: [], problems: [], added: [])
         skills = SkillLibrary.Loaded()
     }
 

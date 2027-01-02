@@ -43,7 +43,7 @@ struct PluginRoutesTests {
             #expect(table.declares(node: "plugin", produces: type) == true)
         }
         #expect(table.targets(forType: "outcome.completed.slack.reply", source: "plugin").isEmpty)
-        for agent in ["main", "desktop", "rewrite"] {
+        for agent in ["main", "desktop", "opencode"] {
             #expect(table.declares(node: agent, produces: "action.slack.reply") == true)
         }
     }
@@ -79,11 +79,11 @@ struct PluginRoutesTests {
     @Test("用户表里没有的干活 Agent 不补路由")
     func onlyKnownWorkers() {
         var table = Self.withoutPlugins
-        table.nodes["rewrite"] = nil
-        table.routes.removeAll { $0.to == "rewrite" }
+        table.nodes["opencode"] = nil
+        table.routes.removeAll { $0.to == "opencode" }
         let completed = PluginRoutes.completing(table)
-        #expect(!completed.routes.contains { $0.to == "rewrite" })
-        #expect(completed.targets(forType: "outcome.failed.a.b", source: "plugin") == ["main"] + BuiltinRoutes.workerKinds.filter { $0 != "rewrite" })
+        #expect(!completed.routes.contains { $0.to == "opencode" })
+        #expect(completed.targets(forType: "outcome.failed.a.b", source: "plugin") == ["main"] + BuiltinRoutes.workerKinds.filter { $0 != "opencode" })
     }
 
     @Test("插件直通给干活 Agent 与 Webhook 直通同一套规则;节点名 plugin 不许拿来当 agent")

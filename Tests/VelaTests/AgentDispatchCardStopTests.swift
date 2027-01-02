@@ -30,7 +30,7 @@ private final class ChatterModel: LanguageModel, @unchecked Sendable {
         var calls: [ToolCall] = []
         if depth < 3, results == 0 {
             calls = ["a", "b"].map { side in
-                ToolCall(id: side, name: "dispatch_task", args: ["kind": "rewrite", "instruction": "\(instruction)\(side)"
+                ToolCall(id: side, name: "dispatch_task", args: ["kind": "writer", "instruction": "\(instruction)\(side)"
                         .replacingOccurrences(of: "L\(depth)", with: "L\(depth + 1)")])
             }
         } else if depth > 0, results <= (depth < 3 ? 2 : 0) {
@@ -58,7 +58,7 @@ private final class ChatterModel: LanguageModel, @unchecked Sendable {
 struct AgentDispatchCardStopTests {
     private func say(_ text: String) -> AgentCore.AssistantMessage { DispatchRig.say(text) }
 
-    private func send(_ instruction: String) -> AgentCore.AssistantMessage { DispatchRig.send("rewrite", instruction) }
+    private func send(_ instruction: String) -> AgentCore.AssistantMessage { DispatchRig.send("writer", instruction) }
 
     private func notice(_ target: String) -> AgentCore.AssistantMessage {
         DispatchRig.call("dispatch_task", ["task_id": target, "notice": "再改改"])
@@ -128,7 +128,7 @@ struct AgentDispatchCardStopTests {
             pool.stopFromCard(taskID: "t1")
         }
         model.onRequest = { Task { @MainActor in click() } }
-        await rig.hub.receive(SourceEvent(id: "d", type: "task.rewrite", subject: "t1",
+        await rig.hub.receive(SourceEvent(id: "d", type: "task.writer", subject: "t1",
                                           body: .object(["instruction": .string("L0")])), from: "main")
         try await rig.until { rig.board.card(taskID: "t1")?.column.isFinished == true }
         // 整棵已经静下来、还没数到那一次:现在点
@@ -210,11 +210,11 @@ struct AgentDispatchCardStopTests {
         try await rig.until { model.requests("c1").count == 1 && model.requests("t1").count >= 2 }
         switch order {
         case .noticeFromRootInTransit:
-            await rig.rig.hub.disconnect("rewrite")
+            await rig.rig.hub.disconnect("writer")
             model.release("t1", 2)
             try await rig.until { model.requests("t1").count == 3 }
             pool.stopFromCard(taskID: "t1")
-            await rig.rig.hub.connect(WorkerAgentNode(id: "rewrite", pool: pool))
+            await rig.rig.hub.connect(WorkerAgentNode(id: "writer", pool: pool))
         case .childResuming:
             try await rig.until { latch.arrived }
             pool.stopFromCard(taskID: "t1")
@@ -246,7 +246,7 @@ struct AgentDispatchCardStopTests {
         let model = TaskScriptModel()
         model.script("t1", [say("不该到")], holding: [1])
         let rig = try await DispatchRig.make(model)
-        await rig.rig.hub.receive(SourceEvent(id: "d", type: "task.rewrite", subject: "t1",
+        await rig.rig.hub.receive(SourceEvent(id: "d", type: "task.writer", subject: "t1",
                                               body: .object(["instruction": .string("甲"), "by": .string("t1")])), from: "main")
         try await rig.until { model.requests("t1").count == 1 }
         #expect(rig.rig.board.spawnedByParent() == ["t1": ["t1"]])
@@ -266,14 +266,14 @@ struct AgentDispatchCardStopTests {
         try await rig.done("c1")
         // c2 的派活也送到了才断开:断得早了它根本开不了工
         try await rig.until { model.requests("c2").count == 1 }
-        await rig.rig.hub.disconnect("rewrite")
+        await rig.rig.hub.disconnect("writer")
         model.release("c2", 1)
         try await rig.done("c2")
         try await rig.done("t1")
         await pool.drainEmits()
         #expect(pool.outstanding("t1") == 0)
         pool.stopFromCard(taskID: "t1")
-        await rig.rig.hub.connect(WorkerAgentNode(id: "rewrite", pool: pool))
+        await rig.rig.hub.connect(WorkerAgentNode(id: "writer", pool: pool))
         try await rig.until { !rig.events("task.undelivered").isEmpty }
         try await settle(rig)
         #expect(model.requests("c1").count == 1 && rig.rig.board.card(taskID: "c1")?.round == 1)

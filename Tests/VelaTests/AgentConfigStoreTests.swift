@@ -46,23 +46,18 @@ struct AgentConfigStoreTests {
 
     // MARK: - agent 的配置文件
 
-    @Test("文件的文本读回来是同一份改动;只留与内建不同的字段——给内建的加一个 MCP server,文件里就只有它")
+    @Test("文件的文本读回来是同一份改动;用户身份写完整定义,主 Agent 只写与代码里不同的")
     func agentFileText() throws {
-        let withMCP = AgentProfileFile.Draft(summary: AgentProfile.desktop.summary, systemPrompt: AgentProfile.desktop.systemPrompt,
-                                             tools: nil, skills: [], mcp: ["pulse"], observesScreen: true, usesScreen: true,
-                                             maxConcurrent: 1, base: AgentProfile.desktop)
-        #expect(withMCP == AgentProfileFile.Draft(mcp: ["pulse"]))
-        #expect(AgentProfileStore.fileProblems(id: "desktop", draft: withMCP).isEmpty)
-
-        // 没有内建的:说明与系统提示词必写,与默认值不同的才写
-        let fresh = AgentProfileFile.Draft(summary: "管 Git 仓库", systemPrompt: "你是……", tools: .only(["run_script"]),
+        // 用户的身份:每个字段都写
+        let fresh = AgentProfileFile.Draft(form: "管 Git 仓库", systemPrompt: "你是……", tools: .only(["run_script"]),
                                            skills: ["unslop"], mcp: [], observesScreen: false, usesScreen: false,
                                            maxConcurrent: 1, base: nil)
         #expect(fresh == AgentProfileFile.Draft(summary: "管 Git 仓库", systemPrompt: "你是……", tools: .only(["run_script"]),
-                                                skills: ["unslop"], observesScreen: false, usesScreen: false))
+                                                skills: ["unslop"], mcp: [], plugins: [], observesScreen: false, usesScreen: false,
+                                                maxConcurrent: 1))
 
         // 主 Agent 一次只跑一轮:maxConcurrent 永远不写;与内建一样的、文字留空的也不写
-        let main = AgentProfileFile.Draft(summary: AgentProfile.main.summary, systemPrompt: "", tools: .all, skills: [],
+        let main = AgentProfileFile.Draft(form: AgentProfile.main.summary, systemPrompt: "", tools: .all, skills: [],
                                           mcp: ["pulse"], observesScreen: .onDemand, usesScreen: false, maxConcurrent: 4, base: AgentProfile.main)
         #expect(main == AgentProfileFile.Draft(tools: .all, mcp: ["pulse"]))
 
@@ -70,7 +65,7 @@ struct AgentConfigStoreTests {
         let data = try AgentProfileFile.fileData(fresh)
         #expect(AgentProfileFile.parse(data) == .success(fresh))
         let written = String(decoding: data, as: UTF8.self)
-        #expect(written.contains("\"run_script\"") && !written.contains("\"maxConcurrent\"") && !written.contains("\"mcp\""))
+        #expect(written.contains("\"run_script\"") && written.contains("\"maxConcurrent\"") && written.contains("\"mcp\""))
         let all = String(decoding: try AgentProfileFile.fileData(AgentProfileFile.Draft(tools: .all)), as: UTF8.self)
         #expect(all.contains("\"tools\" : \"all\""))
         // 什么都没改:一个空对象(读回来一个字段都没有,文本里没有任何键)
@@ -111,17 +106,17 @@ struct AgentConfigStoreTests {
         #expect(profile.toolNames == ["run_script"] && loaded.added == ["git"])
     }
 
-    @Test("内建的改一项:文件里只有那一项;加载出来的内建带着这一项,其余照旧")
-    func overridingBuiltinWritesOnlyTheChange() throws {
+    @Test("主 Agent 改一项:文件里只有那一项;加载出来带着这一项,其余照旧")
+    func overridingMainWritesOnlyTheChange() throws {
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = makeStore(dir, trash: Trash(bin: dir.appendingPathComponent("bin")))
 
-        let change = AgentProfileFile.Draft(summary: AgentProfile.desktop.summary, systemPrompt: AgentProfile.desktop.systemPrompt,
-                                            tools: nil, skills: ["unslop"], mcp: ["pulse"], observesScreen: true, usesScreen: true,
-                                            maxConcurrent: 1, base: AgentProfile.desktop)
-        try store.saveAgent(id: "desktop", draft: change)
-        #expect(try text(store.agentFileURL(id: "desktop")) == """
+        let change = AgentProfileFile.Draft(form: AgentProfile.main.summary, systemPrompt: AgentProfile.main.systemPrompt,
+                                            tools: nil, skills: ["unslop"], mcp: ["pulse"], observesScreen: .onDemand, usesScreen: false,
+                                            maxConcurrent: 1, base: AgentProfile.main)
+        try store.saveAgent(id: "main", draft: change)
+        #expect(try text(store.agentFileURL(id: "main")) == """
         {
           "mcp" : [
             "pulse"
@@ -131,73 +126,57 @@ struct AgentConfigStoreTests {
           ]
         }
         """)
-        // 显式选了「全部执行工具」就写进去:内建以后收窄了工具,它照旧全有
-        var pinned = change
-        pinned.tools = .all
-        #expect(AgentProfileStore.fileProblems(id: "desktop", draft: pinned).isEmpty)
-        #expect(String(decoding: try AgentProfileFile.fileData(pinned), as: UTF8.self).contains(#""tools" : "all""#))
-
         let loaded = AgentProfileStore.load(from: store.agentsDirectory)
-        let desktop = try #require(loaded.profiles.first { $0.id == "desktop" })
-        #expect(desktop.systemPrompt == AgentProfile.desktop.systemPrompt)
-        #expect(desktop.mcpServers == ["pulse"] && desktop.skillNames == ["unslop"] && desktop.toolNames == nil)
-        #expect(loaded.overridden == ["desktop"] && loaded.problems.isEmpty)
+        #expect(loaded.main.systemPrompt == AgentProfile.main.systemPrompt && loaded.main.toolNames == nil)
+        #expect(loaded.main.mcpServers == ["pulse"] && loaded.main.skillNames == ["unslop"] && loaded.problems.isEmpty)
     }
 
-    @Test("表单来回:加载出来的配置填进表单,存回去的还是文件里那几项;工具的三种选法、选了的按清单的顺序")
+    @Test("表单来回:加载出来的身份填进表单,存回去的是完整定义;选了的按清单的顺序")
     func formRoundTrip() throws {
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = makeStore(dir, trash: Trash(bin: dir.appendingPathComponent("bin")))
-        try store.saveAgent(id: "desktop", draft: AgentProfileFile.Draft(skills: ["unslop"], mcp: ["pulse"]))
-        let loaded = AgentProfileStore.load(from: store.agentsDirectory)
-        let desktop = try #require(loaded.profiles.first { $0.id == "desktop" })
+        var written = AgentProfileFile.Draft(complete: AgentProfile.desktop)
+        written.skills = ["unslop"]
+        written.mcp = ["pulse"]
+        try store.saveAgent(id: "desktop", draft: written)
+        let desktop = try #require(AgentProfileStore.load(from: store.agentsDirectory).profiles.first { $0.id == "desktop" })
 
-        var form = AgentProfileDraft(id: "desktop", profile: desktop, base: AgentProfile.desktop)
-        #expect(form.tools == .inherit && form.skills == ["unslop"] && form.servers == ["pulse"])
+        var form = AgentProfileDraft(id: "desktop", profile: desktop, base: nil)
+        #expect(form.tools == .all && form.skills == ["unslop"] && form.servers == ["pulse"])
         #expect(form.observesScreen == .everyStep && form.usesScreen && form.maxConcurrent == "1")
-        let again = form.delta(skillCatalog: ["unslop"], serverCatalog: ["pulse", "files"], base: AgentProfile.desktop)
-        #expect(again == AgentProfileFile.Draft(skills: ["unslop"], mcp: ["pulse"]))
-        #expect(AgentProfileStore.fileProblems(id: "desktop", draft: again).isEmpty)
+        #expect(form.fileDraft(skillCatalog: ["unslop"], serverCatalog: ["pulse", "files"], base: nil) == written)
 
-        // 显式选「全部执行工具」写 all;只留这几个写工具名;选了的按清单的顺序排
-        form.tools = .all
-        form.servers = ["files", "pulse"]
-        #expect(form.delta(skillCatalog: ["unslop"], serverCatalog: ["pulse", "files"], base: AgentProfile.desktop)
-            == AgentProfileFile.Draft(tools: .all, skills: ["unslop"], mcp: ["pulse", "files"]))
         form.tools = .only
         form.toolNames = "  run_script \n\nmcp__pulse__*  "
-        form.servers = ["ghost"]
-        let only = form.delta(skillCatalog: ["unslop"], serverCatalog: ["pulse", "files"], base: AgentProfile.desktop)
-        #expect(only.tools == .only(["mcp__pulse__*", "run_script"]) && only.mcp == ["ghost"] && only.skills == ["unslop"])
+        form.servers = ["ghost", "files"]
+        let only = form.fileDraft(skillCatalog: ["unslop"], serverCatalog: ["pulse", "files"], base: nil)
+        #expect(only.tools == .only(["mcp__pulse__*", "run_script"]) && only.mcp == ["files", "ghost"])
+        #expect(only.summary == desktop.summary && only.systemPrompt == desktop.systemPrompt)
 
-        // 自定义的没有「沿用内建」:文件里没写工具的,表单里是全部执行工具;没选的 skill、server 不写
-        try store.saveAgent(id: "git", draft: AgentProfileFile.Draft(summary: "管 Git 仓库", systemPrompt: "你是……"))
-        let git = try #require(AgentProfileStore.load(from: store.agentsDirectory).profiles.first { $0.id == "git" })
-        let custom = AgentProfileDraft(id: "git", profile: git, base: nil)
-        #expect(custom.tools == .all)
-        #expect(custom.delta(skillCatalog: ["unslop"], serverCatalog: ["pulse"], base: nil)
-            == AgentProfileFile.Draft(summary: "管 Git 仓库", systemPrompt: "你是……", tools: .all))
+        // 主 Agent 的表单:工具没动就是「沿用内建」,不写
+        let main = AgentProfileDraft(id: "main", profile: AgentProfile.main, base: AgentProfile.main)
+        #expect(main.tools == .inherit)
+        #expect(main.fileDraft(skillCatalog: [], serverCatalog: [], base: AgentProfile.main).isBlank)
     }
 
-    @Test("没有一项与内建不同的不写文件:原样打开内建的再保存,目录里还是什么都没有;原先有文件的,那一份移进废纸篓")
+    @Test("主 Agent、外部 agent 没有一项与代码里不同的不写文件;原先有文件的,那一份移进废纸篓")
     func savingNoChangeLeavesNoFile() throws {
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
         let trash = Trash(bin: dir.appendingPathComponent("bin"))
         let store = makeStore(dir, trash: trash)
 
-        try store.saveAgent(id: "desktop", draft: AgentProfileFile.Draft())
+        try store.saveAgent(id: "claude-code", draft: AgentProfileFile.Draft())
         try store.saveAgent(id: "main", draft: AgentProfileFile.Draft())
         #expect(store.agentFileIDs().isEmpty && trash.paths.isEmpty)
 
-        try store.saveAgent(id: "desktop", draft: AgentProfileFile.Draft(mcp: ["pulse"]))
-        try store.saveAgent(id: "desktop", draft: AgentProfileFile.Draft())
+        try store.saveAgent(id: "claude-code", draft: AgentProfileFile.Draft(summary: "改代码"))
+        try store.saveAgent(id: "claude-code", draft: AgentProfileFile.Draft())
         #expect(store.agentFileIDs().isEmpty)
-        #expect(trash.paths.map(plain) == [plain(store.agentFileURL(id: "desktop").path)])
-        #expect(AgentProfileStore.load(from: store.agentsDirectory).overridden.isEmpty)
+        #expect(trash.paths.map(plain) == [plain(store.agentFileURL(id: "claude-code").path)])
 
-        // 自定义的没有内建可回:清空两项不是「没改动」,照旧拦下,文件不动
+        // 用户的身份没有代码里的可回:清空两项不是「没改动」,照旧拦下,文件不动
         let needed = ["新 agent 要有 summary(一句话说明这种活管什么,主 Agent 据此挑类型)", "新 agent 要有 systemPrompt(整份系统提示词)"]
         try store.saveAgent(id: "git", draft: AgentProfileFile.Draft(summary: "s", systemPrompt: "p"))
         #expect(throws: ConfigFileSaveError.refused(needed)) { try store.saveAgent(id: "git", draft: AgentProfileFile.Draft()) }
@@ -225,7 +204,7 @@ struct AgentConfigStoreTests {
         try RegularFile.write(Data("{\"summary\": \"s\", \"systemPrompt\": \"p\"}".utf8), to: store.agentFileURL(id: "broken"))
         try Data("不是配置".utf8).write(to: store.agentsDirectory.appendingPathComponent("notes.txt"))
         #expect(store.agentFileIDs() == ["broken"])
-        #expect(store.newAgentProblems(id: "desktop", existing: store.agentFileIDs()) == ["已经有「desktop」这个 agent 了"])
+        #expect(store.newAgentProblems(id: "opencode", existing: store.agentFileIDs()) == ["已经有「opencode」这个 agent 了"])
         #expect(store.newAgentProblems(id: "main", existing: []) == ["已经有「main」这个 agent 了"])
         #expect(store.newAgentProblems(id: "broken", existing: store.agentFileIDs()) == ["已经有「broken」这个 agent 了"])
         #expect(store.newAgentProblems(id: "git", existing: store.agentFileIDs()).isEmpty)

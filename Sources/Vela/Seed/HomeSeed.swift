@@ -21,13 +21,12 @@ enum HomeSeed {
     }
 
     /// 出厂内容一变就加一(见 `BuiltinSkills.velaHelpHistory`)
-    static let version = 2
+    static let version = 3
     static let versionFile = "seed-version"
 
     static let steps: [Step] = [
         skill(BuiltinSkills.velaHelpName, document: BuiltinSkills.velaHelpFile, history: BuiltinSkills.velaHelpHistory),
-        routes,
-    ]
+    ] + identitySteps + [routes]
 
     /// `seed-version` 的内容:整轮做完的版本,加上版本没记时各个已经做成的步骤
     private struct Record {

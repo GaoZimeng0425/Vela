@@ -129,11 +129,11 @@ struct DispatchRig {
 
     /// helper 不占屏幕、可以并发,用来排出「派活方还在跑,子任务同时跑」
     static func helper(concurrent: Int) -> AgentProfile {
-        AgentProfile(id: "rewrite", summary: "帮手", systemPrompt: "帮手", observesScreen: false, usesScreen: false,
+        AgentProfile(id: "writer", summary: "帮手", systemPrompt: "帮手", observesScreen: false, usesScreen: false,
                      maxConcurrent: concurrent)
     }
 
-    static func make(_ model: TaskScriptModel, routes: RouteTable = BuiltinRoutes.table, store: EventStore? = nil,
+    static func make(_ model: TaskScriptModel, routes: RouteTable = BuiltinRoutes.testTable, store: EventStore? = nil,
                      boundary: Int? = nil, sessions: AgentSessions? = nil,
                      masker: SecretMasker? = nil,
                      helperConcurrent: Int = 30,

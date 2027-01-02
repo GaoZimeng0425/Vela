@@ -13,7 +13,7 @@ import TestTempRoot
 struct AgentDispatchReviewTests {
     private func say(_ text: String) -> AgentCore.AssistantMessage { DispatchRig.say(text) }
 
-    private func send(_ instruction: String = "子任务") -> AgentCore.AssistantMessage { DispatchRig.send("rewrite", instruction) }
+    private func send(_ instruction: String = "子任务") -> AgentCore.AssistantMessage { DispatchRig.send("writer", instruction) }
 
     private func notice(_ target: String, _ text: String) -> AgentCore.AssistantMessage {
         DispatchRig.call("dispatch_task", ["task_id": target, "notice": text])
@@ -36,7 +36,7 @@ struct AgentDispatchReviewTests {
         }
         await rig.dispatch("t1")
         try await rig.done("t1")
-        #expect(rig.column("t1") == .stopped && rig.events("task.rewrite").isEmpty)
+        #expect(rig.column("t1") == .stopped && rig.events("task.writer").isEmpty)
     }
 
     @Test("停止落在派活事件交出的当口:下级不开工")
@@ -66,7 +66,7 @@ struct AgentDispatchReviewTests {
         model.release("c1", 1)
         try await rig.until { model.requests("t1").count == 3 }
         try await rig.done("c1")
-        await rig.rig.hub.disconnect("rewrite")
+        await rig.rig.hub.disconnect("writer")
         model.release("t1", 3)
         try await rig.until { rig.rig.pool.suspended["t1"] != nil }
         return rig
@@ -77,7 +77,7 @@ struct AgentDispatchReviewTests {
         let model = TaskScriptModel()
         let rig = try await noticeInTransit(model)
         #expect(rig.upstream("t1").isEmpty && rig.rig.pool.outstanding("t1") == 1)
-        await rig.rig.hub.connect(WorkerAgentNode(id: "rewrite", pool: rig.rig.pool))
+        await rig.rig.hub.connect(WorkerAgentNode(id: "writer", pool: rig.rig.pool))
         try await rig.done("t1")
         #expect(model.heard("t1", model.requests("t1").count).contains("第二版") && rig.upstream("t1").count == 1)
     }
@@ -88,7 +88,7 @@ struct AgentDispatchReviewTests {
         let rig = try await noticeInTransit(model)
         rig.rig.pool.stopFromCard(taskID: "t1")
         try await rig.done("t1")
-        await rig.rig.hub.connect(WorkerAgentNode(id: "rewrite", pool: rig.rig.pool))
+        await rig.rig.hub.connect(WorkerAgentNode(id: "writer", pool: rig.rig.pool))
         try await rig.until { !rig.events("task.undelivered").isEmpty }
         await rig.rig.pool.drainEmits()
         #expect(model.requests("c1").count == 1 && rig.rig.board.card(taskID: "c1")?.round == 1)
@@ -123,14 +123,14 @@ struct AgentDispatchReviewTests {
         await rig.dispatch("t1")
         try await rig.done("c1")
         try await rig.until { model.requests("t1").count == 2 }
-        await mainSays(rig, "c1", kind: "rewrite")
+        await mainSays(rig, "c1", kind: "writer")
         try await rig.until { latch.arrived }
         rig.rig.pool.stopFromCard(taskID: "t1")
         latch.open()
         try await rig.done("t1")
         await mainSays(rig, "t1", kind: "desktop")
         try await rig.until { model.requests("t1").count == 3 }
-        await mainSays(rig, "c1", kind: "rewrite")
+        await mainSays(rig, "c1", kind: "writer")
         try await rig.until { rig.rig.board.card(taskID: "c1")?.round == 2 && rig.column("c1") == .completed }
         await rig.rig.pool.drainEmits()
         model.release("t1", 3)
@@ -176,7 +176,7 @@ struct AgentDispatchReviewTests {
             }
             return "c\(issued)"
         }
-        await rig.hub.receive(SourceEvent(id: "d", type: "task.rewrite", subject: "t1",
+        await rig.hub.receive(SourceEvent(id: "d", type: "task.writer", subject: "t1",
                                           body: .object(["instruction": .string("L0")])), from: "main")
         try await rig.until { rig.board.card(taskID: "t1")?.column.isFinished == true }
         let label = "并发 \(concurrent)、第 \(atID) 个号、deferred \(deferred)"
@@ -195,7 +195,7 @@ private struct TreeModel: LanguageModel {
         let depth = Int(instruction.dropFirst().prefix(1)) ?? 0
         let started = request.items.contains { item in if case .toolResult = item { true } else { false } }
         let calls = depth < 3 && !started ? ["a", "b"].map { side in
-            ToolCall(id: side, name: "dispatch_task", args: ["kind": "rewrite", "instruction": "L\(depth + 1)\(side)"])
+            ToolCall(id: side, name: "dispatch_task", args: ["kind": "writer", "instruction": "L\(depth + 1)\(side)"])
         } : []
         return AsyncThrowingStream { continuation in
             let running = Task {

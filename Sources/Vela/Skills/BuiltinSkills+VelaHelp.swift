@@ -73,7 +73,7 @@ extension BuiltinSkills {
     ```json agents/main.json
     {"mcp": ["files"]}
     ```
-    新的干活 Agent 必写 summary(200 字内)与 systemPrompt。还可写 tools(数组或 "all")、skills、mcp、plugins、
+    别的 agents/名字.json 每份是完整定义,没有内建兜底;必写 summary(200 字内)与 systemPrompt。还可写 tools(数组或 "all")、skills、mcp、plugins、
     observesScreen(true、false 或 "onDemand")、usesScreen、maxConcurrent(1–8,main.json 不能写)。
     不碰屏幕的写上 usesScreen: false、observesScreen: false,否则占着屏幕让别的任务排队。它的路由自动增删。
     ```json agents/git.json
@@ -106,17 +106,13 @@ extension BuiltinSkills {
      "main":{"consumes":["input.*","webhook.*","schedule.*","task.completed","task.failed","task.undelivered","task.main.notice"],
      "produces":["task.*"]},
      "desktop":{"consumes":["task.desktop","task.desktop.notice","task.desktop.stop","task.completed","task.failed","task.undelivered"],
-     "produces":["task.*"]},
-     "rewrite":{"consumes":["task.rewrite","task.rewrite.notice","task.rewrite.stop","task.completed","task.failed","task.undelivered"],
      "produces":["task.*"]}},
      "routes":[
      {"from":"input.*","to":"main"},{"from":"webhook.*","to":"main"},{"from":"schedule.*","to":"main"},
      {"from":"task.main.notice","to":"main"},{"from":"task.*","to":"board"},
      {"from":"task.completed","to":"main"},{"from":"task.failed","to":"main"},{"from":"task.undelivered","to":"main"},
      {"from":"task.completed","to":"desktop"},{"from":"task.failed","to":"desktop"},{"from":"task.undelivered","to":"desktop"},
-     {"from":"task.completed","to":"rewrite"},{"from":"task.failed","to":"rewrite"},{"from":"task.undelivered","to":"rewrite"},
-     {"from":"task.desktop","to":"desktop"},{"from":"task.desktop.notice","to":"desktop"},{"from":"task.desktop.stop","to":"desktop"},
-     {"from":"task.rewrite","to":"rewrite"},{"from":"task.rewrite.notice","to":"rewrite"},{"from":"task.rewrite.stop","to":"rewrite"}
+     {"from":"task.desktop","to":"desktop"},{"from":"task.desktop.notice","to":"desktop"},{"from":"task.desktop.stop","to":"desktop"}
     ]}
     ```
 
@@ -137,7 +133,7 @@ extension BuiltinSkills {
     - mcp.json 的 env、headers 也能写 ${变量名},取 Vela 进程的环境变量;从访达启动的应用拿不到终端里 export 的变量。
 
     ## 改了没生效
-    1. 写错或权限不对:triggers.json、mcp.json、hooks.json 沿用上一份;agents/ 里坏的那份不采用(覆盖内建的退回内建,新定义的就没有);坏的 skill 不加载。
+    1. 写错或权限不对:triggers.json、mcp.json、hooks.json 沿用上一份;agents/ 里坏的那份不采用(main 与外部 agent 退回内建,别的就没有);坏的 skill 不加载。
        routes.json 改坏了沿用改坏前的;启动时坏了或缺失,Agent 功能停用(设置「路由表」处理)。原因在对应设置页。
     2. 权限不对:`chmod 600 ~/.vela/mcp.json`(或 triggers.json)。
     3. 查 JSON 写法与多余字段;按上表等下一件任务,或发 `/reload`。
