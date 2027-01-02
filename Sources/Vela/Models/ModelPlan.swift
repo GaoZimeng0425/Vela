@@ -9,6 +9,9 @@ struct ModelTarget: Equatable {
     let key: String
     let model: String
     var maxOutputTokens = ModelPreferences.defaultMaxOutputTokens
+
+    /// Anthropic 格式的接口:有它,主 Agent 的工具才能中途加载(ADR-0026 第 23 节)
+    var messagesURL: URL? { endpoint.messagesURL(model: model) }
 }
 
 /// 按配置与 key 定下每类请求发给谁;`models()` 据此建客户端。全应用只有这里建模型客户端
@@ -114,6 +117,7 @@ struct ModelPlan {
         var config = AppEnvironment.brainConfig(apiKey: target.key, endpoint: target.endpoint, model: target.model,
                                                 maxOutputTokens: target.maxOutputTokens)
         if let effort { config.reasoningEffortSource = { effort } }
+        config.messagesURL = target.messagesURL
         return OpenAICompatibleClient(config: config, transport: transport)
     }
 

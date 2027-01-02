@@ -328,7 +328,7 @@ func restoredRequests(_ session: SessionLog) throws -> [ModelRequest] {
             let system = try SessionRequestAssembly.systemPrompt(before: event.seq, in: session, events: events)
             requests.append(ModelRequest(system: system ?? "", items: try SessionRequestAssembly.items(before: event.seq, in: session, events: events),
                                          tools: (header?.tools ?? []).map(SessionRequestAssembly.spec(of:)),
-                                         runtimeContext: tail?.text, controls: controls))
+                                         runtimeContext: tail?.text, controls: controls, sessionID: session.id))
         default:
             break
         }

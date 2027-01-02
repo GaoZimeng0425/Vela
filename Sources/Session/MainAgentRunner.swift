@@ -162,6 +162,7 @@ public final class MainAgentRunner {
     public private(set) var profile: AgentProfile
     /// 工具目录(组装根给的,挂了 MCP 的在里面):每轮开头就绪一次,按 profile 的工具名单过滤后给模型。`replace` 换
     var tools: any ToolExecuting
+    private let loadsToolsOnDemand: @Sendable () -> Bool
     /// 用电脑的那一套,与干活 Agent 同一种
     let desktop: DesktopAccess
     /// 后台命令的登记处(ADR-0039):每一轮新建一份,这一轮结束全部终止;nil = 放不了后台
@@ -325,6 +326,7 @@ public final class MainAgentRunner {
     ///   - approvals: 放行中心;调 MCP 工具的放行挂在主 Agent 名下。不给就按拒绝收尾。
     ///   - permissions: 权限档与「始终允许」清单,每一轮都套。
     ///   - desktop: 用电脑的那一套(观察、状态块、落点、屏幕占用);不给就不看屏幕、不占屏幕。
+    ///   - loadsToolsOnDemand: 现用模型的接口支不支持中途加载工具;支持时只有常驻的那些放在请求开头(ADR-0026 第 23 节)。
     ///   - backgroundScripts: 每一轮的后台命令登记处。
     public init(
         profile: AgentProfile = .main,
@@ -348,11 +350,13 @@ public final class MainAgentRunner {
         mountHooks: (@Sendable (LoopEvents) async -> Void)? = nil,
         calendarEnabled: @escaping @MainActor @Sendable () -> Bool = { false },
         desktop: DesktopAccess = .none,
+        loadsToolsOnDemand: @escaping @Sendable () -> Bool = { false },
         backgroundScripts: (@Sendable () -> any BackgroundScripting)? = nil
     ) {
         self.model = model
         self.profile = profile
-        self.tools = Self.allowlisted(tools, for: profile)
+        self.loadsToolsOnDemand = loadsToolsOnDemand
+        self.tools = Self.catalog(tools, for: profile, onDemand: loadsToolsOnDemand)
         self.status = status
         self.sound = sound
         self.tts = tts
@@ -740,14 +744,17 @@ public final class MainAgentRunner {
     public func replace(_ profile: AgentProfile, makeTools: (AgentProfile) -> any ToolExecuting) -> Bool {
         guard profile != self.profile else { return false }
         self.profile = profile
-        tools = Self.allowlisted(makeTools(profile), for: profile)
+        tools = Self.catalog(makeTools(profile), for: profile, onDemand: loadsToolsOnDemand)
         return true
     }
 
     /// 配置里写了工具名单的就只留名单里的(与干活 Agent 同一个白名单);没写 = 都给。
     /// 构造与换配置两条路都走这里——只在构造时套一次的话,重新加载后名单就散了
-    private static func allowlisted(_ tools: any ToolExecuting, for profile: AgentProfile) -> any ToolExecuting {
-        profile.toolNames.map { AllowlistedTools(inner: tools, names: $0) } ?? tools
+    /// 最外面再分出用到才加载的那些
+    private static func catalog(_ tools: any ToolExecuting, for profile: AgentProfile,
+                                onDemand: @escaping @Sendable () -> Bool) -> any ToolExecuting {
+        OnDemandTools(inner: profile.toolNames.map { AllowlistedTools(inner: tools, names: $0) } ?? tools,
+                      resident: MainAgentToolName.resident, isOn: onDemand)
     }
 
     /// 这一轮的系统提示词各段:配置里的那份、整篇引用的 skill、(挂了 MCP server)一段说明、(工具清单里有 load_skill)skill 目录、
@@ -766,7 +773,9 @@ public final class MainAgentRunner {
                 SystemPromptPart(name: "MCP 说明", text: mounted),
                 SystemPromptPart(name: "skill 目录", text: catalog),
                 SystemPromptPart(name: "日程说明", text: calendar),
-                SystemPromptPart(name: "问用户说明", text: asking)]
+                SystemPromptPart(name: "问用户说明", text: asking),
+                // 放最后:挂上或断开 MCP、插件时只追加这一段
+                SystemPromptPart(name: "工具目录", text: ToolLoading.catalog(of: tools.specs))]
     }
 
     // MARK: - 界面态

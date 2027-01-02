@@ -84,6 +84,7 @@ struct ActivityText: Equatable {
         "dispatch_task": "checklist", ToolActivity.noticeStep: "bubble.left",
         ToolActivity.waitStep: "hourglass",
         "stop_task": "stop.circle", "edit_memory": "square.and.pencil", "save_note": "square.and.pencil", "load_skill": "book",
+        ToolLoading.toolName: "shippingbox",
         "ask_user": "questionmark.bubble",
         "read_file": "doc.text", "edit_file": "pencil", "delete_file": "trash", "move_file": "folder", "search_files": "magnifyingglass",
     ]

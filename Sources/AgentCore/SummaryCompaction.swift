@@ -111,7 +111,7 @@ public struct SummaryCompaction: Compacting {
         var tries = 0
         while true {
             tries += 1
-            switch await attempt(region, envelope: envelope) {
+            switch await attempt(region, of: session, envelope: envelope) {
             case .cancelled:
                 return false
             case .draft(let draft, let usage):
@@ -214,9 +214,9 @@ public struct SummaryCompaction: Compacting {
     }
 
     /// 发一次摘要请求并验收:输出非空、八段齐全、比被压的原文小。
-    private func attempt(_ region: Region, envelope: RequestEnvelope) async -> Attempt {
+    private func attempt(_ region: Region, of session: SessionLog, envelope: RequestEnvelope) async -> Attempt {
         let request = ModelRequest(system: envelope.system, items: region.sent + [.user(CheckpointTemplate.instruction)],
-                                   tools: envelope.tools, runtimeContext: nil)
+                                   tools: envelope.tools, runtimeContext: nil, sessionID: session.id)
         let draft: String
         let usage: TokenUsage?
         do {

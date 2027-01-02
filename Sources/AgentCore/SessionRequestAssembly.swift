@@ -493,8 +493,11 @@ public enum SessionRequestAssembly {
             "type": .string("object"),
             "properties": .object(properties),
             "required": .array(spec.parameters.filter(\.required).map { .string($0.name) }),
-        ]))
+        ]), deferLoading: spec.deferred ? true : nil)
     }
+
+    /// 排在请求最前面的那些工具声明:用到才加载的跟在历史里,它们变了不影响前缀缓存
+    static func leading(_ tools: [ToolSchema]?) -> [ToolSchema] { (tools ?? []).filter { $0.deferLoading != true } }
 
     /// 日志里的工具声明还原成 provider 层的声明:只到下发给我模型的那部分(名字、说明、参数)——不下发给模型的
     /// 两个声明(要不要看最新屏幕、能不能并行)不进日志,按默认(要看、不能并行);参数按名字的字典序。
@@ -510,6 +513,6 @@ public enum SessionRequestAssembly {
             return ToolParam(type: property["type"]?.stringValue ?? "string", name: name,
                              description: property["description"]?.stringValue ?? "", required: required.contains(name))
         }
-        return ToolSpec(name: schema.name, description: schema.description, parameters: parameters)
+        return ToolSpec(name: schema.name, description: schema.description, parameters: parameters, deferred: schema.deferLoading == true)
     }
 }
