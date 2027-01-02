@@ -50,7 +50,7 @@ class ChatMenuRoutesTest {
     }
 
     private fun pick(row: String) {
-        compose.onNodeWithContentDescription("菜单").performClick()
+        compose.onNodeWithContentDescription("打开菜单").performClick()
         compose.waitForIdle()
         compose.onNodeWithText(row).performClick()
         compose.waitForIdle()
@@ -78,10 +78,10 @@ class ChatMenuRoutesTest {
     /** 没连着 Mac:这一下真的交了出去,没做成的那句回到对话页上 */
     @Test
     fun startingOverReachesTheMac() {
-        compose.onNodeWithContentDescription("菜单").performClick()
+        compose.onNodeWithContentDescription("打开菜单").performClick()
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
-        compose.onNodeWithText("重新开始对话").performClick()
+        compose.onNodeWithText("重新开始对话…").performClick()
         compose.mainClock.advanceTimeBy(500)
         assertEquals(0, app.notices.size)
         compose.onNodeWithText("真的重新开始").performClick()
@@ -93,7 +93,7 @@ class ChatMenuRoutesTest {
     /** 「连接设备」那一行与顶栏说的是同一句 */
     @Test
     fun theDevicesRowSaysWhatTheTopBarSays() {
-        compose.onNodeWithContentDescription("菜单").performClick()
+        compose.onNodeWithContentDescription("打开菜单").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("正在连接…").assertExists()
         compose.onNodeWithText("测试的 Mac · 正在连接…").assertIsDisplayed()

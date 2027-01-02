@@ -1,7 +1,6 @@
 package com.gaozimeng.vela.android.ui
 
 import android.content.ClipData
-import android.os.Build
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -32,7 +31,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboard
@@ -58,17 +56,16 @@ import com.gaozimeng.vela.android.net.LinkState
 import com.gaozimeng.vela.android.proto.ApprovalDecision
 import com.gaozimeng.vela.android.proto.TaskCard
 import com.gaozimeng.vela.android.tasks.TaskKinship
-import com.gaozimeng.vela.android.ui.components.LocalToast
+import com.gaozimeng.vela.android.ui.components.LocalFrost
 import com.gaozimeng.vela.android.ui.components.ScrimBack
-import com.gaozimeng.vela.android.ui.components.ToastHost
-import com.gaozimeng.vela.android.ui.components.ToastHostState
-import com.gaozimeng.vela.android.ui.components.recordForScrim
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.TouchTarget
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.velaEffects
 import com.gaozimeng.vela.android.voice.DictationController
 import com.gaozimeng.vela.android.voice.SystemDictationEngine
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -166,15 +163,12 @@ fun ChatScreen(
 
     val feed = remember(chatState, pending, notice, expanded) { buildFeed(chatState, pending, notice, expanded) }
     val scope = rememberCoroutineScope()
-    // 全局 toast:页里谁要报一声都往这儿发,根布局挂着 [ToastHost] 显示
-    val toast = remember { ToastHostState() }
     val clipboard = LocalClipboard.current
     val scroll = rememberFeedScroll()
     val awayFromLatest by remember(scroll) { derivedStateOf { !scroll.atLatest } }
 
-    // 浮层的身后:API 31+ 且列表有内容时才把内容记进层、真的糊开;更早的系统铺实底(ScrimBack)
-    val layer = rememberGraphicsLayer()
-    val blurEnabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && feed.isNotEmpty()
+    // 浮层的身后:消息列表交给毛玻璃,顶栏与底下那一叠糊它
+    val frost = rememberHazeState()
 
     // 浮条自己的高度(连外沿那一段渐变),列表的留白跟着它们走:停住时第一条、最后一条都不在渐变里。
     // 底下那一条量的是键盘之上的可见高度;列表铺到键盘底下,所以底部的留白要连键盘让出的那一段一起算
@@ -205,67 +199,62 @@ fun ChatScreen(
     viewing?.let { id -> thumbnails?.let { PictureViewer(id, it, onClose = { viewing = null }) } }
     val today = rememberToday(clock)
 
-    CompositionLocalProvider(LocalToast provides toast) {
-        Box(modifier.fillMaxSize().background(VelaColors.backdrop)) {
-            if (chatState.rows.isEmpty() && pending.isEmpty()) {
-                // 居中在浮层(顶栏、放行卡与输入条)身后的那块空间里,不放行卡压在字上
-                ChatBlank(
-                    known = chatState.known,
-                    linkState = linkState,
-                    health = health,
-                    modifier = Modifier.fillMaxSize().then(behindPicker).padding(top = topClear, bottom = bottomClear),
-                )
-            }
-            CompositionLocalProvider(LocalToday provides today, LocalOpenPicture provides { viewing = it.thumbnailId }) {
-                FeedList(
-                    scroll = scroll,
-                    feed = feed,
-                    more = chatState.more,
-                    topClear = topClear,
-                    bottomClear = bottomClear,
-                    onLoadOlder = chat::loadOlder,
-                    onToggle = chat::toggle,
-                    onDismissNotice = chat::dismissNotice,
-                    onResend = chat::resend,
-                    onDiscard = chat::discard,
-                    // 「复制」:整条消息写进剪贴板,顶部居中报一声「已复制」
-                    onCopy = { text ->
-                        scope.launch { clipboard.setClipEntry(ClipData.newPlainText("消息", text).toClipEntry()) }
-                        toast.show("已复制")
-                    },
-                    now = now,
-                    taskCard = taskCard,
-                    onOpenTask = onOpenTask,
-                    taskKinship = taskKinship,
-                    // 没连着时不给点:卡是断开前的样子,排队等连上再说就不一定对了
-                    onSay = { text: String -> chat.send(text) }.takeIf { linkState is LinkState.Connected },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(behindPicker)
-                        .endEditingOnTap(focusManager, dictation)
-                        .recordForScrim(layer, blurEnabled),
-                )
-            }
-
-            // 左边缘的用户消息指示条:只占可视的对话区,顶栏、放行卡与输入条、小卡都盖在它上面
-            MessageRail(
-                scroll = scroll,
-                feed = feed,
-                onJump = { scope.launch { scroll.jumpTo(it) } },
+    Box(modifier.fillMaxSize().background(VelaColors.backdrop)) {
+        if (chatState.rows.isEmpty() && pending.isEmpty()) {
+            // 居中在浮层(顶栏、放行卡与输入条)身后的那块空间里,不放行卡压在字上
+            ChatBlank(
+                known = chatState.known,
+                linkState = linkState,
+                health = health,
                 modifier = Modifier.fillMaxSize().then(behindPicker).padding(top = topClear, bottom = bottomClear),
             )
-
-            LatestPill(
-                visible = awayFromLatest,
-                onClick = { scope.launch { scroll.glideToLatest() } },
-                // 触控区比画出来的多一圈 sm:让出这一圈,画出来的底边正好停在渐变外面
-                modifier = Modifier.align(Alignment.BottomCenter).then(behindPicker).padding(bottom = (bottomClear - DesignTokens.Spacing.sm.dp).coerceAtLeast(0.dp)),
+        }
+        CompositionLocalProvider(LocalToday provides today, LocalOpenPicture provides { viewing = it.thumbnailId }) {
+            FeedList(
+                scroll = scroll,
+                feed = feed,
+                more = chatState.more,
+                topClear = topClear,
+                bottomClear = bottomClear,
+                onLoadOlder = chat::loadOlder,
+                onToggle = chat::toggle,
+                onDismissNotice = chat::dismissNotice,
+                onResend = chat::resend,
+                onDiscard = chat::discard,
+                // 「复制」:整条消息写进剪贴板;做成了由那枚图标自己交代
+                onCopy = { text ->
+                    scope.launch { clipboard.setClipEntry(ClipData.newPlainText("消息", text).toClipEntry()) }
+                },
+                now = now,
+                taskCard = taskCard,
+                onOpenTask = onOpenTask,
+                taskKinship = taskKinship,
+                // 没连着时不给点:卡是断开前的样子,排队等连上再说就不一定对了
+                onSay = { text: String -> chat.send(text) }.takeIf { linkState is LinkState.Connected },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(behindPicker)
+                    .endEditingOnTap(focusManager, dictation)
+                    .hazeSource(frost),
             )
+        }
 
+        // 左边缘的用户消息指示条:只占可视的对话区,顶栏、放行卡与输入条、小卡都盖在它上面
+        MessageRail(
+            scroll = scroll,
+            feed = feed,
+            onJump = { scope.launch { scroll.jumpTo(it) } },
+            modifier = Modifier.fillMaxSize().then(behindPicker).padding(top = topClear, bottom = bottomClear),
+        )
+
+        LatestPill(
+            visible = awayFromLatest,
+            onClick = { scope.launch { scroll.glideToLatest() } },
+            modifier = Modifier.align(Alignment.BottomEnd).then(behindPicker).padding(end = DesignTokens.Spacing.md.dp, bottom = bottomClear),
+        )
+
+        CompositionLocalProvider(LocalFrost provides frost) {
             ScrimBack(
-                layer = layer,
-                blurEnabled = blurEnabled,
-                fromTop = true,
                 modifier =
                 Modifier
                     .align(Alignment.TopCenter)
@@ -284,8 +273,6 @@ fun ChatScreen(
             }
 
             ChatBottomDock(
-                layer = layer,
-                blurEnabled = blurEnabled,
                 bottomInset = keyboard,
                 onHeight = { inputBarHeight = it },
                 reserveTop = if (talking) topClear + TalkConversationRoom else 0.dp,
@@ -338,9 +325,6 @@ fun ChatScreen(
                     }
                 },
             )
-
-            // 全局 toast:顶层居中一粒,盖在顶栏与列表身上;小卡开着时读屏看不见它
-            ToastHost(toast, Modifier.align(Alignment.TopCenter).then(behindPicker))
         }
     }
 }

@@ -53,7 +53,7 @@ class TaskKinshipTest {
         val kinship = lineage.kinship(parent)
 
         assertEquals("它派出的还有 2 件没做完:做 b、做 g", kinship.leftoverLine)
-        assertEquals("停掉这 2 件", kinship.stopLeftoverTitle)
+        assertEquals("停止这 2 件…", kinship.stopLeftoverTitle)
     }
 
     @Test

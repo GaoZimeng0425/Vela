@@ -38,6 +38,8 @@ struct TodoItem: Codable, Equatable, Sendable {
     var due: Date?
     /// 到期带不带时刻
     var dueHasTime: Bool
+    /// 提前几分钟再提醒一次;不提前为 nil
+    var remindBefore: Int?
     var createdAt: Date
     var completedAt: Date?
     /// 「今天做」标记

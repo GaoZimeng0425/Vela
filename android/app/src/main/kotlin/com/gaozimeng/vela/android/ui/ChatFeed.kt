@@ -19,11 +19,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,7 +42,6 @@ import com.gaozimeng.vela.android.ui.markdown.MarkdownText
 import com.gaozimeng.vela.android.ui.markdown.stableDraft
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.Hairline
-import com.gaozimeng.vela.android.ui.theme.PRESSED_ALPHA
 import com.gaozimeng.vela.android.ui.theme.VelaColors
 import com.gaozimeng.vela.android.ui.theme.VelaType
 import com.gaozimeng.vela.android.ui.theme.iconSize
@@ -273,7 +270,7 @@ internal fun UserBubble(
                 // 只附了文件没打字:不画空气泡
                 if (text.isNotBlank()) {
                     Bubble(fill = VelaColors.fillActive, modifier = Modifier) {
-                        Selectable(selectable) { Text(text = text, style = VelaType.body, color = VelaColors.primary) }
+                        LongSaid(text, selectable)
                     }
                 }
                 // 只附了文件没打字的不出「复制」;这行(标记·来源·时间加「复制」)跟着有话才摆
@@ -309,54 +306,6 @@ private fun ReplyBubble(
         Footnote(text = footnote.orEmpty(), copy = copy, onCopy = onCopy)
     }
 }
-
-/**
- * 消息的操作行(DESIGN.md `components.input-mark`):左边写时间,右边一枚「复制」。
- * 行高照按钮的 48dp 触控区(DESIGN.md「Mobile (Android)」的「触控」),整行高度恒定、不参与任何动效:
- * 流式回复一段段长高时它不动,不添乱。
- */
-@Composable
-private fun Footnote(
-    text: String,
-    /** 点「复制」交给上面的那段话;还在写(草稿)时是 null:按钮禁用、变淡,点了没反应 */
-    copy: String?,
-    onCopy: (String) -> Unit,
-) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(DesignTokens.Spacing.xs.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // 字多了(时间接用量)折行也让出「复制」的位置,不把它挤出屏外
-        if (text.isNotEmpty()) {
-            Text(
-                text = text,
-                style = VelaType.caption,
-                color = VelaColors.textSecondary,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-        }
-        PressTarget(
-            onClick = { copy?.let(onCopy) },
-            enabled = copy != null,
-            // 禁用的照圆按钮的惯例整枚变淡(ComposerCircleButton)
-            modifier =
-            Modifier
-                .alpha(if (copy != null) 1f else PRESSED_ALPHA / 2)
-                .testTag("feed-copy"),
-            onClickLabel = "复制这条消息",
-        ) {
-            Icon(
-                imageVector = MaterialSymbols.ContentCopy,
-                contentDescription = "复制",
-                tint = VelaColors.textSecondary,
-                modifier = Modifier.size(iconSize(DesignTokens.Typography.iconSm)),
-            )
-        }
-    }
-}
-
-/** 标记、来源、时间这几样接成一行,用「·」隔开,没有的不占位 */
-private fun footnoteLine(vararg parts: String?): String = parts.filterNot { it.isNullOrBlank() }.joinToString(" · ")
 
 /** 这一行下面写的时间;Mac 没给(0)就不写 */
 @Composable

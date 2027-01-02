@@ -49,7 +49,7 @@ class ApprovalUndoUiTest {
         compose.onNodeWithText("已允许").assertIsDisplayed()
         compose.onNodeWithText("允许").assertDoesNotExist()
 
-        compose.onNodeWithText("撤回").performClick()
+        compose.onNodeWithText("撤销").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("允许").assertIsDisplayed()
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
@@ -65,6 +65,6 @@ class ApprovalUndoUiTest {
         compose.waitForIdle()
 
         assertEquals(listOf("r1" to ApprovalDecision.APPROVAL_DECISION_ALLOW), app.answerer.answers)
-        compose.onNodeWithText("撤回").assertDoesNotExist()
+        compose.onNodeWithText("撤销").assertDoesNotExist()
     }
 }

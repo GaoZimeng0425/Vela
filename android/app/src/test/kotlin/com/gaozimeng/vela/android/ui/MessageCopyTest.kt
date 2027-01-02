@@ -3,6 +3,7 @@ package com.gaozimeng.vela.android.ui
 import android.content.ClipboardManager
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import com.gaozimeng.vela.android.chat.ConversationState
@@ -24,7 +25,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** 消息下面的「复制」:点按钮拿到整条文字;草稿不给复制;还没送到的没有;接进对话页后进剪贴板、报一声「已复制」 */
+/** 消息下面的「复制」:点按钮拿到整条文字;草稿不给复制;还没送到的没有;接进对话页后进剪贴板、图标换成「已复制」的对勾 */
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30], qualifiers = "w432dp-h936dp-port-xhdpi")
@@ -79,9 +80,9 @@ class MessageCopyTest {
         assertEquals(null, copied)
     }
 
-    /** 接进对话页:点「复制」进剪贴板,顶部居中挂出「已复制」的 toast */
+    /** 接进对话页:点「复制」进剪贴板,原处图标换成对勾 */
     @Test
-    fun copyingPutsTheTextOnTheClipboardAndToasts() {
+    fun copyingPutsTheTextOnTheClipboardAndTicks() {
         val chat = chatWith(scope, ConversationState(rows = listOf(replyRow(1, "这一句回答"))))
         compose.setContent {
             VelaTheme {
@@ -98,7 +99,7 @@ class MessageCopyTest {
         compose.waitForIdle()
         val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
         assertEquals("这一句回答", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
-        compose.onNodeWithTag("toast").assertExists()
+        compose.onNodeWithContentDescription("已复制").assertExists()
     }
 
     /** 还没送到的那句:上面没人接复制,不出「复制」——出了就是点了没反应的哑按钮 */

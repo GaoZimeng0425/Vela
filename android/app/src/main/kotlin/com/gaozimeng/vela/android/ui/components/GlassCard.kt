@@ -12,6 +12,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.gaozimeng.vela.android.ui.theme.DesignTokens
 import com.gaozimeng.vela.android.ui.theme.Hairline
@@ -22,8 +23,7 @@ import com.gaozimeng.vela.android.ui.theme.VelaColors
  * 玻璃上的一张卡:一层白阶、一圈细边、卡顶一道受光(DESIGN.md「Elevation & Depth」的「边与光」,
  * 与 Mac 的 GlassStyle 是同一张方子)。受光是卡顶上 1dp 高的一条线,两头各让开 [HighlightInset]。
  *
- * 这一层不糊身后:第 3 步的页面都不滚动,卡底下没有东西。浮在滚动内容上的层(顶栏、面板)怎么糊,
- * 留给有滚动内容的那一步(DESIGN.md「Mobile (Android)」的「墨玻璃」第 1 条)。
+ * 只有浮在对话页消息上的卡糊身后(外面给了 [LocalFrost]);别的页卡底下没有东西。
  */
 @Composable
 fun GlassCard(
@@ -37,6 +37,9 @@ fun GlassCard(
     Column(
         modifier
             .clip(shape)
+            // 浮在消息上的卡(放行、问卡)自己带毛玻璃;别处没给内容,这两句什么都不做
+            .frosted()
+            .then(if (LocalFrost.current == null) Modifier else Modifier.pointerInput(Unit) {})
             .background(fill)
             .drawBehind {
                 val inset = HighlightInset.toPx()
