@@ -35,6 +35,7 @@ import com.gaozimeng.vela.android.tasks.actorLabel
 import com.gaozimeng.vela.android.tasks.currentStepText
 import com.gaozimeng.vela.android.tasks.instantText
 import com.gaozimeng.vela.android.tasks.stepLine
+import com.gaozimeng.vela.android.tasks.taskExcerpt
 import com.gaozimeng.vela.android.tasks.taskMetaLine
 import com.gaozimeng.vela.android.tasks.taskUsageLine
 import com.gaozimeng.vela.android.ui.components.GlassCard
@@ -214,7 +215,8 @@ fun TaskCardView(
                     StopTwice(step = stopStep, enabled = !stopping, onStop = onStop) { press ->
                         IconAction(
                             icon = MaterialSymbols.StopCircle,
-                            contentDescription = kinship.stopHint,
+                            // 一列里好几个同样的按钮:读屏带上是哪一件
+                            contentDescription = "${kinship.stopHint}:${taskExcerpt(card)}",
                             onClick = press,
                             enabled = !stopping,
                         )

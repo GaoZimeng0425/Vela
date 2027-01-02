@@ -84,7 +84,7 @@ class TaskKinshipUiTest {
             }
         }
 
-        compose.onNodeWithText("停掉这 2 件").assertIsNotEnabled()
+        compose.onNodeWithText("停止这 2 件…").assertIsNotEnabled()
     }
 
     @Test
@@ -95,6 +95,6 @@ class TaskKinshipUiTest {
             VelaTheme { TaskCardView(card = running, now = 0, onOpen = {}, onStop = {}, kinship = kinship, stopping = true) }
         }
 
-        compose.onNodeWithContentDescription("停止这件任务和它派出的 2 件", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("停止这件任务和它派出的 2 件", substring = true, useUnmergedTree = true).assertExists()
     }
 }

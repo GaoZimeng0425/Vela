@@ -34,7 +34,7 @@ class ChatMenuTest {
                 )
             }
         }
-        compose.onNodeWithContentDescription("菜单").performClick()
+        compose.onNodeWithContentDescription("打开菜单").performClick()
         compose.waitForIdle()
     }
 
@@ -52,7 +52,7 @@ class ChatMenuTest {
     fun startingOverTakesTwoTaps() {
         open()
         compose.mainClock.autoAdvance = false
-        compose.onNodeWithText("重新开始对话").performClick()
+        compose.onNodeWithText("重新开始对话…").performClick()
         compose.mainClock.advanceTimeBy(500)
         assertEquals(emptyList<String>(), picked)
         compose.onNodeWithText("真的重新开始").performClick()
